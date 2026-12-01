@@ -81,7 +81,7 @@ served but no Composition is auto-emitted:
 
 | key | default | effect |
 |---|---|---|
-| `childKrateo.openstack.kind` / `.version` / `.repo` / `.chart` | `Openstack` / `0.3.2` / `oci://ghcr.io/krateo-blueprints/charts` / `openstack` | the OpenStack catalog blueprint. `0.3.2` is the SSO-federated build; the registered and instantiated version must match. |
+| `childKrateo.openstack.kind` / `.version` / `.repo` / `.chart` | `Openstack` / see `chart/values.yaml` / `oci://ghcr.io/krateo-blueprints/charts` / `openstack` | the OpenStack catalog blueprint. The registered version must match the one the federation chart instantiates (its `compositionApiVersions.openstack`); the two move together in one release. |
 | `childKrateo.authBasic.kind` / `.version` / `.repo` / `.chart` | `KrateoAuthBasic` / `0.1.0` / `oci://ghcr.io/krateo-blueprints/charts` / `krateo-auth-basic` | installer 0.2.310+ ships no `krateo-auth-basic` CompositionDefinition, so it is registered here as a catalog component to serve the `KrateoAuthBasic` CRD. |
 
 The `otel-collector-daemonset` component is also demoted to `registerOnly` in the
@@ -121,8 +121,8 @@ new form fields. Empty domain → the whole SSO block is skipped (substrate-only
 | key | default | effect |
 |---|---|---|
 | `childKrateo.ssoFederation.enabled` | `true` | enable federation (still gated on a non-empty `ingress.domain`). |
-| `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / `0.1.1` | the published federation chart. |
-| `childKrateo.ssoFederation.keystoneImage` | `ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy` | the `mod_auth_openidc`-enabled Keystone image, baked onto the Openstack CR at creation so Keystone comes up already federated. |
+| `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / see `chart/values.yaml` | the published federation chart. |
+| `childKrateo.ssoFederation.keystoneImage` | `""` | the `mod_auth_openidc`-enabled Keystone image, baked onto the Openstack CR at creation so Keystone comes up already federated. Empty: the child-sso-federation chart's own image applies, of the same OpenStack series as the openstack version it targets. Set it only to override that image. |
 | `childKrateo.ssoFederation.demoUser` | `""` | portal (basic-auth) username the token-bridge maps to the demo tenant. Empty → defaults to `childAdmin.username`; both empty (parent SSO on, `childAdmin` left out) → no demo identity. |
 
 ### Prereq operators (`childKrateo.operators.*`)
