@@ -1,0 +1,30 @@
+# A child runs its own collector in the no-host-access mode (otel-collector-daemonset >= 0.1.40):
+# a Deployment with no hostPath, hostPort or hostNetwork, so the baseline pod-security floor
+# admits it. Until then the entry was registerOnly and the child had no collector at all.
+suite: a child installs a host-free collector
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: installs the collector instead of only registering it
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "\\n  - name: otel-collector-daemonset\\n  - name: openstack\\n"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "name: otel-collector-daemonset\\n    registerOnly"
+
+  - it: sets exactly the child-mode values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "\\n  otel-collector-daemonset:\\n    opentelemetry-collector:\\n      mode: deployment\\n      presets:\\n        logsCollection: \\{enabled: false\\}\\n        hostMetrics: \\{enabled: false\\}\\n        kubeletMetrics: \\{enabled: false\\}\\n      clusterRole:\\n        rules: \\[\\]\\n"

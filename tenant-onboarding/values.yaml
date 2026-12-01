@@ -1,0 +1,70 @@
+# Off by default. Turn it on only as step 7 of the handover in docs/tenant-onboarding.md: while
+# the legacy ClusterPolicy tenant-namespace-on-login exists, the two would race for the same
+# tenants, and this chart refuses to render (see refuseWhileLegacyPolicyExists).
+enabled: false
+
+# Refuse to render while ClusterPolicy tenant-namespace-on-login exists (a `lookup`, so it
+# only bites on a real install, never in `helm template`). Belt and braces: the runbook order
+# is the real gate.
+refuseWhileLegacyPolicyExists: true
+
+# A human sign-in becomes a tenant only when its authn groups (annotation
+# authn.krateo.io/groups, one per line) include one of these.
+tenantGroups:
+  - tenants
+
+# The generated tenant namespace's objects. Same content as demo's tenant-namespace-on-login.
+role:
+  rules:
+    - apiGroups: [composition.krateo.io]
+      resources: ["*"]
+      verbs: [create, get, list, watch, delete, update, patch]
+    - apiGroups: [templates.krateo.io]
+      resources: ["*"]
+      verbs: [get, list, watch]
+    # The portal's service desk: a tenant files support requests as ZendeskRequests in its own
+    # namespace and picks its organisation's ZendeskRequestConfiguration (which holds only a
+    # Secret *ref*; the token Secret stays unreadable). No update/delete: every field but
+    # krateo_reference is create-only, and requests are closed in Zendesk.
+    - apiGroups: [zendesk.ogen.krateo.io]
+      resources: [zendeskrequests]
+      verbs: [create, get, list, watch]
+    - apiGroups: [zendesk.ogen.krateo.io]
+      resources: [zendeskrequestconfigurations]
+      verbs: [get, list, watch]
+
+# A default request for containers that declare none (the quota rejects such pods otherwise).
+limitRange:
+  defaultRequest:
+    cpu: 50m
+    memory: 64Mi
+
+# Requests-only: most child containers set no limits, so no limits.* keys.
+resourceQuota:
+  hard:
+    persistentvolumeclaims: "10"
+    pods: "100"
+    requests.cpu: "14"
+    requests.memory: 24Gi
+  # A child on etcd runs its control plane as a Deployment that vcluster rolls with maxSurge 1 and
+  # maxUnavailable 0, so an upgrade needs a second control-plane pod beside the old one. With this on,
+  # every etcd child in the namespace adds one such pod to requests.cpu, requests.memory and pods. The
+  # size is read from the control-plane Deployment's own pod template, never set here. A namespace with
+  # no etcd child gets exactly `hard` above.
+  etcdSurge:
+    enabled: true
+    # The most ONE etcd child can add (cpu, memory), whatever its Deployment asks for: each child adds
+    # min(what its control-plane pod requests, this). The control plane's own request is 2 CPU and
+    # 256Mi (selfservice chart, vcluster.controlPlane.statefulSet.resources.requests); the margin of
+    # 250m and 64Mi covers a container with no request, which admission charges the LimitRange default
+    # (50m, 64Mi), without letting anything near 1000 CPU through. Raise it with the control plane's
+    # request: hack/kyverno-test.sh fails if this is lower than the selfservice chart's value.
+    max:
+      cpu: 2250m
+      memory: 320Mi
+
+kyvernoRbac:
+  # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can read the
+  # trigger kind (kyverno/kyverno#18351, open). Grants it get/list/watch on Secrets. Turn off
+  # once that is fixed, or when the Kyverno release already grants it.
+  reportsControllerSecretRead: true

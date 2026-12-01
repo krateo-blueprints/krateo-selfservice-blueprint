@@ -1,0 +1,30 @@
+# A minimal SelfServiceKrateo CR: provisions one isolated child Krateo in a vcluster
+# with a tenant admin and the pre-registered OpenStack catalog.
+#
+# ONE CHILD PER NAMESPACE. Never create this in the platform's krateo-system — a
+# composition renders into its CR's namespace, and a shared namespace makes the child's
+# synced pods join the parent's Service Endpoints and break the parent's reconcile.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-a
+---
+apiVersion: composition.krateo.io/v0-2-6
+kind: SelfServiceKrateo
+metadata:
+  name: tenant-a
+  namespace: tenant-a
+spec:
+  # Derives the Vcluster CR name and the child release names (DNS-1123, <= 40 chars).
+  instanceName: tenant-a
+  # The tenant admin. Portal login is always "admin" with this password; username is
+  # retained for records.
+  childAdmin:
+    username: tenant-a
+    password: change-me-please
+    displayName: Tenant A Admin
+  # The child's control-plane store: etcd (recommended) or sqlite. Chosen once, at creation.
+  datastore: etcd
+  # Default OpenStack scope offered in the child portal (identity | full). The child
+  # admin makes the final selection when they click Install OpenStack.
+  openstackScope: identity

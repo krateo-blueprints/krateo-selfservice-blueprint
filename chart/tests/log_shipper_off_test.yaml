@@ -1,0 +1,60 @@
+# The per-tenant log shipper is off unless the platform turns it on: with the key absent, or "false",
+# every template the shipper could touch renders byte-identically to the chart before the shipper existed.
+#
+# The snapshots in __snapshot__/ were recorded from main at 462db03, BEFORE the shipper was added,
+# and are committed unchanged: if the switch-off render drifts by one byte, this fails. Never
+# refresh them with `helm unittest -u` to make a shipper change pass.
+#
+# A platform in FULL isolation (the policy then has ingress and egress rules), so every
+# template the shipper could touch renders. This suite's ConfigMap has no shipper key at all;
+# log_shipper_off_false_test.yaml carries the key set to "false" and must render the same.
+suite: log shipper off renders as before
+chart:
+  version: 0.0.0
+templates:
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+  - templates/networkpolicy.yaml
+  - templates/parent-sso.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: renders the Vcluster as before
+    template: templates/vcluster.yaml
+    asserts:
+      - matchSnapshot: {}
+  - it: renders the edge as before
+    template: templates/ingress.yaml
+    asserts:
+      - matchSnapshot: {}
+  - it: renders the tenant isolation policy as before
+    template: templates/networkpolicy.yaml
+    asserts:
+      - matchSnapshot: {}
+  - it: renders no parent SSO object as before
+    template: templates/parent-sso.yaml
+    asserts:
+      - hasDocuments: {count: 0}

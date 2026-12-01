@@ -1,0 +1,15 @@
+cases:
+  # real vector: acme: 68 characters
+  - {name: krateo-clickstack-clickhouse-clickhouse-0-0-0, namespace: krateo-system, cluster: acme}
+  # real vector: globex: 70 characters
+  - {name: krateo-clickstack-clickhouse-clickhouse-0-0-0, namespace: krateo-system, cluster: globex}
+  # chlog-writer, 3-character child: 34 characters
+  - {name: chlog-writer, namespace: krateo-system, cluster: dev}
+  # 63 characters exactly: plain: 63 characters
+  - {name: chlog-writer, namespace: krateo-system, cluster: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+  # 64 characters: hashed: 64 characters
+  - {name: chlog-writer, namespace: krateo-system, cluster: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+  # 71 characters, the longest child: hashed: 71 characters
+  - {name: chlog-writer, namespace: krateo-system, cluster: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}
+  # the cut falls on a hyphen, which stays: the formula cuts at 52 without trimming: 67 characters
+  - {name: chlog-writer, namespace: krateo-system, cluster: aaaaaaaaaaaaaaaaaaaa-ccccccccccccccc}

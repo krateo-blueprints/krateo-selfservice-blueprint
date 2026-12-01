@@ -1,0 +1,29 @@
+# The child's collector is OTLP-only, so krateo-observability's container-log alert rules cannot
+# fire there. The chart writes defaultAlerts.containerLogs for every child, Autopilot or not.
+suite: a child turns off container-log alerts
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: writes containerLogs false by default
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "\\n  krateo-observability:\\n    defaultAlerts:\\n      containerLogs: false\\n"
+
+  - it: writes it with Autopilot on too
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://gw.example.test/v1
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "\\n  krateo-observability:\\n    defaultAlerts:\\n      containerLogs: false\\n"

@@ -1,0 +1,99 @@
+suite: tenant-capacity policy
+templates:
+  - templates/policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy that denies, fails closed, and runs at admission only
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ValidatingPolicy
+      - isAPIVersion:
+          of: policies.kyverno.io/v1
+      - equal:
+          path: metadata.name
+          value: krateo-tenant-capacity
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+      - equal:
+          path: spec.evaluation.background.enabled
+          value: false
+      - equal:
+          path: spec.autogen.validatingAdmissionPolicy.enabled
+          value: false
+
+  - it: matches CREATE of SelfserviceKrateo in every version, and nothing else
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [composition.krateo.io]
+              apiVersions: ["*"]
+              operations: [CREATE]
+              resources: [selfservicekrateoes]
+
+  - it: reads the limit from the platform ConfigMap through the resource library
+    asserts:
+      - contains:
+          path: spec.variables
+          content:
+            name: config
+            expression: dyn(resource.Get("v1", "configmaps", "krateo-system", "selfservice-platform"))
+      - matchRegex:
+          path: spec.variables[?(@.name == "capped")].expression
+          pattern: '"max-children" in variables.config.data'
+
+  - it: accepts only a positive integer of at most 9 digits as the limit
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "validLimit")].expression
+          value: variables.raw.matches('^[1-9][0-9]{0,8}$')
+
+  - it: counts SelfserviceKrateo cluster-wide at the request's version, skipping objects being deleted
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "count")].expression
+          value: >-
+            dyn(resource.List(string(object.apiVersion), "selfservicekrateoes", "").items)
+            .filter(i, !has(i.metadata.deletionTimestamp)).size()
+
+  - it: refuses an invalid admin value first, then a create at or over the limit
+    asserts:
+      - lengthEqual:
+          path: spec.validations
+          count: 2
+      - equal:
+          path: spec.validations[0].expression
+          value: "!variables.capped || variables.validLimit"
+      - matchRegex:
+          path: spec.validations[0].message
+          pattern: ^the platform configuration is invalid
+      - equal:
+          path: spec.validations[1].expression
+          value: "!variables.capped || variables.count < variables.limit"
+      - matchRegex:
+          path: spec.validations[1].messageExpression
+          pattern: '^"the platform is at capacity: " \+ string\(variables.count\) \+ " of " \+ string\(variables.limit\) \+ " Krateo instances are running. Ask a platform admin for room, or delete one of yours."$'
+
+  - it: follows a relocated platform ConfigMap
+    set:
+      platformConfig:
+        namespace: platform-config
+        name: caps
+        key: children
+    asserts:
+      - contains:
+          path: spec.variables
+          content:
+            name: config
+            expression: dyn(resource.Get("v1", "configmaps", "platform-config", "caps"))
+      - matchRegex:
+          path: spec.variables[?(@.name == "capped")].expression
+          pattern: '"children" in variables.config.data'
+      - matchRegex:
+          path: spec.validations[0].message
+          pattern: platform-config/caps key children

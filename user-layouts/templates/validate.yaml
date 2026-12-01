@@ -1,0 +1,6 @@
+{{- /*
+  The values these templates cannot work without, enforced here and not by a nested `required` in
+  values.schema.json (an installer copies that schema into its own CRD, where a nested `required`
+  the CR does not satisfy fails the whole umbrella render). Renders nothing.
+*/ -}}
+{{- include "user-layouts.validate" . }}

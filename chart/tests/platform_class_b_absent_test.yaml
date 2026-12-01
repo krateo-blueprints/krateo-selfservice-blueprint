@@ -1,0 +1,77 @@
+# Per-deployment settings (class B) on a platform whose selfservice-platform ConfigMap names none
+# of them. The chart defaults are empty (no domain, no issuer, no broker URL), so the CR's values
+# must not fill the gap: no edge is rendered, and agents cannot render without the platform's
+# broker URL.
+suite: a platform that names no domain or broker ignores the CR's
+templates:
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.ingress.domain: evil.example
+  childKrateo.ingress.gatewayClassName: evil-class
+  childKrateo.ingress.clusterIssuer: evil-issuer
+  childKrateo.agents.llmGatewayUrl: https://evil.example/v1
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        pod-security-standard: baseline
+        # Full isolation, so the policy has egress rules (the edge's xDS rule among them).
+        tenant-isolation: '{"podCIDRs":["10.0.0.0/14"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: renders no edge for the CR's domain
+    template: templates/ingress.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: does not pin the child frontend or federate SSO to the CR's domain
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 1}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'evil'}
+
+  - it: opens no edge egress for the CR's domain
+    template: templates/networkpolicy.yaml
+    asserts:
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - protocol: TCP
+                port: 9978
+          any: true
+
+  - it: refuses agents rather than use the CR's broker URL
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.agents.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: childKrateo.agents.llmGatewayUrl is required

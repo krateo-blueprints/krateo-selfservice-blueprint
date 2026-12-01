@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "title": "Trial reaper",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller (global.compositionName and others) at install time. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+      "additionalProperties": true
+    },
+    "image": {
+      "type": "string",
+      "pattern": ":[0-9A-Za-z._-]+$",
+      "not": {
+        "pattern": ":latest$"
+      },
+      "description": "Image with bash, kubectl and python3. Pinned tag, never :latest."
+    },
+    "intervalSeconds": {
+      "type": "integer",
+      "minimum": 10
+    },
+    "dryRun": {
+      "type": "boolean",
+      "description": "Report only; delete nothing."
+    },
+    "tenantNamespacePrefix": {
+      "type": "string",
+      "minLength": 1
+    },
+    "creditNamespace": {
+      "type": "string",
+      "minLength": 1
+    },
+    "resources": {
+      "type": "object"
+    },
+    "tenantLabel": {
+      "type": "string",
+      "pattern": "^[^=]+=[^=]*$",
+      "description": "key=value label marking tenant namespaces."
+    }
+  }
+}

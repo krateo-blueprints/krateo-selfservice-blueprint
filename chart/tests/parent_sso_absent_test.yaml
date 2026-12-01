@@ -1,0 +1,51 @@
+# Parent SSO (gate 1) is off unless the platform turns it on: a platform ConfigMap with no
+# parent-sso-* key renders no Keycloak object, no GroupMembership and no child OIDCConfig, and a
+# CR cannot turn it on.
+suite: parent SSO absent from the platform ConfigMap
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+tests:
+  - it: renders no Keycloak object and no GroupMembership
+    template: templates/parent-sso.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: gives the child no OIDCConfig, neither as an init-helm entry nor in the init manifests
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 6}
+      - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[5].release.name", pattern: parent-sso}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: OIDCConfig}
+
+  - it: refuses a CR that tries to turn it on
+    template: templates/parent-sso.yaml
+    set:
+      childKrateo.parentSSO.enabled: true
+    asserts:
+      - failedTemplate: {errorPattern: 'parentSSO'}

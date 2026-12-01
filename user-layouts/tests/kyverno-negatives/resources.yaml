@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: alice-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: "alice"
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: svc-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: service
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: "svc"
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: nolabel-clientconfig
+  namespace: krateo-system
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: "nolabel"
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: johndoe-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: "john.doe"
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: alice-clientconfig-stepup
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: "alice"
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: outside-clientconfig
+  namespace: default
+  labels:
+    authn.krateo.io/principal: human
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: "outside"
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+data:
+  e2e: ZHVtbXk=

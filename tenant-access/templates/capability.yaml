@@ -1,0 +1,30 @@
+{{- /*
+One unbound ClusterRole: a rule template, never bound by this chart. It joins the tenant
+reader aggregating role (krateo-capability-roles) through its aggregate-to label. A
+tenant receives it only through the namespaced RoleBinding that the tenant reader
+binding policy generates in that tenant's own namespace, so the grant never leaves the
+namespace. The labels and annotations follow the krateo-capability-roles convention,
+so it also appears in the capability catalog.
+
+Verbs are fixed to get/list/watch here and are not configurable.
+*/}}
+{{- $c := .Values.capability }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-capability-{{ $c.id }}
+  labels:
+    krateo.io/capability: "true"
+    krateo.io/capability-id: {{ $c.id | quote }}
+    {{- range $c.aggregateTo }}
+    rbac.krateo.io/aggregate-to-{{ . }}: "true"
+    {{- end }}
+  annotations:
+    krateo.io/title: {{ $c.title | default $c.id | quote }}
+    krateo.io/enforcement: rbac
+rules:
+{{- range $c.rules }}
+  - apiGroups: {{ toJson .apiGroups }}
+    resources: {{ toJson .resources }}
+    verbs: [get, list, watch]
+{{- end }}

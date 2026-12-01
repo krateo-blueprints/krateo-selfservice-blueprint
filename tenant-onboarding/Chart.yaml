@@ -1,0 +1,18 @@
+apiVersion: v2
+# Tenant onboarding: a PLATFORM singleton, installed once on the parent (not per tenant).
+# One Kyverno GeneratingPolicy turns a human's authn session Secret into a tenant namespace
+# with its composition Role, RoleBinding, LimitRange and ResourceQuota. It replaces the
+# hand-applied ClusterPolicy tenant-namespace-on-login; see docs/tenant-onboarding.md for the
+# design and the handover. Released by this repo's release workflow alongside selfservice-krateo.
+name: tenant-onboarding
+description: Kyverno GeneratingPolicy that onboards human sign-ins as tenant namespaces, and can never delete one.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - tenant
+  - onboarding
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

@@ -1,0 +1,81 @@
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{/* The tenant's daily LLM budget alert. One alert-provider Alert per tenant, in the parent
+     broker namespace (krateo-system) next to the platform's other alerts, so platform admins see
+     every tenant's budget and the tenant, who holds no rights there, cannot edit or delete it.
+
+     It sums the USD cost the parent LLM gateway logs for each of this tenant's calls
+     (agw.ai.usage.cost.total on the access-log line, which also carries tenant="<instanceName>"
+     from the gateway key's metadata, rendered in vcluster.yaml) over one day, and fires above the
+     tenant plan's daily limit. A day is the longest window HyperDX alerts support.
+
+     The limit is a platform setting, never a chart value: the admin-owned ConfigMap
+     <brokerNs>/selfservice-platform holds llm-budget-daily-usd-<plan> (e.g.
+     llm-budget-daily-usd-trial). No key for the tenant's plan => no alert. The plan comes from
+     selfservice-krateo.plan, the same resolution that sets the gateway key's credit bucket, so
+     the alert always matches the bucket the tenant is metered against.
+
+     Needs alert-provider >= 0.2.51 (value + aggregation on log alerts). */}}
+{{- $agents := .Values.childKrateo.agents | default dict -}}
+{{- if $agents.enabled -}}
+{{-   $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
+{{-   $plan := include "selfservice-krateo.plan" . -}}
+{{-   $platform := dict -}}
+{{-   with (lookup "v1" "ConfigMap" $brokerNs "selfservice-platform") -}}
+{{-     $platform = .data | default dict -}}
+{{-   end -}}
+{{-   $limit := include "selfservice-krateo.platformKey" (list $ $platform (printf "llm-budget-daily-usd-%s" $plan)) -}}
+{{/*  The gateway's log service name is platform configuration too (key llm-gateway-service),
+      never a CR value: tenants edit this CR, and the name is written into the alert's filter. */}}
+{{-   $gatewayService := include "selfservice-krateo.platformKey" (list $ $platform "llm-gateway-service") | default "krateo-gateway" -}}
+{{/*  Fail closed. Once the platform configures budgets (any llm-budget-daily-usd-* key), a plan
+      with no limit is refused rather than left unalerted. On a platform the plan is admin-set
+      (selfservice-krateo.plan ignores the CR there), so a missing key is a configuration gap, e.g.
+      a tenant-plans entry naming a plan with no limit, and it must surface rather than silently
+      drop that tenant's budget. */}}
+{{-   $budgetsConfigured := false -}}
+{{-   range $k, $_ := $platform -}}
+{{-     if hasPrefix "llm-budget-daily-usd-" $k -}}{{- $budgetsConfigured = true -}}{{- end -}}
+{{-   end -}}
+{{-   if and $budgetsConfigured (not $limit) -}}
+{{-     fail (printf "%s/selfservice-platform has no llm-budget-daily-usd-%s: plan %q has no daily LLM budget" $brokerNs $plan $plan) -}}
+{{-   end -}}
+{{-   if $limit -}}
+{{-     $tenant := required "instanceName is required for the LLM budget alert" .Values.instanceName -}}
+{{/*    The tenant name is written into the alert's ClickHouse filter, and tenants author this CR:
+        refuse anything that is not a plain DNS label (the schema enforces the same). */}}
+{{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant) -}}
+{{-       fail (printf "instanceName %q must be a lowercase DNS label for the LLM budget alert" $tenant) -}}
+{{-     end -}}
+{{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $gatewayService) -}}
+{{-       fail (printf "%s/selfservice-platform llm-gateway-service must be a lowercase DNS label, got %q" $brokerNs $gatewayService) -}}
+{{-     end -}}
+{{-     if not (regexMatch "^[0-9]+(\\.[0-9]+)?$" (toString $limit)) -}}
+{{-       fail (printf "%s/selfservice-platform llm-budget-daily-usd-%s must be a number of USD, got %q" $brokerNs $plan (toString $limit)) -}}
+{{-     end -}}
+{{/*    thresholdType above compares sum >= threshold, so a limit of 0 would fire for every tenant
+        on every evaluation, spend or not: a permanently firing alert, worse than none. */}}
+{{-     if le (float64 $limit) 0.0 -}}
+{{-       fail (printf "%s/selfservice-platform llm-budget-daily-usd-%s must be greater than 0, got %q" $brokerNs $plan (toString $limit)) -}}
+{{-     end }}
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: llm-budget-{{ $tenant }}
+  namespace: {{ $brokerNs }}
+  labels:
+    krateo.io/tenant: {{ $tenant | quote }}
+    llm.krateo.io/plan: {{ $plan | quote }}
+spec:
+  displayName: {{ printf "LLM spend of tenant %s" $tenant | quote }}
+  where: >-
+    ServiceName = '{{ $gatewayService }}'
+    AND Body LIKE '%tenant="{{ $tenant }}"%'
+    AND Body LIKE '%agw.ai.usage.cost.total=%'
+  value: toFloat64OrZero(extract(Body, 'agw\\.ai\\.usage\\.cost\\.total=([0-9.]+)'))
+  aggregation: sum
+  interval: 1d
+  threshold: {{ $limit }}
+  thresholdType: above
+  message: {{ printf "Tenant %s spent more than %s USD of LLM in a day (plan %s)." $tenant (toString $limit) $plan | quote }}
+{{-   end -}}
+{{- end -}}

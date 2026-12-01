@@ -1,0 +1,50 @@
+{{/*
+No hostPath volume in a tenant host namespace (docs/hostile-tenant-review.md).
+
+vcluster's syncer writes each child's pods into the tenant's host namespace, and a Role that grants
+a tenant pod creation there (one bad Role is enough) would let it mount a node path. This policy is
+the host-side floor under that: the Pod itself is refused, so every route to a pod is covered,
+whether it is created directly or by a Deployment, DaemonSet, StatefulSet, Job or CronJob
+controller (those show a FailedCreate event on the controller). Workload templates are not matched
+separately: the Pod is the object that reaches the node, a list of kinds can never be complete
+(custom workload kinds), and a second copy of the rule would be a second place to get wrong.
+
+Tenant namespaces are selected by the label in .Values.tenantNamespaceLabel on the BINDING
+(namespaceSelector), never by a name prefix. Platform namespaces (krateo-system, kube-system, a
+tenant-logs namespace) do not carry it, so nothing there is evaluated.
+
+Pods only, CREATE and UPDATE. pods/ephemeralcontainers is not matched: an ephemeral container
+cannot add a volume, only mount one the pod already has. pods/status (the kubelet) is not matched
+either, so a pod that already exists can still be reported on and deleted.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-no-hostpath
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: >-
+        !has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))
+      message: "hostPath volumes are not allowed in tenant namespaces"
+      messageExpression: >-
+        "hostPath volumes are not allowed in tenant namespaces (volume " +
+        object.spec.volumes.filter(v, has(v.hostPath)).map(v, v.name).join(", ") + ")"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-no-hostpath
+spec:
+  policyName: krateo-tenant-no-hostpath
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{ .Values.tenantNamespaceLabel.key | quote }}: {{ .Values.tenantNamespaceLabel.value | quote }}

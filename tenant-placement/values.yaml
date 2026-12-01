@@ -1,0 +1,6 @@
+# The admin-owned ConfigMap that designates trusted tenants: one key per tenant host namespace,
+# e.g. `tenant-acme: ""`. A designated tenant's pool nodes carry the label and taint
+# krateo.io/trusted-tenant=<namespace> (NoSchedule). Tenants cannot write in this namespace.
+trustConfigMap:
+  name: tenant-trust
+  namespace: krateo-system

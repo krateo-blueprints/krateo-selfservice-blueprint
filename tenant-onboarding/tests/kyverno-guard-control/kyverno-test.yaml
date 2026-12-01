@@ -1,0 +1,18 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-onboarding-guard-control
+policies:
+- policy.yaml
+resources:
+- resources.yaml
+context: context.yaml
+variables: values.yaml
+results:
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - mallory-clientconfig
+  generatedResource: mallory.yaml
+  result: pass

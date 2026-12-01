@@ -1,0 +1,74 @@
+# The rendered policy and binding. The CEL itself is proved against a real apiserver by
+# hack/hostpath-proof.sh (helm-unittest cannot run CEL).
+suite: tenant hostPath floor
+templates:
+  - templates/hostpath.yaml
+tests:
+  - it: renders one policy and one binding
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: ValidatingAdmissionPolicy
+        documentIndex: 0
+      - isKind:
+          of: ValidatingAdmissionPolicyBinding
+        documentIndex: 1
+
+  - it: the policy is native, fail-closed and matches Pod CREATE and UPDATE only
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: apiVersion
+          value: admissionregistration.k8s.io/v1
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["CREATE", "UPDATE"]
+              resources: ["pods"]
+      - notExists:
+          path: spec.matchConditions
+      - equal:
+          path: spec.validations[0].message
+          value: hostPath volumes are not allowed in tenant namespaces
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "has\\(v\\.hostPath\\)"
+
+  - it: the binding denies, and selects tenant namespaces by label, not by name
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.policyName
+          value: krateo-tenant-no-hostpath
+      - equal:
+          path: spec.validationActions
+          value: ["Deny"]
+      - equal:
+          path: spec.matchResources.namespaceSelector
+          value:
+            matchLabels:
+              krateo.io/tenant: "true"
+      - notExists:
+          path: spec.matchResources.namespaceSelector.matchExpressions
+      - notExists:
+          path: spec.matchResources.resourceRules
+      - notExists:
+          path: spec.paramRef
+
+  - it: the label is the one both onboarding paths set, overridable
+    documentIndex: 1
+    set:
+      tenantNamespaceLabel:
+        key: example.test/tenant
+        value: "yes"
+    asserts:
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value:
+            example.test/tenant: "yes"

@@ -1,0 +1,126 @@
+{{- $ns := .Release.Namespace }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trial-reaper-scripts
+  namespace: {{ $ns }}
+data:
+  trial-reaper.sh: |
+{{ .Files.Get "files/trial-reaper.sh" | indent 4 }}
+  trial-teardown.sh: |
+{{ .Files.Get "files/trial-teardown.sh" | indent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: trial-reaper
+  namespace: {{ $ns }}
+---
+# Cluster-wide: trials are tenant namespaces; drain is checked by label across all
+# namespaces. The scripts refuse any namespace without tenantLabel or tenantNamespacePrefix.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: trial-reaper
+rules:
+  - apiGroups: ["composition.krateo.io"]
+    resources: ["selfservicekrateoes"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["list", "delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: trial-reaper
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: trial-reaper
+subjects:
+  - kind: ServiceAccount
+    name: trial-reaper
+    namespace: {{ $ns }}
+---
+# In the gateway namespace only: revoking a trial's LLM client keys and its user's session Secrets
+# (Secrets), reading the trial configuration (tenant-onboarding, tenant-plans) and recording
+# expired tenants in trial-ledger (ConfigMaps).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: trial-reaper-credit
+  namespace: {{ .Values.creditNamespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: trial-reaper-credit
+  namespace: {{ .Values.creditNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: trial-reaper-credit
+subjects:
+  - kind: ServiceAccount
+    name: trial-reaper
+    namespace: {{ $ns }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trial-reaper
+  namespace: {{ $ns }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: trial-reaper } }
+  template:
+    metadata:
+      labels: { app: trial-reaper }
+      annotations:
+        checksum/scripts: {{ printf "%s%s" (.Files.Get "files/trial-reaper.sh") (.Files.Get "files/trial-teardown.sh") | sha256sum }}
+    spec:
+      serviceAccountName: trial-reaper
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: reaper
+          image: {{ .Values.image | quote }}
+          command: ["/bin/bash", "/scripts/trial-reaper.sh"]
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: RECONCILE_INTERVAL, value: {{ .Values.intervalSeconds | quote }} }
+            - { name: DRY_RUN, value: {{ .Values.dryRun | quote }} }
+            - { name: TENANT_NS_PREFIX, value: {{ .Values.tenantNamespacePrefix | quote }} }
+            - { name: TENANT_LABEL, value: {{ .Values.tenantLabel | quote }} }
+            - { name: CREDIT_NS, value: {{ .Values.creditNamespace | quote }} }
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: scripts
+          configMap: { name: trial-reaper-scripts, defaultMode: 0555 }
+        - name: tmp
+          emptyDir: {}

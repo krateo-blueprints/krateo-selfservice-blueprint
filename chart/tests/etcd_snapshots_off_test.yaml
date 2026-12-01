@@ -1,0 +1,40 @@
+# The platform names no class.
+suite: etcd snapshots, off unless the platform asks
+templates:
+  - templates/etcd-snapshots.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  datastore: etcd
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "snapshot.storage.k8s.io/v1/VolumeSnapshotClass":
+      gvr: {group: snapshot.storage.k8s.io, version: v1, resource: volumesnapshotclasses}
+      namespaced: false
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: acme-etcd, namespace: tenant-acme}
+    - apiVersion: snapshot.storage.k8s.io/v1
+      kind: VolumeSnapshotClass
+      metadata: {name: etcd-delete}
+      driver: pd.csi.storage.gke.io
+      deletionPolicy: Delete
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: { ingress-domain: x.test }
+tests:
+  - it: renders nothing
+    asserts:
+      - hasDocuments: {count: 0}

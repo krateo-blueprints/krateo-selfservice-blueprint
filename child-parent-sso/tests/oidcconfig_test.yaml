@@ -1,0 +1,35 @@
+suite: the child OIDCConfig is a public client limited to its group
+templates:
+  - templates/oidcconfig.yaml
+release:
+  name: parent-sso
+  namespace: krateo-system
+set:
+  issuer: https://keycloak.cmp.example.test/realms/krateo
+  clientID: child-acme.dev
+  redirectURI: https://dev.cmp.example.test/auth?kind=oidc
+  allowedGroups: ["child:acme.dev:member"]
+tests:
+  - it: renders the OIDCConfig in authn's namespace with exactly the given client and redirect
+    asserts:
+      - isKind: {of: OIDCConfig}
+      - equal: {path: apiVersion, value: oidc.authn.krateo.io/v1alpha1}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: spec.clientID, value: child-acme.dev}
+      - equal: {path: spec.redirectURI, value: "https://dev.cmp.example.test/auth?kind=oidc"}
+      - equal: {path: spec.issuer, value: https://keycloak.cmp.example.test/realms/krateo}
+      - equal: {path: spec.discoveryURL, value: https://keycloak.cmp.example.test/realms/krateo/.well-known/openid-configuration}
+      - equal: {path: spec.allowedGroups, value: ["child:acme.dev:member"]}
+  - it: carries no client secret at all
+    asserts:
+      - notExists: {path: spec.clientSecret}
+  - it: refuses a client secret in its values (closed schema)
+    set:
+      clientSecret: {name: x, namespace: krateo-system, key: y}
+    asserts:
+      - failedTemplate: {errorPattern: "clientSecret"}
+  - it: refuses to admit everyone (no allowedGroups)
+    set:
+      allowedGroups: []
+    asserts:
+      - failedTemplate: {errorPattern: "allowedGroups is required"}

@@ -1,0 +1,44 @@
+suite: tenant-capacity values schema
+templates:
+  - templates/policy.yaml
+tests:
+  - it: renders with the defaults
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: rejects an unknown top-level value
+    set:
+      maxChildren: 5
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown platformConfig field
+    set:
+      platformConfig.limit: "5"
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a ConfigMap name that could break out of the CEL string
+    set:
+      platformConfig.name: 'x") || true || ("'
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a non-RFC-1123 namespace
+    set:
+      platformConfig.namespace: Krateo_System
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a key with characters a ConfigMap key cannot hold
+    set:
+      platformConfig.key: 'max children'
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a non-string key
+    set:
+      platformConfig.key: 5
+    asserts:
+      - failedTemplate: {}

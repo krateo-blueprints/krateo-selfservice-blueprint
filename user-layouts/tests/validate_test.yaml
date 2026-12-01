@@ -1,0 +1,19 @@
+suite: values the templates need (enforced in the template, not by a nested schema `required`)
+templates:
+  - templates/validate.yaml
+tests:
+  - it: the chart defaults pass and render nothing
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a removed namespace fails, naming it
+    set: {namespace: null}
+    asserts:
+      - failedTemplate: {errorPattern: "namespace is required"}
+  - it: a removed kyvernoRbac key fails, naming it
+    set: {kyvernoRbac: {backgroundControllerSecretRead: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "kyvernoRbac.backgroundControllerSecretRead is required"}
+  - it: a namespace that is not a DNS label is refused by the schema
+    set: {namespace: "Not_A_Label"}
+    asserts:
+      - failedTemplate: {errorPattern: "namespace"}

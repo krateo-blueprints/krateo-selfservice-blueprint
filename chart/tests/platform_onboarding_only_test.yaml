@@ -1,0 +1,84 @@
+# Platform ownership of the tenant-sensitive inputs, tested against a FAKED parent cluster.
+#
+# Every input below is resolved by `lookup`, which `helm template` turns off: rendered without a
+# cluster the chart always takes its standalone branch and honours the CR, so a plain render
+# would stay green if these protections were reverted. kubernetesProvider fakes the cluster, so
+# the platform branch actually runs. One suite per faked cluster.
+#
+# The CR is hostile throughout: it asks for a bigger plan, redirects the broker namespace and
+# names a Secret in kube-system for the child's pull token. Tenants hold update/patch on their
+# SelfserviceKrateo; on a platform none of that may take effect.
+suite: tenant-onboarding alone makes a platform
+templates:
+  - templates/vcluster.yaml
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.plan: standard
+  childKrateo.agents.parentBrokerNamespace: attacker-ns
+  childKrateo.agents.registryPull.secretName: victim
+  childKrateo.agents.registryPull.secretNamespace: kube-system
+  childKrateo.agents.registryPull.secretKey: token
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data:
+        default-llm-plan: "basic"
+    # The tenant's host namespace, carrying a trial duration so the child's tenant-trial ConfigMap
+    # (which records the resolved plan) renders even with agents off.
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+        annotations: {trial.krateo.io/duration-hours: "24"}
+    # What the hostile CR points at. Its value must never reach the child.
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: victim, namespace: kube-system}
+      data: {token: ////////////}
+tests:
+  # No selfservice-platform ConfigMap, so the platform names no broker URL. tenant-onboarding alone
+  # makes this a platform, so the CR's llmGatewayUrl is not used either: agents cannot render.
+  - it: ignores the CR's broker URL on a platform anchored only by tenant-onboarding
+    template: templates/vcluster.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: childKrateo.agents.llmGatewayUrl is required
+
+  - it: anchors the broker in krateo-system and uses onboarding's default plan
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.agents.enabled: false
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: 'name: tenant-trial\n  namespace: krateo-system\ndata:\n  expiresAt: "2026-11-02T00:00:00Z"\n  plan: "basic"'

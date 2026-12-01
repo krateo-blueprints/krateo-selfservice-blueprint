@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["platformConfig"],
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller (global.compositionName and others) at install time. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+      "additionalProperties": true
+    },
+    "platformConfig": {
+      "type": "object",
+      "title": "Platform ConfigMap",
+      "description": "The admin-owned ConfigMap holding the maximum number of child Krateo instances.",
+      "additionalProperties": false,
+      "required": ["namespace", "name", "key"],
+      "properties": {
+        "namespace": {"type": "string", "title": "Namespace", "description": "Namespace of the ConfigMap; must be one tenants cannot write.", "default": "krateo-system", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+        "name": {"type": "string", "title": "Name", "description": "ConfigMap name.", "default": "selfservice-platform", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 253},
+        "key": {"type": "string", "title": "Key", "description": "Data key holding the limit as a positive integer string. Absent means no cap.", "default": "max-children", "pattern": "^[-._a-zA-Z0-9]+$", "maxLength": 253}
+      }
+    }
+  }
+}

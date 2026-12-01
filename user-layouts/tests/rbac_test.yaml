@@ -1,0 +1,111 @@
+suite: user-layouts rbac
+templates:
+  - templates/rbac.yaml
+tests:
+  - it: renders nothing while disabled
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: grants the background controller the generated kinds in the layouts namespace only, with no delete
+    set:
+      enabled: true
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: krateo-user-layouts
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, list, watch, create, update, patch]
+            - apiGroups: [rbac.authorization.k8s.io]
+              resources: [roles, rolebindings]
+              verbs: [get, list, watch, create, update, patch]
+
+  - it: binds that Role to Kyverno's background service account, not to a person
+    set:
+      enabled: true
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: RoleBinding
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: kyverno-background-controller
+              namespace: kyverno
+
+  - it: the two cluster-scoped grants are read-only Secret reads aggregated into Kyverno
+    set:
+      enabled: true
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]
+          value: "true"
+        documentIndex: 2
+      - equal:
+          path: metadata.labels["rbac.kyverno.io/aggregate-to-reports-controller"]
+          value: "true"
+        documentIndex: 3
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [secrets]
+              verbs: [get, list, watch]
+        documentIndex: 2
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [secrets]
+              verbs: [get, list, watch]
+        documentIndex: 3
+
+  - it: no ClusterRoleBinding exists and no ClusterRole is bound to a User; no rule anywhere deletes
+    set:
+      enabled: true
+    asserts:
+      - hasDocuments:
+          count: 4
+      - notEqual: {path: kind, value: ClusterRoleBinding}
+        documentIndex: 0
+      - notEqual: {path: kind, value: ClusterRoleBinding}
+        documentIndex: 1
+      - notEqual: {path: kind, value: ClusterRoleBinding}
+        documentIndex: 2
+      - notEqual: {path: kind, value: ClusterRoleBinding}
+        documentIndex: 3
+      - equal: {path: kind, value: ClusterRole}
+        documentIndex: 2
+      - equal: {path: kind, value: ClusterRole}
+        documentIndex: 3
+      - notContains:
+          path: subjects
+          content: {kind: User}
+        documentIndex: 1
+      - notContains:
+          path: rules
+          content: {apiGroups: [""], resources: [configmaps], verbs: [delete]}
+        documentIndex: 0
+      - notMatchRegex:
+          path: rules[0].verbs[0]
+          pattern: delete
+        documentIndex: 0
+
+  - it: the Secret-read workarounds can be turned off
+    set:
+      enabled: true
+      kyvernoRbac.reportsControllerSecretRead: false
+      kyvernoRbac.backgroundControllerSecretRead: false
+    asserts:
+      - hasDocuments:
+          count: 2

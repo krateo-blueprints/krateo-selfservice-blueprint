@@ -1,0 +1,69 @@
+# builder-gate 1.8.132 refuses an empty `instances`, so a child with the agent fleet on must
+# receive them in the child installer's componentValues. With the fleet off builder-gate is not
+# installed and nothing is written for it.
+suite: a child with Autopilot gets builder-gate instances
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: renders the three default instances when agents are on
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  builder-gate:\n    instances: \[\{"builders":\["portal-builder"\],"name":"portal-builder"\},\{"builders":\["blueprint-builder"\],"name":"blueprint-builder"\},\{"builders":\["controller-builder"\],"name":"controller-builder"\}\]'
+
+  - it: honours an override
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+      childKrateo.agents.builderGate.instances:
+        - name: only-one
+          builders: [portal-builder]
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'builder-gate:\n    instances: \[\{"builders":\["portal-builder"\],"name":"only-one"\}\]'
+
+  - it: an empty list renders the three defaults
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+      childKrateo.agents.builderGate.instances: []
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  builder-gate:\n    instances: \[\{"builders":\["portal-builder"\],"name":"portal-builder"\},\{"builders":\["blueprint-builder"\],"name":"blueprint-builder"\},\{"builders":\["controller-builder"\],"name":"controller-builder"\}\]'
+
+  - it: renders nothing for builder-gate when agents are off
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'builder-gate'
+
+  # The gate is the chart's effective coreAgents (agents.enabled), not the features.coreAgents
+  # value, which the chart only prints into the child's values.
+  - it: renders nothing for builder-gate when only features.coreAgents is set
+    set:
+      childKrateo.features.coreAgents: true
+      childKrateo.agents.enabled: false
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'builder-gate'

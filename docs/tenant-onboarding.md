@@ -1,0 +1,238 @@
+---
+type: Decision
+title: Tenant onboarding (a human sign-in becomes a tenant namespace, which no policy can delete)
+description: The tenant-onboarding platform chart, a Kyverno GeneratingPolicy that turns a human's authn session Secret into tenant-<username-label> with its RBAC and quota, never deletes a tenant, and replaces the hand-applied ClusterPolicy tenant-namespace-on-login.
+tags: [onboarding, tenant, kyverno, generatingpolicy, authn, platform]
+timestamp: 2026-11-12T00:00:00Z
+---
+
+# Tenant onboarding
+
+## Why
+
+Tenant namespaces used to come from a hand-applied Kyverno ClusterPolicy,
+`tenant-namespace-on-login` (`kyverno.io/v1`, deprecated in Kyverno 1.19). It had four problems:
+
+- **It onboarded every identity.** Service identities (authn, installer-core-provider,
+  snowplow-seed, every core-provider mapping) and admins got tenants too.
+- **It named the namespace after the session Secret.** authn#140 names that Secret after the
+  exact username, dots included (`john.doe-clientconfig`). A namespace name cannot hold a dot.
+  During the migration one person can also hold two Secrets, the legacy `johndoe-clientconfig`
+  and the exact one.
+- **It could delete every tenant.** Its rules use `synchronize: true`. Deleting a session Secret
+  deletes that tenant, and deleting the policy deletes all of them.
+- **No chart owned it.** Its generate rules are immutable once it is live.
+
+## How
+
+The `tenant-onboarding` chart (`oci://ghcr.io/krateo-blueprints/charts/tenant-onboarding`) is a
+**platform singleton**. It is off by default (`enabled: false`) and renders:
+
+- GeneratingPolicy `krateo-tenant-onboarding` (`policies.kyverno.io/v1`);
+- ClusterRole `krateo-tenant-onboarding:kyverno-background`, aggregated into Kyverno's
+  background controller. It has **no delete verb**;
+- ClusterRole `krateo-tenant-onboarding:kyverno-reports`, which grants Secret read. Kyverno 1.19.2
+  reports a GeneratingPolicy ready only if its reports controller can read the trigger kind
+  (kyverno/kyverno#18351). Turn it off with `kyvernoRbac.reportsControllerSecretRead: false`.
+
+### Who is onboarded
+
+The trigger is authn's session Secret in `krateo-system`, on CREATE or UPDATE (every sign-in) and
+on every background scan (`generateExisting`, hourly by default). A Secret is onboarded only if
+**all** of these hold. Anything else is skipped (fail-closed):
+
+| Check | Source (authn#140) |
+|---|---|
+| label `authn.krateo.io/principal=human` | authn: basic/ldap/oauth/oidc are `human`; SA mappings are `service`, `agent` or `controller` |
+| label `authn.krateo.io/username-label` present, a DNS label of at most 56 characters | authn: plumbing `usernames.Bounded(username, 56)` |
+| name = annotation `authn.krateo.io/username` + `-clientconfig` | authn: the exact username, taken from the certificate CN |
+| annotation `authn.krateo.io/groups` (one per line) includes a `tenantGroups` entry | authn (default `tenants`), so admins are skipped |
+| a plain username's label equals the username | a consistency check on authn's stamp |
+| the Secret name is at most 63 characters (a username of at most 50) | Kyverno 1.19.2 labels every generated object with the untruncated trigger name (`pkg/cel/libs/context.go:418`); a longer one would fail every write and retry forever |
+
+The **canonical-name rule** gives each person exactly one tenant. A legacy Secret
+(`johndoe-clientconfig` holding `john.doe`) never onboards. Deleting a legacy Secret therefore
+touches no tenant.
+
+**Legacy tenants bind the name-derived user.** The legacy policy took the RoleBinding subject from
+the Secret's name, so john.doe's legacy `johndoe-clientconfig` produced `tenant-johndoe` bound to
+user `johndoe`. A different person who later signs in as `johndoe` holds that legacy tenant through
+the old binding. This policy neither causes nor repairs it: it never touches a namespace it did not
+generate. Wherever a legacy Secret's name differs from its real username, rebind or retire that
+legacy tenant before the derived name can be claimed.
+
+### What is generated
+
+| Object | Content |
+|---|---|
+| Namespace `tenant-<username-label>` | label `krateo.io/tenant=true`; label `krateo.io/tenant-user=<username>` when it fits (≤63); annotation `krateo.io/tenant-username=<username>` (the source of truth) |
+| Role `tenant-composition-role` | `role.rules` (composition.krateo.io read/write, templates.krateo.io read, and the service desk: create/read `zendeskrequests`, read `zendeskrequestconfigurations`) |
+| RoleBinding `tenant-composition-rolebinding` | subject `User <exact username>` |
+| LimitRange `tenant-default-requests` | `limitRange.defaultRequest` |
+| ResourceQuota `tenant-quota` | `resourceQuota.hard` (requests only) |
+
+`Bounded(u, 56)` behaves as follows:
+- It returns `u` itself when `u` is a DNS label of at most 56 characters with no `--`. This covers
+  every existing tenant, so no tenant is renamed.
+- Otherwise it returns a prefix, then `--`, then 12 hex digits of sha256(u):
+  - `john.doe` becomes `john-doe--30f69670bba2`;
+  - 57 × `a` becomes 42 × `a` + `--f13b2d724659`.
+
+Plain results never contain `--` and hashed results always do, so they never collide. The hash
+has one implementation, in plumbing; the policy only reads the label.
+
+**Consumers never derive a namespace name.** They select `krateo.io/tenant=true` and read
+`krateo.io/tenant-username`.
+
+### Quota for an etcd child's rollout
+
+A child created with `datastore: etcd` runs its control plane as a Deployment. vcluster 0.36 rolls
+it with `maxSurge: 1, maxUnavailable: 0`, so an upgrade needs a second control-plane pod beside the
+old one. The tenant quota (`requests.cpu` 14, about 12.8 in use) refused that pod, and the rollout
+sat at a quota refusal indefinitely. The quota now includes room for it.
+
+- **Where.** In the `tenant-quota` this policy generates. A second ResourceQuota would not help, since
+  every quota applies and none can raise another's limit.
+- **How the policy knows a child is on etcd.** From what is deployed in the tenant namespace, not
+  from the composition's `datastore` field (an older served version prunes that field; the
+  selfservice chart already lets the namespace decide). An etcd child is a Deployment `<child>` with
+  a StatefulSet `<child>-etcd` beside it, **and** a Helm release Secret `sh.helm.release.v1.<child>.vN`
+  in the same namespace. A SQLite child is only a StatefulSet.
+- **Why a tenant can't fake one.** Names alone would let anyone who can create a Deployment raise the
+  quota (a template asking for 1000 CPU, no replicas, plus an empty `<child>-etcd` StatefulSet), so a
+  child counts only when a Helm release Secret named for it exists. A tenant holds no verb on Secrets
+  (`role.rules`), and the tenant reader guard refuses any grant of them, so only the composition
+  controller (which installs the control plane through Helm) writes that Secret. Measured on the
+  demo cluster with access reviews as a tenant user in its own namespace: create, get, list, patch,
+  update and delete on secrets are all refused, while `create selfservicekrateoes`, the control,
+  is allowed. Only its type and name
+  are read, never its data. The composition object (`vclusters.composition.krateo.io`) is not used:
+  the tenant Role has `*` on `composition.krateo.io`, so a tenant can create one itself, and listing it
+  needs its served version (a version bump would silently stop counting) and its CRD (on a parent
+  without it every sign-in would fail). **To verify on a live cluster:** a real etcd child has a Secret
+  of type `helm.sh/release.v1` named `sh.helm.release.v1.<child>.v<N>` in its namespace; if the
+  composition controller stores releases elsewhere the surge never applies and the quota stays at the
+  base size (the safe direction).
+- **Per etcd child, not per tenant.** Children can roll at the same time, and each needs its own
+  surge pod. A tenant with N etcd children gets N surge pods.
+- **How much.** One pod per etcd child, sized by reading the control-plane Deployment's own pod
+  template: the larger of the sum of its containers' requests and its largest init container, with a
+  container that sets no request charged the LimitRange default. Each child then adds the smaller of
+  that and `resourceQuota.etcdSurge.max` (default 2250m CPU and 320Mi: the control plane's own 2 CPU
+  and 256Mi plus 250m and 64Mi, which covers a container with no request being charged the
+  `limitRange.defaultRequest` 50m and 64Mi). The cap bounds what any one child can add, whatever its
+  Deployment says. `requests.cpu`, `requests.memory` and `pods` grow; `persistentvolumeclaims` does not
+  (the surge pod has no disk). `hack/kyverno-test.sh` fails if the cap is below the selfservice chart's
+  control-plane request, so raising one without the other is caught in CI. CPU is converted to
+  millicores and rounded to the nearest one, once per pod (after summing the containers and taking the init maximum, so the result does not depend on how many containers there are). Measured with the Kyverno CLI 1.19.2: with truncation
+  instead, a container at 4007m read as 4006m and one at 32300m as 32299m, while every value from 1m
+  to 3000m read correctly. Under the default cap a surge is at most 2250m, so this only matters when
+  the cap is raised; `tests/kyverno-rounding` runs both values with the cap at 64 CPU.
+- **The default charge comes from `.Values.limitRange.defaultRequest`, not the live LimitRange.** This
+  chart generates both, so they agree; if someone edits a tenant's LimitRange by hand the quota math
+  does not follow it (the next scan restores the LimitRange).
+- **A failed listing is not read as "no child".** Kyverno's CEL has no try, so a failed list
+  (RBAC missing, API down) errors the whole evaluation: nothing is generated or changed on that scan,
+  existing objects stay as they are, and the next sign-in or scan retries. That is visible in
+  Kyverno's policy reports and logs rather than folded into a base quota. It also means a missing
+  `apps` or Secret read grant stops onboarding of new tenants until it is fixed, which is why the
+  grants ship in this chart.
+- **An under-grant is visible.** When a live control plane asks for more than the cap, the quota
+  grows by less than its pod needs and the rollout stalls at a quota refusal. The generated
+  `tenant-quota` therefore carries the annotation `krateo.io/etcd-surge`, one entry per counted
+  child: `child1: cpu 100000m read, 2250m granted; memory ... read, ... granted (CAPPED)`. Read it
+  with `kubectl get resourcequota tenant-quota -n <tenant namespace> -o yaml`. It exists only while
+  an etcd child, or a pair described next, does. Its entries are sorted by text, so the
+  annotation is the same on every scan: the lists the policy reads come back in no fixed order, and an
+  unsorted report flapped in CI, which would have updated the quota on every scan.
+- **Helm is the only supported arrival path.** Every child is a composition, which core-provider
+  installs through Helm, so its control plane always has a release Secret. If a Deployment `<x>` and
+  a StatefulSet `<x>-etcd` exist without one, they are not counted and get no surge. The annotation
+  says so, as `<x>: not counted (no Helm release Secret)`, so a roll that stalls at a quota refusal
+  can be traced to it instead of staying silent.
+- **A tenant with no etcd child** gets `resourceQuota.hard` character for character (tested against the
+  same generated objects as before). `resourceQuota.etcdSurge.enabled: false` turns the growth off.
+- **When the etcd child is deleted**, its Deployment and StatefulSet go, and the next sign-in or
+  background scan regenerates the quota at the base size. It shrinks at the next scan, not at the
+  deletion (a deletion is not a trigger), and a quota below current usage evicts nothing.
+- **Lag at creation.** The quota grows on the first scan after the child's objects exist. The surge
+  matters only at the first upgrade, long after that.
+- **It does not create CPU.** The surge pod also needs a node with room. A refusal by the quota is
+  invisible to the node autoscaler, while a surge pod that passes the quota and finds no node is
+  Pending and makes the autoscaler add one. The rollout then completes on capacity the platform
+  provisions, instead of failing quietly at the quota.
+- **Needs** get/list/watch on `apps` Deployments and StatefulSets (granted in `templates/rbac.yaml`;
+  the Secret read was already there), still no delete verb.
+
+### What it never does
+
+- **It never deletes.** `synchronize` is off. In Kyverno 1.19.2 every GeneratingPolicy path that
+  deletes downstream objects is gated on synchronize:
+  - a trigger is deleted;
+  - an UPDATE makes a trigger stop matching;
+  - stale-set cleanup;
+  - the policy is deleted.
+
+  `orphanDownstreamOnPolicyDelete` is on too. The policy still creates what is missing and updates
+  what it owns on every sign-in and every scan. Revocation and teardown are explicit:
+  identity-lifecycle and the trial-reaper own them.
+- **It never adopts.** Kyverno writes an existing object only if it carries this policy's name and
+  this trigger's UID labels (`pkg/cel/libs/context.go`).
+- **It never squats.** Both Apply calls render nothing when the namespace exists and its
+  `krateo.io/tenant-username` names someone else.
+
+## Handover from `tenant-namespace-on-login`
+
+The order matters. Each step is verified before the next one starts.
+
+1. **Inventory**, read only: classify every session Secret and tenant namespace.
+2. **Orphan.** Add `generate.orphanDownstreamOnPolicyDelete: true` to all five legacy rules. In
+   Kyverno 1.19.2 the field is mutable, and adding it deletes nothing.
+3. **Delete the legacy policy.** Verify that every tenant namespace, its objects and its contents
+   keep their UIDs.
+4. **Roll out authn #140** with its backfill. The backfill must not run while the legacy policy
+   exists: its UPDATEs would fire it.
+5. **Annotate each legacy human tenant namespace** with `krateo.io/tenant-username`.
+6. **Delete the four namespaced objects** of each eligible human tenant. Never delete the namespace.
+7. **Enable this chart.** `generateExisting` regenerates those objects as managed ones.
+8. **Drop `delete` on namespaces from every Kyverno role** (non-aggregated roles only; the
+   aggregated `kyverno:background-controller` follows). Onboarding, restoring a deleted object and
+   deleting this policy all work without it.
+
+The chart **refuses to render while the legacy policy exists** (`refuseWhileLegacyPolicyExists`).
+This is a lookup, so it applies only on a real install.
+
+**Rollback:** never re-apply the legacy policy. Deleting this policy deletes nothing, and
+re-applying it re-manages its own objects.
+
+## Tests
+
+- `helm unittest tenant-onboarding`: the render, the default-off switch, the legacy-policy guard
+  and the RBAC (no delete).
+- `tenant-onboarding/hack/kyverno-test.sh` runs the kyverno CLI (v1.19.2) against the rendered
+  policy. The username-label values are plumbing's pinned `Bounded` vectors. It covers:
+  - who is onboarded: plain, dotted, `--`, a 50-character username (Secret name exactly 63), multi-group;
+  - who is skipped: the legacy pair, admin, service, agent, unlabelled, no username, no groups,
+    step-up, a wrong or malformed label, usernames of 51, 57 and 70 characters;
+  - exactly what is generated;
+  - the ownership guard, as a differential against a control.
+- Mutation-checked: removing any single match condition, or the objectSelector, fails the suite.
+- The 50-character limit was found on a real cluster (the CLI does not validate labels): a 70-character
+  username's Namespace was refused by the API server for its `generate.kyverno.io/trigger-name` label.
+- The handover is proven end to end on disposable GKE clusters with Kyverno 1.19.2, demo's legacy
+  policy and demo's Kyverno roles. Run 2 (2026-11-13, this chart at the PR head, trial-reaper from
+  #110): 41 checks pass, none fail. Each tenant carries a PVC, a ConfigMap and a Deployment, and
+  survival is measured by UID. Covered:
+  - instrument controls: a trigger delete under the legacy policy deletes its tenant, and a
+    non-orphaned policy delete deletes its namespaces (so the hazard is real on the test cluster);
+  - steps 2 and 3: every namespace, object and content keeps its UID across 2 background scans;
+  - with no policy live, a trigger delete and authn's backfill UPDATEs change nothing;
+  - step 7 regenerates the four objects in about 10 s, and the only new tenant is the exact
+    `john.doe`'s;
+  - the onboarding matrix above, live, plus the ownership guard on a pre-existing namespace;
+  - no deletion on a trigger delete, a groups loss or a narrowed `tenantGroups`; a deleted Role and
+    an edited quota are restored within one scan;
+  - deleting and re-creating this policy deletes nothing and re-manages its objects;
+  - the fixed trial-reaper teardown removes the tenant and its Secret, with no recreate over 3 scans;
+  - step 8: the background controller's ServiceAccount cannot delete a namespace, and onboarding,
+    restore and policy delete still pass.

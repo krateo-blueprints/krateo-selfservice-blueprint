@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-8c6976e5b5410415
+  namespace: krateo-user-layouts
+  labels:
+    krateo.io/layout-owner: 8c6976e5b5410415
+  annotations:
+    krateo.io/layout-username: "admin"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dashboard-8c6976e5b5410415
+  namespace: krateo-user-layouts
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  resourceNames:
+  - dashboard-8c6976e5b5410415
+  verbs:
+  - get
+  - update
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dashboard-8c6976e5b5410415
+  namespace: krateo-user-layouts
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dashboard-8c6976e5b5410415
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: "admin"

@@ -1,0 +1,41 @@
+# Deleting a VolumeSnapshot of a Retain class leaves the cloud snapshot: pruning and deletion with the
+# child would delete nothing.
+suite: etcd snapshots, a class that keeps its snapshots is refused
+templates:
+  - templates/etcd-snapshots.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  datastore: etcd
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "snapshot.storage.k8s.io/v1/VolumeSnapshotClass":
+      gvr: {group: snapshot.storage.k8s.io, version: v1, resource: volumesnapshotclasses}
+      namespaced: false
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: acme-etcd, namespace: tenant-acme}
+    - apiVersion: snapshot.storage.k8s.io/v1
+      kind: VolumeSnapshotClass
+      metadata: {name: etcd-delete}
+      driver: pd.csi.storage.gke.io
+      deletionPolicy: Retain
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: { etcd-snapshot-class: etcd-delete }
+tests:
+  - it: refuses, naming the class and its policy
+    asserts:
+      - failedTemplate: {errorPattern: 'VolumeSnapshotClass "etcd-delete" has deletionPolicy Retain; a class with deletionPolicy Delete is required'}

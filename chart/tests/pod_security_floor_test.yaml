@@ -1,0 +1,32 @@
+# Pod-security floor. A tenant is cluster-admin inside their own vcluster, so the only place
+# a privileged / hostNetwork / hostPath pod can be stopped before it reaches a shared host node is
+# the vcluster syncer, configured from the host-side Vcluster spec the tenant cannot touch. These
+# assert the floor is always present and cannot be weakened by a chart value.
+#
+# lookup is disabled under `helm template`, so with no kubernetesProvider the platform branch is
+# off and the default floor (baseline) must still apply. That is the standalone case AND the
+# fail-safe: a lookup that returns nothing must never drop the floor.
+suite: pod-security floor is baseline and cannot be weakened
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: sets podSecurityStandard baseline with no platform ConfigMap (default + fail-safe)
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.policies.podSecurityStandard, value: baseline}
+
+  - it: refuses to let a chart value weaken the floor below baseline
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      vcluster.policies.podSecurityStandard: privileged
+    asserts:
+      - equal: {path: spec.policies.podSecurityStandard, value: baseline}

@@ -1,2 +1,135 @@
 # krateo-selfservice-blueprint
-Self-service Krateo blueprint: provisions an isolated child Krateo (vCluster) with a tenant admin + OpenStack catalog
+
+## What is this
+
+A Krateo blueprint (`SelfServiceKrateo`, `core.krateo.io/v1alpha1`) that provisions an
+**isolated child Krateo** inside a [loft/vcluster](https://github.com/loft-sh/vcluster)
+virtual cluster, seeds a **per-tenant admin user** into that child, and pre-registers the
+**OpenStack catalog blueprint** so the tenant admin can self-serve an OpenStack install
+from their own portal.
+
+The whole virtual control plane and its seeding are declarative — **no Jobs, no container
+images of our own**. The chart renders a single `Vcluster` CR (`composition.krateo.io`);
+its Composition Dynamic Controller helm-installs loft/vcluster, and the child Krateo
+install plus tenant seeding ride vcluster's own init stage
+(`spec.experimental.deploy.vcluster.{helm,manifests}`).
+
+Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
+
+> **Substrate migration (0.2.0):** moved from k3k to vcluster. k3k shared mode on GKE
+> Dataplane V2 / Cilium was fundamentally broken (child coredns `0/1`, DNS
+> connection-refused, nested apiserver ClusterIP unroutable); vcluster's syncer resolves
+> all of it. The k3k CIDR / tlsSANs / mirrorHostNodes / audit-secret machinery is gone.
+> See [docs/overview.md](docs/overview.md) and [docs/log.md](docs/log.md).
+
+## Install
+
+### 1. Register the `vcluster` CompositionDefinition (REQUIRED, on the host)
+
+This chart renders a `Vcluster` CR. That Kind only exists once loft/vcluster's own chart
+is registered on the host — **at exactly chart version `0.36.0`** (core-provider names the
+generated CRD version after the chart version, and the chart emits
+`composition.krateo.io/v0-36-0`):
+
+```yaml
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: vcluster
+  namespace: krateo-system
+spec:
+  chart:
+    url: https://charts.loft.sh
+    repo: vcluster
+    version: "0.36.0"
+```
+
+### 2. Register this blueprint
+
+```yaml
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: selfservice-krateo
+  namespace: selfservice-krateo-system
+spec:
+  chart:
+    url: oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo
+    version: "0.2.6"
+```
+
+The **host** cluster must be k8s ≥ 1.36 (the installer's `MutatingAdmissionPolicy`); the
+virtual control plane must be ≥ 1.34. Full prerequisites: [docs/usage.md](docs/usage.md).
+
+## Configure
+
+The portal form fields (declared in `chart/values.schema.json`):
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `instanceName` | yes | Name of this instance; derives the `Vcluster` CR name and child release names. |
+| `childAdmin.username` | yes, unless parent SSO is on | Login username, retained for records (portal login is always `admin`). |
+| `childAdmin.password` | yes, unless parent SSO is on (then refused) | Login password (seeded into the child `admin-password` Secret). With parent SSO on the child admin signs in through the parent Keycloak instead ([configuration](docs/configuration.md#tenants-with-parent-sso)). |
+| `childAdmin.displayName` | no | Display name (defaults to username). |
+| `datastore` | on create | `etcd` (recommended) or `sqlite`; can't be changed later. |
+| `openstackScope` | no (`identity`) | Default OpenStack scope offered to the child admin. |
+
+The static substrate/child surface (vcluster resources, the child installer lineage, the
+catalog blueprints, per-tenant ingress, SSO federation, and its prereq operators) is in
+`chart/values.yaml` and fully documented in
+[docs/configuration.md](docs/configuration.md). Notable knobs:
+
+- **Platform-owned fields are refused in a CR.** The top-level `vcluster`, `nameOverride`
+  and `global`, and `childKrateo.releaseName`, `.namespace`,
+  `.installer`, `.openstack`, `.authBasic`, `.operators`, `.exposure`, `.nodes`,
+  `.ssoFederation.chart` / `.identityChart` / `.keystoneImage`,
+  `.agents.registryPull.repo` / `.username` and `.agents.kagentSettle.image` come only from
+  the blueprint release's `chart/values.yaml`; the CRD rejects a SelfserviceKrateo that sets
+  them. The child installer version is a property of the blueprint release (it must match
+  the parent's installer and be **≥ 0.3.25**).
+- **Per-deployment fields are ignored on a platform.** `tenantIsolation`,
+  `childKrateo.ingress.*` and the agents broker URL, client key, key Secret name, broker
+  namespace, plan and registry-pull Secret come from the platform's `selfservice-platform`
+  ConfigMap, else the chart default; only a standalone install takes them from the CR.
+- `childKrateo.ingress.domain` turns on the per-tenant Gateway API HTTPS edge and SSO
+  federation.
+
+## Examples
+
+- [examples/tenant-krateo](examples/tenant-krateo/README.md) — a namespace-scoped
+  `SelfServiceKrateo` CR provisioning one child Krateo with a tenant admin and the
+  pre-registered OpenStack catalog, plus a variant with per-tenant ingress + SSO.
+
+**One child per namespace.** Never create a `SelfServiceKrateo` in `krateo-system`: a
+composition renders into its CR's namespace, so a shared namespace makes the child's
+synced pods join the parent's Service Endpoints and break the parent's reconcile
+([docs/usage.md](docs/usage.md)).
+
+## Docs
+
+- [docs/index.md](docs/index.md) — the doc bundle map.
+- [docs/overview.md](docs/overview.md) — the design and the k3k → vcluster migration.
+- [docs/usage.md](docs/usage.md) — prerequisites, registration, provisioning a child.
+- [docs/configuration.md](docs/configuration.md) — the whole config surface.
+- [docs/etcd-backup.md](docs/etcd-backup.md) — snapshots and restore of an etcd child.
+- [docs/api.md](docs/api.md) — the `SelfServiceKrateo` CRD, the `CompositionDefinition`,
+  and the emitted `Vcluster` CR.
+- [docs/examples.md](docs/examples.md) — the runnable examples.
+- [docs/release.md](docs/release.md) — how a tag ships the chart.
+- [docs/log.md](docs/log.md) — curated history.
+- [docs/llms.txt](docs/llms.txt) — the version-pinned LLM doc index.
+
+## Develop & release
+
+The chart lives under `chart/`; `compositiondefinition.yaml` is this component's own
+registration. `.github/workflows/lint.yaml` runs `helm lint`, a two-render determinism
+gate, a hook-free gate, a zero-Job gate, and assertions that the `Vcluster` CR renders
+with its `experimental.deploy` payload (child installer, tenant-admin
+`KrateoAuthBasic`/`admin-password`, `registerOnly` catalog blueprints), plus the shared
+`lint-docs` check over `docs/**` and `README.md`.
+
+Release with one plain-semver tag (`X.Y.Z`, no `v` prefix): `release-tag.yaml` stamps the
+`CHART_VERSION` placeholders from the tag, pushes every chart to
+`oci://ghcr.io/krateo-blueprints/charts/<name>:X.Y.Z`, and publishes `selfservice-krateo`,
+`selfservice-status` and `child-parent-sso` to the Marketplace index with the same bytes. Full
+procedure: [docs/release.md](docs/release.md).

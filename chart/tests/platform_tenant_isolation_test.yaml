@@ -1,0 +1,108 @@
+# tenantIsolation is a per-deployment setting. On a platform it is the platform's tenant-isolation
+# JSON merged over the CHART DEFAULTS, never over the CR: merged over the CR, every key the JSON
+# does not name would stay the tenant's. Faked parent cluster (see platform_hostile_cr_test.yaml).
+#
+# The CR is hostile: it switches isolation off and admits an extra namespace (and redirects the
+# parent gateway). The platform JSON pins only `enabled` and the CIDRs. Neither the CR's
+# enabled: false nor its namespace nor its gateway may reach the policy; the keys the JSON does
+# not name take the chart defaults (selfservice-krateo.tenantIsolationDefaults), which
+# standalone_tenant_isolation_test.yaml pins to values.yaml.
+suite: a platform's tenant isolation is never the tenant's
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  tenantIsolation.enabled: false
+  tenantIsolation.allowedNamespaces: [krateo-system, attacker-ns]
+  tenantIsolation.parentGateway.namespace: attacker-ns
+  tenantIsolation.parentGateway.name: attacker-gw
+  tenantIsolation.internetEgressTCPPorts: []
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: platform.test
+        cluster-issuer: platform-issuer
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: renders the policy although the CR switched it off
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: NetworkPolicy}
+      - contains: {path: spec.policyTypes, content: Egress}
+
+  - it: admits only the default namespaces, not the CR's extra one
+    asserts:
+      - contains:
+          path: spec.ingress
+          content:
+            from:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: krateo-system
+      - notMatchRegex: {path: 'spec.ingress[1].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]', pattern: attacker}
+      - lengthEqual: {path: 'spec.ingress[1].from', count: 1}
+
+  - it: uses the default parent gateway and edge control plane, not the CR's
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: krateo-system
+                podSelector:
+                  matchLabels:
+                    gateway.networking.k8s.io/gateway-name: krateo-gateway
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: krateo-system
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: agentgateway
+            ports:
+              - protocol: TCP
+                port: 9978
+
+  # The hostile CR asks for internetEgressTCPPorts: [] (every port): it must stay HTTPS only.
+  - it: excludes the platform's CIDRs from tenant egress, on HTTPS only whatever the CR asks
+    asserts:
+      - equal:
+          path: 'spec.egress[-1:]'
+          value:
+            to:
+              - ipBlock:
+                  cidr: 0.0.0.0/0
+                  except: [10.0.0.0/14, 10.4.0.0/20, 10.128.0.0/20]
+            ports:
+              - protocol: TCP
+                port: 443

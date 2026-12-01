@@ -1,0 +1,96 @@
+{{/*
+Parent SSO (gate 1), parent side: the Keycloak objects that let this child's portal sign its owner
+in through the PARENT platform's Keycloak, with no credential stored in the child.
+
+All settings come from selfservice-krateo.parentSSO (_helpers.tpl): the switch and every value
+are the platform's (krateo-system/selfservice-platform), the names derive from the host namespace.
+Switch off => this file renders nothing.
+
+Rendered in the instance's host namespace, next to the Vcluster, so deleting the
+SelfserviceKrateo removes the client, the group and the membership with the child.
+  - KeycloakGroup  child:<owner>.<instance>:member, the only group the child admits
+                   (the child OIDCConfig's allowedGroups).
+  - KeycloakClient child-<owner>.<instance>: PUBLIC (no secret exists to leak), authorization
+                   code only, PKCE S256, redirect URI exactly the child authn's. The inline groups
+                   mapper puts the group in the ID token, where authn reads groups from.
+  - GroupMembership adds the owner to the group, through identity-lifecycle's own Keycloak
+                   client (not keycloak-config-kog's). Labelled identity.krateo.io/user=<owner>, so
+                   deactivating the user in identity-lifecycle removes the membership.
+*/}}
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{- $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}
+{{- if $sso }}
+{{- $labels := include "selfservice-krateo.labels" . }}
+{{- /* keycloak-config-kog (0.4.4+) serves its resource kinds (KeycloakGroup, KeycloakClient, …) at v1;
+       only the *Configuration kinds are v1alpha1. Its samples/ still say v1alpha1 and are stale:
+       read the served version off the live CRD, not the samples. */}}
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakGroup
+metadata:
+  name: {{ printf "%s-member" $sso.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  configurationRef:
+    name: {{ $sso.groupConfiguration | quote }}
+    namespace: krateo-system
+  realm: {{ $sso.realm | quote }}
+  name: {{ $sso.group | quote }}
+---
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakClient
+metadata:
+  name: {{ $sso.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  configurationRef:
+    name: {{ $sso.clientConfiguration | quote }}
+    namespace: krateo-system
+  realm: {{ $sso.realm | quote }}
+  clientId: {{ $sso.clientId | quote }}
+  name: {{ $sso.clientId | quote }}
+  enabled: true
+  protocol: openid-connect
+  publicClient: true
+  standardFlowEnabled: true
+  implicitFlowEnabled: false
+  directAccessGrantsEnabled: false
+  redirectUris:
+    - {{ $sso.redirectURI | quote }}
+  webOrigins:
+    - {{ $sso.webOrigin | quote }}
+  attributes:
+    "pkce.code.challenge.method": "S256"
+  protocolMappers:
+    - name: groups
+      protocol: openid-connect
+      protocolMapper: oidc-group-membership-mapper
+      config:
+        "claim.name": "groups"
+        "full.path": "false"
+        "id.token.claim": "true"
+        "access.token.claim": "true"
+        "userinfo.token.claim": "true"
+---
+apiVersion: identity.krateo.io/v1alpha1
+kind: GroupMembership
+metadata:
+  name: {{ printf "%s-member" $sso.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    identity.krateo.io/user: {{ $sso.owner | quote }}
+    {{- $labels | nindent 4 }}
+spec:
+  username: {{ $sso.owner | quote }}
+  group: {{ $sso.group | quote }}
+  identityProvider:
+    type: keycloak
+    baseURL: {{ $sso.hookURL | quote }}
+    realm: {{ $sso.hookRealm | quote }}
+    clientID: {{ $sso.hookClientID | quote }}
+    clientSecretRef:
+      name: {{ $sso.hookSecret | quote }}
+      namespace: krateo-system
+      key: {{ $sso.hookSecretKey | quote }}
+{{- end }}

@@ -1,0 +1,6 @@
+# The label that marks a tenant host namespace. Both onboarding paths set it (the
+# tenant-onboarding GeneratingPolicy, and the legacy ClusterPolicy tenant-namespace-on-login), and
+# a tenant, who holds a namespaced Role only, cannot patch a Namespace. Never a name prefix.
+tenantNamespaceLabel:
+  key: krateo.io/tenant
+  value: "true"

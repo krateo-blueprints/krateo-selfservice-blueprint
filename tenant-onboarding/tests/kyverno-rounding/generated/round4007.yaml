@@ -1,0 +1,93 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-round4007
+  labels:
+    krateo.io/tenant: 'true'
+    krateo.io/tenant-user: round4007
+  annotations:
+    krateo.io/tenant-username: round4007
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-composition-role
+  namespace: tenant-round4007
+rules:
+- apiGroups:
+  - composition.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - delete
+  - update
+  - patch
+- apiGroups:
+  - templates.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequests
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequestconfigurations
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-composition-rolebinding
+  namespace: tenant-round4007
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-composition-role
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: round4007
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-default-requests
+  namespace: tenant-round4007
+spec:
+  limits:
+  - type: Container
+    defaultRequest:
+      cpu: 50m
+      memory: 64Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  annotations:
+    krateo.io/etcd-surge: 'child1: cpu 4007m read, 4007m granted; memory 268435456 read, 268435456 granted'
+  namespace: tenant-round4007
+spec:
+  hard:
+    persistentvolumeclaims: '10'
+    pods: '101'
+    requests.cpu: 18007m
+    requests.memory: '26038239232'

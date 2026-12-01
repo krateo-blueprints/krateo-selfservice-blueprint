@@ -1,0 +1,1 @@
+../../../../chart/templates/_log-shipper.tpl

@@ -1,0 +1,167 @@
+{{/*
+Per-tenant log shipper, parent side (docs/log-shipper.md). Every setting comes from
+selfservice-krateo.logShipper (_log-shipper.tpl); switch off renders nothing. The shipper itself
+(ServiceAccount, ConfigMap, DaemonSet in krateo-tenant-logs) is created by an OtelCollectorDaemonset
+composition, rendered last in this file with its spec derived from the release. The rest is what that
+chart leaves to the platform, and nothing that needs a cluster-wide grant:
+
+In the child's host namespace (.Release.Namespace):
+  - Role                 pods get/list/watch for the shipper's ServiceAccount (it reads this
+                         namespace's pods through the API, to map a host pod to the child's pod).
+  - RoleBinding          binds that Role to the shipper's ServiceAccount <n>-log-shipper, whose
+                         name the composition fixes in advance (tenantShipper.name): same render.
+  - Service              an alias for the child's ClickHouse server pods, native port 9000. It
+                         selects on clickhouse.com/role AND vcluster.loft.sh/managed-by: a
+                         version-probe Job pod carries only managed-by, never select on that alone.
+  - Role + RoleBinding   get on exactly ONE Secret, the host copy of the child's chlog-writer, for a
+                         dedicated reader ServiceAccount in krateo-tenant-logs.
+  (the NetworkPolicy ingress rule for the shipper's pods is in networkpolicy.yaml)
+In krateo-tenant-logs (the platform's shared shipper namespace):
+  - ServiceAccount, SecretStore (External Secrets Operator, Kubernetes provider, remoteNamespace =
+    the host namespace) and ExternalSecret: the child's Secret chlog-writer, key password, is copied
+    into the Secret the shipper mounts. The credential is never rendered by this chart.
+  - OtelCollectorDaemonset (composition.krateo.io), named <owner>-<child> (<n>): the shipper.
+
+The child's Secret chlog-writer (krateo-observability, in the child's krateo-system) reaches the host as
+chlog-writer-x-krateo-system-x-<child>, hashed over 63 characters (selfservice-krateo.hostName).
+
+No hostPath appears in the tenant namespace (the tenant-admission policy refuses it there; the
+shipper's hostPaths live in krateo-tenant-logs), and nothing here is cluster-scoped.
+*/}}
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{- $s := include "selfservice-krateo.logShipper" . | fromYaml -}}
+{{- if $s }}
+{{- $labels := include "selfservice-krateo.labels" . }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $s.cluster }}-log-shipper
+  namespace: {{ $s.tenantNamespace }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $s.alias }}
+  namespace: {{ $s.tenantNamespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    clickhouse.com/role: clickhouse-server
+    vcluster.loft.sh/managed-by: {{ $s.cluster | quote }}
+  ports:
+    - name: native
+      protocol: TCP
+      port: 9000
+      targetPort: 9000
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $s.cluster }}-log-secret-reader
+  namespace: {{ $s.tenantNamespace }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{{ $s.hostSecret | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $s.cluster }}-log-secret-reader
+  namespace: {{ $s.tenantNamespace }}
+  labels: {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $s.cluster }}-log-secret-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ $s.reader }}
+    namespace: {{ $s.shipperNamespace }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $s.reader }}
+  namespace: {{ $s.shipperNamespace }}
+  labels: {{- $labels | nindent 4 }}
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: {{ $s.reader }}
+  namespace: {{ $s.shipperNamespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: {{ $s.tenantNamespace | quote }}
+      server:
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+      auth:
+        serviceAccount:
+          name: {{ $s.reader }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $s.secretName }}
+  namespace: {{ $s.shipperNamespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: {{ $s.reader }}
+  target:
+    name: {{ $s.secretName }}
+    creationPolicy: Owner
+  data:
+    - secretKey: password
+      remoteRef:
+        key: {{ $s.hostSecret | quote }}
+        property: password
+---
+apiVersion: composition.krateo.io/{{ $s.compositionVersion }}
+kind: OtelCollectorDaemonset
+metadata:
+  name: {{ $s.composition }}
+  namespace: {{ $s.shipperNamespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  hostAgent:
+    enabled: false
+  tenantShipper:
+    enabled: true
+    name: {{ $s.composition }}
+    tenantNamespace: {{ $s.tenantNamespace }}
+    childName: {{ $s.cluster }}
+    endpoint: {{ $s.endpoint }}
+    secretName: {{ $s.secretName }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $s.cluster }}-log-shipper
+  namespace: {{ $s.tenantNamespace }}
+  labels: {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $s.cluster }}-log-shipper
+subjects:
+  - kind: ServiceAccount
+    name: {{ $s.serviceAccount }}
+    namespace: {{ $s.shipperNamespace }}
+{{- end }}

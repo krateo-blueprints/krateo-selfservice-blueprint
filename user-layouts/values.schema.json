@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller at install time.",
+      "additionalProperties": true
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Render the namespace, the policy and its Kyverno grants."
+    },
+    "namespace": {
+      "type": "string",
+      "description": "The namespace holding every person's layout ConfigMap. Created by the chart and kept on uninstall.",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    },
+    "kyvernoRbac": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reportsControllerSecretRead": {
+          "type": "boolean",
+          "description": "Grant Kyverno's reports controller Secret read, which 1.19.2 needs to report the policy ready."
+        },
+        "backgroundControllerSecretRead": {
+          "type": "boolean",
+          "description": "Grant Kyverno's background controller cluster-wide Secret read (the trigger)."
+        },
+        "backgroundControllerServiceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "namespace": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    }
+  }
+}

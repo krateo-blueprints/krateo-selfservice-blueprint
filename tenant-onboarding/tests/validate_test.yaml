@@ -1,0 +1,51 @@
+suite: values the templates need (enforced in the template, not by a nested schema `required`)
+templates:
+  - templates/validate.yaml
+tests:
+  - it: the chart defaults pass and render nothing
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: role without rules fails, naming it
+    set: {role: {rules: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "role.rules is required"}
+  - it: limitRange without defaultRequest fails
+    set: {limitRange: {defaultRequest: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "limitRange.defaultRequest is required"}
+  - it: a limitRange.defaultRequest with cpu only is refused by the schema
+    set: {limitRange: {defaultRequest: {memory: null}}}
+    asserts:
+      - failedTemplate: {errorPattern: "memory"}
+  - it: a limitRange.defaultRequest with memory only is refused by the schema
+    set: {limitRange: {defaultRequest: {cpu: null}}}
+    asserts:
+      - failedTemplate: {errorPattern: "cpu"}
+  - it: an etcdSurge.max with cpu only is refused by the schema
+    set: {resourceQuota: {etcdSurge: {max: {memory: null}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "memory"}
+  - it: an etcdSurge.max with memory only is refused by the schema
+    set: {resourceQuota: {etcdSurge: {max: {cpu: null}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "cpu"}
+  - it: an etcdSurge.max that is not a quantity is refused by the schema
+    set: {resourceQuota: {etcdSurge: {max: {cpu: lots}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "cpu"}
+  - it: resourceQuota without hard fails
+    set: {resourceQuota: {hard: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "resourceQuota.hard is required"}
+  - it: kyvernoRbac without reportsControllerSecretRead fails
+    set: {kyvernoRbac: {reportsControllerSecretRead: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "kyvernoRbac.reportsControllerSecretRead is required"}
+  - it: a removed top-level key fails, naming it (no root `required` in the schema)
+    set: {tenantGroups: null}
+    asserts:
+      - failedTemplate: {errorPattern: "tenantGroups is required"}
+  - it: a removed refuseWhileLegacyPolicyExists fails, naming it
+    set: {refuseWhileLegacyPolicyExists: null}
+    asserts:
+      - failedTemplate: {errorPattern: "refuseWhileLegacyPolicyExists is required"}

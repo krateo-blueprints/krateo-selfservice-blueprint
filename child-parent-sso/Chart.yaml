@@ -1,0 +1,19 @@
+apiVersion: v2
+# Installed INSIDE a selfservice-krateo child by vcluster's init-helm (spec.experimental.deploy
+# .vcluster.helm[], release parent-sso in krateo-system), never on the parent. It holds the child
+# authn's OIDCConfig for the parent platform's Keycloak (parent SSO, gate 1) and the binding that
+# makes the instance's parent group admin of the child. It is a chart, not an init manifest, because the OIDCConfig CRD exists only after the child installer has run: see
+# chart/templates/vcluster.yaml. Released by this repo's release workflow under the same tag as
+# selfservice-krateo, which pins it to its own version.
+name: child-parent-sso
+description: The child authn's OIDCConfig for signing in through the parent platform's Keycloak as a public client, and admin rights in the child for the instance's parent group.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - authn
+  - oidc
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

@@ -1,0 +1,243 @@
+# The host name of the child's Secret chlog-writer, as vcluster makes it: chlog-writer-x-krateo-system-x-<child>,
+# and over 63 characters its first 52, "-" and the first 10 hex digits of the SHA-256 of the full name.
+# The composition's name is <owner>-<child> cut to 28 characters, "-" and 10 hex digits of the SHA-256 of
+# "<owner>/<child>" (39 at most: core-provider refuses a composition name over 44, and its Helm release name,
+# which the shipper chart limits to 48, is the name plus "-" and 8 characters). Expected values were computed
+# with an independent implementation (python hashlib), not by the chart. The host-name rule's real vectors
+# are pinned in hack/charts/host-name-test.
+suite: log shipper derived names
+chart:
+  version: 0.0.0
+templates:
+  - templates/log-shipper.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+    "composition.krateo.io/v0-1-43/OtelCollectorDaemonset": {gvr: {group: composition.krateo.io, version: v0-1-43, resource: otelcollectordaemonsets}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "true"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: krateo-tenant-logs}
+tests:
+  - it: "shortest: host Secret 32 characters, plain"
+    template: templates/log-shipper.yaml
+    release: {name: a, namespace: tenant-acme}
+    set:
+      instanceName: a
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: "rules[0].resourceNames[0]", value: chlog-writer-x-krateo-system-x-a}
+        documentIndex: 2
+      - equal: {path: "spec.data[0].remoteRef.key", value: chlog-writer-x-krateo-system-x-a}
+        documentIndex: 6
+  - it: "max plain, 32 characters (63 in all): host Secret 63 characters, plain"
+    template: templates/log-shipper.yaml
+    release: {name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, namespace: tenant-acme}
+    set:
+      instanceName: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: "rules[0].resourceNames[0]", value: chlog-writer-x-krateo-system-x-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+        documentIndex: 2
+      - equal: {path: "spec.data[0].remoteRef.key", value: chlog-writer-x-krateo-system-x-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+        documentIndex: 6
+  - it: "first hashed, 33 characters (64 in all): host Secret 64 characters, hashed"
+    template: templates/log-shipper.yaml
+    release: {name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, namespace: tenant-acme}
+    set:
+      instanceName: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: "rules[0].resourceNames[0]", value: chlog-writer-x-krateo-system-x-aaaaaaaaaaaaaaaaaaaaa-d189a29953}
+        documentIndex: 2
+      - equal: {path: "spec.data[0].remoteRef.key", value: chlog-writer-x-krateo-system-x-aaaaaaaaaaaaaaaaaaaaa-d189a29953}
+        documentIndex: 6
+  - it: "longest child, 40 characters (71 in all): host Secret 71 characters, hashed"
+    template: templates/log-shipper.yaml
+    release: {name: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, namespace: tenant-acme}
+    set:
+      instanceName: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: "rules[0].resourceNames[0]", value: chlog-writer-x-krateo-system-x-bbbbbbbbbbbbbbbbbbbbb-4b7113eb45}
+        documentIndex: 2
+      - equal: {path: "spec.data[0].remoteRef.key", value: chlog-writer-x-krateo-system-x-bbbbbbbbbbbbbbbbbbbbb-4b7113eb45}
+        documentIndex: 6
+  - it: "composition name, short (19 characters)"
+    template: templates/log-shipper.yaml
+    documentIndex: 7
+    release: {name: dev, namespace: tenant-acme}
+    set:
+      instanceName: dev
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: metadata.name, value: acme-dev-6fb62d6da5}
+      - equal: {path: spec.tenantShipper.secretName, value: acme-dev-6fb62d6da5-chlog-writer}
+  - it: "composition name, owner a-b, child c (16 characters)"
+    template: templates/log-shipper.yaml
+    documentIndex: 7
+    release: {name: c, namespace: tenant-a-b}
+    set:
+      instanceName: c
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: metadata.name, value: a-b-c-4e84717d75}
+      - equal: {path: spec.tenantShipper.secretName, value: a-b-c-4e84717d75-chlog-writer}
+  - it: "composition name, owner a, child b-c (the same text as the pair above, a different name) (16 characters)"
+    template: templates/log-shipper.yaml
+    documentIndex: 7
+    release: {name: b-c, namespace: tenant-a}
+    set:
+      instanceName: b-c
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: metadata.name, value: a-b-c-b88f83c840}
+      - equal: {path: spec.tenantShipper.secretName, value: a-b-c-b88f83c840-chlog-writer}
+  - it: "composition name, longest pair, owner 56 + child 40 (39 characters)"
+    template: templates/log-shipper.yaml
+    documentIndex: 7
+    release: {name: cccccccccccccccccccccccccccccccccccccccc, namespace: tenant-oooooooooooooooooooooooooooooooooooooooooooooooooooooooo}
+    set:
+      instanceName: cccccccccccccccccccccccccccccccccccccccc
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: metadata.name, value: oooooooooooooooooooooooooooo-c709e14d35}
+      - equal: {path: spec.tenantShipper.secretName, value: oooooooooooooooooooooooooooo-c709e14d35-chlog-writer}
+  - it: "composition name, the cut falls on a hyphen, which is trimmed (38 characters)"
+    template: templates/log-shipper.yaml
+    documentIndex: 7
+    release: {name: x, namespace: tenant-aaaaaaaaaaaaaaaaaaaaaaaaaaa}
+    set:
+      instanceName: x
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: metadata.name, value: aaaaaaaaaaaaaaaaaaaaaaaaaaa-213bc6c8ba}
+      - equal: {path: spec.tenantShipper.secretName, value: aaaaaaaaaaaaaaaaaaaaaaaaaaa-213bc6c8ba-chlog-writer}
+  # The longest possible pair: owner 56 characters (the host namespace tenant-<owner> is 63), child 40. Every
+  # object this feature creates is rendered and every name checked against 63, a DNS label's limit (a Service
+  # name and a label value need it; other kinds allow 253, but their names are also used as label values and
+  # pod-name prefixes). The composition name is held to 44, core-provider's own limit, and the shipper chart's
+  # objects, named from the Helm release (name + "-" + 8 characters), to 63.
+  - it: "longest pair: every object's name fits (39 characters for the composition)"
+    template: templates/log-shipper.yaml
+    release: {name: cccccccccccccccccccccccccccccccccccccccc, namespace: tenant-oooooooooooooooooooooooooooooooooooooooooooooooooooooooo}
+    set:
+      instanceName: cccccccccccccccccccccccccccccccccccccccc
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - isKind: {of: Role}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: cccccccccccccccccccccccccccccccccccccccc-log-shipper}
+        documentIndex: 0
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 0
+      - isKind: {of: Service}
+        documentIndex: 1
+      - equal: {path: metadata.name, value: cccccccccccccccccccccccccccccccccccccccc-log-clickhouse}
+        documentIndex: 1
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 1
+      - isKind: {of: Role}
+        documentIndex: 2
+      - equal: {path: metadata.name, value: cccccccccccccccccccccccccccccccccccccccc-log-secret-reader}
+        documentIndex: 2
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 2
+      - isKind: {of: RoleBinding}
+        documentIndex: 3
+      - equal: {path: metadata.name, value: cccccccccccccccccccccccccccccccccccccccc-log-secret-reader}
+        documentIndex: 3
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 3
+      - isKind: {of: ServiceAccount}
+        documentIndex: 4
+      - equal: {path: metadata.name, value: oooooooooooooooooooooooooooo-c709e14d35-chlog-reader}
+        documentIndex: 4
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 4
+      - isKind: {of: SecretStore}
+        documentIndex: 5
+      - equal: {path: metadata.name, value: oooooooooooooooooooooooooooo-c709e14d35-chlog-reader}
+        documentIndex: 5
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 5
+      - isKind: {of: ExternalSecret}
+        documentIndex: 6
+      - equal: {path: metadata.name, value: oooooooooooooooooooooooooooo-c709e14d35-chlog-writer}
+        documentIndex: 6
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 6
+      - isKind: {of: OtelCollectorDaemonset}
+        documentIndex: 7
+      - equal: {path: metadata.name, value: oooooooooooooooooooooooooooo-c709e14d35}
+        documentIndex: 7
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 7
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,44}$'}
+        documentIndex: 7
+      - equal: {path: "subjects[0].name", value: oooooooooooooooooooooooooooo-c709e14d35-chlog-reader}
+        documentIndex: 3
+      - matchRegex: {path: "subjects[0].name", pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 3
+      - matchRegex: {path: spec.tenantShipper.secretName, pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 7
+      - equal: {path: spec.tenantShipper.name, value: oooooooooooooooooooooooooooo-c709e14d35}
+        documentIndex: 7
+      - matchRegex: {path: spec.tenantShipper.name, pattern: '^[a-z0-9]([-a-z0-9]{0,46}[a-z0-9])?$'}
+        documentIndex: 7
+      - isKind: {of: RoleBinding}
+        documentIndex: 8
+      - equal: {path: metadata.name, value: cccccccccccccccccccccccccccccccccccccccc-log-shipper}
+        documentIndex: 8
+      - equal: {path: "subjects[0].name", value: oooooooooooooooooooooooooooo-c709e14d35-log-shipper}
+        documentIndex: 8
+      - matchRegex: {path: "subjects[0].name", pattern: '^[a-z0-9.-]{1,63}$'}
+        documentIndex: 8
+  - it: "longest pair: the shipper pods' selector labels and the policy's name fit"
+    template: templates/networkpolicy.yaml
+    documentIndex: 1
+    release: {name: cccccccccccccccccccccccccccccccccccccccc, namespace: tenant-oooooooooooooooooooooooooooooooooooooooooooooooooooooooo}
+    set:
+      instanceName: cccccccccccccccccccccccccccccccccccccccc
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - equal: {path: metadata.name, value: cccccccccccccccccccccccccccccccccccccccc-log-shipper-ingress}
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9.-]{1,63}$'}
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/instance"]', value: oooooooooooooooooooooooooooo-c709e14d35}
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/name"]', value: otel-collector-tenant-shipper}
+      - matchRegex: {path: 'spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/instance"]', pattern: '^[A-Za-z0-9._-]{1,63}$'}

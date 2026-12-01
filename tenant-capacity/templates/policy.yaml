@@ -1,0 +1,95 @@
+{{- /*
+Tenant capacity (docs/tenant-capacity.md).
+
+One Kyverno ValidatingPolicy on CREATE of a SelfserviceKrateo (every served version). It counts
+the SelfserviceKrateo objects that exist cluster-wide and are not being deleted, and refuses the
+create when that count has reached the limit in the admin-owned ConfigMap
+{{ .Values.platformConfig.namespace }}/{{ .Values.platformConfig.name }}, key {{ .Values.platformConfig.key }}.
+
+- ConfigMap absent, or key absent: no cap. resource.Get returns null on NotFound.
+- Key present but not a positive integer ("0", "", "abc", "-1"): refused with an
+  invalid-configuration message. A broken admin value never silently uncaps the platform.
+- UPDATE and DELETE are not matched, so they are never refused.
+
+Why Kyverno and not a native ValidatingAdmissionPolicy: a VAP can read one params object but
+cannot list objects, and the count is a cluster-wide list.
+
+Failure behaviour: failurePolicy Fail. If Kyverno is unreachable, the API server refuses the
+create; if the list or the ConfigMap read errors (for example RBAC is missing), Kyverno refuses it
+too (a validation runtime error is a Deny under validationActions Deny). The cap never silently
+disappears; the cost is that tenant creation stops while Kyverno is down.
+
+Concurrency: admission is not serialized. N creates evaluated at the same instant all see the
+same count, so the platform can overshoot the limit by up to N-1. This is documented, not worked
+around.
+
+The counted version is the request's own (object.apiVersion): it is served, and the API server
+returns every stored object at that version, whichever version created it.
+*/}}
+{{- $c := .Values.platformConfig }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-tenant-capacity
+  labels:
+    # No policy reports: the decision matters only at admission, and a report per allowed
+    # create would need the reports controller to read SelfserviceKrateo objects too.
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Tenant capacity
+    policies.kyverno.io/description: >-
+      Refuses a new SelfserviceKrateo once the platform runs the number of child Krateo
+      instances set in {{ $c.namespace }}/{{ $c.name }} key {{ $c.key }}.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    # A count at create time has no meaning for objects that already exist.
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      # The policy uses Kyverno's resource library, which a native VAP cannot run.
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [composition.krateo.io]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [selfservicekrateoes]
+  variables:
+    - name: config
+      expression: >-
+        dyn(resource.Get("v1", "configmaps", {{ $c.namespace | quote }}, {{ $c.name | quote }}))
+    - name: capped
+      expression: >-
+        variables.config != null && has(variables.config.data)
+        && {{ $c.key | quote }} in variables.config.data
+    - name: raw
+      expression: >-
+        variables.capped ? string(variables.config.data[{{ $c.key | quote }}]) : ""
+    # At most 9 digits, so int() can never overflow.
+    - name: validLimit
+      expression: >-
+        variables.raw.matches('^[1-9][0-9]{0,8}$')
+    - name: limit
+      expression: >-
+        variables.validLimit ? int(variables.raw) : 0
+    # The list result is typed map(string, any); dyn() makes .items iterable for filter().
+    - name: count
+      expression: >-
+        dyn(resource.List(string(object.apiVersion), "selfservicekrateoes", "").items)
+        .filter(i, !has(i.metadata.deletionTimestamp)).size()
+  validations:
+    - expression: "!variables.capped || variables.validLimit"
+      message: >-
+        the platform configuration is invalid: {{ $c.namespace }}/{{ $c.name }} key {{ $c.key }}
+        is not a positive integer, so no new Krateo instance can be created. Ask a platform
+        admin to fix it.
+    - expression: "!variables.capped || variables.count < variables.limit"
+      messageExpression: >-
+        "the platform is at capacity: " + string(variables.count) + " of "
+        + string(variables.limit) + " Krateo instances are running. Ask a platform admin for
+        room, or delete one of yours."

@@ -1,0 +1,297 @@
+---
+type: Configuration
+title: krateo-selfservice-blueprint — configuration
+description: The whole config surface — the portal form fields, the static vcluster substrate, the child installer lineage and catalog blueprints, per-tenant ingress, and SSO federation.
+resource: oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo
+tags: [configuration, values, vcluster, ingress, sso]
+timestamp: 2026-11-08T00:00:00Z
+---
+
+# Configuration
+
+The chart splits its surface in two: the **portal form fields** (declared in
+`chart/values.schema.json` and shown in the child's install form) and the **static
+substrate/child config** below them in `chart/values.yaml`. The generated CRD is typed
+from `values.schema.json`, which requires only `instanceName`. `childAdmin` (username and
+password) is required too unless the platform turns parent SSO on; the chart template
+enforces that, since a schema cannot read the platform's settings (see
+[Tenants with parent SSO](#tenants-with-parent-sso)).
+
+## Form fields
+
+| key | required | default | effect |
+|---|---|---|---|
+| `instanceName` | yes | `""` | Name of this self-service Krateo instance; derives the `Vcluster` CR name and its namespace, and is the `tenant` the parent LLM gateway meters. Must be a lowercase DNS label of at most 40 characters (enforced by the schema). |
+| `childAdmin.username` | yes, unless parent SSO is on | `""` | Login username, retained for records — the child portal admin login is always `admin`. |
+| `childAdmin.password` | yes, unless parent SSO is on; then it must be left out | `""` | Login password; seeded into the child's `admin-password` Secret, which the portal's built-in admin reuses. |
+| `childAdmin.displayName` | no | `""` | Human-friendly name (defaults to the username). |
+| `datastore` | on create | none | `etcd` (recommended) or `sqlite`: the store of the child's control plane, chosen once. What the namespace already holds wins over this field, so a child never switches: a switch would delete its data. |
+| `openstackScope` | no | `identity` | Default OpenStack scope offered to the child admin (`identity` = identity tier, `full` = compute tier too). The child admin picks the final scope in their own portal. |
+
+`childAdmin` is `additionalProperties: false` — an unknown key under it fails schema
+validation.
+
+## The vcluster substrate (`vcluster.*`)
+
+These values are spread verbatim onto the rendered `Vcluster` CR's `spec` (merged with
+the per-tenant `experimental.deploy` block the template builds), so they map 1:1 to
+loft/vcluster 0.36 chart values. **Platform-owned:** a SelfserviceKrateo CR that sets
+`vcluster` is refused at admission (see below).
+
+| key | default | effect |
+|---|---|---|
+| `vcluster.controlPlane.statefulSet.resources` | 200m/256Mi → 4/4Gi | bounds the control-plane pod so tenants are quota-bounded (the quota counts requests). The limits leave room for an installer upgrade: at 1 CPU an upgrade stalls for an hour, and the control plane still uses all 4 CPU at rest, because its datastore is kine on SQLite. |
+| `vcluster.sync.fromHost.nodes.enabled` | `true` | pull real host node objects into the virtual cluster so the child scheduler sees real capacity (a full nested Krateo needs ~35–40 pods). |
+| `vcluster.sync.fromHost.nodes.selector.all` | `true` | sync all host nodes. |
+
+## Who sets what in a SelfserviceKrateo
+
+The schema types every top-level key and every `childKrateo` / `tenantIsolation` key and
+closes every object (`additionalProperties: false`), so an unknown key is pruned. Tenants
+can edit their own SelfserviceKrateo, so the keys fall in three groups (`childKrateo.`
+omitted below `childKrateo`):
+
+| group | keys | in a CR |
+|---|---|---|
+| **platform-owned (top level)** | `vcluster`, `nameOverride`, `global` | **refused at admission** by CEL rules on `spec`. `vcluster` is free-form loft/vcluster values spread onto the child's Vcluster CR; `global` is injected by Helm and the Composition Dynamic Controller at install time, never written in the CR. |
+| **platform-owned** | `releaseName`, `namespace`, `installer`, `openstack`, `authBasic`, `operators`, `exposure`, `nodes`, `ssoFederation.chart` / `.identityChart` / `.keystoneImage`, `agents.registryPull.repo` / `.username`, `agents.kagentSettle.image` | **refused at admission** (CEL `x-kubernetes-validations` in the schema, copied into the generated CRD). They are properties of the blueprint release and come only from its `values.yaml`: the child installer version, for example, changes by releasing the blueprint, never per composition. |
+| **per-deployment (top level)** | `tenantIsolation` | accepted, but **ignored on a platform**: there it is the `tenant-isolation` JSON merged over the chart defaults, never over the CR. |
+| **per-deployment** | `ingress.domain` / `.gatewayClassName` / `.clusterIssuer`, `agents.llmGatewayUrl` / `.clientKey` / `.keySecretName` / `.parentBrokerNamespace` / `.plan`, `agents.registryPull.secretName` / `.secretNamespace` / `.secretKey` | accepted, but **ignored on a platform**: there each takes the `selfservice-platform` key (below), else the chart default. Only a standalone install (no platform ConfigMaps in `krateo-system`) takes them from the CR. |
+| **tenant-choosable** | `features.*`, `vertexAI.enabled`, `agents.enabled`, `agents.kagentSettle.enabled`, `ssoFederation.enabled`, `ssoFederation.demoUser` | honoured (the platform may still force `agents.enabled` and `ssoFederation.enabled`, see below). |
+
+## The child Krateo installer (`childKrateo.*`)
+
+`templates/vcluster.yaml` folds these into `spec.experimental.deploy.vcluster.helm[]`
+(the installer chart) and `.manifests` (the `krateo-system` namespace + admin Secret).
+Every key in this section, the catalog blueprints, `exposure`, `nodes` and the prereq
+operators is platform-owned: change it in `chart/values.yaml` and release the blueprint.
+
+| key | default | effect |
+|---|---|---|
+| `childKrateo.releaseName` | `installer` | helm release name of the child installer *inside* the virtual cluster. **Must NOT be `krateo`** — the installer umbrella pins its own composition-mode release name `krateo`, and a collision makes the takeover adopt/prune the bootstrap engine's RBAC and the release oscillates forever. |
+| `childKrateo.namespace` | `krateo-system` | the child namespace the installer + admin Secret land in. |
+| `childKrateo.installer.name` | `installer` | the installer chart name (vcluster init-helm addressing: name + OCI repo). |
+| `childKrateo.installer.repo` | `oci://ghcr.io/krateo-platformops/charts` | the SAME installer lineage as the parent platform. |
+| `childKrateo.installer.version` | see `chart/values.yaml` | must match the parent platform's installer, and **must be ≥ 0.3.25** — the release where `.Values.components` began honouring `registerOnly`/`tier` for a pinned component (before it, only version was read and the catalog registration was silently ignored). |
+
+### Catalog blueprints (registerOnly)
+
+Registered in the child catalog (`registerOnly: true` + `tier: catalog`) — the CRD is
+served but no Composition is auto-emitted:
+
+| key | default | effect |
+|---|---|---|
+| `childKrateo.openstack.kind` / `.version` / `.repo` / `.chart` | `Openstack` / `0.3.2` / `oci://ghcr.io/krateo-blueprints/charts` / `openstack` | the OpenStack catalog blueprint. `0.3.2` is the SSO-federated build; the registered and instantiated version must match. |
+| `childKrateo.authBasic.kind` / `.version` / `.repo` / `.chart` | `KrateoAuthBasic` / `0.1.0` / `oci://ghcr.io/krateo-blueprints/charts` / `krateo-auth-basic` | installer 0.2.310+ ships no `krateo-auth-basic` CompositionDefinition, so it is registered here as a catalog component to serve the `KrateoAuthBasic` CRD. |
+
+The `otel-collector-daemonset` component is also demoted to `registerOnly` in the
+rendered installer values (its hostPorts are node-global and would never schedule on the
+shared host nodes).
+
+### Child profile
+
+| key | default | effect |
+|---|---|---|
+| `childKrateo.features.portal` | `true` | keep the child portal on. |
+| `childKrateo.features.coreAgents` | `false` | slim profile — the AI agent fleet does not fit a 4-CPU tenant quota. |
+| `childKrateo.features.specialistAgents` | `false` | same. |
+| `childKrateo.vertexAI.enabled` | `false` | no Vertex in the child. |
+| `childKrateo.exposure.type` | `LoadBalancer` | how the child's browser-facing components are exposed. Only `NodePort` and `LoadBalancer` are valid (installer 0.2.310 rejects `ClusterIP`); on a cloud host vcluster syncs the child Service to the host preserving `type=LoadBalancer`. |
+
+## Per-tenant ingress (`childKrateo.ingress.*`)
+
+Rendered (`templates/ingress.yaml`) **only when `childKrateo.ingress.domain` is set**.
+
+| key | default | effect |
+|---|---|---|
+| `childKrateo.ingress.domain` | `""` | external DNS domain for this child's hostnames (`<instanceName>.<domain>`). When set, the blueprint renders the Gateway/HTTPRoutes/Certificate and pins the frontend `config.json` backend URLs to these HTTPS hostnames. Empty = keep the installer's LB-IP auto-compute. |
+| `childKrateo.ingress.gatewayClassName` | `agentgateway` | Gateway API GatewayClass for the browser edge (validated on GKE). |
+| `childKrateo.ingress.clusterIssuer` | `""` | cert-manager ClusterIssuer for the per-tenant wildcard cert (ACME DNS-01). **Required when `domain` is set.** Use a STAGING issuer first. |
+
+## SSO federation (`childKrateo.ssoFederation.*`)
+
+Active **only when `enabled: true` AND `childKrateo.ingress.domain` is non-empty**. When
+active, `templates/vcluster.yaml` folds the `child-sso-federation` chart (Keycloak IdP +
+Keystone OIDC federation + Horizon WebSSO + basic-auth token-bridge) into the vcluster
+init as an extra release `sso-federation`, preceded by its prereq operators, and merges
+a per-tenant `AuthenticationConfiguration` (step-up MFA) onto the child apiserver. Every
+host and the OIDC issuer derive from `<instanceName>.<ingress.domain>`, so there are no
+new form fields. Empty domain → the whole SSO block is skipped (substrate-only child).
+
+| key | default | effect |
+|---|---|---|
+| `childKrateo.ssoFederation.enabled` | `true` | enable federation (still gated on a non-empty `ingress.domain`). |
+| `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / `0.1.1` | the published federation chart. |
+| `childKrateo.ssoFederation.keystoneImage` | `ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy` | the `mod_auth_openidc`-enabled Keystone image, baked onto the Openstack CR at creation so Keystone comes up already federated. |
+| `childKrateo.ssoFederation.demoUser` | `""` | portal (basic-auth) username the token-bridge maps to the demo tenant. Empty → defaults to `childAdmin.username`; both empty (parent SSO on, `childAdmin` left out) → no demo identity. |
+
+### Prereq operators (`childKrateo.operators.*`)
+
+Installed into the child (`krateo-system`) as ordered `vcluster.helm[]` entries **before**
+the child Krateo installer and `child-sso-federation`. Rendered only when SSO federation
+is active.
+
+| key | default | effect |
+|---|---|---|
+| `childKrateo.operators.cnpg.name` / `.repo` / `.version` | `cloudnative-pg` / `https://cloudnative-pg.github.io/charts` / `0.24.0` | CloudNativePG — provisions the Keycloak Postgres. |
+| `childKrateo.operators.eso.name` / `.repo` / `.version` | `external-secrets` / `https://charts.external-secrets.io` / `0.19.2` | External Secrets Operator — mints/reads the Keycloak admin + authn client secrets. |
+| `childKrateo.operators.keycloak.name` / `.repo` / `.version` | `keycloak-operator` / `oci://ghcr.io/krateo-blueprints/charts` / `26.6.3` | a thin krateo OCI wrapper around the upstream Keycloak Operator (upstream ships no official Helm chart, and its CRDs are too large to inline into the Vcluster CR). |
+| `childKrateo.operators.keycloak.watchNamespaces` | `krateo-system` | the operator's `WATCH_NAMESPACES`. |
+
+## Platform settings (`selfservice-platform` ConfigMap)
+
+Some settings belong to the platform, not to a tenant: the domain, the certificate issuer, the LLM broker, the agent registry credential and the network isolation ranges. A platform admin puts them in a ConfigMap `selfservice-platform` in `childKrateo.agents.parentBrokerNamespace` (default `krateo-system`) on the parent. Tenants can edit their own SelfserviceKrateo, so **on a platform the per-deployment fields never come from the CR**: each takes its key from this ConfigMap, else the chart default (empty domain, issuer and broker URL; GatewayClass `agentgateway`; key Secret `llm-gateway-key`; a generated client key; plan from the [trial lifecycle](trial-lifecycle.md) sources). A platform is recognised by `selfservice-platform` or `tenant-onboarding` in `krateo-system`. Without either (a standalone install) the CR is the whole configuration, a key present in a `selfservice-platform` in its broker namespace still winning.
+
+| Key | Sets |
+|---|---|
+| `ingress-domain`, `cluster-issuer`, `gateway-class` | `childKrateo.ingress.domain`, `.clusterIssuer`, `.gatewayClassName` |
+| `llm-gateway-url` | `childKrateo.agents.llmGatewayUrl` |
+| `agents-enabled` | `childKrateo.agents.enabled` (`"true"` / `"false"`) |
+| `sso-federation` | `childKrateo.ssoFederation.enabled` (`"true"` / `"false"`) |
+| `registry-pull-secret` | `childKrateo.agents.registryPull.secretName` |
+| `registry-pull-secret-key` | `childKrateo.agents.registryPull.secretKey`: the data key in that Secret (default `token`) |
+| `tenant-isolation` | a JSON object merged over the chart's `tenantIsolation` defaults; the CR's `tenantIsolation` is ignored on a platform (e.g. `enabled`, `podCIDRs`, `serviceCIDRs`, `nodeCIDRs`, `apiServerCIDRs`, `dnsCIDRs`) |
+| `tenant-isolation` key `internetEgressTCPPorts` | TCP ports tenant pods may use towards the internet. Default `[443]`: HTTPS only, plus the separate rules for DNS, the parent gateway and the API server. `[]` allows every port. Image pulls go through the node and aren't affected. |
+| `tenant-isolation` key `nodeResolverCIDRs` | The resolver the cluster's nodes use, allowed on port 53 only. A child's CoreDNS forwards there, not to kube-dns, so it's **required** with any port limit and the render fails without it. GKE: `169.254.169.254/32`. Set it before bumping to a version that requires it: a render failure stops reconciling every tenant on the platform. |
+| `etcd-snapshot-class` | a VolumeSnapshotClass with `deletionPolicy: Delete`: turns on nightly snapshots of every etcd child's disk ([etcd-backup](./etcd-backup.md)). A class that keeps its snapshots, or doesn't exist, refuses the render. |
+| `pod-security-standard` | raises the child's pod-security floor to `restricted`; any other value leaves it at the default `baseline` (see below). Never lowers it. |
+
+With the ConfigMap in place, a tenant request needs only `instanceName` and `childAdmin`, and with parent SSO on only `instanceName`.
+
+## Child pod-security floor
+
+A tenant is cluster-admin **inside their own vcluster**, so without a floor they can create a privileged, host-networked or host-path pod and the vcluster syncer schedules it onto a **shared host node** — host network, node-local credentials, and the blast radius of other tenants. The blueprint therefore always sets `policies.podSecurityStandard` on the child's `Vcluster`. vcluster's syncer refuses to place any pod that violates the standard, and the syncer runs in the host namespace the tenant cannot reach, so the tenant cannot turn it off or opt a namespace out of it.
+
+The default is **`baseline`**, which blocks privileged containers, host namespaces (`hostNetwork`/`hostPID`/`hostIPC`), `hostPath` volumes and host ports, while still allowing root containers — which the nested Krateo installer (and an OpenStack identity stack) need. It is a **floor**: it is applied after `vcluster.*` values, so a chart value cannot weaken it, and the SelfserviceKrateo CR carries no knob for it. A platform admin may raise it to `restricted` with the `pod-security-standard` key above; `restricted` additionally requires non-root containers, dropped capabilities and a seccomp profile, so only use it with workloads that satisfy those.
+
+## Child service-account tokens in Secrets
+
+By default vcluster stores each synced pod's projected service-account token as a `vcluster.loft.sh/token-*` annotation on the **host** pod. Those tokens are long-lived and pod-bound, and anything that can `get pods` in the tenant's host namespace can read them. The blueprint therefore always sets `sync.toHost.pods.useSecretsForSATokens: true` on the child's `Vcluster`, so the tokens live in Secrets in that namespace instead, which parent-side pod readers do not get and tenants are never granted. Like the pod-security floor it is applied after `vcluster.*` values and merged into any `sync.toHost.pods` settings, so a chart value cannot turn it off and no CR knob exists for it.
+
+## Parent SSO (sign in to a child through the parent Keycloak)
+
+When a platform admin sets `parent-sso-enabled: "true"` in `krateo-system/selfservice-platform`, each child's portal signs its owner in through the **parent** platform's Keycloak, as a public OIDC client with PKCE, so the child stores no credential of the parent's. It is a platform switch only: the keys are read from the ConfigMap in the fixed namespace `krateo-system`, a SelfserviceKrateo that sets `parentSSO` anywhere is refused by the closed schema, and absent or `"false"` the render is byte-identical to a chart without the feature (`chart/tests/parent_sso_off_*_test.yaml`). Not to be confused with SSO federation above, which runs a Keycloak *inside* the child.
+
+Names are derived, never chosen: `owner` is the host namespace `tenant-<owner>` without its prefix (the render fails in any other namespace), and for instance `<instance>` the parent gets, in the host namespace:
+
+- a keycloak-config-kog `KeycloakGroup` `child:<owner>.<instance>:member`, top level (the `groups` mapper carries the bare name, no path);
+- a `KeycloakClient` `child-<owner>.<instance>`: public, authorization code only, PKCE `S256`, redirect URI exactly `https://<instance>.<domain>/auth?kind=oidc`, web origin `https://<instance>.<domain>`, an inline `groups` mapper (no full path) on the ID token, access token and userinfo;
+- an identity-lifecycle `GroupMembership` adding user `<owner>` to that group, labelled `identity.krateo.io/user=<owner>`.
+
+The child gets an authn `OIDCConfig` `parent-sso` in its `krateo-system`, with no `clientSecret` and `allowedGroups: [child:<owner>.<instance>:member]`, from the `child-parent-sso` chart (released from this repository with the same tag), installed as the child's last init-helm entry. It is not an init manifest: vcluster applies those before any init-helm chart, when authn's CRD does not exist yet. Owner and instance are joined by `.`, which neither may contain (each must be a DNS label, so `team-dev` is fine): joined by `-`, owner `a` + instance `b-c` and owner `a-b` + instance `c` would give the same names; with `.` they give `child-a.b-c` and `child-a-b.c`. It requires `ingress-domain`, authn 0.36.0 or later in the child, and identity-lifecycle 0.2.0 or later on the parent, installed with `identityProvider.secretNamespaces` listing the namespace of `parent-sso-hook-secret` (`krateo-system`). identity-lifecycle reads Secrets only in the namespaces listed there, never cluster-wide, so without it every `GroupMembership` fails with `cannot get identity provider client secret` before reaching Keycloak. This blueprint cannot set another chart's values: the platform's install of identity-lifecycle must.
+
+| ConfigMap key | Meaning |
+|---|---|
+| `parent-sso-enabled` | `"true"` turns it on; absent or `"false"` leaves it off. Any other value fails the render. |
+| `parent-sso-issuer` | the parent realm's public issuer, `https://…/realms/<realm>`; the child discovers its endpoints from it. |
+| `parent-sso-realm` | the realm the client and group are created in. |
+| `parent-sso-client-configuration` | name of the `KeycloakClientConfiguration` in `krateo-system` the client uses. |
+| `parent-sso-group-configuration` | name of the `KeycloakGroupConfiguration` in `krateo-system` the group uses. |
+| `parent-sso-hook-url` | Keycloak base URL the identity-lifecycle controller calls for the membership. |
+| `parent-sso-hook-realm` | the realm of that controller's client and of the tenant's user. |
+| `parent-sso-hook-client-id` | identity-lifecycle's own service-account client (realm-management `view-users`, `manage-users`), separate from keycloak-config-kog's. |
+| `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
+| `parent-sso-hook-secret-key` | the data key in that Secret. |
+
+Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
+
+### Tenants with parent SSO
+
+With parent SSO on, a tenant needs **no child admin password**: `instanceName` is the whole request, so a tenant created from the portal form stores no credential in its SelfserviceKrateo.
+
+- **Required:** `instanceName` only. `childAdmin` may be left out.
+- **Refused:** `childAdmin.password`. With parent SSO on, a CR that carries one fails to render with `childAdmin.password must not be set: parent SSO is on, …, and the child generates its own break-glass admin password inside the child`. Remove it from the CR. Anything that can read the CR could read the password there, and the child generates its own.
+- **Optional:** `childAdmin.username` and `childAdmin.displayName`, kept for records. They hold no credential. The username still defaults `childKrateo.ssoFederation.demoUser`. When both are empty, the child gets no demo identity.
+
+How the child admin signs in. The owner opens `https://<instance>.<domain>` and signs in through the parent Keycloak, with the same account they use on the parent. The child authn admits only members of `child:<owner>.<instance>:member`, and identity-lifecycle adds the owner to that group. authn copies the ID token's `groups` into the identity it issues as they are, with no prefix. The `child-parent-sso` chart binds that exact group to `cluster-admin` with a `ClusterRoleBinding` `parent-sso-admins` **inside the child vcluster**. That is the same grant the child portal gives its built-in `admins` group. It never touches the parent: vcluster doesn't sync RBAC to the host, and tenants never get a parent ClusterRole. The binding ships in the same release as the `OIDCConfig`, so sign-in and admin rights arrive together.
+
+Break-glass admin. The child portal keeps its built-in `admin` basic-auth User, in group `admins`, which is bound to `cluster-admin` inside the child. The blueprint seeds no `admin-password` Secret, so the portal chart generates the password itself inside the child: `randAlphaNum 12` on its first render, reused from then on (`rbac.admin-rbac.yaml`, portal 1.8.95). The blueprint passes no `enableAdminUser` override. The password exists only in the child's Secret `admin-password`, in the portal's namespace (`krateo-system`). It is never written to the SelfserviceKrateo, and it is never on the parent.
+- vcluster doesn't sync that Secret to the host. With `sync.toHost.secrets.all: false` (the loft/vcluster 0.36 default, which this blueprint doesn't change), a virtual Secret goes to the host only when a synced object references it or it carries vcluster's sync annotation (`pkg/controllers/resources/secrets/to_host_syncer.go`, `isSecretUsed`).
+- No pod mounts `admin-password`: authn reads it through the `User`'s `passwordRef`.
+- `sync.fromHost.secrets` is off by default, so no host Secret comes the other way either.
+
+To read the break-glass password, an operator needs access to the child's API. That access is itself cluster-admin of the child. Read it from inside the child: `kubectl get secret admin-password -n krateo-system -o jsonpath='{.data.password}' | base64 -d`, run against the child's API, never the host's. Then sign in to the child portal as `admin`. The host and the CR hold no copy to read.
+
+With parent SSO off, nothing changes: `childAdmin.username` and `childAdmin.password` stay required (same errors), and the password seeds the child portal's built-in `admin`.
+
+Moving an existing tenant to parent SSO: remove `childAdmin.password` from its SelfserviceKrateo **before** the platform turns `parent-sso-enabled` on, or before the blueprint is upgraded on a platform that already has it on. Until then, the tenant's render fails with the message above.
+
+## Daily LLM budget alert
+
+When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders an alert-provider `Alert` named `llm-budget-<instanceName>` in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own budget alert. It sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`). It fires above the limit. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+
+| ConfigMap key | Meaning |
+|---|---|
+| `llm-budget-daily-usd-<plan>` | the daily limit in USD for tenants on `<plan>` (e.g. `llm-budget-daily-usd-trial`), greater than 0. No key for any plan means no budget alerts. |
+| `llm-gateway-service` | the gateway's log `ServiceName` the alert filters on (default `krateo-gateway`) |
+
+The plan is resolved exactly as for the gateway key's credit bucket (`selfservice-krateo.plan`), so the alert always matches the bucket the tenant is metered against. **It fails closed.** Once any `llm-budget-daily-usd-*` key exists, a tenant whose plan has no key is refused at render time rather than left without an alert. On a platform the plan is admin-set (see [the trial lifecycle](trial-lifecycle.md)), so this catches a `tenant-plans` entry naming a plan that has no limit. Limits are platform configuration and belong only in that ConfigMap, never in this chart or its values.
+
+A limit of `0` is refused: the alert compares `sum >= threshold`, so `0` would fire for every tenant on every evaluation, spend or not.
+
+**Query cost.** Each alert filters on `ServiceName` (which prunes) and then matches `Body LIKE '%tenant="<instanceName>"%'`, which cannot use an index and scans every gateway log line of the day. The cost grows with gateway traffic times the number of tenants. Negligible at a handful of tenants; when onboarding many, check the alert evaluation load on ClickHouse.
+
+**The LLM client key** (`childKrateo.agents.clientKey`) can be left empty. When agents are enabled, the blueprint generates 48 random characters on the first render. It keeps them in the Secret `<instanceName>-llm-client` in the tenant's namespace and reuses them on every later render. The tenant holds the raw key (child + their namespace); the parent keeps only its hash. A value set in the CR is used as given by a standalone install only; on a platform it is ignored and the key is always generated.
+
+## Per-tenant log shipper
+
+A platform admin turns on shipping of each child's pod logs into that child's own ClickHouse with the key
+`tenant-log-shipper` in the ConfigMap `krateo-system/selfservice-platform` (the fixed namespace, never a
+resource value). A resource cannot turn it on, and carries no input for it. Absent or `"false"` the render
+is byte-identical to a chart without the feature (`chart/tests/log_shipper_off_*_test.yaml`). Details and
+the objects rendered: [per-tenant log shipper](log-shipper.md).
+
+| ConfigMap key | Meaning |
+|---|---|
+| `tenant-log-shipper` | `"true"` turns it on for every child; absent or `"false"` leaves it off. Any other value fails the render. Once `"true"`, the namespace `krateo-tenant-logs` must exist, or the render fails. |
+
+| Value | Default | Meaning |
+|---|---|---|
+| `logShipper.compositionVersion` | `v0-1-43` | served version of the `OtelCollectorDaemonset` composition (`composition.krateo.io/<version>`) the shipper is created from. Platform-owned: a resource that sets it is refused. |
+
+## Telemetry gateway
+
+A child can forward its metrics to the parent's telemetry gateway (the Service `krateo-otel-gateway` in
+`krateo-system`, chart `otel-collector-gateway`). It is platform-owned: a resource that sets
+`childKrateo.telemetryGateway` is refused at admission. It is off unless the blueprint release's
+`childKrateo.telemetryGateway.enabled` is true, or the platform turns it on with the key below. Off, the
+render is unchanged. On, three things render:
+
+- the child's own CoreDNS gets a server block, in the ConfigMap `kube-system/coredns-custom` seeded through
+  the vcluster init manifests, that forwards `krateo-otel-gateway.krateo-system.svc.cluster.local` to the
+  host's DNS. The host Service has the same name and namespace, so the child reaches it as
+  `krateo-otel-gateway.krateo-system.svc:4317`, and every other name resolves as before. vcluster's
+  Service replication (`replicateServices.fromHost`) is not used: it would give each tenant's syncer a
+  cluster-wide read grant on services and endpoints;
+- the child's `otel-collector-daemonset` gets `opentelemetry-collector.config.krateoGateway`
+  (`endpoint` above, `insecure: true`, no `runId`: that is for sandbox runs). This needs a child installer
+  that pins `otel-collector-daemonset` 0.1.44 or later and declares that key in its `componentValues`
+  schema, or the child installer refuses the values;
+- with full tenant isolation (`tenantIsolation.podCIDRs` set), two NetworkPolicies admit only what this
+  needs: `<instance>-telemetry-gateway-egress` (the child's collector pods to the gateway pods in
+  `krateo-system`, TCP 4317 and 4318) and `<instance>-telemetry-gateway-dns-egress` (the child's CoreDNS pod
+  to the host DNS address, `/32`, UDP and TCP 53).
+
+The gateway attributes what it receives to a tenant by the host namespace's annotation
+`krateo.io/tenant-username`, else its label `krateo.io/tenant-user`; the tenant-onboarding policy writes
+both. This chart writes neither.
+
+The keys are read from the ConfigMap `krateo-system/selfservice-platform`, as the other keys are.
+
+| ConfigMap key | Meaning |
+|---|---|
+| `telemetry-gateway` | `"true"` turns it on for every child; `"false"` turns it off. Absent keeps the chart value (default off). Any other value fails the render. |
+| `telemetry-gateway-dns-ip` | The IPv4 address of the host cluster's DNS service, where the child's CoreDNS forwards the gateway's name. Required when the gateway is on: the render fails when it is missing or not an IPv4 address. Read it with `kubectl get svc -n kube-system kube-dns -o jsonpath='{.spec.clusterIP}'`. With NodeLocal DNSCache (GKE) the kube-dns address is answered by a host-network cache on the node, without DNAT; the `/32` rule matches that address, so the kube-dns ClusterIP is still the value. It is never looked up by the chart. |
+
+## Injected values
+
+| key | note |
+|---|---|
+| `global.compositionName` | injected by the Composition Dynamic Controller; not set by hand. |
+
+## Rendering invariant
+
+Two renders of this chart must be byte-identical (no `randAlphaNum`/`uuidv4`/`now`
+reaching a manifest), no Helm hooks may render (the CDC ServiceAccount cannot get/delete
+hook Jobs), and no `kind: Job` may render (the zero-Job design). All three are enforced
+in `.github/workflows/lint.yaml`.

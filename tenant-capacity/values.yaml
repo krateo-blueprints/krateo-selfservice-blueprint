@@ -1,0 +1,11 @@
+# The admin-owned platform ConfigMap that holds the cap, and the key read from it.
+# The key's value is a positive integer as a string, e.g. `max-children: "5"` (example only:
+# the real limit is deploy-time configuration, never committed here).
+#   - ConfigMap absent, or key absent: no cap (standalone installs are unaffected).
+#   - key present but not a positive integer (including "0" and ""): every new
+#     SelfserviceKrateo is refused with an "invalid platform configuration" message.
+# Tenants cannot write in this namespace.
+platformConfig:
+  namespace: krateo-system
+  name: selfservice-platform
+  key: max-children

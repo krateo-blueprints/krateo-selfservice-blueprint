@@ -1,0 +1,565 @@
+# Default values for selfservice-krateo (vcluster-based).
+#
+# The portal-facing form fields (instanceName, childAdmin, openstackScope) are
+# declared in values.schema.json. Everything below is either those form defaults
+# or the STATIC vcluster / child-installer configuration.
+#
+# ZERO Jobs, NO container images. This chart renders a single Vcluster CR
+# (composition.krateo.io); its CDC helm-installs loft/vcluster with the CR spec
+# as values. The child Krateo install + per-tenant admin seeding are delivered by
+# vcluster's own init stage (spec.experimental.deploy.vcluster.helm + .manifests),
+# templated per-tenant here.
+
+# ---------------------------------------------------------------------------
+# Form fields (schema-validated in values.schema.json)
+# ---------------------------------------------------------------------------
+
+# Name of this self-service Krateo instance. Also used to derive resource names
+# (the Vcluster CR and its namespace).
+#
+# instanceName is a REQUIRED user input and deliberately has NO default: an empty
+# default would violate the schema pattern, so the chart's own defaults would be invalid.
+# values.schema.json lists it under `required`, so the CRD and the portal form still demand it.
+
+# Tenant administrator seeded into the child Krateo. Rendered into the child's
+# `admin-password` Secret (the portal's built-in admin reuses it), so NO
+# post-provision Job is needed to carry the per-tenant creds.
+# Required (username + password) unless the platform turns parent SSO on. With parent SSO on
+# the child admin signs in through the parent Keycloak: leave childAdmin out, and never set a
+# password (the render refuses one). Enforced in templates/vcluster.yaml.
+childAdmin:
+  username: ""
+  password: ""
+  displayName: ""
+
+# Nightly snapshots of an etcd child's disk (docs/etcd-backup.md). On only when the platform names a
+# VolumeSnapshotClass: ConfigMap selfservice-platform, key etcd-snapshot-class. Platform-owned: a CR that
+# sets it is refused.
+etcdSnapshots:
+  image: docker.io/alpine/k8s:1.36.5
+  # How many ready snapshots are kept; a failed night never removes an older one.
+  keep: 7
+
+# The per-tenant log shipper (docs/log-shipper.md). Off unless the platform sets tenant-log-shipper in
+# krateo-system/selfservice-platform. compositionVersion is the served version of the OtelCollectorDaemonset
+# composition the shipper is created from (composition.krateo.io/<compositionVersion>), the CRD generated
+# from observability's otel-collector-daemonset chart. The ONE place to change it when that chart's
+# version moves. Platform-owned: a CR that sets it is refused.
+logShipper:
+  compositionVersion: v0-1-43
+
+# Default OpenStack instantiation scope (identity | full). The child admin picks
+# the final scope in their own portal when installing OpenStack.
+openstackScope: identity
+
+# global properties section - injected by the Composition Dynamic Controller.
+global:
+  compositionName: ""
+
+# ---------------------------------------------------------------------------
+# vcluster virtual cluster (STATIC substrate; loft/vcluster 0.36, syncer mode)
+# ---------------------------------------------------------------------------
+# These values are spread verbatim onto the rendered Vcluster CR's spec
+# (templates/vcluster.yaml), MERGED with the per-tenant experimental.deploy block
+# the template builds from childAdmin / childKrateo. They map 1:1 to loft/vcluster
+# 0.36 chart values. vcluster's syncer runs child pods on the host node(s), so the
+# k3k CIDR / mirrorHostNodes / tlsSANs / node-ipam machinery is gone.
+# Platform-owned: a SelfserviceKrateo CR that sets vcluster (or nameOverride, or global) is
+# refused at admission (x-kubernetes-validations in values.schema.json).
+vcluster:
+  # controlPlane: keep vcluster 0.36 defaults (k8s distro, kine on SQLite, a single
+  # StatefulSet). Bound the control-plane pod so tenants are quota-bounded.
+  controlPlane:
+    statefulSet:
+      # PVC retention: DELETE the control-plane store when the vcluster is deleted.
+      #
+      # loft/vcluster defaults this to `Retain`, and the chart injects it straight into the
+      # StatefulSet's `persistentVolumeClaimRetentionPolicy.whenDeleted`. Verified live on the
+      # demo cluster: the child's StatefulSet carried `whenDeleted: Retain` and kept a 5Gi
+      # `data-<child>-0` PVC holding the entire control-plane store (SQLite, behind kine).
+      #
+      # That is the wrong default for a disposable child. Proven failure: deleting a child
+      # destroyed its workloads but kept the store, so a RECREATED child of the same name
+      # came back with a five-day-old Installer CR and silently ignored the version its new
+      # composition asked for. `whenScaled` is deliberately left at the Kubernetes default
+      # (Retain) -- scaling the control plane down must never destroy data; only DELETION
+      # should. Required for the trial lifecycle until this is set.
+      persistence:
+        volumeClaim:
+          retentionPolicy: Delete
+      # Limits, measured on a disposable GKE cluster with the demo's disk type, child of about 70 pods.
+      # At 1 CPU an installer upgrade stalls: the helm upgrade ended in 270 s, but after an hour three
+      # controllers were still the old ones and a CompositionDefinition had not moved, with every
+      # condition True; the control plane also lost its lease and exited once. With 4 CPU everything
+      # moved within minutes. At 4 a SQLite child still used all of it at rest (3.9: kine 2.7, the API
+      # server 0.8, measured), and on a live platform its API server timed out and the control plane
+      # restarted about every 3 hours, restarting every controller in the child with it. 6 leaves it
+      # room; most of that load is the child's composition controllers (25 lease writes a second and
+      # their resync reads), which etcd (new children) and a longer resync reduce. The request is what
+      # the node guarantees: at 200m, a child on a node 95% busy restarted again (measured), starved
+      # before it reached the limit. 2 makes the scheduler place it where 2 cores are free. The tenant
+      # quota counts requests, so this is 1.8 CPU of a tenant's 14 (a child with agents then requests
+      # about 12.7, still room for an upgrade's surge).
+      resources:
+        requests:
+          cpu: "2"
+          memory: 256Mi
+        limits:
+          cpu: "6"
+          memory: 4Gi
+    # The store of a child whose datastore is etcd: one etcd member that vcluster's chart deploys beside
+    # the control plane (which then is a Deployment with no disk). templates/vcluster.yaml sets enabled,
+    # from the CR's datastore and from what the namespace already holds: never set it here, because a
+    # switch removes the other store's StatefulSet and, with it, its disk.
+    # Measured against SQLite on fresh children of about 72 pods, 4 CPU limit, the demo's disk type:
+    # 2.2 CPU at rest with etcd included (SQLite 3.9, throttled 73% of the time), 3 to 6 ms a storage
+    # operation (SQLite 40 to 71 ms). Killing etcd, the control plane or both lost nothing; the child
+    # answered again within 92 s.
+    backingStore:
+      etcd:
+        deploy:
+          enabled: false
+          statefulSet:
+            # The default is 2 GiB, and etcd refuses writes when it is full; the disk is larger than this.
+            extraArgs:
+              - --quota-backend-bytes=4294967296
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: "1"
+                memory: 1Gi
+            persistence:
+              volumeClaim:
+                size: 8Gi
+                # As above: vcluster's default keeps the disk of a deleted child.
+                retentionPolicy: Delete
+  # sync: pull real host node objects into the virtual cluster so the child
+  # scheduler sees real capacity (a full nested Krateo needs ~35-40 pods). In
+  # syncer mode child pods actually run on the host node.
+  sync:
+    fromHost:
+      nodes:
+        enabled: true
+        selector:
+          all: true
+        # Hostile-tenant review: node-sync is on so the child scheduler sees real
+        # capacity, but it also exposes every host image to the tenant. clearImageStatus
+        # erases status.images so a tenant cannot enumerate the platform's and other tenants'
+        # cached images. Low-risk (scheduling uses capacity, not the image list).
+        clearImageStatus: true
+        # Host-node redaction — REMOVED in 0.2.29. vcluster 0.36's
+        # `sync.fromHost.nodes.patches` (TranslatePatch: {path, expression}) is a vCluster
+        # PRO feature (`vcp-distro-translate-patches`). Proven live on the first instantiated
+        # child (tenant-acme, 0.2.28): with no Pro license (licenseType: None) the syncer
+        # CRASH-LOOPS at startup —
+        #   "start integrations: you are trying to use a vCluster pro feature 'Translate
+        #    Patches' ... not available in the open source vcluster or disabled in your license"
+        # — so the control plane never comes Ready and no child ever provisions. This block was
+        # always "VALIDATION PENDING" and never actually ran; instantiation is what surfaced it.
+        #
+        # clearImageStatus above is OSS and stays. The node-metadata redaction (host ExternalIP,
+        # GKE/topology labels, kernel/osImage fingerprint) is defence-in-depth for a HOSTILE
+        # tenant; it is not required for the demo. Restore it ONLY together with a vCluster Pro
+        # license Secret (the syncer looks for <ns>/vcluster-platform-api-key) — re-add the
+        # `patches:` list here and place the license, or it will crash-loop again.
+
+# ---------------------------------------------------------------------------
+# Child Krateo installer (delivered via vcluster init-helm)
+# ---------------------------------------------------------------------------
+# templates/vcluster.yaml folds these into spec.experimental.deploy.vcluster.helm[]
+# (the installer chart) + .manifests (the krateo-system namespace + admin Secret).
+# vcluster's init stage installs the chart INSIDE the virtual cluster with zero
+# extra tooling.
+#
+# Who may set what in a SelfserviceKrateo CR (values.schema.json types every key below and
+# closes every object):
+#   - PLATFORM-OWNED, refused at admission (x-kubernetes-validations in the schema):
+#     releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes,
+#     ssoFederation.{chart,identityChart,keystoneImage}, agents.registryPull.{repo,username},
+#     agents.kagentSettle.image, telemetryGateway. They are properties of the blueprint release: change them here.
+#   - PER-DEPLOYMENT: ingress.*, agents.{llmGatewayUrl,clientKey,keySecretName,
+#     parentBrokerNamespace,plan}, agents.registryPull.{secretName,secretNamespace,secretKey}.
+#     Honoured from the CR only by a standalone install; on a platform the selfservice-platform
+#     key, else the default below (selfservice-krateo.applyPlatform).
+#   - TENANT-CHOOSABLE: features.*, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled,
+#     ssoFederation.enabled, ssoFederation.demoUser.
+childKrateo:
+  # helm RELEASE name of the child installer inside the virtual cluster.
+  #
+  # RELEASE-NAME COLLISION FIX (carried from k3k, proven live): this MUST NOT be
+  # `krateo`. The installer umbrella chart pins its own composition-mode release
+  # name `krateo`; a bootstrap release also named `krateo` makes the takeover
+  # adopt/prune the bootstrap engine's RBAC mid-flight and the release oscillates
+  # forever. `installer` mirrors the parent topology the installer chart assumes.
+  releaseName: installer
+  namespace: krateo-system
+  installer:
+    # The SAME installer lineage as the parent platform (krateo-platformops), so a
+    # child Krateo is not a different product from the host that provisioned it.
+    #
+    # Previously oci://ghcr.io/krateo-blueprints/charts 0.2.327 — a private build carrying
+    # krateo-blueprints/krateo-installer PR #184 for `components[].registerOnly` +
+    # `tier: catalog`. That mechanism is NATIVE here: 0.3.21's values.schema.json
+    # declares `registerOnly` (boolean) and `tier` (enum: platform | observability |
+    # catalog) as first-class component fields, so the private build is redundant.
+    #
+    # The two lineages name their CORE components differently, but that cannot bite:
+    # this chart only ever APPENDS the two registerOnly catalog blueprints below and
+    # never references a core component by name — which is precisely what
+    # `.Values.components` permits.
+    #
+    # vcluster init-helm chart addressing: name + repo (OCI). vcluster runs helm
+    # against chart `name` pulled from `repo`; for an OCI registry `repo` is the
+    # oci:// registry path and `name` the chart name.
+    name: installer
+    repo: oci://ghcr.io/krateo-platformops/charts
+    # Pin a version that has run live on a parent platform (057 or demo), never an unrolled
+    # tag. It need not equal the parent's current version: demo's children ran 0.3.525
+    # under a 0.3.531 parent, and the gate 1 child 0.3.525 under 0.3.530. What it must
+    # carry is what the child's features need (parent SSO: authn >= 0.36.0, from 0.3.525).
+    # A child is the same product as its host, differing in VALUES (slim profile, catalog
+    # blueprints, tenant admin). An unverified version is not cosmetic: 0.3.25 pins oasgen-provider
+    # 0.20.0, whose hand-maintained rdc.image.tag points at
+    # rest-dynamic-controller:0.19.0, a tag that was never published. That put 28 pods of
+    # a live child into ImagePullBackOff and stalled its SSO jobs, while the parent on
+    # 0.3.39 (oasgen-provider 0.21.1, RDC tag follows appVersion) was unaffected.
+    #
+    # 0.2.28: bumped 0.3.39 -> 0.3.429 to match the GKE demo parent (cmp.krateo.dev). The
+    # child-Autopilot path (childKrateo.agents below) needs the model-configs
+    # agentgateway.modelRoute surface, which the current parent installer carries; a child
+    # on 0.3.39 would both drift from its host AND lack that route wiring.
+    #
+    # 0.2.55: bumped 0.3.429 -> 0.3.506 to match the parent again, for authn 0.34.0
+    # (allowedGroups, child sign-in). A new child installs this version directly.
+    #
+    # 0.2.57: bumped 0.3.506 -> 0.3.516 for github-provider-kog kinds and its config chart, so
+    # a child fits its pod quota and can still publish.
+    #
+    # 0.2.58: bumped 0.3.516 -> 0.3.525 for authn 0.36.0, whose public OIDC clients (no
+    # clientSecret, PKCE required) the parent-SSO child sign-in needs. Verified live on the
+    # parent 057 before this pin.
+    #
+    # 0.2.68: bumped 0.3.525 -> 0.3.670 (core-provider 2.13.72 -> 2.13.105). OpenStack blueprint
+    # 0.3.65+ needs core-provider >= 2.13.103 in the child (its two-phase hold misbehaves below
+    # that), and a child is where a trusted tenant runs OpenStack. Diff of the pins: 16 added,
+    # all feature-gated; with this chart's default child (features.portal only) the new ones in
+    # every child are audit-page and otel-collector-tailsampling; krateo-autopilot dropped.
+    # Rolling this selfservice on a parent upgrades every EXISTING child's installer (demo:
+    # acme, globex) through the composition update.
+    #
+    # 0.2.75: bumped 0.3.670 -> 0.3.711 (frontend 1.8.47 -> 1.8.97 with frontend-crd and
+    # builder-gate, portal 1.8.128 -> 1.8.187, core-provider 2.13.105 -> 2.13.130), the same
+    # versions the parent platform runs. The conditionally required keys 0.3.711 added
+    # (core-provider.cdc.pool, components[].targetRef, components[].internalPeerUrls) are not
+    # set by the child installer values this chart renders.
+    #
+    # 0.2.76: bumped 0.3.711 -> 0.3.719 (core-provider and core-provider-crds 2.13.130 ->
+    # 2.13.136, whose composition controllers carry the ownership-Lease timing default
+    # 30s/20s/5s; also authn 0.56.0 -> 0.58.0, snowplow 1.12.76 -> 1.12.78,
+    # controller-render-service 0.90.0 -> 0.98.0, github-provider-kog 0.15.0 -> 0.16.1). The
+    # keys 0.3.719 made required (core-provider.cdc.ownershipLease, and the
+    # agentgateway-policies toolTokenExchange block when enabled) are not set by the child
+    # installer values this chart renders.
+    #
+    # 0.2.77: bumped 0.3.719 -> 0.3.721. The only pin that changes is otel-collector-daemonset
+    # 0.1.36 -> 0.1.40, which has the child mode (mode: deployment, host presets off,
+    # clusterRole.rules: []) the child installer values below set.
+    #
+    # 0.2.78: bumped 0.3.721 -> 0.3.734, so every child runs frontend 1.8.132 and portal 1.8.239.
+    # No component is added or removed (93 at both); 37 pins move version only (the portal pages
+    # 1.8.187 -> 1.8.239, frontend and builder-gate 1.8.97 -> 1.8.132, authn 0.58.0 -> 0.59.0,
+    # identity-lifecycle 0.4.3 -> 0.6.0, keycloak-config-kog 0.11.0 -> 0.16.0, and others).
+    #
+    # 0.2.81: bumped 0.3.734 -> 0.3.738 (frontend, snowplow and the portal pages move; alerts-page,
+    # audit-page and reviews-page gain `pool: pages`; krateo-observability 0.1.66 -> 0.1.69). 0.3.738 declares
+    # componentValues.krateo-observability.defaultAlerts.containerLogs, which 0.3.734 refuses.
+    version: "0.3.738"
+  # OpenStack catalog blueprint registered (registerOnly) in the child.
+  # 0.3.6: the SSO-federated build. The child-sso-federation chart bakes the
+  # federation componentValues onto the Openstack CR at creation (DESIGN-A), so
+  # the registered catalog version and the instantiated version must both be 0.3.6
+  # (child-sso-federation 0.1.19 instantiates composition.krateo.io/v0-3-6).
+  openstack:
+    kind: Openstack
+    version: "0.3.6"
+    repo: oci://ghcr.io/krateo-blueprints/charts
+    chart: openstack
+  # installer 0.2.310+ ships NO krateo-auth-basic CompositionDefinition; register
+  # it as a registerOnly catalog component so the child serves its KrateoAuthBasic
+  # CRD (carried from k3k BUG-3).
+  authBasic:
+    kind: KrateoAuthBasic
+    version: "0.1.4"
+    repo: oci://ghcr.io/krateo-blueprints/charts
+    chart: krateo-auth-basic
+  # SLIM CHILD PROFILE (overridable per-install) — a child self-service Krateo
+  # doesn't need the AI agent fleet and it does NOT fit a 4-CPU tenant quota
+  # (proven live under k3k). Portal stays on; agents + Vertex off.
+  features:
+    portal: true
+    coreAgents: false
+    specialistAgents: false
+  vertexAI:
+    enabled: false
+
+  # -------------------------------------------------------------------------
+  # Child Autopilot + metered LLM — opt-in per tenant.
+  # -------------------------------------------------------------------------
+  # When enabled, the child installs the coreAgents fleet (kagent + model-configs +
+  # krateo-autopilot + core-provider-agent + incident-agent) AND routes EVERY model
+  # call through the PARENT platform's agentgateway LLM broker over HTTPS, speaking the
+  # OpenAI wire format. The child holds NO cloud-LLM credential of its own (vertexAI
+  # stays off, by design — a trial tenant is cluster-admin inside their own vcluster, so
+  # any in-child credential is theirs to keep). Instead it presents a per-tenant client
+  # key that the parent broker's `llm-client-keys` policy accepts; the parent translates
+  # OpenAI->Vertex and meters each tenant's token spend centrally (credits attach to
+  # the same key's `metadata.tenant`).
+  #
+  # The blueprint seeds ONE operator-supplied key value (agents.clientKey) in TWO places:
+  #   - CHILD: Secret `agents.keySecretName` (data key `apiKey`, the RAW key) in the child
+  #     krateo-system, referenced by componentValues.model-configs.agentgateway.modelRoute.
+  #   - PARENT: Secret `<instanceName>-llm-client-key` in agents.parentBrokerNamespace,
+  #     labeled `llm.krateo.io/client-keys: "true"`, holding only the sha256 HASH of the key
+  #     plus {"metadata":{"tenant":"<instanceName>"}} — the raw key never lands parent-side.
+  #
+  # Disabled (default) => slim substrate child, no agents, no LLM egress (current behaviour).
+  agents:
+    enabled: false
+    # Parent broker OpenAI-compatible base URL, e.g. https://llm.cmp.krateo.dev/v1.
+    # REQUIRED when enabled (the render fails loudly otherwise).
+    llmGatewayUrl: ""
+    # Per-tenant client API key the child presents to the parent broker as the OpenAI
+    # Bearer token. Empty (recommended) => generated once (48 random characters), kept in the
+    # host-namespace Secret <instanceName>-llm-client and reused on every render. It is
+    # stored RAW only with the tenant (child + their namespace) and HASHED on the parent.
+    clientKey: ""
+    # Child-side Secret name holding the raw key under data key `apiKey`
+    # (model-configs agentgateway.modelRoute.apiKeySecret points here).
+    # The platform default in selfservice-krateo.applyPlatform repeats this value: change both.
+    keySecretName: llm-gateway-key
+    # Parent namespace where the gateway's client-key Secret is created (the broker's ns).
+    # Standalone installs only: on a platform (krateo-system holds selfservice-platform or
+    # tenant-onboarding) the broker namespace is always krateo-system and this is ignored.
+    parentBrokerNamespace: krateo-system
+    # LLM credit plan, written into the client key's metadata as `plan`. The parent gateway
+    # sizes this tenant's token bucket from it (ingress-blueprint `credits.plans`); a plan
+    # the gateway does not know falls back to its default plan. Tenants can edit this CR, so
+    # this value is read ONLY by a standalone install: on a platform (krateo-system holds
+    # selfservice-platform or tenant-onboarding) it is ignored and the plan comes from the
+    # namespace annotation `llm.krateo.io/plan`, then krateo-system ConfigMaps
+    # tenant-plans[<namespace>] and tenant-onboarding default-llm-plan, else trial
+    # (docs/trial-lifecycle.md).
+    plan: trial
+    # The authoring-agent gates the child's builder-gate chart installs, one per entry (each needs
+    # `name` and a non-empty `builders` list). Rendered into the child installer's
+    # componentValues.builder-gate.instances, and only when agents.enabled. builder-gate 1.8.132
+    # refuses an empty `instances` (1.8.97 rendered nothing and reported success), so without this
+    # the child's builder-gate composition fails to install and the installer reports it unhealthy.
+    # An empty list (a portal form submits []) is accepted and falls back to these three.
+    builderGate:
+      instances:
+        - name: portal-builder
+          builders: [portal-builder]
+        - name: blueprint-builder
+          builders: [blueprint-builder]
+        - name: controller-builder
+          builders: [controller-builder]
+    # Workaround for kagent-dev/kagent#2599 (an Agent referencing a not-yet-created Agent is
+    # never retried, so a fresh child's Autopilot stays Accepted=False): a CronJob in the child
+    # restarts kagent-controller when an Agent is stuck on a reference that now exists. Remove
+    # once kagent fixes #2599. Image: bash + kubectl + jq, non-root, pinned.
+    kagentSettle:
+      enabled: true
+      image: docker.io/alpine/k8s:1.36.5
+    # Chart/image pull credential for the PRIVATE agent fleet (kagent, model-configs,
+    # krateo-autopilot, core-provider-agent all live in ghcr.io/krateo-agentiko). Without
+    # it the child registers the agent CompositionDefinitions but every chart pull fails.
+    # Point secretName at a PARENT Secret holding a dedicated, scoped token (read:packages
+    # on krateo-agentiko only) — never a broad personal token: it is copied into the child,
+    # whose admin is the tenant and can read it. Revoke it independently of anything else.
+    # The child installer gets it via registryAuth.registries[] keyed on `repo`, so the
+    # token is presented ONLY to that registry, never to other chart sources.
+    # Empty secretName => no pull credential (the agent fleet cannot install).
+    # On a platform all three secret* fields are ignored: the platform names the Secret in
+    # selfservice-platform (registry-pull-secret, registry-pull-secret-key) in krateo-system.
+    registryPull:
+      secretName: ""
+      # Defaults to parentBrokerNamespace.
+      secretNamespace: ""
+      secretKey: token
+      username: krateo
+      repo: oci://ghcr.io/krateo-agentiko/charts
+
+  # How the child's browser-facing components are exposed. Only NodePort and
+  # LoadBalancer are valid (installer 0.2.310 rejects ClusterIP). On a cloud host
+  # vcluster syncs the child Service to the host preserving type=LoadBalancer.
+  # Forward the child's metrics to the parent's telemetry gateway. OFF by default; with it off the
+  # rendered output is unchanged. PLATFORM-OWNED: a CR that sets it is refused at admission, and on a
+  # platform the only switch is the selfservice-platform key telemetry-gateway. On, the platform key
+  # telemetry-gateway-dns-ip (the host's DNS address) is required, and three things render: (1) a
+  # CoreDNS server block in the child (ConfigMap kube-system/coredns-custom) forwards the name
+  # krateo-otel-gateway.krateo-system.svc.cluster.local to that address, so the parent's Service
+  # resolves in the child under its own name; (2) the child's collector gets a second OTLP exporter to
+  # krateo-otel-gateway.krateo-system.svc:4317 (needs a child installer that pins
+  # otel-collector-daemonset >= 0.1.44 and declares config.krateoGateway); (3) with full tenant
+  # isolation, two NetworkPolicies admit the collector's egress to the gateway pods (TCP 4317, 4318)
+  # and the child CoreDNS's egress to the host DNS address (UDP and TCP 53). The gateway attributes
+  # the data to the tenant by the host namespace's krateo.io/tenant-username annotation
+  # (tenant-onboarding writes it).
+  telemetryGateway:
+    enabled: false
+  # What the tenant sees as nodes. `fake` (default): vcluster OSS fake nodes, only the node
+  # name is real; addresses, labels, capacity and OS info are generated. `real`: copies of the
+  # host nodes (vcluster.sync.fromHost.nodes above), which expose real external IPs,
+  # kernel/OS and all node labels. Child pods are scheduled by the HOST scheduler either way.
+  # Proven on a throwaway child (0.2.35, 2026-10-20): the full nested Krateo and Autopilot,
+  # including tool calls that read the nodes, work on fake nodes.
+  nodes:
+    mode: fake
+  exposure:
+    type: LoadBalancer
+  # Per-tenant external ingress. When ingress.domain is set, the child
+  # frontend config.json backend URLs are PINNED to per-tenant HTTPS hostnames
+  # via the installer's componentValues.frontend.config override, and the
+  # host-side Gateway/HTTPRoute/Certificate are rendered (templates/ingress.yaml).
+  # Empty domain = keep the installer's default LB-IP auto-compute.
+  ingress:
+    domain: ""
+    # Gateway API GatewayClass for the browser edge (agentgateway, validated on GKE).
+    # The platform default in selfservice-krateo.applyPlatform repeats this value: change both.
+    gatewayClassName: agentgateway
+    # cert-manager ClusterIssuer for the per-tenant wildcard cert (ACME DNS-01).
+    # REQUIRED when domain is set. Use a STAGING issuer first.
+    clusterIssuer: ""
+
+  # -------------------------------------------------------------------------
+  # SSO federation (DESIGN-A) — auto-provision a fully SSO-federated child.
+  # -------------------------------------------------------------------------
+  # When enabled AND ingress.domain is non-empty, templates/vcluster.yaml folds
+  # the child-sso-federation chart (Keycloak IdP + Keystone OIDC federation +
+  # Horizon WebSSO + basic-auth token-bridge, all templatized per-tenant) into
+  # spec.experimental.deploy.vcluster.helm[] as an EXTRA release named
+  # `sso-federation`, preceded by its prereq operators (see childKrateo.operators).
+  # Every host + the OIDC issuer derive from <instanceName>.<ingress.domain>, so
+  # there are NO new form fields. Empty ingress.domain -> the whole SSO block is
+  # skipped (substrate-only child, current behaviour preserved).
+  ssoFederation:
+    enabled: true
+    # The published federation chart (vcluster init-helm addressing: name + OCI repo).
+    chart:
+      name: child-sso-federation
+      repo: oci://ghcr.io/krateo-blueprints/charts
+      version: "0.1.20"
+    # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
+    # creation (federation componentValues) so keystone comes up already federated.
+    keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
+    # The tenant's login username in Keycloak. Empty -> childAdmin.username.
+    demoUser: ""
+    # The identity chart, installed as its OWN init-helm entry AFTER child-sso-federation.
+    # It cannot ship inside that release: its KeycloakUser CRD is produced by
+    # keycloak-config-kog, which that release registers, and Helm validates every manifest
+    # before applying any — so the CR would fail the whole install. init-helm runs entries
+    # in list order and retries a failing chart indefinitely, so this converges once the
+    # CRD exists.
+    identityChart:
+      name: child-sso-identity
+      repo: oci://ghcr.io/krateo-blueprints/charts
+      version: "0.1.20"
+
+  # -------------------------------------------------------------------------
+  # Prereq operators for the SSO-federation chart (DESIGN-A wave W0).
+  # -------------------------------------------------------------------------
+  # Installed into the child (krateo-system) as ordered vcluster.helm[] entries
+  # BEFORE the child Krateo installer + child-sso-federation. Only rendered when
+  # ssoFederation is active (enabled AND ingress.domain set).
+  operators:
+    # CloudNativePG — provisions the Keycloak Postgres (Keycloak CR db.provider).
+    cnpg:
+      name: cloudnative-pg
+      repo: https://cloudnative-pg.github.io/charts
+      version: "0.24.0"
+    # External Secrets Operator — mints/reads the Keycloak admin + authn client
+    # secrets the federation bootstrap Jobs consume. 0.19.2 pinned (0.19.x line).
+    eso:
+      name: external-secrets
+      repo: https://charts.external-secrets.io
+      version: "0.19.2"
+    # Keycloak Operator (k8s.keycloak.org/v2alpha1), watching krateo-system.
+    #
+    # INSTALL-METHOD DECISION (DESIGN-A "note your choice"): upstream ships NO
+    # official Helm chart (kustomize/raw manifests only) and its 26.6.3 CRDs are
+    # ~930KB / ~18k lines combined — far too large to fold into the Vcluster CR's
+    # inline experimental.deploy.vcluster.manifests string (etcd's ~1.5MB object
+    # limit; unmaintainable). Community charts (e.g. EPAM edp-keycloak-operator)
+    # ship DIFFERENT CRDs and would NOT reconcile the keycloak composition's
+    # Keycloak CR. So we consume a thin krateo OCI wrapper chart (upstream
+    # operator Deployment + the two official CRDs; WATCH_NAMESPACES driven by
+    # .watchNamespaces), published alongside child-sso-federation at release time.
+    keycloak:
+      name: keycloak-operator
+      repo: oci://ghcr.io/krateo-blueprints/charts
+      # CHART version. 26.6.3 is the upstream Keycloak appVersion and was never a
+      # published chart tag — pinning it here resolved to nothing.
+      version: "0.1.3"
+      watchNamespaces: krateo-system
+
+# ---------------------------------------------------------------------------
+# Tenant isolation — NetworkPolicy for this child's HOST namespace.
+# ---------------------------------------------------------------------------
+# templates/networkpolicy.yaml selects every pod in .Release.Namespace (the vcluster
+# control plane and all synced tenant pods; each child has its own host namespace).
+# REQUIRES a cluster that enforces NetworkPolicy (GKE: Dataplane V2 or Calico add-on).
+# With podCIDRs set it is full ingress+egress isolation: other tenants' pods, parent
+# internals and node ports are unreachable; external/LoadBalancer clients, DNS, the
+# parent gateway (LLM broker), the API server and the internet stay reachable.
+#
+# Per-deployment: honoured from the CR only by a standalone install. On a platform it is the
+# selfservice-platform tenant-isolation JSON merged over these defaults, which
+# selfservice-krateo.tenantIsolationDefaults (_helpers.tpl) repeats: change both.
+tenantIsolation:
+  enabled: true
+  # Host namespaces (besides this child's own) allowed to INGRESS the synced pods.
+  # Matched by the auto-applied kubernetes.io/metadata.name namespace label.
+  allowedNamespaces:
+    - krateo-system
+  # Cluster address ranges. Setting podCIDRs switches the policy to FULL isolation
+  # (ingress + egress, see templates/networkpolicy.yaml); empty keeps the legacy
+  # ingress-only policy. Cluster-specific, so carried per CR.
+  podCIDRs: []
+  serviceCIDRs: []
+  # Excluded from tenant EGRESS only (node ports, kubelets). Ingress from node IPs stays
+  # allowed: LoadBalancer traffic arrives SNATed to a node IP.
+  nodeCIDRs: []
+  # Control-plane endpoint(s), allowed on 443. Needed when it sits inside nodeCIDRs
+  # (GKE private endpoint).
+  apiServerCIDRs: []
+  # Cluster DNS address(es), allowed on port 53 only: the kube-dns Service IP and, with
+  # NodeLocal DNSCache, its link-local address (169.254.20.10). Required on GKE, where
+  # NodeLocal DNSCache answers the kube-dns IP on the node itself.
+  dnsCIDRs: []
+  # The resolver the cluster's NODES use, allowed on port 53 only. A child's CoreDNS has
+  # dnsPolicy Default and forwards there, so without it no child can resolve a name once
+  # internetEgressTCPPorts limits the internet rule. Required with a port limit, and the render
+  # fails without it. GKE: 169.254.169.254/32. Elsewhere, read /etc/resolv.conf on a node. Change
+  # it together with tenantIsolationDefaults in _helpers.tpl.
+  nodeResolverCIDRs: []
+  # The parent Gateway whose pods tenants may reach (LLM broker, parent hostnames).
+  # TCP ports tenant pods may use towards the internet. HTTPS covers chart repositories and
+  # registries reached from pods (image pulls go through the node, not this policy). An empty
+  # list allows every port. Change it together with tenantIsolationDefaults in _helpers.tpl.
+  internetEgressTCPPorts:
+    - 443
+  parentGateway:
+    namespace: krateo-system
+    name: krateo-gateway
+  # With an edge (childKrateo.ingress.domain), the tenant Gateway's proxy runs in the child's
+  # host namespace and needs the agentgateway controller's xDS endpoint.
+  edgeControlPlane:
+    namespace: krateo-system
+    podLabels:
+      app.kubernetes.io/name: agentgateway
+    port: 9978
+
+

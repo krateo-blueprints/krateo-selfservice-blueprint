@@ -1,0 +1,4 @@
+# Helm build artifacts (fetched at CI/build time)
+chart/charts/
+chart/Chart.lock
+*.tgz

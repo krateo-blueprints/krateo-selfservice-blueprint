@@ -1,0 +1,240 @@
+suite: tenant-onboarding policy
+templates:
+  - templates/policy.yaml
+tests:
+  - it: renders nothing while disabled (the default)
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders one GeneratingPolicy that can never delete a tenant
+    set:
+      enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: GeneratingPolicy
+      - isAPIVersion:
+          of: policies.kyverno.io/v1
+      - equal:
+          path: metadata.name
+          value: krateo-tenant-onboarding
+      - equal:
+          path: spec.evaluation.synchronize.enabled
+          value: false
+      - equal:
+          path: spec.evaluation.orphanDownstreamOnPolicyDelete.enabled
+          value: true
+      - equal:
+          path: spec.evaluation.generateExisting.enabled
+          value: true
+      - equal:
+          path: spec.useServerSideApply
+          value: true
+
+  - it: triggers on human session Secrets in krateo-system only, on CREATE and UPDATE (never DELETE)
+    set:
+      enabled: true
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE]
+              resources: [secrets]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchLabels:
+              kubernetes.io/metadata.name: krateo-system
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              authn.krateo.io/principal: human
+            matchExpressions:
+              - key: authn.krateo.io/username-label
+                operator: Exists
+
+  - it: requires the canonical Secret, a tenant group and a well-formed label
+    set:
+      enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.matchConditions
+          count: 5
+      - equal:
+          path: spec.matchConditions[0].name
+          value: is-canonical
+      - equal:
+          path: spec.matchConditions[1].name
+          value: trigger-name-fits-a-label
+      - equal:
+          path: spec.matchConditions[2].name
+          value: is-tenant
+      - equal:
+          path: spec.matchConditions[3].name
+          value: label-is-bounded
+      - equal:
+          path: spec.matchConditions[4].name
+          value: plain-label-is-the-username
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "is-tenant")].expression
+          pattern: 'g in \["tenants"\]'
+
+  - it: renders the configured tenant groups
+    set:
+      enabled: true
+      tenantGroups: [tenants, trial]
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "is-tenant")].expression
+          pattern: 'g in \["tenants","trial"\]'
+
+  - it: names the namespace tenant-<username-label> and guards against someone else's namespace
+    set:
+      enabled: true
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "ns")].expression
+          value: '"tenant-" + object.metadata.labels["authn.krateo.io/username-label"]'
+      - equal:
+          path: spec.generate
+          value:
+            - expression: 'generator.Apply("", variables.owned ? variables.namespace : [])'
+            - expression: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
+
+  - it: renders the quota from values
+    set:
+      enabled: true
+      resourceQuota.hard.pods: "120"
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"pods": variables.etcdChildren == 0 \? "120" : string\(int\("120"\) \+ variables.etcdChildren\)'
+
+  - it: grows requests.cpu, requests.memory and pods per etcd child, and nothing else
+    set:
+      enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"requests.cpu": variables.etcdChildren == 0 \? "14" : string\(int\(quantity\("14"\).asApproximateFloat\(\) \* 1000.0 \+ 0.5\) \+ variables.etcdSurgeCpu\) \+ "m"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"requests.memory": variables.etcdChildren == 0 \? "24Gi" : string\(int\(quantity\("24Gi"\).asApproximateFloat\(\)\) \+ variables.etcdSurgeMemory\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"persistentvolumeclaims": "10"[,}]'
+
+  - it: sizes the surge from the Deployment, rounds to the nearest unit, and caps each child at etcdSurge.max
+    set:
+      enabled: true
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "etcdSurgeCpu")].expression
+          value: >-
+            variables.etcdControlPlanes.map(d, [int([d.spec.template.spec.containers.map(c, quantity(c.?resources.requests.?cpu.orValue("50m")).asApproximateFloat() * 1000.0).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, quantity(c.?resources.requests.?cpu.orValue("50m")).asApproximateFloat() * 1000.0) + [0.0]).max()].max() + 0.5), int(quantity("2250m").asApproximateFloat() * 1000.0 + 0.5)].min()).sum()
+      - equal:
+          path: spec.variables[?(@.name == "etcdSurgeMemory")].expression
+          value: >-
+            variables.etcdControlPlanes.map(d, [int([d.spec.template.spec.containers.map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0) + [0.0]).max()].max() + 0.5), int(quantity("320Mi").asApproximateFloat() * 1.0 + 0.5)].min()).sum()
+
+  - it: counts a child only when a Helm release Secret named for it backs the Deployment and StatefulSet pair
+    set:
+      enabled: true
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "nsReleaseSecrets")].expression
+          value: >-
+            dyn(resource.List("v1", "secrets", variables.ns).items) .filter(r, r.?type.orValue("") == "helm.sh/release.v1") .map(r, r.metadata.name)
+      - equal:
+          path: spec.variables[?(@.name == "etcdControlPlanes")].expression
+          value: >-
+            variables.nsDeployments.filter(d, !has(d.metadata.deletionTimestamp) && variables.nsStatefulSets.exists(s, !has(s.metadata.deletionTimestamp) && s.metadata.name == d.metadata.name + "-etcd") && variables.nsReleaseSecrets.exists(r, r.startsWith("sh.helm.release.v1." + d.metadata.name + ".v")))
+
+  - it: records what each counted child asked for and was granted on the quota, only while there is one
+    set:
+      enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "etcdSurgeReport")].expression
+          pattern: '"m read, "'
+      - matchRegex:
+          path: spec.variables[?(@.name == "etcdSurgeReport")].expression
+          pattern: '\)\.sort\(\)\.join\("; "\)$'
+      - matchRegex:
+          path: spec.variables[?(@.name == "etcdSurgeReport")].expression
+          pattern: 'not counted \(no Helm release Secret\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "etcdSurgeReport")].expression
+          pattern: '\(CAPPED\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"metadata": dyn\(variables.etcdSurgeReport == "" \? \{"name": dyn\("tenant-quota"\), "namespace": dyn\(variables.ns\)\} : \{"name": dyn\("tenant-quota"\), "namespace": dyn\(variables.ns\), "annotations": dyn\(\{"krateo.io/etcd-surge": variables.etcdSurgeReport\}\)\}\)'
+
+  - it: the cap follows resourceQuota.etcdSurge.max
+    set:
+      enabled: true
+      resourceQuota.etcdSurge.max.cpu: "3"
+      resourceQuota.etcdSurge.max.memory: 1Gi
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "etcdSurgeCpu")].expression
+          pattern: 'quantity\("3"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "etcdSurgeMemory")].expression
+          pattern: 'quantity\("1Gi"\)'
+
+  - it: with etcdSurge.enabled false the quota is the plain values and no etcd variable is rendered
+    set:
+      enabled: true
+      resourceQuota.etcdSurge.enabled: false
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"hard": \{"persistentvolumeclaims": "10", "pods": "100", "requests.cpu": "14", "requests.memory": "24Gi"\}'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: 'etcd'
+      - notExists:
+          path: spec.variables[?(@.name == "etcdSurgeCpu")]
+      - notExists:
+          path: spec.variables[?(@.name == "etcdSurgeReport")]
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: 'etcd-surge'
+      - notExists:
+          path: spec.variables[?(@.name == "etcdChildren")]
+      - notExists:
+          path: spec.variables[?(@.name == "nsReleaseSecrets")]
+
+  - it: refuses to render while the legacy ClusterPolicy exists
+    set:
+      enabled: true
+    kubernetesProvider:
+      scheme:
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata: {name: tenant-namespace-on-login}
+    asserts:
+      - failedTemplate:
+          errorPattern: ClusterPolicy tenant-namespace-on-login still exists
+
+  - it: renders once the legacy ClusterPolicy is gone (other ClusterPolicies do not matter)
+    set:
+      enabled: true
+    kubernetesProvider:
+      scheme:
+        "kyverno.io/v1/ClusterPolicy": {gvr: {group: kyverno.io, version: v1, resource: clusterpolicies}, namespaced: false}
+      objects:
+        - apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata: {name: tenant-trial-relogin}
+    asserts:
+      - hasDocuments:
+          count: 1

@@ -1,0 +1,118 @@
+name: lint
+
+# Lints and renders every chart on pull requests, and validates that each chart's values.yaml
+# satisfies its values.schema.json. Shape-agnostic: charts are discovered by locating each
+# Chart.yaml (skipping vendored subcharts under charts/), so it works for any repo layout.
+on:
+  pull_request:
+    paths:
+      - "**"
+  # Also on main. release-tag.yaml refuses a commit with no successful lint run (krateo-blueprints/
+  # charts PUBLISHING.md rule 10), and a squash merge creates a main commit that no pull request run
+  # ever saw, so without this every release would be refused.
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  # krateo-blueprints/charts PUBLISHING.md rule 9: every reusable workflow this repository calls is pinned by
+  # commit SHA with a version comment. The shared check refuses any that is not.
+  pinned-uses:
+    permissions:
+      contents: read
+    uses: krateo-blueprints/charts/.github/workflows/pinned-uses.yaml@70095ab05f1c5dc6c8dd39d0b1fdbbc7382a841c # 1.4.3
+
+  lint-docs:
+    uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Gating. release-tag attaches the stamped CompositionDefinition to a release that release-notes
+      # may create concurrently; the publisher must treat "already exists" as success and still fail on
+      # anything else. Runs against a stand-in gh, no network.
+      - name: Release asset publisher survives the release-notes race (hack/test-publish-release-assets.sh)
+        run: bash hack/test-publish-release-assets.sh
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Stamp the CHART_VERSION placeholder for CI
+        run: |
+          find . -type f -name Chart.yaml -not -path '*/charts/*' -not -path './.git/*' \
+            -exec sed -i "s/CHART_VERSION/0.0.0-ci/g" {} +
+
+      # Authoritative. The chart's tenant-sensitive inputs are resolved with `lookup`, which a
+      # plain render turns off, so only these tests (a faked cluster via kubernetesProvider)
+      # exercise the platform branch. A failure here fails the build.
+      - name: helm unittest
+        run: |
+          set -euo pipefail
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1
+          helm unittest chart
+          helm unittest hack/charts/host-name-test
+          helm unittest tenant-access
+          helm unittest tenant-admission
+          helm unittest tenant-capacity
+          helm unittest tenant-onboarding
+          helm unittest user-layouts
+          helm unittest selfservice-status
+          helm unittest child-parent-sso
+
+      # Authoritative. tenant-onboarding's GeneratingPolicy, as rendered, against the kyverno CLI of
+      # the Kyverno the platform runs (who is onboarded, what is generated, the ownership guard).
+      - name: tenant-onboarding kyverno test
+        env:
+          KYVERNO_CLI_VERSION: v1.19.2
+        run: |
+          set -euo pipefail
+          f="kyverno-cli_${KYVERNO_CLI_VERSION}_linux_x86_64.tar.gz"
+          base="https://github.com/kyverno/kyverno/releases/download/${KYVERNO_CLI_VERSION}"
+          curl -fsSLO "${base}/${f}"
+          curl -fsSL "${base}/checksums.txt" | grep " ${f}\$" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/kyverno" && tar -xzf "$f" -C "$RUNNER_TEMP/kyverno" kyverno
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash tenant-onboarding/hack/kyverno-test.sh
+      # Authoritative. user-layouts' GeneratingPolicy, as rendered, against the same kyverno CLI (the
+      # hash vectors, what is generated, and that a non-human or non-canonical Secret generates nothing).
+      - name: user-layouts kyverno test
+        run: |
+          set -euo pipefail
+          # The checksum-verified CLI the step above extracted.
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash user-layouts/hack/kyverno-test.sh
+      # Authoritative. trial-reaper's tenant-to-user mapping (which session Secrets a teardown
+      # deletes, the ledger key) against a fake kubectl; includes the X/Y aliasing case.
+      - name: trial-reaper tests
+        run: bash trial-reaper/tests/run.sh
+
+      # Authoritative. A closed values.schema.json must declare `global`: Helm and chart-inspector
+      # inject it at install time, which no offline render of values.yaml ever exercises.
+      - name: closed schemas declare global (install-shaped render)
+        run: hack/schema-global-check.sh
+
+      # Authoritative. The keys the chart can read from krateo-system/selfservice-platform
+      # (chart/files/platform-keys.yaml, enforced by the platformKey helper) are exactly those
+      # docs/configuration.md documents. A platform installer reads that file as the contract.
+      - name: platform keys declared and documented
+        run: python3 hack/check-platform-keys.py
+
+      - name: helm template + lint every chart (informational)
+        run: |
+          set -uo pipefail
+          # Informational only: charts across repos legitimately require values or private
+          # dependencies to render, so render/lint issues are surfaced as warnings, never failing
+          # the build. The lint-docs job above is the authoritative gate.
+          while IFS= read -r -d '' cf; do
+            dir=$(dirname "$cf")
+            echo "::group::${dir}"
+            helm dependency update "$dir" 2>/dev/null || true
+            helm template release "$dir" >/dev/null \
+              || echo "::warning::helm template failed for ${dir} (may require values or private deps)"
+            helm lint "$dir" || true
+            echo "::endgroup::"
+          done < <(find . -type f -name Chart.yaml -not -path '*/charts/*' -not -path './.git/*' -print0)

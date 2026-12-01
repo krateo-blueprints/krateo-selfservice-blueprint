@@ -1,0 +1,430 @@
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: example-user-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: example-user
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: example-user
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: john.doe-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: john-doe--30f69670bba2
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: john.doe
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: johndoe-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: john-doe--30f69670bba2
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: john.doe
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: a--b-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: a--b--90827a2e5636
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: a--b
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa--f13b2d724659
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa--6bd5e5034855
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: admin-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: admin
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: admin
+    authn.krateo.io/groups: admins
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: multi-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: multi
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: multi
+    authn.krateo.io/groups: 'Sales, EMEA
+
+      tenants'
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: snowplow-seed-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: service
+    authn.krateo.io/username-label: snowplow-seed
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: snowplow-seed
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: agent-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: agent
+    authn.krateo.io/username-label: agent
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: agent
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: unlabelled-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/username-label: unlabelled
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: unlabelled
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: anon-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: anon
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: nogroups-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: nogroups
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: nogroups
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: example-user-clientconfig-stepup
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: example-user
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: example-user
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: mallet-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: other
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: mallet
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: long.user-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: long.user
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: storun39673-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: storun39673
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: storun39673
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+data:
+  e2e: ZHVtbXk=
+kind: Secret
+metadata:
+  annotations:
+    authn.krateo.io/groups: tenants
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: bad.label
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: Bad--Label
+  name: bad.label-clientconfig
+  namespace: krateo-system
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: etcdone-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: etcdone
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: etcdone
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: etcdtwo-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: etcdtwo
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: etcdtwo
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: sqliteonly-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: sqliteonly
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: sqliteonly
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: forged-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: forged
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: forged
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: capped-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: capped
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: capped
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: initwins-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: initwins
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: initwins
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: mixed-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: mixed
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: mixed
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=

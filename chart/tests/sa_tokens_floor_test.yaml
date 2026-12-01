@@ -1,0 +1,47 @@
+# Child service-account tokens are stored in Secrets, not as annotations on host pods. The syncer
+# default (useSecretsForSATokens: false) writes a long-lived token into a `vcluster.loft.sh/token-*`
+# annotation readable by anything with pod read in the tenant's host namespace. This is a floor:
+# always true, whatever a chart value says, and merged so sibling pod-sync settings survive.
+suite: service-account tokens in Secrets is a floor
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: sets useSecretsForSATokens true by default
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.sync.toHost.pods.useSecretsForSATokens, value: true}
+
+  - it: refuses to let a chart value turn it off
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      vcluster.sync.toHost.pods.useSecretsForSATokens: false
+    asserts:
+      - equal: {path: spec.sync.toHost.pods.useSecretsForSATokens, value: true}
+
+  - it: keeps other sync.toHost.pods keys a value sets
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      vcluster.sync.toHost.pods.priorityClassName: tenant-low
+      vcluster.sync.toHost.pods.useSecretsForSATokens: false
+    asserts:
+      - equal: {path: spec.sync.toHost.pods.priorityClassName, value: tenant-low}
+      - equal: {path: spec.sync.toHost.pods.useSecretsForSATokens, value: true}
+
+  - it: keeps sibling sync.toHost keys
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      vcluster.sync.toHost.secrets.all: true
+    asserts:
+      - equal: {path: spec.sync.toHost.secrets.all, value: true}
+      - equal: {path: spec.sync.toHost.pods.useSecretsForSATokens, value: true}

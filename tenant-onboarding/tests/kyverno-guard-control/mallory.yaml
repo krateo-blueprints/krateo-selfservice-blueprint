@@ -1,0 +1,91 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  annotations:
+    krateo.io/tenant-username: mallory
+  labels:
+    krateo.io/tenant: 'true'
+    krateo.io/tenant-user: mallory
+  name: tenant-mallory
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-composition-role
+  namespace: tenant-mallory
+rules:
+- apiGroups:
+  - composition.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - delete
+  - update
+  - patch
+- apiGroups:
+  - templates.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequests
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequestconfigurations
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-composition-rolebinding
+  namespace: tenant-mallory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-composition-role
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: mallory
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-default-requests
+  namespace: tenant-mallory
+spec:
+  limits:
+  - defaultRequest:
+      cpu: 50m
+      memory: 64Mi
+    type: Container
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: tenant-mallory
+spec:
+  hard:
+    persistentvolumeclaims: '10'
+    pods: '100'
+    requests.cpu: '14'
+    requests.memory: 24Gi

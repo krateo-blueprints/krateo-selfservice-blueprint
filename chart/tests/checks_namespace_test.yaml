@@ -1,0 +1,34 @@
+# incident-provider's checks namespace belongs to this chart's init manifests: the component labels it
+# enforce: restricted, vcluster rewrites every enforce label to the child's own standard, and the two
+# undid each other once a minute in every child. Both halves must hold together: the component must not
+# render the namespace, and the child must have it, or check pods have nowhere to run.
+suite: the checks namespace is the platform's, not the component's
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: tells the component not to create it
+    documentSelector:
+      path: kind
+      value: Vcluster
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^  incident-provider:\n    checks:\n      createNamespace: false$"
+  - it: creates it before any chart, kept if Helm once owned it, and with no pod-security label
+    documentSelector:
+      path: kind
+      value: Vcluster
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "(?m)^kind: Namespace\nmetadata:\n  name: krateo-incident-checks\n  annotations:\n    helm.sh/resource-policy: keep$"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "pod-security"

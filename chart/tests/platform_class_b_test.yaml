@@ -1,0 +1,134 @@
+# Per-deployment settings (class B) on a platform whose selfservice-platform ConfigMap names all
+# of them, tested against a FAKED parent cluster (kubernetesProvider; see
+# platform_hostile_cr_test.yaml for why a plain render cannot test this).
+#
+# The CR is hostile: it sets EVERY per-deployment field. Tenants hold update/patch on their
+# SelfserviceKrateo, so on a platform each must come from the platform key, never from the CR.
+# The platform-owned fields (installer, operators, ...) are not set here: the CRD refuses them at
+# admission (hack/cel-refusal-proof.sh), which a template test cannot exercise.
+suite: a platform supplies every per-deployment setting, never the CR
+templates:
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.ingress.domain: evil.example
+  childKrateo.ingress.gatewayClassName: evil-class
+  childKrateo.ingress.clusterIssuer: evil-issuer
+  childKrateo.agents.llmGatewayUrl: https://evil.example/v1
+  childKrateo.agents.clientKey: evil-key
+  childKrateo.agents.keySecretName: evil-key-secret
+  childKrateo.agents.parentBrokerNamespace: attacker-ns
+  childKrateo.agents.plan: enterprise
+  childKrateo.agents.registryPull.secretName: victim
+  childKrateo.agents.registryPull.secretNamespace: kube-system
+  childKrateo.agents.registryPull.secretKey: stolen
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: platform.test
+        cluster-issuer: platform-issuer
+        gateway-class: platform-class
+        llm-gateway-url: https://llm.platform.test/v1
+        registry-pull-secret: platform-pull
+        registry-pull-secret-key: pt
+        # Full isolation, so the policy has egress rules (the edge's xDS rule among them).
+        tenant-isolation: '{"podCIDRs":["10.0.0.0/14"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: platform-pull, namespace: krateo-system}
+      data: {pt: AAAAAAAAAAAA}
+    # What the hostile CR points at. Its value must never reach the child.
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: victim, namespace: kube-system}
+      data: {stolen: ////////////}
+tests:
+  - it: builds the edge from the platform's domain, issuer and GatewayClass
+    template: templates/ingress.yaml
+    documentSelector: {path: kind, value: Gateway}
+    asserts:
+      - equal: {path: spec.gatewayClassName, value: platform-class}
+      - equal: {path: 'spec.listeners[0].hostname', value: acme.platform.test}
+
+  - it: issues the certificate from the platform's issuer for the platform's domain
+    template: templates/ingress.yaml
+    documentSelector: {path: kind, value: Certificate}
+    asserts:
+      - equal: {path: spec.issuerRef.name, value: platform-issuer}
+      - equal: {path: 'spec.dnsNames[0]', value: acme.platform.test}
+
+  - it: points the child at the platform's broker with the default key Secret name
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      # SSO is active (platform domain set), so the installer is the 4th init-helm entry.
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[3].release.name', value: installer}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'url: https://llm\.platform\.test/v1'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-gateway-key'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'AUTHN_API_BASE_URL: https://authn\.acme\.platform\.test'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'evil'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'baseHost: acme\.platform\.test'}
+
+  - it: seeds the child key under the default Secret name with a generated key, and the platform's pull token
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: llm-gateway-key'}
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'token: AAAAAAAAAAAA'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'evil'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: '////////////'}
+
+  - it: generates the client key rather than taking the CR's
+    template: templates/vcluster.yaml
+    documentSelector: {path: metadata.name, value: acme-llm-client}
+    asserts:
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - notEqual: {path: stringData.apiKey, value: evil-key}
+
+  - it: registers the key hash in krateo-system on the trial plan, never the CR's key, namespace or plan
+    template: templates/vcluster.yaml
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - matchRegex: {path: stringData.acme, pattern: '"plan":"trial"'}
+      # sha256("evil-key")
+      - notMatchRegex: {path: stringData.acme, pattern: 'dd12ebf3356523968de9ec8f6ef6cbd82400014ebe9d2ebef53b8c442fc8b95a'}
+
+  - it: opens edge egress for the platform's domain
+    template: templates/networkpolicy.yaml
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports:
+              - protocol: TCP
+                port: 9978
+          any: true

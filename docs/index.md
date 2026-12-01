@@ -1,0 +1,68 @@
+---
+type: Component
+title: krateo-selfservice-blueprint — index
+description: The map of the krateo-selfservice-blueprint doc bundle — a Krateo blueprint that provisions an isolated child Krateo inside a vcluster, seeds a tenant admin, and pre-registers the OpenStack catalog.
+resource: oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo
+tags: [blueprint, selfservice, vcluster, openstack, compositiondefinition]
+timestamp: 2026-08-11T00:00:00Z
+---
+
+# krateo-selfservice-blueprint
+
+A Krateo blueprint (`SelfServiceKrateo`, `core.krateo.io/v1alpha1`) that provisions an
+**isolated child Krateo** inside a [loft/vcluster](https://github.com/loft-sh/vcluster)
+virtual cluster, seeds a **per-tenant admin user** into that child, and pre-registers
+the **OpenStack catalog blueprint** so the tenant admin can self-serve an OpenStack
+install from their own portal.
+
+The whole virtual control plane and its seeding are declarative — **no Jobs, no
+container images of our own**. The chart renders a single `Vcluster` CR
+(`composition.krateo.io`); its Composition Dynamic Controller helm-installs
+loft/vcluster, and the child Krateo install plus tenant seeding ride vcluster's own
+init stage (`spec.experimental.deploy.vcluster.{helm,manifests}`).
+
+Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
+
+## The bundle (start here)
+
+- [overview](./overview.md) — the design, the substrate migration from k3k to
+  vcluster, the zero-Job seeding path, and the one-namespace-per-tenant rule.
+- [usage](./usage.md) — the prerequisites, how to register the `vcluster`
+  CompositionDefinition, and how to create a `SelfServiceKrateo` CR.
+- [etcd-backup](./etcd-backup.md) — nightly snapshots of an etcd child's disk, and how to restore one
+- [configuration](./configuration.md) — every form field and static value: the
+  vcluster substrate, the child installer lineage, the catalog blueprints, ingress,
+  and SSO federation.
+- [api](./api.md) — the `SelfServiceKrateo` CRD (generated from
+  `values.schema.json`) and the `CompositionDefinition` that registers this blueprint.
+- [examples](./examples.md) — the runnable example under `examples/`.
+- [release](./release.md) — how a tag ships the chart to GHCR.
+- [tenant-access](./tenant-access.md): the `tenant-access` platform chart, which lets a tenant
+  read (own namespace only, never Secrets) the resources its composition manages.
+- [log-shipper](./log-shipper.md): the per-tenant log shipper: each child's pod logs into its own
+  ClickHouse, with one stock otel-collector DaemonSet per child in a shared namespace; off by default
+- [tenant-capacity](./tenant-capacity.md): the `tenant-capacity` platform chart, which refuses a
+  new `SelfserviceKrateo` once the platform runs the admin-configured maximum (`max-children`).
+- [tenant-onboarding](./tenant-onboarding.md): the `tenant-onboarding` platform chart, a Kyverno
+  GeneratingPolicy that onboards human sign-ins as `tenant-<username-label>` and never deletes a
+  tenant; replaces the hand-applied `tenant-namespace-on-login`.
+- [user-layouts](./user-layouts.md): the `user-layouts` platform chart, a Kyverno GeneratingPolicy that
+  gives each human one `dashboard-<hex>` layout ConfigMap with a Role scoped to it; never deletes one.
+- [log](./log.md) — curated history, including the k3k → vcluster migration.
+- [llms.txt](./llms.txt) — the version-pinned doc index of this bundle.
+
+## Layout
+
+- `chart/` — the blueprint chart:
+  - `templates/vcluster.yaml` — renders the single `Vcluster` CR and folds the child
+    Krateo installer + tenant-admin Secret into vcluster's init stage.
+  - `templates/ingress.yaml` — the per-tenant Gateway API edge (Gateway, HTTPRoutes,
+    alias Services, cert-manager Certificate), rendered only when
+    `childKrateo.ingress.domain` is set.
+  - `templates/_helpers.tpl` — names and labels.
+  - `values.yaml` + `values.schema.json` — the form fields and static substrate config.
+- `compositiondefinition.yaml` — this component's own registration
+  (`spec.chart.version: CHART_VERSION`, stamped from the release tag).
+- `.github/workflows/` — `lint.yaml` (helm lint / render / determinism / zero-Job
+  gate + the shared `lint-docs`), `release-tag.yaml` (GHCR + Marketplace index),
+  `security.yml`.

@@ -1,0 +1,39 @@
+# The platform may RAISE the floor to restricted via the admin-owned ConfigMap in the fixed
+# krateo-system (the #86 trust anchor). It can never lower it, and the CR carries no knob. One
+# faked cluster per suite (helm-unittest merges a test's kubernetesProvider into the suite's).
+suite: the platform can raise the pod-security floor to restricted
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  # A hostile CR still cannot keep baseline when the platform asked for restricted, nor lower it.
+  vcluster.policies.podSecurityStandard: privileged
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        pod-security-standard: restricted
+tests:
+  - it: applies restricted when the platform ConfigMap asks for it
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.policies.podSecurityStandard, value: restricted}

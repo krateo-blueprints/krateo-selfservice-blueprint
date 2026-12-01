@@ -1,0 +1,30 @@
+suite: user-layouts namespace
+templates:
+  - templates/namespace.yaml
+tests:
+  - it: renders nothing while disabled
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: is kept on uninstall, so people's layouts are never deleted
+    set:
+      enabled: true
+    asserts:
+      - isKind:
+          of: Namespace
+      - equal:
+          path: metadata.name
+          value: krateo-user-layouts
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: the namespace name is a value
+    set:
+      enabled: true
+      namespace: other-layouts
+    asserts:
+      - equal:
+          path: metadata.name
+          value: other-layouts

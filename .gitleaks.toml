@@ -1,0 +1,21 @@
+# Extends the default gitleaks rules. The only allowlist entries are the known placeholder
+# values planted in the chart unit-test fixtures (fake Secrets used to prove the chart never
+# reads or copies them). Each entry requires BOTH a path under chart/tests/ AND the exact
+# placeholder text, so nothing outside the tests, and no other value, is ever hidden.
+title = "krateo-selfservice-blueprint gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Planted placeholder Secret data in chart unit-test fixtures"
+condition = "AND"
+paths = [
+  '''^chart/tests/[A-Za-z0-9_.-]+\.yaml$''',
+  '''^chart/tests/__snapshot__/[A-Za-z0-9_.-]+\.snap$''',
+]
+regexes = [
+  # '////////////' and 'CCCCCCCCCCCC' placeholders, and the base64 of the planted strings
+  # "victim-secret", "platform-token" and "stored-value".
+  '''(/{12}|C{12}|dmljdGltLXNlY3JldA==|cGxhdGZvcm0tdG9rZW4=|c3RvcmVkLXZhbHVl)''',
+]

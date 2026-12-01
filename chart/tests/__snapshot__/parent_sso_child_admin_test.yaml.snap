@@ -1,0 +1,786 @@
+has no password anywhere in the rendered output (every document of every template):
+  1: |
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-ingress
+      namespace: tenant-acme
+    spec:
+      dnsNames:
+        - dev.cmp.example.test
+        - '*.dev.cmp.example.test'
+      issuerRef:
+        kind: ClusterIssuer
+        name: issuer
+      secretName: dev-ingress-tls
+  2: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-edge
+      namespace: tenant-acme
+    spec:
+      gatewayClassName: agentgateway
+      listeners:
+        - allowedRoutes:
+            namespaces:
+              from: Same
+          hostname: dev.cmp.example.test
+          name: https-apex
+          port: 443
+          protocol: HTTPS
+          tls:
+            certificateRefs:
+              - kind: Secret
+                name: dev-ingress-tls
+            mode: Terminate
+        - allowedRoutes:
+            namespaces:
+              from: Same
+          hostname: '*.dev.cmp.example.test'
+          name: https-wild
+          port: 443
+          protocol: HTTPS
+          tls:
+            certificateRefs:
+              - kind: Secret
+                name: dev-ingress-tls
+            mode: Terminate
+  3: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-frontend
+      namespace: tenant-acme
+    spec:
+      ports:
+        - name: http
+          port: 80
+          targetPort: http
+      selector:
+        app.kubernetes.io/name: frontend
+        vcluster.loft.sh/managed-by: dev
+      type: ClusterIP
+  4: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      annotations:
+        krateo.io/plan: trial
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+        krateo.io/portal-route: "true"
+      name: dev-frontend
+      namespace: tenant-acme
+    spec:
+      hostnames:
+        - dev.cmp.example.test
+      parentRefs:
+        - name: dev-edge
+      rules:
+        - backendRefs:
+            - name: dev-frontend
+              port: 80
+  5: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-authn
+      namespace: tenant-acme
+    spec:
+      ports:
+        - name: http
+          port: 8082
+          targetPort: http
+      selector:
+        app.kubernetes.io/name: authn
+        vcluster.loft.sh/managed-by: dev
+      type: ClusterIP
+  6: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-authn
+      namespace: tenant-acme
+    spec:
+      hostnames:
+        - authn.dev.cmp.example.test
+      parentRefs:
+        - name: dev-edge
+      rules:
+        - backendRefs:
+            - name: dev-authn
+              port: 8082
+  7: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-snowplow
+      namespace: tenant-acme
+    spec:
+      ports:
+        - name: http
+          port: 8081
+          targetPort: http
+      selector:
+        app.kubernetes.io/name: snowplow
+        vcluster.loft.sh/managed-by: dev
+      type: ClusterIP
+  8: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-snowplow
+      namespace: tenant-acme
+    spec:
+      hostnames:
+        - snowplow.dev.cmp.example.test
+      parentRefs:
+        - name: dev-edge
+      rules:
+        - backendRefs:
+            - name: dev-snowplow
+              port: 8081
+  9: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-sse
+      namespace: tenant-acme
+    spec:
+      ports:
+        - name: http
+          port: 8080
+          targetPort: 8080
+      selector:
+        app.kubernetes.io/name: krateo-sse-proxy
+        vcluster.loft.sh/managed-by: dev
+      type: ClusterIP
+  10: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-sse
+      namespace: tenant-acme
+    spec:
+      hostnames:
+        - sse.dev.cmp.example.test
+      parentRefs:
+        - name: dev-edge
+      rules:
+        - backendRefs:
+            - name: dev-sse
+              port: 8080
+  11: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-keycloak
+      namespace: tenant-acme
+    spec:
+      ports:
+        - name: http
+          port: 8080
+          targetPort: 8080
+      selector:
+        app.kubernetes.io/instance: keycloak
+        vcluster.loft.sh/managed-by: dev
+      type: ClusterIP
+  12: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-keycloak
+      namespace: tenant-acme
+    spec:
+      hostnames:
+        - keycloak.dev.cmp.example.test
+      parentRefs:
+        - name: dev-edge
+      rules:
+        - backendRefs:
+            - name: dev-keycloak
+              port: 8080
+  13: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-keystone
+      namespace: tenant-acme
+    spec:
+      ports:
+        - name: http
+          port: 5000
+          targetPort: 5000
+      selector:
+        app.kubernetes.io/name: keystone
+        vcluster.loft.sh/managed-by: dev
+      type: ClusterIP
+  14: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-keystone
+      namespace: tenant-acme
+    spec:
+      hostnames:
+        - keystone.dev.cmp.example.test
+      parentRefs:
+        - name: dev-edge
+      rules:
+        - backendRefs:
+            - name: dev-keystone
+              port: 5000
+          filters:
+            - requestHeaderModifier:
+                set:
+                  - name: X-Forwarded-Proto
+                    value: https
+              type: RequestHeaderModifier
+  15: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-horizon
+      namespace: tenant-acme
+    spec:
+      ports:
+        - name: http
+          port: 80
+          targetPort: 80
+      selector:
+        app.kubernetes.io/name: horizon
+        vcluster.loft.sh/managed-by: dev
+      type: ClusterIP
+  16: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-horizon
+      namespace: tenant-acme
+    spec:
+      hostnames:
+        - horizon.dev.cmp.example.test
+      parentRefs:
+        - name: dev-edge
+      rules:
+        - backendRefs:
+            - name: dev-horizon
+              port: 80
+          filters:
+            - requestHeaderModifier:
+                set:
+                  - name: X-Forwarded-Proto
+                    value: https
+              type: RequestHeaderModifier
+  17: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-sso-bridge
+      namespace: tenant-acme
+    spec:
+      ports:
+        - name: http
+          port: 80
+          targetPort: 8080
+      selector:
+        app.kubernetes.io/name: openstack-sso-bridge
+        vcluster.loft.sh/managed-by: dev
+      type: ClusterIP
+  18: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-sso-bridge
+      namespace: tenant-acme
+    spec:
+      hostnames:
+        - sso-bridge.dev.cmp.example.test
+      parentRefs:
+        - name: dev-edge
+      rules:
+        - backendRefs:
+            - name: dev-sso-bridge
+              port: 80
+          filters:
+            - requestHeaderModifier:
+                set:
+                  - name: X-Forwarded-Proto
+                    value: https
+              type: RequestHeaderModifier
+  19: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-skyline
+      namespace: tenant-acme
+    spec:
+      ports:
+        - name: http
+          port: 9999
+          targetPort: 9999
+      selector:
+        app.kubernetes.io/name: skyline
+        vcluster.loft.sh/managed-by: dev
+      type: ClusterIP
+  20: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-skyline
+      namespace: tenant-acme
+    spec:
+      hostnames:
+        - skyline.dev.cmp.example.test
+      parentRefs:
+        - name: dev-edge
+      rules:
+        - backendRefs:
+            - name: dev-skyline
+              port: 9999
+          filters:
+            - requestHeaderModifier:
+                set:
+                  - name: X-Forwarded-Proto
+                    value: https
+              type: RequestHeaderModifier
+  21: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-tenant-isolation
+      namespace: tenant-acme
+    spec:
+      ingress:
+        - from:
+            - podSelector: {}
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: krateo-system
+      podSelector: {}
+      policyTypes:
+        - Ingress
+  22: |
+    apiVersion: keycloak.ogen.krateo.io/v1
+    kind: KeycloakGroup
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: child-acme.dev-member
+      namespace: tenant-acme
+    spec:
+      configurationRef:
+        name: keycloak-admin-groups
+        namespace: krateo-system
+      name: child:acme.dev:member
+      realm: krateo
+  23: |
+    apiVersion: keycloak.ogen.krateo.io/v1
+    kind: KeycloakClient
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: child-acme.dev
+      namespace: tenant-acme
+    spec:
+      attributes:
+        pkce.code.challenge.method: S256
+      clientId: child-acme.dev
+      configurationRef:
+        name: keycloak-admin
+        namespace: krateo-system
+      directAccessGrantsEnabled: false
+      enabled: true
+      implicitFlowEnabled: false
+      name: child-acme.dev
+      protocol: openid-connect
+      protocolMappers:
+        - config:
+            access.token.claim: "true"
+            claim.name: groups
+            full.path: "false"
+            id.token.claim: "true"
+            userinfo.token.claim: "true"
+          name: groups
+          protocol: openid-connect
+          protocolMapper: oidc-group-membership-mapper
+      publicClient: true
+      realm: krateo
+      redirectUris:
+        - https://dev.cmp.example.test/auth?kind=oidc
+      standardFlowEnabled: true
+      webOrigins:
+        - https://dev.cmp.example.test
+  24: |
+    apiVersion: identity.krateo.io/v1alpha1
+    kind: GroupMembership
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+        identity.krateo.io/user: acme
+      name: child-acme.dev-member
+      namespace: tenant-acme
+    spec:
+      group: child:acme.dev:member
+      identityProvider:
+        baseURL: https://keycloak-admin.cmp.example.test
+        clientID: identity-lifecycle
+        clientSecretRef:
+          key: clientSecret
+          name: identity-lifecycle-idp
+          namespace: krateo-system
+        realm: krateo-hook
+        type: keycloak
+      username: acme
+  25: |
+    apiVersion: composition.krateo.io/v0-36-0
+    kind: Vcluster
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+        krateo.io/release-name: dev
+      name: dev
+      namespace: tenant-acme
+    spec:
+      controlPlane:
+        distro:
+          k8s:
+            apiServer:
+              extraArgs:
+                - --authentication-config=/etc/krateo/auth-config.yaml
+        statefulSet:
+          persistence:
+            addVolumeMounts:
+              - mountPath: /etc/krateo
+                name: auth-config
+                readOnly: true
+            addVolumes:
+              - configMap:
+                  name: auth-config
+                name: auth-config
+            volumeClaim:
+              retentionPolicy: Delete
+          resources:
+            limits:
+              cpu: "4"
+              memory: 4Gi
+            requests:
+              cpu: 200m
+              memory: 256Mi
+      experimental:
+        deploy:
+          vcluster:
+            helm:
+              - chart:
+                  name: cloudnative-pg
+                  repo: https://cloudnative-pg.github.io/charts
+                  version: 0.24.0
+                release:
+                  name: cnpg
+                  namespace: krateo-system
+                timeout: 10m
+              - chart:
+                  name: external-secrets
+                  repo: https://charts.external-secrets.io
+                  version: 0.19.2
+                release:
+                  name: external-secrets
+                  namespace: krateo-system
+                timeout: 10m
+                values: |
+                  installCRDs: true
+              - chart:
+                  name: keycloak-operator
+                  repo: oci://ghcr.io/krateo-blueprints/charts
+                  version: 0.1.3
+                release:
+                  name: keycloak-operator
+                  namespace: krateo-system
+                timeout: 10m
+                values: |
+                  watchNamespaces: krateo-system
+              - chart:
+                  name: installer
+                  repo: oci://ghcr.io/krateo-platformops/charts
+                  version: 0.3.670
+                release:
+                  name: installer
+                  namespace: krateo-system
+                timeout: 30m
+                values: |
+                  installDefinitions: true
+                  bootstrap:
+                    coreProvider:
+                      enabled: true
+                  components:
+                    # The node-level OTel agent is demoted to a catalog blueprint: registered so the
+                    # Kind exists, never instantiated in the child.
+                    #
+                    # Two reasons. Its ports are hostPorts (4317/4318/6831/14250/14268/9411); a hostPort
+                    # is node-global and vcluster schedules child pods onto the HOST's nodes, where the
+                    # parent's own agent already holds all six — so it can never schedule:
+                    #   0/3 nodes are available: 1 node(s) didn't have free ports for the requested pod ports
+                    # With N tenants on shared nodes that is N-way unsatisfiable, not a collision to
+                    # renumber around.
+                    #
+                    # And it should not run here anyway: it collects host and kubelet metrics for nodes
+                    # the child does not own and the parent already scrapes, so a child agent reports the
+                    # same physical nodes twice under a different tenant's identity.
+                    #
+                    # The child's telemetry pipeline stays whole — the gateway collector Deployment is a
+                    # separate component and is unaffected.
+                    #
+                    # Third reason, since the pod-security floor: the agent mounts hostPath (/var/log/pods,
+                    # /var/lib/docker/containers, /) and the baseline standard forbids hostPath outright, enforced
+                    # cluster-wide by the syncer. Instantiated in a child, its pods would be refused and the
+                    # DaemonSet would SILENTLY produce no pods. Keep it registerOnly.
+                    - name: otel-collector-daemonset
+                      registerOnly: true
+                      tier: catalog
+                    - name: openstack
+                      kind: Openstack
+                      version: "0.3.6"
+                      tier: catalog
+                      registerOnly: true
+                      repo: oci://ghcr.io/krateo-blueprints/charts
+                      chart: openstack
+                    - name: krateo-auth-basic
+                      kind: KrateoAuthBasic
+                      version: "0.1.4"
+                      tier: catalog
+                      registerOnly: true
+                      repo: oci://ghcr.io/krateo-blueprints/charts
+                      chart: krateo-auth-basic
+                  features:
+                    portal: true
+                    coreAgents: false
+                    specialistAgents: false
+                    # The two Configurations builder publishing needs. A tenant supplies the token: Secret
+                    # git-provider-credentials, keys token and username, set inside their child.
+                    githubProviderKogConfig: true
+                  vertexAI:
+                    enabled: false
+                  exposure:
+                    type: LoadBalancer
+                  componentValues:
+                    # One controller per GitHub kind: all of them take 33 of a tenant's 100 pods, refusing
+                    # others in start order (frontend, on one child). Publishing needs exactly these two, and
+                    # the installer refuses to render a list without them.
+                    github-provider-kog:
+                      kinds: [Repository, PullRequest]
+                    # The platform creates the checks namespace (see the init manifests).
+                    incident-provider:
+                      checks:
+                        createNamespace: false
+                    # No componentValues.portal.tenant: the installer's schema closes portal
+                    # (additionalProperties: false) and has no tenant key, so passing it fails the
+                    # child's helm install outright ("additional properties 'tenant' not allowed").
+                    frontend:
+                      service:
+                        port: 80
+                      config:
+                        AUTHN_API_BASE_URL: https://authn.dev.cmp.example.test
+                        SNOWPLOW_API_BASE_URL: https://snowplow.dev.cmp.example.test
+                        EVENTS_API_BASE_URL: https://sse.dev.cmp.example.test
+                        EVENTS_PUSH_API_BASE_URL: https://sse.dev.cmp.example.test
+                    # NOTE: the child installer must be >= 0.3.25 for this to take effect — that is the
+                    # release where .Values.components began honouring registerOnly and tier for a PINNED
+                    # component (before it, only version was read and this block was silently ignored).
+              - chart:
+                  name: child-sso-federation
+                  repo: oci://ghcr.io/krateo-blueprints/charts
+                  version: 0.1.20
+                release:
+                  name: sso-federation
+                  namespace: krateo-system
+                timeout: 30m
+                values: |
+                  baseHost: dev.cmp.example.test
+                  namespace: krateo-system
+                  issuer: https://keycloak.dev.cmp.example.test/realms/krateo
+                  hosts:
+                    keycloak: keycloak.dev.cmp.example.test
+                    keystone: keystone.dev.cmp.example.test
+                    horizon: horizon.dev.cmp.example.test
+                    portal: dev.cmp.example.test
+                    ssoBridge: sso-bridge.dev.cmp.example.test
+                  keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
+                  demoUser: ""
+              - chart:
+                  name: child-parent-sso
+                  repo: oci://ghcr.io/krateo-blueprints/charts
+                  version: 9.8.7
+                release:
+                  name: parent-sso
+                  namespace: krateo-system
+                timeout: 10m
+                values: |-
+                  adminGroups:
+                  - child:acme.dev:member
+                  allowedGroups:
+                  - child:acme.dev:member
+                  clientID: child-acme.dev
+                  issuer: https://keycloak.cmp.example.test/realms/krateo
+                  redirectURI: https://dev.cmp.example.test/auth?kind=oidc
+            manifests: |
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: krateo-system
+              ---
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: krateo-incident-checks
+                annotations:
+                  helm.sh/resource-policy: keep
+      policies:
+        podSecurityStandard: baseline
+      sync:
+        fromHost:
+          nodes:
+            enabled: false
+  26: |
+    apiVersion: v1
+    data:
+      auth-config.yaml: |
+        apiVersion: apiserver.config.k8s.io/v1beta1
+        kind: AuthenticationConfiguration
+        jwt:
+          - issuer:
+              url: https://keycloak.dev.cmp.example.test/realms/krateo
+              audiences:
+                - kubernetes
+            claimMappings:
+              username:
+                claim: preferred_username
+                prefix: "oidc:"
+              groups:
+                claim: groups
+                prefix: "oidc:"
+              extra:
+                - key: "cmp.krateo.io/acr"
+                  valueExpression: "has(claims.acr) ? claims.acr : 'none'"
+                - key: "cmp.krateo.io/auth_time"
+                  valueExpression: "has(claims.auth_time) ? string(int(claims.auth_time)) : '0'"
+    kind: ConfigMap
+    metadata:
+      name: auth-config
+      namespace: tenant-acme

@@ -1,0 +1,277 @@
+---
+type: Log
+title: krateo-selfservice-blueprint — log
+description: Curated chronological history of krateo-selfservice-blueprint — the k3k → vcluster substrate migration, the SSO federation and per-tenant ingress additions, and the design decisions worth keeping.
+resource: oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo
+tags: [log, history, vcluster, k3k]
+timestamp: 2026-11-15T00:00:00Z
+---
+
+# Log
+
+Curated history; release notes live in GitHub Releases.
+
+## 2026-12-01 — instanceName has no default
+
+- `instanceName` is removed from `values.yaml`. Its default `""` violated the schema's own pattern, so the
+  chart's defaults were invalid against its own schema (a defaults-render preview reported "the chart's
+  default values are not valid"). It stays in the schema's root `required` with the pattern unchanged, so
+  the generated CRD and the portal form still require it. Rendering without it now fails with the schema's
+  "missing property 'instanceName'" instead of a pattern error on `''`. Rendered output with the value set
+  is byte-identical; a new unit test pins the failure.
+
+## 2026-11-30 — child installer 0.3.738, container-log alerts off in every child
+
+- The child installer moves 0.3.734 -> 0.3.738 (frontend and builder-gate 1.8.132 -> 1.8.137, snowplow
+  1.12.78 -> 1.12.87, the portal pages 1.8.239 -> 1.8.245, krateo-observability 0.1.66 -> 0.1.69;
+  alerts-page, audit-page and reviews-page gain `pool: pages`). 93 components at both, none added or
+  removed.
+- Every child now gets `componentValues.krateo-observability.defaultAlerts.containerLogs: false`,
+  hardcoded in the template next to the collector's child-mode values (they move together; not a tenant
+  key), with or without Autopilot. The child's collector is OTLP-only (no container-log collection), so
+  the alert rules that read container logs can never fire there. Installer 0.3.734's schema refuses the
+  key; 0.3.738 accepts it and pins krateo-observability 0.1.69, so it is effective.
+
+## 2026-11-30 — regression in 0.2.79: portal creates refused (builder-gate instances)
+
+- 0.2.79 put `minItems: 1` on `childKrateo.agents.builderGate.instances`. The CRD generated from the
+  schema carries that constraint but not the `values.yaml` default, and the portal form submits the
+  array as `[]`, so every portal create failed with HTTP 422 ("should have at least 1 items").
+  Fix: the schema drops `minItems` on the list (entries given still need `name` and a non-empty
+  `builders`) and carries the three defaults as a schema `default`; the template renders those defaults
+  whenever the list is empty or absent and the fleet is on, so an empty list never reaches builder-gate.
+
+## 2026-11-30 — builder-gate instances for a child with Autopilot
+
+- A child created with `agents.enabled` failed to install builder-gate: its chart (1.8.132, pinned
+  by installer 0.3.734) refuses an empty `instances` ("would render NOTHING and report success"),
+  where 1.8.97 silently rendered nothing, and the installer reported the child unhealthy. The
+  installer's schema default for `instances` is not applied to componentValues, so the chart now
+  writes `componentValues.builder-gate.instances` itself whenever coreAgents is on: `portal-builder`,
+  `blueprint-builder` and `controller-builder`, overridable under `childKrateo.agents.builderGate.instances`
+  (schema: non-empty array, each entry with `name` and a non-empty `builders` list). With agents off
+  nothing is rendered and the output is unchanged.
+
+## 2026-11-30 — child installer 0.3.734
+
+- The child installer moves 0.3.721 -> 0.3.734, so every child runs frontend 1.8.132 and portal
+  1.8.239. Diffing `chart/files/component-pins.yaml` at the two tags, 93 components at both, none
+  added or removed, and 37 change version only (no chart or registry change). The installer's values
+  schema accepts the child values this chart renders.
+
+## 2026-11-29 — per-tenant log shipper (draft)
+
+- New optional feature, off by default: ship each child's pod logs from the host nodes into that child's
+  own ClickHouse. For every child the chart creates an `OtelCollectorDaemonset` composition in the shared
+  namespace `krateo-tenant-logs` (its spec derived from the release, so the tenant's resource carries
+  nothing), and adds a pods-only Role, an alias Service for the child's ClickHouse, a NetworkPolicy that
+  admits only that child's shipper pods on 9000, and an External Secrets copy of the child's
+  `chlog-writer` credential. The platform switch is the key `tenant-log-shipper` in
+  `krateo-system/selfservice-platform`; with it off the render is byte-identical (snapshots recorded
+  before the change). Details: [per-tenant log shipper](log-shipper.md).
+- Why a composition and not a chart dependency: Helm fixes a subchart's values before any template
+  renders, so a dependency's per-child inputs could not be derived here and would have had to ride in the
+  tenant's resource.
+
+## 2026-11-28 — hostPath floor in tenant host namespaces
+
+- New `tenant-admission` platform chart: a native `ValidatingAdmissionPolicy` and binding that deny a
+  Pod with a `hostPath` volume in any namespace labelled `krateo.io/tenant=true`. It is a separate
+  chart, with no Kyverno dependency, so it applies on a platform whose tenant namespaces still come
+  from the legacy onboarding policy as well as on one using `tenant-onboarding`. Details and the live
+  proof: [hostile-tenant review](hostile-tenant-review.md#host-side-hostpath-floor-tenant-admission).
+- Doc accuracy: the review now states the child PSS relabel result as observed (the label did not
+  persist, mechanism not established), gives the vcluster hostPath checks as dated measurements
+  (an etcd-datastore child not measured), and records the tenant label as confirmed on 13 tenant
+  namespaces of the live platform.
+
+## 2026-11-28 — etcd surge report sorted
+
+- The `krateo.io/etcd-surge` annotation on `tenant-quota` listed its entries in the order the engine
+  returned them, which is not fixed (7 of 60 runs of the Kyverno CLI suite failed on the order alone),
+  so the quota could rewrite itself on every scan. The entries are now sorted by text.
+
+## 2026-11-28 — tenant quota leaves room for an etcd child's control-plane surge
+
+- vcluster 0.36 rolls an etcd child's control-plane Deployment with maxSurge 1 and maxUnavailable 0, so
+  an upgrade needs a second 2-CPU pod beside the old one, and the `tenant-quota` ResourceQuota refused
+  it. The `tenant-onboarding` policy now adds one control-plane pod to `requests.cpu`, `requests.memory`
+  and `pods` for each etcd child it finds in the tenant namespace (Deployment `<child>` plus StatefulSet
+  `<child>-etcd`). The size is read from that Deployment's own pod template, so it follows the chart
+  value that sets the control plane; embedded (SQLite) tenants render the quota unchanged. It shrinks
+  back at the next scan after the child is deleted. `resourceQuota.etcdSurge.enabled: false` turns it
+  off. A child counts only when a Helm release Secret named for it backs the Deployment pair (a tenant
+  cannot write Secrets), and each child adds at most `resourceQuota.etcdSurge.max` (2250m, 320Mi); the quota carries an annotation per counted child recording read versus granted.
+  Takes effect where this chart generates the quota (see docs/tenant-onboarding.md).
+
+## 2026-11-28 — child installer 0.3.719
+
+- The child's installer moves 0.3.711 -> 0.3.719, so every child's composition controllers move onto
+  core-provider 2.13.136 (new ownership-Lease timing default 30s/20s/5s) and roll once. The keys
+  0.3.719 made required (`core-provider.cdc.ownershipLease`, and the `agentgateway-policies`
+  `toolTokenExchange` block when enabled) are not set by the child values this chart renders.
+
+## 2026-11-28 — child service-account tokens kept in Secrets
+
+- `chart/templates/vcluster.yaml` sets `sync.toHost.pods.useSecretsForSATokens: true` as a floor,
+  after `.Values.vcluster` is merged and into any existing `sync.toHost.pods` map, next to the
+  pod-security floor. Without it vcluster writes each child pod's service-account token as a
+  `vcluster.loft.sh/token-*` annotation on the host pod, readable by anything with pod read in the
+  tenant's host namespace. Tests: `chart/tests/sa_tokens_floor_test.yaml`.
+
+## 2026-11-28 — a child runs its own collector
+
+- The child installer lists `otel-collector-daemonset` as an installed component instead of
+  `registerOnly`, with `componentValues.otel-collector-daemonset.opentelemetry-collector` set to
+  `mode: deployment`, the logsCollection, hostMetrics and kubeletMetrics presets off, and
+  `clusterRole.rules: []`. That is the no-host-access mode of otel-collector-daemonset 0.1.40: a
+  Deployment with no hostPath, hostPort or hostNetwork, admitted under the child's baseline
+  pod-security floor. A child previously had no collector, so no `krateo_audit` table and false
+  "telemetry stalled" and disk alerts. Only OTLP is collected; container logs of the child's pods
+  are not.
+- The child installer moves 0.3.719 -> 0.3.721. Diffing `chart/files/component-pins.yaml` at the two
+  tags, the only change is otel-collector-daemonset 0.1.36 -> 0.1.40 (93 components at both). 0.1.40
+  supersedes 0.1.40 and has the same child mode. The installer's schema already declares these keys,
+  so nothing is pruned. With the old pin (0.1.36) the same values render a Deployment whose collector
+  exits at start-up (`receivers::hostmetrics: must specify at least one scraper`) and crash-loops,
+  while the child's composition stays Ready; a child moved to 0.3.721 in place recovers.
+
+## 2026-11-28 — datastore marked required on create
+
+- `datastore` carries `x-krateo-required-on-create: true` in `chart/values.schema.json`. A portal
+  release that understands the marker shows the field up front on the create form and requires it;
+  the edit form ignores it. Until that portal release, the field stays under Advanced as before. The
+  generated CRD is unchanged: core-provider drops every `x-` key that is not `x-kubernetes-*`.
+
+## 2026-11-28 — tenants read their own audit records
+
+- `tenant-access` adds `auditrecords.audit.krateo.io` (get/list/watch) to its capability, so the
+  portal's "Recent changes" panel lists a tenant's own namespace instead of reporting that the audit
+  trail is not shared. It rides the existing mechanism: the capability joins the tenant reader and
+  `krateo-capability-roles` binds it with a namespaced RoleBinding per tenant namespace. No
+  ClusterRoleBinding, no change to `tenant-namespace-on-login`.
+
+## 2026-11-28 — child installer 0.3.711
+
+- The child's installer moves 0.3.670 -> 0.3.711, so every child gets frontend 1.8.97 (with
+  frontend-crd and builder-gate), portal 1.8.187 and core-provider 2.13.130, the versions the parent
+  platform runs. The keys 0.3.711 made conditionally required (`core-provider.cdc.pool`,
+  `components[].targetRef`, `components[].internalPeerUrls`) are not set by the child values this
+  chart renders. Rolling this on a parent upgrades existing children.
+
+## 2026-11-16 — trusted tenants see their own pool's nodes; child installer 0.3.670
+
+- A trusted tenant's child (boundary proven: designated, pool node, both admission policies) now
+  syncs the REAL nodes of its own pool, selected by `krateo.io/trusted-tenant=<ns>` with `all: false`,
+  instead of fake nodes. Fake nodes carry no labels, so OpenStack's node-selected DaemonSets
+  (openvswitch, libvirt, nova-compute) desired 0 pods in a child. Every other tenant keeps fake nodes.
+  The pool taint is copied onto the virtual nodes by vcluster, so those DaemonSets also need the
+  pool toleration: a blueprint value, measured in the trusted-tenant placement run (docs/trusted-tenant-placement.md).
+- The child's installer moves 0.3.525 -> 0.3.670 (core-provider 2.13.105): OpenStack 0.3.65+ needs
+  core-provider >= 2.13.103 in the child. Rolling this on a parent upgrades existing children.
+
+## 2026-11-15 — trial-reaper never reaps a machine identity
+
+The demo had a `tenant-onboarding` default (168 h trial) since 2026-11-05, and every machine
+identity's namespace (core-provider, CDC, snowplow-seed) fell to the trial plan because none is in
+`tenant-plans`. `tenant-installer-core-provider` expired and was torn down, then regenerated and torn
+down again an hour later. A trial is a person's: the reaper now skips a tenant namespace whose
+clientconfig carries authn's strategy `serviceaccount` or `self`, read as metadata only, and skips
+for that pass any namespace whose clientconfig it cannot read. Adding machines to `tenant-plans`
+would only move the problem to the next CDC identity a new composition version creates.
+
+## 2026-11-08 — no child admin password with parent SSO (gate 0)
+
+With parent SSO on, a tenant is just `instanceName`: `childAdmin` is no longer schema-required,
+and the template refuses a `childAdmin.password` (a password in the CR is readable by anything
+that reads the CR). The blueprint seeds no `admin-password` Secret: the child portal's built-in `admin` stays as
+break-glass, its password generated inside the child by the portal chart and never synced to the
+host. The owner signs in through the
+parent Keycloak and is admin of the child through a `ClusterRoleBinding` of
+`child:<owner>.<instance>:member` to `cluster-admin`, inside the child only, shipped by
+`child-parent-sso` with the OIDCConfig. Parent SSO off: unchanged, same errors, byte-identical
+render. See [configuration](./configuration.md#tenants-with-parent-sso).
+
+## 2026-11-07 — parent SSO (gate 1)
+
+A platform switch (`parent-sso-enabled` in `krateo-system/selfservice-platform`) lets a
+child's portal sign its owner in through the parent Keycloak as a public PKCE client: the
+parent gets a KeycloakGroup, a KeycloakClient and a GroupMembership per instance, the child an
+OIDCConfig with no secret from the new `child-parent-sso` chart. The OIDCConfig is an
+init-helm entry, not an init manifest: vcluster applies manifests before any chart, when
+authn's CRD does not exist. Owner and instance are joined by `.` (`child:acme.dev:member`):
+neither can contain one, so two tenants can never produce the same names. Off, the render is byte-identical (snapshot from 0.2.57). See
+[configuration](./configuration.md#parent-sso-sign-in-to-a-child-through-the-parent-keycloak).
+
+## 2026-11-04 — tenant capacity
+
+New platform singleton `tenant-capacity`. A Kyverno ValidatingPolicy refuses a new
+SelfserviceKrateo once the platform runs `max-children` instances (admin ConfigMap
+`krateo-system/selfservice-platform`). Before, tenant N+1 got a child whose pods sat
+`Pending` (`Insufficient cpu`) and never finished, with no error. No key means no cap;
+an invalid value fails closed. See [tenant-capacity](./tenant-capacity.md).
+
+## 2026-10-29 — tenant access
+
+New platform singleton `tenant-access`. A tenant reads, in its own namespace only, the
+resources its SelfserviceKrateo manages: services, certificates, gateways, httproutes,
+networkpolicies and alerts. Secrets are never readable. It is an unbound capability
+ClusterRole that joins the `krateo-capability-roles` tenant reader, which binds it per
+tenant namespace. The portal Relations graph renders for tenants (saas#8). See
+[tenant-access](./tenant-access.md).
+
+## 2026-08-11 — Documentation Standard adoption
+
+The repo adopts the Krateo Documentation Standard: the invariant docs bundle, a runnable
+`examples/tenant-krateo`, and the shared `lint-docs` check wired into `lint.yaml`.
+
+## 2026-08-10 — the one-namespace-per-tenant rule, observed live
+
+Provisioning a child in the platform's own `krateo-system` was observed to add the
+child's synced pods to the **parent's** Service Endpoints (parent and child run the same
+charts under the same release name, so their pods carry identical labels). Roughly half
+the parent's chart-inspector requests were answered by the child's pod, all the parent's
+edge compositions went `Ready=False`, and the platform looked healthy while unable to
+reconcile itself. The fix is structural: one child per namespace makes the collision
+impossible rather than relying on label uniqueness. Nothing in the chart changed — every
+host-side reference is already `{{ .Release.Namespace }}`.
+
+## 0.2.x — the vcluster substrate
+
+- **0.2.0 — k3k → vcluster.** The substrate moved from k3k to loft/vcluster. k3k shared
+  mode on GKE Dataplane V2 / Cilium was fundamentally broken (child coredns `0/1`, DNS
+  connection-refused, nested apiserver ClusterIP unroutable), and GKE ≥ 1.36's MultiCIDR
+  allocator changed the "invalid ClusterIP" error text k3k parsed to auto-detect the
+  host service CIDR — so the nested k3s fell back to `10.43.0.0/16` and every child
+  ClusterIP became unroutable. vcluster's syncer resolves all of it; the k3k CIDR /
+  `tlsSANs` / `mirrorHostNodes` / node-ipam / audit-secret machinery is gone.
+- **0.2.2/0.2.3 — SSO federation (DESIGN-A).** When `childKrateo.ssoFederation.enabled`
+  and `childKrateo.ingress.domain` are set, the child-sso-federation chart (Keycloak IdP
+  + Keystone OIDC + Horizon WebSSO + token-bridge) and its prereq operators (CNPG, ESO,
+  Keycloak Operator) are folded into the vcluster init as ordered extra helm releases.
+  Every host and the OIDC issuer derive from `<instanceName>.<domain>`, so no new form
+  fields are needed.
+- **0.2.4 — step-up MFA.** With SSO federation active, a per-tenant
+  `AuthenticationConfiguration` ConfigMap is seeded in the host namespace and the child
+  apiserver's `--authentication-config` flag + the volume/mount are merged onto the
+  Vcluster CR.
+
+## 0.1.x — the k3k era (historical)
+
+The pre-0.2.0 design ran on k3k and was proven end-to-end on a live k3k host. The design
+decisions from that era that still hold:
+
+- **Zero Jobs, no images.** The virtual control plane and per-tenant seeding are fully
+  declarative — the child installer and admin credential ride the substrate's own init
+  stage, because a Krateo composition's Composition Dynamic Controller ServiceAccount
+  cannot get/delete hook Jobs.
+- **Release-name collision fix.** `childKrateo.releaseName` must not be `krateo`: the
+  installer umbrella pins its own composition-mode release `krateo`, and a collision
+  makes the takeover adopt/prune the bootstrap engine's RBAC so the release oscillates
+  forever. Default is now `installer`.
+- **KrateoAuthBasic as a catalog blueprint.** installer 0.2.310+ ships no
+  `krateo-auth-basic` CompositionDefinition, so the child registers it `registerOnly` to
+  serve the `KrateoAuthBasic` CRD.
+
+The k3k `persistence` / virtual-kubelet / nested-API / `serviceCIDR` gotchas do not apply
+to the vcluster substrate and are retained in git history for reasoning only.

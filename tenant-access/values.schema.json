@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller (global.compositionName and others) at install time. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+      "additionalProperties": true
+    },
+    "capability": {
+      "type": "object",
+      "title": "Tenant read capability",
+      "description": "A krateo-capability-roles capability: one unbound ClusterRole that joins the listed aggregating roles.",
+      "additionalProperties": false,
+      "required": ["id", "aggregateTo", "rules"],
+      "properties": {
+        "id": {"type": "string", "title": "Capability id", "description": "RFC-1123 id; the ClusterRole is krateo-capability-<id>.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+        "title": {"type": "string", "title": "Title", "description": "Human-readable label shown in the capability catalog."},
+        "aggregateTo": {"type": "array", "title": "Aggregate to", "description": "Aggregating roles this capability joins (rbac.krateo.io/aggregate-to-<role>).", "minItems": 1, "items": {"type": "string"}},
+        "rules": {
+          "type": "array",
+          "title": "Readable kinds",
+          "description": "API groups and plural resources made readable (get, list, watch only; the verbs are fixed by the chart).",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["apiGroups", "resources"],
+            "properties": {
+              "apiGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "not": {"const": "*"}}},
+              "resources": {"type": "array", "minItems": 1, "items": {"type": "string", "not": {"anyOf": [{"const": "*"}, {"const": "secrets"}, {"pattern": "^secrets/"}]}}}
+            }
+          }
+        }
+      }
+    }
+  }
+}

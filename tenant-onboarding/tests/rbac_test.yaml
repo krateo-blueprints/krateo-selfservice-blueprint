@@ -1,0 +1,77 @@
+suite: tenant-onboarding rbac
+templates:
+  - templates/rbac.yaml
+tests:
+  - it: renders nothing while disabled
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: aggregates into Kyverno's background and reports controllers
+    set:
+      enabled: true
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]
+          value: "true"
+        documentIndex: 0
+      - equal:
+          path: metadata.labels["rbac.kyverno.io/aggregate-to-reports-controller"]
+          value: "true"
+        documentIndex: 1
+
+  - it: grants exactly what generation needs, with no delete verb anywhere
+    set:
+      enabled: true
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [namespaces, limitranges, resourcequotas]
+              verbs: [get, list, watch, create, update, patch]
+            - apiGroups: [rbac.authorization.k8s.io]
+              resources: [roles, rolebindings]
+              verbs: [get, list, watch, create, update, patch]
+            - apiGroups: [""]
+              resources: [secrets]
+              verbs: [get, list, watch]
+            - apiGroups: [apps]
+              resources: [deployments, statefulsets]
+              verbs: [get, list, watch]
+            - apiGroups: [composition.krateo.io]
+              resources: ["*"]
+              verbs: [create, get, list, watch, delete, update, patch]
+            - apiGroups: [templates.krateo.io]
+              resources: ["*"]
+              verbs: [get, list, watch]
+            - apiGroups: [zendesk.ogen.krateo.io]
+              resources: [zendeskrequests]
+              verbs: [create, get, list, watch]
+            - apiGroups: [zendesk.ogen.krateo.io]
+              resources: [zendeskrequestconfigurations]
+              verbs: [get, list, watch]
+
+  - it: reads Deployments and StatefulSets only while the etcd surge is on
+    set:
+      enabled: true
+      resourceQuota.etcdSurge.enabled: false
+    documentIndex: 0
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [apps]
+            resources: [deployments, statefulsets]
+            verbs: [get, list, watch]
+
+  - it: the reports-controller workaround can be turned off
+    set:
+      enabled: true
+      kyvernoRbac.reportsControllerSecretRead: false
+    asserts:
+      - hasDocuments:
+          count: 1

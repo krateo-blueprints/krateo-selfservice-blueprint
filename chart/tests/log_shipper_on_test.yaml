@@ -1,0 +1,239 @@
+# The per-tenant log shipper ON (docs/log-shipper.md): the platform turned it on (selfservice-platform key
+# tenant-log-shipper) and the shared namespace krateo-tenant-logs exists. Nothing in the resource enrols
+# the child. Faked parent cluster (kubernetesProvider), as in the other platform suites.
+suite: log shipper on
+chart:
+  version: 0.0.0
+templates:
+  - templates/log-shipper.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+    "composition.krateo.io/v0-1-43/OtelCollectorDaemonset": {gvr: {group: composition.krateo.io, version: v0-1-43, resource: otelcollectordaemonsets}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "true"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: krateo-tenant-logs}
+tests:
+  - it: renders nine objects, five in the child's host namespace and four in krateo-tenant-logs
+    template: templates/log-shipper.yaml
+    asserts:
+      - hasDocuments: {count: 9}
+      - isKind: {of: Role}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: tenant-acme}
+        documentIndex: 0
+      - isKind: {of: Service}
+        documentIndex: 1
+      - equal: {path: metadata.namespace, value: tenant-acme}
+        documentIndex: 1
+      - isKind: {of: Role}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: tenant-acme}
+        documentIndex: 2
+      - isKind: {of: RoleBinding}
+        documentIndex: 3
+      - equal: {path: metadata.namespace, value: tenant-acme}
+        documentIndex: 3
+      - isKind: {of: ServiceAccount}
+        documentIndex: 4
+      - equal: {path: metadata.namespace, value: krateo-tenant-logs}
+        documentIndex: 4
+      - isKind: {of: SecretStore}
+        documentIndex: 5
+      - equal: {path: metadata.namespace, value: krateo-tenant-logs}
+        documentIndex: 5
+      - isKind: {of: ExternalSecret}
+        documentIndex: 6
+      - equal: {path: metadata.namespace, value: krateo-tenant-logs}
+        documentIndex: 6
+      - isKind: {of: OtelCollectorDaemonset}
+        documentIndex: 7
+      - equal: {path: metadata.namespace, value: krateo-tenant-logs}
+        documentIndex: 7
+      - isKind: {of: RoleBinding}
+        documentIndex: 8
+      - equal: {path: metadata.namespace, value: tenant-acme}
+        documentIndex: 8
+
+  - it: lets pods be read in the child's host namespace by a Role of its own, nothing else
+    template: templates/log-shipper.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: dev-log-shipper}
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [pods]
+              verbs: [get, list, watch]
+
+  - it: aliases the child's ClickHouse server pods, by role AND by vcluster, on 9000
+    template: templates/log-shipper.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: dev-log-clickhouse}
+      - equal:
+          path: spec.selector
+          value:
+            clickhouse.com/role: clickhouse-server
+            vcluster.loft.sh/managed-by: dev
+      - equal:
+          path: spec.ports
+          value:
+            - {name: native, protocol: TCP, port: 9000, targetPort: 9000}
+
+  - it: lets a dedicated reader read exactly one Secret, by name, and only get it
+    template: templates/log-shipper.yaml
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [secrets]
+              resourceNames: [chlog-writer-x-krateo-system-x-dev]
+              verbs: [get]
+        documentIndex: 2
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: acme-dev-6fb62d6da5-chlog-reader, namespace: krateo-tenant-logs}
+        documentIndex: 3
+      - equal: {path: metadata.name, value: acme-dev-6fb62d6da5-chlog-reader}
+        documentIndex: 4
+
+  - it: reads the tenant namespace through a namespaced SecretStore (Kubernetes provider)
+    template: templates/log-shipper.yaml
+    documentIndex: 5
+    asserts:
+      - equal: {path: apiVersion, value: external-secrets.io/v1}
+      - equal: {path: metadata.name, value: acme-dev-6fb62d6da5-chlog-reader}
+      - equal:
+          path: spec
+          value:
+            provider:
+              kubernetes:
+                remoteNamespace: tenant-acme
+                server:
+                  caProvider: {type: ConfigMap, name: kube-root-ca.crt, key: ca.crt}
+                auth:
+                  serviceAccount: {name: acme-dev-6fb62d6da5-chlog-reader}
+
+  - it: copies the key password of the host Secret into the Secret the shipper mounts
+    template: templates/log-shipper.yaml
+    documentIndex: 6
+    asserts:
+      - equal: {path: apiVersion, value: external-secrets.io/v1}
+      - equal: {path: metadata.name, value: acme-dev-6fb62d6da5-chlog-writer}
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef: {kind: SecretStore, name: acme-dev-6fb62d6da5-chlog-reader}
+            target: {name: acme-dev-6fb62d6da5-chlog-writer, creationPolicy: Owner}
+            data:
+              - secretKey: password
+                remoteRef: {key: chlog-writer-x-krateo-system-x-dev, property: password}
+
+  - it: creates the shipper as a composition derived from the release, named <owner>-<child>
+    template: templates/log-shipper.yaml
+    documentIndex: 7
+    asserts:
+      - equal: {path: apiVersion, value: composition.krateo.io/v0-1-43}
+      - equal: {path: metadata.name, value: acme-dev-6fb62d6da5}
+      - equal:
+          path: spec
+          value:
+            hostAgent: {enabled: false}
+            tenantShipper:
+              enabled: true
+              name: acme-dev-6fb62d6da5
+              tenantNamespace: tenant-acme
+              childName: dev
+              endpoint: dev-log-clickhouse.tenant-acme.svc:9000
+              secretName: acme-dev-6fb62d6da5-chlog-writer
+
+  - it: takes the composition's version from one value
+    template: templates/log-shipper.yaml
+    documentIndex: 7
+    set:
+      logShipper.compositionVersion: v0-2-0
+    asserts:
+      - equal: {path: apiVersion, value: composition.krateo.io/v0-2-0}
+
+  - it: renders no hostPath, no ClusterRole and no credential in the child's host namespace
+    template: templates/log-shipper.yaml
+    asserts:
+      - notMatchRegex: {path: kind, pattern: 'ClusterRole|Pod|DaemonSet|Deployment'}
+        documentIndex: 0
+      - notMatchRegex: {path: kind, pattern: 'ClusterRole|Pod|DaemonSet|Deployment|Secret$'}
+        documentIndex: 2
+
+  - it: binds the Role to the shipper's ServiceAccount, named from the composition, in the same render
+    template: templates/log-shipper.yaml
+    documentIndex: 8
+    asserts:
+      - equal: {path: metadata.name, value: dev-log-shipper}
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal: {path: roleRef, value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: dev-log-shipper}}
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: acme-dev-6fb62d6da5-log-shipper, namespace: krateo-tenant-logs}
+
+  - it: admits the shipper's pods, and only them, to the ClickHouse pods on 9000 (one from entry)
+    template: templates/networkpolicy.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: dev-log-shipper-ingress}
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal:
+          path: spec.podSelector
+          value:
+            matchLabels:
+              clickhouse.com/role: clickhouse-server
+              vcluster.loft.sh/managed-by: dev
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: krateo-tenant-logs}
+                  podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: otel-collector-tenant-shipper
+                      app.kubernetes.io/instance: acme-dev-6fb62d6da5
+              ports:
+                - {protocol: TCP, port: 9000}
+
+  - it: leaves the tenant isolation policy as it was
+    template: templates/networkpolicy.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: dev-tenant-isolation}
+      - lengthEqual: {path: spec.ingress, count: 3}

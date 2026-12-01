@@ -1,0 +1,74 @@
+# Skyline's deep-link (krateo-openstack-blueprint serviceContract.sso.deepLink) needs a hostname the
+# tenant edge routes to the child's Skyline API Service: skyline-api, port 9999, plain HTTP, pods
+# labelled app.kubernetes.io/name=skyline (rendered from blueprints/skyline/chart at 584ce4f). It is an
+# SSO-federation host like keystone and horizon, so it exists only with ssoFederation on.
+suite: the tenant edge routes skyline.<tenant>.<domain> to the child's Skyline API
+templates:
+  - templates/ingress.yaml
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.domain: cmp.example.test
+  childKrateo.ingress.clusterIssuer: issuer
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: routes skyline.acme.<domain> through the tenant edge, with X-Forwarded-Proto https
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.hostnames[0]", value: skyline.acme.cmp.example.test}
+    asserts:
+      - isKind: {of: HTTPRoute}
+      - equal: {path: metadata.name, value: acme-skyline}
+      - equal: {path: spec.parentRefs, value: [{name: acme-edge}]}
+      - equal:
+          path: spec.rules[0]
+          value:
+            backendRefs: [{name: acme-skyline, port: 9999}]
+            filters:
+              - type: RequestHeaderModifier
+                requestHeaderModifier: {set: [{name: X-Forwarded-Proto, value: https}]}
+
+  - it: the alias Service selects the child's synced Skyline pods on 9999
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.ports[0].port", value: 9999}
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: metadata.name, value: acme-skyline}
+      - equal: {path: 'spec.selector["app.kubernetes.io/name"]', value: skyline}
+      - exists: {path: 'spec.selector["vcluster.loft.sh/managed-by"]'}
+      - equal: {path: spec.ports, value: [{name: http, port: 9999, targetPort: 9999}]}
+
+  - it: no skyline route without SSO federation (a route to nothing)
+    template: templates/ingress.yaml
+    set:
+      childKrateo.ssoFederation.enabled: false
+    asserts:
+      - notContains:
+          path: spec.hostnames
+          content: skyline.acme.cmp.example.test

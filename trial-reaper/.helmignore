@@ -1,0 +1,2 @@
+# Offline tests and their fake kubectl: CI-only, not part of the published chart.
+tests/

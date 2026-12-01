@@ -1,0 +1,55 @@
+# The etcd disk would take an in-tree default class, which the CSI snapshot class can't snapshot: measured
+# on a cluster, every snapshot failed and the deleted child's disk stayed Terminating.
+suite: etcd snapshots, a default class the snapshot driver can't read is refused
+templates:
+  - templates/etcd-snapshots.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  datastore: etcd
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "snapshot.storage.k8s.io/v1/VolumeSnapshotClass":
+      gvr: {group: snapshot.storage.k8s.io, version: v1, resource: volumesnapshotclasses}
+      namespaced: false
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "storage.k8s.io/v1/StorageClass":
+      gvr: {group: storage.k8s.io, version: v1, resource: storageclasses}
+      namespaced: false
+  objects:
+    - apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: standard-rwo
+      provisioner: pd.csi.storage.gke.io
+    - apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: standard
+        annotations: {storageclass.kubernetes.io/is-default-class: "true"}
+      provisioner: kubernetes.io/gce-pd
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: acme-etcd, namespace: tenant-acme}
+    - apiVersion: snapshot.storage.k8s.io/v1
+      kind: VolumeSnapshotClass
+      metadata: {name: etcd-delete}
+      driver: pd.csi.storage.gke.io
+      deletionPolicy: Delete
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: { etcd-snapshot-class: etcd-delete }
+tests:
+  - it: names both classes and what to do
+    asserts:
+      - failedTemplate: {errorPattern: 'snapshots pd.csi.storage.gke.io disks, but the etcd disk would take the default StorageClass "standard" \(provisioner kubernetes.io/gce-pd\)'}

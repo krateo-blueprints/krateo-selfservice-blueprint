@@ -1,0 +1,20 @@
+{{- /*
+Reads the one HTTPRoute of one composition: the portal route selfservice-krateo marks with
+krateo.io/portal-route. Its hostname is the portal URL, and its annotations carry the plan and the
+trial deadline, so a status read needs nothing wider than HTTPRoutes.
+
+The path is a concatenation with an empty default on purpose. core-provider asks snowplow for this
+action's read set when it deploys the CompositionDefinition, with no composition in hand.
+`\(.compositionNamespace)` would then render the text "null" and report a namespace that does not
+exist; an empty default reports the namespace as unknown, which is true. For the same reason no
+placeholder goes in apiRef.extras. The composition's own namespace and id arrive at resolve time.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: selfservice-status
+  namespace: {{ .Release.Namespace }}
+spec:
+  api:
+    - name: portal
+      path: '${ "/apis/gateway.networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/httproutes?labelSelector=krateo.io%2Fportal-route%3Dtrue%2Ckrateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'

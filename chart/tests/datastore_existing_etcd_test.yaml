@@ -1,0 +1,36 @@
+# A write through an older served version of the composition prunes `datastore`. Reading its absence as
+# SQLite would delete the etcd disk.
+suite: datastore, a child on etcd stays on etcd even when its CR has lost the field
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: acme-etcd, namespace: tenant-acme}
+tests:
+  - it: a child on etcd stays on etcd even when its CR has lost the field
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: true}
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.statefulSet.persistence.volumeClaim.retentionPolicy, value: Delete}
+  - it: a CR that names sqlite for a child on etcd is refused
+    set: {datastore: sqlite}
+    asserts:
+      - failedTemplate: {errorPattern: 'datastore is "sqlite" but this child runs on etcd'}
+  - it: a CR that names etcd renders
+    set: {datastore: etcd}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: true}

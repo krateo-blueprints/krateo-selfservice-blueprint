@@ -1,0 +1,16 @@
+apiVersion: v2
+# Per-person dashboard layout storage: a PLATFORM singleton, installed once on the parent.
+# One Kyverno GeneratingPolicy turns a human's authn session Secret into a ConfigMap the person may
+# read and update, and nothing else. See docs/user-layouts.md.
+name: user-layouts
+description: Kyverno GeneratingPolicy that gives each human sign-in one ConfigMap for its dashboard layout, with a Role and RoleBinding scoped to that single ConfigMap.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - dashboard
+  - layout
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

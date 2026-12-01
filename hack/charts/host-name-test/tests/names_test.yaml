@@ -1,0 +1,27 @@
+suite: vcluster host names
+templates:
+  - templates/names.yaml
+values:
+  - ../values.yaml
+tests:
+  - it: "real vector: acme (68 characters, hashed)"
+    asserts:
+      - equal: {path: data.case-00, value: krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krat-9ab9647bb6}
+  - it: "real vector: globex (70 characters, hashed)"
+    asserts:
+      - equal: {path: data.case-01, value: krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krat-422ad28058}
+  - it: "chlog-writer, 3-character child (34 characters, plain)"
+    asserts:
+      - equal: {path: data.case-02, value: chlog-writer-x-krateo-system-x-dev}
+  - it: "63 characters exactly: plain (63 characters, plain)"
+    asserts:
+      - equal: {path: data.case-03, value: chlog-writer-x-krateo-system-x-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+  - it: "64 characters: hashed (64 characters, hashed)"
+    asserts:
+      - equal: {path: data.case-04, value: chlog-writer-x-krateo-system-x-aaaaaaaaaaaaaaaaaaaaa-d189a29953}
+  - it: "71 characters, the longest child: hashed (71 characters, hashed)"
+    asserts:
+      - equal: {path: data.case-05, value: chlog-writer-x-krateo-system-x-bbbbbbbbbbbbbbbbbbbbb-4b7113eb45}
+  - it: "the cut falls on a hyphen, which is kept (67 characters, hashed)"
+    asserts:
+      - equal: {path: data.case-06, value: chlog-writer-x-krateo-system-x-aaaaaaaaaaaaaaaaaaaa--8675e7a2d9}

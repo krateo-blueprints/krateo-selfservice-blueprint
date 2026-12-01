@@ -1,0 +1,29 @@
+# krateo-selfservice-blueprint — LLM doc index (pinned: 0.2.6)
+# One line per file; regenerate the pin on release. Read files at the tag that matches the
+# published chart: the chart version is compositiondefinition.yaml spec.chart.version, and the
+# generated SelfServiceKrateo CRD version derives from it (0.2.6 -> composition.krateo.io/v0-2-6).
+docs/index.md: the map — what the blueprint is + links to the whole bundle and the repo layout
+docs/overview.md: the design — zero-Job vcluster substrate, child-installer catalog registration, one-namespace-per-tenant, the k3k -> vcluster migration
+docs/usage.md: prerequisites (vcluster CompositionDefinition, k8s floors), register this blueprint, create a SelfServiceKrateo CR in a per-tenant namespace, reach the child, self-serve OpenStack
+docs/etcd-backup.md: nightly snapshots of an etcd child's disk, and restoring one
+docs/configuration.md: the whole surface — form fields, vcluster substrate, child installer + catalog blueprints, per-tenant ingress, SSO federation, prereq operators
+docs/api.md: the SelfServiceKrateo CRD (from values.schema.json), the CompositionDefinition, the Vcluster CR the chart emits, the per-tenant edge resources
+docs/examples.md: index of the runnable examples
+docs/release.md: how a tag ships — release-oci packages chart/ to oci://ghcr.io/krateo-blueprints/charts, then bump the CompositionDefinition
+docs/tenant-access.md: the tenant-access platform chart: an unbound capability ClusterRole joining krateo-tenant-reader, bound only per tenant namespace; the six readable kinds; Secrets never
+docs/tenant-onboarding.md: the tenant-onboarding platform chart: a Kyverno GeneratingPolicy (synchronize off, never deletes) that generates tenant-<username-label> from a human's canonical authn session Secret; authn#140 label contract; handover from tenant-namespace-on-login
+docs/log-shipper.md: the per-tenant log shipper: an OtelCollectorDaemonset composition per child in krateo-tenant-logs inserts the child's pod logs into its own ClickHouse; the objects this chart adds, the External Secrets credential copy, the hashed names; off by default
+docs/tenant-capacity.md: the tenant-capacity platform chart: a Kyverno ValidatingPolicy that denies a SelfserviceKrateo CREATE at max-children (krateo-system/selfservice-platform); fail-closed, concurrency overshoot
+docs/user-layouts.md: the user-layouts platform chart: a Kyverno GeneratingPolicy (synchronize off, never deletes) that gives each human a dashboard-<sha256[:16]> ConfigMap with no data key, a Role scoped to it and a RoleBinding to the exact username; hash vectors
+docs/log.md: curated history — the k3k -> vcluster migration, SSO federation, step-up MFA, the one-namespace rule
+examples/tenant-krateo/README.md: a namespace-scoped SelfServiceKrateo CR provisioning one child Krateo with a tenant admin + OpenStack catalog
+examples/tenant-krateo/selfservicekrateo.yaml: the minimal CR (instanceName + childAdmin)
+examples/tenant-krateo/selfservicekrateo-ingress.yaml: the CR with per-tenant ingress + SSO federation (childKrateo.ingress.domain + ssoFederation)
+# Source (read at the same tag; the docs above are derived from these):
+README.md: the six-section overview (What is this / Install / Configure / Examples / Docs / Develop & release)
+chart/Chart.yaml: chart name/version — SelfServiceKrateo Kind + CRD version derive from these
+chart/values.yaml: every value with its rationale in comments (form fields + static substrate/child config)
+chart/values.schema.json: the typed form schema core-provider derives the SelfServiceKrateo CRD from
+chart/templates/vcluster.yaml: renders the Vcluster CR + folds the child installer/admin Secret into vcluster's init stage
+chart/templates/ingress.yaml: the per-tenant Gateway API edge (Gateway, HTTPRoutes, alias Services, Certificate), rendered only when ingress.domain is set
+compositiondefinition.yaml: this component's own registration (spec.chart.version = the published chart)
