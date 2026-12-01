@@ -8,6 +8,21 @@ action's read set when it deploys the CompositionDefinition, with no composition
 `\(.compositionNamespace)` would then render the text "null" and report a namespace that does not
 exist; an empty default reports the namespace as unknown, which is true. For the same reason no
 placeholder goes in apiRef.extras. The composition's own namespace and id arrive at resolve time.
+
+Two more stages answer one question: is the child Krateo's portal up? The Vcluster composition goes
+Ready when the virtual control plane answers, minutes before the child's frontend, authn and snowplow
+pods exist.
+  vcluster   the one Vcluster this composition renders. core-provider labels every object a composition
+             renders with krateo.io/composition-id, so the id the status already receives finds it. Its
+             name is the vcluster Helm release name (krateo.io/release-name, which the chart pins to the
+             instance name), and vcluster stamps that value on every pod it syncs to the host as
+             vcluster.loft.sh/managed-by.
+  childPods  the synced pods of that vcluster in the composition's namespace, reduced to
+             {ready, components, message}: ready is true only when frontend, authn and snowplow each
+             have a pod and every one of their live pods has Ready=True.
+Both are continueOnError, so a failure there leaves the portal URL, plan and deadline above intact. Both
+render the same way as the stage above: a path with an empty default, never `\(...)`, because
+core-provider reads this action's read set with no composition in hand. See docs/child-readiness.md.
 */}}
 apiVersion: templates.krateo.io/v1
 kind: RESTAction
@@ -18,3 +33,31 @@ spec:
   api:
     - name: portal
       path: '${ "/apis/gateway.networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/httproutes?labelSelector=krateo.io%2Fportal-route%3Dtrue%2Ckrateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
+
+    - name: vcluster
+      path: '${ "/apis/composition.krateo.io/v0-36-0/namespaces/" + (.compositionNamespace // "") + "/vclusters?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
+      filter: '{ name: ((.vcluster.items // []) | map(.metadata.labels["krateo.io/release-name"] // .metadata.name) | sort | .[0] // "") }'
+      continueOnError: true
+      errorKey: vclusterError
+    - name: childPods
+      dependsOn:
+        name: vcluster
+      path: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/pods?labelSelector=vcluster.loft.sh%2Fmanaged-by%3D" + (.vcluster.name // "") }'
+      filter: |
+        (.childPods.items // [])
+        | map(select(.metadata.deletionTimestamp == null and ((.status.phase // "") | . != "Failed" and . != "Succeeded"))) as $live
+        | [ ("frontend", "authn", "snowplow") as $n
+            | ($live | map(select(.metadata.labels["app.kubernetes.io/name"] == $n))) as $pods
+            | { name: $n,
+                state: (if ($pods | length) == 0 then "Missing"
+                        elif ($pods | all(any(.status.conditions[]?; .type == "Ready" and .status == "True"))) then "Ready"
+                        else "NotReady" end) } ] as $c
+        | ($c | map(select(.state != "Ready"))) as $bad
+        | { ready: (($bad | length) == 0),
+            components: ($c | map({ (.name): .state }) | add),
+            message: (if ($bad | length) == 0
+                      then "child frontend, authn and snowplow are Ready"
+                      else "child portal not ready: " + ($bad | map(.name + (if .state == "Missing" then " has no pod yet" else " is not Ready" end)) | join(", "))
+                      end) }
+      continueOnError: true
+      errorKey: childPodsError

@@ -15,6 +15,7 @@ docs/tenant-onboarding.md: the tenant-onboarding platform chart: a Kyverno Gener
 docs/log-shipper.md: the per-tenant log shipper: an OtelCollectorDaemonset composition per child in krateo-tenant-logs inserts the child's pod logs into its own ClickHouse; the objects this chart adds, the External Secrets credential copy, the hashed names; off by default
 docs/tenant-capacity.md: the tenant-capacity platform chart: a Kyverno ValidatingPolicy that denies a SelfserviceKrateo CREATE at max-children (krateo-system/selfservice-platform); fail-closed, concurrency overshoot
 docs/user-layouts.md: the user-layouts platform chart: a Kyverno GeneratingPolicy (synchronize off, never deletes) that gives each human a dashboard-<sha256[:16]> ConfigMap with no data key, a Role scoped to it and a RoleBinding to the exact username; hash vectors
+docs/child-readiness.md: the selfservice-status child-pod stages, the health statusDataTemplate entry (latched, with its exact `schema`), core-provider projected-health semantics, apiRef RBAC scope
 docs/log.md: curated history — the k3k -> vcluster migration, SSO federation, step-up MFA, the one-namespace rule
 examples/tenant-krateo/README.md: a namespace-scoped SelfServiceKrateo CR provisioning one child Krateo with a tenant admin + OpenStack catalog
 examples/tenant-krateo/selfservicekrateo.yaml: the minimal CR (instanceName + childAdmin)

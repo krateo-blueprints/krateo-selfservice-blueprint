@@ -11,10 +11,50 @@ tests:
       - equal: {path: metadata.name, value: selfservice-status}
       - equal: {path: metadata.namespace, value: krateo-system}
 
-  - it: makes one call, the name the status expressions read under .api
+  - it: makes three calls, the names the status expressions read under .api
     asserts:
-      - lengthEqual: {path: spec.api, count: 1}
+      - lengthEqual: {path: spec.api, count: 3}
       - equal: {path: 'spec.api[0].name', value: portal}
+      - equal: {path: 'spec.api[1].name', value: vcluster}
+      - equal: {path: 'spec.api[2].name', value: childPods}
+
+  - it: leaves the portal stage exactly as it was
+    asserts:
+      - equal:
+          path: 'spec.api[0]'
+          value:
+            name: portal
+            path: '${ "/apis/gateway.networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/httproutes?labelSelector=krateo.io%2Fportal-route%3Dtrue%2Ckrateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
+
+  - it: finds the Vcluster by the composition id, in the composition's namespace
+    asserts:
+      - matchRegex:
+          path: 'spec.api[1].path'
+          pattern: '^\$\{ "/apis/composition\.krateo\.io/v0-36-0/namespaces/" \+ \(\.compositionNamespace // ""\) \+ "/vclusters\?labelSelector=krateo\.io%2Fcomposition-id%3D" \+ \(\.compositionId // ""\) \}$'
+      - equal: {path: 'spec.api[1].continueOnError', value: true}
+      - equal: {path: 'spec.api[1].errorKey', value: vclusterError}
+
+  - it: lists the synced pods of that vcluster in the composition's namespace, after it is found
+    asserts:
+      - equal: {path: 'spec.api[2].dependsOn.name', value: vcluster}
+      - notExists: {path: 'spec.api[2].dependsOn.iterator'}
+      - matchRegex:
+          path: 'spec.api[2].path'
+          pattern: '^\$\{ "/api/v1/namespaces/" \+ \(\.compositionNamespace // ""\) \+ "/pods\?labelSelector=vcluster\.loft\.sh%2Fmanaged-by%3D" \+ \(\.vcluster\.name // ""\) \}$'
+      - equal: {path: 'spec.api[2].continueOnError', value: true}
+      - equal: {path: 'spec.api[2].errorKey', value: childPodsError}
+
+  - it: judges exactly frontend, authn and snowplow, and a missing pod as not ready
+    asserts:
+      - matchRegex:
+          path: 'spec.api[2].filter'
+          pattern: '\("frontend", "authn", "snowplow"\)'
+      - matchRegex:
+          path: 'spec.api[2].filter'
+          pattern: 'length\) == 0 then "Missing"'
+      - matchRegex:
+          path: 'spec.api[2].filter'
+          pattern: '\.type == "Ready" and \.status == "True"'
 
   - it: stays inside the composition's own namespace and id
     asserts:
@@ -29,4 +69,10 @@ tests:
     asserts:
       - notMatchRegex:
           path: 'spec.api[0].path'
+          pattern: '\\\('
+      - notMatchRegex:
+          path: 'spec.api[1].path'
+          pattern: '\\\('
+      - notMatchRegex:
+          path: 'spec.api[2].path'
           pattern: '\\\('
