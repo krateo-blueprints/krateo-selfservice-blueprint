@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: round4007-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: round4007
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: round4007
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: round32300-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: round32300
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: round32300
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=

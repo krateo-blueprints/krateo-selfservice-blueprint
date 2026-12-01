@@ -1,0 +1,25 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-onboarding-rounding
+policies:
+- policy.yaml
+resources:
+- resources.yaml
+context: context.yaml
+variables: values.yaml
+results:
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - round4007-clientconfig
+  generatedResource: generated/round4007.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - round32300-clientconfig
+  generatedResource: generated/round32300.yaml
+  result: pass

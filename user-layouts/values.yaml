@@ -1,0 +1,23 @@
+# Off by default, like the other platform policies: turn it on when the dashboard that reads
+# and writes the layouts is rolled out.
+enabled: false
+
+# The namespace that holds every person's layout ConfigMap. The chart creates it (the policy does
+# not) and annotates it helm.sh/resource-policy: keep, so an uninstall never deletes people's layouts.
+namespace: krateo-user-layouts
+
+kyvernoRbac:
+  # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can get, list and
+  # watch the trigger kind cluster-wide (pkg/controllers/policystatus/controller.go:558-574, at
+  # v1.19.2; kyverno/kyverno#18351). Grants it Secret read through an aggregated ClusterRole. Turn
+  # off when the Kyverno release, or another chart (tenant-onboarding), already grants it.
+  reportsControllerSecretRead: true
+  # The background controller needs Secret read (the trigger, for every scan) cluster-wide, which
+  # only a ClusterRole can give. Same switch semantics as above.
+  backgroundControllerSecretRead: true
+  # The service account Kyverno's background controller runs as. It is granted create/update on the
+  # three generated kinds in the layouts namespace ONLY, through a namespaced Role and RoleBinding,
+  # not through a cluster-wide aggregated ClusterRole.
+  backgroundControllerServiceAccount:
+    name: kyverno-background-controller
+    namespace: kyverno

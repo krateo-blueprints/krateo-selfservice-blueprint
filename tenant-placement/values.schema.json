@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller (global.compositionName and others) at install time. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+      "additionalProperties": true
+    },
+    "trustConfigMap": {
+      "type": "object",
+      "title": "Trust designation ConfigMap",
+      "description": "The admin-owned ConfigMap listing trusted tenant host namespaces as keys.",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "title": "Name", "description": "ConfigMap name.", "default": "tenant-trust"},
+        "namespace": {"type": "string", "title": "Namespace", "description": "Namespace of the ConfigMap; must be one tenants cannot write.", "default": "krateo-system"}
+      }
+    }
+  }
+}

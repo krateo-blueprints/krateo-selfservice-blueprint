@@ -1,0 +1,16 @@
+apiVersion: v2
+# Trial-expiry reaper: a PLATFORM singleton, installed once on the parent (not per
+# tenant). It reconciles every SelfserviceKrateo CR annotated
+# trial.krateo.io/duration-hours and tears expired trials down credential-first.
+# Released by this repo's release workflow alongside selfservice-krateo.
+name: trial-reaper
+description: Platform reconciler that tears down expired Self-Service Krateo trials, revoking their LLM key first.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - trial
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

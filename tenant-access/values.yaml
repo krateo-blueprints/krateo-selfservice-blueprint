@@ -1,0 +1,26 @@
+# The kinds a SelfserviceKrateo composition manages in the tenant's namespace, made
+# readable to that tenant. Secrets are never listed: a tenant namespace holds the TLS
+# private key, the child cluster credentials and the admin password. The tenant reader
+# guard (krateo-capability-roles) rejects this role if it ever grants Secrets, a
+# wildcard, or anything but get/list/watch. vclusters (composition.krateo.io) are
+# already readable through the onboarding Role.
+capability:
+  id: selfservice-resources-read
+  title: Read self-service resources
+  aggregateTo:
+    - tenant-reader
+  rules:
+    - apiGroups: [""]
+      resources: [services]
+    - apiGroups: [cert-manager.io]
+      resources: [certificates]
+    - apiGroups: [gateway.networking.k8s.io]
+      resources: [gateways, httproutes]
+    - apiGroups: [networking.k8s.io]
+      resources: [networkpolicies]
+    - apiGroups: [observability.krateo.io]
+      resources: [alerts]
+    # The audit trail of the tenant's own namespace (the portal's "Recent changes" panel).
+    # Namespaced like the rest: the RoleBinding is generated per tenant namespace.
+    - apiGroups: [audit.krateo.io]
+      resources: [auditrecords]

@@ -1,0 +1,41 @@
+# The same child, but with a browser-reachable per-tenant HTTPS surface and full SSO
+# federation. Setting childKrateo.ingress.domain turns on BOTH:
+#   - the per-tenant Gateway API edge (Gateway, HTTPRoutes, alias Services, Certificate)
+#     at <instanceName>.<domain> — templates/ingress.yaml;
+#   - SSO federation (Keycloak IdP + Keystone OIDC + Horizon WebSSO + token-bridge),
+#     since childKrateo.ssoFederation.enabled defaults to true and the domain is set.
+#
+# childKrateo.ingress.clusterIssuer is REQUIRED when domain is set (ACME DNS-01). Use a
+# STAGING issuer first.
+#
+# ingress.* is a per-deployment setting: honoured from the CR by a standalone install only. On a
+# platform (selfservice-platform or tenant-onboarding in krateo-system) it comes from the
+# selfservice-platform ConfigMap (ingress-domain, cluster-issuer) and the CR's values are ignored.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-b
+---
+apiVersion: composition.krateo.io/v0-2-6
+kind: SelfServiceKrateo
+metadata:
+  name: tenant-b
+  namespace: tenant-b
+spec:
+  instanceName: tenant-b
+  childAdmin:
+    username: tenant-b
+    password: change-me-please
+    displayName: Tenant B Admin
+  openstackScope: full
+  childKrateo:
+    ingress:
+      # The child is reachable at tenant-b.example.com (+ *.tenant-b.example.com).
+      domain: example.com
+      # cert-manager ClusterIssuer (ACME DNS-01). Required when domain is set.
+      clusterIssuer: letsencrypt-staging
+    ssoFederation:
+      enabled: true
+      # Portal (basic-auth) username the token-bridge maps to the demo tenant.
+      # Empty defaults to childAdmin.username.
+      demoUser: tenant-b

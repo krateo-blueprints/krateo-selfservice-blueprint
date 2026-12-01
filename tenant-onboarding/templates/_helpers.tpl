@@ -1,0 +1,93 @@
+{{/*
+The legacy policy and this one must never run together (docs/tenant-onboarding.md, §3).
+lookup returns an empty map under `helm template` and when the object is absent.
+*/}}
+{{- define "tenant-onboarding.guard" -}}
+{{- if and .Values.enabled .Values.refuseWhileLegacyPolicyExists -}}
+{{- if (lookup "kyverno.io/v1" "ClusterPolicy" "" "tenant-namespace-on-login") -}}
+{{- fail "tenant-onboarding: ClusterPolicy tenant-namespace-on-login still exists. Hand over first (docs/tenant-onboarding.md, §3): orphan its rules, delete it, then enable this chart." -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* "true" unless resourceQuota.etcdSurge.enabled is set to false (a plain `default true` would turn false back into true). */}}
+{{- define "tenant-onboarding.surge" -}}
+{{- $s := (.Values.resourceQuota.etcdSurge | default dict) -}}
+{{- if or (not (hasKey $s "enabled")) $s.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+CEL for what ONE surge pod of an etcd child's control plane adds to the quota (d is its Deployment).
+Takes (dict "key" "cpu"|"memory" "default" <the LimitRange default for that key> "max" <the cap>),
+or the same with "raw" true and no "max" for the pod's own request before the cap.
+
+The surge pod is a copy of the control plane's own pod template (vcluster rolls the Deployment
+with maxSurge 1, maxUnavailable 0), so the size is READ from that Deployment: the chart that sets
+the control plane's requests is the only place the figure lives. Per pod, as Kubernetes accounts
+it: the larger of the sum of the containers and the largest init container. A container that sets
+no request is charged the LimitRange default, as admission would. The result is then capped at
+resourceQuota.etcdSurge.max (capOf, the one place the cap is derived), so that no Deployment,
+however it came to be, can add more than that to a quota. cpu is counted in millicores, memory in
+bytes.
+
+Rounding: a float times 1000 can land just under the integer, and int() truncates (measured with
+the kyverno CLI 1.19.2: 4007m read as 4006, 32300m as 32299). CPU quantities are millicore-precise,
+so rounding to the nearest is exact. It is done ONCE per pod, after summing the containers' floats
+and taking the init maximum, not once per container: the float error of a sum of n terms is
+negligible next to 0.5, so the pod's result does not depend on how many containers it has.
+*/}}
+{{- define "tenant-onboarding.podRequest" -}}
+{{- $scale := ternary "1000.0" "1.0" (eq .key "cpu") -}}
+{{- $one := printf "quantity(c.?resources.requests.?%s.orValue(%s)).asApproximateFloat() * %s" .key (.default | toJson) $scale -}}
+{{- $raw := printf "int([d.spec.template.spec.containers.map(c, %s).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, %s) + [0.0]).max()].max() + 0.5)" $one $one -}}
+{{- if .raw -}}
+{{ $raw }}
+{{- else -}}
+[{{ $raw }}, {{ include "tenant-onboarding.capOf" (dict "key" .key "max" .max) }}].min()
+{{- end -}}
+{{- end -}}
+
+{{/*
+The quota's `hard` map, as a CEL map literal. With no etcd child in the namespace every entry is
+the literal from values, character for character, so a tenant without an etcd child gets the same
+quota it always did. With n etcd children, three keys grow by n surge pods (one per child, each the
+size of the control plane's own pod): requests.cpu, requests.memory and pods. Every other key is
+untouched, and a key that values do not set is not added.
+*/}}
+{{- define "tenant-onboarding.hard" -}}
+{{- $surge := include "tenant-onboarding.surge" . -}}
+{
+{{- $first := true -}}
+{{- range $k, $v := .Values.resourceQuota.hard -}}
+{{- if not $first }}, {{ end }}{{ $first = false }}
+{{- $lit := $v | toJson -}}
+{{- if and $surge (eq $k "requests.cpu") -}}
+{{ $k | quote }}: variables.etcdChildren == 0 ? {{ $lit }} : string(int(quantity({{ $lit }}).asApproximateFloat() * 1000.0 + 0.5) + variables.etcdSurgeCpu) + "m"
+{{- else if and $surge (eq $k "requests.memory") -}}
+{{ $k | quote }}: variables.etcdChildren == 0 ? {{ $lit }} : string(int(quantity({{ $lit }}).asApproximateFloat()) + variables.etcdSurgeMemory)
+{{- else if and $surge (eq $k "pods") -}}
+{{ $k | quote }}: variables.etcdChildren == 0 ? {{ $lit }} : string(int({{ $lit }}) + variables.etcdChildren)
+{{- else -}}
+{{ $k | quote }}: {{ $lit }}
+{{- end -}}
+{{- end -}}
+}
+{{- end -}}
+
+{{/* The cap as CEL, in the unit podRequest counts in (millicores, bytes). */}}
+{{- define "tenant-onboarding.capOf" -}}
+int(quantity({{ .max | toJson }}).asApproximateFloat() * {{ ternary "1000.0" "1.0" (eq .key "cpu") }} + 0.5)
+{{- end -}}
+
+{{/*
+The quota's metadata. With no etcd child it is name and namespace only; with one it also carries the
+annotation krateo.io/etcd-surge, one entry per counted child and per uncounted pair
+(docs/tenant-onboarding.md).
+*/}}
+{{- define "tenant-onboarding.quotaMeta" -}}
+{{- if include "tenant-onboarding.surge" . -}}
+variables.etcdSurgeReport == "" ? {"name": dyn("tenant-quota"), "namespace": dyn(variables.ns)} : {"name": dyn("tenant-quota"), "namespace": dyn(variables.ns), "annotations": dyn({"krateo.io/etcd-surge": variables.etcdSurgeReport})}
+{{- else -}}
+{"name": dyn("tenant-quota"), "namespace": dyn(variables.ns)}
+{{- end -}}
+{{- end -}}

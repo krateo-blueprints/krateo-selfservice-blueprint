@@ -1,0 +1,17 @@
+apiVersion: v2
+# Tenant capacity: a PLATFORM singleton, installed once on the parent (not per tenant).
+# One Kyverno ValidatingPolicy refuses a new SelfserviceKrateo when the platform already
+# runs the admin-configured maximum, so tenant N+1 gets a clear "capacity reached" refusal
+# instead of a child whose pods sit Pending. See docs/tenant-capacity.md. Released by this
+# repo's release workflow alongside selfservice-krateo.
+name: tenant-capacity
+description: Admission policy that refuses a new SelfserviceKrateo once the platform runs the admin-configured maximum number of child Krateo instances.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - capacity
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

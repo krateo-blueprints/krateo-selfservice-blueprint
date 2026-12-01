@@ -1,0 +1,72 @@
+{{- /*
+What Kyverno needs to generate a layout. NO delete verb anywhere, and nothing here is for a person.
+
+Narrowest grant that works:
+  - create/update/patch on ConfigMaps, Roles and RoleBindings is a NAMESPACED Role and RoleBinding
+    in the layouts namespace, for Kyverno's background controller service account. Nothing
+    cluster-wide. RBAC escalation prevention lets a subject create a Role only with permissions
+    it holds, so the Role also holds configmaps get/update/patch there (which covers every
+    per-person Role's rules).
+  - Secret read (the trigger) cannot be namespaced, because the background controller lists
+    Secrets for each scan and Kyverno 1.19.2's readiness check asks the REPORTS controller for
+    get/list/watch on the trigger kind with no namespace
+    (pkg/controllers/policystatus/controller.go:558-574 at v1.19.2). Those two are aggregated
+    ClusterRoles, the mechanism tenant-onboarding uses, read-only.
+*/}}
+{{- include "user-layouts.validate" . }}
+{{- if .Values.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-user-layouts:kyverno-background
+  namespace: {{ .Values.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-user-layouts:kyverno-background
+  namespace: {{ .Values.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-user-layouts:kyverno-background
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.kyvernoRbac.backgroundControllerServiceAccount.name }}
+    namespace: {{ .Values.kyvernoRbac.backgroundControllerServiceAccount.namespace }}
+{{- if .Values.kyvernoRbac.backgroundControllerSecretRead }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-user-layouts:kyverno-background
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]
+{{- end }}
+{{- if .Values.kyvernoRbac.reportsControllerSecretRead }}
+---
+# kyverno/kyverno#18351: a GeneratingPolicy is reported ready only if the reports controller can
+# read its trigger kind.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-user-layouts:kyverno-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]
+{{- end }}
+{{- end }}

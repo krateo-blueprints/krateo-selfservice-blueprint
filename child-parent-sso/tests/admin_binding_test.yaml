@@ -1,0 +1,44 @@
+suite: the instance's parent group is admin of the child, inside the child only
+templates:
+  - templates/admin-binding.yaml
+release:
+  name: parent-sso
+  namespace: krateo-system
+set:
+  issuer: https://keycloak.cmp.example.test/realms/krateo
+  clientID: child-acme.dev
+  redirectURI: https://dev.cmp.example.test/auth?kind=oidc
+  allowedGroups: ["child:acme.dev:member"]
+  adminGroups: ["child:acme.dev:member"]
+tests:
+  - it: binds exactly the parent group, unprefixed, to cluster-admin
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ClusterRoleBinding}
+      - equal: {path: apiVersion, value: rbac.authorization.k8s.io/v1}
+      - equal: {path: metadata.name, value: parent-sso-admins}
+      - equal: {path: roleRef, value: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}}
+      # The string the parent ID token carries (KeycloakGroup child:<owner>.<instance>:member, groups
+      # mapper full.path "false") and authn copies verbatim into the certificate's O=: no "oidc:"
+      # prefix, no leading "/".
+      - equal:
+          path: subjects
+          value:
+            - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "child:acme.dev:member"}
+
+  - it: grants no user and no ServiceAccount
+    asserts:
+      - notMatchRegex: {path: "subjects[0].kind", pattern: '^(User|ServiceAccount)$'}
+      - lengthEqual: {path: subjects, count: 1}
+
+  - it: renders no binding without adminGroups
+    set:
+      adminGroups: []
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: refuses an empty group name (schema)
+    set:
+      adminGroups: [""]
+    asserts:
+      - failedTemplate: {}

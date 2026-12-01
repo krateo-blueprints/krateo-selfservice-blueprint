@@ -1,0 +1,39 @@
+suite: tenant-capacity rbac
+templates:
+  - templates/rbac.yaml
+tests:
+  - it: renders one ClusterRole that Kyverno aggregates into its admission controller
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ClusterRole
+      - equal:
+          path: metadata.name
+          value: krateo-tenant-capacity:kyverno-admission
+      - equal:
+          path: metadata.labels["rbac.kyverno.io/aggregate-to-admission-controller"]
+          value: "true"
+      - notExists:
+          path: aggregationRule
+
+  - it: grants exactly get/list on SelfserviceKrateo and get on the one platform ConfigMap
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [composition.krateo.io]
+              resources: [selfservicekrateoes]
+              verbs: [get, list]
+            - apiGroups: [""]
+              resources: [configmaps]
+              resourceNames: [selfservice-platform]
+              verbs: [get]
+
+  - it: scopes the ConfigMap grant to a relocated ConfigMap name
+    set:
+      platformConfig.name: caps
+    asserts:
+      - equal:
+          path: rules[1].resourceNames
+          value: [caps]

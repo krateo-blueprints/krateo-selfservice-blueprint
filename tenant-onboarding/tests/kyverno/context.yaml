@@ -1,0 +1,236 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: context
+spec:
+  resources:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-storun39673
+      labels:
+        krateo.io/tenant: 'true'
+        krateo.io/tenant-user: storun39673
+      annotations:
+        krateo.io/tenant-username: storun39673
+  # An etcd child is a control-plane Deployment <child> plus a StatefulSet <child>-etcd. A SQLite
+  # child is only a StatefulSet <child>. The quota grows by one control-plane pod per etcd child.
+  #
+  # tenant-etcdone: one etcd child. Its pod is the syncer (2 CPU, 256Mi) plus a container with no
+  # request, charged the LimitRange default (50m, 64Mi), and a small init container that does not
+  # count (the larger of containers and init containers wins).
+  #   cpu 14000m + 2050m = 16050m; memory 24Gi + 256Mi + 64Mi = 26105348096; pods 100 + 1.
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-etcdone
+      labels: {krateo.io/tenant: 'true', krateo.io/tenant-user: etcdone}
+      annotations: {krateo.io/tenant-username: etcdone}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: child1, namespace: tenant-etcdone}
+    spec:
+      template:
+        spec:
+          initContainers:
+          - {name: init, resources: {requests: {cpu: 100m, memory: 64Mi}}}
+          containers:
+          - {name: syncer, resources: {requests: {cpu: '2', memory: 256Mi}}}
+          - {name: sidecar}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: child1-etcd, namespace: tenant-etcdone}
+    spec: {}
+  # tenant-etcdtwo: two etcd children and one SQLite child (which adds nothing); child2 is
+  # 1 CPU and 1Gi, capped at the memory cap (320Mi = 335544320). cpu 14000m + 2050m + 1000m = 17050m;
+  # memory 24Gi + 335544320 + 335544320 = 26440892416; pods 102.
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-etcdtwo
+      labels: {krateo.io/tenant: 'true', krateo.io/tenant-user: etcdtwo}
+      annotations: {krateo.io/tenant-username: etcdtwo}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: child1, namespace: tenant-etcdtwo}
+    spec:
+      template:
+        spec:
+          containers:
+          - {name: syncer, resources: {requests: {cpu: '2', memory: 256Mi}}}
+          - {name: sidecar}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: child2, namespace: tenant-etcdtwo}
+    spec:
+      template:
+        spec:
+          containers:
+          - {name: syncer, resources: {requests: {cpu: '1', memory: 1Gi}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: child1-etcd, namespace: tenant-etcdtwo}
+    spec: {}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: child2-etcd, namespace: tenant-etcdtwo}
+    spec: {}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: sqlitechild, namespace: tenant-etcdtwo}
+    spec: {}
+  # tenant-sqliteonly: SQLite children only, one with an etcd-looking name but no Deployment
+  # beside it. Its quota must be exactly the base one.
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-sqliteonly
+      labels: {krateo.io/tenant: 'true', krateo.io/tenant-user: sqliteonly}
+      annotations: {krateo.io/tenant-username: sqliteonly}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: sqlitechild, namespace: tenant-sqliteonly}
+    spec: {}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: odd-etcd, namespace: tenant-sqliteonly}
+    spec: {}
+  - apiVersion: v1
+    kind: Secret
+    type: helm.sh/release.v1
+    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-etcdone}
+  - apiVersion: v1
+    kind: Secret
+    type: helm.sh/release.v1
+    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-etcdtwo}
+  - apiVersion: v1
+    kind: Secret
+    type: helm.sh/release.v1
+    metadata: {name: sh.helm.release.v1.child2.v1, namespace: tenant-etcdtwo}
+  # tenant-forged: a Deployment and a <name>-etcd StatefulSet that nothing real backs (no Helm release
+  # Secret), the Deployment asking for 1000 CPU. Adds nothing: base quota, and the quota's annotation names it as not counted.
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-forged
+      labels: {krateo.io/tenant: 'true', krateo.io/tenant-user: forged}
+      annotations: {krateo.io/tenant-username: forged}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: x, namespace: tenant-forged}
+    spec:
+      template:
+        spec:
+          containers:
+          - {name: syncer, resources: {requests: {cpu: '1000', memory: 1000Gi}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: x-etcd, namespace: tenant-forged}
+    spec: {}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: a, namespace: tenant-forged}
+    spec: {template: {spec: {containers: [{name: syncer, resources: {requests: {cpu: '1000', memory: 1000Gi}}}]}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: a-etcd, namespace: tenant-forged}
+    spec: {}
+  # tenant-capped: a real child (release Secret) whose template asks for 100 CPU and 100Gi. It adds
+  # exactly the cap: cpu 14000m + 2250m = 16250m; memory 24Gi + 320Mi = 26105348096; pods 101.
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-capped
+      labels: {krateo.io/tenant: 'true', krateo.io/tenant-user: capped}
+      annotations: {krateo.io/tenant-username: capped}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: child1, namespace: tenant-capped}
+    spec:
+      template:
+        spec:
+          containers:
+          - {name: syncer, resources: {requests: {cpu: '100', memory: 100Gi}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: child1-etcd, namespace: tenant-capped}
+    spec: {}
+  - apiVersion: v1
+    kind: Secret
+    type: helm.sh/release.v1
+    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-capped}
+  # tenant-initwins: the init container (1500m, 200Mi) asks for more than the containers sum (500m,
+  # 128Mi), so it decides the pod: cpu 14000m + 1500m = 15500m; memory 24Gi + 200Mi = 25979518976.
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-initwins
+      labels: {krateo.io/tenant: 'true', krateo.io/tenant-user: initwins}
+      annotations: {krateo.io/tenant-username: initwins}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: child1, namespace: tenant-initwins}
+    spec:
+      template:
+        spec:
+          initContainers:
+          - {name: init, resources: {requests: {cpu: 1500m, memory: 200Mi}}}
+          containers:
+          - {name: syncer, resources: {requests: {cpu: 500m, memory: 128Mi}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: child1-etcd, namespace: tenant-initwins}
+    spec: {}
+  - apiVersion: v1
+    kind: Secret
+    type: helm.sh/release.v1
+    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-initwins}
+  # tenant-mixed: two real children, declared child2 before child1, and two uncounted pairs, b before
+  # a. The annotation lists every entry sorted by its text, so the order never depends on how the API
+  # server or the engine happens to return the lists (it flapped between runs before it was sorted).
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-mixed
+      labels: {krateo.io/tenant: 'true', krateo.io/tenant-user: mixed}
+      annotations: {krateo.io/tenant-username: mixed}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: child2, namespace: tenant-mixed}
+    spec: {template: {spec: {containers: [{name: syncer, resources: {requests: {cpu: '1', memory: 128Mi}}}]}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: child2-etcd, namespace: tenant-mixed}
+    spec: {}
+  - apiVersion: v1
+    kind: Secret
+    type: helm.sh/release.v1
+    metadata: {name: sh.helm.release.v1.child2.v1, namespace: tenant-mixed}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: child1, namespace: tenant-mixed}
+    spec: {template: {spec: {containers: [{name: syncer, resources: {requests: {cpu: '1', memory: 128Mi}}}]}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: child1-etcd, namespace: tenant-mixed}
+    spec: {}
+  - apiVersion: v1
+    kind: Secret
+    type: helm.sh/release.v1
+    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-mixed}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: b, namespace: tenant-mixed}
+    spec: {template: {spec: {containers: [{name: syncer}]}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: b-etcd, namespace: tenant-mixed}
+    spec: {}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: a, namespace: tenant-mixed}
+    spec: {template: {spec: {containers: [{name: syncer}]}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: a-etcd, namespace: tenant-mixed}
+    spec: {}

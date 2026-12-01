@@ -1,0 +1,36 @@
+{{/*
+Admin rights inside the child for the parent groups in adminGroups: one ClusterRoleBinding to
+cluster-admin, the same grant the child portal gives its built-in `admins` group (portal chart,
+templates/rbac.admin-rbac.yaml). This chart only ever runs INSIDE a child vcluster (vcluster
+init-helm), whose RBAC is virtual and never synced to the host: it makes the tenant admin of
+their own child, which they are by design, and grants nothing on the parent.
+
+The subject is the group string exactly as the parent ID token carries it. authn takes the
+token's groups claim verbatim (dropping only its reserved krateo:loa: groups) and puts it in the
+client certificate's O=, with no prefix, so the apiserver sees that same string.
+
+Same release as the OIDCConfig on purpose: Helm validates every manifest before applying any, so
+the binding cannot land before the OIDCConfig CRD exists. Sign-in and admin rights arrive
+together. Empty adminGroups => no binding.
+*/}}
+{{- $groups := .Values.adminGroups | default list -}}
+{{- if $groups }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: parent-sso-admins
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  {{- range $groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- end }}

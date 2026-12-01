@@ -1,0 +1,31 @@
+{{- /*
+  The values these templates cannot work without. They are enforced here, not as nested-object
+  `required` in values.schema.json, root or nested: an installer copies that schema into its own CRD, where a
+  nested `required` the CR does not satisfy fails the WHOLE umbrella render (it froze demo twice).
+  The array-item `required` (role.rules[] apiGroups/resources/verbs) stays in the schema: it only
+  applies to an entry someone wrote. Renders nothing.
+*/ -}}
+{{- range $k := list "enabled" "refuseWhileLegacyPolicyExists" "tenantGroups" "role" "limitRange" "resourceQuota" "kyvernoRbac" }}
+{{- if not (hasKey $.Values $k) }}
+{{- fail (printf "%s is required (the chart's values.yaml sets it; an override must not remove it)" $k) }}
+{{- end }}
+{{- end }}
+{{- if not (hasKey (.Values.role | default dict) "rules") }}
+{{- fail "role.rules is required: the Role every tenant namespace gets (the schema asks for at least one rule)" }}
+{{- end }}
+{{- if not (hasKey (.Values.limitRange | default dict) "defaultRequest") }}
+{{- fail "limitRange.defaultRequest is required: the default container requests in every tenant namespace" }}
+{{- end }}
+{{- if not (hasKey (.Values.resourceQuota | default dict) "hard") }}
+{{- fail "resourceQuota.hard is required: the quota every tenant namespace gets" }}
+{{- end }}
+{{- if not (hasKey (.Values.kyvernoRbac | default dict) "reportsControllerSecretRead") }}
+{{- fail "kyvernoRbac.reportsControllerSecretRead is required (true or false)" }}
+{{- end }}
+{{- if include "tenant-onboarding.surge" . }}
+{{- range $k := list "cpu" "memory" }}
+{{- if not (hasKey $.Values.limitRange.defaultRequest $k) }}
+{{- fail (printf "limitRange.defaultRequest.%s is required: the quota charges it to a control-plane container that sets no request" $k) }}
+{{- end }}
+{{- end }}
+{{- end }}

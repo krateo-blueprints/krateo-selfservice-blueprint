@@ -1,0 +1,28 @@
+# Any image with bash, kubectl and python3 on PATH that runs as non-root on a read-only root
+# filesystem. Pinned, never :latest.
+image: docker.io/alpine/k8s:1.36.5
+
+# Seconds between reconcile passes.
+intervalSeconds: 300
+
+# Report what would be torn down, delete nothing. Turn off only after reading a dry pass.
+dryRun: true
+
+# A trial is a NAMESPACE annotated trial.krateo.io/duration-hours. It qualifies only if it is a
+# tenant namespace: it carries tenantLabel (set by onboarding) OR starts with
+# tenantNamespacePrefix. Anything else is refused, so a mis-annotated platform namespace can
+# never be reaped.
+tenantLabel: krateo.io/tenant=true
+tenantNamespacePrefix: tenant-
+
+# Namespace holding the trials' parent-side LLM client-key Secrets (the gateway namespace)
+# and the tenants' <user>-clientconfig session Secrets (the user is read from the namespace).
+creditNamespace: krateo-system
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi

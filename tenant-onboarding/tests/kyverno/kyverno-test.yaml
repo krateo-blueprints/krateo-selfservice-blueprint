@@ -1,0 +1,186 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-onboarding
+policies:
+- policy.yaml
+resources:
+- resources.yaml
+context: context.yaml
+variables: values.yaml
+results:
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - example-user-clientconfig
+  generatedResource: generated/example-user.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - john.doe-clientconfig
+  generatedResource: generated/john-doe--30f69670bba2.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - johndoe-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - a--b-clientconfig
+  generatedResource: generated/a--b--90827a2e5636.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - admin-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - multi-clientconfig
+  generatedResource: generated/multi.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - snowplow-seed-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - agent-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - unlabelled-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - anon-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - nogroups-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - example-user-clientconfig-stepup
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - mallet-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - long.user-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - storun39673-clientconfig
+  generatedResource: generated/storun39673.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - bad.label-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-clientconfig
+  generatedResource: generated/b50.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - etcdone-clientconfig
+  generatedResource: generated/etcdone.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - etcdtwo-clientconfig
+  generatedResource: generated/etcdtwo.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - sqliteonly-clientconfig
+  generatedResource: generated/sqliteonly.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - forged-clientconfig
+  generatedResource: generated/forged.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - capped-clientconfig
+  generatedResource: generated/capped.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - initwins-clientconfig
+  generatedResource: generated/initwins.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-tenant-onboarding
+  resources:
+  - mixed-clientconfig
+  generatedResource: generated/mixed.yaml
+  result: pass

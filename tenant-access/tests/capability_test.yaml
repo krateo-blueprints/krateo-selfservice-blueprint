@@ -1,0 +1,82 @@
+suite: tenant-access capability
+templates:
+  - templates/capability.yaml
+tests:
+  - it: renders one unbound capability ClusterRole that joins the tenant reader
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ClusterRole
+      - equal:
+          path: metadata.name
+          value: krateo-capability-selfservice-resources-read
+      - equal:
+          path: metadata.labels["rbac.krateo.io/aggregate-to-tenant-reader"]
+          value: "true"
+      - equal:
+          path: metadata.labels["krateo.io/capability"]
+          value: "true"
+      - notExists:
+          path: aggregationRule
+
+  - it: grants only get, list and watch, on every rule
+    asserts:
+      - lengthEqual:
+          path: rules
+          count: 6
+      - equal:
+          path: rules[0].verbs
+          value: [get, list, watch]
+      - equal:
+          path: rules[5].verbs
+          value: [get, list, watch]
+
+  - it: covers exactly the kinds a SelfserviceKrateo composition manages, and no Secrets
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [""], resources: [services], verbs: [get, list, watch]}
+      - contains:
+          path: rules
+          content: {apiGroups: [cert-manager.io], resources: [certificates], verbs: [get, list, watch]}
+      - contains:
+          path: rules
+          content: {apiGroups: [gateway.networking.k8s.io], resources: [gateways, httproutes], verbs: [get, list, watch]}
+      - contains:
+          path: rules
+          content: {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch]}
+      - contains:
+          path: rules
+          content: {apiGroups: [observability.krateo.io], resources: [alerts], verbs: [get, list, watch]}
+      - contains:
+          path: rules
+          content: {apiGroups: [audit.krateo.io], resources: [auditrecords], verbs: [get, list, watch]}
+
+  - it: lets a tenant read audit records, read-only, through a role that is never bound by this chart
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - equal:
+          path: rules[5]
+          value: {apiGroups: [audit.krateo.io], resources: [auditrecords], verbs: [get, list, watch]}
+      - notExists:
+          path: aggregationRule
+      - hasDocuments:
+          count: 1
+
+  - it: rejects a Secrets grant at the schema
+    set:
+      capability.rules:
+        - apiGroups: [""]
+          resources: [secrets]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a wildcard resource at the schema
+    set:
+      capability.rules:
+        - apiGroups: [""]
+          resources: ["*"]
+    asserts:
+      - failedTemplate: {}

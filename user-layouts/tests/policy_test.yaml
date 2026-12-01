@@ -1,0 +1,120 @@
+suite: user-layouts policy
+templates:
+  - templates/policy.yaml
+tests:
+  - it: renders nothing while disabled (the default)
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders one GeneratingPolicy that can never delete a layout
+    set:
+      enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: GeneratingPolicy
+      - isAPIVersion:
+          of: policies.kyverno.io/v1
+      - equal:
+          path: metadata.name
+          value: krateo-user-layouts
+      - equal:
+          path: spec.evaluation.synchronize.enabled
+          value: false
+      - equal:
+          path: spec.evaluation.orphanDownstreamOnPolicyDelete.enabled
+          value: true
+      - equal:
+          path: spec.evaluation.generateExisting.enabled
+          value: true
+      - equal:
+          path: spec.useServerSideApply
+          value: true
+
+  - it: triggers on human session Secrets in krateo-system only, on CREATE and UPDATE
+    set:
+      enabled: true
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE]
+              resources: [secrets]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: krateo-system
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              authn.krateo.io/principal: human
+
+  - it: has the canonical-name and label-length conditions and NO tenant-group condition
+    set:
+      enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.matchConditions
+          count: 2
+      - equal:
+          path: spec.matchConditions[0].name
+          value: is-canonical
+      - equal:
+          path: spec.matchConditions[1].name
+          value: trigger-name-fits-a-label
+      - equal:
+          path: spec.matchConditions[1].expression
+          value: size(object.metadata.name) <= 63
+      - notMatchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: groups
+
+  - it: names everything dashboard-<first 16 hex of sha256 of the exact username>
+    set:
+      enabled: true
+    asserts:
+      - equal:
+          path: spec.variables[0].expression
+          value: object.metadata.annotations["authn.krateo.io/username"]
+      - equal:
+          path: spec.variables[1].expression
+          value: hash.sha256(variables.user).substring(0, 16)
+      - equal:
+          path: spec.variables[2].expression
+          value: '"dashboard-" + variables.hex'
+
+  - it: the ConfigMap has no data key, so a re-apply can never touch a saved layout
+    set:
+      enabled: true
+    asserts:
+      - notMatchRegex:
+          path: spec.variables[3].expression
+          pattern: '"data"'
+      - notMatchRegex:
+          path: spec.variables[3].expression
+          pattern: 'binaryData'
+
+  - it: generates into the configured namespace, and only there
+    set:
+      enabled: true
+      namespace: my-layouts
+    asserts:
+      - equal:
+          path: spec.generate
+          value:
+            - expression: 'generator.Apply("my-layouts", variables.layout)'
+      - matchRegex:
+          path: spec.variables[3].expression
+          pattern: '"namespace": dyn\("my-layouts"\)'
+
+  - it: the Role grants get, update and patch on the one ConfigMap and nothing else
+    set:
+      enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.variables[3].expression
+          pattern: '"rules": dyn\(\[\{"apiGroups": \[""\], "resources": \["configmaps"\], "resourceNames": \[variables.name\], "verbs": \["get", "update", "patch"\]\}\]\)'

@@ -1,0 +1,37 @@
+# A child with no control plane yet. Another instance's StatefulSet in the namespace does not count.
+suite: datastore, a new child gets the datastore its CR asks for
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  datastore: etcd
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: someone-else, namespace: tenant-acme}
+tests:
+  - it: a new child gets the datastore its CR asks for
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: true}
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.statefulSet.persistence.volumeClaim.retentionPolicy, value: Delete}
+  - it: asking for sqlite gives sqlite
+    set: {datastore: sqlite}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: false}
+  - it: a CR value can't turn etcd on behind the decision
+    set: {datastore: sqlite, vcluster.controlPlane.backingStore.etcd.deploy.enabled: true}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: false}

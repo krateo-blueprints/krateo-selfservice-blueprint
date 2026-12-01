@@ -1,0 +1,18 @@
+apiVersion: v2
+# Tenant access: a PLATFORM singleton, installed once on the parent (not per tenant).
+# Declares the read-only capability through which a tenant sees the resources its
+# SelfserviceKrateo composition manages (portal composition Relations). It is a
+# krateo-capability-roles capability that joins the tenant reader role. See
+# docs/tenant-access.md. Released by this repo's release workflow alongside
+# selfservice-krateo.
+name: tenant-access
+description: Read-only capability that lets a tenant see, in its own namespace, the resources its SelfserviceKrateo composition manages.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - rbac
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

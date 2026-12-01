@@ -1,0 +1,82 @@
+# Trusted-tenant gate (docs/trusted-tenant-placement.md): the pod-security floor is lowered to
+# privileged ONLY when the tenant is designated in krateo-system/tenant-trust AND a node is labelled
+# for its pool AND the tenant-placement pin and guard policies with their bindings exist. These run
+# the real lookups against a faked cluster; one suite per faked cluster.
+suite: a designated tenant with its pool and both policies gets privileged
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Node":
+      gvr: {version: v1, resource: nodes}
+      namespaced: false
+    "admissionregistration.k8s.io/v1/MutatingAdmissionPolicy":
+      gvr: {group: admissionregistration.k8s.io, version: v1, resource: mutatingadmissionpolicies}
+      namespaced: false
+    "admissionregistration.k8s.io/v1/MutatingAdmissionPolicyBinding":
+      gvr: {group: admissionregistration.k8s.io, version: v1, resource: mutatingadmissionpolicybindings}
+      namespaced: false
+    "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy":
+      gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}
+      namespaced: false
+    "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding":
+      gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicybindings}
+      namespaced: false
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-trust, namespace: krateo-system}
+      data: {tenant-acme: ""}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: pool-node-1, labels: {krateo.io/trusted-tenant: tenant-acme}}
+    - apiVersion: v1
+      kind: Node
+      metadata: {name: shared-node-1, labels: {kubernetes.io/hostname: shared-node-1}}
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: MutatingAdmissionPolicy
+      metadata: {name: krateo-trusted-tenant-pin}
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: MutatingAdmissionPolicyBinding
+      metadata: {name: krateo-trusted-tenant-pin}
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicy
+      metadata: {name: krateo-trusted-tenant-guard}
+    - apiVersion: admissionregistration.k8s.io/v1
+      kind: ValidatingAdmissionPolicyBinding
+      metadata: {name: krateo-trusted-tenant-guard}
+tests:
+  - it: grants privileged only when designation, pool node and all four policy objects exist
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.policies.podSecurityStandard, value: privileged}
+  - it: shows the trusted tenant its OWN pool's real nodes, selected by label (not all, not fake)
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.sync.fromHost.nodes
+          value:
+            enabled: true
+            clearImageStatus: true
+            selector:
+              all: false
+              labels: {"krateo.io/trusted-tenant": tenant-acme}

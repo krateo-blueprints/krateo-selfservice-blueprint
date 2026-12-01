@@ -1,0 +1,17 @@
+apiVersion: v2
+# Tenant admission floors: a PLATFORM singleton, installed once on the parent (not per tenant).
+# Native Kubernetes ValidatingAdmissionPolicies (no Kyverno) that hold a floor in every tenant host
+# namespace, whichever policy created the namespace. Today: no hostPath volume in a tenant pod. See
+# docs/hostile-tenant-review.md. Released by this repo's release workflow alongside
+# selfservice-krateo.
+name: tenant-admission
+description: Native admission policies that refuse a hostPath volume in any pod in a tenant host namespace.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - security
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

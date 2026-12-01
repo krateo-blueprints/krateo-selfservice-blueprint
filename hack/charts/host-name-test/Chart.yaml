@@ -1,0 +1,5 @@
+apiVersion: v2
+name: host-name-test
+description: Test fixture, never released. Renders selfservice-krateo.hostName (chart/templates/_log-shipper.tpl, linked below) for a table of inputs. Its path contains charts/, so no workflow lints, stamps or packages it.
+type: application
+version: 0.0.0

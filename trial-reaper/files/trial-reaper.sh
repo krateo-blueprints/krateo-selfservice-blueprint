@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Trial expiry RECONCILER (a loop, not a per-trial cron). Platform singleton.
+#
+# A trial is a TENANT NAMESPACE on the trial plan. Nothing a tenant can edit decides it: tenants
+# hold update/patch on the composition CRs in their namespace, so CR annotations are ignored.
+# The plan and the trial length come from, in order:
+#   - the namespace's own annotations llm.krateo.io/plan and trial.krateo.io/duration-hours
+#     (for namespaces an admin creates by hand; tenants cannot edit their namespace);
+#   - krateo-system ConfigMaps, which tenants cannot read or edit:
+#       tenant-plans       <namespace>: trial | standard   (per-tenant overrides, admin-written)
+#       tenant-onboarding  default-llm-plan, trial-duration-hours   (deploy-time config)
+#   - otherwise the plan is trial with no length, i.e. no expiry.
+# They are not stamped on a Kyverno-generated namespace on purpose: onboarding generates it
+# with synchronize: true, which rewrites its metadata on every sync.
+#
+# Deadline = namespace creationTimestamp (immutable) + duration-hours, recomputed every pass.
+# A tenant whose user (or, for older entries, namespace) is listed in krateo-system/trial-ledger
+# has already expired: it is torn down whatever its deadline, which removes a namespace
+# onboarding regenerated when the user logged in again.
+#
+# Env: RECONCILE_INTERVAL (s, default 300); ONESHOT=1 runs one pass; DRY_RUN (default ON:
+# 1/true/yes = report only); TENANT_LABEL (default krateo.io/tenant=true) and TENANT_NS_PREFIX
+# (default tenant-): only a namespace carrying the label OR the prefix qualifies; CREDIT_NS
+# (default krateo-system): where the trial ConfigMaps live; KUBECONFIG optional.
+#
+# A trial is a PERSON's. A tenant namespace whose identity is not a person is never a trial and
+# never torn down, whatever the plan, the length or the ledger says: the namespace's
+# <user>-clientconfig Secret (the one whose uid is the namespace's Kyverno trigger-uid) carries
+# authn's strategy annotation, and NON_PERSON_STRATEGIES (default serviceaccount,self) are
+# machines: core-provider, the CDC identities, snowplow-seed, authn itself. Only the Secret's
+# metadata is printed (jsonpath), never its data. When the Secret cannot be read for any reason
+# but NotFound, the namespace is skipped for this pass: an unclassified namespace is not reaped.
+set -uo pipefail
+K=(kubectl); [ -n "${KUBECONFIG:-}" ] && K+=(--kubeconfig "$KUBECONFIG")
+INTERVAL="${RECONCILE_INTERVAL:-300}"
+case "${DRY_RUN:-1}" in 1|true|True|TRUE|yes) DRY=1 ;; *) DRY=0 ;; esac
+export DRY TENANT_NS_PREFIX="${TENANT_NS_PREFIX:-tenant-}" TENANT_LABEL="${TENANT_LABEL:-krateo.io/tenant=true}"
+export CREDIT_NS="${CREDIT_NS:-krateo-system}"
+export NON_PERSON_STRATEGIES="${NON_PERSON_STRATEGIES:-serviceaccount,self}"
+TD="$(cd "$(dirname "$0")" && pwd)/trial-teardown.sh"
+TMP="${TMPDIR:-/tmp}"
+
+# configmap NAME: its JSON, or {} when it does not exist; any other error fails the pass.
+configmap(){
+  if "${K[@]}" get configmap "$1" -n "$CREDIT_NS" -o json > "$TMP/cm-$1.json" 2> "$TMP/err"; then return 0; fi
+  grep -q NotFound "$TMP/err" && { echo '{}' > "$TMP/cm-$1.json"; return 0; }
+  echo "[reap] ERROR reading configmap ${CREDIT_NS}/$1: $(cat "$TMP/err")" >&2; return 1
+}
+
+reconcile(){
+  if ! "${K[@]}" get namespaces -o json > "$TMP/ns.json" 2> "$TMP/err"; then
+    echo "[reap] ERROR listing namespaces: $(cat "$TMP/err")" >&2; return 1
+  fi
+  if ! "${K[@]}" get selfservicekrateoes.composition.krateo.io -A -o json > "$TMP/ssk.json" 2> "$TMP/err"; then
+    echo "[reap] ERROR listing SelfserviceKrateo: $(cat "$TMP/err")" >&2; return 1
+  fi
+  configmap tenant-onboarding && configmap tenant-plans && configmap trial-ledger || return 1
+  # Python does the date math and emits, per trial namespace to tear down, one line:
+  #   TEARDOWN <ns> <cr>:<cluster> <cr>:<cluster> ...
+  # <cluster> is the chart's clusterName (lower, trunc 40, trailing "-" trimmed): the
+  # vcluster label value and the parent client-key Secret prefix.
+  python3 - "$TMP" <<'PY' | while read -r verb ns pairs; do
+import json,sys,os,datetime
+tmp=sys.argv[1]
+load=lambda n: json.load(open(f"{tmp}/{n}.json"))
+data=lambda cm: (load(cm).get("data") or {})
+now=datetime.datetime.now(datetime.timezone.utc)
+import subprocess
+nonperson={x.strip() for x in os.environ["NON_PERSON_STRATEGIES"].split(",") if x.strip()}
+def identity_kind(m,user):
+    """'' = a person (or not provably a machine); a strategy name = a machine; None = unreadable."""
+    if not user: return ""
+    trig=(m.get("labels") or {}).get("generate.kyverno.io/trigger-uid","")
+    cmd=["kubectl"]+(["--kubeconfig",os.environ["KUBECONFIG"]] if os.environ.get("KUBECONFIG") else [])
+    cmd+=["get","secret",user+"-clientconfig","-n",os.environ["CREDIT_NS"],"-o",
+          'jsonpath={.metadata.uid}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/strategy}']
+    r=subprocess.run(cmd,capture_output=True,text=True)
+    if r.returncode!=0:
+        return "" if "NotFound" in r.stderr else None
+    uid,_,strat=r.stdout.partition("\t")
+    if trig and uid!=trig: return ""   # another Secret under that name: not this namespace's identity
+    return strat if strat in nonperson else ""
+dry=os.environ["DRY"]=="1"; prefix=os.environ["TENANT_NS_PREFIX"]
+lk,_,lv=os.environ["TENANT_LABEL"].partition("=")
+onboarding,plans,ledger=data("cm-tenant-onboarding"),data("cm-tenant-plans"),data("cm-trial-ledger")
+children={}
+for i in load("ssk").get("items",[]):
+    m=i["metadata"]; spec=i.get("spec") or {}
+    cluster=(spec.get("instanceName") or m["name"]).lower()[:40].rstrip("-")
+    children.setdefault(m["namespace"],[]).append("%s:%s" % (m["name"],cluster))
+def emit(ns,why):
+    kids=children.get(ns,[])
+    print("[reap] ns/%s: %s, %d child(ren) -> %s" % (ns,why,len(kids),"DRY_RUN (would tear down)" if dry else "TEARDOWN"),file=sys.stderr)
+    if not dry: print("TEARDOWN %s %s" % (ns," ".join(kids) or "-"))
+for n in load("ns").get("items",[]):
+    m=n["metadata"]; ns=m["name"]; ann=m.get("annotations") or {}
+    if not ((m.get("labels") or {}).get(lk)==lv or ns.startswith(prefix)):
+        if ann.get("trial.krateo.io/duration-hours"):
+            print("[reap] ns/%s: annotated as a trial but not a tenant namespace -- REFUSED" % ns,file=sys.stderr)
+        continue
+    # The ledger is keyed by the tenant's USER (what tenant-trial-relogin looks up), read from
+    # the namespace like trial-teardown.sh does; older entries are keyed by the namespace name.
+    user=ann.get("krateo.io/tenant-username") or (m.get("labels") or {}).get("krateo.io/tenant-user") or ""
+    lkey=user if user in ledger else ns
+    kind=identity_kind(m,user)
+    if kind is None:
+        print("[reap] ns/%s: cannot read %s-clientconfig to tell a person from a machine -- skipped this pass" % (ns,user),file=sys.stderr); continue
+    if kind:
+        print("[reap] ns/%s: identity %s is a %s, not a person -- never a trial%s" % (ns,user,kind,
+              " (its trial-ledger entry %s is ignored; remove it)" % lkey if lkey in ledger else ""),file=sys.stderr); continue
+    if m.get("deletionTimestamp"):
+        if lkey in ledger or ann.get("trial.krateo.io/duration-hours"):
+            print("[reap] ns/%s: teardown in progress" % ns,file=sys.stderr)
+        continue
+    if lkey in ledger:
+        emit(ns,"in trial-ledger as %s (expired %s)" % (lkey,ledger[lkey])); continue
+    plan=ann.get("llm.krateo.io/plan") or plans.get(ns) or onboarding.get("default-llm-plan") or "trial"
+    dur=ann.get("trial.krateo.io/duration-hours") or (onboarding.get("trial-duration-hours") if plan=="trial" else "")
+    if not dur: continue
+    try: hours=float(dur)
+    except ValueError:
+        print("[reap] ns/%s: invalid duration-hours %r -- skip" % (ns,dur),file=sys.stderr); continue
+    exp=datetime.datetime.fromisoformat(m["creationTimestamp"].replace("Z","+00:00"))+datetime.timedelta(hours=hours)
+    if now < exp:
+        print("[reap] ns/%s: plan %s, %d child(ren), expires %s (%.2fh left)" % (ns,plan,len(children.get(ns,[])),exp.isoformat(),(exp-now).total_seconds()/3600),file=sys.stderr)
+    else:
+        emit(ns,"EXPIRED %.2fh ago" % ((now-exp).total_seconds()/3600))
+PY
+      [ "$verb" = "TEARDOWN" ] || continue
+      [ "$pairs" = "-" ] && pairs=""
+      HOSTNS="$ns" CHILDREN="$pairs" bash "$TD" \
+        || echo "[reap] teardown of ns/${ns} FAILED; retrying next pass" >&2
+    done
+}
+
+echo "[reap] start: interval=${INTERVAL}s dry_run=${DRY} tenant=${TENANT_LABEL}|${TENANT_NS_PREFIX}* config=${CREDIT_NS}" >&2
+if [ "${ONESHOT:-0}" = "1" ]; then reconcile; else
+  while true; do reconcile; sleep "$INTERVAL"; done
+fi

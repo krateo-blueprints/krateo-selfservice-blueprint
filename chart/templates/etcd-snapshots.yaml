@@ -1,0 +1,159 @@
+{{/*
+Nightly snapshots of an etcd child's disk (docs/etcd-backup.md): a CronJob asks Kubernetes for a
+VolumeSnapshot and keeps the newest ready ones. Only for a child on etcd, and only when the platform
+names a VolumeSnapshotClass (admin-owned ConfigMap selfservice-platform, key etcd-snapshot-class).
+
+The class must DELETE the cloud snapshot with its VolumeSnapshot (deletionPolicy: Delete): pruning and
+deletion with the child rely on it, and a Retain class would leave every snapshot of every tenant behind,
+invisible to the cluster. A class that is missing or keeps them refuses the render.
+
+Every VolumeSnapshot is owned by the etcd StatefulSet, so deleting the child deletes them; turning the
+setting off deletes only the CronJob.
+
+The disk must be one the class can snapshot: the etcd disk takes the cluster's default StorageClass, whose
+provisioner must be the snapshot class's driver. An in-tree class (kubernetes.io/gce-pd) can't be
+snapshotted by a CSI driver: every snapshot fails, and the disk then stays Terminating when the child is
+deleted, held by the snapshot controller's finalizer. So a mismatch, or no default class, refuses the render.
+*/}}
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{- $class := "" -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
+{{-   $class = include "selfservice-krateo.platformKey" (list $ .data "etcd-snapshot-class") -}}
+{{- end -}}
+{{- if and $class (eq (include "selfservice-krateo.etcd" .) "true") -}}
+{{- $policy := "" -}}
+{{- range (lookup "snapshot.storage.k8s.io/v1" "VolumeSnapshotClass" "" "").items | default list -}}
+{{-   if eq .metadata.name $class -}}{{- $policy = .deletionPolicy -}}{{- end -}}
+{{- end -}}
+{{- if ne $policy "Delete" -}}
+{{-   fail (printf "selfservice-platform etcd-snapshot-class: VolumeSnapshotClass %q %s; a class with deletionPolicy Delete is required, or every tenant's old snapshots stay in the cloud account" $class (ternary "does not exist" (printf "has deletionPolicy %s" $policy) (eq $policy ""))) -}}
+{{- end -}}
+{{- $driver := "" -}}
+{{- range (lookup "snapshot.storage.k8s.io/v1" "VolumeSnapshotClass" "" "").items | default list -}}
+{{-   if eq .metadata.name $class -}}{{- $driver = .driver -}}{{- end -}}
+{{- end -}}
+{{- $default := "" -}}
+{{- $provisioner := "" -}}
+{{- range (lookup "storage.k8s.io/v1" "StorageClass" "" "").items | default list -}}
+{{-   if eq (index (.metadata.annotations | default dict) "storageclass.kubernetes.io/is-default-class" | default "") "true" -}}
+{{-     $default = .metadata.name -}}{{- $provisioner = .provisioner -}}
+{{-   end -}}
+{{- end -}}
+{{- if ne $provisioner $driver -}}
+{{-   fail (printf "selfservice-platform etcd-snapshot-class: VolumeSnapshotClass %q snapshots %s disks, but the etcd disk would take %s; make a %s class the cluster's default, or turn snapshots off" $class $driver (ternary "no StorageClass: the cluster has no default class" (printf "the default StorageClass %q (provisioner %s)" $default $provisioner) (eq $default "")) $driver) -}}
+{{- end -}}
+{{- $cluster := include "selfservice-krateo.clusterName" . -}}
+{{- $sts := printf "%s-etcd" $cluster -}}
+{{- $name := printf "%s-snapshots" $sts -}}
+{{- /* Spread over 01:00 to 04:59 UTC by namespace, so that a platform's children don't all snapshot at once. */ -}}
+{{- $n := adler32sum .Release.Namespace | int64 -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames: [{{ $sts | quote }}]
+    verbs: ["get"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  schedule: {{ printf "%d %d * * *" (mod $n 60) (add 1 (mod (div $n 60) 4)) | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 7200
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "selfservice-krateo.labels" . | nindent 12 }}
+        spec:
+          serviceAccountName: {{ $name }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: snapshot
+              image: {{ .Values.etcdSnapshots.image }}
+              env:
+                - name: NAMESPACE
+                  value: {{ .Release.Namespace }}
+                - name: CLUSTER
+                  value: {{ $cluster }}
+                - name: STATEFULSET
+                  value: {{ $sts }}
+                - name: CLASS
+                  value: {{ $class }}
+                - name: KEEP
+                  value: {{ .Values.etcdSnapshots.keep | quote }}
+                - name: HOME
+                  value: /tmp
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  {{- .Files.Get "files/etcd-snapshot.sh" | nindent 18 }}
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
+{{- end }}

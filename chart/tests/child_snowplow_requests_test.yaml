@@ -1,0 +1,21 @@
+# A child's tenant quota is 14 CPU and 24Gi. A child with agents uses about 12.4 CPU and 20.3Gi, so
+# snowplow's default 2 CPU and 4Gi could not be requested a second time during a rolling upgrade.
+suite: a child's snowplow asks for what fits beside itself in the tenant quota
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: sets requests and limits together
+    documentSelector:
+      path: kind
+      value: Vcluster
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: 500m\n        memory: 1Gi\n      limits:\n        cpu: \"4\"\n        memory: 8Gi$"

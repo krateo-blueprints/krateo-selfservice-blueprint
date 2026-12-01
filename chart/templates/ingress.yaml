@@ -1,0 +1,169 @@
+{{/*
+Per-tenant external ingress. Rendered ONLY when childKrateo.ingress.domain is set.
+
+Gives this child a deterministic, browser-reachable HTTPS surface with ZERO manual steps:
+  - a per-tenant Gateway (childKrateo.ingress.gatewayClassName, default agentgateway) with
+    HTTPS listeners for <tenant>.<domain> and *.<tenant>.<domain>;
+  - stable ALIAS Services (predictable names) in front of vcluster's synced pods on the
+    host — the alias selects this tenant's synced pods by app.kubernetes.io/name +
+    vcluster.loft.sh/managed-by=<clusterName> (namespace-scoped, so it only matches this
+    tenant's pods);
+  - one HTTPRoute per browser-facing component (frontend/authn/snowplow/sse-proxy), each at
+    its own hostname root (authn/snowplow serve at / and do NOT tolerate a path prefix);
+  - a per-tenant Certificate <tenant>.<domain> + *.<tenant>.<domain> via cert-manager
+    (childKrateo.ingress.clusterIssuer, ACME DNS-01).
+
+external-dns (watching HTTPRoutes) publishes the A records from Gateway.status.addresses;
+the frontend config.json already points at these hostnames (see vcluster.yaml).
+
+Validated live on the GKE demo (tenant acme, 2026-10-21): Let's Encrypt wildcard cert via
+DNS-01, Gateway programmed, external-dns records, HTTPS 200 on the portal/authn/snowplow
+hostnames, login over https://authn.<tenant>.<domain>. The frontend pod is labelled
+app.kubernetes.io/name=frontend (not krateo-frontend); authn/snowplow/krateo-sse-proxy matched.
+The SSO components (keycloak/keystone/horizon/sso-bridge) were not running and are unverified.
+
+Original note: under vcluster the host-side pod
+   labels/synced-Service names differ from k3k. vcluster tags synced pods
+   vcluster.loft.sh/managed-by=<release> and REWRITES some app labels (e.g. coredns
+   k8s-app), and it also syncs child Services onto the host deterministically as
+   <svc>-x-<ns>-x-<release> — which may be a cleaner HTTPRoute backend than these
+   pod-selector alias Services. The selectors below are the vcluster-label port of the
+   k3k form and MUST be confirmed against the actual synced pod labels on GKE before the per-tenant ingress
+   is declared working. This block does NOT render unless childKrateo.ingress.domain is
+   set, so it is inert for the substrate validation.
+*/}}
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{- with .Values.childKrateo.ingress.domain }}
+{{- $domain := . -}}
+{{- $tenant := required "instanceName is required when childKrateo.ingress.domain is set" $.Values.instanceName -}}
+{{- $issuer := required "childKrateo.ingress.clusterIssuer is required when ingress.domain is set" $.Values.childKrateo.ingress.clusterIssuer -}}
+{{- $gwClass := $.Values.childKrateo.ingress.gatewayClassName -}}
+{{- $ns := $.Release.Namespace -}}
+{{- $base := printf "%s.%s" $tenant $domain -}}
+{{- $wild := printf "*.%s" $base -}}
+{{- $certSecret := printf "%s-ingress-tls" $tenant -}}
+{{- $labels := include "selfservice-krateo.labels" $ -}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $tenant }}-ingress
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  secretName: {{ $certSecret }}
+  issuerRef:
+    name: {{ $issuer }}
+    kind: ClusterIssuer
+  dnsNames:
+    - {{ $base | quote }}
+    - {{ $wild | quote }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $tenant }}-edge
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  gatewayClassName: {{ $gwClass }}
+  listeners:
+    - name: https-apex
+      protocol: HTTPS
+      port: 443
+      hostname: {{ $base | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ $certSecret }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-wild
+      protocol: HTTPS
+      port: 443
+      hostname: {{ $wild | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ $certSecret }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+{{- /* One block per browser-facing component: a stable alias Service + its HTTPRoute.
+       appName = the value of the pod's selector label; selKey = that label's key
+       (defaults to app.kubernetes.io/name). keycloak-operator pods carry
+       app.kubernetes.io/instance=keycloak but NOT app.kubernetes.io/name, so keycloak
+       selects on selKey=app.kubernetes.io/instance. port/target mirror the child Service. */}}
+{{- /* xfp=true adds a RequestHeaderModifier filter that stamps X-Forwarded-Proto:
+       https so the child app builds https:// self-URLs behind the TLS-terminating
+       edge. keystone (mod_auth_openidc redirect_uri), horizon (WebSSO callback) and
+       the sso-bridge need it. keycloak does NOT: its issuer scheme is forced by the
+       full-URL hostname on the Keycloak CR, and it already gets proxyHeaders. */}}
+{{- /* The SSO hosts exist only when the child runs the federation (ssoFederation.enabled);
+       otherwise they would be routes to nothing. */}}
+{{- $sso := list
+      (dict "name" "keycloak" "host" (printf "keycloak.%s" $base) "selKey" "app.kubernetes.io/instance" "appName" "keycloak" "port" 8080 "target" 8080)
+      (dict "name" "keystone" "host" (printf "keystone.%s" $base) "appName" "keystone" "port" 5000 "target" 5000 "xfp" true)
+      (dict "name" "horizon"  "host" (printf "horizon.%s" $base)  "appName" "horizon"  "port" 80   "target" 80 "xfp" true)
+      (dict "name" "sso-bridge" "host" (printf "sso-bridge.%s" $base) "appName" "openstack-sso-bridge" "port" 80 "target" 8080 "xfp" true)
+      (dict "name" "skyline"  "host" (printf "skyline.%s" $base)  "appName" "skyline"  "port" 9999 "target" 9999 "xfp" true) }}
+{{- $components := list
+      (dict "name" "frontend" "host" $base                     "appName" "frontend"        "port" 80   "target" "http")
+      (dict "name" "authn"    "host" (printf "authn.%s" $base)  "appName" "authn"           "port" 8082 "target" "http")
+      (dict "name" "snowplow" "host" (printf "snowplow.%s" $base) "appName" "snowplow"      "port" 8081 "target" "http")
+      (dict "name" "sse"      "host" (printf "sse.%s" $base)    "appName" "krateo-sse-proxy" "port" 8080 "target" 8080) }}
+{{- if $.Values.childKrateo.ssoFederation.enabled }}{{ $components = concat $components $sso }}{{ end }}
+{{- range $c := $components }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $tenant }}-{{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{ $c.selKey | default "app.kubernetes.io/name" }}: {{ $c.appName }}
+    vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" $ }}
+  ports:
+    - name: http
+      port: {{ $c.port }}
+      targetPort: {{ $c.target }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $tenant }}-{{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+{{- if eq $c.name "frontend" }}{{/* The composition's status reads the tenant's portal URL, plan and
+       trial deadline from this one route, so a status never needs a read wider than HTTPRoutes. */}}
+    krateo.io/portal-route: "true"
+  annotations:
+    krateo.io/plan: {{ include "selfservice-krateo.plan" $ | quote }}
+{{- with include "selfservice-krateo.trialExpires" $ }}
+    krateo.io/trial-expires-at: {{ . | quote }}
+{{- end }}
+{{- end }}
+spec:
+  parentRefs:
+    - name: {{ $tenant }}-edge
+  hostnames:
+    - {{ $c.host | quote }}
+  rules:
+    - backendRefs:
+        - name: {{ $tenant }}-{{ $c.name }}
+          port: {{ $c.port }}
+{{- if $c.xfp }}
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Forwarded-Proto
+                value: https
+{{- end }}
+{{- end }}
+{{- end }}

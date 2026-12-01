@@ -1,0 +1,9 @@
+{{- /* One ConfigMap entry per case: the case's index and the name the helper computes for it. */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: names
+data:
+  {{- range $i, $c := .Values.cases }}
+  {{ printf "case-%02d" $i }}: {{ include "selfservice-krateo.hostName" (dict "name" $c.name "namespace" $c.namespace "cluster" $c.cluster) | quote }}
+  {{- end }}

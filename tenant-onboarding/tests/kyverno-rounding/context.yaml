@@ -1,0 +1,55 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: context
+spec:
+  # Run with etcdSurge.max.cpu raised to 64 (hack/kyverno-test.sh), because under the default cap a
+  # surge is clamped to 2250m and a rounding error above it could never be seen. Measured with the
+  # kyverno CLI v1.19.2, which this suite is pinned to: AsApproximateFloat64 times 1000 truncated
+  # 4007m to 4006 and 32300m to 32299, so the quota would have read 18006m and 46299m. 1001m through
+  # 3000m, which the first version of this fixture used, did not truncate; they were no test at all.
+  resources:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-round4007
+      labels: {krateo.io/tenant: 'true', krateo.io/tenant-user: round4007}
+      annotations: {krateo.io/tenant-username: round4007}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: child1, namespace: tenant-round4007}
+    spec:
+      template:
+        spec:
+          containers:
+          - {name: syncer, resources: {requests: {cpu: 4007m, memory: 256Mi}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: child1-etcd, namespace: tenant-round4007}
+    spec: {}
+  - apiVersion: v1
+    kind: Secret
+    type: helm.sh/release.v1
+    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-round4007}
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: tenant-round32300
+      labels: {krateo.io/tenant: 'true', krateo.io/tenant-user: round32300}
+      annotations: {krateo.io/tenant-username: round32300}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: child1, namespace: tenant-round32300}
+    spec:
+      template:
+        spec:
+          containers:
+          - {name: syncer, resources: {requests: {cpu: 32300m, memory: 256Mi}}}
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: child1-etcd, namespace: tenant-round32300}
+    spec: {}
+  - apiVersion: v1
+    kind: Secret
+    type: helm.sh/release.v1
+    metadata: {name: sh.helm.release.v1.child1.v1, namespace: tenant-round32300}

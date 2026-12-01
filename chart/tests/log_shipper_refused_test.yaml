@@ -1,0 +1,434 @@
+# The per-tenant log shipper REFUSES, and stays out of the way when off. The switch is the platform's and
+# nothing in the tenant's resource enrols a child. See docs/log-shipper.md.
+# One template per suite: helm-unittest attributes a render error to the template it rendered first.
+suite: log shipper on, namespace missing (log-shipper.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/log-shipper.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "true"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: fails the render, naming the namespace
+    asserts:
+      - failedTemplate: {errorPattern: 'namespace krateo-tenant-logs does not exist'}
+
+---
+suite: log shipper switch value (log-shipper.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/log-shipper.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "yes"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: krateo-tenant-logs}
+tests:
+  - it: refuses a switch that is not true or false
+    asserts:
+      - failedTemplate: {errorPattern: 'tenant-log-shipper must be "true" or "false", got "yes"'}
+
+---
+suite: log shipper composition version (log-shipper.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/log-shipper.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+  logShipper.compositionVersion: "0.1.43"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "true"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: krateo-tenant-logs}
+tests:
+  - it: refuses a version that is not v<major>-<minor>-<patch> (the schema)
+    asserts:
+      - failedTemplate: {errorPattern: 'compositionVersion.*does not match pattern'}
+
+---
+suite: log shipper on, namespace missing (networkpolicy.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "true"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: fails the render, naming the namespace
+    asserts:
+      - failedTemplate: {errorPattern: 'namespace krateo-tenant-logs does not exist'}
+
+---
+suite: log shipper switch value (networkpolicy.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "yes"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: krateo-tenant-logs}
+tests:
+  - it: refuses a switch that is not true or false
+    asserts:
+      - failedTemplate: {errorPattern: 'tenant-log-shipper must be "true" or "false", got "yes"'}
+
+---
+suite: log shipper composition version (networkpolicy.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+  logShipper.compositionVersion: "0.1.43"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "true"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: krateo-tenant-logs}
+tests:
+  - it: refuses a version that is not v<major>-<minor>-<patch> (the schema)
+    asserts:
+      - failedTemplate: {errorPattern: 'compositionVersion.*does not match pattern'}
+
+---
+suite: log shipper host namespace
+chart:
+  version: 0.0.0
+templates:
+  - templates/log-shipper.yaml
+release:
+  name: dev
+  namespace: acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "true"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: krateo-tenant-logs}
+tests:
+  - it: refuses a host namespace that is not tenant-<owner>
+    asserts:
+      - failedTemplate: {errorPattern: 'host namespace must be tenant-<owner>, got "acme"'}
+
+---
+suite: log shipper key absent, namespace missing (log-shipper.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/log-shipper.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: renders nothing
+    asserts:
+      - hasDocuments: {count: 0}
+
+---
+suite: log shipper key absent, namespace missing (networkpolicy.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: renders nothing
+    asserts:
+      - hasDocuments: {count: 1}
+
+---
+suite: log shipper key false, namespace missing (log-shipper.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/log-shipper.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "false"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: renders nothing
+    asserts:
+      - hasDocuments: {count: 0}
+
+---
+suite: log shipper key false, namespace missing (networkpolicy.yaml)
+chart:
+  version: 0.0.0
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: "dev"
+  childAdmin.username: "a"
+  childAdmin.password: "not-a-credential"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        tenant-log-shipper: "false"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: renders nothing
+    asserts:
+      - hasDocuments: {count: 1}

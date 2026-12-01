@@ -1,0 +1,65 @@
+# Platform ownership of the tenant-sensitive inputs, tested against a FAKED parent cluster.
+#
+# Every input below is resolved by `lookup`, which `helm template` turns off: rendered without a
+# cluster the chart always takes its standalone branch and honours the CR, so a plain render
+# would stay green if these protections were reverted. kubernetesProvider fakes the cluster, so
+# the platform branch actually runs. One suite per faked cluster.
+#
+# The CR is hostile throughout: it asks for a bigger plan, redirects the broker namespace and
+# names a Secret in kube-system for the child's pull token. Tenants hold update/patch on their
+# SelfserviceKrateo; on a platform none of that may take effect.
+suite: a daily limit of 0 is refused
+templates:
+  - templates/vcluster.yaml
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.plan: standard
+  childKrateo.agents.parentBrokerNamespace: attacker-ns
+  childKrateo.agents.registryPull.secretName: victim
+  childKrateo.agents.registryPull.secretNamespace: kube-system
+  childKrateo.agents.registryPull.secretKey: token
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        # The broker URL is platform configuration: on a platform the CR's is ignored.
+        llm-gateway-url: https://llm.platform.test/v1
+        llm-budget-daily-usd-trial: "0"
+    # What the hostile CR points at. Its value must never reach the child.
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: victim, namespace: kube-system}
+      data: {token: ////////////}
+tests:
+  - it: refuses 0, which would fire for every tenant on every evaluation
+    template: templates/llm-budget-alert.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'must be greater than 0'}

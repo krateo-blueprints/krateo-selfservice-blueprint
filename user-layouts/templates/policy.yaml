@@ -1,0 +1,117 @@
+{{- /*
+Per-person dashboard layouts (docs/user-layouts.md).
+
+Trigger: authn's session Secret <username>-clientconfig in krateo-system, on CREATE/UPDATE (every
+sign-in), and every background scan (generateExisting). Same signal as tenant-onboarding.
+
+Who: every human, admins included. All must hold:
+  - label authn.krateo.io/principal=human (service identities never match);
+  - the Secret is CANONICAL: its name is annotation authn.krateo.io/username + "-clientconfig". A
+    legacy name, and a -clientconfig-stepup Secret, never match;
+  - the Secret's name fits a label (size <= 63): Kyverno 1.19.2 stamps every generated object with
+    generate.kyverno.io/trigger-name = the Secret's name, untruncated (pkg/cel/libs/context.go:418),
+    so a longer one fails EVERY write and its update request retries forever.
+There is NO tenant-group condition and no username-label requirement: the object name comes from
+the hash below, not from authn's label.
+
+Name: dashboard-<hex>, hex = the first 16 characters of sha256 over the exact username (the
+annotation, UTF-8, no normalization: case and dots count). Kyverno's CEL hash library returns
+lowercase hex. A consumer computes the same value, see the vectors in docs/user-layouts.md.
+
+Generated, all in the layouts namespace (a Helm template creates it, not the policy):
+  - ConfigMap dashboard-<hex>, label krateo.io/layout-owner=<hex>, annotation
+    krateo.io/layout-username=<username>, and NO data key. This is deliberate. The policy applies
+    with useServerSideApply, and synchronize off does not stop that: every trigger UPDATE (a
+    sign-in re-writes the Secret) re-applies the object and updates the fields the policy owns in
+    place. Any `data` the policy generated would be overwritten at the next sign-in and wipe the
+    person's saved layout. With no data key the policy owns none, so the person's data (written by
+    the person, as another field manager) survives every re-apply.
+  - Role dashboard-<hex>: get, update, patch on that one ConfigMap by resourceNames. No create,
+    delete or list.
+  - RoleBinding dashboard-<hex> to that Role, subject kind User, the exact username.
+Never a ClusterRole or ClusterRoleBinding for a person.
+
+Never deletes. synchronize is OFF: in Kyverno 1.19.2 every gpol path that deletes downstream
+objects (trigger delete, a trigger that stops matching, stale cleanup, policy delete) is gated on
+synchronize. orphanDownstreamOnPolicyDelete is on as well.
+*/}}
+{{- include "user-layouts.validate" . }}
+{{- if .Values.enabled }}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: krateo-user-layouts
+  annotations:
+    policies.kyverno.io/title: Per-person dashboard layouts
+    policies.kyverno.io/description: >-
+      Generates, for each human's canonical authn session Secret, one ConfigMap dashboard-<hex>
+      (no data) with a Role and RoleBinding that let that person get, update and patch only that
+      ConfigMap. Synchronize is off, so it never deletes a layout.
+spec:
+  useServerSideApply: true
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: false
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [secrets]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: krateo-system
+    objectSelector:
+      matchLabels:
+        authn.krateo.io/principal: human
+  matchConditions:
+    # Implies the name ends in -clientconfig, so step-up Secrets (-clientconfig-stepup) and any
+    # other Secret never match.
+    - name: is-canonical
+      expression: >-
+        object.metadata.?annotations[?"authn.krateo.io/username"].orValue("") != "" &&
+        object.metadata.name == object.metadata.annotations["authn.krateo.io/username"] + "-clientconfig"
+    # See the header: a trigger name over 63 characters fails every write, so skip it cleanly.
+    - name: trigger-name-fits-a-label
+      expression: size(object.metadata.name) <= 63
+  variables:
+    - name: user
+      expression: object.metadata.annotations["authn.krateo.io/username"]
+    - name: hex
+      expression: hash.sha256(variables.user).substring(0, 16)
+    - name: name
+      expression: '"dashboard-" + variables.hex'
+    - name: layout
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("ConfigMap"),
+            "metadata": dyn({
+              "name": dyn(variables.name),
+              "namespace": dyn({{ .Values.namespace | toJson }}),
+              "labels": dyn({"krateo.io/layout-owner": variables.hex}),
+              "annotations": dyn({"krateo.io/layout-username": variables.user})
+            })
+          },
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("Role"),
+            "metadata": dyn({"name": dyn(variables.name), "namespace": dyn({{ .Values.namespace | toJson }})}),
+            "rules": dyn([{"apiGroups": [""], "resources": ["configmaps"], "resourceNames": [variables.name], "verbs": ["get", "update", "patch"]}])
+          },
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("RoleBinding"),
+            "metadata": dyn({"name": dyn(variables.name), "namespace": dyn({{ .Values.namespace | toJson }})}),
+            "roleRef": dyn({"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": variables.name}),
+            "subjects": dyn([{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": variables.user}])
+          }
+        ]
+  generate:
+    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.layout)'
+{{- end }}

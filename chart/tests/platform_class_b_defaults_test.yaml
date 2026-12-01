@@ -1,0 +1,79 @@
+# Per-deployment settings (class B) on a platform whose selfservice-platform ConfigMap names only
+# the domain, issuer and broker URL. Every other per-deployment field must take the CHART DEFAULT
+# (values.yaml), never the CR. selfservice-krateo.applyPlatform repeats the two non-empty defaults
+# (gatewayClassName agentgateway, keySecretName llm-gateway-key); standalone_class_b_test.yaml
+# pins the same literals to values.yaml, so the two cannot drift apart unnoticed.
+suite: a platform without a key falls back to the chart default, never the CR
+templates:
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.ingress.gatewayClassName: evil-class
+  childKrateo.agents.clientKey: evil-key
+  childKrateo.agents.keySecretName: evil-key-secret
+  childKrateo.agents.parentBrokerNamespace: attacker-ns
+  childKrateo.agents.plan: enterprise
+  childKrateo.agents.registryPull.secretName: victim
+  childKrateo.agents.registryPull.secretNamespace: kube-system
+  childKrateo.agents.registryPull.secretKey: stolen
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: platform.test
+        cluster-issuer: platform-issuer
+        llm-gateway-url: https://llm.platform.test/v1
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: victim, namespace: kube-system}
+      data: {stolen: ////////////}
+tests:
+  - it: uses the default GatewayClass (agentgateway), not the CR's
+    template: templates/ingress.yaml
+    documentSelector: {path: kind, value: Gateway}
+    asserts:
+      - equal: {path: spec.gatewayClassName, value: agentgateway}
+
+  - it: uses the default key Secret name and copies no pull token
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-gateway-key'}
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: llm-gateway-key'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'evil'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'agentiko-registry-pull'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: '////////////'}
+
+  - it: generates the client key and keeps it in krateo-system on the trial plan
+    template: templates/vcluster.yaml
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - matchRegex: {path: stringData.acme, pattern: '"plan":"trial"'}
+      - notMatchRegex: {path: stringData.acme, pattern: 'dd12ebf3356523968de9ec8f6ef6cbd82400014ebe9d2ebef53b8c442fc8b95a'}

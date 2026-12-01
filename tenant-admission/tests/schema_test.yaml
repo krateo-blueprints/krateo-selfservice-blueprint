@@ -1,0 +1,16 @@
+suite: tenant-admission schema
+templates:
+  - templates/hostpath.yaml
+tests:
+  - it: accepts the injected global
+    set:
+      global:
+        compositionName: x
+    asserts:
+      - hasDocuments:
+          count: 2
+  - it: refuses an unknown key
+    set:
+      unknown: 1
+    asserts:
+      - failedTemplate: {}

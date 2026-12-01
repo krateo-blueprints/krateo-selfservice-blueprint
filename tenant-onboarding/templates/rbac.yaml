@@ -1,0 +1,48 @@
+{{- /*
+What Kyverno's background controller needs to generate a tenant, aggregated into its role.
+NO delete verb anywhere: the policy never deletes (synchronize off), and without the verb a
+misconfiguration cannot make Kyverno delete a tenant either. The Role's own rules are granted
+too: RBAC escalation prevention lets a subject create a Role only with permissions it holds.
+*/}}
+{{- if .Values.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-tenant-onboarding:kyverno-background
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, limitranges, resourcequotas]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]
+{{- if include "tenant-onboarding.surge" . }}
+  # Read-only: the quota counts a tenant's etcd children from its Deployments and StatefulSets.
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list, watch]
+{{- end }}
+{{- range .Values.role.rules }}
+  - {{ toJson . }}
+{{- end }}
+{{- if .Values.kyvernoRbac.reportsControllerSecretRead }}
+---
+# kyverno/kyverno#18351: a GeneratingPolicy is reported ready only if the reports controller
+# can read its trigger kind. Remove with kyvernoRbac.reportsControllerSecretRead once fixed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-tenant-onboarding:kyverno-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]
+{{- end }}
+{{- end }}

@@ -1,0 +1,732 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "title": "Self-Service Krateo",
+  "description": "Provision an isolated child Krateo in a vcluster virtual cluster with a tenant admin user and the OpenStack catalog pre-registered.",
+  "additionalProperties": false,
+  "x-kubernetes-validations": [
+    {
+      "rule": "!has(self.vcluster)",
+      "message": "vcluster is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+    },
+    {
+      "rule": "!has(self.nameOverride)",
+      "message": "nameOverride is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+    },
+    {
+      "rule": "!has(self.global)",
+      "message": "global is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+    },
+    {
+      "rule": "!has(self.logShipper)",
+      "message": "logShipper is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+    },
+    {
+      "rule": "!has(self.etcdSnapshots)",
+      "message": "etcdSnapshots is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+    },
+    {
+      "rule": "oldSelf.hasValue() || has(self.datastore)",
+      "optionalOldSelf": true,
+      "message": "choose datastore for a new instance: etcd (recommended) or sqlite. It can't be changed later."
+    },
+    {
+      "rule": "has(self.datastore) == has(oldSelf.datastore) && (!has(self.datastore) || self.datastore == oldSelf.datastore)",
+      "message": "datastore can't be changed after creation: the child's control plane would lose its data. Create a new instance instead."
+    }
+  ],
+  "properties": {
+    "instanceName": {
+      "type": "string",
+      "title": "Instance name",
+      "description": "Name of this self-service Krateo instance. Also used to derive resource names.",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 40
+    },
+    "datastore": {
+      "type": "string",
+      "title": "Datastore",
+      "x-krateo-required-on-create": true,
+      "description": "Where the child's control plane keeps its data: etcd (recommended) or sqlite. Chosen when the instance is created and never changed. An instance created before this field existed has none and runs on sqlite.",
+      "enum": [
+        "etcd",
+        "sqlite"
+      ]
+    },
+    "etcdSnapshots": {
+      "type": "object",
+      "title": "etcd snapshots",
+      "description": "Platform-owned: refused on a composition.",
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "type": "string",
+          "description": "Image of the snapshot job: bash, kubectl and jq."
+        },
+        "keep": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many ready snapshots are kept."
+        }
+      }
+    },
+    "logShipper": {
+      "type": "object",
+      "title": "Per-tenant log shipper",
+      "description": "Platform-owned: refused on a composition.",
+      "additionalProperties": false,
+      "properties": {
+        "compositionVersion": {
+          "type": "string",
+          "pattern": "^v[0-9]+-[0-9]+-[0-9]+$",
+          "description": "Served version of the OtelCollectorDaemonset composition (composition.krateo.io/<version>) the shipper is created from."
+        }
+      }
+    },
+    "childAdmin": {
+      "type": "object",
+      "title": "Child admin user",
+      "description": "The tenant administrator seeded into the child Krateo (portal admin User + admin-password Secret). Required, with username and password, unless the platform turns parent SSO on: then the child admin signs in through the parent Keycloak, childAdmin may be omitted, and a password is refused. The chart template enforces this (a schema cannot read the platform's settings).",
+      "additionalProperties": false,
+      "properties": {
+        "username": {
+          "type": "string",
+          "title": "Username",
+          "description": "Login username; retained for records (the child portal admin login is always 'admin'). Required unless parent SSO is on."
+        },
+        "password": {
+          "type": "string",
+          "title": "Password",
+          "description": "Login password. Seeded into the child's admin-password Secret; the portal's built-in admin reuses it. Required unless parent SSO is on; with parent SSO on it must be left out (the render fails otherwise)."
+        },
+        "displayName": {
+          "type": "string",
+          "title": "Display name",
+          "description": "Human-friendly name for the admin user (defaults to the username)."
+        }
+      }
+    },
+    "openstackScope": {
+      "type": "string",
+      "title": "OpenStack scope",
+      "description": "Default OpenStack instantiation scope offered to the child admin. 'identity' brings up the identity tier; 'full' brings up the compute tier too. The child admin picks the final scope when they click Install OpenStack from the child portal.",
+      "enum": [
+        "identity",
+        "full"
+      ],
+      "default": "identity"
+    },
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller (global.compositionName and others) at install time. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+      "additionalProperties": true
+    },
+    "nameOverride": {
+      "type": "string",
+      "description": "Overrides the chart name in resource labels. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission."
+    },
+    "vcluster": {
+      "type": "object",
+      "description": "The static loft/vcluster values spread onto the rendered Vcluster CR spec (see chart/values.yaml). Free-form: it maps 1:1 to the loft/vcluster chart values. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+      "additionalProperties": true,
+      "x-kubernetes-preserve-unknown-fields": true
+    },
+    "childKrateo": {
+      "type": "object",
+      "description": "Child Krateo config. Tenant-choosable: features, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled and ssoFederation.demoUser. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. Platform-owned fields (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart, identityChart and keystoneImage, agents.registryPull repo and username, agents.kagentSettle.image, telemetryGateway) are set by the blueprint release and a CR that sets them is refused.",
+      "additionalProperties": false,
+      "x-kubernetes-validations": [
+        {
+          "rule": "!has(self.releaseName)",
+          "message": "childKrateo.releaseName is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.namespace)",
+          "message": "childKrateo.namespace is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.installer)",
+          "message": "childKrateo.installer is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.openstack)",
+          "message": "childKrateo.openstack is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.authBasic)",
+          "message": "childKrateo.authBasic is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.operators)",
+          "message": "childKrateo.operators is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.exposure)",
+          "message": "childKrateo.exposure is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.nodes)",
+          "message": "childKrateo.nodes is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.telemetryGateway)",
+          "message": "childKrateo.telemetryGateway is platform-owned: it is set by the blueprint release or the platform's telemetry-gateway key, not per composition. Remove it from the CR."
+        }
+      ],
+      "properties": {
+        "releaseName": {
+          "type": "string",
+          "description": "Helm release name of the child installer inside the virtual cluster (must not be krateo). Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission."
+        },
+        "namespace": {
+          "type": "string",
+          "description": "Child namespace the installer and the admin Secret land in. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission."
+        },
+        "installer": {
+          "type": "object",
+          "description": "The child Krateo installer chart. Its version is a property of the blueprint release. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Chart name."
+            },
+            "repo": {
+              "type": "string",
+              "description": "Chart repository (OCI or HTTP)."
+            },
+            "version": {
+              "type": "string",
+              "description": "Chart version."
+            }
+          }
+        },
+        "openstack": {
+          "type": "object",
+          "description": "OpenStack catalog blueprint registered (registerOnly) in the child. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "Kind."
+            },
+            "version": {
+              "type": "string",
+              "description": "Blueprint version."
+            },
+            "repo": {
+              "type": "string",
+              "description": "Chart repository."
+            },
+            "chart": {
+              "type": "string",
+              "description": "Chart name."
+            }
+          }
+        },
+        "authBasic": {
+          "type": "object",
+          "description": "krateo-auth-basic catalog blueprint registered (registerOnly) in the child. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "Kind."
+            },
+            "version": {
+              "type": "string",
+              "description": "Blueprint version."
+            },
+            "repo": {
+              "type": "string",
+              "description": "Chart repository."
+            },
+            "chart": {
+              "type": "string",
+              "description": "Chart name."
+            }
+          }
+        },
+        "features": {
+          "type": "object",
+          "description": "Child profile.",
+          "additionalProperties": false,
+          "properties": {
+            "portal": {
+              "type": "boolean",
+              "description": "Keep the child portal on (default true)."
+            },
+            "coreAgents": {
+              "type": "boolean",
+              "description": "Core agent fleet (default false; the effective value follows agents.enabled)."
+            },
+            "specialistAgents": {
+              "type": "boolean",
+              "description": "Specialist agent fleet (default false)."
+            }
+          }
+        },
+        "vertexAI": {
+          "type": "object",
+          "description": "Vertex AI in the child.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Vertex AI in the child (default false)."
+            }
+          }
+        },
+        "agents": {
+          "type": "object",
+          "description": "Child Autopilot + metered LLM, opt-in per tenant. When enabled the child installs the coreAgents fleet AND routes every model call through the PARENT platform's agentgateway LLM broker (OpenAI wire format) using a per-tenant client key the parent meters \u2014 the child holds no cloud-LLM credential. Disabled (default) => slim substrate child, no agents.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Enable child Autopilot",
+              "description": "Deploy the coreAgents fleet in the child and route its LLM traffic through the parent broker. Requires llmGatewayUrl (or the parent's selfservice-platform ConfigMap). Default false."
+            },
+            "llmGatewayUrl": {
+              "type": "string",
+              "title": "Parent broker URL",
+              "description": "The parent platform's OpenAI-compatible LLM broker base URL, e.g. https://llm.cmp.krateo.dev/v1. REQUIRED when enabled. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
+            },
+            "clientKey": {
+              "type": "string",
+              "title": "Per-tenant client key",
+              "description": "The API key the child presents to the parent broker as the OpenAI Bearer token. Leave empty to have one generated and kept for the life of the tenant. Stored raw only inside the child; the parent keeps only its sha256 hash. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
+            },
+            "keySecretName": {
+              "type": "string",
+              "title": "Child key Secret name",
+              "description": "Child-side Secret (data key `apiKey`) holding the raw client key, referenced by model-configs agentgateway.modelRoute.apiKeySecret. Default llm-gateway-key. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
+            },
+            "parentBrokerNamespace": {
+              "type": "string",
+              "title": "Parent broker namespace",
+              "description": "Standalone installs only: namespace on the parent where the gateway's client-key Secret is created and platform ConfigMaps are read. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) it is ignored and the broker namespace is krateo-system. Default krateo-system."
+            },
+            "plan": {
+              "type": "string",
+              "title": "LLM credit plan",
+              "description": "Written into the client key's metadata as `plan`; the parent gateway sizes this tenant's LLM token bucket from it. Standalone installs only. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) this value is ignored, because tenants can edit this CR: the plan comes from the namespace annotation llm.krateo.io/plan, then the krateo-system ConfigMaps tenant-plans and tenant-onboarding, else trial. Default trial.",
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            },
+            "registryPull": {
+              "type": "object",
+              "title": "Agent fleet registry credential",
+              "description": "Parent Secret holding a dedicated, scoped read token for the private agent-fleet registry. It is copied into the child (readable by the tenant admin) and presented only to `repo`. Empty secretName = no credential, so the agent fleet cannot install. On a platform secretName, secretNamespace and secretKey are ignored: the platform names the Secret (selfservice-platform registry-pull-secret and registry-pull-secret-key, in krateo-system). repo and username are platform-owned (set by the blueprint release) and refused in a CR.",
+              "additionalProperties": false,
+              "x-kubernetes-validations": [
+                {
+                  "rule": "!has(self.repo)",
+                  "message": "childKrateo.agents.registryPull.repo is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+                },
+                {
+                  "rule": "!has(self.username)",
+                  "message": "childKrateo.agents.registryPull.username is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+                }
+              ],
+              "properties": {
+                "secretName": {
+                  "type": "string",
+                  "title": "Parent Secret name",
+                  "description": "Name of the parent Secret holding the token. Empty disables the credential."
+                },
+                "secretNamespace": {
+                  "type": "string",
+                  "title": "Parent Secret namespace",
+                  "description": "Namespace of the parent Secret. Empty = parentBrokerNamespace."
+                },
+                "secretKey": {
+                  "type": "string",
+                  "title": "Token key",
+                  "description": "Data key in the parent Secret holding the token. Default token."
+                },
+                "username": {
+                  "type": "string",
+                  "title": "Registry username",
+                  "description": "Registry username sent with the token. Default krateo. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission."
+                },
+                "repo": {
+                  "type": "string",
+                  "title": "Registry",
+                  "description": "The OCI chart registry the token authenticates. Default oci://ghcr.io/krateo-agentiko/charts. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission."
+                }
+              }
+            },
+            "builderGate": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "builder-gate settings for the child's agent fleet. Used only when agents.enabled.",
+              "properties": {
+                "instances": {
+                  "type": "array",
+                  "default": [
+                    {"name": "portal-builder", "builders": ["portal-builder"]},
+                    {"name": "blueprint-builder", "builders": ["blueprint-builder"]},
+                    {"name": "controller-builder", "builders": ["controller-builder"]}
+                  ],
+                  "title": "Gate instances (one per authoring agent)",
+                  "description": "Rendered into the child installer's componentValues.builder-gate.instances. builder-gate 1.8.132 refuses an empty list, so an empty or absent list falls back to the default: portal-builder, blueprint-builder and controller-builder. Each entry given needs a name and a non-empty builders list.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["name", "builders"],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "maxLength": 40,
+                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                      },
+                      "builders": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "kagentSettle": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Workaround for kagent-dev/kagent#2599: restart kagent-controller in the child when an Agent is stuck on a reference that now exists.",
+              "x-kubernetes-validations": [
+                {
+                  "rule": "!has(self.image)",
+                  "message": "childKrateo.agents.kagentSettle.image is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+                }
+              ],
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Run the kagent settle CronJob in the child (default true)."
+                },
+                "image": {
+                  "type": "string",
+                  "description": "Pinned settle image. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+                  "pattern": ":[0-9A-Za-z._-]+$",
+                  "x-kubernetes-validations": [
+                    {
+                      "rule": "!self.endsWith(':latest')",
+                      "message": "kagentSettle.image must pin a tag other than :latest."
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "telemetryGateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Forward the child's metrics to the parent's telemetry gateway (krateo-otel-gateway in krateo-system): the child's CoreDNS forwards that name to the host's DNS (platform key telemetry-gateway-dns-ip, required when on), the child's collector gets a second exporter to it, and the tenant-isolation NetworkPolicies admit that egress. Platform-owned: set by the blueprint release (chart values) or the platform's telemetry-gateway key, never per composition. A CR that sets it is refused at admission.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Telemetry gateway",
+              "description": "Default false. Off, the render is unchanged."
+            }
+          }
+        },
+        "nodes": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What the tenant sees as nodes. fake (default) = vcluster OSS fake nodes (only the node name is real); real = copies of the host nodes (real external IPs, kernel/OS, labels). Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "real",
+                "fake"
+              ],
+              "title": "Node visibility",
+              "description": "fake (default) or real."
+            }
+          }
+        },
+        "exposure": {
+          "type": "object",
+          "description": "How the child's browser-facing components are exposed. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "NodePort or LoadBalancer."
+            }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "description": "Per-tenant external ingress.",
+          "additionalProperties": false,
+          "properties": {
+            "domain": {
+              "type": "string",
+              "description": "External DNS domain for this child's per-tenant hostnames (<tenant>.<domain>). When set, the blueprint renders the Gateway/HTTPRoutes/Certificate and pins the frontend config.json to these hostnames. Empty = LB-IP auto-compute. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
+            },
+            "gatewayClassName": {
+              "type": "string",
+              "description": "Gateway API GatewayClass for the per-tenant browser edge. Default agentgateway. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
+            },
+            "clusterIssuer": {
+              "type": "string",
+              "description": "cert-manager ClusterIssuer for the per-tenant wildcard cert (ACME DNS-01). Required when domain is set. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
+            }
+          }
+        },
+        "ssoFederation": {
+          "type": "object",
+          "description": "Auto-provision a fully SSO-federated child (Keycloak IdP + Keystone OIDC + Horizon WebSSO + token-bridge) via the child-sso-federation chart. Active only when enabled AND ingress.domain is set; all hosts/issuer derive from <instanceName>.<ingress.domain>, so no extra form fields are needed.",
+          "additionalProperties": false,
+          "x-kubernetes-validations": [
+            {
+              "rule": "!has(self.chart)",
+              "message": "childKrateo.ssoFederation.chart is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+            },
+            {
+              "rule": "!has(self.identityChart)",
+              "message": "childKrateo.ssoFederation.identityChart is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+            },
+            {
+              "rule": "!has(self.keystoneImage)",
+              "message": "childKrateo.ssoFederation.keystoneImage is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+            }
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Enable SSO federation",
+              "description": "When true (and ingress.domain is set) the child-sso-federation chart + its prereq operators are folded into the vcluster init as extra helm releases."
+            },
+            "chart": {
+              "type": "object",
+              "description": "The child-sso-federation chart. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Chart name."
+                },
+                "repo": {
+                  "type": "string",
+                  "description": "Chart repository (OCI or HTTP)."
+                },
+                "version": {
+                  "type": "string",
+                  "description": "Chart version."
+                }
+              }
+            },
+            "keystoneImage": {
+              "type": "string",
+              "description": "mod_auth_openidc-enabled Keystone image baked onto the Openstack CR. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission."
+            },
+            "demoUser": {
+              "type": "string",
+              "title": "Demo bridge user",
+              "description": "Portal (basic-auth) username the token-bridge maps to the demo tenant. Empty = defaults to childAdmin.username."
+            },
+            "identityChart": {
+              "type": "object",
+              "description": "The child-sso-identity chart, installed after child-sso-federation. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Chart name."
+                },
+                "repo": {
+                  "type": "string",
+                  "description": "Chart repository (OCI or HTTP)."
+                },
+                "version": {
+                  "type": "string",
+                  "description": "Chart version."
+                }
+              }
+            }
+          }
+        },
+        "operators": {
+          "type": "object",
+          "description": "Prereq operator charts (CNPG, ESO, Keycloak Operator) installed into the child before the SSO-federation chart. Rendered only when ssoFederation is active. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+          "additionalProperties": false,
+          "properties": {
+            "cnpg": {
+              "type": "object",
+              "description": "CloudNativePG operator chart.",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Chart name."
+                },
+                "repo": {
+                  "type": "string",
+                  "description": "Chart repository (OCI or HTTP)."
+                },
+                "version": {
+                  "type": "string",
+                  "description": "Chart version."
+                }
+              }
+            },
+            "eso": {
+              "type": "object",
+              "description": "External Secrets Operator chart.",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Chart name."
+                },
+                "repo": {
+                  "type": "string",
+                  "description": "Chart repository (OCI or HTTP)."
+                },
+                "version": {
+                  "type": "string",
+                  "description": "Chart version."
+                }
+              }
+            },
+            "keycloak": {
+              "type": "object",
+              "description": "Keycloak Operator wrapper chart.",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Chart name."
+                },
+                "repo": {
+                  "type": "string",
+                  "description": "Chart repository (OCI or HTTP)."
+                },
+                "version": {
+                  "type": "string",
+                  "description": "Chart version."
+                },
+                "watchNamespaces": {
+                  "type": "string",
+                  "description": "The operator's WATCH_NAMESPACES."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "tenantIsolation": {
+      "type": "object",
+      "description": "Tenant-isolation NetworkPolicy for this child's host namespace. Set podCIDRs for full ingress+egress isolation; requires NetworkPolicy enforcement on the cluster. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform's tenant-isolation JSON, merged over the chart defaults, applies.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "allowedNamespaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "podCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"
+          },
+          "description": "Cluster pod range(s). Non-empty = full isolation."
+        },
+        "serviceCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"
+          },
+          "description": "Cluster service range(s)."
+        },
+        "nodeCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"
+          },
+          "description": "Node subnet(s), excluded from tenant egress only."
+        },
+        "apiServerCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"
+          },
+          "description": "Control-plane endpoint(s), allowed on 443."
+        },
+        "parentGateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "namespace": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "dnsCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"
+          },
+          "description": "Cluster DNS address(es), allowed on port 53 only (kube-dns Service IP; NodeLocal DNSCache 169.254.20.10)."
+        },
+        "nodeResolverCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"
+          },
+          "description": "The resolver the cluster's nodes use, allowed on port 53 only: child CoreDNS forwards there. Required when internetEgressTCPPorts limits internet egress (GKE: 169.254.169.254/32)."
+        },
+        "edgeControlPlane": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Egress to the agentgateway controller (xDS) for the tenant's own edge Gateway; rendered only with ingress.domain.",
+          "properties": {
+            "namespace": {
+              "type": "string"
+            },
+            "podLabels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "port": {
+              "type": "integer"
+            }
+          }
+        },
+        "internetEgressTCPPorts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "description": "TCP ports tenant pods may use towards the internet; empty allows every port. On a platform this comes from the tenant-isolation JSON or the chart default, never the CR."
+        }
+      }
+    }
+  },
+  "required": [
+    "instanceName"
+  ]
+}

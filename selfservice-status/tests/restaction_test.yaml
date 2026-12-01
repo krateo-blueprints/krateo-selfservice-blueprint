@@ -1,0 +1,32 @@
+suite: the status RESTAction
+templates:
+  - templates/restaction.yaml
+release:
+  name: selfservice-status
+  namespace: krateo-system
+tests:
+  - it: lives where the CompositionDefinition's apiRef names it
+    asserts:
+      - isKind: {of: RESTAction}
+      - equal: {path: metadata.name, value: selfservice-status}
+      - equal: {path: metadata.namespace, value: krateo-system}
+
+  - it: makes one call, the name the status expressions read under .api
+    asserts:
+      - lengthEqual: {path: spec.api, count: 1}
+      - equal: {path: 'spec.api[0].name', value: portal}
+
+  - it: stays inside the composition's own namespace and id
+    asserts:
+      - matchRegex:
+          path: 'spec.api[0].path'
+          pattern: '\(\.compositionNamespace // ""\)'
+      - matchRegex:
+          path: 'spec.api[0].path'
+          pattern: 'krateo\.io%2Fportal-route%3Dtrue%2Ckrateo\.io%2Fcomposition-id%3D" \+ \(\.compositionId // ""\)'
+
+  - it: never interpolates, which would report a namespace called null
+    asserts:
+      - notMatchRegex:
+          path: 'spec.api[0].path'
+          pattern: '\\\('

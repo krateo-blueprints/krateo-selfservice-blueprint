@@ -1,0 +1,16 @@
+apiVersion: v2
+# The RESTAction that SelfserviceKrateo's status projection reads: a PLATFORM singleton, installed
+# once on the parent. It must exist before the CompositionDefinition that names it in spec.apiRef,
+# or that definition cannot reconcile. Released by this repo's release workflow alongside
+# selfservice-krateo.
+name: selfservice-status
+description: RESTAction that gives a SelfserviceKrateo composition its portal URL, plan and trial deadline.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - restaction
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

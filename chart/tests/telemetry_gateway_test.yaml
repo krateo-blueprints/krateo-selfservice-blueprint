@@ -1,0 +1,316 @@
+# Telemetry gateway (childKrateo.telemetryGateway.enabled). Platform-owned: the switch is the platform key
+# telemetry-gateway (or the chart value, which no composition can set), never a composition. OFF by
+# default, and then nothing it adds renders (the other suites and their snapshots are the byte-identity
+# proof). On, the host DNS address (platform key telemetry-gateway-dns-ip) is required. The Service is not
+# replicated into the child: no replicateServices anywhere.
+suite: telemetry gateway on
+templates:
+  - templates/vcluster.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        telemetry-gateway: "true"
+        telemetry-gateway-dns-ip: "10.4.0.10"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: forwards the gateway's name in the child's own CoreDNS, and replicates no Service
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notExists: {path: spec.networking}
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "kind: ConfigMap\\nmetadata:\\n  name: coredns-custom\\n  namespace: kube-system\\ndata:\\n  otel.server: \\|\\n    krateo-otel-gateway.krateo-system.svc.cluster.local:1053 \\{\\n        errors\\n        forward \\. 10.4.0.10\\n    \\}\\n"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "replicateServices"
+
+  - it: gives the child's collector a second exporter to the gateway, without a run id
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "\\n      clusterRole:\\n        rules: \\[\\]\\n      config:\\n        krateoGateway:\\n          endpoint: krateo-otel-gateway.krateo-system.svc:4317\\n          insecure: true\\n  krateo-observability:"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "runId"
+
+  - it: adds one egress policy for the collector pods, to the gateway pods, on 4317 and 4318 only
+    template: templates/networkpolicy.yaml
+    documentIndex: 1
+    asserts:
+      - isKind: {of: NetworkPolicy}
+      - equal: {path: metadata.name, value: acme-telemetry-gateway-egress}
+      - equal: {path: spec.policyTypes, value: [Egress]}
+      - equal:
+          path: spec.podSelector
+          value:
+            matchLabels:
+              app.kubernetes.io/instance: otel-collector-daemonset
+              vcluster.loft.sh/managed-by: acme
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: krateo-system
+                  podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: opentelemetry-collector
+                      component: standalone-collector
+              ports:
+                - {protocol: TCP, port: 4317}
+                - {protocol: TCP, port: 4318}
+
+  - it: adds one egress policy for the child's CoreDNS pod, to the host DNS address only, on port 53
+    template: templates/networkpolicy.yaml
+    documentIndex: 2
+    asserts:
+      - isKind: {of: NetworkPolicy}
+      - equal: {path: metadata.name, value: acme-telemetry-gateway-dns-egress}
+      - equal: {path: spec.policyTypes, value: [Egress]}
+      - equal:
+          path: spec.podSelector
+          value:
+            matchLabels:
+              k8s-app: vcluster-kube-dns
+              vcluster.loft.sh/managed-by: acme
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - ipBlock: {cidr: 10.4.0.10/32}
+              ports:
+                - {protocol: UDP, port: 53}
+                - {protocol: TCP, port: 53}
+
+  - it: leaves the tenant-isolation policy itself as it is (it selects every pod)
+    template: templates/networkpolicy.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: acme-tenant-isolation}
+      - equal: {path: spec.podSelector, value: {}}
+      - hasDocuments: {count: 3}
+
+---
+suite: telemetry gateway on, legacy isolation (no podCIDRs)
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: adds no policy, because egress is open there
+    asserts:
+      - hasDocuments: {count: 1}
+
+---
+suite: telemetry gateway off (the default)
+templates:
+  - templates/vcluster.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  tenantIsolation.podCIDRs: ["10.0.0.0/14"]
+  tenantIsolation.serviceCIDRs: ["10.4.0.0/20"]
+  tenantIsolation.nodeCIDRs: ["10.128.0.0/20"]
+  tenantIsolation.nodeResolverCIDRs: ["169.254.169.254/32"]
+tests:
+  - it: seeds no DNS block and sends nothing to the gateway
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notExists: {path: spec.networking}
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "krateoGateway|krateo-otel-gateway"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "coredns-custom|krateo-otel-gateway"
+
+  - it: renders the tenant-isolation policy alone
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: acme-tenant-isolation}
+
+---
+# The CR is hostile and sets the flag and no platform key does (the schema refuses that at admission,
+# hack/cel-refusal-proof.sh; here it is the template that must not honour it).
+suite: a platform ignores a CR that turns the telemetry gateway on
+templates:
+  - templates/vcluster.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.telemetryGateway.enabled: true
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        telemetry-gateway-dns-ip: "10.4.0.10"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: renders nothing of it in the Vcluster
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notExists: {path: spec.networking}
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "krateoGateway"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "coredns-custom"
+
+  - it: adds no policy
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+
+---
+suite: the telemetry gateway platform key is true or false
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        telemetry-gateway: "yes"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: fails the render
+    asserts:
+      - failedTemplate: {errorPattern: 'telemetry-gateway must be "true" or "false", got "yes"'}
+
+---
+suite: the telemetry gateway needs the host DNS address (missing)
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        telemetry-gateway: "true"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: fails the render
+    asserts:
+      - failedTemplate: {errorPattern: 'must carry telemetry-gateway-dns-ip'}
+
+---
+suite: the telemetry gateway needs the host DNS address (not an IPv4)
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        telemetry-gateway: "true"
+        telemetry-gateway-dns-ip: "10.4.0.256"
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: fails the render
+    asserts:
+      - failedTemplate: {errorPattern: 'telemetry-gateway-dns-ip.*got "10.4.0.256"'}

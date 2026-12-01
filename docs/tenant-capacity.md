@@ -1,0 +1,122 @@
+---
+type: Decision
+title: Tenant capacity (refuse a new child Krateo when the platform is full)
+description: How the platform refuses a new SelfserviceKrateo once it runs the admin-configured maximum number of child Krateo instances, so the next tenant gets a clear refusal instead of a child that never finishes.
+tags: [capacity, admission, kyverno, tenant, platform]
+timestamp: 2026-11-04T00:00:00Z
+---
+
+# Tenant capacity
+
+## Why
+
+Each child Krateo requests a large, fixed amount of CPU. When the cluster cannot fit one
+more, the new child's pods stay `Pending` (`Insufficient cpu`) and the child never
+finishes. The tenant gets no error: the composition simply never becomes ready.
+
+Raising the node ceiling moves the limit but does not remove it. So the platform also
+caps the number of children. Tenant N+1 is refused at creation, with a message that says
+why.
+
+## How
+
+The `tenant-capacity` chart (in this repo, published as
+`oci://ghcr.io/krateo-blueprints/charts/tenant-capacity`) is a **platform singleton**,
+installed once on the parent. It renders two objects:
+
+- **ValidatingPolicy `krateo-tenant-capacity`** (Kyverno, `policies.kyverno.io/v1`). It
+  matches **CREATE** of `selfservicekrateoes.composition.krateo.io`, in every version.
+  - It reads the limit from the admin-owned ConfigMap `krateo-system/selfservice-platform`,
+    key `max-children`.
+  - It counts the `SelfserviceKrateo` objects in all namespaces, skipping any that are being
+    deleted (they have a `deletionTimestamp`).
+  - It refuses the create when the count is greater than or equal to the limit.
+  - UPDATE and DELETE are not matched, so they are never refused.
+- **ClusterRole `krateo-tenant-capacity:kyverno-admission`**. The kyverno chart aggregates
+  it into its admission controller's role (label
+  `rbac.kyverno.io/aggregate-to-admission-controller: "true"`). It grants `get` and `list`
+  on `selfservicekrateoes`, and `get` on the one platform ConfigMap, and nothing else.
+
+A native ValidatingAdmissionPolicy cannot do this. It can read one parameter object, but
+it cannot list objects, and the count is a cluster-wide list. The policy uses Kyverno's
+CEL resource library (`resource.Get`, `resource.List`).
+
+## The `max-children` key
+
+```yaml
+# krateo-system/selfservice-platform (admin-owned; tenants cannot write here)
+data:
+  max-children: "5"   # EXAMPLE ONLY: the real limit is deploy-time configuration
+```
+
+| `max-children` | effect |
+|---|---|
+| ConfigMap absent, or key absent | no cap. Standalone installs are unaffected. |
+| a positive integer (`"1"` … `"999999999"`) | at most that many instances; the next create is refused |
+| anything else (`"0"`, `""`, `"abc"`, `"-1"`, `"05"`, `" 5"`) | **every** new instance is refused as invalid configuration |
+
+A broken admin value never silently removes the cap: it fails closed. `0` is not valid.
+To stop all new instances on purpose, set the limit to the current count.
+
+The ConfigMap is read at admission time, so a change applies to the next create. Neither
+Kyverno nor the chart needs a restart.
+
+## What a tenant sees
+
+At capacity:
+
+```text
+the platform is at capacity: <count> of <limit> Krateo instances are running. Ask a platform admin for room, or delete one of yours.
+```
+
+With an invalid `max-children`:
+
+```text
+the platform configuration is invalid: krateo-system/selfservice-platform key max-children is not a positive integer, so no new Krateo instance can be created. Ask a platform admin to fix it.
+```
+
+Kyverno prefixes both with `Policy krateo-tenant-capacity failed:`.
+
+## Failure behaviour
+
+The policy **fails closed** (`failurePolicy: Fail`, `validationActions: [Deny]`):
+
+- **Kyverno down or unreachable:** the API server refuses every new `SelfserviceKrateo`.
+  Existing instances, updates and deletes are unaffected.
+- **List or ConfigMap read fails** (for example the RBAC above is missing): Kyverno
+  refuses the create with a policy error.
+
+The trade-off is deliberate. The cap must never silently disappear. While Kyverno is down,
+tenant onboarding stops instead of overcommitting the cluster.
+
+## Concurrency
+
+Admission is not serialized. Requests that are evaluated at the same moment all see the
+same count, so N simultaneous creates can all pass. The platform can then overshoot the
+limit by up to N-1 instances. Kyverno offers no lock or reservation, and this chart does
+not work around that. Size the node ceiling with headroom for this. A child that
+overshoots is the same as before the cap: its pods wait for capacity.
+
+## Install
+
+Requires Kyverno 3.9.2 (Kyverno v1.19.2) on the parent. Kyverno must be installed with
+its admission controller's role aggregation enabled (the chart default).
+
+```sh
+helm install tenant-capacity oci://ghcr.io/krateo-blueprints/charts/tenant-capacity --version <tag>
+```
+
+To relocate the ConfigMap or rename the key, set `platformConfig.{namespace,name,key}`.
+The values schema rejects unknown fields.
+
+## Verified
+
+- `tests/` (helm-unittest, run in CI): the policy and the RBAC render exactly as above,
+  and the schema rejects unknown or unsafe values.
+- The CEL compiles and evaluates under the Kyverno v1.19.2 CLI. It was run against a
+  matrix of ConfigMap and object states, including mutants of the policy.
+- `tenant-capacity/hack/capacity-proof.sh --kubeconfig <kind kubeconfig>` is the live
+  proof on a disposable kind cluster. It refuses any context that is not `kind-*`. It checks
+  no cap, the refusal at capacity, updates at capacity, that deleting frees a slot, and that
+  invalid values fail closed. It also runs a mutation check: an inverted or audit-only
+  policy must let the refused create through.

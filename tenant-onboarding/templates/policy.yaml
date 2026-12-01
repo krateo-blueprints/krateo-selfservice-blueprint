@@ -1,0 +1,211 @@
+{{- /*
+Tenant onboarding (docs/tenant-onboarding.md).
+
+Trigger: authn's session Secret <username>-clientconfig in krateo-system, on CREATE/UPDATE
+(every sign-in), and every background scan (generateExisting).
+
+Who: humans in a tenant group, fail-closed. All must hold (a username over 50 characters is
+never onboarded: see trigger-name-fits-a-label):
+  - label authn.krateo.io/principal=human (authn; SA mappings are service/agent/controller);
+  - label authn.krateo.io/username-label (authn: plumbing usernames.Bounded(username, 56));
+  - the Secret is CANONICAL: its name is annotation authn.krateo.io/username + "-clientconfig".
+    A pre-authn#140 legacy name (johndoe-clientconfig for john.doe) never onboards, so one person
+    has one tenant and deleting a legacy Secret touches no tenant;
+  - groups (annotation authn.krateo.io/groups, one per line) include a tenantGroups entry.
+
+Namespace: tenant-<username-label>. Bounded(u, 56) is u itself for a DNS label of at most 56
+characters without "--" (every existing tenant), else a prefix + "--" + 12 hex of sha256(u):
+the two forms never collide. The policy re-checks only the shape, and that a plain username's
+label is the username: the hash has one implementation, in plumbing.
+
+Never deletes. synchronize is OFF: in Kyverno 1.19.2 every gpol path that deletes downstream
+objects (trigger delete, a trigger that stops matching, stale cleanup, policy delete) is gated on
+synchronize, so this policy cannot delete a tenant. It still creates what is missing and updates
+what it owns, on every sign-in and background scan. orphanDownstreamOnPolicyDelete is on as well.
+
+Never adopts, never squats. Kyverno skips an existing object it did not generate for this
+trigger. And both Apply calls render nothing when the namespace exists and its
+krateo.io/tenant-username annotation names someone else.
+*/}}
+{{- include "tenant-onboarding.guard" . }}
+{{- if .Values.enabled }}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: krateo-tenant-onboarding
+  annotations:
+    policies.kyverno.io/title: Tenant onboarding
+    policies.kyverno.io/description: >-
+      Generates tenant-<username-label> (Role, RoleBinding to the exact username, LimitRange,
+      ResourceQuota) from a human's authn session Secret. Synchronize is off, so it never
+      deletes a tenant.
+spec:
+  useServerSideApply: true
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: false
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [secrets]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: krateo-system
+    objectSelector:
+      matchLabels:
+        authn.krateo.io/principal: human
+      matchExpressions:
+        - key: authn.krateo.io/username-label
+          operator: Exists
+  matchConditions:
+    # Implies the name ends in -clientconfig, so step-up Secrets (-clientconfig-stepup) and any
+    # other Secret never match.
+    - name: is-canonical
+      expression: >-
+        object.metadata.?annotations[?"authn.krateo.io/username"].orValue("") != "" &&
+        object.metadata.name == object.metadata.annotations["authn.krateo.io/username"] + "-clientconfig"
+    # Kyverno 1.19.2 stamps every generated object with the label generate.kyverno.io/trigger-name
+    # = the Secret's name, untruncated (pkg/cel/libs/context.go:418). A label value is at most 63
+    # characters, so a trigger named over 63 (a username over 50) fails EVERY write, and its update
+    # request retries forever. Skip it cleanly instead: such a user gets no tenant (fail-closed).
+    - name: trigger-name-fits-a-label
+      expression: size(object.metadata.name) <= 63
+    - name: is-tenant
+      expression: >-
+        object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
+        .exists(g, g in {{ .Values.tenantGroups | toJson }})
+    - name: label-is-bounded
+      expression: >-
+        object.metadata.labels["authn.krateo.io/username-label"].matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$") &&
+        size(object.metadata.labels["authn.krateo.io/username-label"]) <= 56
+    - name: plain-label-is-the-username
+      expression: >-
+        !(object.metadata.annotations["authn.krateo.io/username"].matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$") &&
+          size(object.metadata.annotations["authn.krateo.io/username"]) <= 56 &&
+          !object.metadata.annotations["authn.krateo.io/username"].contains("--")) ||
+        object.metadata.labels["authn.krateo.io/username-label"] == object.metadata.annotations["authn.krateo.io/username"]
+  variables:
+    - name: user
+      expression: object.metadata.annotations["authn.krateo.io/username"]
+    - name: ns
+      expression: '"tenant-" + object.metadata.labels["authn.krateo.io/username-label"]'
+    - name: existing
+      expression: dyn(resource.Get("v1", "namespaces", "", variables.ns))
+{{- if include "tenant-onboarding.surge" . }}
+    # Etcd children in this namespace (docs/tenant-onboarding.md, "Quota for an etcd child's rollout").
+    # The selfservice chart's own rule is that the namespace decides, not the composition's datastore
+    # field, which an older served version prunes: a child on etcd has a control-plane Deployment
+    # <child> and a StatefulSet <child>-etcd, a SQLite child only a StatefulSet <child>. A child
+    # counts only when a Helm release Secret of the same name backs it: a tenant has no Secret verbs
+    # (role.rules) and the tenant reader guard refuses any grant of them, so only the composition
+    # controller can write that Secret, and a Deployment pair someone else made adds nothing. The
+    # Secret's data is never read, only its type and name. A namespace that does not exist yet lists
+    # nothing. A listing that FAILS is not read as "no child": CEL has no try, so the evaluation
+    # errors, nothing is generated or changed on that scan, and the next sign-in or scan retries.
+    - name: nsDeployments
+      expression: dyn(resource.List("apps/v1", "deployments", variables.ns).items)
+    - name: nsStatefulSets
+      expression: dyn(resource.List("apps/v1", "statefulsets", variables.ns).items)
+    - name: nsReleaseSecrets
+      expression: >-
+        dyn(resource.List("v1", "secrets", variables.ns).items)
+        .filter(r, r.?type.orValue("") == "helm.sh/release.v1")
+        .map(r, r.metadata.name)
+    - name: etcdControlPlanes
+      expression: >-
+        variables.nsDeployments.filter(d, !has(d.metadata.deletionTimestamp) &&
+        variables.nsStatefulSets.exists(s, !has(s.metadata.deletionTimestamp) &&
+        s.metadata.name == d.metadata.name + "-etcd") &&
+        variables.nsReleaseSecrets.exists(r, r.startsWith("sh.helm.release.v1." + d.metadata.name + ".v")))
+    # The same pair with NO release Secret: not counted, granted nothing, and named in the report below
+    # so that a control plane that did not arrive through Helm (the only supported path) is visible.
+    - name: etcdUncounted
+      expression: >-
+        variables.nsDeployments.filter(d, !has(d.metadata.deletionTimestamp) &&
+        variables.nsStatefulSets.exists(s, !has(s.metadata.deletionTimestamp) &&
+        s.metadata.name == d.metadata.name + "-etcd") &&
+        !variables.nsReleaseSecrets.exists(r, r.startsWith("sh.helm.release.v1." + d.metadata.name + ".v")))
+    - name: etcdChildren
+      expression: size(variables.etcdControlPlanes)
+{{- $max := required "resourceQuota.etcdSurge.max is required while the surge is on" (.Values.resourceQuota.etcdSurge | default dict).max }}
+{{- range $key := list "cpu" "memory" }}
+    - name: etcdSurge{{ title $key }}
+      expression: >-
+        variables.etcdControlPlanes.map(d, {{ include "tenant-onboarding.podRequest" (dict "key" $key "default" (index $.Values.limitRange.defaultRequest $key) "max" (index $max $key)) }}).sum()
+{{- end }}
+    # What each counted child asked for and what the quota grants it, so an under-grant is visible:
+    # when a live control plane asks for more than etcdSurge.max the quota grows by less than the pod
+    # needs and the rollout stalls at a quota refusal. Written to the quota as an annotation, and only
+    # while there is an etcd child, so a tenant without one gets exactly the plain quota.
+    # Sorted: the lists above come back in no fixed order (the engine and the API server may return
+    # them differently from one evaluation to the next), and an annotation that reorders itself would
+    # make the quota update on every scan.
+    - name: etcdSurgeReport
+      expression: >-
+        (variables.etcdControlPlanes.map(d, d.metadata.name + ": cpu " +
+        string({{ include "tenant-onboarding.podRequest" (dict "raw" true "key" "cpu" "default" .Values.limitRange.defaultRequest.cpu) }}) + "m read, " +
+        string({{ include "tenant-onboarding.podRequest" (dict "key" "cpu" "default" .Values.limitRange.defaultRequest.cpu "max" .Values.resourceQuota.etcdSurge.max.cpu) }}) + "m granted; memory " +
+        string({{ include "tenant-onboarding.podRequest" (dict "raw" true "key" "memory" "default" .Values.limitRange.defaultRequest.memory) }}) + " read, " +
+        string({{ include "tenant-onboarding.podRequest" (dict "key" "memory" "default" .Values.limitRange.defaultRequest.memory "max" .Values.resourceQuota.etcdSurge.max.memory) }}) + " granted" +
+        ({{ include "tenant-onboarding.podRequest" (dict "raw" true "key" "cpu" "default" .Values.limitRange.defaultRequest.cpu) }} > {{ include "tenant-onboarding.capOf" (dict "key" "cpu" "max" .Values.resourceQuota.etcdSurge.max.cpu) }} ||
+        {{ include "tenant-onboarding.podRequest" (dict "raw" true "key" "memory" "default" .Values.limitRange.defaultRequest.memory) }} > {{ include "tenant-onboarding.capOf" (dict "key" "memory" "max" .Values.resourceQuota.etcdSurge.max.memory) }} ? " (CAPPED)" : "")) +
+        variables.etcdUncounted.map(d, d.metadata.name + ": not counted (no Helm release Secret)")).sort().join("; ")
+{{- end }}
+    - name: owned
+      expression: >-
+        variables.existing == null ||
+        variables.existing.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == variables.user
+    - name: namespace
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("Namespace"),
+            "metadata": dyn({
+              "name": dyn(variables.ns),
+              "labels": dyn(size(variables.user) <= 63
+                ? {"krateo.io/tenant": "true", "krateo.io/tenant-user": variables.user}
+                : {"krateo.io/tenant": "true"}),
+              "annotations": dyn({"krateo.io/tenant-username": variables.user})
+            })
+          }
+        ]
+    - name: inNamespace
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("Role"),
+            "metadata": dyn({"name": dyn("tenant-composition-role"), "namespace": dyn(variables.ns)}),
+            "rules": dyn({{ .Values.role.rules | toJson }})
+          },
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("RoleBinding"),
+            "metadata": dyn({"name": dyn("tenant-composition-rolebinding"), "namespace": dyn(variables.ns)}),
+            "roleRef": dyn({"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "tenant-composition-role"}),
+            "subjects": dyn([{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": variables.user}])
+          },
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("LimitRange"),
+            "metadata": dyn({"name": dyn("tenant-default-requests"), "namespace": dyn(variables.ns)}),
+            "spec": dyn({"limits": [{"type": dyn("Container"), "defaultRequest": dyn({{ .Values.limitRange.defaultRequest | toJson }})}]})
+          },
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("ResourceQuota"),
+            "metadata": dyn({{ include "tenant-onboarding.quotaMeta" . }}),
+            "spec": dyn({"hard": {{ include "tenant-onboarding.hard" . }}})
+          }
+        ]
+  generate:
+    - expression: 'generator.Apply("", variables.owned ? variables.namespace : [])'
+    - expression: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
+{{- end }}

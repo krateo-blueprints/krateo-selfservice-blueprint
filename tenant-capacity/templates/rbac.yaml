@@ -1,0 +1,27 @@
+{{- /*
+What Kyverno's admission controller needs to evaluate krateo-tenant-capacity, and nothing more.
+The kyverno chart (3.9.2) aggregates every ClusterRole labelled
+rbac.kyverno.io/aggregate-to-admission-controller=true into the admission controller's role.
+
+- list SelfserviceKrateo cluster-wide (the count), plus get;
+- get the one platform ConfigMap (resourceNames-scoped). The kyverno chart already grants the
+  admission controller get/list/watch on every ConfigMap; this rule states the dependency
+  explicitly so the policy does not rely on that default.
+
+Without these grants the policy fails closed: the list or get errors and the create is refused.
+*/}}
+{{- $c := .Values.platformConfig }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-tenant-capacity:kyverno-admission
+  labels:
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+rules:
+  - apiGroups: [composition.krateo.io]
+    resources: [selfservicekrateoes]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $c.name | quote }}]
+    verbs: [get]

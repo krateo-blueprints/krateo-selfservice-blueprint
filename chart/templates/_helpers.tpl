@@ -1,0 +1,431 @@
+{{/*
+Expand the name of the chart.
+*/}}
+{{- define "selfservice-krateo.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+Fully qualified app name, capped at 63 chars.
+*/}}
+{{- define "selfservice-krateo.fullname" -}}
+{{- $name := default .Chart.Name .Values.nameOverride -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+Common labels.
+*/}}
+{{- define "selfservice-krateo.labels" -}}
+app.kubernetes.io/name: {{ include "selfservice-krateo.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+{{- end -}}
+
+{{/*
+Name of the Vcluster CR (and therefore the vcluster instance + its namespace).
+Derived from instanceName (falls back to the release name).
+Must be a DNS-1123 label.
+*/}}
+{{- define "selfservice-krateo.clusterName" -}}
+{{- $n := default .Release.Name .Values.instanceName -}}
+{{- $n | lower | trunc 40 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+The platform anchor. A platform is recognised ONLY by admin-owned ConfigMaps in the fixed
+namespace krateo-system: selfservice-platform (platform settings) or tenant-onboarding (managed
+onboarding). Tenants can create neither there.
+
+It must never be found through a value of this chart. Tenants hold update/patch on this CR, and
+every admin-owned input (the platform settings, the plan sources, the registry-pull Secret the
+child copies) is addressed by namespace: a CR-supplied namespace would let a tenant point the
+chart at a namespace with none of them, drop the whole admin overlay (tenant isolation
+included), and have the chart read and copy any Secret its controller can read into the child.
+So on a platform the broker namespace IS krateo-system, and parentBrokerNamespace in the CR is
+read only by a standalone install, which has no platform to protect.
+*/}}
+{{- define "selfservice-krateo.onPlatform" -}}
+{{- if or (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") (lookup "v1" "ConfigMap" "krateo-system" "tenant-onboarding") -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+One key of the platform's ConfigMap: (list <root> <the ConfigMap's data> <key>). The key must be declared
+in files/platform-keys.yaml (a name, or a pattern's prefix), or the render fails: the chart cannot read a
+key that file does not list. Empty when the ConfigMap has no such key.
+*/}}
+{{- define "selfservice-krateo.platformKey" -}}
+{{- $root := index . 0 -}}
+{{- $key := index . 2 -}}
+{{- $decl := $root.Files.Get "files/platform-keys.yaml" | fromYaml -}}
+{{- $declared := hasKey ($decl.keys | default dict) $key -}}
+{{- range ($decl.patterns | default list) -}}
+{{-   if hasPrefix .prefix $key -}}{{- $declared = true -}}{{- end -}}
+{{- end -}}
+{{- if not $declared -}}
+{{-   fail (printf "selfservice-platform key %q is read by the chart but not declared in files/platform-keys.yaml" $key) -}}
+{{- end -}}
+{{- index (index . 1 | default dict) $key | default "" | toString -}}
+{{- end -}}
+
+{{- define "selfservice-krateo.brokerNamespace" -}}
+{{- if include "selfservice-krateo.onPlatform" . -}}krateo-system{{- else -}}{{ (.Values.childKrateo.agents | default dict).parentBrokerNamespace | default "krateo-system" }}{{- end -}}
+{{- end -}}
+
+{{/*
+Platform settings (selfservice-krateo.applyPlatform). Every template calls this first; it
+mutates .Values in place and is idempotent, so file render order does not matter.
+
+1. <broker namespace>/selfservice-platform (an admin-owned ConfigMap on the parent) holds
+   the settings that belong to the platform, not to a tenant:
+     ingress-domain, cluster-issuer, gateway-class  -> childKrateo.ingress.*
+     llm-gateway-url                                 -> childKrateo.agents.llmGatewayUrl
+     agents-enabled ("true"/"false")                 -> childKrateo.agents.enabled
+     sso-federation ("true"/"false")                 -> childKrateo.ssoFederation.enabled
+     registry-pull-secret, registry-pull-secret-key  -> childKrateo.agents.registryPull (see below)
+     tenant-isolation (JSON object)                  -> merged over the tenantIsolation defaults
+   With the ConfigMap in place a tenant request needs no platform knowledge and no secret:
+   instanceName and childAdmin are enough (instanceName alone with parent SSO on).
+
+   Per-deployment settings (ingress.domain/clusterIssuer/gatewayClassName, agents.llmGatewayUrl/
+   clientKey/keySecretName/parentBrokerNamespace/plan, agents.registryPull.secretName/
+   secretNamespace/secretKey, tenantIsolation). Tenants hold update/patch on this CR, so ON A PLATFORM
+   (selfservice-krateo.onPlatform) the CR never supplies them: each takes the platform key when
+   present, else the chart default. The chart defaults are repeated here because a template
+   cannot tell the chart's values.yaml apart from the CR's values (both arrive merged in
+   .Values, and .Files does not serve values.yaml); tests/platform_class_b_defaults_test.yaml and
+   tests/standalone_class_b_test.yaml pin them to values.yaml. A STANDALONE install (no
+   platform) keeps taking them from the CR, a key present in a selfservice-platform ConfigMap
+   in its broker namespace still winning. On a platform the Secret the child's pull token is
+   copied from is therefore the platform's alone: name from registry-pull-secret (none => no
+   copy), namespace the broker namespace, data key from registry-pull-secret-key (default
+   token), since a CR value would let a tenant name any Secret in the cluster.
+
+   Platform-owned fields (top level: vcluster, nameOverride, global; childKrateo: releaseName,
+   namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart/identityChart/keystoneImage, agents.registryPull
+   repo/username, agents.kagentSettle.image) are not handled here: the CRD refuses a CR that
+   sets them (x-kubernetes-validations in values.schema.json), so they always come from the
+   blueprint release's values.yaml.
+   childKrateo.telemetryGateway is platform-owned too, and handled below (platform key telemetry-gateway).
+
+2. childKrateo.agents.clientKey, when empty and agents are enabled, is generated: 48 random
+   characters, kept in the host-namespace Secret <cluster>-llm-client and reused from there
+   on every later render (lookup), so the key is stable for the life of the tenant.
+   _clientKeyManaged tells vcluster.yaml to emit that Secret.
+*/}}
+{{- define "selfservice-krateo.applyPlatform" -}}
+{{- $v := .Values -}}
+{{- if not (hasKey $v "_platformApplied") -}}
+{{-   $ck := $v.childKrateo -}}
+{{-   $agents := $ck.agents -}}
+{{-   $onPlatform := include "selfservice-krateo.onPlatform" . -}}
+{{-   $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
+{{-   $_ := set $agents "parentBrokerNamespace" $brokerNs -}}
+{{-   $p := dict -}}
+{{-   with (lookup "v1" "ConfigMap" $brokerNs "selfservice-platform") -}}
+{{-     $p = .data | default dict -}}
+{{-   end -}}
+{{-   if $onPlatform -}}
+{{/*    Per-deployment settings: platform key, else chart default (values.yaml), never the CR. */}}
+{{-     $_ := set $ck.ingress "domain" (include "selfservice-krateo.platformKey" (list $ $p "ingress-domain") | default "") -}}
+{{-     $_ := set $ck.ingress "clusterIssuer" (include "selfservice-krateo.platformKey" (list $ $p "cluster-issuer") | default "") -}}
+{{-     $_ := set $ck.ingress "gatewayClassName" (include "selfservice-krateo.platformKey" (list $ $p "gateway-class") | default "agentgateway") -}}
+{{-     $_ := set $agents "llmGatewayUrl" (include "selfservice-krateo.platformKey" (list $ $p "llm-gateway-url") | default "") -}}
+{{-     $_ := set $agents "clientKey" "" -}}
+{{-     $_ := set $agents "keySecretName" "llm-gateway-key" -}}
+{{-     $_ := set $agents "plan" "trial" -}}
+{{-     $_ := set $agents.registryPull "secretName" (include "selfservice-krateo.platformKey" (list $ $p "registry-pull-secret") | default "") -}}
+{{-     $_ := set $agents.registryPull "secretNamespace" $brokerNs -}}
+{{-     $_ := set $agents.registryPull "secretKey" (include "selfservice-krateo.platformKey" (list $ $p "registry-pull-secret-key") | default "token") -}}
+{{-   else -}}
+{{-     with (include "selfservice-krateo.platformKey" (list $ $p "ingress-domain")) }}{{ $_ := set $ck.ingress "domain" . }}{{ end -}}
+{{-     with (include "selfservice-krateo.platformKey" (list $ $p "cluster-issuer")) }}{{ $_ := set $ck.ingress "clusterIssuer" . }}{{ end -}}
+{{-     with (include "selfservice-krateo.platformKey" (list $ $p "gateway-class")) }}{{ $_ := set $ck.ingress "gatewayClassName" . }}{{ end -}}
+{{-     with (include "selfservice-krateo.platformKey" (list $ $p "llm-gateway-url")) }}{{ $_ := set $agents "llmGatewayUrl" . }}{{ end -}}
+{{-     with (include "selfservice-krateo.platformKey" (list $ $p "registry-pull-secret")) }}{{ $_ := set $agents.registryPull "secretName" . }}{{ end -}}
+{{-   end -}}
+{{-   with (include "selfservice-krateo.platformKey" (list $ $p "agents-enabled")) }}{{ $_ := set $agents "enabled" (eq . "true") }}{{ end -}}
+{{-   with (include "selfservice-krateo.platformKey" (list $ $p "sso-federation")) }}{{ $_ := set $ck.ssoFederation "enabled" (eq . "true") }}{{ end -}}
+{{/*  Telemetry gateway: platform-owned. The platform key telemetry-gateway ("true"/"false") wins. On a
+      platform the CR never supplies it (the schema also refuses a CR that sets it): absent key => off.
+      A standalone install without the key keeps the chart value (default false). */}}
+{{-   $tgKey := include "selfservice-krateo.platformKey" (list $ $p "telemetry-gateway") -}}
+{{-   if not (has $tgKey (list "" "true" "false")) -}}
+{{-     fail (printf "selfservice-platform key telemetry-gateway must be \"true\" or \"false\", got %q" $tgKey) -}}
+{{-   end -}}
+{{-   $tg := $ck.telemetryGateway | default dict -}}
+{{-   if $onPlatform -}}
+{{-     $_ := set $tg "enabled" (eq $tgKey "true") -}}
+{{-   else if $tgKey -}}
+{{-     $_ := set $tg "enabled" (eq $tgKey "true") -}}
+{{-   end -}}
+{{/*  The host DNS the child's CoreDNS forwards the gateway's name to: an explicit platform key, required
+      when the flag is on, never looked up (blueprint lookups stay anchored in krateo-system). */}}
+{{-   $tgIP := include "selfservice-krateo.platformKey" (list $ $p "telemetry-gateway-dns-ip") | trim -}}
+{{-   if $tg.enabled -}}
+{{-     if not (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$" $tgIP) -}}
+{{-       fail (printf "the telemetry gateway is on, so krateo-system/selfservice-platform must carry telemetry-gateway-dns-ip: the IPv4 address of the host cluster's DNS service (kubectl get svc -n kube-system kube-dns -o jsonpath='{.spec.clusterIP}'), got %q" $tgIP) -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $_ := set $tg "dnsIP" $tgIP -}}
+{{-   $_ := set $ck "telemetryGateway" $tg -}}
+{{/*  tenantIsolation is per-deployment too. On a platform it is the platform's tenant-isolation
+      JSON merged over the CHART DEFAULTS, never over the CR: merged over the CR, any key the
+      JSON does not name (enabled, allowedNamespaces, ...) would stay the tenant's. A standalone
+      install keeps the CR, a tenant-isolation key in its broker namespace still merged over it. */}}
+{{-   if $onPlatform -}}
+{{-     $ti := include "selfservice-krateo.tenantIsolationDefaults" . | fromYaml -}}
+{{-     with (include "selfservice-krateo.platformKey" (list $ $p "tenant-isolation")) }}{{ $ti = mergeOverwrite $ti (fromJson .) }}{{ end -}}
+{{-     $_ := set $v "tenantIsolation" $ti -}}
+{{-   else -}}
+{{-     with (include "selfservice-krateo.platformKey" (list $ $p "tenant-isolation")) }}{{ $_ := mergeOverwrite $v.tenantIsolation (fromJson .) }}{{ end -}}
+{{-   end -}}
+{{-   if and $agents.enabled (not $agents.clientKey) -}}
+{{-     $name := printf "%s-llm-client" (include "selfservice-krateo.clusterName" .) -}}
+{{-     $key := "" -}}
+{{-     with (lookup "v1" "Secret" .Release.Namespace $name) -}}
+{{-       $key = (index (.data | default dict) "apiKey") | default "" | b64dec -}}
+{{-     end -}}
+{{-     $_ := set $agents "clientKey" ($key | default (randAlphaNum 48)) -}}
+{{-     $_ := set $agents "_clientKeyManaged" true -}}
+{{-   end -}}
+{{-   $_ := set $v "_platformApplied" true -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Chart defaults of tenantIsolation, for the platform branch of applyPlatform. A template cannot
+read the chart's values.yaml apart from the CR's values (both arrive merged in .Values), so this
+REPEATS chart/values.yaml tenantIsolation: change both. tests/standalone_tenant_isolation_test.yaml
+pins values.yaml and tests/platform_tenant_isolation_test.yaml pins this copy to the same values.
+*/}}
+{{- define "selfservice-krateo.tenantIsolationDefaults" -}}
+enabled: true
+allowedNamespaces:
+  - krateo-system
+podCIDRs: []
+serviceCIDRs: []
+nodeCIDRs: []
+apiServerCIDRs: []
+dnsCIDRs: []
+nodeResolverCIDRs: []
+internetEgressTCPPorts:
+  - 443
+parentGateway:
+  namespace: krateo-system
+  name: krateo-gateway
+edgeControlPlane:
+  namespace: krateo-system
+  podLabels:
+    app.kubernetes.io/name: agentgateway
+  port: 9978
+{{- end -}}
+
+{{/*
+The tenant's LLM credit plan, from what the tenant cannot edit. Tenants hold update/patch on
+this CR (composition.krateo.io), so its childKrateo.agents.plan would let them grant
+themselves a bigger plan. In order:
+  - the namespace annotation llm.krateo.io/plan (a namespace an admin made by hand);
+  - <broker namespace>/tenant-plans[<namespace>] (per-tenant overrides, admin-written);
+  - <broker namespace>/tenant-onboarding default-llm-plan (deploy-time config).
+On a platform (selfservice-krateo.onPlatform) the CR is ignored outright and an empty result
+means trial. Only a standalone install, with no platform around it, takes the CR's value, then
+trial. Tenants cannot annotate their own namespace: a namespace is cluster-scoped and tenants
+hold only a namespaced Role.
+The plan is not read from an annotation onboarding stamps: a Kyverno-generated namespace has
+its metadata rewritten on every synchronize.
+Used by vcluster.yaml (the gateway key's plan, the trial card) and llm-budget-alert.yaml, so
+the credit bucket and the budget alert can never disagree.
+*/}}
+{{- define "selfservice-krateo.plan" -}}
+{{- $agents := .Values.childKrateo.agents | default dict -}}
+{{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
+{{- $nsAnn := dict -}}
+{{- with (lookup "v1" "Namespace" "" .Release.Namespace) -}}
+{{-   $nsAnn = .metadata.annotations | default dict -}}
+{{- end -}}
+{{- $tenantPlans := dict -}}
+{{- with (lookup "v1" "ConfigMap" $brokerNs "tenant-plans") -}}
+{{-   $tenantPlans = .data | default dict -}}
+{{- end -}}
+{{- $onboarding := lookup "v1" "ConfigMap" $brokerNs "tenant-onboarding" -}}
+{{- $central := (index $nsAnn "llm.krateo.io/plan") | default (index $tenantPlans .Release.Namespace) | default (index (($onboarding | default dict).data | default dict) "default-llm-plan") -}}
+{{- if include "selfservice-krateo.onPlatform" . -}}
+{{-   $central | default "trial" -}}
+{{- else -}}
+{{-   $central | default $agents.plan | default "trial" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+When the tenant's trial ends, or nothing when the tenant is not on a trial. Computed exactly as
+the trial-reaper computes the deadline it enforces: the namespace's creationTimestamp + the
+namespace annotation trial.krateo.io/duration-hours, else tenant-onboarding trial-duration-hours
+when the plan is trial.
+Used by vcluster.yaml (the child's countdown card) and ingress.yaml (the composition's status),
+so the two can never show different deadlines.
+*/}}
+{{- define "selfservice-krateo.trialExpires" -}}
+{{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
+{{- $nsAnn := dict -}}
+{{- $nsCreated := "" -}}
+{{- with (lookup "v1" "Namespace" "" .Release.Namespace) -}}
+{{-   $nsAnn = .metadata.annotations | default dict -}}
+{{-   $nsCreated = .metadata.creationTimestamp | default "" -}}
+{{- end -}}
+{{- $onboarding := lookup "v1" "ConfigMap" $brokerNs "tenant-onboarding" -}}
+{{- $trialHours := (index $nsAnn "trial.krateo.io/duration-hours") | default "" -}}
+{{- if and (not $trialHours) (eq (include "selfservice-krateo.plan" .) "trial") -}}
+{{-   $trialHours = (index (($onboarding | default dict).data | default dict) "trial-duration-hours") | default "" -}}
+{{- end -}}
+{{- if and $trialHours $nsCreated -}}
+{{-   $created := toDate "2006-01-02T15:04:05Z07:00" (toString $nsCreated) -}}
+{{-   dateInZone "2006-01-02T15:04:05Z" (dateModify (printf "+%sh" (toString $trialHours)) $created) "UTC" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Parent SSO (gate 1): a child's portal signs its users in through the PARENT platform's Keycloak,
+as a public OIDC client with PKCE, so the child stores no credential of the parent's.
+
+Platform-owned, end to end. The switch and every setting come from the admin-owned ConfigMap
+krateo-system/selfservice-platform, looked up in the FIXED namespace krateo-system (never the
+broker namespace, which a standalone CR may choose), and never from .Values: tenants hold
+update/patch on this CR, and a CR value would let them turn the feature on or point the child at
+an issuer of their choosing. Keys:
+  parent-sso-enabled               "true" turns it on; absent or "false" leaves the render exactly
+                                   as without the feature (tests/parent_sso_off_*_test.yaml).
+  parent-sso-issuer                the parent realm's public issuer URL (https, no trailing slash);
+                                   the child authn reads <issuer>/.well-known/openid-configuration.
+  parent-sso-realm                 the parent realm the client and group are created in.
+  parent-sso-client-configuration  name of the KeycloakClientConfiguration in krateo-system.
+  parent-sso-group-configuration   name of the KeycloakGroupConfiguration in krateo-system.
+  The keycloak-config-kog Configurations above create the client and the group. Adding the tenant
+  to the group is the identity-lifecycle GroupMembership's job, through its OWN service-account
+  client, distinct from keycloak-config-kog's:
+  parent-sso-hook-url              Keycloak base URL the identity-lifecycle controller calls.
+  parent-sso-hook-realm            the realm of that client and of the tenant's user.
+  parent-sso-hook-client-id        that client's id (realm-management view-users, manage-users).
+  parent-sso-hook-secret           Secret in krateo-system holding that client's secret.
+  parent-sso-hook-secret-key       data key in that Secret.
+All keys are required once the switch is on: nothing here falls back to a chart default.
+
+Names. owner is the host namespace without its tenant- prefix: the namespace is the only tenant
+identity this chart cannot be lied to about. group and clientId EMBED the owner, so a tenant that
+names an instance after another tenant still lands in its own names. owner and instanceName are
+joined by ".", which neither may contain (each must be a DNS label): joined by "-", owner a +
+instance b-c and owner a-b + instance c would both give child-a-b-c, handing one tenant's user the
+other's group and client. With "." they give child-a.b-c and child-a-b.c.
+
+Emits the resolved settings as YAML (fromYaml it), or nothing when the switch is off.
+Used by parent-sso.yaml (parent side) and vcluster.yaml (the child's OIDCConfig).
+*/}}
+{{- define "selfservice-krateo.parentSSO" -}}
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $switch := include "selfservice-krateo.platformKey" (list $ $p "parent-sso-enabled") | default "" | toString -}}
+{{- if not (has $switch (list "" "true" "false")) -}}
+{{-   fail (printf "krateo-system/selfservice-platform parent-sso-enabled must be \"true\" or \"false\", got %q" $switch) -}}
+{{- end -}}
+{{- if eq $switch "true" -}}
+{{-   $dns := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" -}}
+{{-   $ns := .Release.Namespace -}}
+{{-   if not (hasPrefix "tenant-" $ns) -}}
+{{-     fail (printf "parent SSO: the host namespace must be tenant-<owner>, got %q" $ns) -}}
+{{-   end -}}
+{{-   $owner := trimPrefix "tenant-" $ns -}}
+{{-   if not (regexMatch $dns $owner) -}}
+{{-     fail (printf "parent SSO: owner %q (from namespace %q) must be a DNS label: a-z, 0-9 and -, no ." $owner $ns) -}}
+{{-   end -}}
+{{-   $instance := required "parent SSO: instanceName is required" .Values.instanceName -}}
+{{-   if not (regexMatch $dns $instance) -}}
+{{-     fail (printf "parent SSO: instanceName %q must be a DNS label: a-z, 0-9 and -, no . (it is joined to the owner with .)" $instance) -}}
+{{-   end -}}
+{{-   $domain := .Values.childKrateo.ingress.domain | default "" -}}
+{{-   if not $domain -}}
+{{-     fail "parent SSO needs the platform's ingress-domain in krateo-system/selfservice-platform: the client's redirect URI is the child portal's hostname" -}}
+{{-   end -}}
+{{-   $get := dict -}}
+{{-   range $k := list "issuer" "realm" "client-configuration" "group-configuration" "hook-url" "hook-realm" "hook-client-id" "hook-secret" "hook-secret-key" -}}
+{{-     $val := include "selfservice-krateo.platformKey" (list $ $p (printf "parent-sso-%s" $k)) | default "" | toString -}}
+{{-     if not $val -}}
+{{-       fail (printf "parent SSO is on but krateo-system/selfservice-platform has no parent-sso-%s" $k) -}}
+{{-     end -}}
+{{-     $_ := set $get $k $val -}}
+{{-   end -}}
+{{-   $issuer := trimSuffix "/" (index $get "issuer") -}}
+{{-   if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%-]+)*$" $issuer) -}}
+{{-     fail (printf "krateo-system/selfservice-platform parent-sso-issuer must be an https URL, got %q" $issuer) -}}
+{{-   end -}}
+{{-   if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%-]+)*/?$" (index $get "hook-url")) -}}
+{{-     fail (printf "krateo-system/selfservice-platform parent-sso-hook-url must be an http(s) URL, got %q" (index $get "hook-url")) -}}
+{{-   end -}}
+{{-   range $k := list "realm" "hook-realm" "hook-client-id" "hook-secret-key" -}}
+{{-     if not (regexMatch "^[A-Za-z0-9._-]+$" (index $get $k)) -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-%s may contain only letters, digits, ., _ and -, got %q" $k (index $get $k)) -}}
+{{-     end -}}
+{{-   end -}}
+{{-   range $k := list "client-configuration" "group-configuration" "hook-secret" -}}
+{{-     if not (regexMatch "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$" (index $get $k)) -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-%s must be a Kubernetes object name, got %q" $k (index $get $k)) -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $portal := printf "https://%s.%s" $instance $domain -}}
+owner: {{ $owner | quote }}
+instance: {{ $instance | quote }}
+group: {{ printf "child:%s.%s:member" $owner $instance | quote }}
+clientId: {{ printf "child-%s.%s" $owner $instance | quote }}
+objectName: {{ printf "child-%s.%s" $owner $instance | quote }}
+redirectURI: {{ printf "%s/auth?kind=oidc" $portal | quote }}
+webOrigin: {{ $portal | quote }}
+issuer: {{ $issuer | quote }}
+realm: {{ index $get "realm" | quote }}
+clientConfiguration: {{ index $get "client-configuration" | quote }}
+groupConfiguration: {{ index $get "group-configuration" | quote }}
+hookURL: {{ index $get "hook-url" | quote }}
+hookRealm: {{ index $get "hook-realm" | quote }}
+hookClientID: {{ index $get "hook-client-id" | quote }}
+hookSecret: {{ index $get "hook-secret" | quote }}
+hookSecretKey: {{ index $get "hook-secret-key" | quote }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the child's control plane keeps its data in etcd, else empty.
+
+What the namespace already holds decides; the CR's `datastore` only chooses for a child that has no
+control plane yet. A switch deletes the other store's StatefulSet and its disk, and the CR can't be
+trusted to remember: a write through an older served version of the composition, which lacks the
+field, prunes it. So:
+  - <child>-etcd exists                 -> etcd;
+  - <child> exists as a StatefulSet     -> sqlite (a child on etcd has a Deployment instead);
+  - both exist                          -> refuse to render: one of them would be deleted;
+  - neither                             -> the CR's datastore, sqlite when it has none.
+A CR without `datastore` follows what exists. A CR that names the OTHER store is refused, so that it
+never says one thing while the child runs another: the render fails and nothing in the child changes.
+A COLLECTION read, like the node and policy lookups in vcluster.yaml and for their reason (a named
+lookup would be granted write verbs). It fails the render when it is forbidden, and is empty only in a
+render with no cluster.
+*/}}
+{{- define "selfservice-krateo.etcd" -}}
+{{- $cluster := include "selfservice-krateo.clusterName" . -}}
+{{- $hasSqlite := false -}}
+{{- $hasEtcd := false -}}
+{{- range (lookup "apps/v1" "StatefulSet" .Release.Namespace "").items | default list -}}
+{{-   if eq .metadata.name $cluster -}}{{- $hasSqlite = true -}}{{- end -}}
+{{-   if eq .metadata.name (printf "%s-etcd" $cluster) -}}{{- $hasEtcd = true -}}{{- end -}}
+{{- end -}}
+{{- if and $hasSqlite $hasEtcd -}}
+{{-   fail (printf "namespace %s holds both a SQLite control plane (StatefulSet %s) and an etcd one (StatefulSet %s-etcd): rendering either would delete the other's disk. Find out which one is the child's and remove the other by hand." .Release.Namespace $cluster $cluster) -}}
+{{- end -}}
+{{- $asked := .Values.datastore | default "" -}}
+{{- $runs := ternary "etcd" (ternary "sqlite" "" $hasSqlite) $hasEtcd -}}
+{{- if and $asked $runs (ne $asked $runs) -}}
+{{-   fail (printf "datastore is %q but this child runs on %s: the store is chosen when a child is created and can't be changed. Set datastore to %q, or remove it." $asked $runs $runs) -}}
+{{- end -}}
+{{- if or $hasEtcd (and (not $hasSqlite) (eq (.Values.datastore | default "sqlite") "etcd")) -}}true{{- end -}}
+{{- end -}}

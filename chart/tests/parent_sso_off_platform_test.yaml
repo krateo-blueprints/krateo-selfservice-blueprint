@@ -1,0 +1,78 @@
+# Parent SSO (gate 1) OFF renders byte-identically to the chart before it existed.
+#
+# The snapshot in __snapshot__/ was recorded from main at 1961fff (0.2.57), BEFORE parent SSO was
+# added, and is committed unchanged: if the switch-off render drifts by one byte, this fails.
+# Never refresh it with `helm unittest -u` to make a parent-SSO change pass.
+#
+# A platform whose selfservice-platform ConfigMap carries every parent-sso-* key except the
+# switch, which is "false": the keys alone must change nothing.
+suite: parent SSO off, on a platform, renders as before
+chart:
+  version: 0.0.0
+templates:
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "false"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin
+        parent-sso-hook-url: https://keycloak.cmp.example.test
+        parent-sso-hook-realm: krateo
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: renders the Vcluster as before
+    template: templates/vcluster.yaml
+    asserts:
+      - matchSnapshot: {}
+  - it: renders the edge as before
+    template: templates/ingress.yaml
+    asserts:
+      - matchSnapshot: {}
+  # The child admin rule with parent SSO off is the one before parent SSO existed: username and
+  # password required, same errors (vcluster.yaml; the schema no longer requires them because it
+  # cannot see the platform's switch).
+  - it: still requires childAdmin.password, with the same error
+    template: templates/vcluster.yaml
+    set:
+      childAdmin.password: ""
+    asserts:
+      - failedTemplate: {errorPattern: 'childAdmin\.password is required$'}
+  - it: still requires childAdmin.username, with the same error
+    template: templates/vcluster.yaml
+    set:
+      childAdmin.username: ""
+    asserts:
+      - failedTemplate: {errorPattern: 'childAdmin\.username is required$'}
+  - it: still requires a child admin when childAdmin is left out
+    template: templates/vcluster.yaml
+    set:
+      childAdmin: null
+    asserts:
+      - failedTemplate: {errorPattern: 'childAdmin\.username is required$'}

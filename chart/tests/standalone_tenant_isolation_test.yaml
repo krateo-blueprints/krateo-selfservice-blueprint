@@ -1,0 +1,145 @@
+# A standalone install (no platform ConfigMaps in krateo-system) takes tenantIsolation from the CR.
+#
+# The defaults test also pins chart/values.yaml tenantIsolation to the values that
+# platform_tenant_isolation_test.yaml asserts for selfservice-krateo.tenantIsolationDefaults (the
+# copy the platform branch merges over), so the two cannot drift apart unnoticed.
+suite: a standalone install honours the CR's tenant isolation
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.ingress.domain: cr.example
+  childKrateo.ingress.clusterIssuer: cr-issuer
+  tenantIsolation.podCIDRs: [10.0.0.0/14]
+  tenantIsolation.nodeResolverCIDRs: [169.254.169.254/32]
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+tests:
+  - it: takes enabled false from the CR
+    set:
+      tenantIsolation.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: takes the CR's extra namespace
+    set:
+      tenantIsolation.allowedNamespaces: [krateo-system, cr-ns]
+    asserts:
+      - lengthEqual: {path: 'spec.ingress[1].from', count: 2}
+      - equal: {path: 'spec.ingress[1].from[1].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]', value: cr-ns}
+
+  - it: limits internet egress to HTTPS by default, with no effect on DNS
+    set:
+      tenantIsolation.podCIDRs: [10.0.0.0/14]
+      tenantIsolation.serviceCIDRs: [10.4.0.0/20]
+      tenantIsolation.nodeCIDRs: [10.128.0.0/20]
+    asserts:
+      - equal:
+          path: 'spec.egress[-1:].ports'
+          value:
+            - protocol: TCP
+              port: 443
+      - contains:
+          path: spec.egress[1].ports
+          content: {protocol: UDP, port: 53}
+
+  - it: takes other ports from the CR when no platform is around
+    set:
+      tenantIsolation.podCIDRs: [10.0.0.0/14]
+      tenantIsolation.internetEgressTCPPorts: [443, 8443]
+    asserts:
+      - lengthEqual: {path: 'spec.egress[-1:].ports', count: 2}
+      - equal: {path: 'spec.egress[-1:].ports[1].port', value: 8443}
+
+  - it: an empty list allows every port
+    set:
+      tenantIsolation.podCIDRs: [10.0.0.0/14]
+      tenantIsolation.internetEgressTCPPorts: []
+    asserts:
+      - notExists: {path: 'spec.egress[-1:].ports'}
+
+  - it: a port limit without the node resolver fails the render, because no child could resolve a name
+    set:
+      tenantIsolation.nodeResolverCIDRs: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "tenantIsolation.nodeResolverCIDRs is required when internetEgressTCPPorts limits internet egress"
+
+  - it: dnsCIDRs does not stand in for the node resolver
+    set:
+      tenantIsolation.dnsCIDRs: [10.4.0.10/32, 169.254.20.10/32]
+      tenantIsolation.nodeResolverCIDRs: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "tenantIsolation.nodeResolverCIDRs is required"
+
+  - it: allows the node resolver on port 53 only, keeping it out of the internet rule
+    set:
+      tenantIsolation.nodeResolverCIDRs: [169.254.169.254/32]
+    asserts:
+      - contains:
+          path: spec.egress[1].to
+          content:
+            ipBlock:
+              cidr: 169.254.169.254/32
+      - contains: {path: 'spec.egress[1].ports', content: {protocol: UDP, port: 53}}
+      - contains: {path: 'spec.egress[1].ports', content: {protocol: TCP, port: 53}}
+      - lengthEqual: {path: 'spec.egress[1].ports', count: 2}
+
+  - it: needs no node resolver when every port stays open
+    set:
+      tenantIsolation.nodeResolverCIDRs: []
+      tenantIsolation.internetEgressTCPPorts: []
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: the legacy ingress-only mode needs no node resolver
+    set:
+      tenantIsolation.podCIDRs: []
+      tenantIsolation.nodeResolverCIDRs: []
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: with no CR override renders the values.yaml defaults (the same the platform default copy holds)
+    asserts:
+      - lengthEqual: {path: 'spec.ingress[1].from', count: 1}
+      - equal: {path: 'spec.ingress[1].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]', value: krateo-system}
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: krateo-system
+                podSelector:
+                  matchLabels:
+                    gateway.networking.k8s.io/gateway-name: krateo-gateway
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: krateo-system
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: agentgateway
+            ports:
+              - protocol: TCP
+                port: 9978

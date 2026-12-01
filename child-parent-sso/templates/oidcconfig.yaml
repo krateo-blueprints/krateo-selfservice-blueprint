@@ -1,0 +1,31 @@
+{{/*
+The child authn's OIDCConfig for the parent Keycloak. authn reads config CRs only in its own
+namespace, krateo-system in a child, which is this release's namespace.
+
+No clientSecret, by design: the parent client is public, so authn sends no client_secret and
+refuses a sign-in without a PKCE verifier (authn >= 0.36.0). The values schema has no field for
+one. allowedGroups is required: without it every user of the parent realm could sign in.
+*/}}
+{{- $issuer := required "issuer is required" .Values.issuer -}}
+{{- $groups := .Values.allowedGroups | default list -}}
+{{- if not $groups -}}
+{{-   fail "allowedGroups is required: without it every user of the parent realm could sign in" -}}
+{{- end -}}
+apiVersion: oidc.authn.krateo.io/v1alpha1
+kind: OIDCConfig
+metadata:
+  name: parent-sso
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  discoveryURL: {{ printf "%s/.well-known/openid-configuration" $issuer | quote }}
+  issuer: {{ $issuer | quote }}
+  clientID: {{ required "clientID is required" .Values.clientID | quote }}
+  redirectURI: {{ required "redirectURI is required" .Values.redirectURI | quote }}
+  allowedGroups:
+    {{- range $groups }}
+    - {{ . | quote }}
+    {{- end }}

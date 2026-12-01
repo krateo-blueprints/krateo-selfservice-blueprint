@@ -1,0 +1,15 @@
+# Set by selfservice-krateo (chart/templates/vcluster.yaml) from the platform's settings; there is
+# no meaningful default, and the render fails without them.
+
+# The parent realm's issuer (https, no trailing slash). authn discovers its endpoints from
+# <issuer>/.well-known/openid-configuration and checks the ID token's iss against it.
+issuer: ""
+# The parent Keycloak client, public: there is no client secret, here or anywhere.
+clientID: ""
+# Exactly the redirect URI registered on the parent client: https://<instance>.<domain>/auth?kind=oidc
+redirectURI: ""
+# Only members of these groups may sign in (authn 403 GroupNotAllowed otherwise).
+allowedGroups: []
+# Members of these groups are admins of this child (ClusterRoleBinding to cluster-admin, inside the
+# child vcluster only). The exact group strings the parent ID token carries. Empty => no binding.
+adminGroups: []

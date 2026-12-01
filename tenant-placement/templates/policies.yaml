@@ -1,0 +1,117 @@
+{{/*
+Trusted-tenant placement (docs/trusted-tenant-placement.md).
+
+The designation is the admin-owned ConfigMap {{ .Values.trustConfigMap.namespace }}/{{ .Values.trustConfigMap.name }}:
+one key per trusted tenant host namespace. That tenant's pool nodes carry the label and the taint
+krateo.io/trusted-tenant=<namespace>:NoSchedule. With no ConfigMap, or an empty one, both policies
+do nothing.
+
+vcluster cannot hold this boundary: a synced pod's nodeSelector, affinity and tolerations come from
+the pod spec the tenant writes inside the child. So it is held here, at host admission, where the
+tenant has no rights.
+*/}}
+{{- $cm := .Values.trustConfigMap }}
+# Pin: every pod created in a trusted tenant's host namespace goes to that tenant's pool and only
+# there. The nodeSelector is overwritten (not merged) and any affinity is removed, so nothing the
+# tenant wrote can widen placement. The pool's toleration is added, once, so the pods can land on
+# it: the policy is reinvoked after later mutations, so every patch here must be idempotent.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: krateo-trusted-tenant-pin
+spec:
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: in-trusted-namespace
+      expression: "params != null && has(params.data) && request.namespace in params.data"
+  failurePolicy: Fail
+  reinvocationPolicy: IfNeeded
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [
+            JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"krateo.io/trusted-tenant": request.namespace}}
+          ]
+          + (has(object.spec.affinity) ? [JSONPatch{op: "remove", path: "/spec/affinity"}] : [])
+          + (has(object.spec.tolerations)
+              ? (object.spec.tolerations.exists(t, has(t.key) && t.key == "krateo.io/trusted-tenant" && has(t.value) && t.value == request.namespace)
+                  ? []
+                  : [JSONPatch{op: "add", path: "/spec/tolerations/-", value: Object.spec.tolerations{key: "krateo.io/trusted-tenant", operator: "Equal", value: request.namespace, effect: "NoSchedule"}}])
+              : [JSONPatch{op: "add", path: "/spec/tolerations", value: [Object.spec.tolerations{key: "krateo.io/trusted-tenant", operator: "Equal", value: request.namespace, effect: "NoSchedule"}]}])
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: krateo-trusted-tenant-pin
+spec:
+  policyName: krateo-trusted-tenant-pin
+  paramRef:
+    name: {{ $cm.name }}
+    namespace: {{ $cm.namespace }}
+    parameterNotFoundAction: Allow
+---
+# Guard: keeps the pool a single tenant's. It reads NO ConfigMap — it constrains only
+# tenant-originated pods, structurally, so it is inert for everything else and needs no designation
+# to be safe. A pod is tenant-originated if the vcluster syncer wrote it (it sets
+# vcluster.loft.sh/managed-by on every host pod and the tenant cannot remove it), or its namespace
+# is named tenant-*, or the namespace is labelled krateo.io/tenant=true. A platform pod is none of
+# these, so the matchCondition skips it and the guard never looks at a DaemonSet or any other
+# platform workload — no exemptions, no allowlist, no outage class.
+#
+# The rule: a tenant's pod may tolerate the pool taint krateo.io/trusted-tenant ONLY with the
+# value equal to its own namespace (its own pool, which the pin policy adds for a designated
+# tenant and which is inert for everyone else), and may never carry a blanket toleration
+# (operator Exists with no key), which would tolerate every pool taint. That is exactly what
+# stops tenant B reaching tenant A's pool, whatever B writes in its child, and it does not depend
+# on which tenants are designated. Pinning a designated tenant's own pods to its pool is the pin
+# MutatingAdmissionPolicy's job (fail-closed); the guard does not re-check it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-trusted-tenant-guard
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  failurePolicy: Fail
+  # No matchConditions: params and namespaceObject are NOT in scope there (only object, oldObject,
+  # request, authorizer), so the tenant-originated test — which needs namespaceObject — is a
+  # variable, and an undeclared-variable reference under failurePolicy Fail would deny every pod.
+  variables:
+    - name: isTenant
+      expression: >-
+        (has(object.metadata.labels) && "vcluster.loft.sh/managed-by" in object.metadata.labels)
+        || request.namespace.startsWith("tenant-")
+        || (namespaceObject != null && has(namespaceObject.metadata.labels)
+            && "krateo.io/tenant" in namespaceObject.metadata.labels
+            && namespaceObject.metadata.labels["krateo.io/tenant"] == "true")
+    - name: tolerations
+      expression: "has(object.spec.tolerations) ? object.spec.tolerations : []"
+  validations:
+    - expression: >-
+        !variables.isTenant
+        || variables.tolerations.all(x,
+             !(has(x.operator) && x.operator == "Exists" && (!has(x.key) || x.key == ""))
+             && !(has(x.key) && x.key == "krateo.io/trusted-tenant"
+                  && (!has(x.value) || x.value != request.namespace)))
+      message: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-trusted-tenant-guard
+spec:
+  policyName: krateo-trusted-tenant-guard
+  validationActions: ["Deny"]

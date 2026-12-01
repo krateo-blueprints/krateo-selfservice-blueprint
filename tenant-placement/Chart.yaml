@@ -1,0 +1,17 @@
+apiVersion: v2
+# Trusted-tenant placement: a PLATFORM singleton, installed once on the parent (not per tenant).
+# Two cluster-scoped admission policies keep an admin-designated tenant's pods on that tenant's
+# dedicated node pool, and keep every other tenant's pods off it. See
+# docs/trusted-tenant-placement.md. Released by this repo's release workflow alongside
+# selfservice-krateo.
+name: tenant-placement
+description: Admission policies that confine an admin-designated tenant's pods to its own node pool and keep other tenants off it.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - security
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

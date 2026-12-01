@@ -1,0 +1,40 @@
+# A child runs only the two GitHub controllers publishing needs, so it fits its pod quota. The
+# installer refuses a kinds list without them, so a wrong list fails the child outright.
+suite: a child runs a slim GitHub provider and can still publish
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: narrows the provider to the two kinds publishing needs
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "github-provider-kog:\\n    kinds: \\[Repository, PullRequest\\]"
+
+  - it: turns on the Configurations publishing needs
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "features:\\n(  .*\\n)*  githubProviderKogConfig: true"
+
+  - it: installs an installer that has both
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.experimental.deploy.vcluster.helm[0].chart.version
+          value: "0.3.738"
+
+  - it: ships no GitHub credential in the child
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "git-provider-credentials"

@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""A fake kubectl for the trial-reaper tests: serves and mutates a JSON state file.
+
+State ($FAKE_STATE): {"namespaces": {name: obj}, "secrets": {"ns/name": obj},
+"configmaps": {"ns/name": obj}, "ssk": [obj]}. Every mutating call is appended to $FAKE_LOG.
+Only the calls trial-reaper.sh and trial-teardown.sh make are implemented; anything else
+fails loudly so a script change cannot silently pass.
+"""
+import json, os, sys
+
+state_path, log_path = os.environ["FAKE_STATE"], os.environ["FAKE_LOG"]
+st = json.load(open(state_path))
+args = sys.argv[1:]
+if args[:1] == ["--kubeconfig"]:
+    args = args[2:]
+
+def save():
+    json.dump(st, open(state_path, "w"))
+
+def log(line):
+    open(log_path, "a").write(line + "\n")
+
+def opt(flag, default=None):
+    return args[args.index(flag) + 1] if flag in args else default
+
+def notfound(kind, name):
+    sys.stderr.write('Error from server (NotFound): %s "%s" not found\n' % (kind, name))
+    sys.exit(1)
+
+verb, kind = args[0], args[1]
+name = args[2] if len(args) > 2 and not args[2].startswith("-") else None
+ns = opt("-n")
+out = opt("-o")
+
+if verb == "get" and kind in ("namespaces", "namespace"):
+    if name:
+        o = st["namespaces"].get(name) or notfound("namespaces", name)
+        print(json.dumps(o)); sys.exit(0)
+    sel = opt("-l")
+    items = list(st["namespaces"].values())
+    if sel:
+        k, _, v = sel.partition("=")
+        items = [i for i in items if (i["metadata"].get("labels") or {}).get(k) == v]
+    if out == "name":
+        print("\n".join("namespace/" + i["metadata"]["name"] for i in items)); sys.exit(0)
+    print(json.dumps({"items": items})); sys.exit(0)
+if verb == "get" and kind == "pods":
+    sys.exit(0)
+if kind.startswith("selfservicekrateoes"):
+    if verb == "get":
+        items = [i for i in st.get("ssk", []) if ns is None or i["metadata"]["namespace"] == ns]
+        if out == "json":
+            print(json.dumps({"items": items}))
+        elif items:
+            print("\n".join(i["metadata"]["name"] for i in items))
+        sys.exit(0)
+    if verb == "delete":
+        log("delete ssk %s/%s" % (ns, name)); sys.exit(0)
+if kind == "secret":
+    key = "%s/%s" % (ns, name)
+    if verb == "get":
+        log("get secret %s -o %s" % (key, out))
+        o = st["secrets"].get(key) or notfound("secrets", name)
+        if o.get("_error"):  # injected API error, e.g. Forbidden
+            sys.stderr.write("Error from server (%s): secrets \"%s\" is forbidden\n" % (o["_error"], name)); sys.exit(1)
+        if out == "json":
+            print(json.dumps(o))
+        elif out and out.startswith("jsonpath={.metadata.uid}"):
+            # metadata only, the reaper's person check: uid<TAB>strategy annotation
+            m = o["metadata"]
+            sys.stdout.write("%s\t%s" % (m.get("uid", ""), (m.get("annotations") or {}).get("authn.krateo.io/strategy", "")))
+        sys.exit(0)
+    if verb == "delete":
+        st["secrets"].pop(key, None); save(); log("delete secret " + key); sys.exit(0)
+if kind == "configmap":
+    key = "%s/%s" % (ns, name)
+    if verb == "get":
+        o = st["configmaps"].get(key) or notfound("configmaps", name)
+        if out == "json":
+            print(json.dumps(o)); sys.exit(0)
+        if out and out.startswith("jsonpath={.data."):
+            k = out[len("jsonpath={.data."):-1].replace("\\.", ".")
+            sys.stdout.write((o.get("data") or {}).get(k, "")); sys.exit(0)
+    if verb == "patch":
+        o = st["configmaps"].get(key) or notfound("configmaps", name)
+        o.setdefault("data", {}).update(json.loads(opt("-p"))["data"]); save()
+        log("patch configmap %s %s" % (key, opt("-p"))); sys.exit(0)
+    if verb == "create":
+        lit = opt("--from-literal") or [a for a in args if a.startswith("--from-literal=")][0].split("=", 1)[1]
+        k, _, v = lit.partition("=")
+        st["configmaps"][key] = {"metadata": {"name": name, "namespace": ns}, "data": {k: v}}; save()
+        log("create configmap %s %s" % (key, k)); sys.exit(0)
+if verb == "delete" and kind in ("pvc", "namespace"):
+    log("delete %s %s" % (kind, name or ns)); sys.exit(0)
+sys.stderr.write("fake kubectl: unsupported call: %r\n" % (args,))
+sys.exit(97)

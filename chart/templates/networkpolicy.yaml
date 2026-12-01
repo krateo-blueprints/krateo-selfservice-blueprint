@@ -1,0 +1,263 @@
+{{/*
+Tenant-isolation NetworkPolicy for this child's HOST namespace (.Release.Namespace),
+where the vcluster control plane runs and the syncer places ALL of this child's tenant
+pods. Each child has its own host namespace, so selecting every pod here isolates it
+from sibling children.
+
+The cluster must ENFORCE NetworkPolicy (GKE: Dataplane V2 or the Calico add-on). Without
+enforcement this object is inert.
+
+Two modes:
+
+- tenantIsolation.podCIDRs EMPTY (legacy): Ingress only, from this namespace and from
+  allowedNamespaces. Egress is open. Note that external/LoadBalancer clients are not
+  pod sources, so this mode cuts a LoadBalancer-exposed child off once enforced.
+
+- tenantIsolation.podCIDRs SET (full isolation): Ingress AND Egress.
+    ingress: this namespace; allowedNamespaces (parent controllers); any non-pod source
+             (internet clients, LoadBalancer traffic SNATed to node IPs, health checks),
+             i.e. 0.0.0.0/0 minus pod+service CIDRs, so other tenants' pods are refused.
+    egress:  this namespace; DNS in kube-system; the parent gateway pods (the LLM broker
+             and the parent's public hostnames hairpin to them); the API server
+             (apiServerCIDRs:443, the vcluster syncer needs it); the internet, i.e.
+             0.0.0.0/0 minus pod+service+node CIDRs, so a tenant cannot reach other
+             tenants, parent internals or node ports, on internetEgressTCPPorts only.
+*/}}
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{- if .Values.tenantIsolation.enabled }}
+{{- $ti := .Values.tenantIsolation }}
+{{- $full := not (empty $ti.podCIDRs) }}
+{{- $inExcept := concat ($ti.podCIDRs | default list) ($ti.serviceCIDRs | default list) }}
+{{- $outExcept := concat $inExcept ($ti.nodeCIDRs | default list) }}
+{{- /* A child's CoreDNS runs with dnsPolicy Default, so it forwards to the resolver its NODE uses,
+       which is neither kube-dns nor anything in dnsCIDRs. The all-ports internet rule used to
+       carry that traffic by accident. With a port limit nothing does: the child cannot resolve a
+       name, so it never starts and a running one loses DNS. Refuse the render rather than ship
+       that. An empty internetEgressTCPPorts leaves the old rule in place, so no resolver is
+       needed then. */ -}}
+{{- if and $full $ti.internetEgressTCPPorts (empty $ti.nodeResolverCIDRs) }}
+{{- fail "tenantIsolation.nodeResolverCIDRs is required when internetEgressTCPPorts limits internet egress: list the resolver the cluster's nodes use (169.254.169.254/32 on GKE), or a child's CoreDNS cannot resolve anything" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-tenant-isolation
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  # Every pod in this child's host namespace.
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    {{- if $full }}
+    - Egress
+    {{- end }}
+  ingress:
+    # This child's own pods (control plane <-> synced workloads, in-namespace edge).
+    - from:
+        - podSelector: {}
+    # Parent control-plane / platform namespaces.
+    {{- with $ti.allowedNamespaces }}
+    - from:
+        {{- range . }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+        {{- end }}
+    {{- end }}
+    {{- if $full }}
+    # Non-pod sources: internet clients, LoadBalancer traffic, health checks.
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $inExcept | nindent 14 }}
+  egress:
+    - to:
+        - podSelector: {}
+    # Cluster DNS: the kube-dns pods, plus the DNS addresses themselves. With NodeLocal
+    # DNSCache (GKE) the kube-dns IP is answered by a host-network cache on the node,
+    # without DNAT, so the pod selector alone never matches and every lookup times out.
+    # nodeResolverCIDRs is the upstream of each child's CoreDNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        {{- range (concat ($ti.dnsCIDRs | default list) ($ti.nodeResolverCIDRs | default list)) }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The parent gateway: the LLM broker and the parent's public hostnames.
+    {{- with $ti.parentGateway }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: {{ .name | quote }}
+    {{- end }}
+    {{- if and $.Values.childKrateo.ingress.domain $ti.edgeControlPlane }}
+    # The tenant's own edge Gateway (ingress.domain set) runs its proxy in this namespace; it
+    # takes its configuration over xDS from the agentgateway controller in the parent. Only
+    # those controller pods, only on the xDS port.
+    {{- with $ti.edgeControlPlane }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .port }}
+    {{- end }}
+    {{- end }}
+    {{- with $ti.apiServerCIDRs }}
+    # The API server (the vcluster syncer talks to the host cluster).
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+    # The internet, never other tenants, parent internals or node ports, and only on the listed
+    # TCP ports: HTTPS by default, so a public trial can't send mail, scan other ports or reach
+    # most mining pools from the platform's addresses. An empty list allows every port.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $outExcept | nindent 14 }}
+      {{- with $ti.internetEgressTCPPorts }}
+      ports:
+        {{- range . }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+{{- /* The telemetry gateway (childKrateo.telemetryGateway.enabled, values.yaml): the child's collector
+       sends its metrics to the parent's krateo-otel-gateway Service, and the child's CoreDNS forwards
+       that one name to the host's DNS (the coredns-custom block in vcluster.yaml). Full isolation allows
+       egress only to the places listed above, and neither is one of them (the gateway is a parent pod,
+       whose CIDRs are excluded; the host DNS address is the platform key telemetry-gateway-dns-ip).
+       Two more policies admit them, rather than rules in the policy above, which selects every pod:
+       each selects only the pods that need the route, so no other pod of the tenant gains it. Policies
+       add up.
+       1. Collector -> gateway pods. ONE `to` entry: namespaceSelector and podSelector together mean the
+          gateway's pods in krateo-system, never every pod there. TCP 4317 (OTLP gRPC) and 4318 (OTLP
+          HTTP) only.
+       2. Child CoreDNS -> the host DNS address, /32, UDP and TCP 53 only.
+       Assumptions. The gateway's pods carry app.kubernetes.io/name=opentelemetry-collector and
+       component=standalone-collector (chart otel-collector-gateway 0.1.0-rc.1, its Deployment's pod
+       labels; the instance label is the release name, which this chart cannot know). The child's
+       collector is the pod labelled app.kubernetes.io/instance=otel-collector-daemonset, and the
+       child's CoreDNS pod is labelled k8s-app=vcluster-kube-dns (vcluster 0.36.0,
+       pkg/coredns/template.go). vcluster copies pod labels onto the synced host pod and adds
+       vcluster.loft.sh/managed-by=<the vcluster's name>; the gateway's own ingress policy selects on
+       the first and the last of these for the collector. Legacy mode (no podCIDRs) has open egress and
+       needs no rule. */}}
+{{- if and $full (($.Values.childKrateo.telemetryGateway | default dict).enabled) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-telemetry-gateway-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: otel-collector-daemonset
+      vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" . | quote }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: krateo-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+              component: standalone-collector
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-telemetry-gateway-dns-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      k8s-app: vcluster-kube-dns
+      vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" . | quote }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: {{ printf "%s/32" $.Values.childKrateo.telemetryGateway.dnsIP | quote }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}
+{{- /* The per-tenant log shipper (log-shipper.yaml, docs/log-shipper.md): its pods, in the platform's
+       shared namespace, insert into this child's ClickHouse. The policy above selects every pod and
+       admits only this namespace, so a second policy admits them, and only to the ClickHouse server
+       pods on the native port. Policies add up. ONE `from` entry: namespaceSelector and podSelector
+       together mean the shipper's pods in that namespace, never every pod in it nor the shipper's
+       pods in any other namespace. It is not allowedNamespaces, which would admit that namespace's
+       every pod to every pod here. */}}
+{{- $ship := include "selfservice-krateo.logShipper" . | fromYaml }}
+{{- if $ship }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-log-shipper-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      clickhouse.com/role: clickhouse-server
+      vcluster.loft.sh/managed-by: {{ $ship.cluster | quote }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ship.shipperNamespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: otel-collector-tenant-shipper
+              app.kubernetes.io/instance: {{ $ship.composition | quote }}
+      ports:
+        - protocol: TCP
+          port: 9000
+{{- end }}
+{{- end }}

@@ -1,0 +1,16 @@
+# instanceName is a required user input with no default in values.yaml (an empty default would
+# violate the schema pattern). Rendering without it must fail on the schema's `required`.
+suite: instanceName is required and has no default
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: fails without instanceName
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'instanceName'"

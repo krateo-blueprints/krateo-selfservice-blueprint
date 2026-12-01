@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: mallory-clientconfig
+  namespace: krateo-system
+  labels:
+    authn.krateo.io/principal: human
+    authn.krateo.io/username-label: mallory
+  annotations:
+    authn.krateo.io/strategy: oidc
+    authn.krateo.io/username: mallory
+    authn.krateo.io/groups: tenants
+data:
+  e2e: ZHVtbXk=

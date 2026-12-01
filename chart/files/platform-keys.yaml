@@ -1,0 +1,39 @@
+# Every key this chart reads from the platform's ConfigMap krateo-system/selfservice-platform.
+#
+# The chart reads that ConfigMap only through selfservice-krateo.platformKey, which refuses to render a
+# key not listed here, so this file cannot fall behind the templates. hack/check-platform-keys.py checks
+# that docs/configuration.md documents exactly these. A platform installer that owns the ConfigMap can
+# read this file at the chart version it pins, as the contract for which keys exist.
+#
+# type: what the value must look like (every ConfigMap value is a string); the chart checks it where it
+# is used.
+keys:
+  ingress-domain: {type: dns-name}
+  cluster-issuer: {type: object-name}
+  gateway-class: {type: object-name}
+  llm-gateway-url: {type: url}
+  llm-gateway-service: {type: dns-label}
+  agents-enabled: {type: boolean}
+  sso-federation: {type: boolean}
+  registry-pull-secret: {type: object-name}
+  registry-pull-secret-key: {type: string}
+  tenant-isolation: {type: json}
+  pod-security-standard: {type: string}
+  etcd-snapshot-class: {type: object-name}
+  parent-sso-enabled: {type: boolean}
+  parent-sso-issuer: {type: url}
+  parent-sso-realm: {type: string}
+  parent-sso-client-configuration: {type: object-name}
+  parent-sso-group-configuration: {type: object-name}
+  parent-sso-hook-url: {type: url}
+  parent-sso-hook-realm: {type: string}
+  parent-sso-hook-client-id: {type: string}
+  parent-sso-hook-secret: {type: object-name}
+  parent-sso-hook-secret-key: {type: string}
+  tenant-log-shipper: {type: boolean}
+  telemetry-gateway: {type: boolean}
+  telemetry-gateway-dns-ip: {type: ipv4}
+patterns:
+  # One per plan, e.g. llm-budget-daily-usd-trial. Once any exists, a plan without one is refused.
+  - prefix: llm-budget-daily-usd-
+    type: number

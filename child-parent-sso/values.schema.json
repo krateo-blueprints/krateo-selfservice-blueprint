@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "title": "Child parent SSO",
+  "description": "The child authn's OIDCConfig for the parent platform's Keycloak, a public client, and the admin binding for its members inside the child. Closed: there is deliberately no field for a client secret.",
+  "additionalProperties": false,
+  "properties": {
+    "issuer": {
+      "type": "string",
+      "description": "The parent realm's issuer URL (https, no trailing slash).",
+      "pattern": "^(https://[^\\s/?#]+(/[^\\s?#]*[^\\s?#/])?)?$"
+    },
+    "clientID": {
+      "type": "string",
+      "description": "The parent Keycloak public client's id."
+    },
+    "redirectURI": {
+      "type": "string",
+      "description": "Exactly the redirect URI registered on the parent client."
+    },
+    "allowedGroups": {
+      "type": "array",
+      "description": "Only members of these groups may sign in.",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "adminGroups": {
+      "type": "array",
+      "description": "Members of these groups are admins of this child: a ClusterRoleBinding to cluster-admin inside the child vcluster. The exact group strings the parent ID token carries.",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "global": {
+      "type": "object",
+      "description": "Helm global values, unused."
+    }
+  }
+}

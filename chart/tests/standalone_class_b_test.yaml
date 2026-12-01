@@ -1,0 +1,99 @@
+# A standalone install (no selfservice-platform or tenant-onboarding in krateo-system) has no
+# platform to protect: the CR is the whole configuration, so every per-deployment (class B)
+# setting the CR names is honoured. Faked cluster as in standalone_test.yaml.
+#
+# The second test also pins the two non-empty chart defaults (gatewayClassName agentgateway,
+# keySecretName llm-gateway-key) to values.yaml. selfservice-krateo.applyPlatform repeats them
+# for the platform branch (platform_class_b_defaults_test.yaml asserts the same literals), so a
+# change to values.yaml that is not carried there fails here.
+suite: a standalone install honours every per-deployment setting from the CR
+templates:
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.ingress.domain: cr.example
+  childKrateo.ingress.clusterIssuer: cr-issuer
+  childKrateo.agents.llmGatewayUrl: https://llm.cr.example/v1
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: cr-pull, namespace: cr-pull-ns}
+      data: {tk: CCCCCCCCCCCC}
+tests:
+  - it: takes the domain, issuer and GatewayClass from the CR
+    template: templates/ingress.yaml
+    set:
+      childKrateo.ingress.gatewayClassName: cr-class
+    asserts:
+      - equal: {path: spec.gatewayClassName, value: cr-class}
+        documentSelector: {path: kind, value: Gateway}
+      - equal: {path: 'spec.listeners[0].hostname', value: acme.cr.example}
+        documentSelector: {path: kind, value: Gateway}
+      - equal: {path: spec.issuerRef.name, value: cr-issuer}
+        documentSelector: {path: kind, value: Certificate}
+
+  - it: falls back to the values.yaml defaults for what the CR leaves unset
+    template: templates/ingress.yaml
+    documentSelector: {path: kind, value: Gateway}
+    asserts:
+      - equal: {path: spec.gatewayClassName, value: agentgateway}
+
+  - it: uses the values.yaml default key Secret name when the CR leaves it unset
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-gateway-key'}
+
+  - it: takes the broker URL, key Secret name and pull Secret from the CR
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.agents.clientKey: cr-key
+      childKrateo.agents.keySecretName: cr-key-secret
+      childKrateo.agents.registryPull.secretName: cr-pull
+      childKrateo.agents.registryPull.secretNamespace: cr-pull-ns
+      childKrateo.agents.registryPull.secretKey: tk
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'url: https://llm\.cr\.example/v1'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: cr-key-secret'}
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: cr-key-secret'}
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'apiKey: cr-key'}
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'token: CCCCCCCCCCCC'}
+
+  - it: registers the CR's key in the CR's broker namespace on the CR's plan
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.agents.clientKey: cr-key
+      childKrateo.agents.parentBrokerNamespace: cr-broker
+      childKrateo.agents.plan: gold
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - equal: {path: metadata.namespace, value: cr-broker}
+      - matchRegex: {path: stringData.acme, pattern: '"plan":"gold"'}
+      # sha256("cr-key")
+      - matchRegex: {path: stringData.acme, pattern: 'sha256:5b53c1c44c580b53a251996b317494d3abd0fd5c4711103fa1817c7fb47edc95'}

@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Offline tests for trial-reaper's tenant-to-user mapping, against a fake kubectl
+# (tests/fake/kubectl) that serves and mutates a JSON state. Run: bash trial-reaper/tests/run.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+FILES="$HERE/../files"
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+export PATH="$HERE/fake:$PATH" FAKE_STATE="$WORK/state.json" FAKE_LOG="$WORK/log" TMPDIR="$WORK"
+unset KUBECONFIG
+pass=0; fail=0
+ok(){ pass=$((pass+1)); echo "ok   - $1"; }
+ko(){ fail=$((fail+1)); echo "FAIL - $1"; [ -f "$WORK/out" ] && sed 's/^/       | /' "$WORK/out"; }
+logged(){ grep -qxF "$1" "$FAKE_LOG"; }
+check(){ if eval "$2"; then ok "$1"; else ko "$1"; fi; }
+
+# ns NAME ANNOTATIONS_JSON LABELS_JSON / secret NAME UID USERNAME(or -) -> state fragments
+ns(){ printf '"%s":{"metadata":{"name":"%s","creationTimestamp":"2026-01-01T00:00:00Z","annotations":%s,"labels":%s}}' "$1" "$1" "$2" "$3"; }
+secret(){ local a='{}'; [ "$3" != "-" ] && a="{\"authn.krateo.io/username\":\"$3\"}"
+  printf '"krateo-system/%s":{"metadata":{"name":"%s","namespace":"krateo-system","uid":"%s","annotations":%s}}' "$1" "$1" "$2" "$a"; }
+kyv(){ printf '{"krateo.io/tenant":"true","krateo.io/tenant-user":"%s","generate.kyverno.io/trigger-kind":"Secret","generate.kyverno.io/trigger-namespace":"krateo-system","generate.kyverno.io/trigger-uid":"%s"}' "$1" "$2"; }
+state(){ # $1 namespaces, $2 secrets, $3 ledger data JSON or "" for no ledger
+  local cm='{}'; [ -n "$3" ] && cm="{\"krateo-system/trial-ledger\":{\"metadata\":{\"name\":\"trial-ledger\"},\"data\":$3}}"
+  printf '{"namespaces":{%s},"secrets":{%s},"configmaps":%s,"ssk":[]}' "$1" "$2" "$cm" > "$FAKE_STATE"; : > "$FAKE_LOG"; }
+teardown(){ HOSTNS="$1" CHILDREN="" bash "$FILES/trial-teardown.sh" > "$WORK/out" 2>&1; }
+ledger(){ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["configmaps"].get("krateo-system/trial-ledger",{}).get("data",{}).get(sys.argv[2],""))' "$FAKE_STATE" "$1"; }
+
+echo "# 1 tenant-onboarding (v2), dotted user: annotation wins; X/Y aliasing is never deleted"
+state "$(ns tenant-john-doe--30f69670bba2 '{"krateo.io/tenant-username":"john.doe"}' "$(kyv john.doe uid-x-exact)")" \
+  "$(secret john.doe-clientconfig uid-x-exact john.doe),$(secret johndoe-clientconfig uid-y johndoe),$(secret john.doe-clientconfig-stepup uid-x-step john.doe)" '{}'
+teardown tenant-john-doe--30f69670bba2; rc=$?
+check "exit 0" '[ $rc = 0 ]'
+check "deletes john.doe-clientconfig" 'logged "delete secret krateo-system/john.doe-clientconfig"'
+check "deletes john.doe-clientconfig-stepup" 'logged "delete secret krateo-system/john.doe-clientconfig-stepup"'
+check "keeps johndoe-clientconfig (user johndoe's)" '! grep -q "delete secret krateo-system/johndoe-clientconfig" "$FAKE_LOG"'
+check "ledger keyed by the exact user" '[ -n "$(ledger john.doe)" ] && [ -z "$(ledger tenant-john-doe--30f69670bba2)" ]'
+check "namespace deleted" 'logged "delete namespace tenant-john-doe--30f69670bba2"'
+
+echo "# 2 legacy demo shape (tenant-<user>, label only): the trigger-uid proves the Secret"
+state "$(ns tenant-acme '{}' "$(kyv acme uid-acme)")" "$(secret acme-clientconfig uid-acme -)" ""
+teardown tenant-acme; rc=$?
+check "exit 0" '[ $rc = 0 ]'
+check "deletes acme-clientconfig, not tenant-acme-clientconfig" 'logged "delete secret krateo-system/acme-clientconfig" && ! grep -q tenant-acme-clientconfig "$FAKE_LOG"'
+check "creates the ledger keyed by acme" 'logged "create configmap krateo-system/trial-ledger acme"'
+
+echo "# 3 legacy dotted tenant (label = rewritten name), Secret still the trigger: deleted"
+state "$(ns tenant-johndoe '{}' "$(kyv johndoe uid-x-legacy)")" "$(secret johndoe-clientconfig uid-x-legacy john.doe)" '{}'
+teardown tenant-johndoe
+check "deletes the trigger Secret by uid" 'logged "delete secret krateo-system/johndoe-clientconfig"'
+
+echo "# 4 same namespace, but johndoe-clientconfig is now someone else's (uid differs): kept"
+state "$(ns tenant-johndoe '{}' "$(kyv johndoe uid-x-legacy)")" "$(secret johndoe-clientconfig uid-y johndoe)" '{}'
+teardown tenant-johndoe; rc=$?
+check "exit 0" '[ $rc = 0 ]'
+check "keeps it, with a warning" '! grep -q "delete secret" "$FAKE_LOG" && grep -q "kept johndoe-clientconfig" "$WORK/out"'
+
+echo "# 5 krateo-saas installer shape (namespace = <user>)"
+state "$(ns rex '{}' "$(kyv rex uid-rex)")" "$(secret rex-clientconfig uid-rex -)" '{}'
+teardown rex
+check "deletes rex-clientconfig" 'logged "delete secret krateo-system/rex-clientconfig"'
+check "ledger keyed by rex" '[ -n "$(ledger rex)" ]'
+
+echo "# 6 hand-made tenant namespace (prefix only): no Secret touched, ledger by namespace"
+state "$(ns tenant-manual '{}' '{}')" "$(secret manual-clientconfig uid-m manual),$(secret tenant-manual-clientconfig uid-t -)" '{}'
+teardown tenant-manual; rc=$?
+check "exit 0" '[ $rc = 0 ]'
+check "no Secret deleted" '! grep -q "delete secret" "$FAKE_LOG"'
+check "ledger keyed by the namespace" '[ -n "$(ledger tenant-manual)" ]'
+
+echo "# 7 unreadable namespace: nothing is torn down"
+state "" "$(secret ghost-clientconfig uid-g ghost)" '{}'
+teardown tenant-ghost; rc=$?
+check "fails" '[ $rc != 0 ]'
+check "no deletion at all" '! grep -q "^delete" "$FAKE_LOG"'
+
+echo "# 8 the first expiry time is kept"
+state "$(ns tenant-acme '{}' "$(kyv acme uid-acme)")" "$(secret acme-clientconfig uid-acme -)" '{"acme":"2026-01-02T00:00:00Z"}'
+teardown tenant-acme
+check "ledger entry unchanged" '[ "$(ledger acme)" = "2026-01-02T00:00:00Z" ] && ! grep -q "patch configmap" "$FAKE_LOG"'
+
+echo "# 9 reaper: ledger membership by user, and by namespace for older entries"
+state "$(ns tenant-john-doe--30f69670bba2 '{"krateo.io/tenant-username":"john.doe"}' "$(kyv john.doe u1)"),$(ns tenant-old '{}' "$(kyv old u2)"),$(ns tenant-fresh '{}' "$(kyv fresh u3)")" "" \
+  '{"john.doe":"2026-01-02T00:00:00Z","tenant-old":"2026-01-02T00:00:00Z"}'
+ONESHOT=1 DRY_RUN=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; rc=$?
+check "exit 0" '[ $rc = 0 ]'
+check "dotted user found by user" 'grep -q "ns/tenant-john-doe--30f69670bba2: in trial-ledger as john.doe" "$WORK/out"'
+check "older entry found by namespace" 'grep -q "ns/tenant-old: in trial-ledger as tenant-old" "$WORK/out"'
+check "untouched tenant not reaped" '! grep -q "ns/tenant-fresh: in trial-ledger" "$WORK/out"'
+check "dry run deletes nothing" '! grep -q "^delete" "$FAKE_LOG"'
+
+echo "# 10 reaper: a machine identity is never a trial, whatever the plan, length or ledger"
+# All namespaces are created 2026-01-01 with a 168h trial default, so every person's trial has expired.
+sa(){ # sa NAME UID STRATEGY -> a clientconfig Secret with authn's strategy annotation
+  printf '"krateo-system/%s":{"metadata":{"name":"%s","namespace":"krateo-system","uid":"%s","annotations":{"authn.krateo.io/strategy":"%s"}}}' "$1" "$1" "$2" "$3"; }
+cat > "$FAKE_STATE" <<JSON
+{"namespaces":{$(ns tenant-installer-core-provider '{}' "$(kyv installer-core-provider uid-icp)"),$(ns tenant-cdc-x '{}' "$(kyv cdc-x uid-cdc)"),$(ns tenant-authn '{}' "$(kyv authn uid-authn)"),$(ns tenant-alice '{}' "$(kyv alice uid-alice)"),$(ns tenant-imposter '{}' "$(kyv imposter uid-real)"),$(ns tenant-ghost '{}' "$(kyv ghost uid-ghost)"),$(ns tenant-locked '{}' "$(kyv locked uid-locked)")},
+ "secrets":{$(sa installer-core-provider-clientconfig uid-icp serviceaccount),$(sa cdc-x-clientconfig uid-cdc serviceaccount),$(sa authn-clientconfig uid-authn self),$(sa alice-clientconfig uid-alice oidc),$(sa imposter-clientconfig uid-other serviceaccount),"krateo-system/locked-clientconfig":{"_error":"Forbidden","metadata":{"name":"locked-clientconfig"}}},
+ "configmaps":{"krateo-system/tenant-onboarding":{"metadata":{"name":"tenant-onboarding"},"data":{"default-llm-plan":"trial","trial-duration-hours":"168"}},
+               "krateo-system/trial-ledger":{"metadata":{"name":"trial-ledger"},"data":{"tenant-installer-core-provider":"2026-11-15T07:18:59Z"}}},
+ "ssk":[]}
+JSON
+: > "$FAKE_LOG"
+ONESHOT=1 DRY_RUN=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; rc=$?
+check "exit 0" '[ $rc = 0 ]'
+check "serviceaccount in the ledger: kept, entry flagged" 'grep -q "ns/tenant-installer-core-provider: identity installer-core-provider is a serviceaccount, not a person -- never a trial (its trial-ledger entry tenant-installer-core-provider is ignored; remove it)" "$WORK/out"'
+check "expired serviceaccount trial: kept" 'grep -q "ns/tenant-cdc-x: identity cdc-x is a serviceaccount, not a person" "$WORK/out" && ! grep -q "ns/tenant-cdc-x: EXPIRED" "$WORK/out"'
+check "authn (strategy self): kept" 'grep -q "ns/tenant-authn: identity authn is a self, not a person" "$WORK/out"'
+check "expired person (oidc): still reaped" 'grep -q "ns/tenant-alice: EXPIRED .* -> DRY_RUN" "$WORK/out"'
+check "same-name Secret with another uid: not this identity, trial rules apply" 'grep -q "ns/tenant-imposter: EXPIRED" "$WORK/out"'
+check "no clientconfig (NotFound): trial rules apply" 'grep -q "ns/tenant-ghost: EXPIRED" "$WORK/out"'
+check "unreadable clientconfig: skipped, never reaped" 'grep -q "ns/tenant-locked: cannot read locked-clientconfig" "$WORK/out" && ! grep -q "ns/tenant-locked: EXPIRED" "$WORK/out"'
+check "person check reads Secret metadata only (jsonpath, never -o json)" 'grep -q "^get secret krateo-system/alice-clientconfig -o jsonpath={.metadata.uid}" "$FAKE_LOG" && ! grep -q "^get secret .* -o json$" "$FAKE_LOG"'
+ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "enforcing pass deletes no machine namespace" '! grep -E -q "delete (namespace|secret).*(installer-core-provider|cdc-x|authn)" "$FAKE_LOG"'
+check "enforcing pass still tears down the expired person" 'grep -q "delete namespace tenant-alice" "$FAKE_LOG"'
+
+echo "# $pass passed, $fail failed"
+[ "$fail" = 0 ]
