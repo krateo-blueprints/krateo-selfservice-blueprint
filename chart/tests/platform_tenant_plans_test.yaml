@@ -67,8 +67,49 @@ kubernetesProvider:
 tests:
   - it: takes the tenant-plans entry
     template: templates/llm-budget-alert.yaml
+    documentIndex: 0
     asserts:
       - equal:
           path: metadata.labels["llm.krateo.io/plan"]
           value: standard
       - equal: {path: spec.threshold, value: 22}
+
+  # The alerts read the gateway's OTLP access log (ScopeName agentgateway.access), where the
+  # tenant is LogAttributes['tenant'] (apiKey.tenant, flattened from the key's metadata) and the
+  # cost is LogAttributes['cost_usd']. A query on any other key matches nothing.
+  - it: sums cost_usd of this tenant's gateway access-log rows, never the old Body attribute
+    template: templates/llm-budget-alert.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: llm-budget-acme}
+      - equal: {path: spec.value, value: "toFloat64OrZero(LogAttributes['cost_usd'])"}
+      - equal: {path: spec.aggregation, value: sum}
+      - equal: {path: spec.interval, value: 1d}
+      - equal: {path: spec.thresholdType, value: above}
+      - matchRegex: {path: spec.where, pattern: "ServiceName = 'krateo-agent-gateway'"}
+      - matchRegex: {path: spec.where, pattern: "ScopeName = 'agentgateway.access'"}
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] = 'acme'"}
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] != ''"}
+      - matchRegex: {path: spec.where, pattern: "gen_ai.usage.input_tokens"}
+      - notMatchRegex: {path: spec.where, pattern: "Body"}
+      - notMatchRegex: {path: spec.value, pattern: "agw"}
+
+  - it: raises a separate alert for this tenant's unpriced calls
+    template: templates/llm-budget-alert.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: llm-unpriced-acme}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: spec.threshold, value: 1}
+      - equal: {path: spec.thresholdType, value: above}
+      - equal: {path: spec.interval, value: 1d}
+      - notExists: {path: spec.value}
+      - notExists: {path: spec.aggregation}
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] = 'acme'"}
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] != ''"}
+      - matchRegex: {path: spec.where, pattern: "toFloat64OrZero\\(LogAttributes\\['cost_usd'\\]\\) <= 0"}
+
+  - it: renders exactly the two alerts
+    template: templates/llm-budget-alert.yaml
+    asserts:
+      - hasDocuments: {count: 2}

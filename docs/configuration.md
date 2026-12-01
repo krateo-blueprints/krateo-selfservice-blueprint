@@ -218,18 +218,23 @@ Moving an existing tenant to parent SSO: remove `childAdmin.password` from its S
 
 ## Daily LLM budget alert
 
-When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders an alert-provider `Alert` named `llm-budget-<instanceName>` in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own budget alert. It sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`). It fires above the limit. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders two alert-provider `Alert`s in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own alerts. Both read the parent LLM gateway's OTLP access log (ClickHouse `otel_logs`, `ScopeName = 'agentgateway.access'`), the rows the portal's agents cost page reads. In those rows the tenant is `LogAttributes['tenant']` (the `apiKey.tenant` the gateway key's metadata carries, which is the `instanceName`) and the cost in USD is `LogAttributes['cost_usd']`. A call is an LLM call when it carries `gen_ai.usage.input_tokens`. Rows with an empty tenant (JWT callers) are excluded. One day is the longest window alert-provider supports. Needs alert-provider 0.2.51 or later and an agentgateway-policies release whose access log carries `tenant` (0.4.4 or later).
+
+- `llm-budget-<instanceName>` sums `cost_usd` over one day and fires at or above the plan's limit.
+- `llm-unpriced-<instanceName>` fires on the first LLM call of the tenant in the day whose `cost_usd` is missing or `0`. The gateway logs no `cost_usd` for a call it could not price (for example a model missing from its cost catalog). Such a call adds nothing to the sum, so without this alert a pricing gap would read as "under budget". It is a count alert, so it opens an Incident like any other row alert.
 
 | ConfigMap key | Meaning |
 |---|---|
 | `llm-budget-daily-usd-<plan>` | the daily limit in USD for tenants on `<plan>` (e.g. `llm-budget-daily-usd-trial`), greater than 0. No key for any plan means no budget alerts. |
-| `llm-gateway-service` | the gateway's log `ServiceName` the alert filters on (default `krateo-gateway`) |
+| `llm-gateway-service` | the gateway's log `ServiceName` the alert filters on (default `krateo-agent-gateway`) |
 
 The plan is resolved exactly as for the gateway key's credit bucket (`selfservice-krateo.plan`), so the alert always matches the bucket the tenant is metered against. **It fails closed.** Once any `llm-budget-daily-usd-*` key exists, a tenant whose plan has no key is refused at render time rather than left without an alert. On a platform the plan is admin-set (see [the trial lifecycle](trial-lifecycle.md)), so this catches a `tenant-plans` entry naming a plan that has no limit. Limits are platform configuration and belong only in that ConfigMap, never in this chart or its values.
 
 A limit of `0` is refused: the alert compares `sum >= threshold`, so `0` would fire for every tenant on every evaluation, spend or not.
 
-**Query cost.** Each alert filters on `ServiceName` (which prunes) and then matches `Body LIKE '%tenant="<instanceName>"%'`, which cannot use an index and scans every gateway log line of the day. The cost grows with gateway traffic times the number of tenants. Negligible at a handful of tenants; when onboarding many, check the alert evaluation load on ClickHouse.
+**Duplicates.** alert-provider passes `where` to the query verbatim and aggregates each matching row, so the portal's `SELECT DISTINCT` on (Timestamp, client address) cannot be expressed. If a retried OTLP export stored an access-log row twice, the budget alert counts it twice. Against the portal that can only over-count (the alert may fire early, never late because of it). It can still under-count spend that has not been ingested yet, and calls the gateway could not price, which `llm-unpriced-<instanceName>` reports.
+
+**Query cost.** Each alert filters on `ServiceName`, `ScopeName` and the tenant's `LogAttributes` entry. Check the evaluation load on ClickHouse when onboarding many tenants.
 
 **The LLM client key** (`childKrateo.agents.clientKey`) can be left empty. When agents are enabled, the blueprint generates 48 random characters on the first render. It keeps them in the Secret `<instanceName>-llm-client` in the tenant's namespace and reuses them on every later render. The tenant holds the raw key (child + their namespace); the parent keeps only its hash. A value set in the CR is used as given by a standalone install only; on a platform it is ignored and the key is always generated.
 

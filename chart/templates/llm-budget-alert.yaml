@@ -1,12 +1,33 @@
 {{- include "selfservice-krateo.applyPlatform" . -}}
-{{/* The tenant's daily LLM budget alert. One alert-provider Alert per tenant, in the parent
-     broker namespace (krateo-system) next to the platform's other alerts, so platform admins see
-     every tenant's budget and the tenant, who holds no rights there, cannot edit or delete it.
+{{/* The tenant's daily LLM budget alert, and its companion unpriced-usage alert. Two alert-provider
+     Alerts per tenant, in the parent broker namespace (krateo-system) next to the platform's other
+     alerts, so platform admins see every tenant's budget and the tenant, who holds no rights
+     there, cannot edit or delete them.
 
-     It sums the USD cost the parent LLM gateway logs for each of this tenant's calls
-     (agw.ai.usage.cost.total on the access-log line, which also carries tenant="<instanceName>"
-     from the gateway key's metadata, rendered in vcluster.yaml) over one day, and fires above the
-     tenant plan's daily limit. A day is the longest window HyperDX alerts support.
+     Source: the parent LLM gateway's OTLP access log, ClickHouse otel_logs rows with
+     ServiceName = <llm-gateway-service> (default krateo-agent-gateway) and
+     ScopeName = 'agentgateway.access', the same rows the portal's agents cost page reads.
+       - LogAttributes['cost_usd']  the USD the gateway charged the call (llm.cost.total). Absent
+                                    or 0 means the call was NOT PRICED, which is not the same as free.
+       - LogAttributes['tenant']    apiKey.tenant of the call's API key, the instanceName written
+                                    into the key's metadata (vcluster.yaml). It is "" on a JWT call
+                                    and exists only in the access log, never as a metric label.
+     An LLM call is a row carrying gen_ai.usage.input_tokens (the portal's own marker), so a
+     refused or non-LLM request is neither spend nor an unpriced call.
+
+     llm-budget-<instanceName>   sums cost_usd over one day (the longest window alert-provider
+                                 allows) and fires at or above the tenant plan's daily limit.
+     llm-unpriced-<instanceName> counts this tenant's LLM calls with a missing or 0 cost_usd in the
+                                 same day and fires on the first. Without it a pricing gap (a model
+                                 missing from the gateway's cost catalog) would read as "under
+                                 budget": those calls add 0 to the sum.
+
+     Duplicates. alert-provider hands `where` to the query's WHERE clause verbatim and aggregates
+     each matching row, so the portal's SELECT DISTINCT on (Timestamp, client address) cannot be
+     expressed. A retried OTLP export that stored a row twice is counted twice: the alert can only
+     OVER-count against the portal (early or spurious firing), never under-count because of it.
+     It can still under-count what has not been ingested yet (the newest interval may lag) and,
+     through the unpriced alert, flags the calls it cannot price.
 
      The limit is a platform setting, never a chart value: the admin-owned ConfigMap
      <brokerNs>/selfservice-platform holds llm-budget-daily-usd-<plan> (e.g.
@@ -14,7 +35,8 @@
      selfservice-krateo.plan, the same resolution that sets the gateway key's credit bucket, so
      the alert always matches the bucket the tenant is metered against.
 
-     Needs alert-provider >= 0.2.51 (value + aggregation on log alerts). */}}
+     Needs alert-provider >= 0.2.51 (value + aggregation on log alerts) and an
+     agentgateway-policies release whose access log carries `tenant` (0.4.4 or later). */}}
 {{- $agents := .Values.childKrateo.agents | default dict -}}
 {{- if $agents.enabled -}}
 {{-   $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
@@ -26,7 +48,7 @@
 {{-   $limit := include "selfservice-krateo.platformKey" (list $ $platform (printf "llm-budget-daily-usd-%s" $plan)) -}}
 {{/*  The gateway's log service name is platform configuration too (key llm-gateway-service),
       never a CR value: tenants edit this CR, and the name is written into the alert's filter. */}}
-{{-   $gatewayService := include "selfservice-krateo.platformKey" (list $ $platform "llm-gateway-service") | default "krateo-gateway" -}}
+{{-   $gatewayService := include "selfservice-krateo.platformKey" (list $ $platform "llm-gateway-service") | default "krateo-agent-gateway" -}}
 {{/*  Fail closed. Once the platform configures budgets (any llm-budget-daily-usd-* key), a plan
       with no limit is refused rather than left unalerted. On a platform the plan is admin-set
       (selfservice-krateo.plan ignores the CR there), so a missing key is a configuration gap, e.g.
@@ -57,6 +79,7 @@
 {{-     if le (float64 $limit) 0.0 -}}
 {{-       fail (printf "%s/selfservice-platform llm-budget-daily-usd-%s must be greater than 0, got %q" $brokerNs $plan (toString $limit)) -}}
 {{-     end }}
+{{- $rows := printf "ServiceName = '%s' AND ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = '%s' AND LogAttributes['tenant'] != '' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')" $gatewayService $tenant }}
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
 metadata:
@@ -67,15 +90,30 @@ metadata:
     llm.krateo.io/plan: {{ $plan | quote }}
 spec:
   displayName: {{ printf "LLM spend of tenant %s" $tenant | quote }}
+  description: {{ printf "Tenant %s spent at least %s USD of LLM in a day (plan %s). Unpriced calls add 0 here: see llm-unpriced-%s." $tenant (toString $limit) $plan $tenant | quote }}
   where: >-
-    ServiceName = '{{ $gatewayService }}'
-    AND Body LIKE '%tenant="{{ $tenant }}"%'
-    AND Body LIKE '%agw.ai.usage.cost.total=%'
-  value: toFloat64OrZero(extract(Body, 'agw\\.ai\\.usage\\.cost\\.total=([0-9.]+)'))
+    {{ $rows }}
+  value: toFloat64OrZero(LogAttributes['cost_usd'])
   aggregation: sum
   interval: 1d
   threshold: {{ $limit }}
   thresholdType: above
-  message: {{ printf "Tenant %s spent more than %s USD of LLM in a day (plan %s)." $tenant (toString $limit) $plan | quote }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: llm-unpriced-{{ $tenant }}
+  namespace: {{ $brokerNs }}
+  labels:
+    krateo.io/tenant: {{ $tenant | quote }}
+    llm.krateo.io/plan: {{ $plan | quote }}
+spec:
+  displayName: {{ printf "Unpriced LLM calls of tenant %s" $tenant | quote }}
+  description: {{ printf "Tenant %s made LLM calls the gateway could not price (cost_usd missing or 0) in the last day, so llm-budget-%s under-reports its spend." $tenant $tenant | quote }}
+  where: >-
+    {{ $rows }} AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0
+  interval: 1d
+  threshold: 1
+  thresholdType: above
 {{-   end -}}
 {{- end -}}
