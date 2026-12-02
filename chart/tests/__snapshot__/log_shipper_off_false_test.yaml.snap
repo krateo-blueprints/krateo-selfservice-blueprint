@@ -773,8 +773,13 @@ renders the tenant isolation policy as before:
                 matchLabels:
                   kubernetes.io/metadata.name: krateo-system
               podSelector:
-                matchLabels:
-                  gateway.networking.k8s.io/gateway-name: krateo-gateway
+                matchExpressions:
+                  - key: gateway.networking.k8s.io/gateway-name
+                    operator: In
+                    values:
+                      - krateo-gateway
+                      - krateo-agent-gateway
+                      - krateo-agent-gateway-platform
         - ports:
             - port: 9978
               protocol: TCP
