@@ -120,17 +120,26 @@ jobs:
           # would mean derivation collapsed.
           counts="$(jq -r '[.[] | .channel] | map(select(. != "none")) | group_by(.) | map("\(.[0])=\(length)") | join(",")' <<< "${DERIVATION:-{\}}")"
           check "d2 indexed channels are exactly blueprints=1,operators=2" "$(rc test "$counts" = "blueprints=1,operators=2")" "${counts}"
-          # d3: the gate's own log groups. A job's log is only downloadable once the whole run has finished, so
-          # inside the run this is reported, not asserted, when the API refuses it.
+          # d3: the package-and-push job log. The gate runs there, per derived channel, and every chart prints one
+          # `derive:` line. Read with the escape-sequence flag and stripped of ANSI before matching.
           pid="$(jq -r '[.jobs[] | select(.name | test("package-and-push"))] | .[0].id // empty' <<< "${jobs_json}")"
           log=""
-          if [ -n "$pid" ]; then log="$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${pid}/logs" 2>&1)"; fi
-          if grep -q "index gate (" <<< "$log"; then
-            groups="$(grep -oE "index gate \([a-z]+, [0-9]+ chart\(s\)\)" <<< "$log" | sort -u | tr '\n' ';')"
-            refuse="$(grep -c "the index would refuse these charts" <<< "$log")"
-            check "d3 index-gate log groups exactly blueprints=1, operators=2" "$(rc test "$groups" = "index gate (blueprints, 1 chart(s));index gate (operators, 2 chart(s));")" "${groups}"
-            check "d3 no 'the index would refuse' line" "$(rc test "$refuse" = 0)" "${refuse} line(s)"
+          if [ -n "$pid" ]; then
+            log="$(gh api --allow-escape-sequences "repos/${GITHUB_REPOSITORY}/actions/jobs/${pid}/logs" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')" || true
+          fi
+          nbytes="${#log}"
+          nderive="$(grep -cE '^[^ ]+Z derive: chart=' <<< "$log" || true)"
+          echo "package-and-push log: job ${pid:-<none>}, ${nbytes} bytes, ${nderive} derive lines"
+          if [ "${nbytes}" -lt 1024 ] || [ "${nderive:-0}" = 0 ]; then
+            check "d3 package-and-push log was read" 1 "${nbytes} bytes, ${nderive:-0} derive lines: $(head -c 200 <<< "$log" | tr '\n' ' ')"
           else
-            echo "NOTE  d3 not asserted in-run: the job log is not readable until the run completes (${#log} bytes: $(head -c 200 <<< "$log" | tr '\n' ' '))"
+            groups="$(grep -oE "^[^ ]+Z ##\[group\]index gate \([a-z]+, [0-9]+ chart\(s\)\)" <<< "$log" | sed -E 's/^[^ ]+Z ##\[group\]//' | sort | tr '\n' ';' || true)"
+            check "d3a exactly two index-gate group headers" "$(rc test "$groups" = "index gate (blueprints, 1 chart(s));index gate (operators, 2 chart(s));")" "${groups}"
+            refuse="$(grep -cE '^[^ ]+Z ##\[error\]the index would refuse' <<< "$log" || true)"
+            check "d3b no 'the index would refuse' line" "$(rc test "${refuse:-0}" = 0)" "${refuse:-0} line(s)"
+            logd="$(grep -E '^[^ ]+Z derive: chart=[^ ]+ channel=[^ ]+ evidence=[^ ]+$' <<< "$log" | sed -E 's/^[^ ]+Z //' | sed -E 's/^derive: chart=([^ ]+) channel=([^ ]+) evidence=([^ ]+)$/\1 \2 \3/' | sort || true)"
+            outd="$(jq -r 'to_entries[] | "\(.key) \(.value.channel) \(.value.evidence)"' <<< "${DERIVATION:-{\}}" | sort || true)"
+            nlog="$(grep -c . <<< "$logd" || true)"
+            check "d3c ${nlog} derive lines match derivation key for key (10 expected)" "$(rc test "$logd" = "$outd" -a "${nlog:-0}" = 10)" "$(tr '\n' ';' <<< "$logd")"
           fi
           exit "$fail"
