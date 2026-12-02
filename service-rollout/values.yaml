@@ -1,0 +1,24 @@
+# The one ConfigMap the policy guards. The policy matches this object and nothing else.
+# Flat string keys per service <svc>:
+#   <svc>.stage      platform | selected | all
+#   <svc>.tenants    comma-separated tenant usernames
+#   <svc>.last-test  Passed;<runId>;<finishedAt>  or  Failed;...   (written by the platform only)
+#   <svc>.tested-rv  resourceVersion of the service record the test ran against (platform only)
+config:
+  namespace: krateo-system
+  name: service-rollout
+
+# The service record read for each service: ConfigMap <prefix><svc> in config.namespace. A stage can be
+# raised only after a passing test of that record's current resourceVersion.
+recordPrefix: cmp-service-
+
+# Groups whose members may change a service's stage or tenants (any group in the list is enough).
+approverGroups:
+  - admins
+
+# The service account Kyverno's background controller runs as. It alone may write the
+# <svc>.last-test and <svc>.tested-rv keys. The username checked is
+# system:serviceaccount:<namespace>:<name>.
+backgroundController:
+  namespace: kyverno
+  name: kyverno-background-controller

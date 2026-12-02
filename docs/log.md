@@ -192,6 +192,15 @@ parent Keycloak and is admin of the child through a `ClusterRoleBinding` of
 `child-parent-sso` with the OIDCConfig. Parent SSO off: unchanged, same errors, byte-identical
 render. See [configuration](./configuration.md#tenants-with-parent-sso).
 
+## 2026-12-02 — service rollout
+
+New platform singleton `service-rollout`. A Kyverno ValidatingPolicy guards the admin ConfigMap
+`krateo-system/service-rollout`, which records for each service how far it is rolled out (`platform`,
+`selected` tenants, `all`). The stage only moves forward, only after a passing test of the service's
+current record, and only by a rollout approver; the test keys are written by Kyverno's background
+controller alone. Withdrawing a service is deliberately refused for now. See
+[service-rollout](./service-rollout.md).
+
 ## 2026-11-07 — parent SSO (gate 1)
 
 A platform switch (`parent-sso-enabled` in `krateo-system/selfservice-platform`) lets a
