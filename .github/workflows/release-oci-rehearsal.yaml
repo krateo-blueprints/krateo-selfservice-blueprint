@@ -1,0 +1,124 @@
+# DRY-RUN REHEARSAL of the shared release-oci workflow with `index_channel: auto` and `index_charts`.
+# A test harness for the review of krateo-platformops/.github#142; not the release workflow of this
+# repository (release-tag.yaml still is). It runs on a pull request that changes this file and on nothing
+# else, and nothing it does can publish: `dry_run` is the literal string "true", and the job that calls
+# release-oci has no tag to publish from.
+#
+# The verify job proves the outcome from the run's own outputs and artifacts, not from a green run:
+# which packages were built, and which channel each chart was derived into (the negative control: if the
+# derivation collapsed to one channel for every chart, the per-chart assertions fail).
+name: release-oci-rehearsal
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release-oci-rehearsal.yaml
+
+permissions:
+  contents: read
+
+env:
+  # Not yet published: the latest published version of every chart here is 0.2.82.
+  REHEARSAL_VERSION: 0.2.83
+
+jobs:
+  release-oci:
+    # PINNED to the head of krateo-platformops/.github#142 (a branch, not main), by full commit SHA.
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@1a4ab8560bddee16aad1265157def302c756167d # #142 head
+    permissions:
+      contents: read
+      packages: write
+    with:
+      dry_run: "true"
+      chart_version: "0.2.83"
+      oci_repo: oci://ghcr.io/krateo-blueprints/charts
+      index_channel: auto
+      index_charts: "selfservice-krateo selfservice-status child-parent-sso"
+    secrets:
+      charts_publish_token: ${{ secrets.PACKAGES_TOKEN }}
+
+  verify:
+    needs: [release-oci]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # read this run's job list
+    env:
+      VERSION: "0.2.83"
+      MODE: ${{ needs.release-oci.outputs.mode }}
+      DERIVATION: ${{ needs.release-oci.outputs.derivation }}
+      RELEASE_RESULT: ${{ needs.release-oci.result }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-oci-charts
+          path: built
+        continue-on-error: true
+
+      - name: Assertions
+        run: |
+          set -uo pipefail
+          fail=0
+          rc() { if "$@" >/dev/null 2>&1; then echo 0; else echo 1; fi; }
+          check() { # name, ok(0/1), observed
+            if [ "$2" = 0 ]; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3"; fail=1; fi
+          }
+          unindexed="tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
+          published="selfservice-krateo selfservice-status child-parent-sso ${unindexed}"
+
+          echo "release-oci result: ${RELEASE_RESULT}; mode output: '${MODE}'"
+          check "0 mode is dry-run" "$(rc [ "${MODE}" = dry-run ])" "'${MODE}'"
+
+          # (a) exactly the 10 published charts, at the version, and not host-name-test.
+          got=""
+          if [ -d built ]; then
+            for f in built/*.tgz; do
+              [ -f "$f" ] || continue
+              n="$(tar -xzO --wildcards --no-wildcards-match-slash -f "$f" '*/Chart.yaml' | yq -r '.name')"
+              v="$(tar -xzO --wildcards --no-wildcards-match-slash -f "$f" '*/Chart.yaml' | yq -r '.version')"
+              got="${got}${n}@${v} "
+            done
+          fi
+          got="$(tr ' ' '\n' <<< "$got" | sed '/^$/d' | sort | tr '\n' ' ')"
+          want="$(for n in $published; do echo "${n}@${VERSION}"; done | sort | tr '\n' ' ')"
+          check "a exactly 10 packages at ${VERSION}, no host-name-test" "$(rc [ "$got" = "$want" ])" "built: ${got:-<none>}"
+
+          # (b)-(c) per-chart derivation, from the release-oci `derivation` output.
+          if [ -z "${DERIVATION}" ] || ! jq -e 'type == "object"' <<< "${DERIVATION}" >/dev/null 2>&1; then
+            check "b derivation output readable" 1 "release-oci exposed no per-chart derivation to the caller (output empty or not a JSON object): '${DERIVATION}'"
+          else
+            n="$(jq 'length' <<< "${DERIVATION}")"
+            check "b1 derivation has exactly 10 keys" "$(rc [ "$n" = 10 ])" "${n} keys: $(jq -c 'keys' <<< "${DERIVATION}")"
+            want_of() { # chart, channel, evidence
+              ch="$(jq -r --arg c "$1" '.[$c].channel // "<absent>"' <<< "${DERIVATION}")"
+              ev="$(jq -r --arg c "$1" '.[$c].evidence // "<absent>"' <<< "${DERIVATION}")"
+              check "$4 $1 -> $2 (evidence $3)" "$(rc test "$ch" = "$2" -a "$ev" = "$3")" "channel=${ch} evidence=${ev}"
+            }
+            want_of selfservice-krateo blueprints cd b2
+            want_of selfservice-status operators no-cd b3
+            want_of child-parent-sso operators no-cd b3
+            for c in ${unindexed}; do want_of "$c" none not-in-index_charts c; done
+          fi
+
+          # (c)/(d) In a dry run collect, every publish-index-* job and index-report are skipped by design (they
+          # act on pushed charts). The index gate runs inside package-and-push before the dry-run exit.
+          jobs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" 2>&1)" || { echo "could not list jobs: ${jobs_json}"; jobs_json='{"jobs":[]}'; }
+          echo "--- release-oci jobs and conclusions"
+          jq -r '.jobs[] | select(.name | startswith("release-oci /")) | "\(.name): \(.conclusion)"' <<< "${jobs_json}"
+          pub="$(jq -r '[.jobs[] | select(.name | test("publish-index")) | select(.conclusion != "skipped")] | length' <<< "${jobs_json}")"
+          pubn="$(jq -r '[.jobs[] | select(.name | test("publish-index"))] | length' <<< "${jobs_json}")"
+          check "c every publish-index-* job is skipped" "$(rc test "$pub" = 0 -a "$pubn" -gt 0)" "${pubn} publish-index job(s) listed, ${pub} not skipped"
+          rep="$(jq -r '[.jobs[] | select(.name | test("index-report"))] | .[0].conclusion // "absent"' <<< "${jobs_json}")"
+          check "d1 index-report is skipped" "$(rc test "$rep" = skipped)" "conclusion=${rep}"
+          pid="$(jq -r '[.jobs[] | select(.name | test("package-and-push"))] | .[0].id // empty' <<< "${jobs_json}")"
+          log=""
+          if [ -n "$pid" ]; then log="$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${pid}/logs" 2>&1 || true)"; fi
+          groups="$(grep -oE "index gate \([a-z]+, [0-9]+ chart\(s\)\)" <<< "$log" | sort -u)"
+          want_groups="$(printf '%s\n' 'index gate (blueprints, 1 chart(s))' 'index gate (operators, 2 chart(s))')"
+          check "d2 index-gate groups are exactly blueprints=1 and operators=2" "$(rc test "$groups" = "$want_groups")" "$(tr '\n' ';' <<< "$groups")"
+          refuse="$(grep -c "the index would refuse these charts" <<< "$log" || true)"
+          check "d3 no 'the index would refuse' line" "$(rc test "${refuse:-0}" = 0 -a -n "$log")" "${refuse} line(s), log bytes: ${#log}"
+          exit "$fail"

@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1
           helm unittest chart
-          helm unittest hack/charts/host-name-test
+          helm unittest test/charts/host-name-test
           helm unittest tenant-access
           helm unittest tenant-admission
           helm unittest tenant-capacity
