@@ -43,6 +43,8 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   ClickHouse, with one stock otel-collector DaemonSet per child in a shared namespace; off by default
 - [tenant-capacity](./tenant-capacity.md): the `tenant-capacity` platform chart, which refuses a
   new `SelfserviceKrateo` once the platform runs the admin-configured maximum (`max-children`).
+- [blueprint-rollout](./blueprint-rollout.md): the `blueprint-rollout` platform chart, a Kyverno ValidatingPolicy that guards the
+  admin ConfigMap recording each blueprint's rollout stage and tenants: forward-only, after a passing test, by approvers.
 - [tenant-onboarding](./tenant-onboarding.md): the `tenant-onboarding` platform chart, a Kyverno
   GeneratingPolicy that onboards human sign-ins as `tenant-<username-label>` and never deletes a
   tenant; replaces the hand-applied `tenant-namespace-on-login`.

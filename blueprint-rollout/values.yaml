@@ -1,0 +1,24 @@
+# The one ConfigMap the policy guards. The policy matches this object and nothing else.
+# Flat string keys per blueprint <name>:
+#   <name>.stage      platform | selected | all
+#   <name>.tenants    comma-separated tenant usernames
+#   <name>.last-test  Passed;<runId>;<finishedAt>  or  Failed;...   (written by the platform only)
+#   <name>.tested-rv  resourceVersion of the blueprint record the test ran against (platform only)
+config:
+  namespace: krateo-system
+  name: blueprint-rollout
+
+# The blueprint record read for each blueprint: ConfigMap <prefix><name> in config.namespace. A stage can be
+# raised only after a passing test of that record's current resourceVersion.
+recordPrefix: blueprint-record-
+
+# Groups whose members may change a blueprint's stage or tenants (any group in the list is enough).
+approverGroups:
+  - admins
+
+# The service account Kyverno's background controller runs as. It alone may write the
+# <name>.last-test and <name>.tested-rv keys. The username checked is
+# system:serviceaccount:<namespace>:<name>.
+backgroundController:
+  namespace: kyverno
+  name: kyverno-background-controller
