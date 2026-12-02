@@ -111,7 +111,7 @@ The child's Secret `chlog-writer` is synced by vcluster to the host as
 `chlog-writer-x-krateo-system-x-<c>`. vcluster applies the same 63-character rule to a host name; the
 chart computes that name (`selfservice-krateo.hostName`). The formula is checked against real host names
 (`krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krateo-system-x-acme` becomes
-`krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krat-9ab9647bb6`) in `hack/charts/host-name-test`, and the
+`krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krat-9ab9647bb6`) in `test/charts/host-name-test`, and the
 boundary either side of 63 in `chart/tests/log_shipper_hostname_test.yaml`. A child name of up to 32
 characters keeps the name plain; longer ones are hashed.
 

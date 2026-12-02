@@ -1,0 +1,5 @@
+# Values for the release image gate (helm template needs them); not packaged.
+issuer: https://parent.example.com/realms/ci
+clientID: ci
+redirectURI: https://ci.example.com/auth?kind=oidc
+allowedGroups: [ci]

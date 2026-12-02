@@ -72,8 +72,8 @@ spec:
 
 ## The `CompositionDefinition`
 
-`compositiondefinition.yaml` registers this blueprint with Krateo. It is a sibling file,
-never templated into the chart:
+`chart/compositiondefinition.yaml` registers this blueprint with Krateo. It sits beside `Chart.yaml`,
+outside `templates/`, so it is packaged but never rendered:
 
 ```yaml
 apiVersion: core.krateo.io/v1alpha1
