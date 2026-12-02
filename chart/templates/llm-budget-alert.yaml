@@ -67,11 +67,15 @@ metadata:
     llm.krateo.io/plan: {{ $plan | quote }}
 spec:
   displayName: {{ printf "LLM spend of tenant %s" $tenant | quote }}
+{{- /* The first arm of where (and of value) is the legacy gateway's plain-text log format; it
+       is removed once the gateway migration is complete. */}}
   where: >-
-    ServiceName = '{{ $gatewayService }}'
+    (ServiceName = '{{ $gatewayService }}'
     AND Body LIKE '%tenant="{{ $tenant }}"%'
-    AND Body LIKE '%agw.ai.usage.cost.total=%'
-  value: toFloat64OrZero(extract(Body, 'agw\\.ai\\.usage\\.cost\\.total=([0-9.]+)'))
+    AND Body LIKE '%agw.ai.usage.cost.total=%')
+    OR (ScopeName = 'agentgateway.access'
+    AND LogAttributes['tenant'] = '{{ $tenant }}')
+  value: if(ScopeName = 'agentgateway.access', toFloat64OrZero(LogAttributes['cost_usd']), toFloat64OrZero(extract(Body, 'agw\\.ai\\.usage\\.cost\\.total=([0-9.]+)')))
   aggregation: sum
   interval: 1d
   threshold: {{ $limit }}

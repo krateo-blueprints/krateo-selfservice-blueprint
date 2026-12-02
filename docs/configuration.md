@@ -218,7 +218,7 @@ Moving an existing tenant to parent SSO: remove `childAdmin.password` from its S
 
 ## Daily LLM budget alert
 
-When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders an alert-provider `Alert` named `llm-budget-<instanceName>` in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own budget alert. It sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`). It fires above the limit. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders an alert-provider `Alert` named `llm-budget-<instanceName>` in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own budget alert. It sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`, or `cost_usd` on `agentgateway.access` rows whose `tenant` attribute is the instance, so the alert works on both gateway log shapes while the gateway migrates). It fires above the limit. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
 
 | ConfigMap key | Meaning |
 |---|---|
