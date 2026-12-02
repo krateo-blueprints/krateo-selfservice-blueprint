@@ -214,7 +214,10 @@ internetEgressTCPPorts:
   - 443
 parentGateway:
   namespace: krateo-system
-  name: krateo-gateway
+  name:
+    - krateo-gateway
+    - krateo-agent-gateway
+    - krateo-agent-gateway-platform
 edgeControlPlane:
   namespace: krateo-system
   podLabels:
