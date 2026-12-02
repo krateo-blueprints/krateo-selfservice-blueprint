@@ -1,0 +1,84 @@
+# The daily LLM budget Alert reads both access-log shapes while the gateway migrates, and
+# takes its threshold from the tenant's plan. Faked parent cluster: the limit and the plan are
+# resolved by `lookup`, which a plain `helm template` turns off.
+suite: the LLM budget alert reads both gateway log shapes
+templates:
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        llm-budget-daily-usd-trial: "11"
+        llm-budget-daily-usd-standard: "22"
+    # tenant-acme is on standard; tenant-globex has no entry and falls to trial.
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-plans, namespace: krateo-system}
+      data:
+        tenant-acme: "standard"
+tests:
+  - it: standard instance reads both log shapes at the standard limit
+    asserts:
+      - equal: {path: metadata.name, value: llm-budget-acme}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: 'metadata.labels["llm.krateo.io/plan"]', value: standard}
+      - equal: {path: spec.threshold, value: 22}
+      - equal: {path: spec.aggregation, value: sum}
+      - equal: {path: spec.interval, value: 1d}
+      - equal: {path: spec.thresholdType, value: above}
+      # Both arms, parenthesised so the OR cannot swallow the legacy arm's ANDs.
+      - equal:
+          path: spec.where
+          value: (ServiceName = 'krateo-gateway' AND Body LIKE '%tenant="acme"%' AND Body LIKE '%agw.ai.usage.cost.total=%') OR (ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'acme')
+      - equal:
+          path: spec.value
+          value: if(ScopeName = 'agentgateway.access', toFloat64OrZero(LogAttributes['cost_usd']), toFloat64OrZero(extract(Body, 'agw\\.ai\\.usage\\.cost\\.total=([0-9.]+)')))
+
+  - it: trial instance gets the trial limit and its own name quoted in both arms
+    release: {name: globex, namespace: tenant-globex}
+    set: {instanceName: globex}
+    asserts:
+      - equal: {path: metadata.name, value: llm-budget-globex}
+      - equal: {path: 'metadata.labels["llm.krateo.io/plan"]', value: trial}
+      - equal: {path: spec.threshold, value: 11}
+      - equal:
+          path: spec.where
+          value: (ServiceName = 'krateo-gateway' AND Body LIKE '%tenant="globex"%' AND Body LIKE '%agw.ai.usage.cost.total=%') OR (ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'globex')
+      # The legacy arm quotes the name in double quotes inside the LIKE pattern, the structured
+      # arm in single quotes.
+      - matchRegex: {path: spec.where, pattern: '%tenant="globex"%'}
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] = 'globex'"}
+      - notMatchRegex: {path: spec.where, pattern: acme}
+
+  - it: the structured arm is not keyed on ServiceName
+    asserts:
+      - matchRegex: {path: spec.where, pattern: "OR \\(ScopeName = 'agentgateway.access' AND LogAttributes\\['tenant'\\] = 'acme'\\)$"}
+      - notMatchRegex: {path: spec.where, pattern: "OR \\(ServiceName"}
