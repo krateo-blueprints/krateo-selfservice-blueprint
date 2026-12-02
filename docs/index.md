@@ -64,5 +64,5 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - `chart/compositiondefinition.yaml` — this component's own registration
   (`spec.chart.version: CHART_VERSION`, stamped from the release tag).
 - `.github/workflows/` — `lint.yaml` (helm lint / render / determinism / zero-Job
-  gate + the shared `lint-docs`), `release-tag.yaml` (GHCR + Marketplace index),
+  gate + the shared `lint-docs`), `release.yaml` (GHCR + Marketplace index),
   `security.yml`.

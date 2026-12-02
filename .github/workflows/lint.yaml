@@ -7,7 +7,7 @@ on:
   pull_request:
     paths:
       - "**"
-  # Also on main. release-tag.yaml refuses a commit with no successful lint run (krateo-blueprints/
+  # Also on main. release.yaml refuses a commit with no successful lint run (krateo-blueprints/
   # charts PUBLISHING.md rule 10), and a squash merge creates a main commit that no pull request run
   # ever saw, so without this every release would be refused.
   push:
@@ -32,7 +32,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Gating. release-tag attaches the stamped CompositionDefinition to a release that release-notes
+      # Gating. release.yaml attaches the stamped CompositionDefinition to a release that release-notes
       # may create concurrently; the publisher must treat "already exists" as success and still fail on
       # anything else. Runs against a stand-in gh, no network.
       - name: Release asset publisher survives the release-notes race (hack/test-publish-release-assets.sh)

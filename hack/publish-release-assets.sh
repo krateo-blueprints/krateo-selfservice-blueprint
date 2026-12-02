@@ -5,9 +5,9 @@
 # RELEASE_NOTES is the body used only if this script is the one that creates the release.
 #
 # WHY THIS IS NOT `gh release view || gh release create`. A tag push starts TWO workflows that both
-# want the release: release-tag (this one, to attach the stamped CompositionDefinition) and
+# want the release: release (this repo's release.yaml, to attach the stamped CompositionDefinition) and
 # release-notes (the org reusable, which creates the release to write its body). With view-then-create,
-# release-tag can see "no release" and then lose the create to release-notes a moment later, and the
+# release can see "no release" and then lose the create to release-notes a moment later, and the
 # step dies on `HTTP 422 ... Release.tag_name already exists` -- with the chart already pushed and only
 # the CompositionDefinition asset missing.
 #
@@ -15,7 +15,7 @@
 #   - krateo-blueprints/openstack-glance-operator-kog 0.1.2 LOST the race. Run 44261874508 attempt 1
 #     (2026-11-18T07:49:23Z) failed on the step "Publish the stamped CompositionDefinition on the
 #     release"; attempt 2, re-run once the release already existed, passed.
-#   - THIS repo's 0.4.0 won it with nothing to spare: release-tag 43591625384 and release-notes
+#   - THIS repo's 0.4.0 won it with nothing to spare: the old release-tag 43591625384 and release-notes
 #     43591625255 both started at 2026-11-14T11:46:40Z -- the same second.
 #   - krateo-blueprints/openstack-keystone-operator-kog 0.4.2 is NOT an example either way, though an
 #     earlier version of this comment called it a lucky win. Its release-notes run 44232413718 skipped

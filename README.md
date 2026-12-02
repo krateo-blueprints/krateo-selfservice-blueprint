@@ -128,8 +128,8 @@ with its `experimental.deploy` payload (child installer, tenant-admin
 `KrateoAuthBasic`/`admin-password`, `registerOnly` catalog blueprints), plus the shared
 `lint-docs` check over `docs/**` and `README.md`.
 
-Release with one plain-semver tag (`X.Y.Z`, no `v` prefix): `release-tag.yaml` stamps the
-`CHART_VERSION` placeholders from the tag, pushes every chart to
+Release with one plain-semver tag (`X.Y.Z`, no `v` prefix): `release.yaml` calls the shared `release-oci`
+workflow, which stamps the `CHART_VERSION` placeholders from the tag, pushes every chart to
 `oci://ghcr.io/krateo-blueprints/charts/<name>:X.Y.Z`, and publishes `selfservice-krateo`,
 `selfservice-status` and `child-parent-sso` to the Marketplace index with the same bytes. Full
 procedure: [docs/release.md](docs/release.md).
