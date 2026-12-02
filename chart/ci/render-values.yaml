@@ -1,0 +1,2 @@
+# Values for the release image gate (helm template needs them); not packaged.
+instanceName: ci
