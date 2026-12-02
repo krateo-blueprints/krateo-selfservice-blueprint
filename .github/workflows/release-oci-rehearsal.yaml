@@ -62,6 +62,7 @@ jobs:
       - name: Assertions
         run: |
           set -uo pipefail
+          set +e # every assertion is reported, none stops the script
           fail=0
           rc() { if "$@" >/dev/null 2>&1; then echo 0; else echo 1; fi; }
           check() { # name, ok(0/1), observed
@@ -117,6 +118,7 @@ jobs:
           pid="$(jq -r '[.jobs[] | select(.name | test("package-and-push"))] | .[0].id // empty' <<< "${jobs_json}")"
           log=""
           if [ -n "$pid" ]; then log="$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${pid}/logs" 2>&1 || true)"; fi
+          echo "package-and-push log: job ${pid:-<none>}, ${#log} bytes, $(grep -c 'index gate' <<< "$log") lines mentioning the index gate"
           groups="$(grep -oE "index gate \([a-z]+, [0-9]+ chart\(s\)\)" <<< "$log" | sort -u)"
           want_groups="$(printf '%s\n' 'index gate (blueprints, 1 chart(s))' 'index gate (operators, 2 chart(s))')"
           check "d2 index-gate groups are exactly blueprints=1 and operators=2" "$(rc test "$groups" = "$want_groups")" "$(tr '\n' ';' <<< "$groups")"
