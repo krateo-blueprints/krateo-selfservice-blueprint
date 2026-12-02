@@ -87,14 +87,15 @@ jobs:
           # The checksum-verified CLI the step above extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash user-layouts/hack/kyverno-test.sh
       # Authoritative. blueprint-rollout: strict lint, and a plain render that yields exactly the one
-      # ValidatingPolicy and no RBAC object (RBAC for Kyverno's controllers is not this chart's job).
+      # ValidatingPolicy and the record Namespace, and no RBAC object (RBAC for Kyverno's controllers is not this chart's job).
       - name: blueprint-rollout helm lint --strict and render
         run: |
           set -euo pipefail
           helm lint --strict blueprint-rollout
           helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 1 ]
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           grep -qx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml"
+          grep -qx 'kind: Namespace' "$RUNNER_TEMP/blueprint-rollout.yaml"
       # Authoritative. blueprint-rollout's ValidatingPolicy, as rendered, against the same kyverno CLI: one case
       # per rule outcome (allow and deny), the exact denial messages, the order in which violations are
       # reported, and that a request outside the guarded ConfigMap is not evaluated.

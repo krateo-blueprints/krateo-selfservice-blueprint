@@ -21,8 +21,15 @@ keys:
 | `<name>.last-test` | `Passed;<runId>;<finishedAt>` or `Failed;...` |
 | `<name>.tested-rv` | the `resourceVersion` of the blueprint record the test ran against |
 
-Each blueprint also has a record ConfigMap `krateo-system/blueprint-record-<name>` (the prefix is the
-`recordPrefix` value). Its `metadata.resourceVersion` is what a test is pinned to.
+Each blueprint also has a record ConfigMap `krateo-blueprint-records/blueprint-record-<name>` (the
+prefix is the `recordPrefix` value, the namespace the `recordNamespace` value). Its
+`metadata.resourceVersion` is what a test is pinned to.
+
+The records live in their own namespace, not beside the guarded ConfigMap, because Kubernetes cannot
+restrict `create` by name: with the records in `krateo-system`, the admins who write them would need
+`create` on every ConfigMap in `krateo-system`. In a namespace of their own, that grant covers only
+records. The guarded ConfigMap itself stays in `config.namespace`. The chart creates the record
+namespace (see Install).
 
 The `blueprint-rollout` chart (in this repo, published as
 `oci://ghcr.io/krateo-blueprints/charts/blueprint-rollout`) is a **platform singleton**, installed
@@ -40,7 +47,7 @@ evaluated.
 2. **Raising needs a passing test of the current record.** A raise is a new rank above the old one,
    or a new stage key above `platform`. It needs `<name>.last-test` starting with `Passed` and
    `<name>.tested-rv` equal to the current `metadata.resourceVersion` of ConfigMap
-   `blueprint-record-<name>` (read with `resource.Get`). A missing record is a refusal, with the same
+   `blueprint-record-<name>` in the record namespace (read with `resource.Get`). A missing record is a refusal, with the same
    message.
 3. **Tenants, when the resulting stage is `selected`.** The list (split on `,`, trimmed, empty
    entries dropped) must not be empty; every name **added by this request** must have a Namespace
@@ -124,7 +131,7 @@ A stage cannot move while Kyverno is down. That is the intended trade-off.
 ## RBAC is not this chart's job
 
 The chart creates no Role or ClusterRole. For the policy to read what it needs, Kyverno's
-**admission controller** must be able to `get` ConfigMaps in the guarded namespace and `list`
+**admission controller** must be able to `get` ConfigMaps in the record namespace and `list`
 Namespaces. Kyverno's default aggregated roles already grant both; if you restrict them, grant it
 where the rest of Kyverno's access is granted. The background controller
 needs nothing from this chart: it is only the identity allowed to write the test keys.
@@ -133,7 +140,7 @@ needs nothing from this chart: it is only the identity allowed to write the test
 
 Requires Kyverno 3.9.2 (Kyverno v1.19.2) on the parent; measured on the target platform, the
 prerequisite is Kyverno v1.19 or later with its admission controller able to `get` ConfigMaps in the
-guarded namespace and `list` Namespaces. Kyverno's default aggregated roles grant both.
+record namespace and `list` Namespaces. Kyverno's default aggregated roles grant both.
 
 ```sh
 helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-rollout --version <tag>
@@ -142,20 +149,32 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | value | default | meaning |
 |---|---|---|
 | `config.namespace`, `config.name` | `krateo-system`, `blueprint-rollout` | the guarded ConfigMap |
-| `recordPrefix` | `blueprint-record-` | the per-blueprint record ConfigMap is `<prefix><name>` in `config.namespace` |
+| `recordPrefix` | `blueprint-record-` | the per-blueprint record ConfigMap is `<prefix><name>` in `recordNamespace` |
+| `recordNamespace` | `krateo-blueprint-records` | the namespace the record ConfigMaps live in; the policy reads records there only |
+| `createRecordNamespace` | `true` | render the `recordNamespace` Namespace (kept on uninstall); set `false` when the installer pre-creates it |
 | `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants |
 | `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-rv` |
+
+The chart renders two objects: the policy and, unless `createRecordNamespace` is `false`, the record
+Namespace, annotated `helm.sh/resource-policy: keep`. It holds blueprint records, which are data:
+without `keep`, `helm uninstall` would delete the namespace and every record in it. This follows the
+platform's pattern: namespaces that hold records carry `keep` (for example the access-requests
+namespace); namespaces that hold only rendered objects do not. Helm reads `keep` from the live
+object, so it must be present from the first render that creates the namespace; adding it in a later
+upgrade does not protect a namespace that was created without it.
 
 The values schema is closed and rejects anything that could break out of a CEL string.
 
 ## Verified
 
 - `blueprint-rollout/tests/` (helm-unittest, run in CI): the policy renders as above, carries each
-  message word for word, follows relocated values, and the schema rejects unsafe values.
+  message word for word, follows relocated values (including a custom record namespace), the record
+  Namespace renders on and off, and the schema rejects unsafe values.
 - `blueprint-rollout/hack/kyverno-test.sh` (the Kyverno CLI v1.19.2, run in CI) renders the chart and
-  runs 92 cases, one per outcome of each rule, both ways: the raises, a stale or missing test, the
+  runs 95 cases, one per outcome of each rule, both ways: the raises, a stale or missing test, the
   lowering and the removal, DELETE with and without a rolled-out blueprint, adding and dropping
   tenants (including a listed tenant whose Namespace is gone), unknown stage values, the background controller writing a test result and an administrator doing the same, a
+  record with the right resourceVersion in the guarded ConfigMap's namespace not satisfying rule 2, a
   member changing a stage, the order in which violations are reported, and requests outside the
   guarded ConfigMap. Every denial's message is compared byte for byte, read from the CLI's detailed
   results (the CLI's own check compares only allow or deny).

@@ -6,7 +6,7 @@ One Kyverno ValidatingPolicy on CREATE, UPDATE and DELETE of the one admin Confi
   <name>.stage      platform | selected | all (rank 0, 1, 2)
   <name>.tenants    comma-separated tenant usernames
   <name>.last-test  Passed;... or Failed;...
-  <name>.tested-rv  resourceVersion of ConfigMap {{ .Values.recordPrefix }}<name> the test ran against
+  <name>.tested-rv  resourceVersion of ConfigMap {{ .Values.recordNamespace }}/{{ .Values.recordPrefix }}<name> the test ran against
 
 The five rules, and the order in which a request's violation is reported:
   4  last-test / tested-rv are added or changed only by the Kyverno background controller
@@ -33,7 +33,7 @@ hack/kyverno-test.sh. The policy reads it nowhere else.
 Fail closed: failurePolicy Fail and validationActions Deny. If Kyverno is unreachable the API server
 refuses the write; if the record Get or the namespace List errors, the write is refused too.
 RBAC is not part of this chart: Kyverno's admission controller must be able to get ConfigMaps in
-{{ .Values.config.namespace }} and list Namespaces (see docs/blueprint-rollout.md).
+{{ .Values.recordNamespace }} (the record namespace) and list Namespaces (see docs/blueprint-rollout.md).
 */}}
 {{- $c := .Values.config }}
 {{- $bg := .Values.backgroundController }}
@@ -147,7 +147,7 @@ spec:
         "rvChg": dyn(hasNV && (!hasOV || oV != nV)),
         "raising": dyn(raising),
         "proven": dyn(!raising || (hasNL && nL.startsWith("Passed") && hasNV
-          && cel.bind(rec, dyn(resource.Get("v1", "configmaps", {{ $c.namespace | quote }}, {{ .Values.recordPrefix | quote }} + s)),
+          && cel.bind(rec, dyn(resource.Get("v1", "configmaps", {{ .Values.recordNamespace | quote }}, {{ .Values.recordPrefix | quote }} + s)),
           rec != null && has(rec.metadata) && has(rec.metadata.resourceVersion)
           && string(rec.metadata.resourceVersion) == nV))),
         "removed": dyn(nS == "selected" ? oT.filter(t, !(t in nT)) : []),

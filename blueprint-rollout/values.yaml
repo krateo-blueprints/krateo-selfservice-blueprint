@@ -8,9 +8,16 @@ config:
   namespace: krateo-system
   name: blueprint-rollout
 
-# The blueprint record read for each blueprint: ConfigMap <prefix><name> in config.namespace. A stage can be
+# The blueprint record read for each blueprint: ConfigMap <prefix><name> in recordNamespace. A stage can be
 # raised only after a passing test of that record's current resourceVersion.
 recordPrefix: blueprint-record-
+
+# The namespace the records live in. It is not config.namespace: Kubernetes cannot restrict `create` by name,
+# so records beside the guarded ConfigMap would need admins to hold create on every ConfigMap there.
+recordNamespace: krateo-blueprint-records
+
+# Render the recordNamespace Namespace (kept on uninstall). Turn off when the installer pre-creates it.
+createRecordNamespace: true
 
 # Groups whose members may change a blueprint's stage or tenants (any group in the list is enough).
 approverGroups:
