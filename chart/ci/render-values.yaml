@@ -2,4 +2,4 @@
 instanceName: ci
 childAdmin:
   username: ci-admin
-  password: render-only
+  password: render-only-placeholder

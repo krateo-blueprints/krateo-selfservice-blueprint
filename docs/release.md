@@ -19,8 +19,8 @@ standard, krateo-blueprints/charts `PUBLISHING.md`.
    runs on pushes to `main` for this reason), and the `CHARTS_PUBLISH_TOKEN` org secret must be able
    to write to krateo-blueprints/charts (rule 7). If either fails, nothing is packaged or pushed.
 2. **package-and-push.** The `CHART_VERSION` placeholder is stamped from the tag in every `Chart.yaml`
-   and in the root `compositiondefinition.yaml` (rule 4; git always keeps the placeholder). The
-   stamped CompositionDefinition is copied into `chart/`, every chart is packaged once, and the
+   and in `chart/compositiondefinition.yaml` (rule 4; git always keeps the placeholder). The
+   stamped CompositionDefinition is packaged with the chart, every chart is packaged once, and the
    archives of the indexed charts are checked before anything is pushed: channel, version,
    `sources`, and for `selfservice-krateo` its `values.schema.json`, its CompositionDefinition, `icon`
    and `keywords` (rules 2 and 3). Then every chart is pushed to

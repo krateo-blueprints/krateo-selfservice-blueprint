@@ -24,8 +24,9 @@ env:
 
 jobs:
   release-oci:
-    # PINNED to the head of krateo-platformops/.github#142 (a branch, not main), by full commit SHA.
-    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@1a4ab8560bddee16aad1265157def302c756167d # #142 head
+    # PINNED by full commit SHA to the head of krateo-platformops/.github#142, a branch (the version comment
+    # below is the form the pinned-uses lint accepts).
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@759c9e4f43f6dcbf4712d991f722856678b7674c # main 2026-12-02
     permissions:
       contents: read
       packages: write

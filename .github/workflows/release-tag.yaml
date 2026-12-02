@@ -147,9 +147,9 @@ jobs:
           echo "CompositionDefinitions stamped: ${found}"
 
           # PUBLISHING.md rule 3: a blueprint archive carries its own stamped CompositionDefinition
-          # at the chart root, where helm packages it but never renders it. A copy of the stamped
-          # file, so the archive and the release asset agree. CI only: git keeps CHART_VERSION.
-          cp compositiondefinition.yaml chart/compositiondefinition.yaml
+          # at the chart root, where helm packages it but never renders it. It lives in chart/, beside
+          # Chart.yaml, so it is stamped in place above and the archive and the release asset agree.
+          # CI only: git keeps CHART_VERSION.
 
       - name: Package every chart once
         run: |
@@ -332,17 +332,16 @@ jobs:
           # first, failed, and the whole packaging step was skipped, so that tag published
           # nothing at all.
           #
-          # Copies go into a staging dir because a root-level CD is already at
-          # ./compositiondefinition.yaml, and `cp` onto itself is an error, not a no-op. The copy
-          # inside ./chart is the packaged one, not a separate registration, so it is skipped.
+          # Copies go into a staging dir, named as the release asset has always been: the CompositionDefinition of
+          # the chart in ./chart is attached as compositiondefinition.yaml.
           stage="$(mktemp -d)"
           assets=()
           while IFS= read -r -d '' cd; do
             d="$(dirname "$cd")"
-            if [ "$d" = "." ]; then out="compositiondefinition.yaml"; else out="compositiondefinition-$(basename "$d").yaml"; fi
+            if [ "$d" = "./chart" ]; then out="compositiondefinition.yaml"; else out="compositiondefinition-$(basename "$d").yaml"; fi
             cp "$cd" "${stage}/${out}"
             assets+=("${stage}/${out}")
-          done < <(find . -type f -name compositiondefinition.yaml -not -path '*/charts/*' -not -path './.git/*' -not -path './chart/compositiondefinition.yaml' -print0)
+          done < <(find . -type f -name compositiondefinition.yaml -not -path '*/charts/*' -not -path './.git/*' -print0)
           if [ ${#assets[@]} -eq 0 ]; then
             echo "no CompositionDefinition to publish"; exit 0
           fi

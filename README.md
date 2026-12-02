@@ -121,7 +121,7 @@ synced pods join the parent's Service Endpoints and break the parent's reconcile
 
 ## Develop & release
 
-The chart lives under `chart/`; `compositiondefinition.yaml` is this component's own
+The chart lives under `chart/`; `chart/compositiondefinition.yaml` is this component's own
 registration. `.github/workflows/lint.yaml` runs `helm lint`, a two-render determinism
 gate, a hook-free gate, a zero-Job gate, and assertions that the `Vcluster` CR renders
 with its `experimental.deploy` payload (child installer, tenant-admin
