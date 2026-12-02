@@ -67,7 +67,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
-          pattern: 'resource\.Get\("v1", "configmaps", "krateo-system", "blueprint-record-" \+ s\)'
+          pattern: 'resource\.Get\("v1", "configmaps", "krateo-blueprint-records", "blueprint-record-" \+ s\)'
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
           pattern: 'resource\.List\("v1", "namespaces", "", \{"krateo\.io/tenant-user": t\}\)'
@@ -120,6 +120,7 @@ tests:
         namespace: platform-config
         name: rollout
       recordPrefix: svc-
+      recordNamespace: records-ns
       approverGroups: [ops, platform:admins]
       backgroundController:
         namespace: policy-engine
@@ -139,7 +140,7 @@ tests:
           value: has(request.userInfo.groups) && ["ops","platform:admins"].exists(g, g in request.userInfo.groups)
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
-          pattern: 'resource\.Get\("v1", "configmaps", "platform-config", "svc-" \+ s\)'
+          pattern: 'resource\.Get\("v1", "configmaps", "records-ns", "svc-" \+ s\)'
 
   - it: creates no RBAC
     asserts:

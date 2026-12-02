@@ -76,7 +76,7 @@ for c in spec["cases"]:
     ctx = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "tenant-" + t, "labels": {"krateo.io/tenant-user": t}}}
            for t in c.get("tenants", defaults["tenants"])]
     for svc, rv in c.get("records", defaults["records"]).items():
-        ctx.append(cm(defaults["recordPrefix"] + svc, NS, {"name": svc}, rv))
+        ctx.append(cm(defaults["recordPrefix"] + svc, c.get("recordNamespace", defaults["recordNamespace"]), {"name": svc}, rv))
     if previous_mode:
         ctx.append(cm(NAME + "-previous", NS, c["old"]))
     dump(os.path.join(d, "context.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context",

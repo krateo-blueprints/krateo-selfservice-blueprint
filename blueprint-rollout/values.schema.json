@@ -22,10 +22,24 @@
     "recordPrefix": {
       "type": "string",
       "title": "Blueprint record prefix",
-      "description": "Prefix of the per-blueprint record ConfigMap name (<prefix><name>), in the guarded ConfigMap's namespace.",
+      "description": "Prefix of the per-blueprint record ConfigMap name (<prefix><name>), in recordNamespace.",
       "default": "blueprint-record-",
       "pattern": "^[a-z0-9]([-.a-z0-9]*)?$",
       "maxLength": 100
+    },
+    "recordNamespace": {
+      "type": "string",
+      "title": "Blueprint record namespace",
+      "description": "The namespace holding the per-blueprint record ConfigMaps, separate from the guarded ConfigMap's namespace.",
+      "default": "krateo-blueprint-records",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 63
+    },
+    "createRecordNamespace": {
+      "type": "boolean",
+      "title": "Create the record namespace",
+      "description": "Render the Namespace named by recordNamespace. Turn off when it already exists.",
+      "default": true
     },
     "approverGroups": {
       "type": "array",
