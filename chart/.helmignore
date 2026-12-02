@@ -1,0 +1,18 @@
+# Helm defaults, plus ci/ (render values for the release image gate; not part of the package)
+.DS_Store
+.git/
+.gitignore
+.bzr/
+.hg/
+.svn/
+*.swp
+*.bak
+*.tmp
+*.orig
+*~
+.project
+.idea/
+*.tmproj
+.vscode/
+ci/
+.helmignore

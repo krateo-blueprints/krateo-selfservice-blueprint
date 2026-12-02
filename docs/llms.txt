@@ -26,4 +26,4 @@ chart/values.yaml: every value with its rationale in comments (form fields + sta
 chart/values.schema.json: the typed form schema core-provider derives the SelfServiceKrateo CRD from
 chart/templates/vcluster.yaml: renders the Vcluster CR + folds the child installer/admin Secret into vcluster's init stage
 chart/templates/ingress.yaml: the per-tenant Gateway API edge (Gateway, HTTPRoutes, alias Services, Certificate), rendered only when ingress.domain is set
-compositiondefinition.yaml: this component's own registration (spec.chart.version = the published chart)
+chart/compositiondefinition.yaml: this component's own registration (spec.chart.version = the published chart)

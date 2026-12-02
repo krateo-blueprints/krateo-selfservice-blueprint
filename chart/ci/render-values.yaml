@@ -1,0 +1,5 @@
+# Values for the release image gate (helm template needs them); not packaged.
+instanceName: ci
+childAdmin:
+  username: ci-admin
+  password: render-only-placeholder

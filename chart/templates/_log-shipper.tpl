@@ -19,7 +19,7 @@ Takes (dict "name" "namespace" "cluster"). Verified against real host names:
     -> krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krat-9ab9647bb6
   krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krateo-system-x-globex
     -> krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krat-422ad28058
-hack/charts/host-name-test pins both, and the cut points either side of 63.
+test/charts/host-name-test pins both, and the cut points either side of 63.
 */}}
 {{- define "selfservice-krateo.hostName" -}}
 {{- include "selfservice-krateo.hashedName" (printf "%s-x-%s-x-%s" .name .namespace .cluster) -}}
