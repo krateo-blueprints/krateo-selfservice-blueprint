@@ -1,0 +1,20 @@
+# REHEARSAL ONLY (the next commit turns this file into the real release caller).
+name: release
+
+on:
+  pull_request:
+
+jobs:
+  rehearse:
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@36959c09771caaa981bb4b51816ccc15fec844d1 # 3.6.0
+    permissions:
+      contents: read
+      packages: write
+    with:
+      chart_version: "0.2.84" # REHEARSAL ONLY: removed in the real caller
+      dry_run: "true"
+      oci_repo: oci://ghcr.io/krateo-blueprints/charts
+      index_channel: auto
+      index_charts: "selfservice-krateo selfservice-status child-parent-sso"
+    secrets:
+      charts_publish_token: ${{ secrets.PACKAGES_TOKEN }}
