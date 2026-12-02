@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds and runs the kyverno CLI cases for the service-rollout policy.
+"""Builds and runs the kyverno CLI cases for the blueprint-rollout policy.
 
 usage: kyverno_cases.py <cases.json> <policy-native.yaml> <policy-previous.yaml> <workdir>
 
@@ -19,26 +19,28 @@ import json, os, re, subprocess, sys
 
 cases_file, native, previous, work = sys.argv[1:5]
 spec = json.load(open(cases_file))
-NS, NAME = "krateo-system", "service-rollout"
+NS, NAME = "krateo-system", "blueprint-rollout"
 BG = "system:serviceaccount:kyverno:kyverno-background-controller"
 USERS = {
     "approver": {"username": "ops-admin", "groups": ["admins", "system:authenticated"]},
     "member": {"username": "alice", "groups": ["tenants", "system:authenticated"]},
     "nogroups": {"username": "alice"},
     "platform": {"username": BG, "groups": ["system:serviceaccounts", "system:serviceaccounts:kyverno"]},
+    "platform-approver": {"username": BG, "groups": ["admins", "system:serviceaccounts"]},
     "other-sa": {"username": "system:serviceaccount:other:kyverno-background-controller",
                  "groups": ["system:serviceaccounts"]},
 }
 # The exact messages: a contract with the portal. Copied, not derived from the policy.
 MSG = {
-    "lower": "service-rollout: {svc}: lowering the stage from {old} to {new} is not allowed. Withdrawing a service is not supported yet.",
-    "remove": "service-rollout: {svc}: removing the stage is not allowed. Withdrawing a service is not supported yet.",
-    "raise": "service-rollout: {svc}: the stage can be raised only after a passing test of the current service record (last-test must be Passed for this version).",
-    "empty": "service-rollout: {svc}: stage selected needs at least one tenant.",
-    "missing": "service-rollout: {svc}: these tenants do not exist: {names}.",
-    "dropped": "service-rollout: {svc}: removing tenants from a rollout is not allowed: {names}. Withdrawing a service is not supported yet.",
-    "platform-only": "service-rollout: {svc}: last-test and tested-rv are written by the platform only.",
-    "approvers": "service-rollout: only rollout approvers can change a service's stage or tenants.",
+    "unknown": "blueprint-rollout: {name}: unknown stage {new}; use platform, selected or all.",
+    "lower": "blueprint-rollout: {name}: lowering the stage from {old} to {new} is not allowed. Withdrawing a blueprint is not supported yet.",
+    "remove": "blueprint-rollout: {name}: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.",
+    "raise": "blueprint-rollout: {name}: the stage can be raised only after a passing test of the current blueprint record (last-test must be Passed for this version).",
+    "empty": "blueprint-rollout: {name}: stage selected needs at least one tenant.",
+    "missing": "blueprint-rollout: {name}: these tenants do not exist: {names}.",
+    "dropped": "blueprint-rollout: {name}: removing tenants from a rollout is not allowed: {names}. Withdrawing a blueprint is not supported yet.",
+    "platform-only": "blueprint-rollout: {name}: last-test and tested-rv are written by the platform only.",
+    "approvers": "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.",
 }
 defaults = spec["defaults"]
 
@@ -85,7 +87,7 @@ for c in spec["cases"]:
     dump(os.path.join(d, "kyverno-test.yaml"), {
         "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Test", "metadata": {"name": c["name"]},
         "policies": ["policy.yaml"], "resources": ["resource.yaml"], "context": "context.yaml", "userinfo": "userinfo.yaml",
-        "results": [{"policy": "krateo-service-rollout", "isValidatingPolicy": True, "kind": "ConfigMap",
+        "results": [{"policy": "krateo-blueprint-rollout", "isValidatingPolicy": True, "kind": "ConfigMap",
                      "resources": [name], "operation": op,
                      # "pass" in the CLI means the policy ADMITTED; the expectation here is the policy's outcome.
                      "result": want}]})

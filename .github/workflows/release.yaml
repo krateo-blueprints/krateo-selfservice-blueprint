@@ -116,7 +116,7 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          charts="child-parent-sso selfservice-krateo selfservice-status service-rollout tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
+          charts="blueprint-rollout child-parent-sso selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
           want=""
           for c in ${charts}; do want="${want}${c}-${VERSION}.tgz "; done
           want="${want% }"

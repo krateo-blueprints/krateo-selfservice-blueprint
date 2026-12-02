@@ -1,4 +1,4 @@
-suite: service-rollout policy
+suite: blueprint-rollout policy
 templates:
   - templates/policy.yaml
 tests:
@@ -12,7 +12,7 @@ tests:
           of: policies.kyverno.io/v1
       - equal:
           path: metadata.name
-          value: krateo-service-rollout
+          value: krateo-blueprint-rollout
       - equal:
           path: spec.validationActions
           value: [Deny]
@@ -35,7 +35,7 @@ tests:
               apiVersions: [v1]
               operations: [CREATE, UPDATE, DELETE]
               resources: [configmaps]
-              resourceNames: [service-rollout]
+              resourceNames: [blueprint-rollout]
       - equal:
           path: spec.matchConditions
           value:
@@ -63,11 +63,11 @@ tests:
           path: spec.variables[?(@.name == "isApprover")].expression
           value: has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups)
 
-  - it: reads the service record and the tenant namespaces through the resource library
+  - it: reads the blueprint record and the tenant namespaces through the resource library
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
-          pattern: 'resource\.Get\("v1", "configmaps", "krateo-system", "cmp-service-" \+ s\)'
+          pattern: 'resource\.Get\("v1", "configmaps", "krateo-system", "blueprint-record-" \+ s\)'
       - matchRegex:
           path: spec.variables[?(@.name == "state")].expression
           pattern: 'resource\.List\("v1", "namespaces", "", \{"krateo\.io/tenant-user": t\}\)'
@@ -88,28 +88,31 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"service-rollout: " \+ r\.svc \+ ": lowering the stage from " \+ r\.oS \+ " to " \+ r\.nS \+ " is not allowed\. Withdrawing a service is not supported yet\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": lowering the stage from " \+ r\.oS \+ " to " \+ r\.nS \+ " is not allowed\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"service-rollout: " \+ r\.svc \+ ": removing the stage is not allowed\. Withdrawing a service is not supported yet\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": unknown stage " \+ r\.nS \+ "; use platform, selected or all\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"service-rollout: " \+ r\.svc \+ ": the stage can be raised only after a passing test of the current service record \(last-test must be Passed for this version\)\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing the stage is not allowed\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"service-rollout: " \+ r\.svc \+ ": stage selected needs at least one tenant\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": the stage can be raised only after a passing test of the current blueprint record \(last-test must be Passed for this version\)\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"service-rollout: " \+ r\.svc \+ ": these tenants do not exist: " \+ r\.missing\.join\(", "\) \+ "\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": stage selected needs at least one tenant\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"service-rollout: " \+ r\.svc \+ ": removing tenants from a rollout is not allowed: " \+ r\.removed\.join\(", "\) \+ "\. Withdrawing a service is not supported yet\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": these tenants do not exist: " \+ r\.missing\.join\(", "\) \+ "\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"service-rollout: " \+ r\.svc \+ ": last-test and tested-rv are written by the platform only\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing tenants from a rollout is not allowed: " \+ r\.removed\.join\(", "\) \+ "\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"service-rollout: only rollout approvers can change a service.s stage or tenants\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": last-test and tested-rv are written by the platform only\."'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '"blueprint-rollout: only rollout approvers can change a blueprint.s stage or tenants\."'
 
   - it: follows relocated values
     set:

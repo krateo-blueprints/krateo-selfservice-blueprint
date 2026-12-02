@@ -60,7 +60,7 @@ jobs:
           helm unittest tenant-access
           helm unittest tenant-admission
           helm unittest tenant-capacity
-          helm unittest service-rollout
+          helm unittest blueprint-rollout
           helm unittest tenant-onboarding
           helm unittest user-layouts
           helm unittest selfservice-status
@@ -86,23 +86,23 @@ jobs:
           set -euo pipefail
           # The checksum-verified CLI the step above extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash user-layouts/hack/kyverno-test.sh
-      # Authoritative. service-rollout: strict lint, and a plain render that yields exactly the one
+      # Authoritative. blueprint-rollout: strict lint, and a plain render that yields exactly the one
       # ValidatingPolicy and no RBAC object (RBAC for Kyverno's controllers is not this chart's job).
-      - name: service-rollout helm lint --strict and render
+      - name: blueprint-rollout helm lint --strict and render
         run: |
           set -euo pipefail
-          helm lint --strict service-rollout
-          helm template service-rollout service-rollout > "$RUNNER_TEMP/service-rollout.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/service-rollout.yaml")" = 1 ]
-          grep -qx 'kind: ValidatingPolicy' "$RUNNER_TEMP/service-rollout.yaml"
-      # Authoritative. service-rollout's ValidatingPolicy, as rendered, against the same kyverno CLI: one case
+          helm lint --strict blueprint-rollout
+          helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 1 ]
+          grep -qx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml"
+      # Authoritative. blueprint-rollout's ValidatingPolicy, as rendered, against the same kyverno CLI: one case
       # per rule outcome (allow and deny), the exact denial messages, the order in which violations are
       # reported, and that a request outside the guarded ConfigMap is not evaluated.
-      - name: service-rollout kyverno test
+      - name: blueprint-rollout kyverno test
         run: |
           set -euo pipefail
           # The checksum-verified CLI the tenant-onboarding step extracted.
-          PATH="$RUNNER_TEMP/kyverno:$PATH" bash service-rollout/hack/kyverno-test.sh
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-test.sh
       # Authoritative. trial-reaper's tenant-to-user mapping (which session Secrets a teardown
       # deletes, the ledger key) against a fake kubectl; includes the X/Y aliasing case.
       - name: trial-reaper tests

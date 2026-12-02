@@ -13,11 +13,11 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$here" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-helm template service-rollout "$work/chart" --show-only templates/policy.yaml > "$work/policy-native.yaml"
+helm template blueprint-rollout "$work/chart" --show-only templates/policy.yaml > "$work/policy-native.yaml"
 ns="$(helm show values "$work/chart" | sed -n '/^config:/,/^$/p' | sed -n 's/^  namespace: //p')"
 old='      expression: "oldObject"'
 [ "$(grep -cxF "$old" "$work/policy-native.yaml")" = 1 ] || { echo "FAIL: the policy must have exactly one 'previous' expression"; exit 1; }
-new="      expression: 'dyn(resource.Get(\"v1\", \"configmaps\", \"${ns}\", \"service-rollout-previous\"))'"
+new="      expression: 'dyn(resource.Get(\"v1\", \"configmaps\", \"${ns}\", \"blueprint-rollout-previous\"))'"
 while IFS= read -r line; do
   if [ "$line" = "$old" ]; then printf '%s\n' "$new"; else printf '%s\n' "$line"; fi
 done < "$work/policy-native.yaml" > "$work/policy-previous.yaml"

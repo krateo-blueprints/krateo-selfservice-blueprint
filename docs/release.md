@@ -46,7 +46,7 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `selfservice-krateo` (`chart/`) | yes | `blueprints` |
 | `selfservice-status` | yes | `operators` |
 | `child-parent-sso` | yes | `operators` |
-| `service-rollout`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
+| `blueprint-rollout`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
 A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added

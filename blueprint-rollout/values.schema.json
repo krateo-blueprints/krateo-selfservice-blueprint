@@ -16,21 +16,21 @@
       "required": ["namespace", "name"],
       "properties": {
         "namespace": {"type": "string", "title": "Namespace", "default": "krateo-system", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
-        "name": {"type": "string", "title": "Name", "default": "service-rollout", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 253}
+        "name": {"type": "string", "title": "Name", "default": "blueprint-rollout", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 253}
       }
     },
     "recordPrefix": {
       "type": "string",
-      "title": "Service record prefix",
-      "description": "Prefix of the per-service record ConfigMap name (<prefix><svc>), in the guarded ConfigMap's namespace.",
-      "default": "cmp-service-",
+      "title": "Blueprint record prefix",
+      "description": "Prefix of the per-blueprint record ConfigMap name (<prefix><name>), in the guarded ConfigMap's namespace.",
+      "default": "blueprint-record-",
       "pattern": "^[a-z0-9]([-.a-z0-9]*)?$",
       "maxLength": 100
     },
     "approverGroups": {
       "type": "array",
       "title": "Approver groups",
-      "description": "Groups whose members may change a service's stage or tenants.",
+      "description": "Groups whose members may change a blueprint's stage or tenants.",
       "minItems": 1,
       "uniqueItems": true,
       "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
