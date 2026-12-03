@@ -141,6 +141,14 @@ jobs:
             grep -q "minimum: got 0, want 1" "$f" || { echo "::error::$f does not report replicas below its minimum"; exit 1; }
           done
           helm template fixture fixture-invalid-defaults --skip-schema-validation | grep -qx 'kind: ConfigMap'
+          # The release image gate (chart-images.yaml) renders a chart with every ci/*-values.yaml; those
+          # values satisfy the schema, and the file must stay out of the published package.
+          helm template fixture fixture-invalid-defaults -f fixture-invalid-defaults/ci/render-values.yaml | grep -qx 'kind: ConfigMap'
+          pkg="$(mktemp -d)"
+          helm package fixture-invalid-defaults -d "$pkg" > /dev/null
+          if tar tzf "$pkg"/fixture-invalid-defaults-*.tgz | grep -E '(^|/)ci(/|$)|/\.helmignore$'; then
+            echo "::error::the packaged fixture-invalid-defaults contains ci/ or .helmignore"; exit 1
+          fi
 
       - name: helm template + lint every chart (informational)
         run: |

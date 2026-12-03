@@ -54,6 +54,8 @@ A chart added to the repository is pushed to GHCR automatically but is not index
 to `index_charts`; add it to the list in `packages-are-our-charts` too. Test fixtures live under
 `test/` (for example `test/charts/host-name-test`), which the release never discovers.
 
+Version 0.2.87 was skipped: the release image gate refused `fixture-invalid-defaults` (its defaults fail its schema, so it did not render) and nothing was published. The chart now ships `ci/render-values.yaml` for the gate, kept out of the package.
+
 ## Steps
 
 ```console
