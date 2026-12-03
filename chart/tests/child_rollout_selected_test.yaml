@@ -43,8 +43,15 @@ kubernetesProvider:
         "chart.version": "1.0.0"
         "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         "registered.by": "admin"
+        "registered.at": "2026-12-01T10:00:00Z"
         "validated.version": "1.0.0"
         "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "validated.by": "admin"
+        "validated.at": "2026-12-01T11:00:00Z"
+        "approved.by": "second-admin"
+        "approved.at": "2026-12-02T10:00:00Z"
+        "approved.version": "1.0.0"
+        "approved.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
 tests:
   - it: a labelled namespace whose username is listed gets the entry
     documentSelector: {path: kind, value: Vcluster}

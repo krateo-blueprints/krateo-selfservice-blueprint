@@ -192,17 +192,20 @@ namespace name. Stage `all` needs no label.
 | `selected` | yes if this tenant is listed |
 | `platform`, absent, unknown | no |
 
-and only if the record `<recordPrefix><name>` in `recordNamespace` is consistent: `chart.url` is
-`oci://<registry path>/<chart>`, `chart.version` and `chart.digest` are set, and `validated.version` and
-`validated.digest` (written by the portal's Validate step) equal them. The record has no separate approval
-field; "validated against exactly the pinned digest" is what the consumer can check. A record that fails is
-skipped, not an error. Names the child already renders (`otel-collector-daemonset`, `openstack`,
-`krateo-auth-basic`) are skipped. The entry is the installer's appended-component shape:
+and only if the record `<recordPrefix><name>` in `recordNamespace` is approved: `chart.url` is
+`oci://<registry path>/<chart>` and all four of `approved.by`, `approved.at`, `approved.version` and
+`approved.digest` are present (written by a second admin through the portal's Approve step; the record
+guard below enforces what an approval means). The entry renders the **approved** version, not the
+registered or validated one: registering or validating a newer version later changes nothing a tenant
+already has, and only a new approval moves it. A record without a full approval is skipped, not an error.
+A name that clashes with a platform component is refused at registration by the record guard; the consumer
+additionally skips the three names the child always renders (`otel-collector-daemonset`, `openstack`,
+`krateo-auth-basic`). The entry is the installer's appended-component shape:
 
 ```yaml
   - name: <name>
     kind: <Chart name in PascalCase>   # openstack -> Openstack, krateo-auth-basic -> KrateoAuthBasic
-    version: "<chart.version>"
+    version: "<approved.version>"
     tier: catalog
     registerOnly: true
     repo: oci://<registry path>        # chart.url without its last segment

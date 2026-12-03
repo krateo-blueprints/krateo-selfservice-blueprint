@@ -50,8 +50,15 @@ kubernetesProvider:
         "chart.version": "1.0.0"
         "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         "registered.by": "admin"
+        "registered.at": "2026-12-01T10:00:00Z"
         "validated.version": "1.0.0"
         "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "validated.by": "admin"
+        "validated.at": "2026-12-01T11:00:00Z"
+        "approved.by": "second-admin"
+        "approved.at": "2026-12-02T10:00:00Z"
+        "approved.version": "1.0.0"
+        "approved.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: blueprint-record-api, namespace: krateo-blueprint-records}
@@ -60,8 +67,15 @@ kubernetesProvider:
         "chart.version": "1.0.0"
         "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         "registered.by": "admin"
+        "registered.at": "2026-12-01T10:00:00Z"
         "validated.version": "1.0.0"
         "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "validated.by": "admin"
+        "validated.at": "2026-12-01T11:00:00Z"
+        "approved.by": "second-admin"
+        "approved.at": "2026-12-02T10:00:00Z"
+        "approved.version": "1.0.0"
+        "approved.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: blueprint-record-hidden, namespace: krateo-blueprint-records}
@@ -70,8 +84,15 @@ kubernetesProvider:
         "chart.version": "1.0.0"
         "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         "registered.by": "admin"
+        "registered.at": "2026-12-01T10:00:00Z"
         "validated.version": "1.0.0"
         "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "validated.by": "admin"
+        "validated.at": "2026-12-01T11:00:00Z"
+        "approved.by": "second-admin"
+        "approved.at": "2026-12-02T10:00:00Z"
+        "approved.version": "1.0.0"
+        "approved.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: blueprint-record-solo, namespace: krateo-blueprint-records}
@@ -80,8 +101,15 @@ kubernetesProvider:
         "chart.version": "1.0.0"
         "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         "registered.by": "admin"
+        "registered.at": "2026-12-01T10:00:00Z"
         "validated.version": "1.0.0"
         "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "validated.by": "admin"
+        "validated.at": "2026-12-01T11:00:00Z"
+        "approved.by": "second-admin"
+        "approved.at": "2026-12-02T10:00:00Z"
+        "approved.version": "1.0.0"
+        "approved.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: blueprint-record-bad, namespace: krateo-blueprint-records}
@@ -90,8 +118,15 @@ kubernetesProvider:
         "chart.version": "1.0.0"
         "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         "registered.by": "admin"
+        "registered.at": "2026-12-01T10:00:00Z"
         "validated.version": "1.0.0"
-        "validated.digest": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+        "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "validated.by": "admin"
+        "validated.at": "2026-12-01T11:00:00Z"
+        "approved.by": "second-admin"
+        "approved.at": "2026-12-02T10:00:00Z"
+        "approved.version": "1.0.0"
+        "approved.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: blueprint-record-moved, namespace: krateo-blueprint-records}
@@ -100,8 +135,15 @@ kubernetesProvider:
         "chart.version": "1.0.0"
         "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         "registered.by": "admin"
-        "validated.version": "0.9.0"
+        "registered.at": "2026-12-01T10:00:00Z"
+        "validated.version": "1.0.0"
         "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "validated.by": "admin"
+        "validated.at": "2026-12-01T11:00:00Z"
+        "approved.by": "second-admin"
+        "approved.at": "2026-12-02T10:00:00Z"
+        "approved.version": "1.0.0"
+        "approved.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: blueprint-record-unval, namespace: krateo-blueprint-records}
@@ -110,6 +152,15 @@ kubernetesProvider:
         "chart.version": "1.0.0"
         "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         "registered.by": "admin"
+        "registered.at": "2026-12-01T10:00:00Z"
+        "validated.version": "1.0.0"
+        "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "validated.by": "admin"
+        "validated.at": "2026-12-01T11:00:00Z"
+        "approved.by": "second-admin"
+        "approved.at": "2026-12-02T10:00:00Z"
+        "approved.version": "1.0.0"
+        "approved.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
 tests:
   - it: disabled, the component list is exactly the fixed one
     documentSelector: {path: kind, value: Vcluster}

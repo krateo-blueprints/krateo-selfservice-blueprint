@@ -445,14 +445,16 @@ RBAC from the calls a render makes, and a named lookup would be granted write ve
     means "not selected": there is no fallback to the namespace name.
   - ConfigMap <configNamespace>/<configName>: per blueprint `<name>.stage` (platform | selected | all) and
     `<name>.tenants` (comma-separated usernames).
-  - ConfigMaps <recordNamespace>/<recordPrefix><name>: the onboarding record. chart.url (oci://.../<chart>),
-    chart.version and chart.digest are written by the portal's Register step, validated.version and
-    validated.digest by its Validate step.
+  - ConfigMaps <recordNamespace>/<recordPrefix><name>: the onboarding record. chart.url (oci://.../<chart>)
+    is written by the portal's Register step; approved.by, approved.at, approved.version and approved.digest
+    by its Approve step (a second admin; the record guard of the blueprint-rollout chart enforces that the
+    approved version is the validated, tested one).
 
 A blueprint becomes an entry when its stage makes it visible to this tenant (all: yes; selected: this
-tenant is listed; platform, absent or unknown: no) AND its record is consistent: a well-formed chart.url,
-chart.version, chart.digest, and validated.version/validated.digest equal to them. Anything else is skipped.
-Names the child already renders (otel-collector-daemonset, openstack, krateo-auth-basic) are skipped.
+tenant is listed; platform, absent or unknown: no) AND its record is approved: a well-formed chart.url and
+all four approved.* fields present. The entry's version is approved.version, never chart.version, so a
+newer registered or validated version changes nothing a tenant has until it is approved. Anything else is
+skipped. Names the child already renders (otel-collector-daemonset, openstack, krateo-auth-basic) are skipped.
 Entries are sorted by name. kind is the chart name in PascalCase (openstack -> Openstack).
 
 Fail closed: on a live render (the cluster lists namespaces) a missing rollout ConfigMap fails the render.
@@ -503,9 +505,9 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
 {{-     $visible := or (eq $stage "all") (and (eq $stage "selected") $tenant (has $tenant $listed)) -}}
 {{-     $r := index $records $name | default dict -}}
 {{-     $url := index $r "chart.url" | default "" | toString -}}
-{{-     $ver := index $r "chart.version" | default "" | toString -}}
-{{-     $dig := index $r "chart.digest" | default "" | toString -}}
-{{-     $consistent := and (regexMatch "^oci://[^ ]+/[^/ ]+$" $url) $ver $dig (eq (index $r "validated.digest" | default "" | toString) $dig) (eq (index $r "validated.version" | default "" | toString) $ver) -}}
+{{-     $ver := index $r "approved.version" | default "" | toString -}}
+{{-     $approved := and $ver (index $r "approved.by" | default "") (index $r "approved.at" | default "") (index $r "approved.digest" | default "") -}}
+{{-     $consistent := and (regexMatch "^oci://[^ ]+/[^/ ]+$" $url) $approved -}}
 {{-     if and $visible $consistent (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name) (not (has $name $reserved)) -}}
 {{-       $chart := regexFind "[^/]+$" $url -}}
 {{-       $kind := "" -}}
