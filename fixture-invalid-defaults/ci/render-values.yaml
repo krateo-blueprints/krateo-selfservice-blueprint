@@ -1,0 +1,5 @@
+# Exists only so the release image gate can render this chart: it passes every ci/*-values.yaml to
+# helm template. These values satisfy the schema. The PUBLISHED defaults (values.yaml) must keep
+# violating it, and this file is not part of the package (.helmignore lists ci/).
+replicas: 1
+message: render values for the release image gate
