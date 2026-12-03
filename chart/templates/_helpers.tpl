@@ -432,3 +432,92 @@ render with no cluster.
 {{- end -}}
 {{- if or $hasEtcd (and (not $hasSqlite) (eq (.Values.datastore | default "sqlite") "etcd")) -}}true{{- end -}}
 {{- end -}}
+
+{{/*
+Blueprints exposed by the blueprint-rollout chart (docs/blueprint-rollout.md), as child installer
+`components` entries. Empty unless childKrateo.blueprintRollout.enabled (platform-owned, off by default),
+so the disabled render is byte-identical to a chart without the feature.
+
+Reads, as COLLECTION lookups filtered by name in the template (chart-inspector derives this controller's
+RBAC from the calls a render makes, and a named lookup would be granted write verbs):
+  - Namespaces: this render's own namespace (.Release.Namespace) and its krateo.io/tenant-user label, the
+    tenant's username. That value, never the namespace name, is what `<name>.tenants` lists. No label
+    means "not selected": there is no fallback to the namespace name.
+  - ConfigMap <configNamespace>/<configName>: per blueprint `<name>.stage` (platform | selected | all) and
+    `<name>.tenants` (comma-separated usernames).
+  - ConfigMaps <recordNamespace>/<recordPrefix><name>: the onboarding record. chart.url (oci://.../<chart>),
+    chart.version and chart.digest are written by the portal's Register step, validated.version and
+    validated.digest by its Validate step.
+
+A blueprint becomes an entry when its stage makes it visible to this tenant (all: yes; selected: this
+tenant is listed; platform, absent or unknown: no) AND its record is consistent: a well-formed chart.url,
+chart.version, chart.digest, and validated.version/validated.digest equal to them. Anything else is skipped.
+Names the child already renders (otel-collector-daemonset, openstack, krateo-auth-basic) are skipped.
+Entries are sorted by name. kind is the chart name in PascalCase (openstack -> Openstack).
+
+Fail closed: on a live render (the cluster lists namespaces) a missing rollout ConfigMap fails the render.
+An empty list would make the child installer prune every CompositionDefinition it had exposed. With no
+cluster (helm template, the CI render) every lookup is empty: the result is empty and nothing fails.
+Needs a child installer that stamps helm.sh/resource-policy: keep on appended registerOnly CDs (>= 0.3.751).
+*/}}
+{{- define "selfservice-krateo.rolloutComponents" -}}
+{{- $ro := (.Values.childKrateo).blueprintRollout | default dict -}}
+{{- if $ro.enabled -}}
+{{-   $minInstaller := "0.3.751" -}}
+{{-   $instVersion := (.Values.childKrateo.installer).version | default "" -}}
+{{-   if semverCompare (printf "<%s" $minInstaller) $instVersion -}}
+{{-     fail (printf "childKrateo.blueprintRollout.enabled needs childKrateo.installer.version >= %s (it keeps the CompositionDefinition of an appended registerOnly blueprint, installer #1342); it is %s. Without it, a later render that drops an entry would prune the CompositionDefinition and core-provider would uninstall its instances." $minInstaller $instVersion) -}}
+{{-   end -}}
+{{-   $cfgNs := $ro.configNamespace | default "krateo-system" -}}
+{{-   $cfgName := $ro.configName | default "blueprint-rollout" -}}
+{{-   $recNs := $ro.recordNamespace | default "krateo-blueprint-records" -}}
+{{-   $recPrefix := $ro.recordPrefix | default "blueprint-record-" -}}
+{{-   $namespaces := (lookup "v1" "Namespace" "" "").items | default list -}}
+{{-   $tenant := "" -}}
+{{-   $cfg := dict -}}
+{{-   $found := false -}}
+{{-   range (lookup "v1" "ConfigMap" $cfgNs "").items | default list -}}
+{{-     if eq .metadata.name $cfgName -}}{{- $found = true -}}{{- $cfg = .data | default dict -}}{{- end -}}
+{{-   end -}}
+{{-   if and $namespaces (not $found) -}}
+{{-     fail (printf "childKrateo.blueprintRollout.enabled but the rollout ConfigMap %s/%s does not exist: rendering without it would drop every blueprint exposed to this tenant, and the child installer would prune their CompositionDefinitions. Install the blueprint-rollout chart and create the ConfigMap, or set childKrateo.blueprintRollout.enabled to false." $cfgNs $cfgName) -}}
+{{-   end -}}
+{{-   range $namespaces -}}
+{{-     if eq .metadata.name $.Release.Namespace -}}{{- $tenant = index (.metadata.labels | default dict) "krateo.io/tenant-user" | default "" -}}{{- end -}}
+{{-   end -}}
+{{-   $records := dict -}}
+{{-   range (lookup "v1" "ConfigMap" $recNs "").items | default list -}}
+{{-     if hasPrefix $recPrefix .metadata.name -}}{{- $_ := set $records (trimPrefix $recPrefix .metadata.name) (.data | default dict) -}}{{- end -}}
+{{-   end -}}
+{{-   $names := list -}}
+{{-   range $k, $_ := $cfg -}}
+{{-     if hasSuffix ".stage" $k -}}{{- $names = append $names (trimSuffix ".stage" $k) -}}{{- end -}}
+{{-   end -}}
+{{-   $reserved := list "otel-collector-daemonset" "openstack" "krateo-auth-basic" -}}
+{{-   range $name := sortAlpha $names -}}
+{{-     $stage := index $cfg (printf "%s.stage" $name) | default "" | toString -}}
+{{-     $listed := list -}}
+{{-     range splitList "," (index $cfg (printf "%s.tenants" $name) | default "" | toString) -}}
+{{-       if trim . -}}{{- $listed = append $listed (trim .) -}}{{- end -}}
+{{-     end -}}
+{{-     $visible := or (eq $stage "all") (and (eq $stage "selected") $tenant (has $tenant $listed)) -}}
+{{-     $r := index $records $name | default dict -}}
+{{-     $url := index $r "chart.url" | default "" | toString -}}
+{{-     $ver := index $r "chart.version" | default "" | toString -}}
+{{-     $dig := index $r "chart.digest" | default "" | toString -}}
+{{-     $consistent := and (regexMatch "^oci://[^ ]+/[^/ ]+$" $url) $ver $dig (eq (index $r "validated.digest" | default "" | toString) $dig) (eq (index $r "validated.version" | default "" | toString) $ver) -}}
+{{-     if and $visible $consistent (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name) (not (has $name $reserved)) -}}
+{{-       $chart := regexFind "[^/]+$" $url -}}
+{{-       $kind := "" -}}
+{{-       range splitList "-" ($chart | replace "_" "-") -}}{{- $kind = printf "%s%s" $kind (title .) -}}{{- end }}
+  - name: {{ $name }}
+    kind: {{ $kind }}
+    version: {{ $ver | quote }}
+    tier: catalog
+    registerOnly: true
+    repo: {{ regexReplaceAll "/[^/]+$" $url "" }}
+    chart: {{ $chart }}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- end -}}

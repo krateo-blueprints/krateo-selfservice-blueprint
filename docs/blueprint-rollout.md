@@ -165,6 +165,76 @@ upgrade does not protect a namespace that was created without it.
 
 The values schema is closed and rejects anything that could break out of a CEL string.
 
+## The consumer: exposed blueprints in a tenant's child catalog
+
+The guard above only records how far a blueprint is rolled out. The `selfservice-krateo` chart
+(`chart/templates/_helpers.tpl`, `selfservice-krateo.rolloutComponents`, called from
+`chart/templates/vcluster.yaml`) reads that record and appends one entry per exposed blueprint to the
+`components` of the child installer, so the blueprint appears in that tenant's child catalog.
+
+**The switch.** `childKrateo.blueprintRollout.enabled`, default `false`. It is platform-owned, like the other
+`childKrateo` platform fields: a SelfserviceKrateo that sets `childKrateo.blueprintRollout` is refused at
+admission. Off, nothing is read and the component list is exactly the fixed one. `configNamespace`,
+`configName`, `recordNamespace` and `recordPrefix` default to the `blueprint-rollout` chart's values
+(`krateo-system`, `blueprint-rollout`, `krateo-blueprint-records`, `blueprint-record-`); change them together.
+
+**Who is "this tenant".** `<name>.tenants` lists the values of the label `krateo.io/tenant-user` on tenant
+Namespaces (the policy lists Namespaces with that label), that is the tenant owner's username, not a namespace
+name. The render reads its own namespace (the one the composition lives in) and compares that label with the
+list. A namespace without the label is never selected at stage `selected`; there is no fallback to the
+namespace name. Stage `all` needs no label.
+
+**What becomes an entry.** For each `<name>.stage` in the rollout ConfigMap, sorted by name:
+
+| stage | entry |
+|---|---|
+| `all` | yes |
+| `selected` | yes if this tenant is listed |
+| `platform`, absent, unknown | no |
+
+and only if the record `<recordPrefix><name>` in `recordNamespace` is consistent: `chart.url` is
+`oci://<registry path>/<chart>`, `chart.version` and `chart.digest` are set, and `validated.version` and
+`validated.digest` (written by the portal's Validate step) equal them. The record has no separate approval
+field; "validated against exactly the pinned digest" is what the consumer can check. A record that fails is
+skipped, not an error. Names the child already renders (`otel-collector-daemonset`, `openstack`,
+`krateo-auth-basic`) are skipped. The entry is the installer's appended-component shape:
+
+```yaml
+  - name: <name>
+    kind: <Chart name in PascalCase>   # openstack -> Openstack, krateo-auth-basic -> KrateoAuthBasic
+    version: "<chart.version>"
+    tier: catalog
+    registerOnly: true
+    repo: oci://<registry path>        # chart.url without its last segment
+    chart: <last segment of chart.url>
+```
+
+**Fail closed.** With the switch on and a live render (the cluster lists namespaces), a missing rollout
+ConfigMap fails the render with a message naming it: an empty list would make the child installer prune the
+CompositionDefinition of every blueprint it had exposed, and core-provider would uninstall their instances.
+A render with no cluster (`helm template`, the CI render) has every lookup empty: it renders no extra
+entries and does not fail. The render also fails if the switch is on and `childKrateo.installer.version` is
+below `0.3.751`.
+
+**Withdraw is not supported, and the child must keep the CompositionDefinitions.** The guard refuses lowering
+a stage or removing tenants, so an entry never legitimately leaves the list. If one did leave (a record
+edited so it no longer validates, the ConfigMap restored from an old copy), the child installer would prune
+its CompositionDefinition. The child installer stamps `helm.sh/resource-policy: keep` on the
+CompositionDefinition of an appended `registerOnly` entry (installer #1342, first in installer `0.3.751`),
+and Helm reads `keep` from the live object, so it must be stamped by a render before any entry could go.
+Hence the floor of `0.3.751` for the child installer. The chart's default pin (`childKrateo.installer.version`,
+`0.3.738`) is below it: raise it before turning the switch on. A kept CompositionDefinition whose entry is
+gone keeps its instances but nothing rebuilds it.
+
+**When a change reaches a child.** Changing the rollout ConfigMap does not change the SelfserviceKrateo, so
+nothing triggers a render. The composition dynamic controller re-renders every resync interval (flag
+`--resync-interval`, env `COMPOSITION_CONTROLLER_RESYNC_INTERVAL`, default 3 minutes): each observe runs a
+Helm upgrade dry run with live lookups and compares the release digest. Expect an exposed blueprint to
+reach a child within about one resync interval plus the child installer's own reconcile; no trigger is built
+for it. A deployment that sets a longer interval on its controllers sees a proportionally longer lag.
+
+Tests: `chart/tests/child_rollout_*_test.yaml` (helm-unittest with a faked cluster).
+
 ## Verified
 
 - `blueprint-rollout/tests/` (helm-unittest, run in CI): the policy renders as above, carries each

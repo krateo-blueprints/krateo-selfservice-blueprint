@@ -178,7 +178,7 @@ vcluster:
 #   - PLATFORM-OWNED, refused at admission (x-kubernetes-validations in the schema):
 #     releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes,
 #     ssoFederation.{chart,identityChart,keystoneImage}, agents.registryPull.{repo,username},
-#     agents.kagentSettle.image, telemetryGateway. They are properties of the blueprint release: change them here.
+#     agents.kagentSettle.image, telemetryGateway, blueprintRollout. They are properties of the blueprint release: change them here.
 #   - PER-DEPLOYMENT: ingress.*, agents.{llmGatewayUrl,clientKey,keySecretName,
 #     parentBrokerNamespace,plan}, agents.registryPull.{secretName,secretNamespace,secretKey}.
 #     Honoured from the CR only by a standalone install; on a platform the selfservice-platform
@@ -410,6 +410,18 @@ childKrateo:
   # (tenant-onboarding writes it).
   telemetryGateway:
     enabled: false
+  # Blueprints an admin exposed through the blueprint-rollout chart (docs/blueprint-rollout.md): when
+  # enabled, the child's component list gets one registerOnly catalog entry per blueprint whose stage
+  # makes it visible to this tenant and whose onboarding record is consistent. Off by default, so the
+  # list is the fixed one. Platform-owned: a CR that sets it is refused. Turning it on needs a child
+  # installer >= 0.3.751 (the render fails otherwise) and the rollout ConfigMap on the parent (a live
+  # render fails without it). The names below match the blueprint-rollout chart's values.
+  blueprintRollout:
+    enabled: false
+    configNamespace: krateo-system
+    configName: blueprint-rollout
+    recordNamespace: krateo-blueprint-records
+    recordPrefix: blueprint-record-
   # What the tenant sees as nodes. `fake` (default): vcluster OSS fake nodes, only the node
   # name is real; addresses, labels, capacity and OS info are generated. `real`: copies of the
   # host nodes (vcluster.sync.fromHost.nodes above), which expose real external IPs,

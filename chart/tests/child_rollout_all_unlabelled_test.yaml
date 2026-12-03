@@ -1,0 +1,53 @@
+# Stage all is visible whatever the namespace's labels.
+suite: all without a label
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.installer.version: "0.3.751"
+  childKrateo.blueprintRollout.enabled: true
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: kube-system}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: blueprint-rollout, namespace: krateo-system}
+      data:
+        "web.stage": "all"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: blueprint-record-web, namespace: krateo-blueprint-records}
+      data:
+        "chart.url": "oci://ghcr.io/example/charts/web"
+        "chart.version": "1.0.0"
+        "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "registered.by": "admin"
+        "validated.version": "1.0.0"
+        "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+tests:
+  - it: stage all is appended for an unlabelled namespace
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "\\n  - name: web\\n    kind: Web\\n    version: \"1\\.0\\.0\"\\n    tier: catalog\\n    registerOnly: true\\n    repo: oci://ghcr\\.io/example/charts\\n    chart: web\\nfeatures:"

@@ -283,6 +283,19 @@ The keys are read from the ConfigMap `krateo-system/selfservice-platform`, as th
 | `telemetry-gateway` | `"true"` turns it on for every child; `"false"` turns it off. Absent keeps the chart value (default off). Any other value fails the render. |
 | `telemetry-gateway-dns-ip` | The IPv4 address of the host cluster's DNS service, where the child's CoreDNS forwards the gateway's name. Required when the gateway is on: the render fails when it is missing or not an IPv4 address. Read it with `kubectl get svc -n kube-system kube-dns -o jsonpath='{.spec.clusterIP}'`. With NodeLocal DNSCache (GKE) the kube-dns address is answered by a host-network cache on the node, without DNAT; the `/32` rule matches that address, so the kube-dns ClusterIP is still the value. It is never looked up by the chart. |
 
+## Blueprints from the rollout (`childKrateo.blueprintRollout.*`)
+
+Platform-owned (a resource that sets it is refused), off by default. On, each child's catalog gets the
+blueprints the admin exposed through the blueprint-rollout chart, resolved per tenant by the
+`krateo.io/tenant-user` label of the tenant's namespace. Needs a child installer of `0.3.751` or later, and a
+live render fails if the rollout ConfigMap is missing. See [blueprint rollout](blueprint-rollout.md#the-consumer-exposed-blueprints-in-a-tenants-child-catalog).
+
+| Value | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | read the rollout and append the entries |
+| `configNamespace`, `configName` | `krateo-system`, `blueprint-rollout` | the rollout ConfigMap |
+| `recordNamespace`, `recordPrefix` | `krateo-blueprint-records`, `blueprint-record-` | where the records are |
+
 ## Injected values
 
 | key | note |

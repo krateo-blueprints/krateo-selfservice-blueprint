@@ -143,6 +143,9 @@ GONE under vcluster's syncer.
 {{- if ($ck.telemetryGateway | default dict).enabled -}}
 {{-   $telemetryGatewayValues = "\n      config:\n        krateoGateway:\n          endpoint: krateo-otel-gateway.krateo-system.svc:4317\n          insecure: true" -}}
 {{- end -}}
+{{/* Blueprints the admin exposed through the blueprint-rollout chart (docs/blueprint-rollout.md); empty
+     unless childKrateo.blueprintRollout.enabled. Appended after the fixed entries. */}}
+{{- $rolloutComponents := include "selfservice-krateo.rolloutComponents" . -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -183,7 +186,7 @@ components:
     tier: catalog
     registerOnly: true
     repo: %s
-    chart: %s
+    chart: %s%s
 features:
   portal: %v
   coreAgents: %v
@@ -240,6 +243,7 @@ componentValues:
 `
   $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
+  $rolloutComponents
   $ck.features.portal $coreAgents $ck.features.specialistAgents
   $ck.vertexAI.enabled $ck.exposure.type
   $telemetryGatewayValues
