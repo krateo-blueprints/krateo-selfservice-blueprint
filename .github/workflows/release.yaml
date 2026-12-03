@@ -12,7 +12,7 @@
 #     (rule 1), and calls the org's one index publisher once per channel.
 #
 # This file supplies the trigger, our OCI path, the channel rule and three things the shared workflow does
-# not do: the commit being released passed lint (rule 10), the packages are exactly our eleven charts, and the
+# not do: the commit being released passed lint (rule 10), the packages are exactly our thirteen charts, and the
 # stamped CompositionDefinition is attached to the GitHub release (release-oci is contents: read, so that is
 # a top-level job of the caller).
 #
@@ -23,6 +23,10 @@
 # VERSION: every chart carries `version: CHART_VERSION` and release-oci stamps it from the tag; it passes no
 # `helm package --version`, so a literal version in a Chart.yaml would be published as written. This caller
 # passes no version of its own either, for the same reason: the tag is the version.
+#
+# FIXTURES: fixture-valid-blueprint and fixture-invalid-defaults are test fixtures for the portal's blueprint
+# onboarding pages. They sit at the top level because discovery prunes any directory named test, so a
+# fixture under test/ would never be published. They are not in index_charts, so they get channel none.
 #
 # CHANNELS: `index_channel: auto`, restricted by `index_charts` to the three charts that reach the index.
 # release-oci derives each one's channel from what it ships: a chart with a CompositionDefinition in its own
@@ -95,7 +99,7 @@ jobs:
   # release-oci discovers what to publish from the repository layout and checks the index against the set it
   # discovered, so a chart that discovery missed (or an extra one, such as a fixture chart) would be missing
   # from, or added to, both and nothing would fail. This names the set: the packages it built (the
-  # release-oci-charts artifact) must be exactly these eleven charts at the release version. It runs after the
+  # release-oci-charts artifact) must be exactly these thirteen charts at the release version. It runs after the
   # push, so it reports a wrong set rather than preventing it. The previous release workflow packaged every
   # Chart.yaml it found and pushed them all; this keeps the set explicit.
   packages-are-our-charts:
@@ -111,12 +115,12 @@ jobs:
         with:
           name: release-oci-charts
           path: built
-      - name: The packages are exactly our eleven charts at this version
+      - name: The packages are exactly our thirteen charts at this version
         env:
           VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          charts="blueprint-rollout child-parent-sso selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
+          charts="blueprint-rollout child-parent-sso fixture-invalid-defaults fixture-valid-blueprint selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
           want=""
           for c in ${charts}; do want="${want}${c}-${VERSION}.tgz "; done
           want="${want% }"

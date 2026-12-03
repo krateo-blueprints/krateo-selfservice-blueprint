@@ -120,6 +120,28 @@ jobs:
       - name: platform keys declared and documented
         run: python3 hack/check-platform-keys.py
 
+      # Authoritative. The two fixture charts the portal's blueprint onboarding pages are tested against.
+      # The valid one must lint strictly and render. The invalid one is a NEGATIVE test: its defaults violate
+      # its own schema (a required key missing AND an integer below its minimum), so `helm lint` and
+      # `helm template` must FAIL on the schema naming both, while the template still renders with
+      # --skip-schema-validation. A fixture that accidentally becomes valid fails this step.
+      - name: fixture charts (valid passes, invalid fails its schema)
+        run: |
+          set -euo pipefail
+          helm lint --strict fixture-valid-blueprint
+          helm template fixture fixture-valid-blueprint | grep -qx 'kind: ConfigMap'
+          if helm lint fixture-invalid-defaults > "$RUNNER_TEMP/fixture-lint.out" 2>&1; then
+            echo "::error::fixture-invalid-defaults passed helm lint: its defaults no longer violate its schema"; exit 1
+          fi
+          if helm template fixture fixture-invalid-defaults > /dev/null 2> "$RUNNER_TEMP/fixture-template.err"; then
+            echo "::error::fixture-invalid-defaults rendered with schema validation on"; exit 1
+          fi
+          for f in "$RUNNER_TEMP/fixture-lint.out" "$RUNNER_TEMP/fixture-template.err"; do
+            grep -q "missing property 'message'" "$f" || { echo "::error::$f does not report the missing required key"; exit 1; }
+            grep -q "minimum: got 0, want 1" "$f" || { echo "::error::$f does not report replicas below its minimum"; exit 1; }
+          done
+          helm template fixture fixture-invalid-defaults --skip-schema-validation | grep -qx 'kind: ConfigMap'
+
       - name: helm template + lint every chart (informational)
         run: |
           set -uo pipefail
