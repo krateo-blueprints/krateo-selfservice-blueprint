@@ -62,7 +62,7 @@ RMSG = {
     "create-chart-at": "blueprint-rollout: {name}: chart.at is required when a blueprint is registered.",
     "chart-by": "blueprint-rollout: {name}: chart.by must be the username of the person submitting this version.",
     "chart-at": "blueprint-rollout: {name}: chart.at must be set to the time this version is submitted.",
-    "chart-meta": "blueprint-rollout: {name}: chart.by and chart.at change only together with chart.version or chart.digest.",
+    "chart-meta": "blueprint-rollout: {name}: chart.by and chart.at change only together with chart.version, chart.digest or chart.metering.",
     "val-together": "blueprint-rollout: {name}: validated.version, validated.digest, validated.by and validated.at are written together.",
     "val-by": "blueprint-rollout: {name}: validated.by must be the username of the person validating.",
     "app-together": "blueprint-rollout: {name}: approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed.",
@@ -70,12 +70,14 @@ RMSG = {
     "app-by": "blueprint-rollout: {name}: approved.by must be the username of the person approving.",
     "four-eyes": "blueprint-rollout: {name}: a version must be approved by a second admin, not the one who submitted it.",
     "app-match": "blueprint-rollout: {name}: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.",
+    "metering": "blueprint-rollout: {name}: chart.metering must be adapter or host.",
     "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }
 # The image index guard's messages, likewise copied.
 IMSG = {
     "foreign": "blueprint-images: the image index writer can change image indexes only, and {name} is not one.",
     "no-record": "blueprint-images: {name}: there is no blueprint record for this index; an index can be created only for a registered blueprint.",
+    "meter-mismatch": "blueprint-images: {name}: metering must equal the blueprint record's chart.metering ({rec}), absent meaning host.",
     "writer": "blueprint-images: {name}: only the blueprint image index writer can change an image index.",
     "delete": "blueprint-images: {name}: an image index cannot be deleted.",
     "keys": "blueprint-images: {name}: the only keys are metering and sha256-<64 hex digits> (a chart digest with - for :), and there is no binaryData.",
@@ -135,7 +137,10 @@ for c in spec["cases"]:
         ctx = [{"apiVersion": "v1", "kind": "Namespace", "metadata": dict(
             {"name": defaults["recordNamespace"]}, **({"deletionTimestamp": "2026-12-05T10:00:00Z"} if c.get("terminating") else {}))}]
         for svc, dg in c.get("records", {"web": "sha256:" + "a" * 64}).items():
-            ctx.append(cm("blueprint-record-" + svc, defaults["recordNamespace"], {"approved.digest": dg} if dg else {"chart.url": "x"}))
+            rdata = {"approved.digest": dg} if dg else {"chart.url": "x"}
+            if c.get("recordMetering") is not None:
+                rdata["chart.metering"] = c["recordMetering"]
+            ctx.append(cm("blueprint-record-" + svc, defaults["recordNamespace"], rdata))
         if previous_mode:
             ctx.append(cm("previous-index", defaults["recordNamespace"], c["old"]))
     elif is_rec:

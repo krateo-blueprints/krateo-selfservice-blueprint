@@ -9,6 +9,10 @@ rollout guard and the child catalog trust `approved.*`.
 Keys (all strings):
   chart.url                              the pin's source; immutable
   chart.version chart.digest             the version being submitted; mutable (a new version updates them)
+  chart.metering                         adapter | host (absent means host): the chart's declared metering mode
+                                         (Chart.yaml annotation krateo.io/metering), written with the other chart.*
+                                         keys by the portal's resolve step; treated exactly like chart.version and
+                                         chart.digest (rules 8, 9, 10: a change is a new submission)
   chart.by chart.at                      who submitted the current chart.version/chart.digest and when; written
                                          with them, never alone; chart.by is the requester (on CREATE: registered.by)
   registered.by registered.at            written once, at CREATE; registered.by is the requester
@@ -25,9 +29,9 @@ Rules, in the order a violation is reported (the first wins):
    5  CREATE: chart.at is present
    6  CREATE: no approved.* (an approval needs an existing, validated record)
    7  UPDATE: registered.by, registered.at and chart.url are not changed or removed
-   8  UPDATE: when chart.version or chart.digest changes, chart.by is the requester
-   9  UPDATE: when chart.version or chart.digest changes, chart.at is set to a new value
-  10  UPDATE: chart.by and chart.at change only together with chart.version or chart.digest
+   8  UPDATE: when chart.version, chart.digest or chart.metering changes, chart.by is the requester
+   9  UPDATE: when chart.version, chart.digest or chart.metering changes, chart.at is set to a new value
+  10  UPDATE: chart.by and chart.at change only together with chart.version, chart.digest or chart.metering
   11  validated.* is written together (all four, or untouched)
   12  validated.by is the requester
   13  approved.* is written together (all four, never removed)
@@ -35,6 +39,7 @@ Rules, in the order a violation is reported (the first wins):
   15  approved.by is the requester
   16  approved.by differs from chart.by (four-eyes: the approver did not submit the version approved)
   17  approved.version = validated.version, approved.digest = validated.digest = chart.digest
+  19  chart.metering, when present, is adapter or host
   18  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
       <name>.last-test Passed and <name>.tested-digest = approved.digest
 
@@ -51,7 +56,7 @@ the portal's derived roles grant the writes, and Kyverno's admission controller 
 {{- $regKeys := list "registered.by" "registered.at" "chart.url" }}
 {{- $valKeys := list "validated.version" "validated.digest" "validated.by" "validated.at" }}
 {{- $appKeys := list "approved.by" "approved.at" "approved.version" "approved.digest" }}
-{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at") $regKeys $valKeys $appKeys }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering") $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -136,6 +141,8 @@ spec:
     - name: verChanged
       expression: >-
         ["chart.version","chart.digest"].exists(k, variables.old[k] != variables.new[k])
+        || (variables.old["chart.metering"] == "" ? "host" : variables.old["chart.metering"])
+        != (variables.new["chart.metering"] == "" ? "host" : variables.new["chart.metering"])
     - name: subChanged
       expression: >-
         ["chart.by","chart.at"].exists(k, variables.old[k] != variables.new[k])
@@ -186,7 +193,9 @@ spec:
         + (!variables.isCreate && variables.verChanged && (variables.new["chart.at"] == "" || variables.new["chart.at"] == variables.old["chart.at"])
         ? ["09\u0001blueprint-rollout: " + variables.name + ": chart.at must be set to the time this version is submitted."] : [])
         + (!variables.isCreate && !variables.verChanged && variables.subChanged
-        ? ["10\u0001blueprint-rollout: " + variables.name + ": chart.by and chart.at change only together with chart.version or chart.digest."] : [])
+        ? ["10\u0001blueprint-rollout: " + variables.name + ": chart.by and chart.at change only together with chart.version, chart.digest or chart.metering."] : [])
+        + (variables.new["chart.metering"] != "" && !(variables.new["chart.metering"] in ["adapter", "host"])
+        ? ["19\u0001blueprint-rollout: " + variables.name + ": chart.metering must be adapter or host."] : [])
         + (variables.valChanged && variables.valMissing
         ? ["11\u0001blueprint-rollout: " + variables.name + ": validated.version, validated.digest, validated.by and validated.at are written together."] : [])
         + (variables.valChanged && !variables.valMissing && variables.new["validated.by"] != variables.user

@@ -36,14 +36,14 @@ tests:
           path: spec.variables[?(@.name == "previous")].expression
           value: oldObject
 
-  - it: reads the blueprint record, only for a CREATE or an added key
+  - it: reads the blueprint record, only for a write that is not a DELETE
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "records")].expression
           pattern: 'resource\.List\("v1", "configmaps", "krateo-blueprint-records"\)\.items\)'
       - matchRegex:
           path: spec.variables[?(@.name == "records")].expression
-          pattern: 'size\(variables\.addedKeys\) > 0'
+          pattern: 'isIndex && !variables\.isDelete'
 
   - it: lets the default writer through and nobody else
     asserts:
@@ -90,6 +90,9 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'there is no blueprint record for this index'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'metering must equal the blueprint record.s chart\.metering'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'a chart digest can be added only when it is the approved digest of the blueprint record: '

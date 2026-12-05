@@ -22,6 +22,7 @@ Rules, in the order a violation is reported (the first wins):
   05 every image digest matches sha256:[a-f0-9]{64}
   06 UPDATE: no digest key is removed
   07 UPDATE: no image digest is removed from a key's set (append-only)
+  10 metering equals the record's chart.metering (absent on either side means host), on every CREATE and UPDATE
   09 CREATE: the blueprint record {{ .Values.recordPrefix }}<name> exists
   08 a digest key added by this request equals the blueprint record's approved.digest, read with resource.Get
      from {{ .Values.recordNamespace }}/{{ .Values.recordPrefix }}<name>. The record keeps no history of earlier
@@ -157,10 +158,16 @@ spec:
     # evaluation error) only for an index being created or a key being added.
     - name: records
       expression: >-
-        variables.isIndex && !variables.isDelete && (variables.isCreate || size(variables.addedKeys) > 0)
+        variables.isIndex && !variables.isDelete 
         ? dyn(resource.List("v1", "configmaps", {{ $ns | quote }}).items)
         .filter(c, c.metadata.name == {{ .Values.recordPrefix | quote }} + variables.name)
         : []
+    # The record's metering mode, absent meaning host. Only meaningful when the record exists.
+    - name: recMetering
+      expression: >-
+        size(variables.records) == 0 ? ""
+        : cel.bind(rec, variables.records[0], has(rec.data) && "chart.metering" in rec.data && string(rec.data["chart.metering"]) != ""
+        ? string(rec.data["chart.metering"]) : "host")
     - name: noRecord
       expression: >-
         variables.isIndex && variables.isCreate && size(variables.records) == 0
@@ -193,6 +200,8 @@ spec:
         ? ["07\u0001blueprint-images: " + variables.name + ": image digests cannot be removed from an image index: " + variables.shrunkKeys.join(", ") + "."] : [])
         + (size(variables.wrongKeys) > 0
         ? ["08\u0001blueprint-images: " + variables.name + ": a chart digest can be added only when it is the approved digest of the blueprint record: " + variables.wrongKeys.join(", ") + "."] : [])
+        + (!variables.isDelete && size(variables.records) > 0 && variables.metering in ["adapter", "host"] && variables.metering != variables.recMetering
+        ? ["10\u0001blueprint-images: " + variables.name + ": metering must equal the blueprint record's chart.metering (" + variables.recMetering + "), absent meaning host."] : [])
         + (variables.noRecord
         ? ["09\u0001blueprint-images: " + variables.name + ": there is no blueprint record for this index; an index can be created only for a registered blueprint."] : [])
         ).sort()
