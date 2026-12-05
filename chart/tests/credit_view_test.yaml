@@ -1,0 +1,70 @@
+# The child's tenant-trial ConfigMap carries the tenant's USD credit view (selfservice-krateo.creditView),
+# for standard tenants too: why a 402 and until when. No spentUsd: it would move on every reaper pass.
+suite: the child tenant-trial ConfigMap carries the credit view from llm-credit-state
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.test/v1
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: llm-credit-state, namespace: krateo-system}
+      data:
+        tenant-acme: '{"plan":"trial","state":"suspended","reason":"trial_exhausted","spentUsd":7.6,"allowanceUsd":7.5,"windowEnd":null}'
+        tenant-globex: '{"plan":"standard","state":"suspended","reason":"monthly_limit","spentUsd":41,"allowanceUsd":40,"windowEnd":"2026-12-12T09:30:00Z","suspendedUntil":"2026-12-12T09:30:00Z"}'
+        tenant-ok: '{"plan":"standard","state":"active","spentUsd":3,"allowanceUsd":40,"windowEnd":"2026-12-12T09:30:00Z"}'
+tests:
+  - it: a suspended trial sees the reason and the allowance, no end
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: tenant-trial\n  namespace: krateo-system\ndata:\n  plan: "trial"\n  creditAllowanceUsd: "7.5"\n  creditReason: "trial_exhausted"\n  creditState: "suspended"\n'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'creditSuspendedUntil|spent'}
+
+  - it: a suspended standard tenant sees the reason and until when, with no trial countdown
+    release: {name: globex, namespace: tenant-globex}
+    set: {instanceName: globex}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'creditReason: "monthly_limit"'}
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'creditSuspendedUntil: "2026-12-12T09:30:00Z"'}
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'creditWindowEnd: "2026-12-12T09:30:00Z"'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'expiresAt'}
+
+  - it: an active standard tenant gets the state and window but no reason
+    release: {name: ok, namespace: tenant-ok}
+    set: {instanceName: ok}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'creditState: "active"'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'creditReason|creditSuspendedUntil|expiresAt'}
+
+  - it: a tenant with no entry gets no tenant-trial ConfigMap
+    release: {name: none, namespace: tenant-none}
+    set: {instanceName: none}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: tenant-trial'}

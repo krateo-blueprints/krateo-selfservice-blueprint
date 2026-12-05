@@ -30,6 +30,12 @@
 # machines: core-provider, the CDC identities, snowplow-seed, authn itself. Only the Secret's
 # metadata is printed (jsonpath), never its data. When the Secret cannot be read for any reason
 # but NotFound, the namespace is skipped for this pass: an unclassified namespace is not reaped.
+#
+# USD LLM credits (CREDITS_ENABLED=1): for every namespace that is a person's tenant and is not being
+# torn down, the pass hands (namespace, plan, signup, instanceNames) to llm-credit.py, which reads
+# the tenant's spend from ClickHouse and writes CREDIT_NS/llm-credit-state. It never touches a key
+# Secret: the selfservice chart reads the state and the gateway refuses a suspended key. The plan and
+# signup are the values computed below, not re-derived. CREDIT_* / CLICKHOUSE_* env: see llm-credit.py.
 set -uo pipefail
 K=(kubectl); [ -n "${KUBECONFIG:-}" ] && K+=(--kubeconfig "$KUBECONFIG")
 INTERVAL="${RECONCILE_INTERVAL:-300}"
@@ -37,7 +43,11 @@ case "${DRY_RUN:-1}" in 1|true|True|TRUE|yes) DRY=1 ;; *) DRY=0 ;; esac
 export DRY TENANT_NS_PREFIX="${TENANT_NS_PREFIX:-tenant-}" TENANT_LABEL="${TENANT_LABEL:-krateo.io/tenant=true}"
 export CREDIT_NS="${CREDIT_NS:-krateo-system}"
 export NON_PERSON_STRATEGIES="${NON_PERSON_STRATEGIES:-serviceaccount,self}"
-TD="$(cd "$(dirname "$0")" && pwd)/trial-teardown.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TD="$HERE/trial-teardown.sh"
+CP="$HERE/llm-credit.py"
+case "${CREDITS_ENABLED:-0}" in 1|true|True|TRUE|yes) CREDITS=1 ;; *) CREDITS=0 ;; esac
+export CREDITS DRY
 TMP="${TMPDIR:-/tmp}"
 
 # configmap NAME: its JSON, or {} when it does not exist; any other error fails the pass.
@@ -55,6 +65,7 @@ reconcile(){
     echo "[reap] ERROR listing SelfserviceKrateo: $(cat "$TMP/err")" >&2; return 1
   fi
   configmap tenant-onboarding && configmap tenant-plans && configmap trial-ledger || return 1
+  rm -f "$TMP/credit-in.json"
   # Python does the date math and emits, per trial namespace to tear down, one line:
   #   TEARDOWN <ns> <cr>:<cluster> <cr>:<cluster> ...
   # <cluster> is the chart's clusterName (lower, trunc 40, trailing "-" trimmed): the
@@ -83,13 +94,16 @@ def identity_kind(m,user):
 dry=os.environ["DRY"]=="1"; prefix=os.environ["TENANT_NS_PREFIX"]
 lk,_,lv=os.environ["TENANT_LABEL"].partition("=")
 onboarding,plans,ledger=data("cm-tenant-onboarding"),data("cm-tenant-plans"),data("cm-trial-ledger")
-children={}
+children={}; instances={}; credit_rows=[]; torn=set()
 for i in load("ssk").get("items",[]):
     m=i["metadata"]; spec=i.get("spec") or {}
     cluster=(spec.get("instanceName") or m["name"]).lower()[:40].rstrip("-")
     children.setdefault(m["namespace"],[]).append("%s:%s" % (m["name"],cluster))
+    # the gateway key's metadata.tenant is spec.instanceName as written (the cluster name above is
+    # its lowercased, truncated form)
+    instances.setdefault(m["namespace"],[]).append(spec.get("instanceName") or m["name"])
 def emit(ns,why):
-    kids=children.get(ns,[])
+    kids=children.get(ns,[]); torn.add(ns)
     print("[reap] ns/%s: %s, %d child(ren) -> %s" % (ns,why,len(kids),"DRY_RUN (would tear down)" if dry else "TEARDOWN"),file=sys.stderr)
     if not dry: print("TEARDOWN %s %s" % (ns," ".join(kids) or "-"))
 for n in load("ns").get("items",[]):
@@ -115,6 +129,7 @@ for n in load("ns").get("items",[]):
     if lkey in ledger:
         emit(ns,"in trial-ledger as %s (expired %s)" % (lkey,ledger[lkey])); continue
     plan=ann.get("llm.krateo.io/plan") or plans.get(ns) or onboarding.get("default-llm-plan") or "trial"
+    credit_rows.append({"namespace":ns,"plan":plan,"created":m["creationTimestamp"],"tenants":sorted(set(instances.get(ns,[])))})
     dur=ann.get("trial.krateo.io/duration-hours") or (onboarding.get("trial-duration-hours") if plan=="trial" else "")
     if not dur: continue
     try: hours=float(dur)
@@ -125,12 +140,18 @@ for n in load("ns").get("items",[]):
         print("[reap] ns/%s: plan %s, %d child(ren), expires %s (%.2fh left)" % (ns,plan,len(children.get(ns,[])),exp.isoformat(),(exp-now).total_seconds()/3600),file=sys.stderr)
     else:
         emit(ns,"EXPIRED %.2fh ago" % ((now-exp).total_seconds()/3600))
+if os.environ.get("CREDITS")=="1":
+    rows=[r for r in credit_rows if r["tenants"] and r["namespace"] not in torn]
+    json.dump({"namespaces":[n["metadata"]["name"] for n in load("ns").get("items",[])],"rows":rows},open(f"{tmp}/credit-in.json","w"))
 PY
       [ "$verb" = "TEARDOWN" ] || continue
       [ "$pairs" = "-" ] && pairs=""
       HOSTNS="$ns" CHILDREN="$pairs" bash "$TD" \
         || echo "[reap] teardown of ns/${ns} FAILED; retrying next pass" >&2
     done
+  if [ "$CREDITS" = 1 ]; then
+    python3 "$CP" reconcile "$TMP" || echo "[reap] credit pass FAILED; retrying next pass" >&2
+  fi
 }
 
 echo "[reap] start: interval=${INTERVAL}s dry_run=${DRY} tenant=${TENANT_LABEL}|${TENANT_NS_PREFIX}* config=${CREDIT_NS}" >&2

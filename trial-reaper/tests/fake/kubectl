@@ -27,6 +27,20 @@ def notfound(kind, name):
     sys.stderr.write('Error from server (NotFound): %s "%s" not found\n' % (kind, name))
     sys.exit(1)
 
+if args[:3] == ["apply", "-f", "-"]:
+    # configmaps (the credit state) and events, from stdin JSON
+    o = json.load(sys.stdin)
+    key = "%s/%s" % (o["metadata"].get("namespace"), o["metadata"]["name"])
+    if o["kind"] == "ConfigMap":
+        st["configmaps"][key] = o; save()
+        log("apply configmap " + key)
+    elif o["kind"] == "Event":
+        st.setdefault("events", {})[key] = o; save()
+        log("apply event %s %s" % (key, o["reason"]))
+    else:
+        sys.stderr.write("fake kubectl: apply of %s unsupported\n" % o["kind"]); sys.exit(97)
+    sys.exit(0)
+
 verb, kind = args[0], args[1]
 name = args[2] if len(args) > 2 and not args[2].startswith("-") else None
 ns = opt("-n")

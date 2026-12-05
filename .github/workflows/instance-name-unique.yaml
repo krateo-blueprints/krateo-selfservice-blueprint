@@ -1,0 +1,33 @@
+name: instance-name-unique
+
+# Live proof of the unique instanceName policy on kind: real Kyverno, real admission, red and green paths.
+on:
+  pull_request:
+    paths:
+      - "tenant-capacity/**"
+      - ".github/workflows/instance-name-unique.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: uniq
+
+      - name: Unique instanceName on kind
+        run: bash tenant-capacity/hack/instance-name-proof.sh --kubeconfig "$HOME/.kube/config"

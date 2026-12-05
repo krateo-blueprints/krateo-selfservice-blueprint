@@ -190,6 +190,70 @@ to the record namespace: with Kyverno down, writes to records are refused rather
 nothing else is affected. Kyverno's admission controller needs `get` on ConfigMaps in the guarded
 ConfigMap's namespace (rule 13), in addition to what the rollout guard needs.
 
+## The image index and its guard
+
+Billing attributes the pods of a host-metered blueprint to that blueprint by image digest. It reads one
+**image index** ConfigMap per blueprint, `blueprint-images-<name>` in the record namespace, that maps each
+approved chart digest to the image digests the chart carries. One platform service account writes them (the
+usage collector); a third `ValidatingPolicy`, `krateo-blueprint-image-index` (`policies.kyverno.io/v1`), makes
+that the only way an attribution can appear, move or disappear.
+
+**Data shape (the contract with the writer and the readers).** All keys are ConfigMap data keys, which cannot
+contain `:`, so a digest key writes `-` where the digest has `:`.
+
+| key | value |
+|---|---|
+| `metering` | `adapter` or `host`: how this blueprint's usage is metered. Absent means `host`. The writer may change it or remove it; there is no other condition. |
+| `sha256-<64 hex>` | the chart digest `sha256:<64 hex>` (the record's `approved.digest`) with `:` written as `-`. The value is the set of image digests of that chart: `sha256:<64 hex>` entries separated by `,`, no spaces. An empty value is an empty set (an adapter blueprint has no host pods). |
+
+Nothing else is allowed: another key, or any `binaryData`, is refused. Example:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: blueprint-images-web, namespace: krateo-blueprint-records}
+data:
+  metering: host
+  sha256-<64 hex of the chart digest>: sha256:<64 hex of image 1>,sha256:<64 hex of image 2>
+```
+
+The writer's RBAC cannot be limited by name, so it can write every ConfigMap in the record namespace; the policy therefore matches every ConfigMap there. Rule 0 refuses the writer anything that is not an image index, above all the approval records.
+
+The rules, in the order a violation is reported (the first wins; refusals are prefixed by Kyverno with
+`Policy krateo-blueprint-image-index failed:`):
+
+0. A writer identity may not create, update or delete any ConfigMap in the record namespace whose name does not start with `imageIndex.prefix`: not a `blueprint-record-<name>` record, not anything else. (The record guard alone would not stop it: it checks who the requester is, not that the requester is the portal.) Other users are not affected by this guard on those ConfigMaps.
+1. Only a username in `imageIndex.writers` may CREATE, UPDATE or DELETE an index. Everyone else is refused, cluster-admin humans and the approver group included. No identity is exempt, as in the record guard.
+2. DELETE is refused for everyone, the writer included, except while the record namespace itself is being deleted (it has a `deletionTimestamp`): the namespace controller must be able to empty it, and a namespace delete is the only way the API server deletes these objects. The chart never deletes them. Like the record Namespace (`helm.sh/resource-policy: keep`), the data outlives the chart: `helm uninstall` removes this policy and leaves every index in place.
+3. Every key is `metering` or `sha256-<64 hex>`, and there is no `binaryData`.
+4. `metering`, when present, is `adapter` or `host` (absent means `host`).
+5. Every image digest matches `sha256:[a-f0-9]{64}`.
+6. UPDATE: no digest key is removed.
+7. UPDATE: no image digest is removed from a key's set (append-only: add keys, add images, never remove or change).
+8. A digest key added by this request equals the blueprint record's `approved.digest` (`resource.Get` of `blueprint-record-<name>`, as the record guard reads the rollout ConfigMap). The record keeps no history, so only the current `approved.digest` qualifies; keys already in the index stay valid when the record is approved again with another digest, and their sets can still grow. A record with no approval admits no new key.
+9. CREATE: the record `blueprint-record-<name>` exists (an index is created only for a registered blueprint).
+
+Messages (`<name>` is the blueprint):
+
+```text
+blueprint-images: the image index writer can change image indexes only, and <ConfigMap name> is not one.
+blueprint-images: <name>: only the blueprint image index writer can change an image index.
+blueprint-images: <name>: an image index cannot be deleted.
+blueprint-images: <name>: the only keys are metering and sha256-<64 hex digits> (a chart digest with - for :), and there is no binaryData.
+blueprint-images: <name>: metering must be adapter or host.
+blueprint-images: <name>: the image digests of a chart are sha256:<64 hex digits> entries separated by commas, with no spaces.
+blueprint-images: <name>: a chart digest cannot be removed from an image index: <keys>.
+blueprint-images: <name>: image digests cannot be removed from an image index: <keys>.
+blueprint-images: <name>: a chart digest can be added only when it is the approved digest of the blueprint record: <keys>.
+blueprint-images: <name>: there is no blueprint record for this index; an index can be created only for a registered blueprint.
+```
+
+Same failure behaviour as the record guard: `failurePolicy: Fail`, scoped by namespace selector to the record
+namespace. Kyverno's admission controller needs `get` on ConfigMaps in the record namespace and on Namespaces;
+its default aggregated roles grant both. The writer also needs RBAC (create, update, get on ConfigMaps in the
+record namespace); the guard grants nothing. `imageIndex.writers` defaults to the usage collector's service
+account `system:serviceaccount:krateo-system:cmp-usage-collector-index-writer`; the installer sets the real one.
+
 ## Withdraw is deliberately unsupported
 
 Nothing here lets a stage go down, a stage key go away, a tenant leave a rollout, or the ConfigMap
@@ -237,9 +301,11 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `createRecordNamespace` | `true` | render the `recordNamespace` Namespace (kept on uninstall); set `false` when the installer pre-creates it |
 | `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants, and to approve a blueprint version |
 | `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |
+| `imageIndex.prefix` | `blueprint-images-` | the per-blueprint image index ConfigMap is `<prefix><name>` in `recordNamespace` |
+| `imageIndex.writers` | `[system:serviceaccount:krateo-system:cmp-usage-collector-index-writer]` | the only usernames that may write an image index |
 | `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-digest` |
 
-The chart renders three objects: the two policies and, unless `createRecordNamespace` is `false`, the record
+The chart renders four objects: the three policies and, unless `createRecordNamespace` is `false`, the record
 Namespace, annotated `helm.sh/resource-policy: keep`. It holds blueprint records, which are data:
 without `keep`, `helm uninstall` would delete the namespace and every record in it. This follows the
 platform's pattern: namespaces that hold records carry `keep` (for example the access-requests
@@ -328,7 +394,7 @@ Tests: `chart/tests/child_rollout_*_test.yaml` (helm-unittest with a faked clust
   message word for word, follows relocated values (including a custom record namespace), the record
   Namespace renders on and off, and the schema rejects unsafe values.
 - `blueprint-rollout/hack/kyverno-test.sh` (the Kyverno CLI v1.19.2, run in CI) renders the chart and
-  runs 150 cases, 100 for the rollout guard and 50 for the record guard, one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
+  runs 218 cases, 100 for the rollout guard, 50 for the record guard and 68 for the image index guard (each rule allowed and refused, the exact messages, the writer and cluster-admin identities, namespace teardown, and requests outside the index), one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
   lowering and the removal, DELETE with and without a rolled-out blueprint, adding and dropping
   tenants (including a listed tenant whose Namespace is gone), unknown stage values, the background controller writing a test result and an administrator doing the same, a
   record with the right resourceVersion in the guarded ConfigMap's namespace not satisfying rule 2, a

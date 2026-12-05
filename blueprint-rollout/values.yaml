@@ -33,3 +33,13 @@ approverGroups:
 backgroundController:
   namespace: kyverno
   name: kyverno-background-controller
+
+# The blueprint image index guard (templates/image-index-policy.yaml). The index is the per-blueprint ConfigMap
+# <prefix><name> in recordNamespace that maps each approved chart digest to the image digests it carries, so billing
+# can attribute host pods to a blueprint. See docs/blueprint-rollout.md, "The image index" for the data shape.
+imageIndex:
+  prefix: blueprint-images-
+  # The identities that alone may create or update an index (full usernames, system:serviceaccount:<ns>:<name>).
+  # Nobody else, cluster-admin included. Set this to the usage collector's service account.
+  writers:
+    - system:serviceaccount:krateo-system:cmp-usage-collector-index-writer

@@ -1,0 +1,46 @@
+suite: unique instance name policy
+templates:
+  - templates/instance-name-policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy that denies, fails closed, runs at admission only, on CREATE and UPDATE
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - equal: {path: metadata.name, value: krateo-instance-name-unique}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: spec.evaluation.background.enabled, value: false}
+      - equal: {path: spec.autogen.validatingAdmissionPolicy.enabled, value: false}
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [composition.krateo.io]
+              apiVersions: ["*"]
+              operations: [CREATE, UPDATE]
+              resources: [selfservicekrateoes]
+
+  - it: counts same-named instances in every namespace at the request's version, on CREATE only
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "taken")].expression
+          pattern: 'request\.operation == "CREATE" && variables\.wanted != ""\s+\? dyn\(resource\.List\(string\(object\.apiVersion\), "selfservicekrateoes", ""\)\.items\)\s+\.filter\(i, has\(i\.spec\) && has\(i\.spec\.instanceName\) && string\(i\.spec\.instanceName\) == variables\.wanted\)\.size\(\)\s+: 0'
+
+  - it: the refusal never names another instance's namespace or name
+    asserts:
+      - notMatchRegex:
+          path: spec.validations[0].messageExpression
+          pattern: 'namespace|metadata'
+      - matchRegex:
+          path: spec.validations[0].messageExpression
+          pattern: 'is already used by another Krateo instance'
+
+  - it: refuses a rename, allows setting a missing name
+    asserts:
+      - equal:
+          path: spec.validations[1].expression
+          value: 'variables.previous == "" || variables.previous == variables.wanted'
+
+  - it: can be switched off
+    set: {instanceNameUnique: {enabled: false}}
+    asserts:
+      - hasDocuments: {count: 0}

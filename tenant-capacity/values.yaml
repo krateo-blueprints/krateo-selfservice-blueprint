@@ -9,3 +9,11 @@ platformConfig:
   namespace: krateo-system
   name: selfservice-platform
   key: max-children
+
+# One Kyverno ValidatingPolicy (templates/instance-name-policy.yaml): a SelfserviceKrateo is refused when
+# another one, in any namespace, already has the same spec.instanceName, and spec.instanceName cannot be
+# changed after creation. The instance name is the platform-wide identity of an instance: its parent LLM
+# gateway key Secret, its budget alert and its hostname are named from it, and the gateway attributes its
+# LLM spend to it. Check for existing duplicates before enabling (docs/tenant-capacity.md).
+instanceNameUnique:
+  enabled: true

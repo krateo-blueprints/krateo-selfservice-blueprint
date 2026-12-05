@@ -40,6 +40,62 @@
       "type": "string",
       "pattern": "^[^=]+=[^=]*$",
       "description": "key=value label marking tenant namespaces."
+    },
+    "credits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "USD LLM credit state (see values.yaml).",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "trialUsd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Lifetime USD allowance of a trial tenant."
+        },
+        "standardMonthlyUsd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "USD allowance of a standard tenant per anniversary window."
+        },
+        "clickhouse": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^https?://"
+            },
+            "table": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?$"
+            },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "credentialsSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "userKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "passwordKey": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
