@@ -151,7 +151,7 @@ jobs:
           # The image the chart declares (Chart.yaml krateo.io/images) must appear literally in the real-mode render, at the
           # chart's version, which is what the release image gate checks.
           ref="$(sed -n 's/^    \(ghcr\.io\/krateo-blueprints\/blueprint-sandbox-runner:.*\)$/\1/p' blueprint-sandbox/Chart.yaml)"
-          [ "$ref" = "ghcr.io/krateo-blueprints/blueprint-sandbox-runner:0.0.0-ci" ] || { echo "::error::Chart.yaml krateo.io/images is '${ref}'"; exit 1; }
+          [ "${ref%:*}" = "ghcr.io/krateo-blueprints/blueprint-sandbox-runner" ] && [ "${ref##*:}" = "0.0.0-ci" ] || { echo "::error::Chart.yaml krateo.io/images is '${ref}'"; exit 1; }
           # The release gate's rule, verbatim: the ref must not be preceded by a ref character nor followed by a tag
           # character, so a declared :1.2.3 is not found inside :1.2.30.
           bounded() { awk -v r="$1" 'BEGIN{n=length(r); t="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"} { s=$0; while ((i=index(s,r))>0) { a=substr(s,i+n,1); b=(i>1)?substr(s,i-1,1):""; if (index(t,a)==0 || a=="") if (b=="" || (index(t,b)==0 && b!="/")) {f=1; exit} s=substr(s,i+1) } } END{exit !f}' "$2"; }
