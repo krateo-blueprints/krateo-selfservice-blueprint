@@ -75,9 +75,26 @@ interval (default 5 minutes) plus one resync (default 3 minutes) before the gate
 `clickhouse-credit-enforcer-credentials`; the observability chart must create it). The Secret reference is
 optional, so a missing Secret keeps the reaper's teardown running and the credit pass fails closed.
 
-## What the portal needs to show
+## What the tenant sees
 
-The state is parent-side in a namespace tenants cannot read. To explain a 402 the child's `tenant-trial`
-ConfigMap (seeded by the selfservice chart, today only for trials with an expiry) would also carry
-`creditState`, `creditReason`, `creditSpentUsd`, `creditAllowanceUsd`, `creditSuspendedUntil`, taken from the same
-entry, and be seeded for standard tenants too; the dashboard card would render them like the trial countdown.
+The state is in krateo-system, which tenants cannot read. The selfservice chart therefore copies the tenant's view
+into the child ConfigMap `krateo-system/tenant-trial` (the one the trial countdown uses), for standard tenants too:
+
+| Key | Present |
+|---|---|
+| `plan` | always |
+| `expiresAt` | only for a trial with an expiry (the card's countdown keys on it) |
+| `creditState` | `active` or `suspended` |
+| `creditAllowanceUsd` | with a state |
+| `creditWindowEnd` | standard only (RFC 3339 UTC) |
+| `creditReason` | only while suspended: `trial_exhausted` or `monthly_limit` |
+| `creditSuspendedUntil` | only with `monthly_limit` |
+
+The amount spent is deliberately not copied: it changes on every reaper pass and these values live in the Vcluster
+spec, so it would re-apply the child's manifests every pass. A tenant with no entry in the state gets no
+ConfigMap unless it is a trial with an expiry. The ConfigMap is display-only.
+
+The dashboard card is in the portal repository (krateo-platformops/portal): `helm/dashboard-page/templates/restaction.tenant-trial.yaml`
+(its jq filter currently returns only `expiresAt`, `warnFrom` and `plan`) and `helm/dashboard-page/templates/list.dashboard-trial.yaml`
+(the card). To show a 402 it must also read these keys and render a card for `creditState == "suspended"`
+("Your LLM credit is used up" for `trial_exhausted`, "Monthly LLM credit used up, resumes {until}" for `monthly_limit`).
