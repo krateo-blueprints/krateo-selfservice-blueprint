@@ -100,7 +100,7 @@ expect "deny:chart.metering must be adapter or host" "registrant cannot register
 expect allow "registrant registers chart.metering host" -- mk host
 expect "deny:chart.at must be set to the time" "chart.metering cannot change without a new submission" -- K -n "$ns" --as reg-user patch configmap blueprint-record-m1 --type merge -p '{"data":{"chart.metering":"adapter"}}'
 expect allow "chart.metering changes as a new submission (new chart.at)" -- K -n "$ns" --as reg-user patch configmap blueprint-record-m1 --type merge -p '{"data":{"chart.metering":"adapter","chart.at":"t1"}}'
-expect "deny:has no approval yet" "an index cannot follow a record that is only submitted" -- create_idx blueprint-images-m1 '{"metering":"adapter"}'
+expect "deny:has no approval yet" "an index cannot follow a record that is only submitted" -- create_idx blueprint-images-m1 '{"metering":"host"}'
 # A new submission moves chart.metering of the approved record "web"; the index follows the APPROVAL, not the submission.
 expect allow "registrant submits web with chart.metering host (pending)" -- K -n "$ns" --as reg-user patch configmap blueprint-record-web --type merge -p '{"data":{"chart.metering":"host","chart.by":"reg-user","chart.at":"t1"}}'
 expect "deny:metering must equal the blueprint record" "the index cannot follow a pending submission" -- asW patch configmap blueprint-images-web --type merge -p '{"data":{"metering":"host"}}'
