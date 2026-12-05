@@ -30,7 +30,11 @@ spec:
       enabled: true
     background:
       enabled: false
+  # Kyverno would otherwise derive a rule for Jobs and the other pod controllers from this Pod rule, and the Job the run
+  # policy generates would be evaluated against it (its template has no pod name): only Pods are guarded here.
   autogen:
+    podControllers:
+      controllers: []
     validatingAdmissionPolicy:
       enabled: false
   matchConstraints:

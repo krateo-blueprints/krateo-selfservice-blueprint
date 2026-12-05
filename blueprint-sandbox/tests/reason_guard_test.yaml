@@ -31,6 +31,12 @@ tests:
           value:
             kubernetes.io/metadata.name: sbx
 
+  - it: derives no rule for Jobs or other pod controllers
+    asserts:
+      - equal:
+          path: spec.autogen.podControllers.controllers
+          value: []
+
   - it: lets only the runner service account, on the pod its token was issued to, change the reason
     set:
       sandboxNamespace: sbx
