@@ -26,6 +26,28 @@ jobs:
   lint-docs:
     uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
 
+  # The first layer of blueprint-sandbox, live: Kyverno 3.9.2 and blueprint-rollout on a disposable kind cluster that the
+  # script creates, checks and deletes itself (blueprint-sandbox/hack/kind-l1.sh). Not run on a developer machine.
+  blueprint-sandbox-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: blueprint-sandbox live run (hack/kind-l1.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash blueprint-sandbox/hack/kind-l1.sh
+
   lint:
     runs-on: ubuntu-latest
     steps:
