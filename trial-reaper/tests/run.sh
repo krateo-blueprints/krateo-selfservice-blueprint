@@ -2,6 +2,7 @@
 # Offline tests for trial-reaper's tenant-to-user mapping, against a fake kubectl
 # (tests/fake/kubectl) that serves and mutates a JSON state. Run: bash trial-reaper/tests/run.sh
 set -uo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FILES="$HERE/../files"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
