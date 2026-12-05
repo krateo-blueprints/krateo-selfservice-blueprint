@@ -67,3 +67,21 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+
+  - it: rejects a non-RFC-1123 settings namespace
+    set:
+      settingsNamespace: Krateo_System
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a non-boolean approverRbac.enabled
+    set:
+      approverRbac.enabled: "yes"
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a non-RFC-1123 approver page namespace
+    set:
+      approverRbac.pageNamespace: Onboarding_Page
+    asserts:
+      - failedTemplate: {}

@@ -52,8 +52,8 @@ Rules, in the order a violation is reported (the first wins):
 different old state (the CLI sets oldObject equal to the object on UPDATE); see hack/kyverno-test.sh.
 
 Fail closed: failurePolicy Fail, validationActions Deny, scoped by namespaceSelector to the record namespace
-so Kyverno being down blocks writes there and nowhere else. DELETE is not matched. No RBAC is created here:
-the portal's derived roles grant the writes, and Kyverno's admission controller needs `get` on ConfigMaps in
+so Kyverno being down blocks writes there and nowhere else. DELETE is not matched. The approvers' RBAC is
+templates/approver-rbac.yaml, and Kyverno's admission controller needs `get` on ConfigMaps in
 {{ .Values.config.namespace }} (rule 13).
 */}}
 {{- $ns := .Values.recordNamespace }}

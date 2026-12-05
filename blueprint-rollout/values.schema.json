@@ -52,10 +52,29 @@
     "settingsName": {
       "type": "string",
       "title": "Settings ConfigMap name",
-      "description": "Name of the read-only ConfigMap in recordNamespace holding approverGroups for the portal.",
+      "description": "Name of the read-only ConfigMap in settingsNamespace holding approverGroups for the portal.",
       "default": "blueprint-rollout-settings",
       "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
       "maxLength": 253
+    },
+    "settingsNamespace": {
+      "type": "string",
+      "title": "Settings ConfigMap namespace",
+      "description": "The namespace the settings ConfigMap renders in. It must not be recordNamespace: approvers can patch every ConfigMap there.",
+      "default": "krateo-system",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 63
+    },
+    "approverRbac": {
+      "type": "object",
+      "title": "Approver RBAC",
+      "description": "Roles and RoleBindings (no ClusterRole) for each approver group, so the portal's Approve step works for non-admins.",
+      "additionalProperties": false,
+      "required": ["enabled", "pageNamespace"],
+      "properties": {
+        "enabled": {"type": "boolean", "title": "Render the approver RBAC", "default": true},
+        "pageNamespace": {"type": "string", "title": "Onboarding page namespace", "default": "krateo-blueprint-onboarding", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63}
+      }
     },
     "approverGroups": {
       "type": "array",

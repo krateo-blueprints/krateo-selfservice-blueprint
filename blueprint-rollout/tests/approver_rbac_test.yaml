@@ -1,0 +1,100 @@
+suite: blueprint-rollout approver rbac
+templates:
+  - templates/approver-rbac.yaml
+tests:
+  - it: renders three Roles and one RoleBinding per Role for the default group
+    asserts:
+      - hasDocuments: {count: 6}
+      - documentSelector: {path: kind, value: Role, matchMany: true}
+        matchRegex: {path: metadata.name, pattern: '^blueprint-rollout-approver-'}
+      - documentSelector: {path: kind, value: RoleBinding, matchMany: true}
+        equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
+
+  - it: gives the record namespace configmaps get and patch, unnamed, and nothing else
+    documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, patch]
+
+  - it: lets approvers read only the rollout and settings ConfigMaps in krateo-system
+    documentSelector: {path: metadata.name, value: blueprint-rollout-approver-rollout}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              resourceNames: [blueprint-rollout, blueprint-rollout-settings]
+              verbs: [get]
+
+  - it: gives the page namespace widget reads and restaction get
+    documentSelector: {path: metadata.name, value: blueprint-rollout-approver-page}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-blueprint-onboarding}
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [widgets.templates.krateo.io]
+              resources: ["*"]
+              verbs: [get, list]
+            - apiGroups: [templates.krateo.io]
+              resources: [restactions]
+              verbs: [get]
+
+  - it: binds every group to every Role, as a Group subject, and nothing to a user
+    set:
+      approverGroups: [ops, "platform:approvers"]
+    asserts:
+      - hasDocuments: {count: 9}
+      - documentSelector: {path: kind, value: RoleBinding, matchMany: true}
+        equal: {path: roleRef.kind, value: Role}
+      - documentSelector: {path: kind, value: RoleBinding, matchMany: true}
+        equal: {path: "subjects[0].kind", value: Group}
+      - documentSelector: {path: kind, value: RoleBinding, matchMany: true}
+        equal: {path: "subjects[0].apiGroup", value: rbac.authorization.k8s.io}
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records-a92c36e66a}
+        equal: {path: "subjects[0].name", value: ops}
+
+  - it: gives the settings its own Role when it is not in the rollout namespace
+    set:
+      settingsNamespace: platform-settings
+    asserts:
+      - hasDocuments: {count: 8}
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-settings}
+        equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              resourceNames: [blueprint-rollout-settings]
+              verbs: [get]
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-rollout}
+        equal: {path: "rules[0].resourceNames", value: [blueprint-rollout]}
+
+  - it: follows the page namespace and the record namespace
+    set:
+      approverRbac.pageNamespace: onboarding
+      recordNamespace: my-records
+    asserts:
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-page}
+        equal: {path: metadata.namespace, value: onboarding}
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records}
+        equal: {path: metadata.namespace, value: my-records}
+
+  - it: renders nothing when approverRbac is off
+    set:
+      approverRbac.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: rejects an unknown approverRbac field
+    set:
+      approverRbac.clusterWide: true
+    asserts:
+      - failedTemplate: {}

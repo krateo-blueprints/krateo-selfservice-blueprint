@@ -3,12 +3,12 @@ templates:
   - templates/settings.yaml
   - templates/record-policy.yaml
 tests:
-  - it: renders a read-only ConfigMap in the record namespace with the approver groups as JSON
+  - it: renders a read-only ConfigMap in krateo-system, not the record namespace, with the approver groups as JSON
     template: templates/settings.yaml
     asserts:
       - isKind: {of: ConfigMap}
       - equal: {path: metadata.name, value: blueprint-rollout-settings}
-      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
+      - equal: {path: metadata.namespace, value: krateo-system}
       - equal: {path: data.approverGroups, value: '["admins"]'}
       - notExists: {path: binaryData}
 
@@ -25,9 +25,24 @@ tests:
 
   - it: follows a relocated namespace and name
     set:
-      recordNamespace: records-ns
+      settingsNamespace: platform-settings
       settingsName: rollout-settings
     template: templates/settings.yaml
     asserts:
-      - equal: {path: metadata.namespace, value: records-ns}
+      - equal: {path: metadata.namespace, value: platform-settings}
       - equal: {path: metadata.name, value: rollout-settings}
+
+  - it: refuses to render the settings in the record namespace
+    set:
+      settingsNamespace: krateo-blueprint-records
+    template: templates/settings.yaml
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses the settings in a relocated record namespace too
+    set:
+      recordNamespace: records-ns
+      settingsNamespace: records-ns
+    template: templates/settings.yaml
+    asserts:
+      - failedTemplate: {}

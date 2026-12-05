@@ -1,0 +1,27 @@
+suite: blueprint-rollout whole chart
+# No templates list: every template of the chart is rendered.
+tests:
+  - it: renders no ClusterRole and no ClusterRoleBinding (a tenant must never get one)
+    asserts:
+      - notEqual: {path: kind, value: ClusterRole}
+      - notEqual: {path: kind, value: ClusterRoleBinding}
+
+  - it: renders no ClusterRole with several groups and a split settings namespace
+    set:
+      approverGroups: [ops, "platform:approvers"]
+      settingsNamespace: platform-settings
+    asserts:
+      - notEqual: {path: kind, value: ClusterRole}
+      - notEqual: {path: kind, value: ClusterRoleBinding}
+
+  - it: renders no ConfigMap in the record namespace (approvers can patch every ConfigMap there)
+    asserts:
+      - documentSelector: {path: kind, value: ConfigMap, matchMany: true}
+        notEqual: {path: metadata.namespace, value: krateo-blueprint-records}
+
+  - it: renders no ConfigMap in a relocated record namespace either
+    set:
+      recordNamespace: my-records
+    asserts:
+      - documentSelector: {path: kind, value: ConfigMap, matchMany: true}
+        notEqual: {path: metadata.namespace, value: my-records}
