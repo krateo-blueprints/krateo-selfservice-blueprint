@@ -72,14 +72,43 @@ limitRange:
     cpu: 500m
     memory: 512Mi
 
-# The runner Job. THIS IS A STUB for the first layer: it sleeps, sets krateo.io/sandbox-reason on its own
-# Job and exits. The real install, the telemetry and the verdict replace it.
-#   a blueprint named *-fail      exits 1 with reason install:helm-failed
-#   a blueprint named *-badreason exits 1 with a malformed reason
-#   a blueprint named *-hang      sleeps past activeDeadlineSeconds
+# The runner Job. mode stub (the default): a script that sleeps, sets krateo.io/sandbox-reason on its own pod and
+# exits, with a stubbed verdict. mode real: the runner image, which pulls the request's chart by digest, installs it
+# with a per-run collector and holds to the end of the window (docs/blueprint-sandbox.md, "Runner").
+#   a blueprint named *-fail      exits 1 with reason install:helm-failed         (stub only)
+#   a blueprint named *-badreason exits 1 with a malformed reason                 (stub only)
+#   a blueprint named *-hang      sleeps past activeDeadlineSeconds               (stub only)
 runner:
+  mode: stub
+  # stub: the image the script runs in.
   image: curlimages/curl:8.11.1
   sleepSeconds: 5
+  # real: the image repository. The tag is this chart's version (.Chart.Version), set by the release that builds the
+  # image; it is not a value.
+  imageRepository: ghcr.io/krateo-blueprints/blueprint-sandbox-runner
+  # real: the runner's budgets, in seconds.
+  pullTimeoutSeconds: 120
+  installTimeoutSeconds: 600
+  collectorTimeoutSeconds: 180
+  # real: registry hosts reached over plain HTTP. Empty except in a test that runs its own registry.
+  plainHttpRegistries: []
+
+# real runner: the per-run collector it installs before the blueprint. A chart by digest, never by tag: the runner
+# refuses to start if the digest is not sha256:.... 0.1.48 fails its render if forwardOnly is on while kubernetesAttributes or clusterRole.create is, so the runner keeps both explicitly off. The collector is the otel-collector-daemonset chart in
+# mode deployment, forwarding only to the gateway.
+collector:
+  chart: oci://ghcr.io/krateo-platformops/charts/otel-collector-daemonset
+  version: 0.1.48
+  digest: sha256:83abadcc5538befcb0ae88be77f389f94e7f5149a3c1545e3c8cd9560b676e64
+  gatewayEndpoint: krateo-otel-gateway.krateo-system.svc:4317
+
+# real runner: the observation window of a run, from the request's creation. The runner holds the Job until
+# startAfterSeconds + observationSeconds after the request, plus settleSeconds, so that the verdict a later layer asks
+# for is asked at the end of the window.
+verdict:
+  startAfterSeconds: 600
+  observationSeconds: 300
+  settleSeconds: 120
 
 # What the stub verdict says: pass or fail. The write-back reads it from ConfigMap sandbox-stub-verdict, the one
 # place the telemetry verdict replaces.

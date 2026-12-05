@@ -7,6 +7,10 @@ apiVersion: v2
 name: blueprint-sandbox
 description: "Kyverno policies that run a blueprint's sandbox test: a request ConfigMap starts a run, the run gets its own stamped, confined namespace, and the result is written to the blueprint rollout ConfigMap by the platform only."
 type: application
+# The image the real runner mode runs, declared for the release image gate (checked for existence and for literal presence in the render).
+annotations:
+  krateo.io/images: |-
+    ghcr.io/krateo-blueprints/blueprint-sandbox-runner:CHART_VERSION
 version: CHART_VERSION
 home: https://krateo.io
 keywords:

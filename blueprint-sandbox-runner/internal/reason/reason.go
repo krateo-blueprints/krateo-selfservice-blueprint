@@ -1,0 +1,101 @@
+// Package reason holds the closed vocabulary of failure tokens the runner reports and the one function that builds
+// them. A token is written to the runner pod's annotation krateo.io/sandbox-reason and read back by the platform,
+// which accepts only ^[a-z0-9][a-z0-9:._/,-]{0,120}$, so every token is built through Sanitize and no code path
+// writes a token by hand.
+package reason
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// MaxLen is the longest token the platform accepts (1 + 120 characters).
+const MaxLen = 121
+
+// Pattern is the platform's token grammar.
+var Pattern = regexp.MustCompile(`^[a-z0-9][a-z0-9:._/,-]{0,120}$`)
+
+// The tokens without a variable part.
+const (
+	PullDigestNotFound = "preflight:pull:digest-not-found"
+	DigestMoved        = "preflight:digest-moved"
+	NameMismatch       = "preflight:name-mismatch"
+	HelmFailed         = "install:helm-failed"
+)
+
+// The <why> of preflight:sandbox-values:<why>.
+const (
+	ValuesNotYAML  = "not-yaml"
+	ValuesNotAMap  = "not-a-map"
+	ValuesOversize = "oversize"
+	ValuesSchema   = "schema"
+)
+
+// Error is a failure the runner reports as a reason: the process exits 1 after annotating its pod with Token. Any
+// other error is an internal one (exit 2, no reason).
+type Error struct {
+	Token string
+	Cause error
+}
+
+func (e *Error) Error() string {
+	if e.Cause == nil {
+		return e.Token
+	}
+	return fmt.Sprintf("%s: %v", e.Token, e.Cause)
+}
+
+func (e *Error) Unwrap() error { return e.Cause }
+
+// New returns an Error whose token is s, sanitized.
+func New(s string, cause error) *Error { return &Error{Token: Sanitize(s), Cause: cause} }
+
+func NotFound(cause error) *Error           { return New(PullDigestNotFound, cause) }
+func Moved(cause error) *Error              { return New(DigestMoved, cause) }
+func Mismatch(cause error) *Error           { return New(NameMismatch, cause) }
+func Helm(cause error) *Error               { return New(HelmFailed, cause) }
+func Values(why string, cause error) *Error { return New("preflight:sandbox-values:"+why, cause) }
+
+// ClusterScoped is preflight:cluster-scoped:<kind>/<name>.
+func ClusterScoped(kind, name string) *Error {
+	return New("preflight:cluster-scoped:"+kind+"/"+name, nil)
+}
+
+// ForeignNamespace is preflight:foreign-namespace:<kind>/<namespace>/<name>.
+func ForeignNamespace(kind, namespace, name string) *Error {
+	return New("preflight:foreign-namespace:"+kind+"/"+namespace+"/"+name, nil)
+}
+
+// NetworkPolicy is preflight:networkpolicy:<name>: a blueprint may not ship its own NetworkPolicy.
+func NetworkPolicy(name string) *Error { return New("preflight:networkpolicy:"+name, nil) }
+
+// NotReady is install:not-ready:<kind>/<name>.
+func NotReady(kind, name string) *Error { return New("install:not-ready:"+kind+"/"+name, nil) }
+
+// Sanitize turns any string into a token the platform accepts: ASCII letters are lowercased, every character
+// outside [a-z0-9:._/,-] (including every non-ASCII byte, ';' and newlines) becomes '.', the result is cut to
+// MaxLen, and a first character that is not a letter or digit is replaced by 'x'. The empty string becomes "x".
+func Sanitize(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s) && b.Len() < MaxLen; i++ {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			c += 'a' - 'A'
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9',
+			c == ':', c == '.', c == '_', c == '/', c == ',', c == '-':
+		default:
+			c = '.'
+		}
+		b.WriteByte(c)
+	}
+	out := b.String()
+	if out == "" {
+		return "x"
+	}
+	if c := out[0]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+		out = "x" + out[1:]
+	}
+	return out
+}

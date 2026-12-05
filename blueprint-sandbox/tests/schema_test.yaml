@@ -58,3 +58,27 @@ tests:
       runNamespacePrefix: sbx
     asserts:
       - failedTemplate: {}
+
+  - it: rejects a runner mode that is neither stub nor real
+    set:
+      runner.mode: both
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a runner image repository that carries a tag
+    set:
+      runner.imageRepository: ghcr.io/krateo-blueprints/blueprint-sandbox-runner:latest
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a collector pinned by anything but a sha256 digest
+    set:
+      collector.digest: 0.1.48
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown runner value
+    set:
+      runner.privileged: true
+    asserts:
+      - failedTemplate: {}

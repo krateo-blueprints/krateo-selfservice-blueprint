@@ -1,0 +1,50 @@
+# The blueprint sandbox runner (blueprint-sandbox-runner/): its unit tests, and a build of its image that does not
+# push. The image is pushed by release.yaml on a tag, before the charts that reference it are published.
+name: blueprint-sandbox-runner
+
+on:
+  pull_request:
+    paths:
+      - "blueprint-sandbox-runner/**"
+      - ".github/workflows/blueprint-sandbox-runner.yaml"
+  push:
+    branches:
+      - main
+    paths:
+      - "blueprint-sandbox-runner/**"
+      - ".github/workflows/blueprint-sandbox-runner.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: blueprint-sandbox-runner/go.mod
+          cache-dependency-path: blueprint-sandbox-runner/go.sum
+      - name: gofmt, vet and tests
+        working-directory: blueprint-sandbox-runner
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt"; exit 1; }
+          go vet ./...
+          go test -count=1 ./...
+          CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/runner
+
+  # A build that does not push: it proves the Dockerfile and the multi-platform build, nothing is published.
+  image:
+    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@459315be46c3bfbb95639cfd6c6063ee90d08dd5 # main 2026-12-05
+    permissions:
+      contents: read
+      packages: write
+    with:
+      modules: '[{"mod":"blueprint-sandbox-runner","context":"blueprint-sandbox-runner"}]'
+      push: false

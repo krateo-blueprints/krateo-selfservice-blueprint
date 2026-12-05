@@ -6,3 +6,6 @@ approverGroups:
 rbac:
   aggregateToKyverno: true
 stubVerdict: pass
+# The real runner's Job, so the render carries the image Chart.yaml declares in krateo.io/images.
+runner:
+  mode: real
