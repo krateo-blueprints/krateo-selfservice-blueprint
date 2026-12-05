@@ -167,7 +167,7 @@ for j in json.load(sys.stdin)['items']:
 RID=$(RID_OF web); NS="bp-sbx-$RID"
 expect "$(printf %s "$RID" | wc -c | tr -d ' ')" 13 "the run id is r + 12 hex digits of the request's UID ($RID)"
 waitFor 60 k get ns "$NS" && pass "run namespace $NS generated" || fail "run namespace $NS"
-waitFor 60 k -n krateo-sandbox get job "sandbox-runner-$RID" && pass "runner Job generated" || fail "runner Job"
+waitFor 60 k -n krateo-sandbox get job "sandbox-runner-$RID" && pass "runner Job generated" || { fail "runner Job"; k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=600 2>&1 | grep -iE "krateo-sandbox-run|generat|denied|forbidden" | tail -14 | cut -c1-600 | sed "s/^/      diag bg: /"; k -n "$NS" get all,rolebinding,networkpolicy,resourcequota,limitrange 2>&1 | sed "s/^/      diag ns: /"; }
 for r in resourcequota/sandbox-quota limitrange/sandbox-limits networkpolicy/default-deny rolebinding/sandbox-runner; do
   waitFor 30 k -n "$NS" get "$r" && pass "$r exists in the run namespace" || fail "$r missing"; done
 expect "$(k -n "$NS" get networkpolicy default-deny -o jsonpath='{.spec.policyTypes[*]}')" "Ingress Egress" "default-deny covers ingress and egress"
@@ -204,7 +204,7 @@ expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.krateo\.io/sandbox-run-i
 k delete ns team-a >/dev/null 2>&1 && pass "an ordinary namespace is deleted as usual" || fail "an ordinary namespace could not be deleted"
 
 step "5. The result: Kyverno's background controller writes last-test and tested-digest, and the rollout guard admits it"
-waitFor 90 k -n krateo-sandbox wait --for=condition=complete "job/sandbox-runner-$RID" --timeout=1s && pass "the runner Job completed" || { fail "the runner Job did not complete"; k -n krateo-sandbox describe job "sandbox-runner-$RID" 2>&1 | tail -15 | sed "s/^/      diag job: /"; k -n krateo-sandbox get events --sort-by=.lastTimestamp 2>&1 | tail -8 | cut -c1-400 | sed "s/^/      diag event: /"; }
+waitFor 90 k -n krateo-sandbox wait --for=condition=complete "job/sandbox-runner-$RID" --timeout=1s && pass "the runner Job completed" || { fail "the runner Job did not complete"; k -n krateo-sandbox describe job "sandbox-runner-$RID" 2>&1 | tail -15 | sed "s/^/      diag job: /"; k -n krateo-sandbox get events --sort-by=.lastTimestamp 2>&1 | tail -8 | cut -c1-400 | sed "s/^/      diag event: /"; k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=400 2>&1 | grep -iE "krateo-sandbox-run|generat|error|denied" | tail -12 | cut -c1-500 | sed "s/^/      diag bg: /"; }
 waitFor 60 filled rollout web.last-test && pass "web.last-test was written" || fail "web.last-test was not written"
 LT=$(rollout web.last-test)
 case "$LT" in "Passed;$RID;20"*Z) pass "web.last-test = $LT";; *) fail "web.last-test = '$LT'";; esac
