@@ -47,7 +47,9 @@ K -n "$ns" create role index-writer --verb=get,create,update,patch,delete --reso
 K -n "$ns" create rolebinding index-writer --role=index-writer --user="$writer"
 helm --kubeconfig "$kc" --kube-context "kind-$cluster" install blueprint-rollout "$work/chart" \
   --set createRecordNamespace=false --set 'imageIndex.writers={'"$writer"'}'
-K wait --for=condition=Ready validatingpolicy/krateo-blueprint-image-index --timeout=120s
+if ! K wait --for=jsonpath='{.status.conditionStatus.ready}'=true validatingpolicy/krateo-blueprint-image-index --timeout=120s; then
+  K get validatingpolicy krateo-blueprint-image-index -o jsonpath='{.status}{"\n"}'; K -n kyverno logs deploy/kyverno-admission-controller --tail=40 || true; exit 1
+fi
 # Admission webhooks for a new policy are configured asynchronously: wait until a refusal is served.
 for i in $(seq 60); do
   out="$(K -n "$ns" create configmap blueprint-images-probe --from-literal=metering=host 2>&1 || true)"
