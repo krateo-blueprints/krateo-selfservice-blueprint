@@ -1,0 +1,37 @@
+# Throwaway design spikes (draft PR, never merged). Each job brings up its own kind cluster on a hosted runner.
+name: spike-sandbox
+on:
+  pull_request:
+    paths:
+      - hack/spike/**
+      - .github/workflows/spike-sandbox.yaml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verdict-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create a kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: spike
+      - name: verdict over HTTP from the write-back
+        run: bash hack/spike/verdict-http.sh
+      - name: fallback, a platform Job writes the verdict ConfigMap
+        run: bash hack/spike/fallback-platform-job.sh
+  namespaced-collector:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create a kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: spike
+      - name: namespaced runner installs the pinned collector
+        run: bash hack/spike/namespaced-collector.sh
