@@ -228,12 +228,30 @@ waitFor 90 eq "$RID2" lastcol web.last-test && pass "and its result replaces the
 step "8. Deadline, and a failing verdict (the verdict seam)"
 sbx --set ttl=3h --set runner.sleepSeconds=6 --set activeDeadlineSeconds=60 --set stubVerdict=fail --set teardownSchedule="*/1 * * * *" && pass "upgraded: Job deadline 60 s, stub verdict fail"
 A -n krateo-sandbox create cm run-web-hang --from-literal=blueprint=web-hang >/dev/null
+# The reason guard: only the runner, on its own pod, can set the reason the write-back reads. The hang pod is live.
+RH=$(RID_OF web-hang); HP=""
+for _ in $(seq 1 60); do HP=$(k -n krateo-sandbox get pods -l "job-name=sandbox-runner-$RH" -o name 2>/dev/null | head -1)
+  [ -n "$HP" ] && [ "$(k -n krateo-sandbox get "$HP" -o jsonpath='{.status.phase}')" = Running ] && break; sleep 2; done
+HPN=${HP#pod/}
+REASONMSG="a runner's reason is set by that runner on its own pod only."
+SAR=system:serviceaccount:krateo-sandbox:sandbox-runner
+o=$(k -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$REASONMSG" "cluster-admin cannot set the reason on the runner pod"
+o=$(k --as=system:serviceaccount:krateo-sandbox:default -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "forbidden" "another service account of the namespace cannot (RBAC)"
+o=$(k --as="$SAR" -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$REASONMSG" "the runner service account, used from outside a pod, cannot"
+o=$(k --as="$SAR" --as-user-extra=authentication.kubernetes.io/pod-name=sandbox-runner-rzzzzzzzzzzz-zzzzz -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$REASONMSG" "the runner service account, with another pod's name, cannot"
+o=$(T -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "forbidden" "a tenant cannot"
+o=$(A -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "forbidden" "an approver cannot"
+o=$(k --as=system:serviceaccount:kyverno:kyverno-background-controller -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$REASONMSG" "Kyverno's background controller cannot"
+expect "$(k -n krateo-sandbox get pod "$HPN" -o jsonpath='{.metadata.annotations.krateo\.io/sandbox-reason}')" "" "the reason on the runner pod is unchanged after all of that"
+o=$(k -n krateo-sandbox exec "$HPN" -- sh -c 'sa=/var/run/secrets/kubernetes.io/serviceaccount; curl -sS -o /dev/null -w "http=%{http_code}" --cacert $sa/ca.crt -H "Authorization: Bearer $(cat $sa/token)" -X PATCH -H "Content-Type: application/merge-patch+json" -d "{\"metadata\":{\"annotations\":{\"krateo.io/sandbox-reason\":\"install:own\"}}}" "https://kubernetes.default.svc/api/v1/namespaces/$NS/pods/$POD"' 2>&1); expect "$o" "http=200" "the runner, with its own token, on its own pod, can set the reason"
+expect "$(k -n krateo-sandbox get pod "$HPN" -o jsonpath='{.metadata.annotations.krateo\.io/sandbox-reason}')" "install:own" "and the reason is what the runner wrote"
 A -n krateo-sandbox create cm run-vfail --from-literal=blueprint=vfail >/dev/null
 waitFor 100 filled rollout web-hang.last-test; waitFor 60 filled rollout vfail.last-test
 case "$(rollout web-hang.last-test)" in "Failed;"*";deadline-exceeded") pass "web-hang.last-test = $(rollout web-hang.last-test)";; *) fail "web-hang.last-test = '$(rollout web-hang.last-test)'";; esac
 case "$(rollout vfail.last-test)" in "Failed;"*";verdict:fail") pass "vfail.last-test = $(rollout vfail.last-test): a Complete Job with a fail verdict is Failed";; *) fail "vfail.last-test = '$(rollout vfail.last-test)'";; esac
 waitFor 150 eq 0 runs_left && pass "both runs were torn down" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"
 
+LTF2=$(rollout web-fail.last-test); case "$LTF2" in "Failed;"*";install:helm-failed") pass "web-fail.last-test is unchanged after the forgery attempts";; *) fail "web-fail.last-test = '$LTF2'";; esac
 step "9. The TTL alone removes a run whose teardown never fires"
 sbx --set ttl=2m --set runner.sleepSeconds=6 --set stubVerdict=pass --set teardownSchedule="0 0 1 1 *" && pass "upgraded: TTL 2m, teardown schedule disabled"
 A -n krateo-sandbox create cm run-ttlbp --from-literal=blueprint=ttlbp >/dev/null

@@ -26,6 +26,11 @@ USERS = {
     "nogroups": {"username": "alice"},
     "platform": {"username": BG, "groups": ["system:serviceaccounts", "system:serviceaccounts:kyverno"]},
     "cleanup": {"username": CLEANUP, "groups": ["system:serviceaccounts", "system:serviceaccounts:kyverno"]},
+    "runner-own": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner", "groups": ["system:serviceaccounts"],
+                   "extra": {"authentication.kubernetes.io/pod-name": ["sandbox-runner-r1-abcde"]}},
+    "runner-other-pod": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner", "groups": ["system:serviceaccounts"],
+                         "extra": {"authentication.kubernetes.io/pod-name": ["sandbox-runner-r2-zzzzz"]}},
+    "runner-no-pod": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner", "groups": ["system:serviceaccounts"]},
     "other-sa": {"username": "system:serviceaccount:other:kyverno-background-controller", "groups": ["system:serviceaccounts"]},
 }
 SBX, RECNS = "krateo-sandbox", "krateo-blueprint-records"
@@ -86,7 +91,7 @@ def namespace(name, labels=None, annotations=None):
 
 def policy_file(c):
     return {"request": ("request-policy.yaml", "ValidatingPolicy"), "stamp": ("request-policy.yaml", "MutatingPolicy"),
-            "namespace": ("namespace-guard.yaml", "ValidatingPolicy"), "run": ("run-policy.yaml", "GeneratingPolicy"),
+            "namespace": ("namespace-guard.yaml", "ValidatingPolicy"), "reason": ("reason-guard.yaml", "ValidatingPolicy"), "run": ("run-policy.yaml", "GeneratingPolicy"),
             "writeback": ("writeback-cli.yaml", "MutatingPolicy"),
             "teardown": ("teardown-policy.yaml", "DeletingPolicy:krateo-sandbox-teardown"),
             "teardown-pods": ("teardown-policy.yaml", "DeletingPolicy:krateo-sandbox-teardown-pods")}[c["p"]]
@@ -151,6 +156,9 @@ def build(c, d):
         for i in range(c.get("running", 0)):
             ctx.append(namespace("bp-sbx-r%012d" % i))
         ctx.append(namespace("tenant-alice"))  # a namespace that is not a run namespace is not counted
+    elif p == "reason":
+        res = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sandbox-runner-r1-abcde", "namespace": SBX,
+               "annotations": c.get("annotations", {})}, "spec": {"containers": [{"name": "runner", "image": "x"}]}}
     elif p == "namespace":
         res = namespace(c["ns"], c.get("labels"), c.get("annotations"))
     elif p == "writeback":
@@ -179,16 +187,16 @@ for c in spec["cases"]:
     op = c.get("op", "CREATE")
     want_msg = c.get("msg")
     result = c["result"]
-    if p in ("request", "stamp", "run", "namespace"):
+    if p in ("request", "stamp", "run", "namespace", "reason"):
         res, ctx, _ = build(c, d)
         dump(os.path.join(d, "resource.yaml"), res)
         test["resources"] = ["resource.yaml"]
         rname = res["metadata"]["name"]
         kind = res["kind"]
-    if p in ("request", "namespace"):
+    if p in ("request", "namespace", "reason"):
         dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c["user"]]})
         test["userinfo"] = "userinfo.yaml"
-        test["results"] = [{"policy": "krateo-sandbox-request" if p == "request" else "krateo-sandbox-namespace", "isValidatingPolicy": True,
+        test["results"] = [{"policy": {"request": "krateo-sandbox-request", "namespace": "krateo-sandbox-namespace", "reason": "krateo-sandbox-reason"}[p], "isValidatingPolicy": True,
                             "kind": kind, "resources": [rname], "operation": op, "result": result}]
     elif p == "stamp":
         dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c["user"]]})

@@ -12,7 +12,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$here" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-for t in request-policy namespace-guard run-policy writeback-policy teardown-policy; do
+for t in request-policy namespace-guard reason-guard run-policy writeback-policy teardown-policy; do
   helm template blueprint-sandbox "$work/chart" --show-only "templates/$t.yaml" > "$work/$t.yaml"
 done
 old='        resources: [jobs/status]'

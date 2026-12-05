@@ -136,10 +136,10 @@ jobs:
           helm lint --strict blueprint-sandbox
           helm template blueprint-sandbox blueprint-sandbox > "$RUNNER_TEMP/blueprint-sandbox.yaml"
           helm template blueprint-sandbox blueprint-sandbox -f blueprint-sandbox/ci/render-values.yaml > "$RUNNER_TEMP/blueprint-sandbox-ci.yaml"
-          for kind in MutatingPolicy:2 ValidatingPolicy:2 GeneratingPolicy:1 DeletingPolicy:2 ClusterRole:3 Role:2 RoleBinding:2 ServiceAccount:1 Namespace:1 ConfigMap:2; do
+          for kind in MutatingPolicy:2 ValidatingPolicy:3 GeneratingPolicy:1 DeletingPolicy:2 ClusterRole:3 Role:2 RoleBinding:2 ServiceAccount:1 Namespace:1 ConfigMap:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox.yaml")" = "${kind##*:}" ] || { echo "::error::blueprint-sandbox renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox.yaml")" = 18 ]
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox.yaml")" = 19 ]
           if grep -qx 'kind: ClusterRoleBinding' "$RUNNER_TEMP/blueprint-sandbox.yaml"; then echo "::error::blueprint-sandbox must not render a ClusterRoleBinding"; exit 1; fi
           grep -q 'rbac.kyverno.io/aggregate-to-background-controller' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml"
           pkg="$(mktemp -d)"

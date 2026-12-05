@@ -218,6 +218,21 @@ The closed list of tokens after the fourth `;` of a Failed result, a constant fo
 `verdict:fail` is the stub's. The real verdict replaces it with `verdict:<reason>[,<reason>]` using the telemetry
 handler's own reason words.
 
+### Who can set the reason
+
+A runner's reason token is the annotation `krateo.io/sandbox-reason` on the runner's pod in `krateo-sandbox`. (It is on the
+pod, not on the Job: Kyverno keeps the generated Job in sync with its definition and reverts an annotation set on it.)
+`krateo-sandbox-reason`, a ValidatingPolicy on Pods of that namespace, refuses creating, changing or removing it for
+everyone except the `sandbox-runner` service account acting from the pod it was issued to: Kubernetes puts the pod's
+name in the request's user extra (`authentication.kubernetes.io/pod-name`), and the policy compares it with the name of
+the pod being written. So the same account used from outside a pod, or with the token of another run's pod, is refused,
+and so is a tenant, an approver, Kyverno's background controller, and any workload of this chart (none writes pods). What
+the reason cannot do: the verdict (Passed or Failed) comes from the Job's conditions and the platform-owned verdict
+input, never from this annotation, so a forged reason could at most change the text of a Failed result. It is refused
+all the same, and the live script proves each refusal and that the result is unchanged.
+
+Refusal: `blueprint-sandbox: a runner's reason is set by that runner on its own pod only.`
+
 ## Teardown
 
 Three independent layers:
@@ -268,5 +283,5 @@ classification, `sandbox-values.yaml`, the CompositionDefinition conformance sta
   write-back, `resources: [jobs/status]`, is rendered as `resources: [jobs]` (the script checks that it is the only
   difference); the trigger is proven live.
 * `blueprint-sandbox/hack/kind-l1.sh`: a disposable local kind cluster, Kyverno 3.9.2 and blueprint-rollout 0.2.89 from
-  the registry: RBAC, refusals, a concurrent second request, the stamps, forged stamps, the write-back admitted by the
-  rollout guard, failures, the deadline, teardown, the TTL on its own. It creates and deletes the cluster itself.
+  the registry: RBAC, refusals, a concurrent second request, the stamps, forged stamps, forged reasons (refused for every identity but the runner on its own pod), the write-back admitted by the
+  rollout guard, failures, the deadline, teardown, the TTL on its own. It creates and deletes the cluster itself. CI runs it as the job `blueprint-sandbox-live` (it is not run on a developer machine).
