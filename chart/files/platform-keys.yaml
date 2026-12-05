@@ -12,7 +12,6 @@ keys:
   cluster-issuer: {type: object-name}
   gateway-class: {type: object-name}
   llm-gateway-url: {type: url}
-  llm-gateway-service: {type: dns-label}
   agents-enabled: {type: boolean}
   sso-federation: {type: boolean}
   registry-pull-secret: {type: object-name}
