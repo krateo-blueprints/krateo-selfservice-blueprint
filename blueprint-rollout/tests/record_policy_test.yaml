@@ -1,0 +1,120 @@
+suite: blueprint-rollout record guard
+templates:
+  - templates/record-policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy that denies, fails closed, and runs at admission only
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - isAPIVersion: {of: policies.kyverno.io/v1}
+      - equal: {path: metadata.name, value: krateo-blueprint-record}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: spec.evaluation.background.enabled, value: false}
+      - equal: {path: spec.autogen.validatingAdmissionPolicy.enabled, value: false}
+
+  - it: matches CREATE and UPDATE of ConfigMaps in the record namespace only, and not DELETE
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE]
+              resources: [configmaps]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchLabels:
+              kubernetes.io/metadata.name: krateo-blueprint-records
+      - equal: {path: "spec.matchConditions[0].expression", value: request.namespace == "krateo-blueprint-records"}
+      - equal: {path: "spec.matchConditions[1].expression", value: object.metadata.name.startsWith("blueprint-record-")}
+
+  - it: reads the old state through the single `previous` variable the CLI suite replaces
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "previous")].expression
+          value: oldObject
+
+  - it: reads the rollout ConfigMap only to check the sandbox test
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "tested")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "krateo-system", "blueprint-rollout"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "tested")].expression
+          pattern: 'startsWith\("Passed"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "tested")].expression
+          pattern: 'tested-digest'
+
+  - it: has no reserved name by default
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '\[\]\.exists\(r, r == variables\.name\)'
+
+  - it: renders the reserved names it is given
+    set:
+      reservedNames: [snowplow, authn]
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '\["snowplow","authn"\]\.exists\(r, r == variables\.name\)'
+
+  - it: carries each refusal message word for word
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'the name is used by a platform component and cannot be registered as a blueprint; register it under another name\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'a version must be approved by a second admin, not the one who submitted it\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.by must be the username of the person submitting this version\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.by and chart\.at change only together with chart\.version or chart\.digest\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'the sandbox test has not passed for this digest \(last-test Passed and tested-digest equal to the approved digest are required\)\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'the approved version and digest must be the validated ones, and the validated digest must be the record.s chart digest\.'
+
+  - it: follows relocated values
+    set:
+      config: {namespace: platform-config, name: rollout}
+      recordPrefix: svc-
+      recordNamespace: records-ns
+      approverGroups: [ops]
+    asserts:
+      - equal: {path: "spec.matchConditions[0].expression", value: request.namespace == "records-ns"}
+      - equal: {path: "spec.matchConditions[1].expression", value: object.metadata.name.startsWith("svc-")}
+      - equal:
+          path: spec.variables[?(@.name == "name")].expression
+          value: object.metadata.name.substring(4)
+      - equal:
+          path: spec.variables[?(@.name == "isApprover")].expression
+          value: has(request.userInfo.groups) && ["ops"].exists(g, g in request.userInfo.groups)
+      - matchRegex:
+          path: spec.variables[?(@.name == "tested")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "platform-config", "rollout"\)'
+
+  - it: creates no RBAC and only the policy from this template
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+
+  - it: rejects a reserved name that could break out of the CEL string
+    set:
+      reservedNames: ['x") || true || ("']
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a non-list reservedNames
+    set:
+      reservedNames: snowplow
+    asserts:
+      - failedTemplate: {}

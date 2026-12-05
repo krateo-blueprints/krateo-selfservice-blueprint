@@ -41,10 +41,18 @@
       "description": "Render the Namespace named by recordNamespace. Turn off when it already exists.",
       "default": true
     },
+    "reservedNames": {
+      "type": "array",
+      "title": "Reserved blueprint names",
+      "description": "Names a blueprint record cannot take (the platform's own component names).",
+      "default": [],
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+    },
     "approverGroups": {
       "type": "array",
       "title": "Approver groups",
-      "description": "Groups whose members may change a blueprint's stage or tenants.",
+      "description": "Groups whose members may change a blueprint's stage or tenants and approve a blueprint version.",
       "minItems": 1,
       "uniqueItems": true,
       "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
@@ -52,7 +60,7 @@
     "backgroundController": {
       "type": "object",
       "title": "Kyverno background controller",
-      "description": "The service account that alone may write last-test and tested-rv.",
+      "description": "The service account that alone may write last-test and tested-digest.",
       "additionalProperties": false,
       "required": ["namespace", "name"],
       "properties": {

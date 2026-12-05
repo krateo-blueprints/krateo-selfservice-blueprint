@@ -97,7 +97,7 @@ tests:
           pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing the stage is not allowed\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": the stage can be raised only after a passing test of the current blueprint record \(last-test must be Passed for this version\)\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": the stage can be raised only after a second admin approved a version that passed the sandbox test \(last-test Passed and tested-digest equal to the approved digest\)\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: '"blueprint-rollout: " \+ r\.name \+ ": stage selected needs at least one tenant\."'
@@ -109,7 +109,7 @@ tests:
           pattern: '"blueprint-rollout: " \+ r\.name \+ ": removing tenants from a rollout is not allowed: " \+ r\.removed\.join\(", "\) \+ "\. Withdrawing a blueprint is not supported yet\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '"blueprint-rollout: " \+ r\.name \+ ": last-test and tested-rv are written by the platform only\."'
+          pattern: '"blueprint-rollout: " \+ r\.name \+ ": last-test and tested-digest are written by the platform only\."'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: '"blueprint-rollout: only rollout approvers can change a blueprint.s stage or tenants\."'
