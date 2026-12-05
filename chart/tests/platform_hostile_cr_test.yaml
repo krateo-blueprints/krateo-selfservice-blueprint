@@ -74,6 +74,7 @@ tests:
 
   - it: puts the budget Alert in krateo-system at the trial limit
     template: templates/llm-budget-alert.yaml
+    documentIndex: 0
     asserts:
       - equal: {path: metadata.namespace, value: krateo-system}
       - equal:
