@@ -22,8 +22,18 @@ while IFS= read -r line; do
   if [ "$line" = "$old" ]; then printf '%s\n' "$new"; else printf '%s\n' "$line"; fi
 done < "$work/policy-native.yaml" > "$work/policy-previous.yaml"
 [ "$(diff "$work/policy-native.yaml" "$work/policy-previous.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the injected policy differs from the render by more than one line"; exit 1; }
+# The record guard (templates/record-policy.yaml) has the same single `previous` variable. Its mocked
+# previous record is ConfigMap previous-record in the record namespace.
+helm template blueprint-rollout "$work/chart" --set 'reservedNames={openstack,snowplow}' --show-only templates/record-policy.yaml > "$work/record-native.yaml"
+rns="$(helm show values "$work/chart" | sed -n 's/^recordNamespace: //p')"
+rnew="      expression: 'dyn(resource.Get(\"v1\", \"configmaps\", \"${rns}\", \"previous-record\"))'"
+[ "$(grep -cxF "$old" "$work/record-native.yaml")" = 1 ] || { echo "FAIL: the record policy must have exactly one 'previous' expression"; exit 1; }
+while IFS= read -r line; do
+  if [ "$line" = "$old" ]; then printf '%s\n' "$rnew"; else printf '%s\n' "$line"; fi
+done < "$work/record-native.yaml" > "$work/record-previous.yaml"
+[ "$(diff "$work/record-native.yaml" "$work/record-previous.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the injected record policy differs from the render by more than one line"; exit 1; }
 # Not `kyverno version | head -1`: head exits after one line and, under pipefail, kyverno's SIGPIPE
 # on its next write fails the script with 141. Read all of it, print the first line.
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
 mkdir "$work/cases"
-python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work/policy-native.yaml" "$work/policy-previous.yaml" "$work/cases"
+python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work/policy-native.yaml" "$work/policy-previous.yaml" "$work/cases" "$work/record-native.yaml" "$work/record-previous.yaml"

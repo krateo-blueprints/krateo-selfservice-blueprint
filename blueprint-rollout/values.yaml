@@ -3,7 +3,7 @@
 #   <name>.stage      platform | selected | all
 #   <name>.tenants    comma-separated tenant usernames
 #   <name>.last-test  Passed;<runId>;<finishedAt>  or  Failed;...   (written by the platform only)
-#   <name>.tested-rv  resourceVersion of the blueprint record the test ran against (platform only)
+#   <name>.tested-digest  the chart digest the sandbox test ran (platform only)
 config:
   namespace: krateo-system
   name: blueprint-rollout
@@ -19,12 +19,16 @@ recordNamespace: krateo-blueprint-records
 # Render the recordNamespace Namespace (kept on uninstall). Turn off when the installer pre-creates it.
 createRecordNamespace: true
 
-# Groups whose members may change a blueprint's stage or tenants (any group in the list is enough).
+# Names a blueprint record may NOT take (CREATE of <recordPrefix><name> is refused): the platform installer
+# supplies the names of its own components here, so a blueprint cannot shadow one.
+reservedNames: []
+
+# Groups whose members may change a blueprint's stage or tenants, and approve a blueprint version (any group in the list is enough).
 approverGroups:
   - admins
 
 # The service account Kyverno's background controller runs as. It alone may write the
-# <name>.last-test and <name>.tested-rv keys. The username checked is
+# <name>.last-test and <name>.tested-digest keys. The username checked is
 # system:serviceaccount:<namespace>:<name>.
 backgroundController:
   namespace: kyverno

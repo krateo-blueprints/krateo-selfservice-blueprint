@@ -19,11 +19,13 @@ keys:
 | `<name>.stage` | `platform`, `selected` or `all` (rank 0, 1, 2) |
 | `<name>.tenants` | comma-separated tenant usernames (used at stage `selected`) |
 | `<name>.last-test` | `Passed;<runId>;<finishedAt>` or `Failed;...` |
-| `<name>.tested-rv` | the `resourceVersion` of the blueprint record the test ran against |
+| `<name>.tested-digest` | the chart digest the sandbox test ran against (platform only) |
 
 Each blueprint also has a record ConfigMap `krateo-blueprint-records/blueprint-record-<name>` (the
-prefix is the `recordPrefix` value, the namespace the `recordNamespace` value). Its
-`metadata.resourceVersion` is what a test is pinned to.
+prefix is the `recordPrefix` value, the namespace the `recordNamespace` value). A test is pinned to the
+chart **digest** (`tested-digest`), not to the record's `resourceVersion`: every record write bumps the
+resourceVersion, and approving is itself a record write, so a resourceVersion pin would void the test it
+depends on. The record and its own guard are described in [The record](#the-record-and-its-guard).
 
 The records live in their own namespace, not beside the guarded ConfigMap, because Kubernetes cannot
 restrict `create` by name: with the records in `krateo-system`, the admins who write them would need
@@ -44,11 +46,13 @@ evaluated.
    `platform`, `selected` or `all`. For every `<name>.stage` in the old object: it must still be
    present, and its rank must not drop. Deleting the ConfigMap while any stage is above `platform`
    counts as removing it. Deleting a ConfigMap whose stages are all `platform` is allowed.
-2. **Raising needs a passing test of the current record.** A raise is a new rank above the old one,
-   or a new stage key above `platform`. It needs `<name>.last-test` starting with `Passed` and
-   `<name>.tested-rv` equal to the current `metadata.resourceVersion` of ConfigMap
-   `blueprint-record-<name>` in the record namespace (read with `resource.Get`). A missing record is a refusal, with the same
-   message.
+2. **Raising needs an approved version that passed the sandbox test.** A raise is a new rank above the
+   old one, or a new stage key above `platform`. It needs `<name>.last-test` starting with `Passed` and
+   `<name>.tested-digest` equal to `approved.digest` of ConfigMap `blueprint-record-<name>` in the record
+   namespace (read with `resource.Get`). Tenants receive the approved version, so that is the version that
+   must have been tested. A missing record, a record with no approval, or a test of another digest (for
+   example a newer chart version registered after the approval) is a refusal, with the same message; the
+   newer version must be tested again and approved again before the stage can be raised.
 3. **Tenants, when the resulting stage is `selected`.** The list (split on `,`, trimmed, empty
    entries dropped) must not be empty; every name **added by this request** must have a Namespace
    labelled `krateo.io/tenant-user=<name>` (`resource.List`); and no name of the old list may be
@@ -61,7 +65,7 @@ evaluated.
    every listed tenant up on every write would let one removed tenant block every write to the
    ConfigMap, the background controller's test results included. The invariant is that nobody can
    *add* a tenant that does not exist.
-4. **`<name>.last-test` and `<name>.tested-rv` are written by the platform only.** Adding or changing
+4. **`<name>.last-test` and `<name>.tested-digest` are written by the platform only.** Adding or changing
    either needs `request.userInfo.username` to equal Kyverno's background controller blueprint
    account, `system:serviceaccount:<namespace>:<name>` (defaults `kyverno` and
    `kyverno-background-controller`). Nobody else can write a test result, an administrator
@@ -81,11 +85,11 @@ tenants in the order the list gives them, joined with `, `.
 blueprint-rollout: <name>: unknown stage <new>; use platform, selected or all.
 blueprint-rollout: <name>: lowering the stage from <old> to <new> is not allowed. Withdrawing a blueprint is not supported yet.
 blueprint-rollout: <name>: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.
-blueprint-rollout: <name>: the stage can be raised only after a passing test of the current blueprint record (last-test must be Passed for this version).
+blueprint-rollout: <name>: the stage can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).
 blueprint-rollout: <name>: stage selected needs at least one tenant.
 blueprint-rollout: <name>: these tenants do not exist: <names>.
 blueprint-rollout: <name>: removing tenants from a rollout is not allowed: <names>. Withdrawing a blueprint is not supported yet.
-blueprint-rollout: <name>: last-test and tested-rv are written by the platform only.
+blueprint-rollout: <name>: last-test and tested-digest are written by the platform only.
 blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.
 ```
 
@@ -106,6 +110,74 @@ Authorisation comes before content. A requester who may not touch a key is never
 about it, and never learns which tenants exist (rule 3 lists namespaces). Within the content
 rules, the stage rule comes before the test rule and the test rule before the tenant rule, so the
 message names the first thing to fix.
+
+## The record and its guard
+
+Each blueprint has one record ConfigMap, `<recordPrefix><name>` in `recordNamespace`, written by the portal in
+three steps: Register, Validate, Approve. A second ValidatingPolicy, `krateo-blueprint-record`, guards it on
+CREATE and UPDATE (DELETE is not matched). The rollout guard and the child catalog trust `approved.*`, so
+the policy makes an approval a four-eyes decision that cannot be forged or skipped. The chart creates no
+RBAC: the portal's derived roles grant the writes, and the policy only decides whether a write is allowed.
+
+All values are strings.
+
+| key | written by | when | changeable afterwards |
+|---|---|---|---|
+| `chart.url` | the registrar (Register) | CREATE | no |
+| `chart.version`, `chart.digest` | the registrar (Register) | CREATE, and later when a new version is registered | yes |
+| `registered.by` | the registrar, equal to the requester | CREATE | no |
+| `registered.at` | the registrar | CREATE | no |
+| `validated.version`, `validated.digest`, `validated.by`, `validated.at` | the validator (Validate), all four together, `validated.by` equal to the requester | after Register, again for each new version | yes, always all four together |
+| `approved.by`, `approved.at`, `approved.version`, `approved.digest` | an approver (Approve), all four together, `approved.by` equal to the requester | UPDATE only, after a validated version passed the sandbox test | yes, only by a new approval; never removed, never partially |
+
+The rules, in the order a violation is reported (the first wins):
+
+1. CREATE: the name must not be in `reservedNames`.
+2. CREATE: `registered.by` is the requester.
+3. CREATE: `registered.at` is present.
+4. CREATE: no `approved.*` (a record cannot be created already approved).
+5. UPDATE: `registered.by`, `registered.at` and `chart.url` do not change and are not removed.
+6. `validated.*` is written together: all four present, or none changed.
+7. `validated.by` is the requester.
+8. `approved.*` is written together and never removed.
+9. The requester is in one of the `approverGroups`.
+10. `approved.by` is the requester.
+11. `approved.by` is not `registered.by`: a second admin approves.
+12. `approved.version` equals `validated.version`, and `approved.digest` equals `validated.digest`, which equals `chart.digest`.
+13. The sandbox test passed for this digest: in the rollout ConfigMap, `<name>.last-test` starts with `Passed` and `<name>.tested-digest` equals `approved.digest`.
+
+Approving does not touch the rollout ConfigMap, and the test is pinned to the digest, so the test stays valid
+after the approval write. Registering a newer chart version later changes `chart.version` and `chart.digest`
+only: the approval, and the child catalog entries built from it, stay as they were until the new version is
+tested again and approved again. Re-approval follows the same rules.
+
+Refusals (Kyverno prefixes them with `Policy krateo-blueprint-record failed:`):
+
+```text
+blueprint-rollout: <name>: the name is used by a platform component and cannot be registered as a blueprint; register it under another name.
+blueprint-rollout: <name>: registered.by must be the username of the person registering.
+blueprint-rollout: <name>: registered.at is required when a blueprint is registered.
+blueprint-rollout: <name>: a blueprint cannot be created already approved; approve a validated record.
+blueprint-rollout: <name>: registered.by, registered.at and chart.url cannot be changed after registration.
+blueprint-rollout: <name>: validated.version, validated.digest, validated.by and validated.at are written together.
+blueprint-rollout: <name>: validated.by must be the username of the person validating.
+blueprint-rollout: <name>: approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed.
+blueprint-rollout: <name>: only rollout approvers can approve a blueprint version.
+blueprint-rollout: <name>: approved.by must be the username of the person approving.
+blueprint-rollout: <name>: a version must be approved by a second admin, not the one who registered the blueprint.
+blueprint-rollout: <name>: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.
+blueprint-rollout: <name>: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).
+```
+
+`reservedNames` is supplied by the platform installer from its platform component names (catalog entries are
+blueprints themselves and are not reserved); the chart default is empty and is never maintained by hand. The
+list grows with each installer release, so a name that is free today may be reserved later. The guard
+refuses CREATE only: an existing record with a name that becomes reserved is unaffected.
+
+The policy keeps `failurePolicy: Fail` for the same reason as the rollout guard, scoped by a namespace selector
+to the record namespace: with Kyverno down, writes to records are refused rather than let through, and
+nothing else is affected. Kyverno's admission controller needs `get` on ConfigMaps in the guarded
+ConfigMap's namespace (rule 13), in addition to what the rollout guard needs.
 
 ## Withdraw is deliberately unsupported
 
@@ -152,10 +224,11 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `recordPrefix` | `blueprint-record-` | the per-blueprint record ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `recordNamespace` | `krateo-blueprint-records` | the namespace the record ConfigMaps live in; the policy reads records there only |
 | `createRecordNamespace` | `true` | render the `recordNamespace` Namespace (kept on uninstall); set `false` when the installer pre-creates it |
-| `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants |
-| `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-rv` |
+| `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants, and to approve a blueprint version |
+| `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |
+| `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-digest` |
 
-The chart renders two objects: the policy and, unless `createRecordNamespace` is `false`, the record
+The chart renders three objects: the two policies and, unless `createRecordNamespace` is `false`, the record
 Namespace, annotated `helm.sh/resource-policy: keep`. It holds blueprint records, which are data:
 without `keep`, `helm uninstall` would delete the namespace and every record in it. This follows the
 platform's pattern: namespaces that hold records carry `keep` (for example the access-requests
@@ -171,7 +244,7 @@ The values schema is closed and rejects anything that could break out of a CEL s
   message word for word, follows relocated values (including a custom record namespace), the record
   Namespace renders on and off, and the schema rejects unsafe values.
 - `blueprint-rollout/hack/kyverno-test.sh` (the Kyverno CLI v1.19.2, run in CI) renders the chart and
-  runs 95 cases, one per outcome of each rule, both ways: the raises, a stale or missing test, the
+  runs 137 cases, 100 for the rollout guard and 37 for the record guard, one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the registrar, by a non-approver and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
   lowering and the removal, DELETE with and without a rolled-out blueprint, adding and dropping
   tenants (including a listed tenant whose Namespace is gone), unknown stage values, the background controller writing a test result and an administrator doing the same, a
   record with the right resourceVersion in the guarded ConfigMap's namespace not satisfying rule 2, a

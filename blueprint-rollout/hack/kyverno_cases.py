@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds and runs the kyverno CLI cases for the blueprint-rollout policy.
 
-usage: kyverno_cases.py <cases.json> <policy-native.yaml> <policy-previous.yaml> <workdir>
+usage: kyverno_cases.py <cases.json> <policy-native.yaml> <policy-previous.yaml> <workdir> <record-native.yaml> <record-previous.yaml>
 
 One kyverno test directory per case (the CLI evaluates one object, one user and one context per
 test). A case names the user, the operation, the old and the new data of the guarded ConfigMap,
@@ -17,7 +17,7 @@ A case with "native": true runs an UPDATE against the unmodified policy (old equ
 """
 import json, os, re, subprocess, sys
 
-cases_file, native, previous, work = sys.argv[1:5]
+cases_file, native, previous, work, rec_native, rec_previous = sys.argv[1:7]
 spec = json.load(open(cases_file))
 NS, NAME = "krateo-system", "blueprint-rollout"
 BG = "system:serviceaccount:kyverno:kyverno-background-controller"
@@ -27,6 +27,8 @@ USERS = {
     "nogroups": {"username": "alice"},
     "platform": {"username": BG, "groups": ["system:serviceaccounts", "system:serviceaccounts:kyverno"]},
     "platform-approver": {"username": BG, "groups": ["admins", "system:serviceaccounts"]},
+    "admin-a": {"username": "admin-a", "groups": ["admins", "system:authenticated"]},
+    "admin-b": {"username": "admin-b", "groups": ["admins", "system:authenticated"]},
     "other-sa": {"username": "system:serviceaccount:other:kyverno-background-controller",
                  "groups": ["system:serviceaccounts"]},
 }
@@ -35,12 +37,28 @@ MSG = {
     "unknown": "blueprint-rollout: {name}: unknown stage {new}; use platform, selected or all.",
     "lower": "blueprint-rollout: {name}: lowering the stage from {old} to {new} is not allowed. Withdrawing a blueprint is not supported yet.",
     "remove": "blueprint-rollout: {name}: removing the stage is not allowed. Withdrawing a blueprint is not supported yet.",
-    "raise": "blueprint-rollout: {name}: the stage can be raised only after a passing test of the current blueprint record (last-test must be Passed for this version).",
+    "raise": "blueprint-rollout: {name}: the stage can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).",
     "empty": "blueprint-rollout: {name}: stage selected needs at least one tenant.",
     "missing": "blueprint-rollout: {name}: these tenants do not exist: {names}.",
     "dropped": "blueprint-rollout: {name}: removing tenants from a rollout is not allowed: {names}. Withdrawing a blueprint is not supported yet.",
-    "platform-only": "blueprint-rollout: {name}: last-test and tested-rv are written by the platform only.",
+    "platform-only": "blueprint-rollout: {name}: last-test and tested-digest are written by the platform only.",
     "approvers": "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.",
+}
+# The record guard's messages, likewise copied.
+RMSG = {
+    "reserved": "blueprint-rollout: {name}: the name is used by a platform component and cannot be registered as a blueprint; register it under another name.",
+    "reg-by": "blueprint-rollout: {name}: registered.by must be the username of the person registering.",
+    "reg-at": "blueprint-rollout: {name}: registered.at is required when a blueprint is registered.",
+    "created-approved": "blueprint-rollout: {name}: a blueprint cannot be created already approved; approve a validated record.",
+    "immutable": "blueprint-rollout: {name}: registered.by, registered.at and chart.url cannot be changed after registration.",
+    "val-together": "blueprint-rollout: {name}: validated.version, validated.digest, validated.by and validated.at are written together.",
+    "val-by": "blueprint-rollout: {name}: validated.by must be the username of the person validating.",
+    "app-together": "blueprint-rollout: {name}: approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed.",
+    "app-group": "blueprint-rollout: {name}: only rollout approvers can approve a blueprint version.",
+    "app-by": "blueprint-rollout: {name}: approved.by must be the username of the person approving.",
+    "four-eyes": "blueprint-rollout: {name}: a version must be approved by a second admin, not the one who registered the blueprint.",
+    "app-match": "blueprint-rollout: {name}: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.",
+    "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }
 defaults = spec["defaults"]
 
@@ -66,18 +84,29 @@ for c in spec["cases"]:
     d = os.path.join(work, c["name"])
     os.makedirs(d)
     op = c["op"]
+    is_rec = c.get("policy") == "record"
     previous_mode = op == "UPDATE" and not c.get("native")
+    nat, prev = (rec_native, rec_previous) if is_rec else (native, previous)
     with open(os.path.join(d, "policy.yaml"), "w") as f:
-        f.write(open(previous if previous_mode else native).read())
-    name, ns = c.get("object", NAME), c.get("namespace", NS)
+        f.write(open(prev if previous_mode else nat).read())
+    if is_rec:
+        name, ns = c.get("object", "blueprint-record-web"), c.get("namespace", defaults["recordNamespace"])
+    else:
+        name, ns = c.get("object", NAME), c.get("namespace", NS)
     # The object the CLI is given: new for CREATE and UPDATE, old for DELETE.
     data = c["old"] if op == "DELETE" else c["new"]
     dump(os.path.join(d, "resource.yaml"), cm(name, ns, data))
     ctx = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "tenant-" + t, "labels": {"krateo.io/tenant-user": t}}}
            for t in c.get("tenants", defaults["tenants"])]
     for svc, rv in c.get("records", defaults["records"]).items():
-        ctx.append(cm(defaults["recordPrefix"] + svc, c.get("recordNamespace", defaults["recordNamespace"]), {"name": svc}, rv))
-    if previous_mode:
+        ctx.append(cm(defaults["recordPrefix"] + svc, c.get("recordNamespace", defaults["recordNamespace"]), {"name": svc, "approved.digest": rv}))
+    if is_rec:
+        ctx = []
+        if "rollout" in c:
+            ctx.append(cm(NAME, NS, c["rollout"]))
+        if previous_mode:
+            ctx.append(cm("previous-record", defaults["recordNamespace"], c["old"]))
+    elif previous_mode:
         ctx.append(cm(NAME + "-previous", NS, c["old"]))
     dump(os.path.join(d, "context.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context",
                                            "metadata": {"name": "context"}, "spec": {"resources": ctx}})
@@ -87,7 +116,7 @@ for c in spec["cases"]:
     dump(os.path.join(d, "kyverno-test.yaml"), {
         "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Test", "metadata": {"name": c["name"]},
         "policies": ["policy.yaml"], "resources": ["resource.yaml"], "context": "context.yaml", "userinfo": "userinfo.yaml",
-        "results": [{"policy": "krateo-blueprint-rollout", "isValidatingPolicy": True, "kind": "ConfigMap",
+        "results": [{"policy": "krateo-blueprint-record" if is_rec else "krateo-blueprint-rollout", "isValidatingPolicy": True, "kind": "ConfigMap",
                      "resources": [name], "operation": op,
                      # "pass" in the CLI means the policy ADMITTED; the expectation here is the policy's outcome.
                      "result": want}]})
@@ -100,7 +129,7 @@ for c in spec["cases"]:
     cells = [x.strip() for x in row[0].split("│")[1:-1]] if row else []
     message = cells[-1] if cells else None
     if "msg" in c:
-        expected = MSG[c["msg"]["kind"]].format(**c["msg"]["args"])
+        expected = (RMSG if is_rec else MSG)[c["msg"]["kind"]].format(**c["msg"]["args"])
         if message != expected:
             problems.append("message\n   want: %r\n   got:  %r" % (expected, message))
     elif want == "pass" and message != "success":
