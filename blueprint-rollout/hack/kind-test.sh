@@ -36,8 +36,6 @@ K -n kyverno get deploy -o wide | sed -n 1,5p
 ns=krateo-blueprint-records
 writer="system:serviceaccount:krateo-system:cmp-usage-collector-index-writer"
 K create namespace krateo-system
-# The approver RBAC (templates/approver-rbac.yaml) renders a Role in the onboarding page namespace, which the portal creates.
-K create namespace krateo-blueprint-onboarding
 # The rollout ConfigMap the record guard reads at approval time (rule 18); no test result in it.
 K -n krateo-system create configmap blueprint-rollout --from-literal=placeholder=x
 # Setup as cluster-admin, BEFORE the guards exist: the blueprint record for "web" (approved digest A) and a
@@ -151,7 +149,7 @@ done
 expect_can no "approver cannot create configmaps in krateo-system" -- create configmaps -n krateo-system
 expect_can no "approver cannot get another ConfigMap in krateo-system" -- get configmaps/other -n krateo-system
 expect_can no "approver cannot read Secrets cluster-wide" -- get secrets --all-namespaces
-for n in "$ns" krateo-system krateo-blueprint-onboarding kyverno default; do
+for n in "$ns" krateo-system kyverno default; do
   expect_can no "approver cannot get Secrets in $n" -- get secrets -n "$n"
   expect_can no "approver cannot list Secrets in $n" -- list secrets -n "$n"
 done
@@ -165,18 +163,15 @@ expect_sar() {
   case "$out" in true) got=yes;; false) got=no;; *) got="error: $out";; esac
   if [ "$got" = "$want" ]; then pass=$((pass+1)); echo "ok   SAR $what -> $want"; else fail=$((fail+1)); echo "FAIL SAR $what: wanted $want, got '$out'"; fi
 }
-W=widgets.templates.krateo.io; P=krateo-blueprint-onboarding
-expect_sar yes "approver can get buttons on the onboarding page" $P get $W buttons
-expect_sar yes "approver can list pages on the onboarding page" $P list $W pages
-expect_sar yes "approver can get any widget kind on the onboarding page" $P get $W tables
-expect_sar yes "approver can get a RESTAction on the onboarding page" $P get templates.krateo.io restactions
-expect_sar no "approver cannot create a widget" $P create $W buttons
-expect_sar no "approver cannot update a widget" $P update $W buttons
-expect_sar no "approver cannot create a RESTAction" $P create templates.krateo.io restactions
-expect_sar no "approver cannot list RESTActions" $P list templates.krateo.io restactions
-expect_sar no "approver cannot read widgets in another namespace" default get $W buttons
-expect_sar no "approver cannot read RESTActions in another namespace" default get templates.krateo.io restactions
+W=widgets.templates.krateo.io
+expect_sar no "approver cannot read widgets (the page chart grants that, not this one)" default get $W buttons
+expect_sar no "approver cannot read RESTActions (the page chart grants that, not this one)" default get templates.krateo.io restactions
 expect_can no "approver cannot read cluster-wide" -- get namespaces
+# The chart renders nothing in a namespace it does not create or the platform does not guarantee: every namespaced object of the
+# release is in the record namespace or krateo-system (the settings and rollout namespace).
+nss="$(helm --kubeconfig "$kc" --kube-context "kind-$cluster" get manifest blueprint-rollout | sed -n 's/^  namespace: *//p' | tr -d '"' | sort -u | tr '\n' ' ')"
+bad="$(for x in $nss; do [ "$x" = "$ns" ] || [ "$x" = krateo-system ] || echo "$x"; done)"
+if [ -n "$nss" ] && [ -z "$bad" ]; then pass=$((pass+1)); echo "ok   the release renders only in: $nss"; else fail=$((fail+1)); echo "FAIL the release renders in unexpected namespaces: '$bad' (all: '$nss')"; fi
 # A user in no approver group gets nothing from the chart.
 out="$(K --as stranger --as-group tenants auth can-i patch configmaps/blueprint-record-x -n "$ns" 2>/dev/null || true)"
 if [ "$out" = no ]; then pass=$((pass+1)); echo "ok   a user outside the approver groups cannot patch a record"; else fail=$((fail+1)); echo "FAIL a non-approver can patch a record: '$out'"; fi

@@ -6,8 +6,9 @@ approverGroups. Roles and RoleBindings only, never a ClusterRole: a tenant must 
                                   the record guard decides every write). No list, no create, no delete.
   {{ .Values.config.namespace }}  configmaps get, named {{ .Values.config.name }}
   {{ .Values.settingsNamespace }} configmaps get, named {{ .Values.settingsName }}
-  {{ .Values.approverRbac.pageNamespace }}  the onboarding page: widgets.templates.krateo.io (every widget kind) get, list;
-                                  templates.krateo.io restactions get
+
+Only namespaces this chart creates (the record namespace) or the platform guarantees (krateo-system) get RBAC here.
+Read access to the onboarding page's widgets and RESTActions is granted by the page chart that owns the page namespace.
 
 Because approvers can patch every ConfigMap in the record namespace, that namespace must hold only records and
 image indexes, which have their own guards; settings.yaml refuses to render there.
@@ -24,9 +25,6 @@ Binding names carry a hash of the group name: group names (platform:approvers) a
 {{- if $splitSettings }}
 {{- $roles = append $roles (dict "name" "blueprint-rollout-approver-settings" "ns" .Values.settingsNamespace "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "resourceNames" (list .Values.settingsName) "verbs" (list "get")))) }}
 {{- end }}
-{{- $roles = append $roles (dict "name" "blueprint-rollout-approver-page" "ns" .Values.approverRbac.pageNamespace "rules" (list
-  (dict "apiGroups" (list "widgets.templates.krateo.io") "resources" (list "*") "verbs" (list "get" "list"))
-  (dict "apiGroups" (list "templates.krateo.io") "resources" (list "restactions") "verbs" (list "get")))) }}
 {{- range $role := $roles }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

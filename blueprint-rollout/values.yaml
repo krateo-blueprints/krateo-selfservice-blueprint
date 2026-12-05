@@ -56,8 +56,7 @@ imageIndex:
 #   recordNamespace      configmaps get, patch (unnamed: record names vary; the record guard decides every write)
 #   config.namespace     configmaps get, only config.name (and settingsName when settingsNamespace is the same)
 #   settingsNamespace    configmaps get, only settingsName (a separate Role when it differs from config.namespace)
-#   pageNamespace        the onboarding page: widgets.templates.krateo.io * get,list; templates.krateo.io restactions get
+# Only namespaces this chart creates or the platform guarantees get RBAC; page read access belongs to the page chart.
 # Turn off when the platform grants these itself.
 approverRbac:
   enabled: true
-  pageNamespace: krateo-blueprint-onboarding

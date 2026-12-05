@@ -80,8 +80,8 @@ tests:
     asserts:
       - failedTemplate: {}
 
-  - it: rejects a non-RFC-1123 approver page namespace
+  - it: rejects the removed approverRbac.pageNamespace (the closed schema refuses a stale key)
     set:
-      approverRbac.pageNamespace: Onboarding_Page
+      approverRbac.pageNamespace: krateo-blueprint-onboarding
     asserts:
       - failedTemplate: {}
