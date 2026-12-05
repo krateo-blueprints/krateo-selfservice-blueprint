@@ -41,7 +41,7 @@ jobs:
 
   # A build that does not push: it proves the Dockerfile and the multi-platform build, nothing is published.
   image:
-    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@36959c09771caaa981bb4b51816ccc15fec844d1 # 3.6.0
+    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@459315be46c3bfbb95639cfd6c6063ee90d08dd5 # main 2026-12-05
     permissions:
       contents: read
       packages: write
