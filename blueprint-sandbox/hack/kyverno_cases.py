@@ -34,7 +34,7 @@ USERS = {
     "other-sa": {"username": "system:serviceaccount:other:kyverno-background-controller", "groups": ["system:serviceaccounts"]},
 }
 SBX, RECNS = "krateo-sandbox", "krateo-blueprint-records"
-DIGEST = "sha256:aaaa"
+DIGEST = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 UID = "384d2486-3456-46a0-bb1d-243b581d43c0"
 RID = "r384d24863456"
 
@@ -63,7 +63,9 @@ def record(kind, bp):
     d = {"chart.digest": DIGEST, "chart.version": "1.0.0", "chart.url": "oci://x/" + bp,
          "validated.digest": DIGEST, "validated.version": "1.0.0"}
     if kind == "unvalidated-digest":
-        d["validated.digest"] = "sha256:bbbb"
+        d["validated.digest"] = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    elif kind == "malformed-digest":
+        d["chart.digest"] = d["validated.digest"] = "sha256:aaaa"
     elif kind == "unvalidated-version":
         d["validated.version"] = "0.9.0"
     elif kind == "unvalidated-missing":

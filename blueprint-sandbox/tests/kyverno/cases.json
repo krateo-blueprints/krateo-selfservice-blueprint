@@ -268,7 +268,7 @@
    "result": "pass",
    "patched": {
     "krateo.io/requested-by": "admin-a",
-    "krateo.io/chart-digest": "sha256:aaaa",
+    "krateo.io/chart-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "krateo.io/chart-version": "1.0.0",
     "krateo.io/chart-url": "oci://x/web"
    }
@@ -284,7 +284,7 @@
    "result": "pass",
    "patched": {
     "krateo.io/requested-by": "admin-a",
-    "krateo.io/chart-digest": "sha256:aaaa",
+    "krateo.io/chart-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "krateo.io/chart-version": "1.0.0",
     "krateo.io/chart-url": "oci://x/web"
    }
@@ -296,7 +296,7 @@
    "result": "pass",
    "patched": {
     "krateo.io/requested-by": "alice",
-    "krateo.io/chart-digest": "sha256:aaaa",
+    "krateo.io/chart-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "krateo.io/chart-version": "1.0.0",
     "krateo.io/chart-url": "oci://x/web"
    }
@@ -945,6 +945,25 @@
    "user": "tenant",
    "annotations": {},
    "result": "pass"
+  },
+  {
+   "name": "req-deny-digest-not-sha256-64-hex",
+   "p": "request",
+   "user": "approver",
+   "record": "malformed-digest",
+   "result": "fail",
+   "msg": "blueprint-sandbox: web: the record's current version is not validated; validate it before testing."
+  },
+  {
+   "name": "ns-deny-tenant-create-any-namespace-with-a-chart-digest",
+   "p": "namespace",
+   "user": "tenant",
+   "ns": "lookalike",
+   "annotations": {
+    "krateo.io/chart-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
   }
  ]
 }

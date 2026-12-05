@@ -157,7 +157,7 @@ The run policy generates, as Kyverno's background controller:
 Every stamped value is computed by the policy from the stamped request. The **namespace guard**
 (`krateo-sandbox-namespace`, a ValidatingPolicy on Namespaces) makes them unforgeable: a Namespace is protected when,
 before or after the request, its name starts with the run prefix, or it carries the label `krateo.io/sandbox-run-id`
-or `krateo.io/sandbox-blueprint`, or the annotation `krateo.io/blueprint`, or the annotation
+or `krateo.io/sandbox-blueprint`, or the annotation `krateo.io/blueprint` or `krateo.io/chart-digest`, or the annotation
 `krateo.io/tenant-username` equal to `tenantUsername`. Creating, changing or deleting a protected Namespace is refused
 to everyone except Kyverno's background controller and cleanup controller, with:
 
@@ -167,6 +167,23 @@ blueprint-sandbox: sandbox namespaces and their run stamps are set by the platfo
 
 Cluster-admin included. A tenant namespace carries another `krateo.io/tenant-username` and is not evaluated further,
 so tenant onboarding is untouched.
+
+### The chart digest of a run: `krateo.io/chart-digest`
+
+The run namespace carries `krateo.io/chart-digest: sha256:<64 hex>`: the digest of the chart the run installs. Whoever
+indexes what a run installed (the image index writer) reads it here. It is taken from the blueprint record's
+`chart.digest` by the platform's stamp of the request (a request is refused unless the record's digest is
+`sha256:<64 lowercase hex>` and its current version is validated) and set by Kyverno's background controller when it
+creates the namespace. Nobody else can create, change or remove it: the namespace guard refuses it for everyone
+else (the runner, any workload of this chart, a tenant, an approver, cluster-admin), and the annotation is also what
+makes any namespace protected, so a look-alike namespace cannot carry one. Once set it is fixed: even the platform's
+update that would change or remove it is refused with `blueprint-sandbox: the chart digest of a run namespace is fixed when it is created.`
+A namespace is deleted instead.
+
+What makes it true: the runner installs exactly this digest, by digest, and no other chart (the runner reads the annotation
+of its own run namespace and pulls `<chart.url>@<digest>`, never by tag). The stub runner of this layer installs nothing;
+the real runner of the next layer must pull by digest, and its proof is that the installed chart's digest equals the
+annotation.
 
 ## The result
 

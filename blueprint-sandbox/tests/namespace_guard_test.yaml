@@ -25,6 +25,18 @@ tests:
               operations: [CREATE, UPDATE, DELETE]
               resources: [namespaces]
 
+  - it: protects the chart digest annotation and fixes it once set, even against the platform
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedNew")].expression
+          pattern: 'krateo.io/chart-digest'
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedOld")].expression
+          pattern: 'krateo.io/chart-digest'
+      - equal:
+          path: spec.validations[1].message
+          value: "blueprint-sandbox: the chart digest of a run namespace is fixed when it is created."
+
   - it: lets only Kyverno's background and cleanup controllers through
     set:
       backgroundController.namespace: kv

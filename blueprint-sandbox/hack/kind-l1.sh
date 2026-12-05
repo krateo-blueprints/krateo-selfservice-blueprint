@@ -56,9 +56,9 @@ record() {
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: blueprint-record-$1, namespace: krateo-blueprint-records}
-data: {registered.by: admin-a, registered.at: "2026-12-05T08:00:00Z", chart.url: "oci://example/$1", chart.version: 1.0.0, chart.digest: sha256:aaaa, chart.by: admin-a, chart.at: "2026-12-05T08:00:00Z"}
+data: {registered.by: admin-a, registered.at: "2026-12-05T08:00:00Z", chart.url: "oci://example/$1", chart.version: 1.0.0, chart.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, chart.by: admin-a, chart.at: "2026-12-05T08:00:00Z"}
 YAML
-  A -n krateo-blueprint-records patch cm "blueprint-record-$1" --type merge -p '{"data":{"validated.version":"1.0.0","validated.digest":"sha256:aaaa","validated.by":"admin-a","validated.at":"2026-12-05T08:01:00Z"}}' >/dev/null
+  A -n krateo-blueprint-records patch cm "blueprint-record-$1" --type merge -p '{"data":{"validated.version":"1.0.0","validated.digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","validated.by":"admin-a","validated.at":"2026-12-05T08:01:00Z"}}' >/dev/null
 }
 lastcol() { rollout "$1" | cut -d';' -f2; }
 rollout() { k -n krateo-system get cm blueprint-rollout --show-managed-fields -o json | python3 -c "import json,sys;print(json.load(sys.stdin).get('data',{}).get(sys.argv[1],''))" "$1"; }
@@ -130,7 +130,7 @@ step "2. Who may start a run, and what a request must be"
 o=$(E -n krateo-sandbox create cm run-web --from-literal=blueprint=web 2>&1); contains "$o" "forbidden" "a user with no grant is refused by RBAC"
 o=$(T -n krateo-sandbox create cm run-web --from-literal=blueprint=web 2>&1); contains "$o" "blueprint-sandbox: only rollout approvers can start a sandbox test." "a non-approver who may create ConfigMaps is refused by the policy"
 o=$(A -n krateo-sandbox create cm run-nope --from-literal=blueprint=nope 2>&1); contains "$o" "blueprint-sandbox: nope: no blueprint record exists; register the blueprint first." "a blueprint with no record is refused"
-A -n krateo-blueprint-records create cm blueprint-record-fresh --from-literal=registered.by=admin-a --from-literal=registered.at=2026-12-05T08:00:00Z --from-literal=chart.url=oci://x/fresh --from-literal=chart.version=1.0.0 --from-literal=chart.digest=sha256:aaaa --from-literal=chart.by=admin-a --from-literal=chart.at=2026-12-05T08:00:00Z >/dev/null
+A -n krateo-blueprint-records create cm blueprint-record-fresh --from-literal=registered.by=admin-a --from-literal=registered.at=2026-12-05T08:00:00Z --from-literal=chart.url=oci://x/fresh --from-literal=chart.version=1.0.0 --from-literal=chart.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --from-literal=chart.by=admin-a --from-literal=chart.at=2026-12-05T08:00:00Z >/dev/null
 o=$(A -n krateo-sandbox create cm run-fresh --from-literal=blueprint=fresh 2>&1); contains "$o" "blueprint-sandbox: fresh: the record's current version is not validated; validate it before testing." "an unvalidated record is refused"
 o=$(A -n krateo-sandbox create cm run-web --from-literal=blueprint=web --from-literal=digest=sha256:evil 2>&1); contains "$o" "blueprint-sandbox: a test request carries the data key blueprint and nothing else." "a requester cannot supply a digest"
 cat <<'YAML' > "$S/forged.yaml"
@@ -180,6 +180,20 @@ k create ns team-a >/dev/null 2>&1 && pass "an ordinary namespace is created as 
 o=$(k label ns team-a krateo.io/sandbox-run-id=rforged 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot add the run-id label to another namespace"
 o=$(k annotate ns team-a krateo.io/blueprint=web 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot add the blueprint annotation"
 o=$(k annotate ns team-a krateo.io/tenant-username=sandbox-test 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot claim the sandbox tenant username"
+# The chart digest of a run: only the platform sets it, at creation, and nobody changes it after.
+CD=$(k get ns "$NS" -o jsonpath='{.metadata.annotations.krateo\.io/chart-digest}')
+expect "$CD" "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "the run namespace carries krateo.io/chart-digest, sha256:<64 hex>, the record's digest"
+OTHERD=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+o=$(k annotate ns team-a krateo.io/chart-digest=$OTHERD 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot put a chart digest on another namespace"
+o=$(k annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot change the chart digest of a run namespace"
+o=$(k annotate ns "$NS" krateo.io/chart-digest- 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot remove it"
+o=$(printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: lookalike, annotations: {krateo.io/chart-digest: %s}}\n' $OTHERD | k create -f - 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot create a namespace that carries a chart digest"
+o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "forbidden" "the runner service account cannot change it"
+o=$(k --as=system:serviceaccount:kyverno:default annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "forbidden" "a workload service account of the install namespace cannot change it"
+o=$(T annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "forbidden" "a tenant cannot change it"
+o=$(k --as=system:serviceaccount:kyverno:kyverno-background-controller annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "fixed when it is created" "not even the platform changes it after creation"
+o=$(k --as=system:serviceaccount:kyverno:kyverno-background-controller annotate ns "$NS" krateo.io/chart-digest- 2>&1); contains "$o" "fixed when it is created" "nor removes it"
+expect "$(k get ns "$NS" -o jsonpath='{.metadata.annotations.krateo\.io/chart-digest}')" "$CD" "the chart digest of the run is what it was at creation"
 o=$(k annotate ns team-a krateo.io/tenant-username=alice 2>&1); contains "$o" "annotated" "another tenant username on an ordinary namespace is not touched by the guard"
 o=$(k label ns "$NS" krateo.io/sandbox-run-id=rforged --overwrite 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot change the run id of a run namespace"
 o=$(k label ns "$NS" krateo.io/sandbox-run-id- 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot remove it"
@@ -194,7 +208,7 @@ waitFor 90 k -n krateo-sandbox wait --for=condition=complete "job/sandbox-runner
 waitFor 60 filled rollout web.last-test && pass "web.last-test was written" || fail "web.last-test was not written"
 LT=$(rollout web.last-test)
 case "$LT" in "Passed;$RID;20"*Z) pass "web.last-test = $LT";; *) fail "web.last-test = '$LT'";; esac
-expect "$(rollout web.tested-digest)" sha256:aaaa "web.tested-digest is the digest stamped on the run namespace"
+expect "$(rollout web.tested-digest)" sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "web.tested-digest is the digest stamped on the run namespace"
 expect "$(rollout other.stage)" platform "another blueprint's key survived the write"
 o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;2026-12-05T00:00:00Z"}}' 2>&1); contains "$o" "blueprint-rollout: web: last-test and tested-digest are written by the platform only." "an approver cannot write last-test (the guard refuses)"
 o=$(k -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.tested-digest":"sha256:evil"}}' 2>&1); contains "$o" "written by the platform only" "cluster-admin cannot write tested-digest"
@@ -210,8 +224,8 @@ for b in web-fail web-badreason; do waitFor 90 filled rollout $b.last-test || tr
 r1=$(RID_OF web-fail 2>/dev/null); LTF=$(rollout web-fail.last-test); LTB=$(rollout web-badreason.last-test)
 case "$LTF" in "Failed;"*";install:helm-failed") pass "web-fail.last-test = $LTF";; *) fail "web-fail.last-test = '$LTF'";; esac
 case "$LTB" in "Failed;"*";reason-malformed") pass "web-badreason.last-test = $LTB";; *) fail "web-badreason.last-test = '$LTB'";; esac
-expect "$(rollout web-fail.tested-digest)" sha256:aaaa "a failed run also records the digest it ran"
-APP='{"data":{"approved.by":"admin-b","approved.at":"2026-12-05T09:00:00Z","approved.version":"1.0.0","approved.digest":"sha256:aaaa"}}'
+expect "$(rollout web-fail.tested-digest)" sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "a failed run also records the digest it ran"
+APP='{"data":{"approved.by":"admin-b","approved.at":"2026-12-05T09:00:00Z","approved.version":"1.0.0","approved.digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
 o=$(B -n krateo-blueprint-records patch cm blueprint-record-web-fail --type merge -p "$APP" 2>&1); contains "$o" "the sandbox test has not passed for this digest" "a second admin cannot approve a blueprint whose test Failed"
 o=$(B -n krateo-blueprint-records patch cm blueprint-record-web --type merge -p "$APP" 2>&1); contains "$o" "patched" "a second admin approves web after the Passed write (the record guard reads last-test)"
 

@@ -162,7 +162,7 @@ spec:
         "chart.url" in variables.recordData ? string(variables.recordData["chart.url"]) : ""
     - name: validated
       expression: >-
-        variables.digest != "" && variables.version != ""
+        variables.digest.matches("^sha256:[a-f0-9]{64}$") && variables.version != ""
         && "validated.digest" in variables.recordData && string(variables.recordData["validated.digest"]) == variables.digest
         && "validated.version" in variables.recordData && string(variables.recordData["validated.version"]) == variables.version
     - name: labels

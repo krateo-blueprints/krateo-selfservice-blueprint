@@ -6,7 +6,7 @@ krateo.io/sandbox-blueprint, and the annotations krateo.io/blueprint and krateo.
 them unforgeable. A Namespace is PROTECTED when, before or after the request, any of these holds:
   - its name starts with {{ .Values.runNamespacePrefix }}
   - it carries the label krateo.io/sandbox-run-id or krateo.io/sandbox-blueprint
-  - it carries the annotation krateo.io/blueprint
+  - it carries the annotation krateo.io/blueprint or krateo.io/chart-digest
   - its annotation krateo.io/tenant-username is {{ .Values.tenantUsername }}
 Creating, changing or deleting a protected Namespace is refused to everyone except Kyverno's background controller
 (which generates and stamps it) and Kyverno's cleanup controller (the TTL). Any other Namespace is not evaluated
@@ -51,6 +51,7 @@ spec:
         || object.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue()
         || object.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
         || object.metadata.?annotations[?"krateo.io/blueprint"].hasValue()
+        || object.metadata.?annotations[?"krateo.io/chart-digest"].hasValue()
         || object.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == {{ .Values.tenantUsername | quote }})
     - name: protectedOld
       expression: >-
@@ -58,7 +59,17 @@ spec:
         || oldObject.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue()
         || oldObject.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
         || oldObject.metadata.?annotations[?"krateo.io/blueprint"].hasValue()
+        || oldObject.metadata.?annotations[?"krateo.io/chart-digest"].hasValue()
         || oldObject.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == {{ .Values.tenantUsername | quote }})
+    # The digest of the chart a run installs is fixed at creation: once a namespace has one, nobody (the platform included)
+    # changes or removes it; the namespace is deleted instead.
+    - name: digestFixed
+      expression: >-
+        oldObject == null || !has(oldObject.metadata) || oldObject.metadata.?annotations[?"krateo.io/chart-digest"].orValue("") == ""
+        || (object != null && has(object.metadata) && object.metadata.?annotations[?"krateo.io/chart-digest"].orValue("") == oldObject.metadata.annotations["krateo.io/chart-digest"])
+        || request.operation == "DELETE"
   validations:
     - expression: "variables.isPlatform || !(variables.protectedNew || variables.protectedOld)"
       message: "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+    - expression: "variables.digestFixed"
+      message: "blueprint-sandbox: the chart digest of a run namespace is fixed when it is created."
