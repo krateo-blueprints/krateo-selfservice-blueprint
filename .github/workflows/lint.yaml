@@ -26,6 +26,28 @@ jobs:
   lint-docs:
     uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
 
+  # The first layer of blueprint-sandbox, live: Kyverno 3.9.2 and blueprint-rollout on a disposable kind cluster that the
+  # script creates, checks and deletes itself (blueprint-sandbox/hack/kind-l1.sh). Not run on a developer machine.
+  blueprint-sandbox-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: blueprint-sandbox live run (hack/kind-l1.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash blueprint-sandbox/hack/kind-l1.sh
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -61,6 +83,7 @@ jobs:
           helm unittest tenant-admission
           helm unittest tenant-capacity
           helm unittest blueprint-rollout
+          helm unittest blueprint-sandbox
           helm unittest tenant-onboarding
           helm unittest user-layouts
           helm unittest selfservice-status
@@ -106,6 +129,33 @@ jobs:
           set -euo pipefail
           # The checksum-verified CLI the tenant-onboarding step extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-test.sh
+      # Authoritative. blueprint-sandbox: strict lint, a plain render with the defaults and with the release gate's
+      # ci values, and a package that carries neither ci/ nor tests/.
+      - name: blueprint-sandbox helm lint --strict and render
+        run: |
+          set -euo pipefail
+          helm lint --strict blueprint-sandbox
+          helm template blueprint-sandbox blueprint-sandbox > "$RUNNER_TEMP/blueprint-sandbox.yaml"
+          helm template blueprint-sandbox blueprint-sandbox -f blueprint-sandbox/ci/render-values.yaml > "$RUNNER_TEMP/blueprint-sandbox-ci.yaml"
+          for kind in MutatingPolicy:2 ValidatingPolicy:3 GeneratingPolicy:1 DeletingPolicy:2 ClusterRole:3 Role:2 RoleBinding:2 ServiceAccount:1 Namespace:1 ConfigMap:2; do
+            [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox.yaml")" = "${kind##*:}" ] || { echo "::error::blueprint-sandbox renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
+          done
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox.yaml")" = 19 ]
+          if grep -qx 'kind: ClusterRoleBinding' "$RUNNER_TEMP/blueprint-sandbox.yaml"; then echo "::error::blueprint-sandbox must not render a ClusterRoleBinding"; exit 1; fi
+          grep -q 'rbac.kyverno.io/aggregate-to-background-controller' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml"
+          pkg="$(mktemp -d)"
+          helm package blueprint-sandbox -d "$pkg" > /dev/null
+          if tar tzf "$pkg"/blueprint-sandbox-*.tgz | grep -E '(^|/)(ci|tests|hack)(/|$)'; then
+            echo "::error::the packaged blueprint-sandbox contains ci/, tests/ or hack/"; exit 1
+          fi
+      # Authoritative. blueprint-sandbox's policies, as rendered, against the same kyverno CLI: every refusal with its
+      # exact message and the order in which violations are reported, the stamps, what is generated for a run, what the
+      # write-back patches for each way a run can end, and what the teardown deletes.
+      - name: blueprint-sandbox kyverno test
+        run: |
+          set -euo pipefail
+          # The checksum-verified CLI the tenant-onboarding step extracted.
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-sandbox/hack/kyverno-test.sh
       # Authoritative. trial-reaper's tenant-to-user mapping (which session Secrets a teardown
       # deletes, the ledger key) against a fake kubectl; includes the X/Y aliasing case.
       - name: trial-reaper tests

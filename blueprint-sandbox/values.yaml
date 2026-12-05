@@ -1,0 +1,111 @@
+# The platform namespace the requests, the runner Jobs and the runner's service account live in. Tenants
+# have no access to it. Kept on uninstall.
+sandboxNamespace: krateo-sandbox
+
+# Run namespaces are <runNamespacePrefix><runId>. The runId is r + the first 12 hex digits of the request
+# ConfigMap's UID.
+runNamespacePrefix: bp-sbx-
+
+# The blueprint rollout ConfigMap the result is written to, and the blueprint records read. These must match the
+# blueprint-rollout chart's config.*, recordPrefix and recordNamespace.
+config:
+  namespace: krateo-system
+  name: blueprint-rollout
+recordPrefix: blueprint-record-
+recordNamespace: krateo-blueprint-records
+
+# Groups whose members may start a sandbox test (any group in the list is enough). Keep equal to the
+# blueprint-rollout chart's approverGroups.
+approverGroups:
+  - admins
+
+# The username the sandbox runs report telemetry under (the namespace annotation krateo.io/tenant-username).
+tenantUsername: sandbox-test
+
+# Kyverno controllers' service accounts. The background controller alone writes the result, and the namespace
+# stamps; it must be the account blueprint-rollout's backgroundController names.
+backgroundController:
+  namespace: kyverno
+  name: kyverno-background-controller
+cleanupController:
+  namespace: kyverno
+  name: kyverno-cleanup-controller
+
+# Render the grants the policies need on Kyverno's controllers, as ClusterRoles Kyverno aggregates into its own
+# (rbac.kyverno.io/aggregate-to-*). Turn off when the Kyverno install values carry them.
+rbac:
+  aggregateToKyverno: true
+
+# At most this many run namespaces exist at once (soft: a few more can slip through a race).
+maxRuns: 5
+
+# Lifetime of a run: the Job's hard deadline, and the Kyverno TTL (cleanup.kyverno.io/ttl) of the request and
+# the run namespace, the independent backstop. ttl must be longer than activeDeadlineSeconds.
+activeDeadlineSeconds: 2700
+ttl: 2h
+
+# How often the teardown policy looks for requests whose result is written.
+teardownSchedule: "*/1 * * * *"
+
+# Inside every run namespace.
+podSecurity:
+  enforce: baseline
+  warn: restricted
+quota:
+  hard:
+    pods: "20"
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+    persistentvolumeclaims: "5"
+    requests.storage: 20Gi
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+    count/secrets: "50"
+    count/configmaps: "50"
+limitRange:
+  defaultRequest:
+    cpu: 50m
+    memory: 64Mi
+  default:
+    cpu: 500m
+    memory: 512Mi
+
+# The runner Job. THIS IS A STUB for the first layer: it sleeps, sets krateo.io/sandbox-reason on its own
+# Job and exits. The real install, the telemetry and the verdict replace it.
+#   a blueprint named *-fail      exits 1 with reason install:helm-failed
+#   a blueprint named *-badreason exits 1 with a malformed reason
+#   a blueprint named *-hang      sleeps past activeDeadlineSeconds
+runner:
+  image: curlimages/curl:8.11.1
+  sleepSeconds: 5
+
+# What the stub verdict says: pass or fail. The write-back reads it from ConfigMap sandbox-stub-verdict, the one
+# place the telemetry verdict replaces.
+stubVerdict: pass
+
+# The rules of ClusterRole krateo-sandbox-runner. It is bound by a RoleBinding in each run namespace only, so it
+# grants nothing cluster-wide. No escalate, no bind, no networkpolicies.
+runnerRules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, services, endpoints, configmaps, secrets, serviceaccounts, persistentvolumeclaims, events]
+    verbs: ["*"]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: ["*"]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: ["*"]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: ["*"]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: ["*"]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: ["*"]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create, get, list, watch, update, patch, delete]

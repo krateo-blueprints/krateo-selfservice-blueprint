@@ -1,0 +1,96 @@
+suite: blueprint-sandbox run policy
+templates:
+  - templates/run-policy.yaml
+tests:
+  - it: renders one GeneratingPolicy with synchronization on, so deleting the request deletes the run
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: GeneratingPolicy
+      - equal:
+          path: metadata.name
+          value: krateo-sandbox-run
+      - equal:
+          path: spec.evaluation.synchronize.enabled
+          value: true
+      - equal:
+          path: spec.evaluation.skipBackgroundRequests
+          value: false
+      - equal:
+          path: spec.evaluation.generateExisting.enabled
+          value: false
+
+  - it: generates in three scopes, the namespace, the run namespace and the sandbox namespace
+    asserts:
+      - equal:
+          path: spec.generate
+          value:
+            - expression: generator.Apply("", variables.namespace)
+            - expression: generator.Apply(variables.ns, variables.inNamespace)
+            - expression: generator.Apply("krateo-sandbox", variables.job)
+
+  - it: derives the run id from the request's UID and the namespace from the prefix
+    set:
+      runNamespacePrefix: sbx-
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "runId")].expression
+          value: '"r" + string(object.metadata.uid).replace("-", "").substring(0, 12)'
+      - equal:
+          path: spec.variables[?(@.name == "ns")].expression
+          value: '"sbx-" + variables.runId'
+
+  - it: acts only on a stamped request named run-<blueprint> with a valid blueprint name
+    asserts:
+      - equal:
+          path: spec.matchConditions[0].name
+          value: is-run-request
+      - equal:
+          path: spec.matchConditions[1].name
+          value: is-stamped
+      - equal:
+          path: spec.matchConditions[2].name
+          value: blueprint-is-valid
+
+  - it: stamps the namespace with the run id, blueprint, sandbox tenant and digest, and puts the TTL and Pod Security labels on it
+    set:
+      tenantUsername: sbx-user
+      ttl: 3h
+      podSecurity.enforce: restricted
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "namespace")].expression
+          pattern: '"krateo.io/tenant-username": "sbx-user"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "namespace")].expression
+          pattern: '"cleanup.kyverno.io/ttl": "3h"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "namespace")].expression
+          pattern: '"pod-security.kubernetes.io/enforce": "restricted"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "namespace")].expression
+          pattern: '"krateo.io/sandbox-run-id": variables.runId'
+
+  - it: confines the run namespace with a quota, a limit range, a default-deny NetworkPolicy and the runner binding
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"kind": dyn\("ResourceQuota"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"kind": dyn\("LimitRange"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"policyTypes": dyn\(\["Ingress", "Egress"\]\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"name": "krateo-sandbox-runner"'
+
+  - it: sets the Job's hard deadline from the value
+    set:
+      activeDeadlineSeconds: 900
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"activeDeadlineSeconds": dyn\(900\)'

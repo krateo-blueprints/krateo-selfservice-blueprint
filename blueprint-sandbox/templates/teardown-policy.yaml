@@ -1,0 +1,74 @@
+{{- /*
+Teardown (docs/blueprint-sandbox.md, "Teardown").
+
+A DeletingPolicy, run by Kyverno's cleanup controller on a schedule: it deletes a request ConfigMap once the
+result of ITS run is in the rollout ConfigMap (<blueprint>.last-test carries ;<runId>;). Deleting the request
+deletes, through the run policy's synchronization, the run namespace and the runner Job, and frees the slot
+run-<blueprint> for the next test. The request and the run namespace also carry the Kyverno TTL label, the
+independent backstop for a run whose result is never written.
+*/}}
+apiVersion: policies.kyverno.io/v1
+kind: DeletingPolicy
+metadata:
+  name: krateo-sandbox-teardown
+  annotations:
+    policies.kyverno.io/title: Sandbox teardown
+    policies.kyverno.io/description: >-
+      Deletes a sandbox test request once the result of its run has been written to the blueprint rollout ConfigMap.
+spec:
+  schedule: {{ .Values.teardownSchedule | quote }}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.sandboxNamespace | quote }}
+  variables:
+    - name: rollout
+      expression: >-
+        dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }}))
+    - name: key
+      expression: >-
+        has(object.data) && "blueprint" in object.data ? string(object.data["blueprint"]) + ".last-test" : ""
+  conditions:
+    - name: is-run-request
+      expression: object.metadata.name.startsWith("run-")
+    - name: result-is-written
+      expression: >-
+        variables.rollout != null && has(variables.rollout.data) && variables.key in variables.rollout.data
+        && string(variables.rollout.data[variables.key]).contains(";r" + string(object.metadata.uid).replace("-", "").substring(0, 12) + ";")
+---
+{{- /*
+The runner's pods. Kyverno deletes a generated Job without cascading to its pods (a Job deleted through the API
+orphans them unless asked otherwise), so a pod of a finished run would stay. This policy deletes every pod in the
+sandbox namespace whose run namespace no longer exists.
+*/}}
+apiVersion: policies.kyverno.io/v1
+kind: DeletingPolicy
+metadata:
+  name: krateo-sandbox-teardown-pods
+  annotations:
+    policies.kyverno.io/title: Sandbox teardown of runner pods
+    policies.kyverno.io/description: >-
+      Deletes the pods of runner Jobs whose run namespace is gone.
+spec:
+  schedule: {{ .Values.teardownSchedule | quote }}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.sandboxNamespace | quote }}
+  conditions:
+    - name: is-runner-pod
+      expression: >-
+        object.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue()
+    - name: run-namespace-is-gone
+      expression: >-
+        dyn(resource.Get("v1", "namespaces", "", {{ .Values.runNamespacePrefix | quote }} + string(object.metadata.labels["krateo.io/sandbox-run-id"]))) == null

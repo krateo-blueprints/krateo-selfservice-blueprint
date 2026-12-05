@@ -1,0 +1,131 @@
+{{- /*
+Who may do what (docs/blueprint-sandbox.md, "RBAC"). No ClusterRole is bound to a person or a group.
+
+1. The rollout approver groups: a Role in the sandbox namespace, bound to each group in approverGroups.
+   create (start a run), get, list and watch (show it) ConfigMaps, and get, list and watch Jobs (the run's
+   progress). No update and no delete: a request is never changed by a person, and it is removed by the platform.
+   Kubernetes cannot restrict `create` by name, so the group may also create other ConfigMaps in this namespace;
+   only the names run-* are policed (krateo-sandbox-request) and nothing reads another name.
+2. The runner: a ServiceAccount, and a Role to set the reason annotation on a Job of this namespace.
+3. ClusterRole krateo-sandbox-runner: what the runner may do INSIDE a run namespace. Never bound by this chart;
+   Kyverno binds it with a RoleBinding in each run namespace.
+4. Kyverno's controllers (rbac.aggregateToKyverno): ClusterRoles Kyverno aggregates into its own. `bind` on
+   krateo-sandbox-runner by name goes to the background controller ONLY, so it can create the RoleBinding
+   without holding the role's permissions.
+*/}}
+{{- $ns := .Values.sandboxNamespace }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-sandbox-requester
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create, get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-sandbox-requester
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-sandbox-requester
+subjects:
+{{- range .Values.approverGroups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sandbox-runner
+  namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-runner
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sandbox-runner
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sandbox-runner
+subjects:
+  - kind: ServiceAccount
+    name: sandbox-runner
+    namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-sandbox-runner
+rules:
+{{ .Values.runnerRules | toYaml }}
+{{- if .Values.rbac.aggregateToKyverno }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-sandbox-kyverno-background
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  # The run namespace, and its stamps.
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Read back what it generates in a run namespace (its own create/update/patch/delete is Kyverno's default).
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  # The runner Job, in the sandbox namespace.
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # The runner's pod, whose reason annotation the write-back reads (the generated Job is kept in sync by Kyverno, so an
+  # annotation set on it is reverted).
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  # Bind the runner role in a run namespace without holding what it grants.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [krateo-sandbox-runner]
+    verbs: [bind]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-sandbox-kyverno-cleanup
+  labels:
+    rbac.kyverno.io/aggregate-to-cleanup-controller: "true"
+rules:
+  # The TTL label and the teardown policies delete requests, run namespaces and runner pods.
+  - apiGroups: [""]
+    resources: [namespaces, configmaps, pods]
+    verbs: [get, list, watch, delete]
+{{- end }}

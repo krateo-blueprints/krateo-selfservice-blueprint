@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# The first layer, live, on a disposable local kind cluster: Kyverno chart 3.9.2, blueprint-rollout 0.2.89 from the
+# registry (its two guards), and this chart from the working tree, with the stub runner.
+#
+#   usage: SCRATCH=<empty dir for the kubeconfig> ~/krateo/heavy.sh bash hack/kind-l1.sh
+#
+# ONE script holds the whole life of the cluster: kind create, the checks, kind delete (a trap, so a failure also
+# deletes it, and it verifies the cluster is gone). Every kubectl and helm call names --kubeconfig and --context; the
+# default kubeconfig (~/.kube) is never read or written. No Secret is read, no login is made. The registry is read
+# anonymously.
+#
+# Users are impersonated (--as, --as-group): admin-a and admin-b are rollout approvers (group admins); alice is in
+# group tenants and holds a Role that lets her create ConfigMaps in the sandbox namespace, to reach the policy's own
+# check; eve has no grant at all, to reach RBAC. The harness Roles for admins (the record namespace and the rollout
+# ConfigMap) stand in for the portal's derived roles; the chart's own grant is the sandbox namespace Role.
+set -uo pipefail
+: "${SCRATCH:?an empty scratch directory for the kubeconfig}"
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+NAME=${NAME:-bpsbx-l1}
+KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
+k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
+h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
+A() { k --as=admin-a --as-group=admins "$@"; }      # approver, submits and validates
+B() { k --as=admin-b --as-group=admins "$@"; }      # second approver
+T() { k --as=alice --as-group=tenants "$@"; }       # not an approver, may create ConfigMaps in the sandbox namespace
+E() { k --as=eve --as-group=outsiders "$@"; }       # no grant
+N=0 FAILS=0
+pass() { N=$((N+1)); echo "PASS  $*"; }
+fail() { N=$((N+1)); FAILS=$((FAILS+1)); echo "FAIL  $*"; }
+expect() { if [ "$1" = "$2" ]; then pass "$3"; else fail "$3 (got '$1', want '$2')"; fi; }
+contains() { if grep -qF -- "$2" <<<"$1"; then pass "$3"; else fail "$3 (no '$2' in: $(head -c 400 <<<"$1"))"; fi; }
+waitFor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+eq() { [ "$("${@:2}")" = "$1" ]; }          # eq WANT cmd...: the command's output is WANT
+filled() { [ -n "$("$@")" ]; }                 # filled cmd...: the command prints something
+step() { echo; echo "== $* =="; }
+cleanup() {
+  rc=$?
+  echo; echo "== delete the cluster $NAME =="
+  kind delete cluster --name "$NAME" 2>&1 | tail -2
+  if kind get clusters 2>/dev/null | grep -qx "$NAME" || docker ps -a --format '{{.Names}}' | grep -q "^$NAME-"; then
+    echo "FAIL  cluster $NAME still exists"; rc=1
+  else echo "PASS  cluster $NAME is gone"; fi
+  [ "$FAILS" = 0 ] || rc=1
+  echo; echo "$N checks, $FAILS failed"
+  exit "$rc"
+}
+trap cleanup EXIT
+command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null || { echo "need kind, helm and kubectl"; exit 2; }
+S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
+cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
+RID_OF() { A -n krateo-sandbox get cm "run-$1" -o jsonpath='{.metadata.uid}' 2>/dev/null | tr -d - | cut -c1-12 | sed 's/^/r/'; }
+sbx() { h upgrade --install blueprint-sandbox "$S/chart" -n kyverno --wait "$@" > "$S/sbx.log" 2>&1 || { tail -5 "$S/sbx.log"; return 1; }; }
+# record NAME: register and validate a blueprint record as admin-a (what the portal's Register and Validate steps write)
+record() {
+  cat <<YAML | A apply -f - >/dev/null
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: blueprint-record-$1, namespace: krateo-blueprint-records}
+data: {registered.by: admin-a, registered.at: "2026-12-05T08:00:00Z", chart.url: "oci://example/$1", chart.version: 1.0.0, chart.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, chart.by: admin-a, chart.at: "2026-12-05T08:00:00Z"}
+YAML
+  A -n krateo-blueprint-records patch cm "blueprint-record-$1" --type merge -p '{"data":{"validated.version":"1.0.0","validated.digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","validated.by":"admin-a","validated.at":"2026-12-05T08:01:00Z"}}' >/dev/null
+}
+lastcol() { rollout "$1" | cut -d';' -f2; }
+rollout() { k -n krateo-system get cm blueprint-rollout --show-managed-fields -o json | python3 -c "import json,sys;print(json.load(sys.stdin).get('data',{}).get(sys.argv[1],''))" "$1"; }
+runs_left() { k get ns -o name | grep -c '^namespace/bp-sbx-' ; }
+
+step "0. The cluster and what is installed (no local build: charts from the registry and this tree)"
+kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+[ "$(k config current-context)" = "$CTX" ] && pass "context $CTX, kubeconfig $KC" || fail "context"
+h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
+  && pass "Kyverno chart 3.9.2 (app $(k -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://'))" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
+h upgrade --install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-rollout --version 0.2.89 -n kyverno --wait > "$S/rollout.log" 2>&1 \
+  && pass "blueprint-rollout 0.2.89 from the registry" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
+k create ns krateo-system >/dev/null 2>&1; k -n krateo-system create cm blueprint-rollout >/dev/null
+sbx --set ttl=3h --set runner.sleepSeconds=6 --set teardownSchedule="*/1 * * * *" && pass "blueprint-sandbox (working tree) installed" || { fail "sandbox install"; exit 1; }
+cat <<'YAML' | k apply -f - >/dev/null
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: harness-records, namespace: krateo-blueprint-records}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [create, get, list, update, patch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: harness-records, namespace: krateo-blueprint-records}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-records}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: harness-rollout, namespace: krateo-system}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [get, update, patch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: harness-rollout, namespace: krateo-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-rollout}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: harness-tenants, namespace: krateo-sandbox}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [create, get, list]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: harness-tenants, namespace: krateo-sandbox}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-tenants}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: tenants}]
+YAML
+for b in web web-fail web-badreason web-hang vfail ttlbp; do record "$b"; done
+A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"other.stage":"platform"}}' >/dev/null && pass "an admin wrote another blueprint's stage into the rollout ConfigMap first"
+k get validatingpolicy,mutatingpolicy,generatingpolicy,deletingpolicy -o name | sed 's/^/      /'
+
+step "1. RBAC of the request (the portal creates it under the admin's own identity)"
+expect "$(A -n krateo-sandbox auth can-i create configmaps)" yes "an admin-group user can create ConfigMaps in krateo-sandbox"
+expect "$(A -n krateo-sandbox auth can-i get configmaps)" yes "  and get them"
+expect "$(A -n krateo-sandbox auth can-i list configmaps)" yes "  and list them"
+expect "$(A -n krateo-sandbox auth can-i watch configmaps)" yes "  and watch them"
+expect "$(A -n krateo-sandbox auth can-i list jobs.batch)" yes "  and list Jobs"
+expect "$(A -n krateo-sandbox auth can-i delete configmaps)" no "  but not delete a ConfigMap (the platform removes a request)"
+expect "$(A -n krateo-sandbox auth can-i update configmaps)" no "  nor update one"
+expect "$(A -n krateo-sandbox auth can-i create jobs.batch)" no "  nor create a Job"
+expect "$(A auth can-i create configmaps -n krateo-system)" no "  nor create ConfigMaps in krateo-system"
+expect "$(E -n krateo-sandbox auth can-i create configmaps)" no "a user outside the approver groups cannot create ConfigMaps in krateo-sandbox"
+expect "$(k get clusterrolebindings -o json | python3 -c "
+import json,sys
+print(sum(1 for b in json.load(sys.stdin)['items'] if b['roleRef']['name'].startswith('krateo-sandbox')))")" 0 "no ClusterRoleBinding names a krateo-sandbox ClusterRole"
+
+step "2. Who may start a run, and what a request must be"
+o=$(E -n krateo-sandbox create cm run-web --from-literal=blueprint=web 2>&1); contains "$o" "forbidden" "a user with no grant is refused by RBAC"
+o=$(T -n krateo-sandbox create cm run-web --from-literal=blueprint=web 2>&1); contains "$o" "blueprint-sandbox: only rollout approvers can start a sandbox test." "a non-approver who may create ConfigMaps is refused by the policy"
+o=$(A -n krateo-sandbox create cm run-nope --from-literal=blueprint=nope 2>&1); contains "$o" "blueprint-sandbox: nope: no blueprint record exists; register the blueprint first." "a blueprint with no record is refused"
+A -n krateo-blueprint-records create cm blueprint-record-fresh --from-literal=registered.by=admin-a --from-literal=registered.at=2026-12-05T08:00:00Z --from-literal=chart.url=oci://x/fresh --from-literal=chart.version=1.0.0 --from-literal=chart.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --from-literal=chart.by=admin-a --from-literal=chart.at=2026-12-05T08:00:00Z >/dev/null
+o=$(A -n krateo-sandbox create cm run-fresh --from-literal=blueprint=fresh 2>&1); contains "$o" "blueprint-sandbox: fresh: the record's current version is not validated; validate it before testing." "an unvalidated record is refused"
+o=$(A -n krateo-sandbox create cm run-web --from-literal=blueprint=web --from-literal=digest=sha256:evil 2>&1); contains "$o" "blueprint-sandbox: a test request carries the data key blueprint and nothing else." "a requester cannot supply a digest"
+cat <<'YAML' > "$S/forged.yaml"
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: run-web, namespace: krateo-sandbox, annotations: {krateo.io/chart-digest: "sha256:evil", krateo.io/requested-by: someone-else}}
+data: {blueprint: web}
+YAML
+cat <<'YAML' > "$S/forged2.yaml"
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: run-web, namespace: krateo-sandbox, labels: {krateo.io/sandbox-run-id: rforged}}
+data: {blueprint: web}
+YAML
+o=$(A create -f "$S/forged2.yaml" 2>&1); contains "$o" "blueprint-sandbox: the labels and annotations of a test request are set by the platform." "a requester cannot put a run id on the request"
+sleep 1; k -n krateo-sandbox get cm run-web >/dev/null 2>&1 && fail "the forged request exists" || pass "no request exists after the refusals"
+expect "$(runs_left)" 0 "no run namespace exists after the refusals"
+
+step "3. A run: a concurrent second request, the stamps, the confinement"
+( A create -f "$S/forged.yaml" > "$S/c1.out" 2>&1 ) & ( A create -f "$S/forged.yaml" > "$S/c2.out" 2>&1 ) & wait
+ok=$(cat "$S/c1.out" "$S/c2.out" | grep -c 'created'); ae=$(cat "$S/c1.out" "$S/c2.out" | grep -c 'AlreadyExists')
+expect "$ok/$ae" "1/1" "two concurrent requests for web: one is created, the other is AlreadyExists"
+o=$(A -n krateo-sandbox create cm run-web --from-literal=blueprint=web 2>&1); contains "$o" "already exists" "a later request while the run lives is refused as AlreadyExists (HTTP 409)"
+A -n krateo-sandbox create cm run-web-fail --from-literal=blueprint=web-fail >/dev/null
+A -n krateo-sandbox create cm run-web-badreason --from-literal=blueprint=web-badreason >/dev/null
+# Diagnostic (informational): catch the failing Jobs while they exist and print their annotations and conditions.
+for _ in $(seq 1 60); do
+  J=$(k -n krateo-sandbox get jobs -o json 2>/dev/null | python3 -c "
+import json,sys
+for j in json.load(sys.stdin)['items']:
+    c=[x['type'] for x in j.get('status',{}).get('conditions',[]) if x['status']=='True']
+    if 'Failed' in c: print(j['metadata']['name'], json.dumps(j['metadata'].get('annotations')), c, json.dumps(j['metadata'].get('labels',{}).get('krateo.io/sandbox-blueprint')))")
+  [ -n "$J" ] && { echo "      diag failed jobs: $J"; break; }; sleep 1; done
+RID=$(RID_OF web); NS="bp-sbx-$RID"
+expect "$(printf %s "$RID" | wc -c | tr -d ' ')" 13 "the run id is r + 12 hex digits of the request's UID ($RID)"
+waitFor 60 k get ns "$NS" && pass "run namespace $NS generated" || fail "run namespace $NS"
+waitFor 60 k -n krateo-sandbox get job "sandbox-runner-$RID" && pass "runner Job generated" || { fail "runner Job"; k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=600 2>&1 | grep -iE "krateo-sandbox-run|generat|denied|forbidden" | tail -14 | cut -c1-600 | sed "s/^/      diag bg: /"; k -n "$NS" get all,rolebinding,networkpolicy,resourcequota,limitrange 2>&1 | sed "s/^/      diag ns: /"; }
+for r in resourcequota/sandbox-quota limitrange/sandbox-limits networkpolicy/default-deny rolebinding/sandbox-runner; do
+  waitFor 30 k -n "$NS" get "$r" && pass "$r exists in the run namespace" || fail "$r missing"; done
+expect "$(k -n "$NS" get networkpolicy default-deny -o jsonpath='{.spec.policyTypes[*]}')" "Ingress Egress" "default-deny covers ingress and egress"
+expect "$(k -n "$NS" get rolebinding sandbox-runner -o jsonpath='{.roleRef.kind}/{.roleRef.name}')" ClusterRole/krateo-sandbox-runner "the runner is bound to its ClusterRole by a RoleBinding in the run namespace"
+expect "$(k -n "$NS" get rolebinding sandbox-runner -o jsonpath='{.subjects[0].namespace}/{.subjects[0].name}')" krateo-sandbox/sandbox-runner "  for the runner service account"
+
+step "4. Forged stamps are refused (cluster-admin and a rollout approver; only Kyverno's controllers may stamp)"
+o=$(k create ns bp-sbx-forged 2>&1); contains "$o" "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only." "cluster-admin cannot create a namespace under the run prefix"
+k create ns team-a >/dev/null 2>&1 && pass "an ordinary namespace is created as usual" || fail "an ordinary namespace was refused"
+o=$(k label ns team-a krateo.io/sandbox-run-id=rforged 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot add the run-id label to another namespace"
+o=$(k annotate ns team-a krateo.io/blueprint=web 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot add the blueprint annotation"
+o=$(k annotate ns team-a krateo.io/tenant-username=sandbox-test 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot claim the sandbox tenant username"
+# The chart digest of a run: only the platform sets it, at creation, and nobody changes it after.
+CD=$(k get ns "$NS" -o jsonpath='{.metadata.annotations.krateo\.io/chart-digest}')
+expect "$CD" "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "the run namespace carries krateo.io/chart-digest, sha256:<64 hex>, the record's digest"
+OTHERD=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+o=$(k annotate ns team-a krateo.io/chart-digest=$OTHERD 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot put a chart digest on another namespace"
+o=$(k annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot change the chart digest of a run namespace"
+o=$(k annotate ns "$NS" krateo.io/chart-digest- 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot remove it"
+o=$(printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: lookalike, annotations: {krateo.io/chart-digest: %s}}\n' $OTHERD | k create -f - 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot create a namespace that carries a chart digest"
+o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "forbidden" "the runner service account cannot change it"
+o=$(k --as=system:serviceaccount:kyverno:default annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "forbidden" "a workload service account of the install namespace cannot change it"
+o=$(T annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "forbidden" "a tenant cannot change it"
+o=$(k --as=system:serviceaccount:kyverno:kyverno-background-controller annotate ns "$NS" krateo.io/chart-digest=$OTHERD --overwrite 2>&1); contains "$o" "fixed when it is created" "not even the platform changes it after creation"
+o=$(k --as=system:serviceaccount:kyverno:kyverno-background-controller annotate ns "$NS" krateo.io/chart-digest- 2>&1); contains "$o" "fixed when it is created" "nor removes it"
+expect "$(k get ns "$NS" -o jsonpath='{.metadata.annotations.krateo\.io/chart-digest}')" "$CD" "the chart digest of the run is what it was at creation"
+o=$(k annotate ns team-a krateo.io/tenant-username=alice 2>&1); contains "$o" "annotated" "another tenant username on an ordinary namespace is not touched by the guard"
+o=$(k label ns "$NS" krateo.io/sandbox-run-id=rforged --overwrite 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot change the run id of a run namespace"
+o=$(k label ns "$NS" krateo.io/sandbox-run-id- 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot remove it"
+o=$(k annotate ns "$NS" krateo.io/blueprint=api --overwrite 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot point it at another blueprint"
+o=$(k delete ns "$NS" 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot delete a run namespace"
+o=$(A label ns "$NS" krateo.io/sandbox-run-id=rforged --overwrite 2>&1); contains "$o" "forbidden" "an approver cannot touch a namespace at all (RBAC)"
+expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.krateo\.io/sandbox-run-id}')" "$RID" "the stamp is unchanged after every attempt"
+k delete ns team-a >/dev/null 2>&1 && pass "an ordinary namespace is deleted as usual" || fail "an ordinary namespace could not be deleted"
+
+step "5. The result: Kyverno's background controller writes last-test and tested-digest, and the rollout guard admits it"
+waitFor 90 k -n krateo-sandbox wait --for=condition=complete "job/sandbox-runner-$RID" --timeout=1s && pass "the runner Job completed" || { fail "the runner Job did not complete"; k -n krateo-sandbox describe job "sandbox-runner-$RID" 2>&1 | tail -15 | sed "s/^/      diag job: /"; k -n krateo-sandbox get events --sort-by=.lastTimestamp 2>&1 | tail -8 | cut -c1-400 | sed "s/^/      diag event: /"; k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=400 2>&1 | grep -iE "krateo-sandbox-run|generat|error|denied" | tail -12 | cut -c1-500 | sed "s/^/      diag bg: /"; }
+waitFor 60 filled rollout web.last-test && pass "web.last-test was written" || fail "web.last-test was not written"
+LT=$(rollout web.last-test)
+case "$LT" in "Passed;$RID;20"*Z) pass "web.last-test = $LT";; *) fail "web.last-test = '$LT'";; esac
+expect "$(rollout web.tested-digest)" sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "web.tested-digest is the digest stamped on the run namespace"
+expect "$(rollout other.stage)" platform "another blueprint's key survived the write"
+o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;2026-12-05T00:00:00Z"}}' 2>&1); contains "$o" "blueprint-rollout: web: last-test and tested-digest are written by the platform only." "an approver cannot write last-test (the guard refuses)"
+o=$(k -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.tested-digest":"sha256:evil"}}' 2>&1); contains "$o" "written by the platform only" "cluster-admin cannot write tested-digest"
+o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;x"}}' 2>&1); contains "$o" "forbidden" "the runner service account cannot write the rollout ConfigMap"
+expect "$(rollout web.last-test)" "$LT" "last-test is unchanged after the forgeries"
+
+# Diagnostic (informational): every runner pod now, and the log of each one that did not succeed.
+sleep 8
+k -n krateo-sandbox get pods -o wide 2>&1 | sed 's/^/      diag pods: /'
+for p in $(k -n krateo-sandbox get pods -o name 2>/dev/null); do ph=$(k -n krateo-sandbox get "$p" -o jsonpath='{.status.phase}'); [ "$ph" = Succeeded ] || { echo "      diag $p ($ph) env/log:"; k -n krateo-sandbox get "$p" -o jsonpath='{.status.containerStatuses[0].state}{"\n"}{.metadata.annotations}{"\n"}' 2>&1 | sed 's/^/        /'; k -n krateo-sandbox logs "$p" --all-containers --tail=15 2>&1 | sed 's/^/        log: /'; }; done
+step "6. Failure results (stub flows web-fail and web-badreason ran with web), and Approve"
+for b in web-fail web-badreason; do waitFor 90 filled rollout $b.last-test || true; done
+r1=$(RID_OF web-fail 2>/dev/null); LTF=$(rollout web-fail.last-test); LTB=$(rollout web-badreason.last-test)
+case "$LTF" in "Failed;"*";install:helm-failed") pass "web-fail.last-test = $LTF";; *) fail "web-fail.last-test = '$LTF'";; esac
+case "$LTB" in "Failed;"*";reason-malformed") pass "web-badreason.last-test = $LTB";; *) fail "web-badreason.last-test = '$LTB'";; esac
+expect "$(rollout web-fail.tested-digest)" sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "a failed run also records the digest it ran"
+APP='{"data":{"approved.by":"admin-b","approved.at":"2026-12-05T09:00:00Z","approved.version":"1.0.0","approved.digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+o=$(B -n krateo-blueprint-records patch cm blueprint-record-web-fail --type merge -p "$APP" 2>&1); contains "$o" "the sandbox test has not passed for this digest" "a second admin cannot approve a blueprint whose test Failed"
+o=$(B -n krateo-blueprint-records patch cm blueprint-record-web --type merge -p "$APP" 2>&1); contains "$o" "patched" "a second admin approves web after the Passed write (the record guard reads last-test)"
+
+step "7. Teardown leaves nothing (request, run namespaces, Jobs, pods)"
+waitFor 120 eq 0 bash -c "kubectl --kubeconfig $KC --context $CTX -n krateo-sandbox get cm -o name | grep -c 'configmap/run-'" && pass "every request was deleted once its result was written" || fail "a request is still there: $(k -n krateo-sandbox get cm -o name | grep 'configmap/run-' | tr '\n' ' ')"
+waitFor 60 eq 0 runs_left && pass "no run namespace is left" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"
+waitFor 90 eq 0 bash -c "kubectl --kubeconfig $KC --context $CTX -n krateo-sandbox get job,pod -o name | wc -l | tr -d ' '" && pass "no runner Job or pod is left" || fail "left: $(k -n krateo-sandbox get job,pod -o name | tr '\n' ' ')"
+expect "$(k get all,resourcequota,limitrange,networkpolicy,rolebinding -A -l krateo.io/sandbox-run-id -o name | wc -l | tr -d ' ')" 0 "nothing anywhere still carries a run id"
+A -n krateo-sandbox create cm run-web --from-literal=blueprint=web >/dev/null 2>&1 && pass "the slot run-web is free again" || fail "the slot run-web is still held"
+waitFor 60 eq 1 runs_left && pass "a second test of the same blueprint runs"
+RID2=$(RID_OF web); [ "$RID2" != "$RID" ] && pass "with a new run id ($RID2 is not $RID)" || fail "the same run id again"
+waitFor 90 eq "$RID2" lastcol web.last-test && pass "and its result replaces the first (last-test now names $RID2)" || fail "the second result was not written"
+
+step "8. Deadline, and a failing verdict (the verdict seam)"
+sbx --set ttl=3h --set runner.sleepSeconds=6 --set activeDeadlineSeconds=60 --set stubVerdict=fail --set teardownSchedule="*/1 * * * *" && pass "upgraded: Job deadline 60 s, stub verdict fail"
+A -n krateo-sandbox create cm run-web-hang --from-literal=blueprint=web-hang >/dev/null
+# The reason guard: only the runner, on its own pod, can set the reason the write-back reads. The hang pod is live.
+RH=$(RID_OF web-hang); HP=""
+for _ in $(seq 1 60); do HP=$(k -n krateo-sandbox get pods -l "job-name=sandbox-runner-$RH" -o name 2>/dev/null | head -1)
+  [ -n "$HP" ] && [ "$(k -n krateo-sandbox get "$HP" -o jsonpath='{.status.phase}')" = Running ] && break; sleep 2; done
+HPN=${HP#pod/}
+REASONMSG="a runner's reason is set by that runner on its own pod only."
+SAR=system:serviceaccount:krateo-sandbox:sandbox-runner
+o=$(k -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$REASONMSG" "cluster-admin cannot set the reason on the runner pod"
+o=$(k --as=system:serviceaccount:krateo-sandbox:default -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "forbidden" "another service account of the namespace cannot (RBAC)"
+o=$(k --as="$SAR" -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$REASONMSG" "the runner service account, used from outside a pod, cannot"
+o=$(k --as="$SAR" --as-user-extra=authentication.kubernetes.io/pod-name=sandbox-runner-rzzzzzzzzzzz-zzzzz -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$REASONMSG" "the runner service account, with another pod's name, cannot"
+o=$(T -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "forbidden" "a tenant cannot"
+o=$(A -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "forbidden" "an approver cannot"
+o=$(k --as=system:serviceaccount:kyverno:kyverno-background-controller -n krateo-sandbox annotate pod "$HPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "forbidden" "Kyverno's background controller cannot (it holds no pod write)"
+expect "$(k -n krateo-sandbox get pod "$HPN" -o jsonpath='{.metadata.annotations.krateo\.io/sandbox-reason}')" "" "the reason on the runner pod is unchanged after all of that"
+o=$(k -n krateo-sandbox exec "$HPN" -- sh -c 'sa=/var/run/secrets/kubernetes.io/serviceaccount; curl -sS -o /dev/null -w "http=%{http_code}" --cacert $sa/ca.crt -H "Authorization: Bearer $(cat $sa/token)" -X PATCH -H "Content-Type: application/merge-patch+json" -d "{\"metadata\":{\"annotations\":{\"krateo.io/sandbox-reason\":\"install:own\"}}}" "https://kubernetes.default.svc/api/v1/namespaces/$NS/pods/$POD"' 2>&1); expect "$o" "http=200" "the runner, with its own token, on its own pod, can set the reason"
+expect "$(k -n krateo-sandbox get pod "$HPN" -o jsonpath='{.metadata.annotations.krateo\.io/sandbox-reason}')" "install:own" "and the reason is what the runner wrote"
+A -n krateo-sandbox create cm run-vfail --from-literal=blueprint=vfail >/dev/null
+waitFor 100 filled rollout web-hang.last-test; waitFor 60 filled rollout vfail.last-test
+case "$(rollout web-hang.last-test)" in "Failed;"*";deadline-exceeded") pass "web-hang.last-test = $(rollout web-hang.last-test)";; *) fail "web-hang.last-test = '$(rollout web-hang.last-test)'";; esac
+case "$(rollout vfail.last-test)" in "Failed;"*";verdict:fail") pass "vfail.last-test = $(rollout vfail.last-test): a Complete Job with a fail verdict is Failed";; *) fail "vfail.last-test = '$(rollout vfail.last-test)'";; esac
+waitFor 150 eq 0 runs_left && pass "both runs were torn down" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"
+
+LTF2=$(rollout web-fail.last-test); case "$LTF2" in "Failed;"*";install:helm-failed") pass "web-fail.last-test is unchanged after the forgery attempts";; *) fail "web-fail.last-test = '$LTF2'";; esac
+step "9. The TTL alone removes a run whose teardown never fires"
+sbx --set ttl=2m --set runner.sleepSeconds=6 --set stubVerdict=pass --set teardownSchedule="0 0 1 1 *" && pass "upgraded: TTL 2m, teardown schedule disabled"
+A -n krateo-sandbox create cm run-ttlbp --from-literal=blueprint=ttlbp >/dev/null
+waitFor 30 eq 1 runs_left && pass "the run exists"
+waitFor 60 filled rollout ttlbp.last-test && pass "its result was written"
+sleep 20; expect "$(k -n krateo-sandbox get cm run-ttlbp -o name 2>/dev/null)" "configmap/run-ttlbp" "the request is still there before the TTL (teardown is off)"
+waitFor 130 eq "" bash -c "kubectl --kubeconfig $KC --context $CTX -n krateo-sandbox get cm run-ttlbp -o name 2>/dev/null" && pass "the TTL deleted the request" || fail "the request outlived its TTL"
+waitFor 60 eq 0 runs_left && pass "and the run namespace is gone" || fail "the run namespace outlived its TTL"

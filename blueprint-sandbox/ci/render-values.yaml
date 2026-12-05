@@ -1,0 +1,8 @@
+# Render values for the release image gate: it passes every ci/*-values.yaml to helm template. These values
+# satisfy the schema and exercise every optional branch. Not part of the package (.helmignore lists ci/).
+approverGroups:
+  - admins
+  - platform-owners
+rbac:
+  aggregateToKyverno: true
+stubVerdict: pass
