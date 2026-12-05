@@ -1,0 +1,15 @@
+{{- /*
+Read-only settings the portal reads, rendered from the same values the policies are built from, so the
+guard and the portal have ONE source. No secret data. The portal needs `get` on this one ConfigMap
+(Role in {{ .Values.recordNamespace }} with resourceNames: [{{ .Values.settingsName }}]); this chart creates no RBAC.
+  approverGroups   JSON array of the groups whose members may approve (the policies' approverGroups).
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.settingsName }}
+  namespace: {{ .Values.recordNamespace }}
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-rollout
+data:
+  approverGroups: {{ .Values.approverGroups | toJson | quote }}

@@ -92,7 +92,7 @@ tests:
           pattern: 'there is no blueprint record for this index'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: 'metering must equal the blueprint record.s chart\.metering'
+          pattern: 'metering must equal the blueprint record.s approved\.metering'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'a chart digest can be added only when it is the approved digest of the blueprint record: '

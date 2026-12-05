@@ -131,6 +131,7 @@ All values are strings.
 | `registered.at` | the registrar | CREATE | no |
 | `validated.version`, `validated.digest`, `validated.by`, `validated.at` | the validator (Validate), all four together, `validated.by` equal to the requester | after Register, again for each new version | yes, always all four together |
 | `approved.by`, `approved.at`, `approved.version`, `approved.digest` | an approver other than `chart.by` (Approve), all four together, `approved.by` equal to the requester | UPDATE only, after a validated version passed the sandbox test | yes, only by a new approval; never removed, never partially |
+| `approved.metering` | the approver, with `approved.*`, equal to the `chart.metering` of the version approved (absent means `host` on both sides) | UPDATE, at approval | only by a new approval (rules 20, 21). It is the mode billing follows |
 
 The rules, in the order a violation is reported (the first wins):
 
@@ -152,7 +153,9 @@ The rules, in the order a violation is reported (the first wins):
 16. `approved.by` is not `chart.by`: the approver did not submit the version approved (a record with no `chart.by` cannot be approved). This is compared with the submitter of the *current* version, not with `registered.by`: otherwise the approver of version 1 could submit, validate and approve version 2 alone.
 17. `approved.version` equals `validated.version`, and `approved.digest` equals `validated.digest`, which equals `chart.digest`.
 18. The sandbox test passed for this digest: in the rollout ConfigMap, `<name>.last-test` starts with `Passed` and `<name>.tested-digest` equals `approved.digest`.
-19. `chart.metering`, when present, is `adapter` or `host`. There is no other rule for it: it is treated exactly as `chart.version` and `chart.digest` (same writer, same immutability and re-approval model: after an approval, a change to it only moves the record to a new unapproved submission and leaves the approval as it was).
+19. `chart.metering` and `approved.metering`, when present, are `adapter` or `host`. `chart.metering` has no other rule: it is treated exactly as `chart.version` and `chart.digest` (same writer, same immutability and re-approval model: after an approval, a change to it only moves the record to a new unapproved submission and leaves the approval as it was).
+20. `approved.metering` changes only together with an approval (it cannot be edited, or removed, on its own).
+21. An approval carries the submission's metering: `approved.metering` equals `chart.metering`, an absent value counting as `host` on both sides, as `approved.digest` equals `chart.digest` (rule 17). Billing follows what was approved, never a pending submission: a registrant who submits a new version with another `chart.metering` changes nothing that is billed until a second admin approves it.
 
 Approving does not touch the rollout ConfigMap, and the test is pinned to the digest, so the test stays valid
 after the approval write. Submitting a newer chart version later changes `chart.version`, `chart.digest`, `chart.by` and `chart.at`
@@ -181,6 +184,9 @@ blueprint-rollout: <name>: a version must be approved by a second admin, not the
 blueprint-rollout: <name>: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.
 blueprint-rollout: <name>: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).
 blueprint-rollout: <name>: chart.metering must be adapter or host.
+blueprint-rollout: <name>: approved.metering must be adapter or host.
+blueprint-rollout: <name>: approved.metering changes only together with an approval.
+blueprint-rollout: <name>: approved.metering must be the chart.metering of the version approved (absent means host).
 ```
 
 `reservedNames` is supplied by the platform installer from its platform component names (catalog entries are
@@ -206,7 +212,7 @@ contain `:`, so a digest key writes `-` where the digest has `:`.
 
 | key | value |
 |---|---|
-| `metering` | `adapter` or `host`: how this blueprint's usage is metered. Absent means `host`. It must equal the record's `chart.metering` (absent on either side means `host`), which the chart declares in its `Chart.yaml` annotation `krateo.io/metering`: the record is the single source of truth and the index cannot claim another mode. The writer sets it (see rule 10). |
+| `metering` | `adapter` or `host`: how this blueprint's usage is metered. Absent means `host`. It must equal the record's `approved.metering` (absent on either side means `host`): the mode the approvers approved, which the chart declared in its `Chart.yaml` annotation `krateo.io/metering`. The record is the single source of truth and the index cannot claim another mode, nor follow a pending submission's `chart.metering`. The writer sets it (see rule 10). |
 | `sha256-<64 hex>` | the chart digest `sha256:<64 hex>` (the record's `approved.digest`) with `:` written as `-`. The value is the set of image digests of that chart: `sha256:<64 hex>` entries separated by `,`, no spaces. An empty value is an empty set (an adapter blueprint has no host pods). |
 
 Nothing else is allowed: another key, or any `binaryData`, is refused. Example:
@@ -235,7 +241,8 @@ The rules, in the order a violation is reported (the first wins; refusals are pr
 7. UPDATE: no image digest is removed from a key's set (append-only: add keys, add images, never remove or change).
 8. A digest key added by this request equals the blueprint record's `approved.digest` (`resource.Get` of `blueprint-record-<name>`, as the record guard reads the rollout ConfigMap). The record keeps no history, so only the current `approved.digest` qualifies; keys already in the index stay valid when the record is approved again with another digest, and their sets can still grow. A record with no approval admits no new key.
 9. CREATE: the record `blueprint-record-<name>` exists (an index is created only for a registered blueprint).
-10. On every CREATE and UPDATE, `metering` (absent means `host`) equals the record's `chart.metering` (absent means `host`). The check runs at each write, so when a record moves to a version with another mode the writer must bring `metering` along in its next write to that index; the index follows the record's current submission, which can be ahead of its approval.
+10. On every CREATE and UPDATE, `metering` (absent means `host`) equals the record's `approved.metering` (absent means `host`), never `chart.metering`: billing follows what was approved, so a registrant cannot flip a live blueprint's billing mode by submitting a new version before anyone approves it. When a re-approval moves `approved.metering`, the writer must bring `metering` along in its next write to that index.
+11. The record has an approval (`approved.digest`): an index follows an approved version, so a record that is only registered or validated has none (together with rule 9, and rule 8 for any digest key).
 
 Messages (`<name>` is the blueprint):
 
@@ -249,7 +256,8 @@ blueprint-images: <name>: the image digests of a chart are sha256:<64 hex digits
 blueprint-images: <name>: a chart digest cannot be removed from an image index: <keys>.
 blueprint-images: <name>: image digests cannot be removed from an image index: <keys>.
 blueprint-images: <name>: a chart digest can be added only when it is the approved digest of the blueprint record: <keys>.
-blueprint-images: <name>: metering must equal the blueprint record's chart.metering (<mode>), absent meaning host.
+blueprint-images: <name>: metering must equal the blueprint record's approved.metering (<mode>), absent meaning host.
+blueprint-images: <name>: the blueprint record has no approval yet; an image index follows an approved version.
 blueprint-images: <name>: there is no blueprint record for this index; an index can be created only for a registered blueprint.
 ```
 
@@ -304,13 +312,14 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `recordPrefix` | `blueprint-record-` | the per-blueprint record ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `recordNamespace` | `krateo-blueprint-records` | the namespace the record ConfigMaps live in; the policy reads records there only |
 | `createRecordNamespace` | `true` | render the `recordNamespace` Namespace (kept on uninstall); set `false` when the installer pre-creates it |
+| `settingsName` | `blueprint-rollout-settings` | name of the read-only ConfigMap in `recordNamespace` the portal reads: key `approverGroups`, a JSON array rendered from `approverGroups`, so the policies and the portal share one source. The portal needs `get` on that one name (a Role in `recordNamespace` with `resourceNames`); the chart creates no RBAC |
 | `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants, and to approve a blueprint version |
 | `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |
 | `imageIndex.prefix` | `blueprint-images-` | the per-blueprint image index ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `imageIndex.writers` | `[system:serviceaccount:krateo-system:cmp-usage-collector-index-writer]` | the only usernames that may write an image index |
 | `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-digest` |
 
-The chart renders four objects: the three policies and, unless `createRecordNamespace` is `false`, the record
+The chart renders five objects: the three policies, the settings ConfigMap and, unless `createRecordNamespace` is `false`, the record
 Namespace, annotated `helm.sh/resource-policy: keep`. It holds blueprint records, which are data:
 without `keep`, `helm uninstall` would delete the namespace and every record in it. This follows the
 platform's pattern: namespaces that hold records carry `keep` (for example the access-requests
@@ -399,7 +408,7 @@ Tests: `chart/tests/child_rollout_*_test.yaml` (helm-unittest with a faked clust
   message word for word, follows relocated values (including a custom record namespace), the record
   Namespace renders on and off, and the schema rejects unsafe values.
 - `blueprint-rollout/hack/kyverno-test.sh` (the Kyverno CLI v1.19.2, run in CI) renders the chart and
-  runs 244 cases, 100 for the rollout guard, 62 for the record guard and 82 for the image index guard (each rule allowed and refused, the exact messages, the writer and cluster-admin identities, namespace teardown, and requests outside the index), one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
+  runs 264 cases, 100 for the rollout guard, 75 for the record guard and 89 for the image index guard (each rule allowed and refused, the exact messages, the writer and cluster-admin identities, namespace teardown, and requests outside the index), one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
   lowering and the removal, DELETE with and without a rolled-out blueprint, adding and dropping
   tenants (including a listed tenant whose Namespace is gone), unknown stage values, the background controller writing a test result and an administrator doing the same, a
   record with the right resourceVersion in the guarded ConfigMap's namespace not satisfying rule 2, a

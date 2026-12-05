@@ -20,6 +20,8 @@ Keys (all strings):
                                          written together; validated.by is the requester
   approved.by approved.at approved.version approved.digest
                                          written together on UPDATE by an approver other than chart.by
+  approved.metering                      written with them, equal to chart.metering at approval time (absent means
+                                         host on both sides); the mode billing follows
 
 Rules, in the order a violation is reported (the first wins):
    1  CREATE: the name is not in reservedNames
@@ -39,7 +41,10 @@ Rules, in the order a violation is reported (the first wins):
   15  approved.by is the requester
   16  approved.by differs from chart.by (four-eyes: the approver did not submit the version approved)
   17  approved.version = validated.version, approved.digest = validated.digest = chart.digest
-  19  chart.metering, when present, is adapter or host
+  19  chart.metering and approved.metering, when present, are adapter or host
+  20  approved.metering changes only together with an approval
+  21  an approval carries the submission's metering: approved.metering = chart.metering (absent means host on both
+      sides), as approved.digest = chart.digest. Billing follows what was approved, never a pending submission
   18  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
       <name>.last-test Passed and <name>.tested-digest = approved.digest
 
@@ -56,7 +61,7 @@ the portal's derived roles grant the writes, and Kyverno's admission controller 
 {{- $regKeys := list "registered.by" "registered.at" "chart.url" }}
 {{- $valKeys := list "validated.version" "validated.digest" "validated.by" "validated.at" }}
 {{- $appKeys := list "approved.by" "approved.at" "approved.version" "approved.digest" }}
-{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering") $regKeys $valKeys $appKeys }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering" "approved.metering") $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -160,7 +165,16 @@ spec:
         {{ $appKeys | toJson }}.exists(k, variables.new[k] == "")
     - name: appAny
       expression: >-
-        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "")
+        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != ""
+    # Absent means host, so absent and host are the same value.
+    - name: appMetChanged
+      expression: >-
+        (variables.old["approved.metering"] == "" ? "host" : variables.old["approved.metering"])
+        != (variables.new["approved.metering"] == "" ? "host" : variables.new["approved.metering"])
+    - name: appMetBound
+      expression: >-
+        (variables.new["approved.metering"] == "" ? "host" : variables.new["approved.metering"])
+        == (variables.new["chart.metering"] == "" ? "host" : variables.new["chart.metering"])
     # The sandbox test, read from the rollout ConfigMap only when an approval is being written.
     - name: tested
       expression: >-
@@ -196,6 +210,12 @@ spec:
         ? ["10\u0001blueprint-rollout: " + variables.name + ": chart.by and chart.at change only together with chart.version, chart.digest or chart.metering."] : [])
         + (variables.new["chart.metering"] != "" && !(variables.new["chart.metering"] in ["adapter", "host"])
         ? ["19\u0001blueprint-rollout: " + variables.name + ": chart.metering must be adapter or host."] : [])
+        + (variables.new["approved.metering"] != "" && !(variables.new["approved.metering"] in ["adapter", "host"])
+        ? ["19\u0001blueprint-rollout: " + variables.name + ": approved.metering must be adapter or host."] : [])
+        + (!variables.isCreate && variables.appMetChanged && !variables.appChanged
+        ? ["20\u0001blueprint-rollout: " + variables.name + ": approved.metering changes only together with an approval."] : [])
+        + (variables.appChanged && !variables.appMissing && !variables.appMetBound
+        ? ["21\u0001blueprint-rollout: " + variables.name + ": approved.metering must be the chart.metering of the version approved (absent means host)."] : [])
         + (variables.valChanged && variables.valMissing
         ? ["11\u0001blueprint-rollout: " + variables.name + ": validated.version, validated.digest, validated.by and validated.at are written together."] : [])
         + (variables.valChanged && !variables.valMissing && variables.new["validated.by"] != variables.user

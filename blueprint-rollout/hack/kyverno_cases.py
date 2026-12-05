@@ -71,13 +71,17 @@ RMSG = {
     "four-eyes": "blueprint-rollout: {name}: a version must be approved by a second admin, not the one who submitted it.",
     "app-match": "blueprint-rollout: {name}: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.",
     "metering": "blueprint-rollout: {name}: chart.metering must be adapter or host.",
+    "app-metering": "blueprint-rollout: {name}: approved.metering must be the chart.metering of the version approved (absent means host).",
+    "app-metering-alone": "blueprint-rollout: {name}: approved.metering changes only together with an approval.",
+    "app-metering-value": "blueprint-rollout: {name}: approved.metering must be adapter or host.",
     "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }
 # The image index guard's messages, likewise copied.
 IMSG = {
     "foreign": "blueprint-images: the image index writer can change image indexes only, and {name} is not one.",
     "no-record": "blueprint-images: {name}: there is no blueprint record for this index; an index can be created only for a registered blueprint.",
-    "meter-mismatch": "blueprint-images: {name}: metering must equal the blueprint record's chart.metering ({rec}), absent meaning host.",
+    "meter-mismatch": "blueprint-images: {name}: metering must equal the blueprint record's approved.metering ({rec}), absent meaning host.",
+    "unapproved": "blueprint-images: {name}: the blueprint record has no approval yet; an image index follows an approved version.",
     "writer": "blueprint-images: {name}: only the blueprint image index writer can change an image index.",
     "delete": "blueprint-images: {name}: an image index cannot be deleted.",
     "keys": "blueprint-images: {name}: the only keys are metering and sha256-<64 hex digits> (a chart digest with - for :), and there is no binaryData.",
@@ -139,7 +143,9 @@ for c in spec["cases"]:
         for svc, dg in c.get("records", {"web": "sha256:" + "a" * 64}).items():
             rdata = {"approved.digest": dg} if dg else {"chart.url": "x"}
             if c.get("recordMetering") is not None:
-                rdata["chart.metering"] = c["recordMetering"]
+                rdata["approved.metering"] = c["recordMetering"]
+            if c.get("recordChartMetering") is not None:
+                rdata["chart.metering"] = c["recordChartMetering"]
             ctx.append(cm("blueprint-record-" + svc, defaults["recordNamespace"], rdata))
         if previous_mode:
             ctx.append(cm("previous-index", defaults["recordNamespace"], c["old"]))
