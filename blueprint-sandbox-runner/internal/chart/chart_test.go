@@ -46,7 +46,7 @@ func TestLoad(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "web", c.Name())
 	_, err = Load([]byte("garbage"))
-	wantReason(t, err, reason.NameMismatch)
+	wantReason(t, err, reason.NotAChart)
 }
 
 func TestIdentity(t *testing.T) {
@@ -57,7 +57,8 @@ func TestIdentity(t *testing.T) {
 	c.Metadata.Type = ""
 	require.NoError(t, CheckIdentity(c, "oci://ghcr.io/x/charts/web", "1.0.0"), "an empty type is application")
 	c.Metadata.Type = "library"
-	wantReason(t, CheckIdentity(c, "oci://ghcr.io/x/charts/web", "1.0.0"), reason.NameMismatch)
+	wantReason(t, CheckIdentity(c, "oci://ghcr.io/x/charts/web", "1.0.0"), reason.NotAChart)
+	wantReason(t, CheckIdentity(c, "oci://ghcr.io/x/charts/api", "1.0.1"), reason.NotAChart) // not a chart outranks a wrong name
 }
 
 func TestUserValuesCases(t *testing.T) {

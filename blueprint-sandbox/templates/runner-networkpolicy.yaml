@@ -1,0 +1,49 @@
+{{- /*
+The real runner's own confinement (real mode only). The runner Job and its pod live in {{ .Values.sandboxNamespace }}, not in the
+run namespace, so the default-deny of the run namespace confines what the runner installs, not the runner. This policy confines
+the runner: every pod that carries the run-id label (the Job's pods, whatever the run).
+
+  ingress  none: the runner serves nothing.
+  egress   DNS; the API server (networkPolicy.apiServerCIDRs on networkPolicy.apiServerPorts); TCP 443 to every address
+           except networkPolicy.egressDenyCIDRs (anonymous registries); networkPolicy.allowCIDRs on any TCP port (a test's
+           plain-HTTP registry). Nothing else: not the cloud metadata server, not ClickHouse, not Kyverno, not a pod or a
+           Service of the cluster.
+
+The CIDRs have no default. apiServerCIDRs and egressDenyCIDRs are required: without them the runner either cannot work or can
+reach the cluster's own ranges, so the chart refuses to render.
+*/}}
+{{- if eq .Values.runner.mode "real" }}
+{{- if not .Values.networkPolicy.apiServerCIDRs }}{{ fail "blueprint-sandbox: runner.mode real needs networkPolicy.apiServerCIDRs (the API server's addresses): the runner cannot work without them" }}{{ end }}
+{{- if not .Values.networkPolicy.egressDenyCIDRs }}{{ fail "blueprint-sandbox: runner.mode real needs networkPolicy.egressDenyCIDRs (private, link-local, pod, service and node ranges the runner must not reach on 443)" }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-runner
+  namespace: {{ .Values.sandboxNamespace }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: krateo.io/sandbox-run-id, operator: Exists}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - {{ include "blueprint-sandbox.dnsEgress" . | nindent 6 | trim }}
+    - to:
+{{- include "blueprint-sandbox.cidrPeers" .Values.networkPolicy.apiServerCIDRs | nindent 8 }}
+      ports:
+{{- range .Values.networkPolicy.apiServerPorts }}
+        - {protocol: TCP, port: {{ . }}}
+{{- end }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+{{- range .Values.networkPolicy.egressDenyCIDRs }}
+              - {{ . | quote }}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+{{- if .Values.networkPolicy.allowCIDRs }}
+    - to:
+{{- include "blueprint-sandbox.cidrPeers" .Values.networkPolicy.allowCIDRs | nindent 8 }}
+{{- end }}
+{{- end }}

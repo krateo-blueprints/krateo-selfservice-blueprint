@@ -12,6 +12,9 @@ background controller (the only identity that can stamp, see krateo-sandbox-name
                                                       label  cleanup.kyverno.io/ttl, Pod Security labels
   in it: ResourceQuota, LimitRange, NetworkPolicy default-deny, RoleBinding to ClusterRole krateo-sandbox-runner
   in {{ .Values.sandboxNamespace }}: Job sandbox-runner-<runId>
+  real runner only: in the run namespace the NetworkPolicies allow-dns, allow-same-namespace and collector-egress-gateway,
+  and the RoleBinding names the run's own ServiceAccount; in {{ .Values.sandboxNamespace }} the ServiceAccount
+  sandbox-runner-<runId> and its RoleBinding to Role sandbox-runner (the pod's own reason annotation), which the Job runs as.
 
 The Job runs the stub (runner.mode stub, the default) or the real runner image (runner.mode real: the image
 {{ .Values.runner.imageRepository }}:<this chart's version>, given the run's stamped values as env; docs/blueprint-sandbox.md, "Runner").
@@ -23,6 +26,7 @@ skipBackgroundRequests is false for the same reason as in the tenant admin bindi
 */}}
 {{- $sbx := .Values.sandboxNamespace }}
 {{- $pfx := .Values.runNamespacePrefix }}
+{{- $real := eq .Values.runner.mode "real" }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -144,9 +148,42 @@ spec:
             "kind": dyn("RoleBinding"),
             "metadata": dyn({"name": dyn("sandbox-runner"), "namespace": dyn(variables.ns)}),
             "roleRef": dyn({"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "krateo-sandbox-runner"}),
+{{- if $real }}
+            "subjects": dyn([dyn({"kind": "ServiceAccount", "name": "sandbox-runner-" + variables.runId, "namespace": {{ $sbx | quote }}})])
+          }
+{{- range $name, $spec := (include "blueprint-sandbox.runNetworkPolicies" . | fromYaml) }},
+          {
+            "apiVersion": dyn("networking.k8s.io/v1"),
+            "kind": dyn("NetworkPolicy"),
+            "metadata": dyn({"name": dyn({{ $name | quote }}), "namespace": dyn(variables.ns)}),
+            "spec": {{ include "blueprint-sandbox.cel" $spec }}
+          }
+{{- end }}
+{{- else }}
             "subjects": dyn([dyn({"kind": "ServiceAccount", "name": "sandbox-runner", "namespace": {{ $sbx | quote }}})])
           }
+{{- end }}
         ]
+{{- if $real }}
+    # The ServiceAccount this run's Job runs as, and what it may do in {{ $sbx }}: the Role sandbox-runner, to set the
+    # reason on its own pod. Per run, so the runner of one run holds nothing in another run's namespace.
+    - name: runnerAccess
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("ServiceAccount"),
+            "metadata": dyn({"name": dyn("sandbox-runner-" + variables.runId), "namespace": dyn({{ $sbx | quote }}), "labels": dyn(variables.stamps)})
+          },
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("RoleBinding"),
+            "metadata": dyn({"name": dyn("sandbox-runner-" + variables.runId), "namespace": dyn({{ $sbx | quote }}), "labels": dyn(variables.stamps)}),
+            "roleRef": dyn({"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "sandbox-runner"}),
+            "subjects": dyn([dyn({"kind": "ServiceAccount", "name": "sandbox-runner-" + variables.runId, "namespace": {{ $sbx | quote }}})])
+          }
+        ]
+{{- end }}
     - name: job
       expression: >-
         [
@@ -164,7 +201,11 @@ spec:
               "template": dyn({
                 "metadata": dyn({"labels": dyn(variables.stamps)}),
                 "spec": dyn({
+{{- if $real }}
+                  "serviceAccountName": "sandbox-runner-" + variables.runId,
+{{- else }}
                   "serviceAccountName": "sandbox-runner",
+{{- end }}
                   "restartPolicy": "Never",
                   "securityContext": dyn({"runAsNonRoot": true, "runAsUser": dyn(100), "seccompProfile": dyn({"type": "RuntimeDefault"})}),
                   "containers": [dyn({
@@ -221,4 +262,7 @@ spec:
   generate:
     - expression: 'generator.Apply("", variables.namespace)'
     - expression: 'generator.Apply(variables.ns, variables.inNamespace)'
+{{- if $real }}
+    - expression: 'generator.Apply({{ $sbx | quote }}, variables.runnerAccess)'
+{{- end }}
     - expression: 'generator.Apply({{ $sbx | quote }}, variables.job)'

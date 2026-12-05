@@ -964,6 +964,142 @@
    },
    "result": "fail",
    "msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+  },
+  {
+   "name": "run-real-generates-per-run-account-policies-and-job",
+   "p": "run",
+   "real": true,
+   "user": "approver",
+   "result": "pass"
+  },
+  {
+   "name": "run-real-other-blueprint-and-uid",
+   "p": "run",
+   "real": true,
+   "bp": "api-gateway",
+   "uid": "11111111-2222-3333-4444-555555555555",
+   "digest": "sha256:cccc",
+   "requester": "bob",
+   "annotations": {
+    "krateo.io/requested-by": "bob",
+    "krateo.io/chart-digest": "sha256:cccc"
+   },
+   "result": "pass"
+  },
+  {
+   "name": "run-real-skip-request-without-chart-url",
+   "p": "run",
+   "real": true,
+   "annotations": {
+    "krateo.io/chart-url": null
+   },
+   "result": "skip"
+  },
+  {
+   "name": "reason-real-allow-run-account-own-pod",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "pass"
+  },
+  {
+   "name": "reason-real-deny-another-runs-account",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-of-another-run",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-run-account-on-another-pod",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-other-pod",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-the-shared-account",
+   "p": "reason",
+   "real": true,
+   "user": "runner-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-run-account-on-an-unlabelled-pod",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-own",
+   "labels": {},
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-run-account-relabelling-the-pod-as-another-run",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r2"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-approver",
+   "p": "reason",
+   "real": true,
+   "user": "approver",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-allow-pod-without-reason",
+   "p": "reason",
+   "real": true,
+   "user": "tenant",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "pass"
   }
  ]
 }

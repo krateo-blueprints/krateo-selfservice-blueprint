@@ -15,6 +15,13 @@ sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 for t in request-policy namespace-guard reason-guard run-policy writeback-policy teardown-policy; do
   helm template blueprint-sandbox "$work/chart" --show-only "templates/$t.yaml" > "$work/$t.yaml"
 done
+# The run policy and the reason guard again with runner.mode real (the per-run account, the run namespace's NetworkPolicies,
+# the real Job). The real mode needs the API server's and the denied ranges; these are documentation addresses (RFC 5737).
+for t in run-policy reason-guard; do
+  helm template blueprint-sandbox "$work/chart" --show-only "templates/$t.yaml" --set runner.mode=real \
+    --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' \
+    --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' > "$work/$t-real.yaml"
+done
 old='        resources: [jobs/status]'
 [ "$(grep -cxF "$old" "$work/writeback-policy.yaml")" = 1 ] || { echo "FAIL: the write-back must have exactly one 'jobs/status' trigger line"; exit 1; }
 while IFS= read -r line; do

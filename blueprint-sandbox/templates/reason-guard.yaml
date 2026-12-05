@@ -2,8 +2,8 @@
 The reason guard (docs/blueprint-sandbox.md, "Who can set the reason").
 
 The write-back reads the reason of a failed run from the annotation krateo.io/sandbox-reason on the runner's pod in
-{{ .Values.sandboxNamespace }}. The annotation can be set, changed or removed only by the runner's own service account
-AND only on the pod that account's token was issued to: Kubernetes records the pod in the request's user extra
+{{ .Values.sandboxNamespace }}. The annotation can be set, changed or removed only by the runner's own service account (in real mode the account of
+that run, sandbox-runner-<runId>, the run id being the pod's label) AND only on the pod that account's token was issued to: Kubernetes records the pod in the request's user extra
 (authentication.kubernetes.io/pod-name), so a token cannot be used on another pod, and the same account used from
 outside a pod carries no pod name. Nothing else can: not a tenant, not an approver, not a workload or hook of this chart
 (none writes pods), not Kyverno. Creating a pod with the annotation is refused for the same reason. Pods without the
@@ -53,10 +53,22 @@ spec:
     - name: oldReason
       expression: >-
         oldObject != null && has(oldObject.metadata) ? oldObject.metadata.?annotations[?"krateo.io/sandbox-reason"].orValue("") : ""
+{{- if eq .Values.runner.mode "real" }}
+    # The real runner's service account is per run: sandbox-runner-<runId>, the run id being the one the pod is labelled with.
+    - name: runId
+      expression: >-
+        object.metadata.?labels[?"krateo.io/sandbox-run-id"].orValue("")
+    - name: ownPod
+      expression: >-
+        variables.runId != ""
+        && request.userInfo.username == "system:serviceaccount:{{ .Values.sandboxNamespace }}:sandbox-runner-" + variables.runId
+        && request.userInfo.?extra[?"authentication.kubernetes.io/pod-name"].orValue([]) == [object.metadata.name]
+{{- else }}
     - name: ownPod
       expression: >-
         request.userInfo.username == "system:serviceaccount:{{ .Values.sandboxNamespace }}:sandbox-runner"
         && request.userInfo.?extra[?"authentication.kubernetes.io/pod-name"].orValue([]) == [object.metadata.name]
+{{- end }}
   validations:
     - expression: "variables.newReason == variables.oldReason || variables.ownPod"
       message: "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."

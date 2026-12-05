@@ -33,7 +33,9 @@ the Kyverno install. It is published as `oci://ghcr.io/krateo-blueprints/charts/
  krateo-sandbox-run             (GeneratingPolicy, as Kyverno's background controller)
    |-- Namespace bp-sbx-<runId>   stamps, Pod Security, TTL
    |   |-- ResourceQuota, LimitRange, NetworkPolicy default-deny, RoleBinding -> ClusterRole krateo-sandbox-runner
-   `-- Job krateo-sandbox/sandbox-runner-<runId>        (the stub runner)
+   |   `-- real runner only: NetworkPolicies allow-dns, allow-same-namespace, collector-egress-gateway
+   |-- real runner only: ServiceAccount sandbox-runner-<runId> and its RoleBinding, in krateo-sandbox
+   `-- Job krateo-sandbox/sandbox-runner-<runId>        (the stub runner, or the real one)
    v   the Job ends (Complete or Failed)
  krateo-sandbox-writeback       (MutatingPolicy, mutateExisting, as Kyverno's background controller)
    `-- one patch: krateo-system/blueprint-rollout   <blueprint>.last-test and <blueprint>.tested-digest
@@ -67,6 +69,7 @@ Install it after `blueprint-rollout`, with the same `approverGroups`, `recordNam
 | `podSecurity.enforce`, `.warn` | `baseline`, `restricted` | Pod Security labels of every run namespace |
 | `quota.hard`, `limitRange.*` | pods 20, 4 CPU, 8Gi, no load balancers or node ports, ... | the run's budget |
 | `runner.*`, `stubVerdict` | a curl image, 5 s; `pass` | the stub (see below) |
+| `networkPolicy.*`, `collector.gatewayNamespace` | no addresses; `kube-system`, `k8s-app: kube-dns`; `krateo-system` | real mode: the NetworkPolicies, see [Isolation in real mode](#isolation-in-real-mode). `apiServerCIDRs` and `egressDenyCIDRs` are required in real mode |
 | `runnerRules` | namespaced kinds, no `escalate`, no `bind`, no `networkpolicies` | the rules of ClusterRole `krateo-sandbox-runner` |
 
 ### What Kyverno must be allowed to do (RBAC)
@@ -78,7 +81,9 @@ grants.
 * **Background controller** (`rbac.kyverno.io/aggregate-to-background-controller`): create, update, patch and delete
   Namespaces and Jobs; get, list and watch the RoleBindings, NetworkPolicies, ResourceQuotas and LimitRanges it
   generates; and `bind` on ClusterRole `krateo-sandbox-runner`, by name. `bind` is what lets it create the runner's
-  RoleBinding without holding what the role grants, and it is granted to this controller only. Kyverno's own default
+  RoleBinding without holding what the role grants, and it is granted to this controller only. In real mode it also
+  holds create, update, patch, delete, get, list and watch on ServiceAccounts, and `bind` on Role `sandbox-runner`, by
+  name, for the per-run account. Kyverno's own default
   already lets it create, update, patch and delete RoleBindings, NetworkPolicies, ResourceQuotas, LimitRanges and
   ConfigMaps (the rollout ConfigMap included) and read Namespaces and ConfigMaps.
 * **Cleanup controller** (`rbac.kyverno.io/aggregate-to-cleanup-controller`): get, list, watch and delete Namespaces,
@@ -151,7 +156,9 @@ The run policy generates, as Kyverno's background controller:
 | Namespace `<prefix><runId>` | cluster | label `krateo.io/sandbox-run-id`, label `krateo.io/sandbox-blueprint`, annotation `krateo.io/blueprint` (the record name), annotation `krateo.io/tenant-username` (`tenantUsername`), annotations `krateo.io/chart-digest` and `krateo.io/requested-by`, label `cleanup.kyverno.io/ttl`, Pod Security labels |
 | ResourceQuota `sandbox-quota`, LimitRange `sandbox-limits` | run namespace | `quota.hard`, `limitRange.*` |
 | NetworkPolicy `default-deny` | run namespace | ingress and egress for every pod |
-| RoleBinding `sandbox-runner` | run namespace | ClusterRole `krateo-sandbox-runner` to ServiceAccount `krateo-sandbox/sandbox-runner` |
+| RoleBinding `sandbox-runner` | run namespace | ClusterRole `krateo-sandbox-runner` to ServiceAccount `krateo-sandbox/sandbox-runner` (real mode: to `krateo-sandbox/sandbox-runner-<runId>`) |
+| NetworkPolicies `allow-dns`, `allow-same-namespace`, `collector-egress-gateway` | run namespace | real mode only, see [Isolation in real mode](#isolation-in-real-mode) |
+| ServiceAccount `sandbox-runner-<runId>`, RoleBinding `sandbox-runner-<runId>` to Role `sandbox-runner` | `krateo-sandbox` | real mode only: what the Job runs as |
 | Job `sandbox-runner-<runId>` | `krateo-sandbox` | the runner, `backoffLimit: 0`, `activeDeadlineSeconds` |
 
 Every stamped value is computed by the policy from the stamped request. The **namespace guard**
@@ -222,7 +229,8 @@ The closed list of tokens after the fourth `;` of a Failed result, a constant fo
 # Set by the runner on its own pod (annotation krateo.io/sandbox-reason). The stub sets install:helm-failed and a malformed one.
 - install:helm-failed
 # Set by the real runner (runner.mode real, see "Runner"). <...> is a variable part, always lowercase.
-- preflight:name-mismatch
+- preflight:name-mismatch              # Chart.yaml's name or version differs from what was registered
+- preflight:not-a-chart                # the digest is not a single-layer Helm chart, or it is a library chart
 - preflight:cluster-scoped:<kind>/<name>
 - preflight:foreign-namespace:<kind>/<namespace>/<name>
 - preflight:networkpolicy:<name>
@@ -246,7 +254,8 @@ handler's own reason words.
 A runner's reason token is the annotation `krateo.io/sandbox-reason` on the runner's pod in `krateo-sandbox`. (It is on the
 pod, not on the Job: Kyverno keeps the generated Job in sync with its definition and reverts an annotation set on it.)
 `krateo-sandbox-reason`, a ValidatingPolicy on Pods of that namespace, refuses creating, changing or removing it for
-everyone except the `sandbox-runner` service account acting from the pod it was issued to: Kubernetes puts the pod's
+everyone except the runner's service account acting from the pod it was issued to (`sandbox-runner` for the stub, and
+`sandbox-runner-<runId>` in real mode, the run id being the one the pod is labelled with): Kubernetes puts the pod's
 name in the request's user extra (`authentication.kubernetes.io/pod-name`), and the policy compares it with the name of
 the pod being written. So the same account used from outside a pod, or with the token of another run's pod, is refused,
 and so is a tenant, an approver, Kyverno's background controller, and any workload of this chart (none writes pods). What
@@ -262,11 +271,58 @@ Refusal: `blueprint-sandbox: a runner's reason is set by that runner on its own 
 runs the runner image, `ghcr.io/krateo-blueprints/blueprint-sandbox-runner:<chart version>`. Switching a cluster to `real`
 is a deliberate step; this chart's tests prove the rendered Job, not a live run.
 
-What `real` does not yet change, and is stated so it is not assumed: the Job still runs as the shared
-`sandbox-runner` service account, the run namespace has only `default-deny` (the runner's own API access is not
-confined by a NetworkPolicy), and the verdict is still `sandbox-stub-verdict`. A per-run service account, the allow
-rules, and the telemetry verdict are later changes. A run in `real` mode therefore ends `Passed` or `Failed` by the
-runner's own reasons and the stubbed verdict.
+In `real` mode the run is confined (see [Isolation in real mode](#isolation-in-real-mode)). What `real` does not yet
+change, and is stated so it is not assumed: the verdict is still `sandbox-stub-verdict`; the telemetry verdict is a later
+change. A run in `real` mode therefore ends `Passed` or `Failed` by the runner's own reasons and the stubbed verdict.
+
+### Isolation in real mode
+
+**A service account per run.** The run policy generates `sandbox-runner-<runId>` in `krateo-sandbox` (the Job's pod can only
+use an account of its own namespace) and the Job runs as it. Nothing shared remains: in real mode the chart renders neither
+the `sandbox-runner` account nor its binding, so the runner of one run holds nothing in another run's namespace. It is
+deleted with the run by synchronization. The account is bound twice, by RoleBindings only:
+
+| where | to what | what it allows |
+|---|---|---|
+| `krateo-sandbox` | Role `sandbox-runner` | `get`, `patch` on pods: to set `krateo.io/sandbox-reason` on its own pod, which the reason guard confines to that pod |
+| the run namespace | ClusterRole `krateo-sandbox-runner` (a ClusterRole used through a RoleBinding grants nothing cluster-wide) | install the release and read readiness, in that namespace only |
+
+The ClusterRole's rules (value `runnerRules`): `*` on pods, pods/log, services, endpoints, configmaps, secrets,
+serviceaccounts, persistentvolumeclaims and events; `*` on deployments, statefulsets, daemonsets, replicasets, jobs,
+cronjobs, horizontalpodautoscalers, poddisruptionbudgets and ingresses; `create`, `get`, `list`, `watch`, `update`,
+`patch`, `delete` on roles and rolebindings. Not granted: any verb on `networkpolicies` (the runner cannot delete the run's
+`default-deny`), `escalate` or `bind`, `pods/exec`, resourcequotas, limitranges, namespaces, nodes, CRDs, ClusterRoles, and
+anything cluster-scoped; the only cluster-scoped call the runner makes is API discovery, which every authenticated identity
+may make. Secrets are `*` because Helm stores its release in Secrets of the release's namespace and a chart has its own;
+that is confined to the run namespace. Kyverno's background controller is given the verbs to generate the account and
+`bind` on Role `sandbox-runner` (and on the ClusterRole), so it binds them without holding what they grant.
+
+**NetworkPolicies of the run namespace**, on top of `default-deny` (ingress and egress), generated by the run policy:
+
+| policy | selects | allows |
+|---|---|---|
+| `allow-dns` | every pod | egress to the DNS pods (`networkPolicy.dnsNamespace`, `dnsPodLabels`) and to each `networkPolicy.dnsCIDRs`, on UDP and TCP 53 |
+| `allow-same-namespace` | every pod | ingress from and egress to the run's own pods, on any port: the blueprint's components, and its adapter reaching `sandbox-collector` |
+| `collector-egress-gateway` | the collector's pods (`app.kubernetes.io/name: opentelemetry-collector`, `app.kubernetes.io/instance: sandbox-collector`) | egress to the telemetry gateway, on TCP of `collector.gatewayEndpoint`'s port (4317) |
+
+The gateway's pods are selected by `collector.gatewayNamespace` and the label `app.kubernetes.io/component:
+krateo-otel-gateway`, which otel-collector-gateway publishes as a contract, and by nothing else: never by a Helm release
+name, which the chart does not fix.
+
+**The runner's own NetworkPolicy** (`sandbox-runner`, in `krateo-sandbox`). The runner's pod is in `krateo-sandbox`, not in
+the run namespace, so the run's `default-deny` does not confine it. The policy selects every pod that carries the run-id
+label: no ingress; egress to DNS (as above), to `networkPolicy.apiServerCIDRs` on `networkPolicy.apiServerPorts` (443 and
+6443), and TCP 443 to every address except `networkPolicy.egressDenyCIDRs`, which reaches anonymous registries and nothing
+in the cluster, the cloud metadata server included; `networkPolicy.allowCIDRs` adds destinations on any TCP port (a test's
+plain-HTTP registry).
+
+Every address is a value and none has a default, because the right ranges are the cluster's. `apiServerCIDRs` and
+`egressDenyCIDRs` are required: in real mode the chart refuses to render without them (the egress deny list must name the
+private ranges, the link-local range that holds the metadata server, and the cluster's pod, service and node ranges).
+`dnsCIDRs` is for clusters where a node-local DNS cache answers on the node and the pod selector alone breaks DNS.
+
+A blueprint that ships its own NetworkPolicy is refused up front (`preflight:networkpolicy:<name>`) and the runner could not
+create one anyway.
 
 ### Inputs
 
@@ -295,11 +351,14 @@ Nothing is written to the cluster before step 4.
    layer digest (otherwise `preflight:digest-moved`). The version tag is then looked up and must still resolve to the
    same digest (otherwise `preflight:digest-moved`): tenants install by the approved version, so a tag that moved means
    what was tested is not what would be installed. A tag that no longer exists is not drift and is recorded. A
-   manifest that is not a single-layer Helm chart is `preflight:name-mismatch`. 404, 401 and 403 are
+   manifest that is not a single-layer Helm chart (or is not JSON, or has a chart layer outside the size bound) is
+   `preflight:not-a-chart`. 404, 401 and 403 are
    `preflight:pull:digest-not-found` (an anonymous client cannot tell a missing package from a private one). A timeout,
    429 or 5xx is retried three times and then ends the run with no reason (`runner-failed`): it says nothing about the chart.
 2. **Identity, values, render, classify.** `Chart.yaml` must name the last segment of the URL, at the stamped version,
-   and be an application chart (`preflight:name-mismatch`). The values are the chart's `values.yaml` under its
+   (`preflight:name-mismatch`; the token means only that, so a reader of it knows it is the registered name or version that
+   is wrong), and be an application chart, not a library chart (`preflight:not-a-chart`, which is also what an archive that
+   does not load as a Helm chart, or has no `Chart.yaml`, is; it is checked first). The values are the chart's `values.yaml` under its
    optional `sandbox-values.yaml` (at most 64 KiB), plus `global.compositionId` set to the run id, which no chart may
    choose. A failure is `preflight:sandbox-values:<why>`: `not-yaml`, `not-a-map`, `oversize`, or `schema` (the merged
    values fail `values.schema.json`, including the chart's own defaults with no `sandbox-values.yaml`). The chart is
@@ -409,7 +468,7 @@ Three independent layers:
 |---|---|
 | the runner Job's script (ConfigMap `sandbox-runner-stub`): sleeps, sets `krateo.io/sandbox-reason` on its own pod, exits; a blueprint named `*-fail` exits 1 with `install:helm-failed`, `*-badreason` exits 1 with a malformed reason, `*-hang` sleeps past the deadline | the runner image: pull at the chart digest, preflight, install into the run namespace, readiness, descriptor. It exists (`runner.mode: real`, see [Runner](#runner)); the stub stays the default until it is proven on a live cluster |
 | the verdict: ConfigMap `sandbox-stub-verdict` (`verdict: pass` or `fail`, value `stubVerdict`), read by the variable **`verdictInput`** of the write-back policy | the platform's telemetry verdict of the run. **That variable, and only it, is the seam.** |
-| the default `default-deny` NetworkPolicy alone | the allow rules (DNS, the run's own pods, the telemetry collector) |
+| the default `default-deny` NetworkPolicy alone, and the shared `sandbox-runner` service account | in `runner.mode: real`: the allow rules (DNS, the run's own pods, the telemetry collector), the runner's own NetworkPolicy and a service account per run, see [Isolation in real mode](#isolation-in-real-mode) |
 
 Not in the stub layer, and not claimed: the telemetry path, the `krateo.blueprint` stamp the gateway reads from the
 namespace (the annotation is stamped; the gateway reads it once it is installed), the CompositionDefinition conformance

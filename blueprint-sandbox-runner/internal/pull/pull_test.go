@@ -217,7 +217,7 @@ func TestPullRefusals(t *testing.T) {
 				"config": map[string]any{"mediaType": ChartConfigMediaType},
 				"layers": []any{l, l},
 			}, "1.4.2")
-		}, reason.NameMismatch},
+		}, reason.NotAChart},
 		{"not a helm chart (image config)", func(r *fakeRegistry) (string, string) {
 			ld := Sum(chartBytes)
 			r.blobs[ld] = chartBytes
@@ -225,13 +225,13 @@ func TestPullRefusals(t *testing.T) {
 				"config": map[string]any{"mediaType": "application/vnd.oci.image.config.v1+json"},
 				"layers": []any{map[string]any{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": ld, "size": len(chartBytes)}},
 			}, "1.4.2")
-		}, reason.NameMismatch},
+		}, reason.NotAChart},
 		{"manifest is not JSON", func(r *fakeRegistry) (string, string) {
 			body := []byte("<html>")
 			d := Sum(body)
 			r.manifests[d] = body
 			return "1.4.2", d
-		}, reason.NameMismatch},
+		}, reason.NotAChart},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
