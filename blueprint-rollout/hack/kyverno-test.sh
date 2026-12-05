@@ -32,8 +32,17 @@ while IFS= read -r line; do
   if [ "$line" = "$old" ]; then printf '%s\n' "$rnew"; else printf '%s\n' "$line"; fi
 done < "$work/record-native.yaml" > "$work/record-previous.yaml"
 [ "$(diff "$work/record-native.yaml" "$work/record-previous.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the injected record policy differs from the render by more than one line"; exit 1; }
+# The image index guard (templates/image-index-policy.yaml): the same single `previous` variable; its mocked
+# previous index is ConfigMap previous-index in the record namespace.
+helm template blueprint-rollout "$work/chart" --show-only templates/image-index-policy.yaml > "$work/index-native.yaml"
+inew="      expression: 'dyn(resource.Get(\"v1\", \"configmaps\", \"${rns}\", \"previous-index\"))'"
+[ "$(grep -cxF "$old" "$work/index-native.yaml")" = 1 ] || { echo "FAIL: the index policy must have exactly one 'previous' expression"; exit 1; }
+while IFS= read -r line; do
+  if [ "$line" = "$old" ]; then printf '%s\n' "$inew"; else printf '%s\n' "$line"; fi
+done < "$work/index-native.yaml" > "$work/index-previous.yaml"
+[ "$(diff "$work/index-native.yaml" "$work/index-previous.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the injected index policy differs from the render by more than one line"; exit 1; }
 # Not `kyverno version | head -1`: head exits after one line and, under pipefail, kyverno's SIGPIPE
 # on its next write fails the script with 141. Read all of it, print the first line.
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
 mkdir "$work/cases"
-python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work/policy-native.yaml" "$work/policy-previous.yaml" "$work/cases" "$work/record-native.yaml" "$work/record-previous.yaml"
+python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work/policy-native.yaml" "$work/policy-previous.yaml" "$work/cases" "$work/record-native.yaml" "$work/record-previous.yaml" "$work/index-native.yaml" "$work/index-previous.yaml"
