@@ -9,6 +9,8 @@ data:
 {{ .Files.Get "files/trial-reaper.sh" | indent 4 }}
   trial-teardown.sh: |
 {{ .Files.Get "files/trial-teardown.sh" | indent 4 }}
+  llm-credit.py: |
+{{ .Files.Get "files/llm-credit.py" | indent 4 }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -64,6 +66,10 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "create", "patch"]
+  # Credit state transitions and unreadable-spend warnings (credits.enabled).
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -92,7 +98,7 @@ spec:
     metadata:
       labels: { app: trial-reaper }
       annotations:
-        checksum/scripts: {{ printf "%s%s" (.Files.Get "files/trial-reaper.sh") (.Files.Get "files/trial-teardown.sh") | sha256sum }}
+        checksum/scripts: {{ printf "%s%s%s" (.Files.Get "files/trial-reaper.sh") (.Files.Get "files/trial-teardown.sh") (.Files.Get "files/llm-credit.py") | sha256sum }}
     spec:
       serviceAccountName: trial-reaper
       securityContext:
@@ -110,6 +116,20 @@ spec:
             - { name: TENANT_NS_PREFIX, value: {{ .Values.tenantNamespacePrefix | quote }} }
             - { name: TENANT_LABEL, value: {{ .Values.tenantLabel | quote }} }
             - { name: CREDIT_NS, value: {{ .Values.creditNamespace | quote }} }
+            {{- with .Values.credits }}
+            - { name: CREDITS_ENABLED, value: {{ .enabled | quote }} }
+            {{- if .enabled }}
+            - { name: CREDIT_TRIAL_USD, value: {{ .trialUsd | quote }} }
+            - { name: CREDIT_STANDARD_MONTHLY_USD, value: {{ .standardMonthlyUsd | quote }} }
+            - { name: CLICKHOUSE_URL, value: {{ .clickhouse.url | quote }} }
+            - { name: CLICKHOUSE_TABLE, value: {{ .clickhouse.table | quote }} }
+            - { name: CLICKHOUSE_TIMEOUT, value: {{ .clickhouse.timeoutSeconds | quote }} }
+            - name: CLICKHOUSE_USER
+              valueFrom: { secretKeyRef: { name: {{ .clickhouse.credentialsSecret.name | quote }}, key: {{ .clickhouse.credentialsSecret.userKey | quote }}, optional: true } }
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .clickhouse.credentialsSecret.name | quote }}, key: {{ .clickhouse.credentialsSecret.passwordKey | quote }}, optional: true } }
+            {{- end }}
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:

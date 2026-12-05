@@ -39,6 +39,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [release](./release.md) — how a tag ships the chart to GHCR.
 - [tenant-access](./tenant-access.md): the `tenant-access` platform chart, which lets a tenant
   read (own namespace only, never Secrets) the resources its composition manages.
+- [llm-credits](./llm-credits.md): USD LLM credits: the trial-reaper computes each tenant's spend against its plan allowance, writes llm-credit-state, and the gateway key carries the suspension (HTTP 402).
 - [log-shipper](./log-shipper.md): the per-tenant log shipper: each child's pod logs into its own
   ClickHouse, with one stock otel-collector DaemonSet per child in a shared namespace; off by default
 - [tenant-capacity](./tenant-capacity.md): the `tenant-capacity` platform chart, which refuses a
