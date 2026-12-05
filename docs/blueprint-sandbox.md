@@ -277,6 +277,12 @@ Not in this layer, and not claimed: installing the blueprint, the telemetry path
 gateway reads from the namespace (the annotation is stamped; nothing reads it yet), cluster-scoped object
 classification, `sandbox-values.yaml`, the CompositionDefinition conformance stage.
 
+### For the next layer: the per-run collector
+
+This layer deploys no collector. When the runner installs the per-run `sandbox-collector` (the otel-collector-daemonset
+chart in `mode: deployment`), from otel-collector-daemonset 0.1.44 it must set `opentelemetry-collector.priorityClassName: ""`
+in that install's values, or the render fails naming that value.
+
 ## Measured on Kyverno 1.19.2 (chart 3.9.2)
 
 * A MutatingPolicy with `mutateExisting` accepts a trigger on `jobs/status`, a target pinned by `resourceNames`, and an
