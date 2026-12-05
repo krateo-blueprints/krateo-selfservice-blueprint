@@ -10,14 +10,14 @@ on:
       - retracted-versions.yaml
       - .github/scripts/check-retracted-versions.py
       - .github/workflows/check-retracted-versions.yaml
-      - */Chart.yaml
+      - "*/Chart.yaml"
   push:
     branches: [main]
     paths:
       - retracted-versions.yaml
       - .github/scripts/check-retracted-versions.py
       - .github/workflows/check-retracted-versions.yaml
-      - */Chart.yaml
+      - "*/Chart.yaml"
   workflow_dispatch:
 
 permissions:
