@@ -156,6 +156,14 @@ expect "$ok/$ae" "1/1" "two concurrent requests for web: one is created, the oth
 o=$(A -n krateo-sandbox create cm run-web --from-literal=blueprint=web 2>&1); contains "$o" "already exists" "a later request while the run lives is refused as AlreadyExists (HTTP 409)"
 A -n krateo-sandbox create cm run-web-fail --from-literal=blueprint=web-fail >/dev/null
 A -n krateo-sandbox create cm run-web-badreason --from-literal=blueprint=web-badreason >/dev/null
+# Diagnostic (informational): catch the failing Jobs while they exist and print their annotations and conditions.
+for _ in $(seq 1 60); do
+  J=$(k -n krateo-sandbox get jobs -o json 2>/dev/null | python3 -c "
+import json,sys
+for j in json.load(sys.stdin)['items']:
+    c=[x['type'] for x in j.get('status',{}).get('conditions',[]) if x['status']=='True']
+    if 'Failed' in c: print(j['metadata']['name'], json.dumps(j['metadata'].get('annotations')), c, json.dumps(j['metadata'].get('labels',{}).get('krateo.io/sandbox-blueprint')))")
+  [ -n "$J" ] && { echo "      diag failed jobs: $J"; break; }; sleep 1; done
 RID=$(RID_OF web); NS="bp-sbx-$RID"
 expect "$(printf %s "$RID" | wc -c | tr -d ' ')" 13 "the run id is r + 12 hex digits of the request's UID ($RID)"
 waitFor 60 k get ns "$NS" && pass "run namespace $NS generated" || fail "run namespace $NS"
