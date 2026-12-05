@@ -17,7 +17,8 @@ cleanup() { kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 
 trap cleanup EXIT
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 
-free_kb="$(docker run --rm --entrypoint df "$node_image" -Pk /var/lib/docker 2>/dev/null | awk 'NR==2{print $4}')"
+docker pull -q "$node_image" >/dev/null
+free_kb="$(docker run --rm --entrypoint df "$node_image" -Pk / | awk 'NR==2{print $4}')"; echo "free in the container runtime: ${free_kb} KiB"
 [ -n "$free_kb" ] && [ "$free_kb" -ge $((10 * 1024 * 1024)) ] || { echo "FAIL: less than 10 GiB free in the container runtime (${free_kb:-unknown} KiB)"; exit 1; }
 
 cp -R "$here" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
