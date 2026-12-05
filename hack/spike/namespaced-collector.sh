@@ -115,7 +115,7 @@ echo "helm release manifest kinds: $(helm -n "$NS" get manifest sandbox-collecto
 echo "helm-annotated cluster objects (meta.helm.sh/release-name=sandbox-collector): $(for k in $(cat "$WORK/cl-list.txt"); do kubectl get "$k" -o json 2>/dev/null | jq -r --arg k "$k" '.items[]? | select(.metadata.annotations["meta.helm.sh/release-name"]=="sandbox-collector") | "\($k)/\(.metadata.name)"'; done | head -3)"
 
 step "2f. Control: the identity override is real (a release that needs a ClusterRole is refused for the SA)"
-out=$(helm install sandbox-collector-ctl "$WORK/chart.tgz" -n "$NS" -f "$WORK/values.yaml" --set opentelemetry-collector.presets.kubernetesAttributes.enabled=true --set opentelemetry-collector.clusterRole.create=true --kube-as-user "$AS" 2>&1); rc=$?
+out=$(helm install sandbox-collector-ctl "$WORK/chart.tgz" -n "$NS" -f "$WORK/values.yaml" --set opentelemetry-collector.presets.kubernetesAttributes.enabled=true --set opentelemetry-collector.clusterRole.create=true --set opentelemetry-collector.fullnameOverride=ctl-collector --kube-as-user "$AS" 2>&1); rc=$?
 echo "$(trim 500 <<<"$out")"
 [ "$rc" -ne 0 ] && grep -qi 'forbidden' <<<"$out" && pass "helm as the SA is Forbidden from creating the ClusterRole (so the success above was under the namespaced identity)" || fail "control install was not refused as forbidden (rc=$rc)"
 echo "leftover cluster objects of the refused control: $(kubectl get clusterrole,clusterrolebinding -o name | grep -c sandbox-collector-ctl)"

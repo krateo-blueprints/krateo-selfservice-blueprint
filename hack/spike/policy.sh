@@ -112,7 +112,7 @@ $seam
     # Spike only: what http.Get handed back, so the result can be read from the ConfigMap.
     - name: diag
       expression: >-
-        variables.verdictInput == null ? "null" : string(type(variables.verdictInput))
+        variables.verdictInput == null ? "null" : type(variables.verdictInput) == map ? "map" : type(variables.verdictInput) == string ? "string" : type(variables.verdictInput) == list ? "list" : "other"
     - name: lastTest
       expression: >-
         variables.passed ? "Passed;" + variables.runId + ";" + variables.finishedAt
