@@ -120,3 +120,43 @@ The values schema rejects unknown fields.
   no cap, the refusal at capacity, updates at capacity, that deleting frees a slot, and that
   invalid values fail closed. It also runs a mutation check: an inverted or audit-only
   policy must let the refused create through.
+
+## Unique instance names
+
+`spec.instanceName` is the platform-wide identity of an instance, but nothing made it unique: the CRD only
+constrains its shape, and a `SelfserviceKrateo` is namespaced, so the same name in two namespaces is accepted.
+The parent LLM gateway key Secret `<instanceName>-llm-client-key` and the budget alert `llm-budget-<instanceName>`
+(both in `krateo-system`), the hostname `<instanceName>.<domain>` and the `tenant` the gateway attributes LLM spend
+to are all named from it, so a duplicate overwrites the first instance's key (it gets 401) and merges the two
+tenants' spend.
+
+The chart also renders **ValidatingPolicy `krateo-instance-name-unique`** (`instanceNameUnique.enabled`, default on):
+
+- **CREATE** is refused when any `SelfserviceKrateo` in any namespace, at the request's version, already has the same
+  `spec.instanceName`. An object being deleted still counts (its key and hostname exist until it is gone). The
+  message names the instanceName the caller sent and never the other instance's namespace or name.
+- **UPDATE** is refused when `spec.instanceName` changes or is removed. Setting it on an object that had none is
+  allowed. An update that leaves it alone is never refused, so an already existing duplicate is not frozen.
+- The selfservice CRD schema carries the same immutability as a CEL transition rule, so the API server refuses a
+  rename even without Kyverno.
+
+It fails closed like the capacity policy: if Kyverno is down or the list errors, the create is refused.
+
+**Concurrency.** Admission is not serialized. Two creates of the same new name evaluated at the same instant both see
+none and both pass. This is documented, not worked around; the proof is that a later create is refused, and a duplicate
+that slipped through shows in the check below.
+
+**Before enabling, check for existing duplicates (read-only).** It lists each name used more than once, with how many:
+
+```
+kubectl get selfservicekrateoes.composition.krateo.io -A -o json \
+  | jq -r '[.items[].spec.instanceName // empty] | group_by(.) | map(select(length > 1)) | .[] | "\(.[0]) x\(length)"'
+```
+
+An empty output means none. To find where a name is used, `kubectl get selfservicekrateoes.composition.krateo.io -A
+-o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,INSTANCE:.spec.instanceName`. Resolve a duplicate by
+creating a new instance under a new name and deleting the old one; renaming in place is refused.
+
+Proof: `tenant-capacity/hack/instance-name-proof.sh` (CI: `.github/workflows/instance-name-unique.yaml`) runs the red
+and green paths against real Kyverno on kind, and a mutant with the check inverted.
+
