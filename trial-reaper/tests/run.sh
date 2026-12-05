@@ -165,7 +165,7 @@ check "no error counted on a clean pass" '[ "$(errors 503)" = 0 ] && [ ! -e "$WO
 echo "# 13 fail closed: any non-200 or a non-USD unit changes nothing, counts an error, raises an Event"
 for case in 'status 503 503' 'status 500 500' 'status 409 409' 'unit EUR unit'; do
   set -- $case; kind="$1"; val="$2"; code="$3"
-  if [ "$kind" = status ]; then sb "{\"status\":$val,\"records\":{}}"; else sb "{\"unit\":\"$val\",\"records\":{\"alice\":[],\"bob\":[]}}"; fi
+  if [ "$kind" = status ]; then sb "{\"status\":$val,\"records\":{}}"; else sb "{\"unit\":\"$val\",\"records\":{\"alice\":[{\"start\":\"2026-12-02T00:00:00Z\",\"usd\":1}],\"bob\":[{\"start\":\"2026-12-02T00:00:00Z\",\"usd\":1}]}}"; fi
   : > "$FAKE_LOG"; was="$(errors "$code")"
   credit $NOW
   check "[$code] suspended tenant stays suspended, active tenant is not suspended" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-b state)" = active ]'

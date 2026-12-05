@@ -9,7 +9,7 @@ CONFIG:
    "readers": {"<username>": ["llm_cost_usd"] | "*"},               # not listed / wrong metric -> 403
    "records": {"<tenant>": [{"start": "RFC3339", "usd": 1.5, "metric": "llm_cost_usd", "source": "gateway", "unit": "USD"}]},
    "status": 500,        # optional: answer every authenticated read with this status
-   "unit": "EUR"}        # optional: override the unit of the answer
+   "unit": "EUR"}        # optional: override the unit of an answer with records (an empty range has unit "", as showback 0.4.0)
 
 GET /v1/usage/sum takes EXACTLY tenant, metric, source, from, to (RFC 3339 UTC); anything else is 400.
 It sums the records of the tenant, metric and source whose window START is in [from, to) and answers
@@ -66,7 +66,7 @@ def make_server(get_config, log_fn, port=0):
                     if r.get("metric", "llm_cost_usd") == q["metric"] and r.get("source", "gateway") == q["source"]
                     and lo <= ts(r["start"]) < hi]
             self.reply(200, {"tenant": q["tenant"], "metric": q["metric"], "source": q["source"], "from": q["from"], "to": q["to"],
-                             "quantity": sum(r["usd"] for r in rows), "unit": cfg.get("unit", "USD"), "records": len(rows)})
+                             "quantity": sum(r["usd"] for r in rows), "unit": cfg.get("unit", "USD") if rows else "", "records": len(rows)})
     return HTTPServer(("127.0.0.1", port), H)
 
 

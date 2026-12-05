@@ -209,8 +209,15 @@ class Showback(unittest.TestCase):
             self.assertEqual(self.code(), str(status))
 
     def test_a_unit_other_than_usd_is_an_error(self):
+        self.cfg["records"] = {"alice": [self.rec("2026-11-20T00:00:00Z", 1)]}
         self.cfg["unit"] = "EUR"
         self.assertEqual(self.code(), "unit")
+        self.cfg["unit"] = "usd"  # showback documents the unit in lower case; the comparison ignores case
+        self.assertEqual(self.spend(), 1.0)
+
+    def test_an_empty_range_answers_unit_empty_and_is_a_real_zero(self):
+        # showback 0.4.0: no records -> unit "", records 0, quantity 0. Not a unit error: verified zero spend.
+        self.assertEqual(self.spend(), 0.0)
 
     def test_unreadable_bodies_and_missing_inputs_are_errors(self):
         self.assertEqual(self.code(env=dict(self.env, SHOWBACK_URL="http://127.0.0.1:1")), "network")

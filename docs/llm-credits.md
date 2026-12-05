@@ -86,7 +86,8 @@ Authorization: Bearer <projected ServiceAccount token, audience showback>
 
 showback sums the raw ledger: a record counts when its window start lies in `[from, to)`, duplicates are removed
 (FINAL), rows with no price are counted, the range is at most 400 days, and a mix of units is a 409. The reaper uses the
-`quantity` of the answer, which must have `unit` `USD`. The owner is the namespace label `krateo.io/tenant-user`, the
+`quantity` of the answer, whose `unit` must be USD (compared ignoring case: showback documents `usd`). A range with no records at all
+answers `records: 0`, `quantity: 0` and an empty unit: that is a verified zero, not a unit error. The owner is the namespace label `krateo.io/tenant-user`, the
 same one the chart renders as `owner` on the key; a tenant namespace without it is skipped with a log line, not metered.
 
 ### Authentication: the `auth.readers` entry

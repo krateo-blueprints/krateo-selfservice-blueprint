@@ -179,10 +179,12 @@ def showback_spend(owner, start, now, env=os.environ):
         raise Unavailable("showback answered HTTP %d" % status, status)
     try:
         d = json.loads(body)
-        unit, qty = d["unit"], float(d["quantity"])
+        unit, qty, records = d["unit"], float(d["quantity"]), d.get("records")
     except (ValueError, KeyError, TypeError):
         raise Unavailable("showback returned an unreadable answer", "body")
-    if unit != "USD":
+    if records == 0 and qty == 0:
+        return 0.0  # a range with no records has no unit (showback answers ""): a real, verified zero
+    if not isinstance(unit, str) or unit.upper() != "USD":
         raise Unavailable("showback answered unit %r, not USD" % (unit,), "unit")
     if qty != qty or qty < 0:
         raise Unavailable("showback returned an impossible quantity", "body")
