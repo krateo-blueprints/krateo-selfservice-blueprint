@@ -93,7 +93,8 @@ jobs:
           set -euo pipefail
           helm lint --strict blueprint-rollout
           helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 3 ]
+          [ "$(grep -cx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           grep -qx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml"
           grep -qx 'kind: Namespace' "$RUNNER_TEMP/blueprint-rollout.yaml"
       # Authoritative. blueprint-rollout's ValidatingPolicy, as rendered, against the same kyverno CLI: one case
