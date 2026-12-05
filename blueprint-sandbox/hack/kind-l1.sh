@@ -64,11 +64,38 @@ lastcol() { rollout "$1" | cut -d';' -f2; }
 rollout() { k -n krateo-system get cm blueprint-rollout --show-managed-fields -o json | python3 -c "import json,sys;print(json.load(sys.stdin).get('data',{}).get(sys.argv[1],''))" "$1"; }
 runs_left() { k get ns -o name | grep -c '^namespace/bp-sbx-' ; }
 
+# Kyverno is ready when it SERVES, not when `helm --wait` returns: every controller is rolled out, the admission service has
+# a ready endpoint, and the policy-validation webhook answers a server-side dry run. Each wait is bounded and FAILs by name.
+policy_probe() {   # policy_probe VALID|INVALID: server-side dry run of a trivial ValidatingPolicy
+  local expr=true; [ "$1" = INVALID ] && expr='object.foo(('
+  cat <<YAML | k apply --dry-run=server -f - 2>&1
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata: {name: readiness-probe}
+spec:
+  validationActions: [Audit]
+  matchConstraints: {resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [configmaps]}]}
+  validations: [{expression: "$expr", message: "probe"}]
+YAML
+}
+kyverno_ready() {
+  local d t0=$SECONDS
+  for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do
+    k -n kyverno rollout status "deployment/$d" --timeout=180s >/dev/null 2>&1 && pass "$d is rolled out" || { fail "$d did not roll out within 180s"; return 1; }
+  done
+  waitFor 90 eq true bash -c "kubectl --kubeconfig $KC --context $CTX -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o jsonpath='{.items[*].endpoints[*].conditions.ready}' | grep -q true && echo true" \
+    && pass "kyverno-svc has a ready endpoint" || { fail "kyverno-svc has no ready endpoint within 180s"; return 1; }
+  local n=0 out
+  until out=$(policy_probe VALID); do n=$((n+1)); [ $((SECONDS-t0)) -lt 240 ] || { fail "the policy-validation webhook did not answer within 240s: $(head -c 300 <<<"$out")"; return 1; }; sleep 2; done
+  pass "the policy-validation webhook answers a server-side dry run of a valid policy (after $n refused probes)"
+  out=$(policy_probe INVALID); contains "$out" "denied the request" "the same probe with an invalid policy is refused by Kyverno's webhook (it validates, it does not just answer)"
+}
 step "0. The cluster and what is installed (no local build: charts from the registry and this tree)"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
 [ "$(k config current-context)" = "$CTX" ] && pass "context $CTX, kubeconfig $KC" || fail "context"
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2 (app $(k -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://'))" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
+kyverno_ready || exit 1
 h upgrade --install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-rollout --version 0.2.89 -n kyverno --wait > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout 0.2.89 from the registry" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
 k create ns krateo-system >/dev/null 2>&1; k -n krateo-system create cm blueprint-rollout >/dev/null
