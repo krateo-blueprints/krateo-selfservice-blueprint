@@ -196,7 +196,7 @@ expect "$(rollout web.last-test)" "$LT" "last-test is unchanged after the forger
 # Diagnostic (informational): every runner pod now, and the log of each one that did not succeed.
 sleep 8
 k -n krateo-sandbox get pods -o wide 2>&1 | sed 's/^/      diag pods: /'
-for p in $(k -n krateo-sandbox get pods -o name 2>/dev/null); do ph=$(k -n krateo-sandbox get "$p" -o jsonpath='{.status.phase}'); [ "$ph" = Succeeded ] || { echo "      diag $p ($ph) env/log:"; k -n krateo-sandbox logs "$p" --tail=15 2>&1 | sed 's/^/        /'; }; done
+for p in $(k -n krateo-sandbox get pods -o name 2>/dev/null); do ph=$(k -n krateo-sandbox get "$p" -o jsonpath='{.status.phase}'); [ "$ph" = Succeeded ] || { echo "      diag $p ($ph) env/log:"; k -n krateo-sandbox get "$p" -o jsonpath='{.status.containerStatuses[0].state}{"\n"}{.metadata.annotations}{"\n"}' 2>&1 | sed 's/^/        /'; k -n krateo-sandbox logs "$p" --all-containers --tail=15 2>&1 | sed 's/^/        log: /'; }; done
 step "6. Failure results (stub flows web-fail and web-badreason ran with web), and Approve"
 for b in web-fail web-badreason; do waitFor 90 filled rollout $b.last-test || true; done
 r1=$(RID_OF web-fail 2>/dev/null); LTF=$(rollout web-fail.last-test); LTB=$(rollout web-badreason.last-test)
