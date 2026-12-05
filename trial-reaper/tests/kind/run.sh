@@ -30,9 +30,9 @@ cp -R "$ROOT/trial-reaper" "$WORK/reaper"; cp -R "$ROOT/chart" "$WORK/chart"
 sed -i "s/CHART_VERSION/0.0.0-ci/" "$WORK/reaper/Chart.yaml" "$WORK/chart/Chart.yaml"
 
 # --- ClickHouse (showback's store) and showback 0.3.0, the published chart
-ADMIN_PW="$(openssl rand -hex 16)"; echo "::add-mask::$ADMIN_PW"
+# showback 0.3.0's price dictionary reads its own table as the ClickHouse `default` user, so the test store runs
+# with the default user open (CLICKHOUSE_SKIP_USER_SETUP, a throwaway cluster-internal ClickHouse, nothing in it but test rows).
 kubectl create namespace $NS
-kubectl -n $NS create secret generic ch-admin --from-literal=password="$ADMIN_PW"
 kubectl apply -f - <<YAML
 apiVersion: v1
 kind: Service
@@ -53,10 +53,7 @@ spec:
         - name: clickhouse
           image: clickhouse/clickhouse-server:26.8.36.3-alpine
           env:
-            - {name: CLICKHOUSE_USER, value: admin}
-            - {name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1"}
-            - name: CLICKHOUSE_PASSWORD
-              valueFrom: {secretKeyRef: {name: ch-admin, key: password}}
+            - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
           ports: [{containerPort: 8123}, {containerPort: 9000}]
           readinessProbe: {httpGet: {path: /ping, port: 8123}, periodSeconds: 2}
           volumeMounts: [{name: data, mountPath: /var/lib/clickhouse}]
@@ -67,8 +64,7 @@ YAML
 kubectl -n $NS rollout status statefulset/clickhouse --timeout=300s
 kubectl -n $NS create serviceaccount seeder
 helm install showback oci://ghcr.io/krateo-platformops/charts/showback --version "$SHOWBACK_VERSION" -n $NS \
-  --set clickhouse.address=clickhouse.$NS.svc:9000 --set clickhouse.username=admin \
-  --set clickhouse.existingSecret=ch-admin --set clickhouse.existingSecretKey=password \
+  --set clickhouse.address=clickhouse.$NS.svc:9000 \
   --set "auth.writers[0].user=system:serviceaccount:$NS:seeder" --set "auth.writers[0].sources={gateway}" --set "auth.writers[0].admin=true"
 kubectl -n $NS rollout status deploy/showback --timeout=300s
 kubectl -n $NS port-forward svc/showback 18080:8080 >/dev/null 2>&1 & PF=$!
