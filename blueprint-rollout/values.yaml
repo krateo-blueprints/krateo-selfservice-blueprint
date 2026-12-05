@@ -23,6 +23,10 @@ createRecordNamespace: true
 # supplies the names of its own components here, so a blueprint cannot shadow one.
 reservedNames: []
 
+# A read-only ConfigMap in recordNamespace the portal reads (key approverGroups, a JSON array), rendered from
+# approverGroups below so the policies and the portal share one source. The portal needs `get` on this name only.
+settingsName: blueprint-rollout-settings
+
 # Groups whose members may change a blueprint's stage or tenants, and approve a blueprint version (any group in the list is enough).
 approverGroups:
   - admins

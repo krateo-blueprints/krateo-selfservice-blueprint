@@ -67,6 +67,7 @@ kubernetesProvider:
 tests:
   - it: takes the tenant-plans entry
     template: templates/llm-budget-alert.yaml
+    documentIndex: 0
     asserts:
       - equal:
           path: metadata.labels["llm.krateo.io/plan"]

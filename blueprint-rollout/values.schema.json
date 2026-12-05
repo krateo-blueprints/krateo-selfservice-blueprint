@@ -49,6 +49,14 @@
       "uniqueItems": true,
       "items": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
     },
+    "settingsName": {
+      "type": "string",
+      "title": "Settings ConfigMap name",
+      "description": "Name of the read-only ConfigMap in recordNamespace holding approverGroups for the portal.",
+      "default": "blueprint-rollout-settings",
+      "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
+      "maxLength": 253
+    },
     "approverGroups": {
       "type": "array",
       "title": "Approver groups",
