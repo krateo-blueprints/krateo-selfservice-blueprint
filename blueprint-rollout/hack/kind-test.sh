@@ -155,13 +155,27 @@ for n in "$ns" krateo-system krateo-blueprint-onboarding kyverno default; do
   expect_can no "approver cannot get Secrets in $n" -- get secrets -n "$n"
   expect_can no "approver cannot list Secrets in $n" -- list secrets -n "$n"
 done
-expect_can yes "approver can get widgets on the onboarding page" -- get buttons.widgets.templates.krateo.io -n krateo-blueprint-onboarding
-expect_can yes "approver can list widgets on the onboarding page" -- list pages.widgets.templates.krateo.io -n krateo-blueprint-onboarding
-expect_can yes "approver can get a RESTAction on the onboarding page" -- get restactions.templates.krateo.io -n krateo-blueprint-onboarding
-expect_can no "approver cannot create a widget" -- create buttons.widgets.templates.krateo.io -n krateo-blueprint-onboarding
-expect_can no "approver cannot create a RESTAction" -- create restactions.templates.krateo.io -n krateo-blueprint-onboarding
-expect_can no "approver cannot list RESTActions" -- list restactions.templates.krateo.io -n krateo-blueprint-onboarding
-expect_can no "approver cannot read widgets in another namespace" -- get buttons.widgets.templates.krateo.io -n default
+# The widget and RESTAction kinds are not installed on this cluster, and `kubectl auth can-i` treats a kind it cannot discover as
+# cluster-scoped. So these are SelfSubjectAccessReviews made as the approver, with the namespace set explicitly.
+# expect_sar <yes|no> <description> <namespace> <verb> <group> <resource>
+expect_sar() {
+  local want="$1" what="$2" sns="$3" verb="$4" grp="$5" res="$6" out got=no
+  out="$(printf '{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","spec":{"resourceAttributes":{"namespace":"%s","verb":"%s","group":"%s","resource":"%s"}}}' "$sns" "$verb" "$grp" "$res" \
+    | asU create -f - -o jsonpath='{.status.allowed}' 2>&1 || true)"
+  [ "$out" = true ] && got=yes
+  if [ "$got" = "$want" ]; then pass=$((pass+1)); echo "ok   SAR $what -> $want"; else fail=$((fail+1)); echo "FAIL SAR $what: wanted $want, got '$out'"; fi
+}
+W=widgets.templates.krateo.io; P=krateo-blueprint-onboarding
+expect_sar yes "approver can get buttons on the onboarding page" $P get $W buttons
+expect_sar yes "approver can list pages on the onboarding page" $P list $W pages
+expect_sar yes "approver can get any widget kind on the onboarding page" $P get $W tables
+expect_sar yes "approver can get a RESTAction on the onboarding page" $P get templates.krateo.io restactions
+expect_sar no "approver cannot create a widget" $P create $W buttons
+expect_sar no "approver cannot update a widget" $P update $W buttons
+expect_sar no "approver cannot create a RESTAction" $P create templates.krateo.io restactions
+expect_sar no "approver cannot list RESTActions" $P list templates.krateo.io restactions
+expect_sar no "approver cannot read widgets in another namespace" default get $W buttons
+expect_sar no "approver cannot read RESTActions in another namespace" default get templates.krateo.io restactions
 expect_can no "approver cannot read cluster-wide" -- get namespaces
 # A user in no approver group gets nothing from the chart.
 out="$(K --as stranger --as-group tenants auth can-i patch configmaps/blueprint-record-x -n "$ns" 2>/dev/null || true)"
