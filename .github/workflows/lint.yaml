@@ -65,6 +65,7 @@ jobs:
           helm unittest user-layouts
           helm unittest selfservice-status
           helm unittest child-parent-sso
+          helm unittest trial-reaper
 
       # Authoritative. tenant-onboarding's GeneratingPolicy, as rendered, against the kyverno CLI of
       # the Kyverno the platform runs (who is onboarded, what is generated, the ownership guard).

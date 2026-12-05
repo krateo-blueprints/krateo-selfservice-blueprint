@@ -1,0 +1,69 @@
+# The gateway key's metadata carries `owner`, the tenant user, from the namespace label
+# krateo.io/tenant-user, so the usage ledger can attribute LLM cost to the user. Missing or empty label:
+# no `owner` field, never an empty string.
+suite: the gateway key carries the owner from the namespace label
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.test/v1
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-nolabel}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-empty, labels: {krateo.io/tenant-user: ""}}
+tests:
+  - it: renders owner next to tenant and plan
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"owner":"alice"'}
+      - matchRegex: {path: stringData.acme, pattern: '"tenant":"acme"'}
+
+  - it: no label, no owner field
+    release: {name: nolabel, namespace: tenant-nolabel}
+    set: {instanceName: nolabel}
+    documentSelector: {path: metadata.name, value: nolabel-llm-client-key}
+    asserts:
+      - notMatchRegex: {path: stringData.nolabel, pattern: 'owner'}
+
+  - it: an empty label renders no owner field, never an empty string
+    release: {name: empty, namespace: tenant-empty}
+    set: {instanceName: empty}
+    documentSelector: {path: metadata.name, value: empty-llm-client-key}
+    asserts:
+      - notMatchRegex: {path: stringData.empty, pattern: 'owner'}
+
+  - it: no namespace object at all (a plain render) renders no owner field
+    release: {name: ghost, namespace: tenant-ghost}
+    set: {instanceName: ghost}
+    documentSelector: {path: metadata.name, value: ghost-llm-client-key}
+    asserts:
+      - notMatchRegex: {path: stringData.ghost, pattern: 'owner'}

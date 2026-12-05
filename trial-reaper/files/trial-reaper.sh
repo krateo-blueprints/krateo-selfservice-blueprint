@@ -32,10 +32,10 @@
 # but NotFound, the namespace is skipped for this pass: an unclassified namespace is not reaped.
 #
 # USD LLM credits (CREDITS_ENABLED=1): for every namespace that is a person's tenant and is not being
-# torn down, the pass hands (namespace, plan, signup, instanceNames) to llm-credit.py, which reads
-# the tenant's spend from ClickHouse and writes CREDIT_NS/llm-credit-state. It never touches a key
+# torn down, the pass hands (namespace, plan, signup, owner) to llm-credit.py, which reads the owner's
+# spend from the usage ledger (showback >= 0.4.0, GET /v1/usage/sum, metric llm_cost_usd, source gateway) and writes CREDIT_NS/llm-credit-state. It never touches a key
 # Secret: the selfservice chart reads the state and the gateway refuses a suspended key. The plan and
-# signup are the values computed below, not re-derived. CREDIT_* / CLICKHOUSE_* env: see llm-credit.py.
+# signup are the values computed below, not re-derived. CREDIT_* / SHOWBACK_* env: see llm-credit.py.
 set -uo pipefail
 K=(kubectl); [ -n "${KUBECONFIG:-}" ] && K+=(--kubeconfig "$KUBECONFIG")
 INTERVAL="${RECONCILE_INTERVAL:-300}"
@@ -94,14 +94,11 @@ def identity_kind(m,user):
 dry=os.environ["DRY"]=="1"; prefix=os.environ["TENANT_NS_PREFIX"]
 lk,_,lv=os.environ["TENANT_LABEL"].partition("=")
 onboarding,plans,ledger=data("cm-tenant-onboarding"),data("cm-tenant-plans"),data("cm-trial-ledger")
-children={}; instances={}; credit_rows=[]; torn=set()
+children={}; credit_rows=[]; torn=set()
 for i in load("ssk").get("items",[]):
     m=i["metadata"]; spec=i.get("spec") or {}
     cluster=(spec.get("instanceName") or m["name"]).lower()[:40].rstrip("-")
     children.setdefault(m["namespace"],[]).append("%s:%s" % (m["name"],cluster))
-    # the gateway key's metadata.tenant is spec.instanceName as written (the cluster name above is
-    # its lowercased, truncated form)
-    instances.setdefault(m["namespace"],[]).append(spec.get("instanceName") or m["name"])
 def emit(ns,why):
     kids=children.get(ns,[]); torn.add(ns)
     print("[reap] ns/%s: %s, %d child(ren) -> %s" % (ns,why,len(kids),"DRY_RUN (would tear down)" if dry else "TEARDOWN"),file=sys.stderr)
@@ -129,7 +126,11 @@ for n in load("ns").get("items",[]):
     if lkey in ledger:
         emit(ns,"in trial-ledger as %s (expired %s)" % (lkey,ledger[lkey])); continue
     plan=ann.get("llm.krateo.io/plan") or plans.get(ns) or onboarding.get("default-llm-plan") or "trial"
-    credit_rows.append({"namespace":ns,"plan":plan,"created":m["creationTimestamp"],"tenants":sorted(set(instances.get(ns,[])))})
+    # The ledger attributes LLM cost to the OWNER: the namespace label krateo.io/tenant-user, the same one
+    # the selfservice chart renders as `owner` on the gateway key. No label, no owner, no metering.
+    owner=(m.get("labels") or {}).get("krateo.io/tenant-user","")
+    if owner: credit_rows.append({"namespace":ns,"plan":plan,"created":m["creationTimestamp"],"owner":owner})
+    else: print("[reap] ns/%s: no krateo.io/tenant-user label -- its LLM credit is not metered" % ns,file=sys.stderr)
     dur=ann.get("trial.krateo.io/duration-hours") or (onboarding.get("trial-duration-hours") if plan=="trial" else "")
     if not dur: continue
     try: hours=float(dur)
@@ -141,7 +142,7 @@ for n in load("ns").get("items",[]):
     else:
         emit(ns,"EXPIRED %.2fh ago" % ((now-exp).total_seconds()/3600))
 if os.environ.get("CREDITS")=="1":
-    rows=[r for r in credit_rows if r["tenants"] and r["namespace"] not in torn]
+    rows=[r for r in credit_rows if r["namespace"] not in torn]
     json.dump({"namespaces":[n["metadata"]["name"] for n in load("ns").get("items",[])],"rows":rows},open(f"{tmp}/credit-in.json","w"))
 PY
       [ "$verb" = "TEARDOWN" ] || continue
@@ -156,5 +157,7 @@ PY
 
 echo "[reap] start: interval=${INTERVAL}s dry_run=${DRY} tenant=${TENANT_LABEL}|${TENANT_NS_PREFIX}* config=${CREDIT_NS}" >&2
 if [ "${ONESHOT:-0}" = "1" ]; then reconcile; else
+  # reaper_spend_read_errors_total{code} on :${METRICS_PORT:-9102}/metrics
+  if [ "$CREDITS" = 1 ]; then python3 "$CP" metrics & fi
   while true; do reconcile; sleep "$INTERVAL"; done
 fi
