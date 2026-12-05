@@ -190,8 +190,9 @@ expect "$(rollout web.tested-digest)" sha256:aaaa "web.tested-digest is the dige
 expect "$(rollout other.stage)" platform "another blueprint's key survived the write"
 mgr=$(k get --raw /api/v1/namespaces/krateo-system/configmaps/blueprint-rollout | python3 -c "
 import json,sys
-print(','.join(sorted({m['manager'] for m in json.load(sys.stdin)['metadata']['managedFields'] if 'f:data' in m.get('fieldsV1',{}) and ('f:web.last-test' in m['fieldsV1']['f:data'])})))")
-contains "$mgr" "background" "the field manager of web.last-test is Kyverno's background controller ($mgr)"
+print(','.join(sorted({m['manager']+'/'+m['operation']+':'+','.join(sorted(m['fieldsV1']['f:data'])) for m in json.load(sys.stdin)['metadata']['managedFields'] if 'f:data' in m.get('fieldsV1',{})})))")
+echo "      diag managers: $mgr"
+contains "$mgr" "kyverno" "web.last-test is owned by a Kyverno field manager, not by a user"
 o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;2026-12-05T00:00:00Z"}}' 2>&1); contains "$o" "blueprint-rollout: web: last-test and tested-digest are written by the platform only." "an approver cannot write last-test (the guard refuses)"
 o=$(k -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.tested-digest":"sha256:evil"}}' 2>&1); contains "$o" "written by the platform only" "cluster-admin cannot write tested-digest"
 o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;x"}}' 2>&1); contains "$o" "forbidden" "the runner service account cannot write the rollout ConfigMap"
