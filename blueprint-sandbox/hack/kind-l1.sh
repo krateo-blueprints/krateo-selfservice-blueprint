@@ -100,6 +100,15 @@ h upgrade --install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blu
   && pass "blueprint-rollout 0.2.89 from the registry" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
 k create ns krateo-system >/dev/null 2>&1; k -n krateo-system create cm blueprint-rollout >/dev/null
 sbx --set ttl=3h --set runner.sleepSeconds=6 --set teardownSchedule="*/1 * * * *" && pass "blueprint-sandbox (working tree) installed" || { fail "sandbox install"; exit 1; }
+# A policy is in force when its webhook refuses what it must, not when its object exists: wait for the first planted refusal
+# of each guard (bounded), and FAIL by name if it never comes. This is the same refusal the later steps assert.
+served() {   # served "<what>" "<expected text>" cmd...
+  local what=$1 want=$2 out; shift 2
+  for _ in $(seq 1 60); do out=$("$@" 2>&1); grep -qF -- "$want" <<<"$out" && { pass "$what is in force (its refusal was served)"; return 0; }; sleep 2; done
+  fail "$what was not in force within 120s: $(head -c 300 <<<"$out")"; return 1
+}
+served "the rollout guard" "written by the platform only" k -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"readiness.last-test":"x"}}' || exit 1
+served "the sandbox namespace guard" "set by the platform only" k create ns bp-sbx-readiness || exit 1
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
