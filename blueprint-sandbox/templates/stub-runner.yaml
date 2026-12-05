@@ -23,7 +23,8 @@ data:
       curl -sS --fail --cacert "$sa/ca.crt" -H "Authorization: Bearer $(cat "$sa/token")" \
         -X PATCH -H 'Content-Type: application/merge-patch+json' \
         -d "{\"metadata\":{\"annotations\":{\"krateo.io/sandbox-reason\":\"$reason\"}}}" \
-        "https://kubernetes.default.svc/apis/batch/v1/namespaces/$NS/jobs/$JOB" > /dev/null || exit 2
+        "https://kubernetes.default.svc/apis/batch/v1/namespaces/$NS/jobs/$JOB" > /tmp/patched.json || exit 2
+      echo "annotated $NS/$JOB: $(grep -o '"krateo.io/sandbox-reason":"[^"]*"' /tmp/patched.json)"
     fi
     exit "$code"
 ---
