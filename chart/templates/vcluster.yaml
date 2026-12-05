@@ -707,5 +707,5 @@ stringData:
            credits: conditional on apiKey.plan, unknown/absent plan -> its defaultPlan). */}}
     {{- /* USD credit suspension: {"suspended":"<reason>"[,"suspended_until":...]} while the trial-reaper's
            llm-credit-state says this tenant is suspended, nothing otherwise (see the helper). */}}
-    {{ dict "keyHash" (printf "sha256:%s" ($agents.clientKey | sha256sum)) "metadata" (merge (dict "tenant" .Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" . | fromJson)) | toJson }}
+    {{ dict "keyHash" (printf "sha256:%s" ($agents.clientKey | sha256sum)) "metadata" (merge (dict "tenant" .Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" . | fromJson) (include "selfservice-krateo.keyOwner" . | fromJson)) | toJson }}
 {{- end }}

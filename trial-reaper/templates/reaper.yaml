@@ -121,13 +121,9 @@ spec:
             {{- if .enabled }}
             - { name: CREDIT_TRIAL_USD, value: {{ .trialUsd | quote }} }
             - { name: CREDIT_STANDARD_MONTHLY_USD, value: {{ .standardMonthlyUsd | quote }} }
-            - { name: CLICKHOUSE_URL, value: {{ .clickhouse.url | quote }} }
-            - { name: CLICKHOUSE_TABLE, value: {{ .clickhouse.table | quote }} }
-            - { name: CLICKHOUSE_TIMEOUT, value: {{ .clickhouse.timeoutSeconds | quote }} }
-            - name: CLICKHOUSE_USER
-              valueFrom: { secretKeyRef: { name: {{ .clickhouse.credentialsSecret.name | quote }}, key: {{ .clickhouse.credentialsSecret.userKey | quote }}, optional: true } }
-            - name: CLICKHOUSE_PASSWORD
-              valueFrom: { secretKeyRef: { name: {{ .clickhouse.credentialsSecret.name | quote }}, key: {{ .clickhouse.credentialsSecret.passwordKey | quote }}, optional: true } }
+            - { name: SHOWBACK_URL, value: {{ .showback.url | quote }} }
+            - { name: SHOWBACK_METRIC, value: {{ .showback.metric | quote }} }
+            - { name: SHOWBACK_TIMEOUT, value: {{ .showback.timeoutSeconds | quote }} }
             {{- end }}
             {{- end }}
           resources:

@@ -19,27 +19,35 @@ state `active`; the composition re-renders the key without the field.
             starts a fresh window (spend before the upgrade is not carried).
   other     not metered: no entry (a tenant that was suspended and moved to such a plan is active).
 
-Spend = the gateway access log in ClickHouse (otel_logs, ScopeName agentgateway.access,
-LogAttributes['tenant'] = the key's metadata.tenant = the SelfserviceKrateo spec.instanceName,
-LogAttributes['cost_usd']), read with readonly=2 over a bounded time range.
+Spend = the USAGE LEDGER (showback), never the gateway log: otel_logs keeps 7 days, so a lifetime or a
+monthly cap cannot be read from it. The gateway's LLM cost is written to showback as source `gateway`,
+metric `llm_cost_usd` (quantity in USD), one record per (owner, 5-minute window), tenant = the OWNER, the
+tenant user. The reaper reads `GET /v1/showback` (daily rollups), tenant = the owner, metric llm_cost_usd,
+and sums `quantity`. The owner is the namespace label krateo.io/tenant-user, the same one the selfservice
+chart renders as `owner` on the gateway key. Spend is per OWNER: a user with several namespaces or instances
+has one balance per namespace entry, all computed from the same owner total.
+Known limits, all documented in docs/llm-credits.md:
+  * the ledger has day granularity: every window is whole UTC days, [first day, today] inclusive;
+  * the rollups lag ingest by up to 5 minutes (refreshable view);
+  * spend before the ledger existed is not counted;
+  * showback's read API is unauthenticated today (a known follow-up).
 
-FAIL CLOSED ON UNKNOWN. If spend cannot be read, nobody is suspended and nobody is restored: the
+FAIL CLOSED ON UNKNOWN. If spend cannot be read (showback unreachable, any non-200 answer, an unreadable body), nobody is suspended and nobody is restored: the
 entry stays as it is, the failure is logged and a Kubernetes Event is written.
 
 State: ConfigMap CREDIT_NS/llm-credit-state, one key per tenant NAMESPACE (the tenant) holding JSON:
-  plan, planSince, state (active|suspended), reason (trial_exhausted|monthly_limit, only when
+  plan, planSince, owner, state (active|suspended), reason (trial_exhausted|monthly_limit, only when
   suspended), since, windowStart, windowEnd (null for trial), suspendedUntil (RFC 3339, only for
-  monthly_limit: the window end), spentUsd, allowanceUsd, tenants[] (instanceNames), checkedAt.
+  monthly_limit: the window end), spentUsd, allowanceUsd, checkedAt.
 
 Env: CREDIT_NS, DRY (1 = no write at all), KUBECONFIG, CREDIT_NOW (ISO UTC, test clock),
-CREDIT_TRIAL_USD, CREDIT_STANDARD_MONTHLY_USD, CLICKHOUSE_URL, CLICKHOUSE_TABLE,
-CLICKHOUSE_TIMEOUT, CLICKHOUSE_USER / CLICKHOUSE_PASSWORD (from a Secret, never printed).
+CREDIT_TRIAL_USD, CREDIT_STANDARD_MONTHLY_USD, SHOWBACK_URL, SHOWBACK_METRIC (default llm_cost_usd),
+SHOWBACK_TIMEOUT (seconds).
 """
 import calendar
 import datetime as dt
 import json
 import os
-import re
 import subprocess
 import sys
 import urllib.error
@@ -48,8 +56,6 @@ import urllib.request
 
 UTC = dt.timezone.utc
 STATE_CM = "llm-credit-state"
-DNS_LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
-TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$")
 
 
 class Unavailable(Exception):
@@ -74,82 +80,72 @@ def add_months(start, n):
     return start.replace(year=y, month=m + 1, day=day)
 
 
+def day(t):
+    """The UTC day t falls on, as midnight."""
+    return t.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def anniversary_window(signup, now):
-    """The [start, end) window of the signup-day anniversary month that contains `now`."""
-    if now < signup:
-        return signup, add_months(signup, 1)
-    n = (now.year - signup.year) * 12 + (now.month - signup.month)
-    if add_months(signup, n) > now:
+    """The [start, end) window of the signup-day anniversary month that contains `now`, whole UTC
+    days (the ledger's granularity): signed up on the 12th -> the 12th 00:00Z to the next 12th."""
+    s = day(signup)
+    if now < s:
+        return s, add_months(s, 1)
+    n = (now.year - s.year) * 12 + (now.month - s.month)
+    if add_months(s, n) > now:
         n -= 1
-    return add_months(signup, n), add_months(signup, n + 1)
+    return add_months(s, n), add_months(s, n + 1)
 
 
 def window_for(plan, signup, now, plan_since):
-    """(start, end or None) of the window the allowance of `plan` is counted over."""
+    """(start, end or None) of the window the allowance of `plan` is counted over, in whole UTC days."""
     if plan == "trial":
-        return signup, None
+        return day(signup), None
     start, end = anniversary_window(signup, now)
-    if plan_since and plan_since > start:
-        start = plan_since  # an upgrade starts a fresh window: earlier spend is not carried
+    if plan_since:
+        # An upgrade starts a fresh window: spend before it is not carried. The ledger counts whole
+        # days, so the first day counted is the day AFTER the upgrade (the upgrade day mixes trial spend).
+        first = day(plan_since) + dt.timedelta(days=1)
+        if first > start:
+            start = first
     return start, end
 
 
-# --- spend (ClickHouse, read only) -------------------------------------------------------------
+# --- spend (showback, read only) --------------------------------------------------------------
 
-def clickhouse_spend(tenants, since, until, env=os.environ):
-    """(requests, priced, usd) of the gateway access rows of `tenants` in [since, until]."""
-    for t in tenants:
-        if not DNS_LABEL.match(t):
-            raise Unavailable("tenant %r is not a DNS label, refusing to put it in a query" % t)
-    table = env.get("CLICKHOUSE_TABLE", "default.otel_logs")
-    if not TABLE_RE.match(table):
-        raise Unavailable("CLICKHOUSE_TABLE %r is not a table name" % table)
-    url = env.get("CLICKHOUSE_URL", "")
+def showback_spend(owner, start, now, env=os.environ):
+    """USD of `owner` in the ledger over the whole UTC days start..now inclusive. Raises Unavailable."""
+    first, last = day(start), day(now) + dt.timedelta(days=1)  # the API's `to` is exclusive
+    if first >= last:
+        return 0.0
+    url = env.get("SHOWBACK_URL", "")
     if not url:
-        raise Unavailable("CLICKHOUSE_URL is not set")
-    sql = (
-        "SELECT count() AS requests, "
-        "countIf(mapContains(LogAttributes, 'cost_usd')) AS priced, "
-        "sum(toFloat64OrZero(LogAttributes['cost_usd'])) AS usd "
-        "FROM " + table + " "
-        "WHERE Timestamp >= {since:DateTime64(3, 'UTC')} AND Timestamp <= {until:DateTime64(3, 'UTC')} "
-        "AND ScopeName = 'agentgateway.access' "
-        "AND LogAttributes['tenant'] IN {tenants:Array(String)}"
-    )
+        raise Unavailable("SHOWBACK_URL is not set")
     q = urllib.parse.urlencode({
-        "readonly": "2",
-        "max_execution_time": env.get("CLICKHOUSE_TIMEOUT", "20"),
-        "default_format": "JSONEachRow",
-        "param_since": since.strftime("%Y-%m-%d %H:%M:%S"),
-        "param_until": until.strftime("%Y-%m-%d %H:%M:%S"),
-        "param_tenants": "[" + ",".join("'%s'" % t for t in tenants) + "]",
+        "tenant": owner, "metric": env.get("SHOWBACK_METRIC", "llm_cost_usd"), "granularity": "daily",
+        "from": first.strftime("%Y-%m-%d"), "to": last.strftime("%Y-%m-%d"),
     })
-    req = urllib.request.Request(url.rstrip("/") + "/?" + q, data=sql.encode(), method="POST")
-    if env.get("CLICKHOUSE_USER"):
-        req.add_header("X-ClickHouse-User", env["CLICKHOUSE_USER"])
-        req.add_header("X-ClickHouse-Key", env.get("CLICKHOUSE_PASSWORD", ""))
+    req = urllib.request.Request(url.rstrip("/") + "/v1/showback?" + q, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=float(env.get("CLICKHOUSE_TIMEOUT", "20")) + 5) as r:
+        with urllib.request.urlopen(req, timeout=float(env.get("SHOWBACK_TIMEOUT", "20"))) as r:
             body = r.read().decode()
     except urllib.error.HTTPError as e:
-        raise Unavailable("ClickHouse answered HTTP %d" % e.code)  # the body may echo the query: not logged
+        raise Unavailable("showback answered HTTP %d" % e.code)
     except Exception as e:  # connection refused, timeout, DNS
-        raise Unavailable("ClickHouse unreachable: %s" % type(e).__name__)
-    lines = [ln for ln in body.splitlines() if ln.strip()]
-    if len(lines) != 1:
-        raise Unavailable("ClickHouse returned %d rows, expected 1" % len(lines))
+        raise Unavailable("showback unreachable: %s" % type(e).__name__)
     try:
-        row = json.loads(lines[0])
-        return int(row["requests"]), int(row["priced"]), float(row["usd"])
+        items = json.loads(body)["items"]
+        # The tenant filter is the server's; checked again so an ignoring server cannot inflate a balance.
+        return float(sum(float(i["quantity"]) for i in items if i.get("tenant") == owner and i.get("metric") == env.get("SHOWBACK_METRIC", "llm_cost_usd")))
     except (ValueError, KeyError, TypeError):
-        raise Unavailable("ClickHouse returned an unreadable row")
+        raise Unavailable("showback returned an unreadable answer")
 
 
 # --- decision (pure given a spend function) ----------------------------------------------------
 
 def evaluate(row, prior, now, allowance, spend):
     """The new state entry for one namespace, or None when its plan is not metered.
-    `spend(tenants, since, until) -> (requests, priced, usd)`; raises Unavailable."""
+    `spend(owner, start, now) -> usd`; raises Unavailable."""
     plan = row["plan"]
     amount = allowance.get(plan)
     if amount is None:
@@ -162,7 +158,7 @@ def evaluate(row, prior, now, allowance, spend):
     else:
         plan_since = None
     start, end = window_for(plan, parse_ts(row["created"]), now, parse_ts(plan_since) if plan_since else None)
-    requests, priced, usd = spend(row["tenants"], start, now)
+    usd = spend(row["owner"], start, now)
     suspended = usd >= amount
     state = "suspended" if suspended else "active"
     same = (prior.get("state") == state and prior.get("plan") == plan
@@ -172,8 +168,7 @@ def evaluate(row, prior, now, allowance, spend):
         "since": prior["since"] if same else iso(now),
         "windowStart": iso(start), "windowEnd": iso(end) if end else None,
         "spentUsd": round(usd, 6), "allowanceUsd": amount,
-        "tenants": row["tenants"], "checkedAt": iso(now),
-        "_unpriced": requests - priced,
+        "owner": row["owner"], "checkedAt": iso(now),
     }
     if suspended:
         ent["reason"] = "trial_exhausted" if plan == "trial" else "monthly_limit"
@@ -247,7 +242,7 @@ def strip(entry):
 
 def reconcile(tmp, cfg=None, spend=None):
     cfg = cfg or config()
-    spend = spend or clickhouse_spend
+    spend = spend or showback_spend
     ns, now, dry = cfg["ns"], cfg["now"], cfg["dry"]
     try:
         inp = json.load(open(os.path.join(tmp, "credit-in.json")))
@@ -279,17 +274,10 @@ def reconcile(tmp, cfg=None, spend=None):
                     event(ns, "llm-credit-%s-restored-%d" % (name, now.timestamp()), "LLMCreditRestored",
                           "ns/%s moved to unmetered plan %s: LLM access resumes" % (name, row["plan"]), False, now)
             continue
-        unpriced = ent.pop("_unpriced")
         was = (prior or {}).get("state")
         log("ns/%s: plan %s, spend %.4f of %.2f USD, window %s..%s -> %s%s" % (
             name, ent["plan"], ent["spentUsd"], ent["allowanceUsd"], ent["windowStart"],
             ent["windowEnd"] or "lifetime", ent["state"], " (DRY_RUN)" if dry else ""))
-        if unpriced > 0:
-            log("ns/%s: WARNING %d gateway request(s) carry no cost_usd: their spend is not counted" % (name, unpriced))
-            if not dry:
-                event(ns, "llm-credit-unpriced", "LLMCreditUnpricedUsage",
-                      "ns/%s: %d gateway request(s) carry no cost_usd, so their spend cannot be counted" % (name, unpriced),
-                      True, now)
         new[name] = json.dumps(ent, sort_keys=True)
         if dry:
             continue
@@ -312,7 +300,7 @@ def reconcile(tmp, cfg=None, spend=None):
         log("WARNING: spend unreadable for %d namespace(s); nobody was suspended or restored for them" % len(unavailable))
         if not dry:
             event(ns, "llm-credit-spend-unavailable", "LLMCreditSpendUnavailable",
-                  "cannot read LLM spend from ClickHouse, state kept: " + "; ".join(unavailable), True, now)
+                  "cannot read LLM spend from showback, state kept: " + "; ".join(unavailable), True, now)
     if not dry and new != data:
         write_state(ns, new)
 

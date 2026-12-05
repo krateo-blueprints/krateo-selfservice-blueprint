@@ -1,25 +1,27 @@
 #!/usr/bin/env bash
 # End-to-end test of the USD credit state on a kind cluster (run by .github/workflows/trial-reaper-credits.yaml).
 #
-#   real ClickHouse (SELECT-only user, queried readonly=2) -> the REAL trial-reaper chart ->
-#   krateo-system/llm-credit-state -> the REAL selfservice chart rendered with helm's server-side
+#   real showback 0.3.0 (over a real ClickHouse) seeded with `gateway` usage records -> the REAL trial-reaper
+#   chart -> krateo-system/llm-credit-state -> the REAL selfservice chart rendered with helm's server-side
 #   lookup (what a composition's reconcile does) -> the gateway key's metadata JSON.
 #
-# Two tenants: tenant-trial-t (trial, over its allowance) and tenant-std-s (standard, under it).
-# Asserts: suspended trial -> `suspended: trial_exhausted` on the rendered key; standard under ->
-# no field; standard over -> monthly_limit + suspended_until; ClickHouse down -> nothing changes and
-# an Event is raised; simulated window rollover (the reaper's injectable clock, CREDIT_NOW) -> the
-# field is removed; upgrade trial -> standard -> fresh window, field removed. The reaper must never
-# touch a key Secret (their UIDs are compared). Secret CONTENT is never read or printed.
+# Two tenants: tenant-trial-t (owner alice, trial, over its allowance) and tenant-std-s (owner bob, standard,
+# under it). Asserts: the key carries `owner` from the namespace label; suspended trial -> `suspended:
+# trial_exhausted`; standard under -> no field; standard over -> monthly_limit + suspended_until; showback
+# down -> nothing changes and an Event is raised; simulated window rollover (the reaper's injectable clock,
+# CREDIT_NOW) -> the field is removed; upgrade trial -> standard -> fresh window, field removed. The reaper
+# must never touch a key Secret (their UIDs are compared). Secret CONTENT is never read or printed.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 NS=krateo-system
 INTERVAL=15
+SHOWBACK_VERSION=0.3.0
 WORK="$(mktemp -d)"
 dump(){ echo "::group::reaper log"; kubectl -n $NS logs deploy/trial-reaper --tail=200 || true; echo "::endgroup::"
+        echo "::group::showback log"; kubectl -n $NS logs deploy/showback --tail=100 || true; echo "::endgroup::"
         echo "::group::llm-credit-state"; kubectl -n $NS get cm llm-credit-state -o jsonpath='{.data}' || true; echo; echo "::endgroup::"
         echo "::group::events"; kubectl -n $NS get events --field-selector involvedObject.name=llm-credit-state || true; echo "::endgroup::"; }
-trap 'rc=$?; [ $rc = 0 ] || dump' EXIT
+trap 'rc=$?; kill ${PF:-} 2>/dev/null || true; [ $rc = 0 ] || dump' EXIT
 fail(){ echo "::error::$*"; exit 1; }
 wait_for(){ local t=$1; shift; local i; for i in $(seq 1 "$t"); do if eval "$*" >/dev/null 2>&1; then return 0; fi; sleep 2; done; fail "timed out: $*"; }
 
@@ -27,17 +29,15 @@ wait_for(){ local t=$1; shift; local i; for i in $(seq 1 "$t"); do if eval "$*" 
 cp -R "$ROOT/trial-reaper" "$WORK/reaper"; cp -R "$ROOT/chart" "$WORK/chart"
 sed -i "s/CHART_VERSION/0.0.0-ci/" "$WORK/reaper/Chart.yaml" "$WORK/chart/Chart.yaml"
 
-# --- ClickHouse: an admin only to seed, and the reaper's SELECT-only user. Passwords are generated here.
-ADMIN_PW="$(openssl rand -hex 16)"; CRED_PW="$(openssl rand -hex 16)"
-echo "::add-mask::$ADMIN_PW"; echo "::add-mask::$CRED_PW"
+# --- ClickHouse (showback's store) and showback 0.3.0, the published chart
+ADMIN_PW="$(openssl rand -hex 16)"; echo "::add-mask::$ADMIN_PW"
 kubectl create namespace $NS
 kubectl -n $NS create secret generic ch-admin --from-literal=password="$ADMIN_PW"
-kubectl -n $NS create secret generic clickhouse-credit-enforcer-credentials --from-literal=username=credit_enforcer --from-literal=password="$CRED_PW"
 kubectl apply -f - <<YAML
 apiVersion: v1
 kind: Service
 metadata: {name: clickhouse, namespace: $NS}
-spec: {selector: {app: clickhouse}, ports: [{name: http, port: 8123}]}
+spec: {selector: {app: clickhouse}, ports: [{name: http, port: 8123}, {name: native, port: 9000}]}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -57,7 +57,7 @@ spec:
             - {name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1"}
             - name: CLICKHOUSE_PASSWORD
               valueFrom: {secretKeyRef: {name: ch-admin, key: password}}
-          ports: [{containerPort: 8123}]
+          ports: [{containerPort: 8123}, {containerPort: 9000}]
           readinessProbe: {httpGet: {path: /ping, port: 8123}, periodSeconds: 2}
           volumeMounts: [{name: data, mountPath: /var/lib/clickhouse}]
   volumeClaimTemplates:
@@ -65,23 +65,25 @@ spec:
       spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
 YAML
 kubectl -n $NS rollout status statefulset/clickhouse --timeout=300s
-chq(){ kubectl -n $NS exec -i clickhouse-0 -- sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery'; }
-chq <<SQL
-CREATE TABLE IF NOT EXISTS default.otel_logs (
-  Timestamp DateTime64(9) CODEC(Delta, ZSTD(1)),
-  ServiceName LowCardinality(String),
-  ScopeName String,
-  Body String,
-  LogAttributes Map(LowCardinality(String), String)
-) ENGINE = MergeTree ORDER BY (ServiceName, Timestamp);
-CREATE USER IF NOT EXISTS credit_enforcer IDENTIFIED BY '$CRED_PW';
-GRANT SELECT ON default.otel_logs TO credit_enforcer;
-SQL
-# gateway access rows: tenant = the key's metadata.tenant = the CR's spec.instanceName
-addspend(){ # $1 tenant $2 usd [$3 scope]
-  echo "INSERT INTO default.otel_logs (Timestamp, ServiceName, ScopeName, Body, LogAttributes) VALUES (now64(9), 'krateo-gateway', '${3:-agentgateway.access}', 'access', map('tenant','$1','cost_usd','$2'));" | chq; }
+kubectl -n $NS create serviceaccount seeder
+helm install showback oci://ghcr.io/krateo-platformops/charts/showback --version "$SHOWBACK_VERSION" -n $NS \
+  --set clickhouse.address=clickhouse.$NS.svc:9000 --set clickhouse.username=admin \
+  --set clickhouse.existingSecret=ch-admin --set clickhouse.existingSecretKey=password \
+  --set "auth.writers[0].user=system:serviceaccount:$NS:seeder" --set "auth.writers[0].sources={gateway}" --set "auth.writers[0].admin=true"
+kubectl -n $NS rollout status deploy/showback --timeout=300s
+kubectl -n $NS port-forward svc/showback 18080:8080 >/dev/null 2>&1 & PF=$!
+wait_for 30 'curl -fsS localhost:18080/readyz'
+TOKEN="$(kubectl -n $NS create token seeder --audience showback --duration 1h)"; echo "::add-mask::$TOKEN"
+sb_post(){ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "localhost:18080$1" -d "$2" >/dev/null; }
+# the gateway's LLM cost is a priced metric (unit price 1: quantity is already USD); an unpriced record never reaches the rollups
+sb_post /v1/pricelists '{"priceListId":"ci","blueprint":"llm-gateway","metric":"llm_cost_usd","unit":"USD","unitPrice":1,"currency":"USD","validFrom":"2020-01-01T00:00:00Z"}'
+TODAY="$(date -u +%Y-%m-%d)"; SEQ=0
+addspend(){ # $1 owner $2 usd: one gateway record in a 5-minute window of today, source gateway, tenant = the owner
+  SEQ=$((SEQ + 1)); local m=$((SEQ * 5)); local ws; ws="$(date -u -d "$TODAY 00:00:00 +${m} minutes" +%Y-%m-%dT%H:%M:%SZ)"; local we; we="$(date -u -d "$TODAY 00:00:00 +$((m + 5)) minutes" +%Y-%m-%dT%H:%M:%SZ)"
+  sb_post /v1/usage "{\"org\":\"krateo\",\"tenant\":\"$1\",\"blueprint\":\"llm-gateway\",\"resourceId\":\"gateway-$SEQ\",\"metric\":\"llm_cost_usd\",\"quantity\":$2,\"unit\":\"USD\",\"windowStart\":\"$ws\",\"windowEnd\":\"$we\",\"source\":\"gateway\"}"; }
+refresh(){ sb_post "/v1/admin/rerate?from=$(date -u -d '-1 day' +%Y-%m-%d)&to=$(date -u -d '+2 days' +%Y-%m-%d)" '{}'; }  # forces the (otherwise 5-minute) rollup refresh
 
-# --- the fake composition CRD, the two tenants, their keys
+# --- the fake composition CRD, the two tenants (owner = the namespace label), their keys
 kubectl apply -f - <<'YAML'
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -96,9 +98,9 @@ spec:
       storage: true
       schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
 YAML
-for t in trial-t:acme std-s:globex; do
-  ns="tenant-${t%%:*}"; inst="${t#*:}"
-  kubectl create namespace "$ns"; kubectl label namespace "$ns" krateo.io/tenant=true
+for t in trial-t:acme:alice std-s:globex:bob; do
+  IFS=: read -r short inst owner <<<"$t"; ns="tenant-$short"
+  kubectl create namespace "$ns"; kubectl label namespace "$ns" krateo.io/tenant=true "krateo.io/tenant-user=$owner"
   kubectl -n "$ns" apply -f - <<YAML
 apiVersion: composition.krateo.io/v1
 kind: SelfserviceKrateo
@@ -111,14 +113,12 @@ done
 kubectl -n $NS create configmap tenant-plans --from-literal=tenant-std-s=standard
 uid(){ kubectl -n $NS get secret "$1" -o jsonpath='{.metadata.uid}'; }
 UID_ACME="$(uid acme-llm-client-key)"; UID_GLOBEX="$(uid globex-llm-client-key)"
-sleep 2
-addspend acme 4.0; addspend acme 3.6; addspend globex 3.0
-addspend globex 500 some.other.scope   # not a gateway access row: must not count
-addspend someone-else 999              # another tenant: must not count
+addspend alice 4.0; addspend alice 3.6; addspend bob 3.0
+addspend carol 999        # another owner: must not count
+refresh
 
-# --- install the reaper (real chart), enforcing, a short interval
-helm install trial-reaper "$WORK/reaper" -n $NS --set dryRun=false --set intervalSeconds=$INTERVAL \
-  --set credits.enabled=true --set credits.clickhouse.url=http://clickhouse.$NS.svc:8123
+# --- install the reaper (real chart), enforcing, a short interval; showback at its default URL
+helm install trial-reaper "$WORK/reaper" -n $NS --set dryRun=false --set intervalSeconds=$INTERVAL --set credits.enabled=true
 kubectl -n $NS rollout status deploy/trial-reaper --timeout=300s
 
 state(){ kubectl -n $NS get cm llm-credit-state -o jsonpath="{.data.$1}" 2>/dev/null | jq -c .; }
@@ -134,29 +134,30 @@ meta_has(){ keymeta "$1" "$2" | jq -e "$3" >/dev/null; }
 echo "== A trial over its lifetime allowance is suspended; standard under it is not"
 wait_for 60 '[ "$(sfield tenant-trial-t state)" = suspended ]'
 [ "$(sfield tenant-trial-t reason)" = trial_exhausted ] || fail "trial reason"
-num_eq "$(sfield tenant-trial-t spentUsd)" 7.6 || fail "trial spend $(sfield tenant-trial-t spentUsd) != 7.6 (the other-scope/other-tenant rows must not count)"
+num_eq "$(sfield tenant-trial-t spentUsd)" 7.6 || fail "trial spend $(sfield tenant-trial-t spentUsd) != 7.6 (another owner's records must not count)"
+[ "$(sfield tenant-trial-t owner)" = alice ] || fail "owner not taken from the namespace label"
 [ -z "$(sfield tenant-trial-t suspendedUntil)" ] || fail "a trial has no end"
 wait_for 30 '[ "$(sfield tenant-std-s state)" = active ]'
 num_eq "$(sfield tenant-std-s spentUsd)" 3 || fail "standard spend $(sfield tenant-std-s spentUsd) != 3"
-meta_has tenant-trial-t acme '.suspended == "trial_exhausted" and (has("suspended_until") | not) and .tenant == "acme"' || fail "rendered key lacks suspended: trial_exhausted: $(keymeta tenant-trial-t acme)"
-meta_has tenant-std-s globex 'has("suspended") | not' || fail "active tenant's key carries a suspension: $(keymeta tenant-std-s globex)"
+meta_has tenant-trial-t acme '.suspended == "trial_exhausted" and (has("suspended_until") | not) and .tenant == "acme" and .owner == "alice"' || fail "rendered key lacks suspended: trial_exhausted / owner: $(keymeta tenant-trial-t acme)"
+meta_has tenant-std-s globex '(has("suspended") | not) and .owner == "bob"' || fail "active tenant's key: $(keymeta tenant-std-s globex)"
 
 echo "== B standard over its monthly allowance: monthly_limit until the window ends"
-addspend globex 38
+addspend bob 38; refresh
 wait_for 60 '[ "$(sfield tenant-std-s state)" = suspended ]'
 [ "$(sfield tenant-std-s reason)" = monthly_limit ] || fail "std reason"
 [ -n "$(sfield tenant-std-s suspendedUntil)" ] || fail "std suspendedUntil missing"
 meta_has tenant-std-s globex ".suspended == \"monthly_limit\" and .suspended_until == \"$(sfield tenant-std-s suspendedUntil)\"" || fail "rendered key: $(keymeta tenant-std-s globex)"
 
-echo "== C ClickHouse down: nobody is suspended or restored, an Event is raised"
+echo "== C showback down: nobody is suspended or restored, an Event is raised"
 before="$(kubectl -n $NS get cm llm-credit-state -o jsonpath='{.data}')"
-kubectl -n $NS scale statefulset/clickhouse --replicas=0
+kubectl -n $NS scale deploy/showback --replicas=0
 wait_for 60 'kubectl -n $NS get events --field-selector reason=LLMCreditSpendUnavailable -o name | grep -q .'
 sleep $((INTERVAL * 2))
 [ "$(kubectl -n $NS get cm llm-credit-state -o jsonpath='{.data}')" = "$before" ] || fail "state changed while spend was unreadable"
 kubectl -n $NS logs deploy/trial-reaper --tail=100 | grep -q 'spend unknown' || fail "no 'spend unknown' log"
-kubectl -n $NS scale statefulset/clickhouse --replicas=1
-kubectl -n $NS rollout status statefulset/clickhouse --timeout=300s
+kubectl -n $NS scale deploy/showback --replicas=1
+kubectl -n $NS rollout status deploy/showback --timeout=300s
 
 echo "== D simulated window rollover (reaper clock +40 days): the standard tenant's field is removed, the lifetime trial stays suspended"
 FUTURE="$(date -u -d '+40 days' +%Y-%m-%dT%H:%M:%SZ)"

@@ -19,10 +19,12 @@ tenantNamespacePrefix: tenant-
 # and the tenants' <user>-clientconfig session Secrets (the user is read from the namespace).
 creditNamespace: krateo-system
 
-# USD LLM credit state. OFF by default. When on, every pass reads each tenant's LLM spend from the
-# gateway access log in ClickHouse and writes <creditNamespace>/llm-credit-state; the selfservice
-# chart turns a suspended entry into `suspended` on the tenant's gateway key and the gateway refuses
-# it. The reaper never touches a key Secret for credits.
+# USD LLM credit state. OFF by default. When on, every pass reads each tenant owner's LLM spend from the
+# usage ledger (showback: metric llm_cost_usd, written from the gateway's access log, tenant = the owner)
+# and writes <creditNamespace>/llm-credit-state; the selfservice chart turns a suspended entry into
+# `suspended` on the tenant's gateway key and the gateway answers 402. The reaper never touches a key Secret
+# for credits. The owner is the tenant namespace's label krateo.io/tenant-user. Spend before the ledger
+# existed is not counted. Windows are whole UTC days.
 #   trial     trialUsd, LIFETIME, counted from the tenant's signup (its namespace's creationTimestamp)
 #   standard  standardMonthlyUsd per window, an ANNIVERSARY of the signup day (signed up on the 12th:
 #             the 12th to the 12th; clamped to the month's last day for the 29th-31st), UTC. An
@@ -32,19 +34,11 @@ credits:
   enabled: false
   trialUsd: 7.5
   standardMonthlyUsd: 40
-  clickhouse:
-    # HTTP port. Queries are sent readonly=2 over a bounded time range.
-    url: http://krateo-clickstack-clickhouse-clickhouse-headless.krateo-system.svc:8123
-    table: default.otel_logs
+  showback:
+    # GET /v1/showback is read without credentials today (a known follow-up on the showback side).
+    url: http://showback.krateo-system.svc:8080
+    metric: llm_cost_usd
     timeoutSeconds: 20
-    # A ClickHouse user with SELECT on default.otel_logs only, in the release namespace, with keys
-    # username and password (the krateo-observability convention). NAME only: no password in values.
-    # optional: a missing Secret leaves the pod running (teardown keeps working) and the credit pass
-    # fails closed with an Event.
-    credentialsSecret:
-      name: clickhouse-credit-enforcer-credentials
-      userKey: username
-      passwordKey: password
 
 resources:
   requests:
