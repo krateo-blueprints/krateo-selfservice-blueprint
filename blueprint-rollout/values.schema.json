@@ -57,6 +57,25 @@
       "uniqueItems": true,
       "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
     },
+    "imageIndex": {
+      "type": "object",
+      "title": "Blueprint image index",
+      "description": "The per-blueprint image index ConfigMaps (<prefix><name> in recordNamespace) and who may write them.",
+      "additionalProperties": false,
+      "required": ["prefix", "writers"],
+      "properties": {
+        "prefix": {"type": "string", "title": "Image index prefix", "default": "blueprint-images-", "pattern": "^[a-z0-9]([-.a-z0-9]*)?$", "maxLength": 100},
+        "writers": {
+          "type": "array",
+          "title": "Image index writers",
+          "description": "Full usernames that alone may create or update an image index.",
+          "default": ["system:serviceaccount:krateo-system:cmp-usage-collector"],
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
+        }
+      }
+    },
     "backgroundController": {
       "type": "object",
       "title": "Kyverno background controller",

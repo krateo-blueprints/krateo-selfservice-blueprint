@@ -1,0 +1,181 @@
+{{- /*
+Blueprint image index guard (docs/blueprint-rollout.md, "The image index").
+
+One Kyverno ValidatingPolicy on CREATE, UPDATE and DELETE of the ConfigMaps {{ .Values.imageIndex.prefix }}<name> in
+{{ .Values.recordNamespace }}. Billing attributes host pods to a blueprint by image digest through these
+per-blueprint index ConfigMaps. The index is a contract between its one writer (a platform service account) and
+the billing readers, so it must be impossible for anyone else to add, move or retract an attribution.
+
+Data shape (the contract; all keys are ConfigMap data keys, so a digest key uses "-" where the digest has ":"):
+  metering                    adapter | host. How this blueprint's usage is metered. Required, writer-only.
+  sha256-<64 hex>             a chart digest, as the record's approved.digest "sha256:<64 hex>" with ":" -> "-".
+  value of such a key         the image digests that chart carries: "sha256:<64 hex>" entries separated by ",",
+                              no spaces. Empty means none (an adapter blueprint has no host pods).
+Nothing else: any other key, and any binaryData, is refused.
+
+Rules, in the order a violation is reported (the first wins):
+  01 the requester is a writer in imageIndex.writers (every operation; cluster-admin humans are not)
+  02 DELETE is refused for everyone, writer included, unless the namespace itself is being deleted
+  03 every key is "metering" or "sha256-<64 hex>", and there is no binaryData
+  04 metering is adapter or host
+  05 every image digest matches sha256:[a-f0-9]{64}
+  06 UPDATE: no digest key is removed
+  07 UPDATE: no image digest is removed from a key's set (append-only)
+  08 a digest key added by this request equals the blueprint record's approved.digest, read with resource.Get
+     from {{ .Values.recordNamespace }}/{{ .Values.recordPrefix }}<name>. The record keeps no history of earlier
+     approved digests, so only the current approved.digest qualifies; a key already in the index stays when
+     the record is later re-approved with another digest. No record, or no approval: no key can be added.
+
+Exemptions: none for identities. The record policy exempts no identity either. The one exception is a DELETE
+while the Namespace {{ .Values.recordNamespace }} has a deletionTimestamp: the namespace controller must be able to empty
+it, and a namespace delete is the only way the API server itself deletes these objects. The chart never
+deletes them: like the record namespace it keeps data (helm.sh/resource-policy: keep on the Namespace), and a
+chart uninstall removes this policy, not the ConfigMaps.
+
+`previous` is the object before the request, its own variable so the kyverno CLI suite can supply a different
+old state (see hack/kyverno-test.sh).
+
+Fail closed: failurePolicy Fail, validationActions Deny, scoped by namespaceSelector to the record namespace.
+Kyverno's admission controller needs `get` on ConfigMaps in the record namespace (rule 08) and on Namespaces
+(rule 02); its default aggregated roles grant both. No RBAC is created here.
+*/}}
+{{- $ns := .Values.recordNamespace }}
+{{- $prefix := .Values.imageIndex.prefix }}
+{{- $d := "[a-f0-9]{64}" }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-blueprint-image-index
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Blueprint image index
+    policies.kyverno.io/description: >-
+      Guards the blueprint image indexes {{ $ns }}/{{ $prefix }}<name>: only the platform writer changes them,
+      they only grow, and a chart digest is added only when it is the blueprint record's approved digest.
+spec:
+  validationActions: [Deny]
+  # Fail is deliberate, as for the record guard: with Kyverno's webhook unavailable every write to an index is
+  # refused rather than let through. The blast radius is the record namespace.
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+  matchConditions:
+    - name: record-namespace
+      expression: >-
+        request.namespace == {{ $ns | quote }}
+    - name: index-name
+      expression: >-
+        (object != null && has(object.metadata) ? object.metadata.name : oldObject.metadata.name).startsWith({{ $prefix | quote }})
+  variables:
+    - name: previous
+      expression: "oldObject"
+    - name: isDelete
+      expression: >-
+        request.operation == "DELETE"
+    - name: isCreate
+      expression: >-
+        request.operation == "CREATE"
+    - name: user
+      expression: >-
+        request.userInfo.username
+    - name: name
+      expression: >-
+        (object != null && has(object.metadata) ? object.metadata.name : oldObject.metadata.name).substring({{ len $prefix }})
+    - name: isWriter
+      expression: >-
+        {{ .Values.imageIndex.writers | toJson }}.exists(w, w == variables.user)
+    - name: oldData
+      expression: >-
+        variables.previous != null && has(variables.previous.data)
+        ? dyn(variables.previous.data) : dyn({})
+    - name: newData
+      expression: >-
+        object != null && has(object.data) ? dyn(object.data) : dyn({})
+    - name: hasBinary
+      expression: >-
+        object != null && has(object.binaryData) && size(object.binaryData) > 0
+    # A DELETE while the record namespace is being deleted (the namespace controller emptying it).
+    - name: teardown
+      expression: >-
+        variables.isDelete && cel.bind(n, dyn(resource.Get("v1", "namespaces", "", {{ $ns | quote }})),
+        n != null && has(n.metadata) && has(n.metadata.deletionTimestamp))
+    - name: newKeys
+      expression: >-
+        variables.newData.map(k, string(k))
+    - name: oldKeys
+      expression: >-
+        variables.oldData.map(k, string(k))
+    - name: badKeys
+      expression: >-
+        variables.newKeys.filter(k, k != "metering" && !k.matches("^sha256-{{ $d }}$"))
+    - name: metering
+      expression: >-
+        "metering" in variables.newData ? string(variables.newData["metering"]) : ""
+    - name: badImages
+      expression: >-
+        variables.newKeys.filter(k, k.matches("^sha256-{{ $d }}$")
+        && string(variables.newData[k]) != ""
+        && string(variables.newData[k]).split(",").exists(t, !t.matches("^sha256:{{ $d }}$")))
+        .sort()
+    - name: removedKeys
+      expression: >-
+        variables.isCreate || variables.isDelete ? []
+        : variables.oldKeys.filter(k, k.matches("^sha256-{{ $d }}$") && !(k in variables.newData)).sort()
+    - name: shrunkKeys
+      expression: >-
+        variables.isCreate || variables.isDelete ? []
+        : variables.oldKeys.filter(k, k.matches("^sha256-{{ $d }}$") && k in variables.newData
+        && string(variables.oldData[k]) != ""
+        && string(variables.oldData[k]).split(",").exists(t, !(t in (string(variables.newData[k]) == "" ? [] : string(variables.newData[k]).split(","))))).sort()
+    - name: addedKeys
+      expression: >-
+        variables.isDelete ? []
+        : variables.newKeys.filter(k, k.matches("^sha256-{{ $d }}$") && !(k in variables.oldData)).sort()
+    # The record is read only when a key is being added. A missing record fails the evaluation, which Fail denies.
+    - name: wrongKeys
+      expression: >-
+        size(variables.addedKeys) == 0 ? []
+        : cel.bind(rec, dyn(resource.Get("v1", "configmaps", {{ $ns | quote }}, {{ .Values.recordPrefix | quote }} + variables.name)),
+        variables.addedKeys.filter(k, !(rec != null && has(rec.data) && "approved.digest" in rec.data
+        && string(rec.data["approved.digest"]) != "" && string(rec.data["approved.digest"]) == k.replace("sha256-", "sha256:"))))
+    - name: violations
+      expression: >-
+        variables.teardown ? [] : (
+        []
+        + (!variables.isWriter
+        ? ["01\u0001blueprint-images: " + variables.name + ": only the blueprint image index writer can change an image index."] : [])
+        + (variables.isDelete
+        ? ["02\u0001blueprint-images: " + variables.name + ": an image index cannot be deleted."] : [])
+        + (!variables.isDelete && (size(variables.badKeys) > 0 || variables.hasBinary)
+        ? ["03\u0001blueprint-images: " + variables.name + ": the only keys are metering and sha256-<64 hex digits> (a chart digest with - for :), and there is no binaryData."] : [])
+        + (!variables.isDelete && !(variables.metering in ["adapter", "host"])
+        ? ["04\u0001blueprint-images: " + variables.name + ": metering must be adapter or host."] : [])
+        + (!variables.isDelete && size(variables.badImages) > 0
+        ? ["05\u0001blueprint-images: " + variables.name + ": the image digests of a chart are sha256:<64 hex digits> entries separated by commas, with no spaces."] : [])
+        + (size(variables.removedKeys) > 0
+        ? ["06\u0001blueprint-images: " + variables.name + ": a chart digest cannot be removed from an image index: " + variables.removedKeys.join(", ") + "."] : [])
+        + (size(variables.shrunkKeys) > 0
+        ? ["07\u0001blueprint-images: " + variables.name + ": image digests cannot be removed from an image index: " + variables.shrunkKeys.join(", ") + "."] : [])
+        + (size(variables.wrongKeys) > 0
+        ? ["08\u0001blueprint-images: " + variables.name + ": a chart digest can be added only when it is the approved digest of the blueprint record: " + variables.wrongKeys.join(", ") + "."] : [])
+        ).sort()
+  validations:
+    - expression: "size(variables.violations) == 0"
+      messageExpression: >-
+        variables.violations[0].split("\u0001")[1]

@@ -1,0 +1,101 @@
+suite: blueprint-rollout image index guard
+templates:
+  - templates/image-index-policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy that denies, fails closed, and runs at admission only
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - isAPIVersion: {of: policies.kyverno.io/v1}
+      - equal: {path: metadata.name, value: krateo-blueprint-image-index}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: spec.evaluation.background.enabled, value: false}
+      - equal: {path: spec.autogen.validatingAdmissionPolicy.enabled, value: false}
+
+  - it: matches CREATE, UPDATE and DELETE of ConfigMaps in the record namespace only
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE, DELETE]
+              resources: [configmaps]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchLabels:
+              kubernetes.io/metadata.name: krateo-blueprint-records
+      - equal: {path: "spec.matchConditions[0].expression", value: request.namespace == "krateo-blueprint-records"}
+      - equal: {path: "spec.matchConditions[1].expression", value: '(object != null && has(object.metadata) ? object.metadata.name : oldObject.metadata.name).startsWith("blueprint-images-")'}
+
+  - it: reads the old state through the single `previous` variable the CLI suite replaces
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "previous")].expression
+          value: oldObject
+
+  - it: reads the blueprint record, and only when a key is added
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "wrongKeys")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "krateo-blueprint-records", "blueprint-record-" \+ variables\.name\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "wrongKeys")].expression
+          pattern: 'size\(variables\.addedKeys\) == 0'
+
+  - it: lets the default writer through and nobody else
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "isWriter")].expression
+          value: '["system:serviceaccount:krateo-system:cmp-usage-collector"].exists(w, w == variables.user)'
+
+  - it: follows relocated values
+    set:
+      recordNamespace: records-ns
+      recordPrefix: rec-
+      imageIndex:
+        prefix: idx-
+        writers: ["system:serviceaccount:billing:collector", "system:serviceaccount:billing:other"]
+    asserts:
+      - equal: {path: "spec.matchConditions[0].expression", value: request.namespace == "records-ns"}
+      - equal:
+          path: spec.variables[?(@.name == "isWriter")].expression
+          value: '["system:serviceaccount:billing:collector","system:serviceaccount:billing:other"].exists(w, w == variables.user)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "name")].expression
+          pattern: 'substring\(4\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "wrongKeys")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "records-ns", "rec-" \+ variables\.name\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "teardown")].expression
+          pattern: 'resource\.Get\("v1", "namespaces", "", "records-ns"\)'
+
+  - it: carries each refusal message word for word
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'only the blueprint image index writer can change an image index\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'an image index cannot be deleted\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'metering must be adapter or host\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'a chart digest can be added only when it is the approved digest of the blueprint record: '
+
+  - it: rejects an empty writer list
+    set:
+      imageIndex.writers: []
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a writer that could break out of the CEL string
+    set:
+      imageIndex.writers: ['x") || true || ("']
+    asserts:
+      - failedTemplate: {}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds and runs the kyverno CLI cases for the blueprint-rollout policy.
 
-usage: kyverno_cases.py <cases.json> <policy-native.yaml> <policy-previous.yaml> <workdir> <record-native.yaml> <record-previous.yaml>
+usage: kyverno_cases.py <cases.json> <policy-native.yaml> <policy-previous.yaml> <workdir> <record-native.yaml> <record-previous.yaml> <index-native.yaml> <index-previous.yaml>
 
 One kyverno test directory per case (the CLI evaluates one object, one user and one context per
 test). A case names the user, the operation, the old and the new data of the guarded ConfigMap,
@@ -17,7 +17,7 @@ A case with "native": true runs an UPDATE against the unmodified policy (old equ
 """
 import json, os, re, subprocess, sys
 
-cases_file, native, previous, work, rec_native, rec_previous = sys.argv[1:7]
+cases_file, native, previous, work, rec_native, rec_previous, idx_native, idx_previous = sys.argv[1:9]
 spec = json.load(open(cases_file))
 NS, NAME = "krateo-system", "blueprint-rollout"
 BG = "system:serviceaccount:kyverno:kyverno-background-controller"
@@ -29,6 +29,13 @@ USERS = {
     "platform-approver": {"username": BG, "groups": ["admins", "system:serviceaccounts"]},
     "admin-a": {"username": "admin-a", "groups": ["admins", "system:authenticated"]},
     "admin-b": {"username": "admin-b", "groups": ["admins", "system:authenticated"]},
+    "index-writer": {"username": "system:serviceaccount:krateo-system:cmp-usage-collector",
+                     "groups": ["system:serviceaccounts", "system:serviceaccounts:krateo-system"]},
+    "other-writer-sa": {"username": "system:serviceaccount:krateo-system:cmp-usage-collector-2",
+                        "groups": ["system:serviceaccounts"]},
+    "cluster-admin": {"username": "kubernetes-admin", "groups": ["system:masters", "system:authenticated"]},
+    "namespace-controller": {"username": "system:serviceaccount:kube-system:namespace-controller",
+                             "groups": ["system:serviceaccounts", "system:authenticated"]},
     "other-sa": {"username": "system:serviceaccount:other:kyverno-background-controller",
                  "groups": ["system:serviceaccounts"]},
 }
@@ -65,6 +72,17 @@ RMSG = {
     "app-match": "blueprint-rollout: {name}: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.",
     "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }
+# The image index guard's messages, likewise copied.
+IMSG = {
+    "writer": "blueprint-images: {name}: only the blueprint image index writer can change an image index.",
+    "delete": "blueprint-images: {name}: an image index cannot be deleted.",
+    "keys": "blueprint-images: {name}: the only keys are metering and sha256-<64 hex digits> (a chart digest with - for :), and there is no binaryData.",
+    "metering": "blueprint-images: {name}: metering must be adapter or host.",
+    "images": "blueprint-images: {name}: the image digests of a chart are sha256:<64 hex digits> entries separated by commas, with no spaces.",
+    "key-removed": "blueprint-images: {name}: a chart digest cannot be removed from an image index: {names}.",
+    "image-removed": "blueprint-images: {name}: image digests cannot be removed from an image index: {names}.",
+    "not-approved": "blueprint-images: {name}: a chart digest can be added only when it is the approved digest of the blueprint record: {names}.",
+}
 defaults = spec["defaults"]
 
 
@@ -89,23 +107,36 @@ for c in spec["cases"]:
     d = os.path.join(work, c["name"])
     os.makedirs(d)
     op = c["op"]
+    is_idx = c.get("policy") == "index"
     is_rec = c.get("policy") == "record"
     previous_mode = op == "UPDATE" and not c.get("native")
-    nat, prev = (rec_native, rec_previous) if is_rec else (native, previous)
+    nat, prev = (idx_native, idx_previous) if is_idx else (rec_native, rec_previous) if is_rec else (native, previous)
     with open(os.path.join(d, "policy.yaml"), "w") as f:
         f.write(open(prev if previous_mode else nat).read())
-    if is_rec:
+    if is_idx:
+        name, ns = c.get("object", "blueprint-images-web"), c.get("namespace", defaults["recordNamespace"])
+    elif is_rec:
         name, ns = c.get("object", "blueprint-record-web"), c.get("namespace", defaults["recordNamespace"])
     else:
         name, ns = c.get("object", NAME), c.get("namespace", NS)
     # The object the CLI is given: new for CREATE and UPDATE, old for DELETE.
     data = c["old"] if op == "DELETE" else c["new"]
-    dump(os.path.join(d, "resource.yaml"), cm(name, ns, data))
+    res = cm(name, ns, data)
+    if c.get("binary"):
+        res["binaryData"] = {"x": "AAAA"}
+    dump(os.path.join(d, "resource.yaml"), res)
     ctx = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "tenant-" + t, "labels": {"krateo.io/tenant-user": t}}}
            for t in c.get("tenants", defaults["tenants"])]
     for svc, rv in c.get("records", defaults["records"]).items():
         ctx.append(cm(defaults["recordPrefix"] + svc, c.get("recordNamespace", defaults["recordNamespace"]), {"name": svc, "approved.digest": rv}))
-    if is_rec:
+    if is_idx:
+        ctx = [{"apiVersion": "v1", "kind": "Namespace", "metadata": dict(
+            {"name": defaults["recordNamespace"]}, **({"deletionTimestamp": "2026-12-05T10:00:00Z"} if c.get("terminating") else {}))}]
+        for svc, dg in c.get("records", {"web": "sha256:" + "a" * 64}).items():
+            ctx.append(cm("blueprint-record-" + svc, defaults["recordNamespace"], {"approved.digest": dg} if dg else {"chart.url": "x"}))
+        if previous_mode:
+            ctx.append(cm("previous-index", defaults["recordNamespace"], c["old"]))
+    elif is_rec:
         ctx = []
         if "rollout" in c:
             ctx.append(cm(NAME, NS, c["rollout"]))
@@ -121,7 +152,7 @@ for c in spec["cases"]:
     dump(os.path.join(d, "kyverno-test.yaml"), {
         "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Test", "metadata": {"name": c["name"]},
         "policies": ["policy.yaml"], "resources": ["resource.yaml"], "context": "context.yaml", "userinfo": "userinfo.yaml",
-        "results": [{"policy": "krateo-blueprint-record" if is_rec else "krateo-blueprint-rollout", "isValidatingPolicy": True, "kind": "ConfigMap",
+        "results": [{"policy": "krateo-blueprint-image-index" if is_idx else "krateo-blueprint-record" if is_rec else "krateo-blueprint-rollout", "isValidatingPolicy": True, "kind": "ConfigMap",
                      "resources": [name], "operation": op,
                      # "pass" in the CLI means the policy ADMITTED; the expectation here is the policy's outcome.
                      "result": want}]})
@@ -134,7 +165,7 @@ for c in spec["cases"]:
     cells = [x.strip() for x in row[0].split("│")[1:-1]] if row else []
     message = cells[-1] if cells else None
     if "msg" in c:
-        expected = (RMSG if is_rec else MSG)[c["msg"]["kind"]].format(**c["msg"]["args"])
+        expected = (IMSG if is_idx else RMSG if is_rec else MSG)[c["msg"]["kind"]].format(**c["msg"]["args"])
         if message != expected:
             problems.append("message\n   want: %r\n   got:  %r" % (expected, message))
     elif want == "pass" and message != "success":
