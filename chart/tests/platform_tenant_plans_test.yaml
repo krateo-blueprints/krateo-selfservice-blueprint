@@ -47,6 +47,9 @@ kubernetesProvider:
       kind: StatefulSet
       metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:

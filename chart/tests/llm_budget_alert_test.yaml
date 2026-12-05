@@ -1,6 +1,6 @@
-# The daily LLM budget Alert reads both access-log shapes while the gateway migrates, and
-# takes its threshold from the tenant's plan. The companion unpriced Alert flags LLM calls with no
-# cost_usd. Faked parent cluster: the limit and the plan are
+# The daily LLM budget Alert reads the agentgateway OTLP access log grouped by the tenant user
+# (the namespace's krateo.io/tenant-user label) and takes its threshold from the tenant's plan. The
+# companion unpriced Alert flags LLM calls with no cost_usd. Faked parent cluster: the limit and the plan are
 # resolved by `lookup`, which a plain `helm template` turns off.
 suite: the LLM budget and unpriced alerts
 templates:
@@ -34,6 +34,18 @@ kubernetesProvider:
       kind: StatefulSet
       metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-globex, labels: {krateo.io/tenant-user: john.doe}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-nolabel}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-quote, labels: {krateo.io/tenant-user: "x' OR 1=1 --"}}
+    - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
@@ -46,7 +58,7 @@ kubernetesProvider:
       data:
         tenant-acme: "standard"
 tests:
-  - it: standard instance reads both log shapes at the standard limit
+  - it: standard instance sums cost_usd of its owner's rows at the standard limit
     documentIndex: 0
     asserts:
       - equal: {path: metadata.name, value: llm-budget-acme}
@@ -56,16 +68,12 @@ tests:
       - equal: {path: spec.aggregation, value: sum}
       - equal: {path: spec.interval, value: 1d}
       - equal: {path: spec.thresholdType, value: above}
-      # Both arms, parenthesised so the OR cannot swallow the legacy arm's ANDs. The structured
-      # arm takes only the tenant's own (non-empty tenant) LLM completions (input-token marker).
       - equal:
           path: spec.where
-          value: (ServiceName = 'krateo-gateway' AND Body LIKE '%tenant="acme"%' AND Body LIKE '%agw.ai.usage.cost.total=%') OR (ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'acme' AND LogAttributes['tenant'] != '' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens'))
-      - equal:
-          path: spec.value
-          value: if(ScopeName = 'agentgateway.access', toFloat64OrZero(LogAttributes['cost_usd']), toFloat64OrZero(extract(Body, 'agw\\.ai\\.usage\\.cost\\.total=([0-9.]+)')))
+          value: "ServiceName = 'krateo-agent-gateway' AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"
+      - equal: {path: spec.value, value: "toFloat64OrZero(LogAttributes['cost_usd'])"}
 
-  - it: trial instance gets the trial limit and its own name quoted in both arms
+  - it: trial instance gets the trial limit and its own owner
     release: {name: globex, namespace: tenant-globex}
     set: {instanceName: globex}
     documentIndex: 0
@@ -75,22 +83,27 @@ tests:
       - equal: {path: spec.threshold, value: 11}
       - equal:
           path: spec.where
-          value: (ServiceName = 'krateo-gateway' AND Body LIKE '%tenant="globex"%' AND Body LIKE '%agw.ai.usage.cost.total=%') OR (ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'globex' AND LogAttributes['tenant'] != '' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens'))
-      - matchRegex: {path: spec.where, pattern: '%tenant="globex"%'}
-      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] = 'globex'"}
-      - notMatchRegex: {path: spec.where, pattern: acme}
+          value: "ServiceName = 'krateo-agent-gateway' AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'john.doe' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"
+      - notMatchRegex: {path: spec.where, pattern: alice}
 
-  - it: the structured arm is not keyed on ServiceName
+  - it: the old gateway log source is gone
     documentIndex: 0
     asserts:
-      - matchRegex: {path: spec.where, pattern: "OR \\(ScopeName = 'agentgateway.access' AND "}
-      - notMatchRegex: {path: spec.where, pattern: "OR \\(ServiceName"}
+      - notMatchRegex: {path: spec.where, pattern: "krateo-gateway"}
+      - notMatchRegex: {path: spec.where, pattern: "agw\\.ai|Body"}
+      - notMatchRegex: {path: spec.value, pattern: "agw|Body|extract"}
+      - notMatchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\]"}
+
+  - it: the old source is gone from the unpriced alert too
+    documentIndex: 1
+    asserts:
+      - notMatchRegex: {path: spec.where, pattern: "krateo-gateway|agw|Body|LogAttributes\\['tenant'\\]"}
 
   # The Alert CRD has `description`, not `message`; a `message` is pruned or refused.
   - it: carries a description and no message on both alerts
     documentIndex: 0
     asserts:
-      - matchRegex: {path: spec.description, pattern: "^Tenant acme spent at least 22 USD of LLM in a day \\(plan standard\\)"}
+      - matchRegex: {path: spec.description, pattern: "^Tenant acme \\(owner alice\\) spent at least 22 USD of LLM in a day \\(plan standard\\)"}
       - notExists: {path: spec.message}
   - it: the unpriced alert carries a description and no message
     documentIndex: 1
@@ -98,15 +111,7 @@ tests:
       - matchRegex: {path: spec.description, pattern: "could not price"}
       - notExists: {path: spec.message}
 
-  # Row filters: red cases (a filter missing) are the notMatch/equal pairs below; green are the
-  # exact predicates.
-  - it: the structured arm refuses an empty tenant and a non-LLM row
-    documentIndex: 0
-    asserts:
-      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] != ''"}
-      - matchRegex: {path: spec.where, pattern: "has\\(mapKeys\\(LogAttributes\\), 'gen_ai.usage.input_tokens'\\)"}
-
-  - it: raises an unpriced alert for the tenant's LLM calls without cost_usd
+  - it: raises an unpriced alert for the owner's LLM calls with cost_usd missing or 0
     documentIndex: 1
     asserts:
       - equal: {path: metadata.name, value: llm-unpriced-acme}
@@ -121,17 +126,30 @@ tests:
       - notExists: {path: spec.aggregation}
       - equal:
           path: spec.where
-          value: ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'acme' AND LogAttributes['tenant'] != '' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens') AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0
+          value: ServiceName = 'krateo-agent-gateway' AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens') AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0
 
-  - it: the unpriced alert follows the instance name and refuses another tenant's rows
+  - it: the unpriced alert follows the owner and refuses another owner's rows
     release: {name: globex, namespace: tenant-globex}
     set: {instanceName: globex}
     documentIndex: 1
     asserts:
       - equal: {path: metadata.name, value: llm-unpriced-globex}
-      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] = 'globex'"}
-      - notMatchRegex: {path: spec.where, pattern: acme}
-      - notMatchRegex: {path: spec.where, pattern: Body}
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['owner'\\] = 'john.doe'"}
+      - notMatchRegex: {path: spec.where, pattern: alice}
+
+  - it: a namespace with no tenant-user label is refused, never an alert that matches nothing
+    release: {name: nolabel, namespace: tenant-nolabel}
+    set: {instanceName: nolabel}
+    asserts:
+      - failedTemplate:
+          errorPattern: "has no krateo.io/tenant-user label"
+
+  - it: an owner that is not a plain label value cannot break out of the filter
+    release: {name: quote, namespace: tenant-quote}
+    set: {instanceName: quote}
+    asserts:
+      - failedTemplate:
+          errorPattern: "must be a plain label value"
 
   - it: renders exactly the two alerts
     asserts:

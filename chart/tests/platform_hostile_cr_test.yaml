@@ -47,6 +47,16 @@ kubernetesProvider:
       kind: StatefulSet
       metadata: {name: unrelated, namespace: elsewhere}
     - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    # What the hostile CR points at: another tenant's namespace and a namespace it names itself.
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-mallory, labels: {krateo.io/tenant-user: mallory}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: attacker-ns, labels: {krateo.io/tenant-user: mallory}}
+    - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
@@ -81,6 +91,27 @@ tests:
           path: metadata.labels["llm.krateo.io/plan"]
           value: trial
       - equal: {path: spec.threshold, value: 11}
+
+  - it: the budget and unpriced alerts filter on the namespace's owner, whatever the CR names
+    template: templates/llm-budget-alert.yaml
+    asserts:
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['owner'\\] = 'alice'"}
+      - notMatchRegex: {path: spec.where, pattern: mallory}
+    documentIndex: 0
+  - it: the unpriced alert too
+    template: templates/llm-budget-alert.yaml
+    documentIndex: 1
+    asserts:
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['owner'\\] = 'alice'"}
+      - notMatchRegex: {path: spec.where, pattern: mallory}
+
+  - it: an instance named after another tenant still gets its own namespace's owner
+    template: templates/llm-budget-alert.yaml
+    set: {instanceName: mallory}
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['owner'\\] = 'alice'"}
+      - notMatchRegex: {path: spec.where, pattern: mallory}
 
   - it: copies the platform's pull token into the child, never the Secret the CR names
     template: templates/vcluster.yaml
