@@ -69,7 +69,7 @@ rules:
   # Credit state transitions and unreadable-spend warnings (credits.enabled).
   - apiGroups: [""]
     resources: ["events"]
-    verbs: ["create", "patch"]
+    verbs: ["get", "create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
