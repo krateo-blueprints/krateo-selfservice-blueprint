@@ -103,12 +103,14 @@ spec:
 YAML
 kubectl -n sbx-jobs wait --for=condition=complete job/job-nocm --timeout=120s >/dev/null; sleep 45
 [ -z "$(cm_key bnocm.last-test)" ] && pass "no ConfigMap -> no patch (resource.Get error stops the evaluation)" || note "no ConfigMap wrote: $(cm_key bnocm.last-test)"
+echo "background-controller lines (last 90 s):"; kubectl -n kyverno logs deploy/kyverno-background-controller --since=90s 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g' | grep -v 'setup/\|logger=klog\|logger=config' | cut -c1-420 | tail -8
 
 step "5. Platform Job against an endpoint that answers 500 (the Job itself fails; nothing is written)"
 platform_job job-plat500 r-500plat b500plat
 sleep 60
 echo "job status: $(kubectl -n sbx-jobs get job job-plat500 -o jsonpath='{.status.conditions[*].type}')"
-[ -z "$(cm_key b500plat.last-test)" ] && pass "no patch after an endpoint failure" || note "wrote: $(cm_key b500plat.last-test)"
+grep -Eq '^Failed;r-500plat;.*;verdict-unavailable$' <<<"$(cm_key b500plat.last-test)" && pass "the failed platform Job is written as Failed (never Passed), and no verdict ConfigMap exists: $(cm_key b500plat.last-test)" || fail "unexpected: '$(cm_key b500plat.last-test)'"
+kubectl -n verdict-platform get cm sandbox-verdict-r-500plat >/dev/null 2>&1 && fail "a verdict ConfigMap exists for the failed run" || pass "no verdict ConfigMap was written for the failed run"
 kubectl get cm -n verdict-platform -o name | sed 's/^/  platform cm: /'
 
 kubectl delete mutatingpolicies.policies.kyverno.io platform-writeback >/dev/null 2>&1
