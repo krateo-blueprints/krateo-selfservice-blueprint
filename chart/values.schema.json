@@ -32,7 +32,10 @@
     },
     {
       "rule": "has(self.datastore) == has(oldSelf.datastore) && (!has(self.datastore) || self.datastore == oldSelf.datastore)",
-      "message": "datastore can't be changed after creation: the child's control plane would lose its data. Create a new instance instead."
+      "message": "datastore can't be changed after creation: the child's control plane would lose its data. Create a new instance instead."    },
+    {
+      "rule": "!has(oldSelf.instanceName) || (has(self.instanceName) && self.instanceName == oldSelf.instanceName)",
+      "message": "instanceName can't be changed after creation: the instance's gateway key, budget alert and hostname are named from it. Create a new instance instead."
     }
   ],
   "properties": {
