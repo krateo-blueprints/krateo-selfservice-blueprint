@@ -277,13 +277,13 @@ childKrateo:
     # componentValues.krateo-observability.defaultAlerts.containerLogs, which 0.3.734 refuses.
     version: "0.3.738"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
-  # 0.3.6: the SSO-federated build. The child-sso-federation chart bakes the
-  # federation componentValues onto the Openstack CR at creation (DESIGN-A), so
-  # the registered catalog version and the instantiated version must both be 0.3.6
-  # (child-sso-federation 0.1.19 instantiates composition.krateo.io/v0-3-6).
+  # The child-sso-federation chart bakes the federation componentValues onto the Openstack CR at
+  # creation, so the registered catalog version and the instantiated version must match:
+  # child-sso-federation 0.1.21 instantiates composition.krateo.io/v0-3-74, so this is 0.3.74
+  # (secret-referenced OIDC client secret, network.underlayMTU 1460 for GKE nodes).
   openstack:
     kind: Openstack
-    version: "0.3.6"
+    version: "0.3.74"
     repo: oci://ghcr.io/krateo-blueprints/charts
     chart: openstack
   # installer 0.2.310+ ships NO krateo-auth-basic CompositionDefinition; register
@@ -463,10 +463,14 @@ childKrateo:
     chart:
       name: child-sso-federation
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.20"
-    # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
-    # creation (federation componentValues) so keystone comes up already federated.
-    keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
+      version: "0.1.21"
+    # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at creation (federation
+    # componentValues) so keystone comes up already federated. Empty (the default): the
+    # child-sso-federation chart's own image applies, of the same OpenStack series as the openstack
+    # version that chart targets. Set only to override it. A second copy here drifted once already: it
+    # stayed on 2025.1 after the federation chart moved to 2026.1, and nothing refuses a 2025.1
+    # Keystone API against a 2026.1 db_sync schema.
+    keystoneImage: ""
     # The tenant's login username in Keycloak. Empty -> childAdmin.username.
     demoUser: ""
     # The identity chart, installed as its OWN init-helm entry AFTER child-sso-federation.
@@ -478,7 +482,7 @@ childKrateo:
     identityChart:
       name: child-sso-identity
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.20"
+      version: "0.1.21"
 
   # -------------------------------------------------------------------------
   # Prereq operators for the SSO-federation chart (DESIGN-A wave W0).

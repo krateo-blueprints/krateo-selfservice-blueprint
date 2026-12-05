@@ -539,7 +539,7 @@
             },
             "keystoneImage": {
               "type": "string",
-              "description": "mod_auth_openidc-enabled Keystone image baked onto the Openstack CR. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission."
+              "description": "mod_auth_openidc-enabled Keystone image baked onto the Openstack CR. Empty (the default): the child-sso-federation chart's own image applies, of the same OpenStack series as its openstack version. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission."
             },
             "demoUser": {
               "type": "string",

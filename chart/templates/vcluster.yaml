@@ -286,10 +286,13 @@ hosts:
   horizon: horizon.%s
   portal: %s
   ssoBridge: sso-bridge.%s
-keystoneImage: %s
 demoUser: %s
 `
-  $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml -}}
+  $base $childNs $base $base $base $base $base $base $demoUserYaml -}}
+{{/*  Empty keystoneImage: the federation chart's own image applies (same OpenStack series). */}}
+{{-   if $ck.ssoFederation.keystoneImage -}}
+{{-     $ssoValues = printf "%skeystoneImage: %s\n" $ssoValues $ck.ssoFederation.keystoneImage -}}
+{{-   end -}}
 {{/*   The AuthenticationConfiguration the child apiserver mounts at
        /etc/krateo/auth-config.yaml. issuer is byte-identical to the child Keycloak
        realm issuer (matches child-sso-federation's OIDCConfig + Keystone RP).
