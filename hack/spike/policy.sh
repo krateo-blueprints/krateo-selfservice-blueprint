@@ -28,8 +28,9 @@ S
     - name: verdictInput
       expression: >-
         (variables.already || variables.finishedAt == "") ? null
-        : dyn({"verdict": variables.platformVerdict.data["verdict"], "reasons": variables.platformVerdict.data["reasons"] == "" ? [] : [variables.platformVerdict.data["reasons"]],
-               "run_id": variables.platformVerdict.data["run_id"], "blueprint": variables.platformVerdict.data["blueprint"]})
+        : dyn({"verdict": dyn(variables.platformVerdict.data["verdict"]),
+               "reasons": dyn(variables.platformVerdict.data["reasons"] == "" ? dyn([]) : dyn([variables.platformVerdict.data["reasons"]])),
+               "run_id": dyn(variables.platformVerdict.data["run_id"]), "blueprint": dyn(variables.platformVerdict.data["blueprint"])})
 S
 )
   fi

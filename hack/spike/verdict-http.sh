@@ -200,7 +200,9 @@ step "10. Endpoint unreachable (connection refused): the evaluation errors, noth
 kubectl delete mutatingpolicies.policies.kyverno.io verdict-http-writeback >/dev/null 2>&1
 kubectl apply -f "$WORK/policy-http-false.yaml" >/dev/null
 waitFor 120 bash -c "kubectl get mutatingpolicies.policies.kyverno.io verdict-http-writeback -o jsonpath='{.status.conditionStatus.ready}' | grep -q true" || note "policy not Ready"
-sleep 10
+# Warm-up: a run that must succeed proves the policy is compiled and serving before the outage is created.
+run_job job-warm r-warm bwarm
+wait_key bwarm.last-test 150 && pass "10. warm-up run written (policy compiled and serving): $(cm_key bwarm.last-test)" || { fail "10. warm-up not written; the outage test would not be trustworthy"; summary; exit 1; }
 kubectl -n verdict-stub scale deploy/verdict-stub --replicas=0 >/dev/null; kubectl -n verdict-stub wait --for=delete pod -l app=verdict-stub --timeout=60s >/dev/null 2>&1
 echo "stub endpoints while down: '$(kubectl -n verdict-stub get endpoints verdict-stub -o jsonpath='{.subsets}')'"
 run_job job-refused r-refused brefused
@@ -209,9 +211,11 @@ sleep 60
 [ -z "$(cm_key brefused.last-test)" ] && pass "10. connection refused: NO patch applied (an evaluation error, not a verdict)" || fail "10. wrote on refused: $(cm_key brefused.last-test)"
 collect_logs refused; sed -E 's/\x1b\[[0-9;]*m//g' "$WORK/logs-refused.txt" >"$WORK/logs-refused-plain.txt"
 echo "background-controller lines about the failure (trimmed):"
-grep 'kyverno-background-controller' "$WORK/logs-refused-plain.txt" | grep -iE 'refused|request failed|r-refused|verdict-stub|sandbox-verdict|failed to (mutate|process)|ERR|WRN' | cut -c1-420 | sort -u | head -12
+grep 'kyverno-background-controller' "$WORK/logs-refused-plain.txt" | grep -v 'setup/\|logger=klog' | grep -iE 'refused|request failed|r-refused|verdict-stub|sandbox-verdict|failed to (mutate|process)|retrying|update_request' | cut -c1-520 | tail -12
+echo "UpdateRequests now: $(kubectl -n kyverno get updaterequests.kyverno.io -o json 2>/dev/null | jq -c '[.items[] | {n: .metadata.name, state: .status.state, msg: (.status.message // "" | .[0:160])}] | .[0:8]')"
 kubectl -n verdict-stub scale deploy/verdict-stub --replicas=1 >/dev/null; kubectl -n verdict-stub rollout status deploy/verdict-stub --timeout=120s >/dev/null
-t0=$SECONDS; if wait_key brefused.last-test 240; then pass "10. after the endpoint came back the pending evaluation was RETRIED and wrote ($((SECONDS-t0))s): $(cm_key brefused.last-test)"; else note "10. the failed evaluation was NOT retried within 240s of the endpoint coming back (the run stays unwritten)"; fi
+t0=$SECONDS; echo "stub calls for r-refused after it came back (stats reset by the restart): $(calls_for r-refused)"
+if wait_key brefused.last-test 240; then pass "10. after the endpoint came back the pending evaluation was RETRIED and wrote ($((SECONDS-t0))s): $(cm_key brefused.last-test)"; else note "10. the failed evaluation was NOT retried within 240s of the endpoint coming back (the run stays unwritten)"; fi
 absent "Kyverno logs after the refused-connection errors" "$WORK/logs-refused.txt"
 kubectl delete mutatingpolicies.policies.kyverno.io verdict-http-writeback >/dev/null 2>&1
 
