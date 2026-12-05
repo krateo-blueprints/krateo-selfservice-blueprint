@@ -7,28 +7,35 @@ Approve). It makes the approval a four-eyes decision that cannot be forged or sk
 rollout guard and the child catalog trust `approved.*`.
 
 Keys (all strings):
-  chart.url chart.version chart.digest   the pin; version and digest are mutable (a new version is registered
-                                         by updating them), chart.url is not
+  chart.url                              the pin's source; immutable
+  chart.version chart.digest             the version being submitted; mutable (a new version updates them)
+  chart.by chart.at                      who submitted the current chart.version/chart.digest and when; written
+                                         with them, never alone; chart.by is the requester (on CREATE: registered.by)
   registered.by registered.at            written once, at CREATE; registered.by is the requester
   validated.version validated.digest validated.by validated.at
                                          written together; validated.by is the requester
   approved.by approved.at approved.version approved.digest
-                                         written together on UPDATE by a second approver
+                                         written together on UPDATE by an approver other than chart.by
 
 Rules, in the order a violation is reported (the first wins):
    1  CREATE: the name is not in reservedNames
    2  CREATE: registered.by is the requester
    3  CREATE: registered.at is present
-   4  CREATE: no approved.* (an approval needs an existing, validated record)
-   5  UPDATE: registered.by, registered.at and chart.url are not changed or removed
-   6  validated.* is written together (all four, or untouched)
-   7  validated.by is the requester
-   8  approved.* is written together (all four, never removed)
-   9  the requester is in approverGroups
-  10  approved.by is the requester
-  11  approved.by differs from registered.by
-  12  approved.version = validated.version, approved.digest = validated.digest = chart.digest
-  13  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
+   4  CREATE: chart.by equals registered.by
+   5  CREATE: chart.at is present
+   6  CREATE: no approved.* (an approval needs an existing, validated record)
+   7  UPDATE: registered.by, registered.at and chart.url are not changed or removed
+   8  UPDATE: when chart.version or chart.digest changes, chart.by is the requester
+   9  UPDATE: when chart.version or chart.digest changes, chart.at is set to a new value
+  10  UPDATE: chart.by and chart.at change only together with chart.version or chart.digest
+  11  validated.* is written together (all four, or untouched)
+  12  validated.by is the requester
+  13  approved.* is written together (all four, never removed)
+  14  the requester is in approverGroups
+  15  approved.by is the requester
+  16  approved.by differs from chart.by (four-eyes: the approver did not submit the version approved)
+  17  approved.version = validated.version, approved.digest = validated.digest = chart.digest
+  18  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
       <name>.last-test Passed and <name>.tested-digest = approved.digest
 
 `previous` is the object before the request, as its own variable so the kyverno CLI suite can supply a
@@ -44,7 +51,7 @@ the portal's derived roles grant the writes, and Kyverno's admission controller 
 {{- $regKeys := list "registered.by" "registered.at" "chart.url" }}
 {{- $valKeys := list "validated.version" "validated.digest" "validated.by" "validated.at" }}
 {{- $appKeys := list "approved.by" "approved.at" "approved.version" "approved.digest" }}
-{{- $all := concat (list "chart.version" "chart.digest") $regKeys $valKeys $appKeys }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at") $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -126,6 +133,12 @@ spec:
     - name: regChanged
       expression: >-
         {{ $regKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
+    - name: verChanged
+      expression: >-
+        ["chart.version","chart.digest"].exists(k, variables.old[k] != variables.new[k])
+    - name: subChanged
+      expression: >-
+        ["chart.by","chart.at"].exists(k, variables.old[k] != variables.new[k])
     - name: valChanged
       expression: >-
         {{ $valKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
@@ -153,33 +166,44 @@ spec:
     - name: violations
       expression: >-
         (
-        (variables.isCreate && {{ .Values.reservedNames | toJson }}.exists(r, r == variables.name)
+        []
+        + (variables.isCreate && {{ .Values.reservedNames | toJson }}.exists(r, r == variables.name)
         ? ["01\u0001blueprint-rollout: " + variables.name + ": the name is used by a platform component and cannot be registered as a blueprint; register it under another name."] : [])
         + (variables.isCreate && variables.new["registered.by"] != variables.user
         ? ["02\u0001blueprint-rollout: " + variables.name + ": registered.by must be the username of the person registering."] : [])
         + (variables.isCreate && variables.new["registered.at"] == ""
         ? ["03\u0001blueprint-rollout: " + variables.name + ": registered.at is required when a blueprint is registered."] : [])
+        + (variables.isCreate && variables.new["chart.by"] != variables.new["registered.by"]
+        ? ["04\u0001blueprint-rollout: " + variables.name + ": chart.by must be the username of the person registering, as registered.by is."] : [])
+        + (variables.isCreate && variables.new["chart.at"] == ""
+        ? ["05\u0001blueprint-rollout: " + variables.name + ": chart.at is required when a blueprint is registered."] : [])
         + (variables.isCreate && variables.appAny
-        ? ["04\u0001blueprint-rollout: " + variables.name + ": a blueprint cannot be created already approved; approve a validated record."] : [])
+        ? ["06\u0001blueprint-rollout: " + variables.name + ": a blueprint cannot be created already approved; approve a validated record."] : [])
         + (!variables.isCreate && variables.regChanged
-        ? ["05\u0001blueprint-rollout: " + variables.name + ": registered.by, registered.at and chart.url cannot be changed after registration."] : [])
+        ? ["07\u0001blueprint-rollout: " + variables.name + ": registered.by, registered.at and chart.url cannot be changed after registration."] : [])
+        + (!variables.isCreate && variables.verChanged && variables.new["chart.by"] != variables.user
+        ? ["08\u0001blueprint-rollout: " + variables.name + ": chart.by must be the username of the person submitting this version."] : [])
+        + (!variables.isCreate && variables.verChanged && (variables.new["chart.at"] == "" || variables.new["chart.at"] == variables.old["chart.at"])
+        ? ["09\u0001blueprint-rollout: " + variables.name + ": chart.at must be set to the time this version is submitted."] : [])
+        + (!variables.isCreate && !variables.verChanged && variables.subChanged
+        ? ["10\u0001blueprint-rollout: " + variables.name + ": chart.by and chart.at change only together with chart.version or chart.digest."] : [])
         + (variables.valChanged && variables.valMissing
-        ? ["06\u0001blueprint-rollout: " + variables.name + ": validated.version, validated.digest, validated.by and validated.at are written together."] : [])
+        ? ["11\u0001blueprint-rollout: " + variables.name + ": validated.version, validated.digest, validated.by and validated.at are written together."] : [])
         + (variables.valChanged && !variables.valMissing && variables.new["validated.by"] != variables.user
-        ? ["07\u0001blueprint-rollout: " + variables.name + ": validated.by must be the username of the person validating."] : [])
+        ? ["12\u0001blueprint-rollout: " + variables.name + ": validated.by must be the username of the person validating."] : [])
         + (variables.appChanged && variables.appMissing
-        ? ["08\u0001blueprint-rollout: " + variables.name + ": approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed."] : [])
+        ? ["13\u0001blueprint-rollout: " + variables.name + ": approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.isApprover
-        ? ["09\u0001blueprint-rollout: " + variables.name + ": only rollout approvers can approve a blueprint version."] : [])
+        ? ["14\u0001blueprint-rollout: " + variables.name + ": only rollout approvers can approve a blueprint version."] : [])
         + (variables.appChanged && !variables.appMissing && variables.new["approved.by"] != variables.user
-        ? ["10\u0001blueprint-rollout: " + variables.name + ": approved.by must be the username of the person approving."] : [])
-        + (variables.appChanged && !variables.appMissing && variables.new["approved.by"] == variables.new["registered.by"]
-        ? ["11\u0001blueprint-rollout: " + variables.name + ": a version must be approved by a second admin, not the one who registered the blueprint."] : [])
+        ? ["15\u0001blueprint-rollout: " + variables.name + ": approved.by must be the username of the person approving."] : [])
+        + (variables.appChanged && !variables.appMissing && (variables.new["chart.by"] == "" || variables.new["approved.by"] == variables.new["chart.by"])
+        ? ["16\u0001blueprint-rollout: " + variables.name + ": a version must be approved by a second admin, not the one who submitted it."] : [])
         + (variables.appChanged && !variables.appMissing
         && !(variables.new["approved.version"] == variables.new["validated.version"] && variables.new["approved.digest"] == variables.new["validated.digest"] && variables.new["validated.digest"] == variables.new["chart.digest"])
-        ? ["12\u0001blueprint-rollout: " + variables.name + ": the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest."] : [])
+        ? ["17\u0001blueprint-rollout: " + variables.name + ": the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.tested
-        ? ["13\u0001blueprint-rollout: " + variables.name + ": the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required)."] : [])
+        ? ["18\u0001blueprint-rollout: " + variables.name + ": the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required)."] : [])
         ).sort()
   validations:
     - expression: "size(variables.violations) == 0"

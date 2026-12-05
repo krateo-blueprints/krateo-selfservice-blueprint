@@ -124,30 +124,36 @@ All values are strings.
 | key | written by | when | changeable afterwards |
 |---|---|---|---|
 | `chart.url` | the registrar (Register) | CREATE | no |
-| `chart.version`, `chart.digest` | the registrar (Register) | CREATE, and later when a new version is registered | yes |
+| `chart.version`, `chart.digest` | whoever submits a version (Register) | CREATE, and later when a new version is registered | yes |
+| `chart.by`, `chart.at` | the submitter of the current `chart.version` and `chart.digest`, written with them and never alone; `chart.by` is the requester (on CREATE it equals `registered.by`) | CREATE, and each time `chart.version` or `chart.digest` changes | only together with `chart.version` or `chart.digest` |
 | `registered.by` | the registrar, equal to the requester | CREATE | no |
 | `registered.at` | the registrar | CREATE | no |
 | `validated.version`, `validated.digest`, `validated.by`, `validated.at` | the validator (Validate), all four together, `validated.by` equal to the requester | after Register, again for each new version | yes, always all four together |
-| `approved.by`, `approved.at`, `approved.version`, `approved.digest` | an approver (Approve), all four together, `approved.by` equal to the requester | UPDATE only, after a validated version passed the sandbox test | yes, only by a new approval; never removed, never partially |
+| `approved.by`, `approved.at`, `approved.version`, `approved.digest` | an approver other than `chart.by` (Approve), all four together, `approved.by` equal to the requester | UPDATE only, after a validated version passed the sandbox test | yes, only by a new approval; never removed, never partially |
 
 The rules, in the order a violation is reported (the first wins):
 
 1. CREATE: the name must not be in `reservedNames`.
 2. CREATE: `registered.by` is the requester.
 3. CREATE: `registered.at` is present.
-4. CREATE: no `approved.*` (a record cannot be created already approved).
-5. UPDATE: `registered.by`, `registered.at` and `chart.url` do not change and are not removed.
-6. `validated.*` is written together: all four present, or none changed.
-7. `validated.by` is the requester.
-8. `approved.*` is written together and never removed.
-9. The requester is in one of the `approverGroups`.
-10. `approved.by` is the requester.
-11. `approved.by` is not `registered.by`: a second admin approves.
-12. `approved.version` equals `validated.version`, and `approved.digest` equals `validated.digest`, which equals `chart.digest`.
-13. The sandbox test passed for this digest: in the rollout ConfigMap, `<name>.last-test` starts with `Passed` and `<name>.tested-digest` equals `approved.digest`.
+4. CREATE: `chart.by` equals `registered.by`.
+5. CREATE: `chart.at` is present.
+6. CREATE: no `approved.*` (a record cannot be created already approved).
+7. UPDATE: `registered.by`, `registered.at` and `chart.url` do not change and are not removed.
+8. UPDATE: when `chart.version` or `chart.digest` changes, `chart.by` is the requester.
+9. UPDATE: when `chart.version` or `chart.digest` changes, `chart.at` is set to a new value.
+10. UPDATE: `chart.by` and `chart.at` change only together with `chart.version` or `chart.digest`.
+11. `validated.*` is written together: all four present, or none changed.
+12. `validated.by` is the requester.
+13. `approved.*` is written together and never removed.
+14. The requester is in one of the `approverGroups`.
+15. `approved.by` is the requester.
+16. `approved.by` is not `chart.by`: the approver did not submit the version approved (a record with no `chart.by` cannot be approved). This is compared with the submitter of the *current* version, not with `registered.by`: otherwise the approver of version 1 could submit, validate and approve version 2 alone.
+17. `approved.version` equals `validated.version`, and `approved.digest` equals `validated.digest`, which equals `chart.digest`.
+18. The sandbox test passed for this digest: in the rollout ConfigMap, `<name>.last-test` starts with `Passed` and `<name>.tested-digest` equals `approved.digest`.
 
 Approving does not touch the rollout ConfigMap, and the test is pinned to the digest, so the test stays valid
-after the approval write. Registering a newer chart version later changes `chart.version` and `chart.digest`
+after the approval write. Submitting a newer chart version later changes `chart.version`, `chart.digest`, `chart.by` and `chart.at`
 only: the approval, and the child catalog entries built from it, stay as they were until the new version is
 tested again and approved again. Re-approval follows the same rules.
 
@@ -158,13 +164,18 @@ blueprint-rollout: <name>: the name is used by a platform component and cannot b
 blueprint-rollout: <name>: registered.by must be the username of the person registering.
 blueprint-rollout: <name>: registered.at is required when a blueprint is registered.
 blueprint-rollout: <name>: a blueprint cannot be created already approved; approve a validated record.
+blueprint-rollout: <name>: chart.by must be the username of the person registering, as registered.by is.
+blueprint-rollout: <name>: chart.at is required when a blueprint is registered.
 blueprint-rollout: <name>: registered.by, registered.at and chart.url cannot be changed after registration.
+blueprint-rollout: <name>: chart.by must be the username of the person submitting this version.
+blueprint-rollout: <name>: chart.at must be set to the time this version is submitted.
+blueprint-rollout: <name>: chart.by and chart.at change only together with chart.version or chart.digest.
 blueprint-rollout: <name>: validated.version, validated.digest, validated.by and validated.at are written together.
 blueprint-rollout: <name>: validated.by must be the username of the person validating.
 blueprint-rollout: <name>: approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed.
 blueprint-rollout: <name>: only rollout approvers can approve a blueprint version.
 blueprint-rollout: <name>: approved.by must be the username of the person approving.
-blueprint-rollout: <name>: a version must be approved by a second admin, not the one who registered the blueprint.
+blueprint-rollout: <name>: a version must be approved by a second admin, not the one who submitted it.
 blueprint-rollout: <name>: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.
 blueprint-rollout: <name>: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).
 ```
@@ -244,7 +255,7 @@ The values schema is closed and rejects anything that could break out of a CEL s
   message word for word, follows relocated values (including a custom record namespace), the record
   Namespace renders on and off, and the schema rejects unsafe values.
 - `blueprint-rollout/hack/kyverno-test.sh` (the Kyverno CLI v1.19.2, run in CI) renders the chart and
-  runs 137 cases, 100 for the rollout guard and 37 for the record guard, one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the registrar, by a non-approver and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
+  runs 150 cases, 100 for the rollout guard and 50 for the record guard, one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
   lowering and the removal, DELETE with and without a rolled-out blueprint, adding and dropping
   tenants (including a listed tenant whose Namespace is gone), unknown stage values, the background controller writing a test result and an administrator doing the same, a
   record with the right resourceVersion in the guarded ConfigMap's namespace not satisfying rule 2, a

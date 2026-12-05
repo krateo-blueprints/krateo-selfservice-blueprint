@@ -69,7 +69,13 @@ tests:
           pattern: 'the name is used by a platform component and cannot be registered as a blueprint; register it under another name\.'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: 'a version must be approved by a second admin, not the one who registered the blueprint\.'
+          pattern: 'a version must be approved by a second admin, not the one who submitted it\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.by must be the username of the person submitting this version\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.by and chart\.at change only together with chart\.version or chart\.digest\.'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'the sandbox test has not passed for this digest \(last-test Passed and tested-digest equal to the approved digest are required\)\.'
