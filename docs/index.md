@@ -39,10 +39,13 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [release](./release.md) — how a tag ships the chart to GHCR.
 - [tenant-access](./tenant-access.md): the `tenant-access` platform chart, which lets a tenant
   read (own namespace only, never Secrets) the resources its composition manages.
+- [llm-credits](./llm-credits.md): USD LLM credits: the trial-reaper computes each tenant's spend against its plan allowance, writes llm-credit-state, and the gateway key carries the suspension (HTTP 402).
 - [log-shipper](./log-shipper.md): the per-tenant log shipper: each child's pod logs into its own
   ClickHouse, with one stock otel-collector DaemonSet per child in a shared namespace; off by default
 - [tenant-capacity](./tenant-capacity.md): the `tenant-capacity` platform chart, which refuses a
   new `SelfserviceKrateo` once the platform runs the admin-configured maximum (`max-children`).
+- [blueprint-rollout](./blueprint-rollout.md): the `blueprint-rollout` platform chart, a Kyverno ValidatingPolicy that guards the
+  admin ConfigMap recording each blueprint's rollout stage and tenants: forward-only, after a passing test, by approvers.
 - [tenant-onboarding](./tenant-onboarding.md): the `tenant-onboarding` platform chart, a Kyverno
   GeneratingPolicy that onboards human sign-ins as `tenant-<username-label>` and never deletes a
   tenant; replaces the hand-applied `tenant-namespace-on-login`.
@@ -64,8 +67,8 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
     `childKrateo.ingress.domain` is set.
   - `templates/_helpers.tpl` — names and labels.
   - `values.yaml` + `values.schema.json` — the form fields and static substrate config.
-- `compositiondefinition.yaml` — this component's own registration
+- `chart/compositiondefinition.yaml` — this component's own registration
   (`spec.chart.version: CHART_VERSION`, stamped from the release tag).
 - `.github/workflows/` — `lint.yaml` (helm lint / render / determinism / zero-Job
-  gate + the shared `lint-docs`), `release-tag.yaml` (GHCR + Marketplace index),
+  gate + the shared `lint-docs`), `release.yaml` (GHCR + Marketplace index),
   `security.yml`.

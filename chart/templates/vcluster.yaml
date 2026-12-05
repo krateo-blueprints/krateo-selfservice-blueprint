@@ -143,6 +143,9 @@ GONE under vcluster's syncer.
 {{- if ($ck.telemetryGateway | default dict).enabled -}}
 {{-   $telemetryGatewayValues = "\n      config:\n        krateoGateway:\n          endpoint: krateo-otel-gateway.krateo-system.svc:4317\n          insecure: true" -}}
 {{- end -}}
+{{/* Blueprints the admin exposed through the blueprint-rollout chart (docs/blueprint-rollout.md); empty
+     unless childKrateo.blueprintRollout.enabled. Appended after the fixed entries. */}}
+{{- $rolloutComponents := include "selfservice-krateo.rolloutComponents" . -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -183,7 +186,7 @@ components:
     tier: catalog
     registerOnly: true
     repo: %s
-    chart: %s
+    chart: %s%s
 features:
   portal: %v
   coreAgents: %v
@@ -240,6 +243,7 @@ componentValues:
 `
   $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
+  $rolloutComponents
   $ck.features.portal $coreAgents $ck.features.specialistAgents
   $ck.vertexAI.enabled $ck.exposure.type
   $telemetryGatewayValues
@@ -385,8 +389,16 @@ stringData:
 `
   $manifests $childNs $childPass -}}
 {{- end -}}
-{{- if $trialExpires -}}
-{{-   $manifests = printf "%s---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: tenant-trial\n  namespace: %s\ndata:\n  expiresAt: %q\n  plan: %q\n" $manifests $childNs $trialExpires $plan -}}
+{{/* USD credit view for the tenant (selfservice-krateo.creditView): why a 402, and until when. Seeded for
+     standard tenants too, which have no trial expiry; the portal card keys on expiresAt, so a
+     ConfigMap without it shows no countdown. Display-only, like the trial countdown. */}}
+{{- $creditView := include "selfservice-krateo.creditView" . | fromJson -}}
+{{- if or $trialExpires $creditView -}}
+{{-   $tt := printf "%s---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: tenant-trial\n  namespace: %s\ndata:\n" $manifests $childNs -}}
+{{-   if $trialExpires -}}{{- $tt = printf "%s  expiresAt: %q\n" $tt $trialExpires -}}{{- end -}}
+{{-   $tt = printf "%s  plan: %q\n" $tt $plan -}}
+{{-   range $k := keys $creditView | sortAlpha -}}{{- $tt = printf "%s  %s: %q\n" $tt $k (get $creditView $k) -}}{{- end -}}
+{{-   $manifests = $tt -}}
 {{- end -}}
 {{/* Child-side LLM broker key. The RAW per-tenant client key, seeded INSIDE the
      virtual cluster as an Opaque Secret (data key `apiKey`) that the child's model-configs
@@ -693,5 +705,7 @@ stringData:
   {{ .Values.instanceName }}: |
     {{- /* `plan` selects the tenant's LLM credit bucket on the parent gateway (ingress-blueprint
            credits: conditional on apiKey.plan, unknown/absent plan -> its defaultPlan). */}}
-    {{ dict "keyHash" (printf "sha256:%s" ($agents.clientKey | sha256sum)) "metadata" (dict "tenant" .Values.instanceName "plan" $plan) | toJson }}
+    {{- /* USD credit suspension: {"suspended":"<reason>"[,"suspended_until":...]} while the trial-reaper's
+           llm-credit-state says this tenant is suspended, nothing otherwise (see the helper). */}}
+    {{ dict "keyHash" (printf "sha256:%s" ($agents.clientKey | sha256sum)) "metadata" (merge (dict "tenant" .Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" . | fromJson)) | toJson }}
 {{- end }}

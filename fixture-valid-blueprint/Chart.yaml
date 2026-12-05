@@ -1,0 +1,11 @@
+apiVersion: v2
+name: fixture-valid-blueprint
+description: "Test fixture for the portal's blueprint onboarding pages: a minimal chart whose default values satisfy its closed values schema. Not a blueprint."
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - test-fixture
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

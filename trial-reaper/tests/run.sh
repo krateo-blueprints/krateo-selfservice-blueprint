@@ -113,5 +113,82 @@ ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 bash "$FILES/trial-reaper.sh" > "$WORK/
 check "enforcing pass deletes no machine namespace" '! grep -E -q "delete (namespace|secret).*(installer-core-provider|cdc-x|authn)" "$FAKE_LOG"'
 check "enforcing pass still tears down the expired person" 'grep -q "delete namespace tenant-alice" "$FAKE_LOG"'
 
+
+echo "# 11 USD credits: window math and the pure decision (test_credit.py)"
+python3 "$HERE/test_credit.py" > "$WORK/out" 2>&1; rc=$?
+check "unit tests pass" '[ $rc = 0 ]'
+
+echo "# 12 USD credits through the reaper: fake kubectl + fake ClickHouse over HTTP"
+PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+CHCFG="$WORK/ch.json"; CHLOG="$WORK/ch.log"; : > "$CHLOG"
+python3 "$HERE/fake/clickhouse.py" "$PORT" "$CHCFG" "$CHLOG" & CHPID=$!
+trap 'kill $CHPID 2>/dev/null; rm -rf "$WORK"' EXIT
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break; sleep 0.1; done
+ch(){ printf '%s' "$1" > "$CHCFG"; }
+# tenant-a (trial, 2 instances) and tenant-b (standard via tenant-plans), both signed up 2026-01-01
+credit_state(){ # $1 = tenant-plans data JSON
+  printf '{"namespaces":{%s,%s},"secrets":{%s,%s},"configmaps":{"krateo-system/tenant-plans":{"metadata":{"name":"tenant-plans"},"data":%s}},
+ "ssk":[{"metadata":{"name":"a1","namespace":"tenant-a"},"spec":{"instanceName":"acme"}},{"metadata":{"name":"a2","namespace":"tenant-a"},"spec":{"instanceName":"acme2"}},{"metadata":{"name":"b1","namespace":"tenant-b"},"spec":{"instanceName":"globex"}}]}' \
+    "$(ns tenant-a '{}' '{"krateo.io/tenant":"true"}')" "$(ns tenant-b '{}' '{"krateo.io/tenant":"true"}')" \
+    "$(secret acme-llm-client-key uid-1 -)" "$(secret globex-llm-client-key uid-2 -)" "$1" > "$FAKE_STATE"; : > "$FAKE_LOG"; }
+credit(){ # $1 = CREDIT_NOW; extra env via caller
+  CREDITS_ENABLED=1 CREDIT_NOW="$1" CLICKHOUSE_URL="http://127.0.0.1:$PORT" CLICKHOUSE_USER=u CLICKHOUSE_PASSWORD=p \
+    ONESHOT=1 DRY_RUN="${DRYRUN:-0}" bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; }
+entry(){ python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["configmaps"].get("krateo-system/llm-credit-state",{}).get("data",{}); e=d.get(sys.argv[2]); print(json.dumps(json.loads(e)) if e else "")' "$FAKE_STATE" "$1"; }
+field(){ entry "$1" | python3 -c 'import json,sys; s=sys.stdin.read(); v=json.loads(s).get(sys.argv[1]) if s.strip() else None; print("" if v is None else v)' "$2"; }
+NOW=2026-12-05T00:00:00Z
+
+credit_state '{"tenant-b":"standard"}'
+ch '{"spend":{"acme":[{"at":"2026-11-01T00:00:00Z","usd":5.0}],"acme2":[{"at":"2026-12-02T00:00:00Z","usd":2.6}],"globex":[{"at":"2026-12-02T00:00:00Z","usd":3.0},{"at":"2026-11-20T00:00:00Z","usd":99.0}]}}'
+credit $NOW
+check "exit 0 and a pass ran" 'grep -q "ns/tenant-a: plan trial" "$WORK/out"'
+check "trial: lifetime spend over ALL the namespace's instances (5.0 + 2.6) suspends it" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-a reason)" = trial_exhausted ] && [ "$(field tenant-a spentUsd)" = 7.6 ]'
+check "trial: no end date" '[ -z "$(field tenant-a suspendedUntil)" ] && [ "$(field tenant-a windowEnd)" = "" ]'
+check "standard: only the current window counts (the 99 USD of last window is outside)" '[ "$(field tenant-b state)" = active ] && [ "$(field tenant-b spentUsd)" = 3.0 ] && [ "$(field tenant-b windowStart)" = 2026-12-01T00:00:00Z ]'
+check "no key Secret is touched for credits" '! grep -q "secret" "$FAKE_LOG"'
+check "the suspension raised an Event" 'grep -q "apply event krateo-system/llm-credit-tenant-a-suspended-.* LLMCreditSuspended" "$FAKE_LOG"'
+check "queries are read-only and bounded" '[ -s "$CHLOG" ] && ! grep -qv "^readonly=2 since=.* until=2026-12-05 00:00:00 tenants=" "$CHLOG" && grep -q "since=2026-01-01 00:00:00 until=2026-12-05" "$CHLOG"'
+
+echo "# 13 fail closed: ClickHouse down changes nothing, raises an Event"
+ch '{"down":true,"spend":{}}'
+cp "$FAKE_STATE" "$WORK/before.json"; : > "$FAKE_LOG"
+credit $NOW
+check "suspended tenant stays suspended" '[ "$(field tenant-a state)" = suspended ]'
+check "active tenant is not suspended" '[ "$(field tenant-b state)" = active ]'
+check "state ConfigMap not rewritten" '! grep -q "apply configmap" "$FAKE_LOG"'
+check "Event LLMCreditSpendUnavailable" 'grep -q "LLMCreditSpendUnavailable" "$FAKE_LOG" && grep -q "spend unknown" "$WORK/out"'
+check "no key Secret touched" '! grep -q "secret" "$FAKE_LOG"'
+
+echo "# 14 standard over its allowance: suspended until the window ends; rollover restores"
+ch '{"spend":{"acme":[{"at":"2026-11-01T00:00:00Z","usd":9.0}],"globex":[{"at":"2026-12-02T00:00:00Z","usd":40.0}]}}'
+credit $NOW
+check "monthly_limit with suspendedUntil" '[ "$(field tenant-b state)" = suspended ] && [ "$(field tenant-b reason)" = monthly_limit ] && [ "$(field tenant-b suspendedUntil)" = 2027-01-01T00:00:00Z ]'
+credit 2027-01-01T00:00:00Z
+check "rollover: new window, spend 0, active again, reason gone" '[ "$(field tenant-b state)" = active ] && [ "$(field tenant-b windowStart)" = 2027-01-01T00:00:00Z ] && [ -z "$(field tenant-b reason)" ] && [ -z "$(field tenant-b suspendedUntil)" ]'
+check "rollover Event LLMCreditRestored" 'grep -q "LLMCreditRestored" "$FAKE_LOG"'
+check "trial stays suspended across the rollover (lifetime)" '[ "$(field tenant-a state)" = suspended ]'
+
+echo "# 15 upgrade trial -> standard: fresh window, trial spend not carried"
+credit_state '{"tenant-a":"standard","tenant-b":"standard"}'
+python3 - "$FAKE_STATE" <<'PY'
+import json,sys
+p=sys.argv[1]; st=json.load(open(p))
+st["configmaps"]["krateo-system/llm-credit-state"]={"metadata":{"name":"llm-credit-state"},"data":{"tenant-a":json.dumps({"plan":"trial","state":"suspended","reason":"trial_exhausted","since":"2026-12-03T00:00:00Z","windowStart":"2026-01-01T00:00:00Z","windowEnd":None,"spentUsd":7.6,"allowanceUsd":7.5,"tenants":["acme","acme2"]})}}
+json.dump(st,open(p,"w"))
+PY
+ch '{"spend":{"acme":[{"at":"2026-12-02T00:00:00Z","usd":7.6}]}}'
+credit $NOW
+check "upgraded tenant is active" '[ "$(field tenant-a state)" = active ] && [ "$(field tenant-a plan)" = standard ]'
+check "its window starts at the upgrade, not at the anniversary" '[ "$(field tenant-a windowStart)" = 2026-12-05T00:00:00Z ] && [ "$(field tenant-a spentUsd)" = 0.0 ]'
+
+echo "# 16 dry run writes nothing, and credits off does not even look"
+credit_state '{"tenant-b":"standard"}'; ch '{"spend":{"acme":[{"at":"2026-12-02T00:00:00Z","usd":50}]}}'
+DRYRUN=1 credit $NOW
+check "dry run: no write, no Event" '! grep -q "^apply" "$FAKE_LOG" && grep -q "DRY_RUN" "$WORK/out"'
+: > "$CHLOG"; credit_state '{}'
+ONESHOT=1 DRY_RUN=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "credits disabled: ClickHouse never asked, no state" '[ ! -s "$CHLOG" ] && ! grep -q "^apply" "$FAKE_LOG"'
+kill $CHPID 2>/dev/null
+
 echo "# $pass passed, $fail failed"
 [ "$fail" = 0 ]

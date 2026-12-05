@@ -218,7 +218,7 @@ Moving an existing tenant to parent SSO: remove `childAdmin.password` from its S
 
 ## Daily LLM budget alert
 
-When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders an alert-provider `Alert` named `llm-budget-<instanceName>` in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own budget alert. It sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`). It fires above the limit. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders an alert-provider `Alert` named `llm-budget-<instanceName>` in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own budget alert. It sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`, or `cost_usd` on `agentgateway.access` rows whose `tenant` attribute is the instance, so the alert works on both gateway log shapes while the gateway migrates). It fires above the limit. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
 
 | ConfigMap key | Meaning |
 |---|---|
@@ -282,6 +282,19 @@ The keys are read from the ConfigMap `krateo-system/selfservice-platform`, as th
 |---|---|
 | `telemetry-gateway` | `"true"` turns it on for every child; `"false"` turns it off. Absent keeps the chart value (default off). Any other value fails the render. |
 | `telemetry-gateway-dns-ip` | The IPv4 address of the host cluster's DNS service, where the child's CoreDNS forwards the gateway's name. Required when the gateway is on: the render fails when it is missing or not an IPv4 address. Read it with `kubectl get svc -n kube-system kube-dns -o jsonpath='{.spec.clusterIP}'`. With NodeLocal DNSCache (GKE) the kube-dns address is answered by a host-network cache on the node, without DNAT; the `/32` rule matches that address, so the kube-dns ClusterIP is still the value. It is never looked up by the chart. |
+
+## Blueprints from the rollout (`childKrateo.blueprintRollout.*`)
+
+Platform-owned (a resource that sets it is refused), off by default. On, each child's catalog gets the
+blueprints the admin exposed through the blueprint-rollout chart, resolved per tenant by the
+`krateo.io/tenant-user` label of the tenant's namespace. Needs a child installer of `0.3.751` or later, and a
+live render fails if the rollout ConfigMap is missing. See [blueprint rollout](blueprint-rollout.md#the-consumer-exposed-blueprints-in-a-tenants-child-catalog).
+
+| Value | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | read the rollout and append the entries |
+| `configNamespace`, `configName` | `krateo-system`, `blueprint-rollout` | the rollout ConfigMap |
+| `recordNamespace`, `recordPrefix` | `krateo-blueprint-records`, `blueprint-record-` | where the records are |
 
 ## Injected values
 

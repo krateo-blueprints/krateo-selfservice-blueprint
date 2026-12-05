@@ -128,8 +128,13 @@ tests:
                   matchLabels:
                     kubernetes.io/metadata.name: krateo-system
                 podSelector:
-                  matchLabels:
-                    gateway.networking.k8s.io/gateway-name: krateo-gateway
+                  matchExpressions:
+                    - key: gateway.networking.k8s.io/gateway-name
+                      operator: In
+                      values:
+                        - krateo-gateway
+                        - krateo-agent-gateway
+                        - krateo-agent-gateway-platform
       - contains:
           path: spec.egress
           content:
@@ -143,3 +148,53 @@ tests:
             ports:
               - protocol: TCP
                 port: 9978
+
+  - it: the gateway selector is an In expression over every gateway name, with no port limit, and the xDS rule is unchanged
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: krateo-system
+                podSelector:
+                  matchExpressions:
+                    - key: gateway.networking.k8s.io/gateway-name
+                      operator: In
+                      values:
+                        - krateo-gateway
+                        - krateo-agent-gateway
+                        - krateo-agent-gateway-platform
+      - notExists: {path: 'spec.egress[?(@.to[0].podSelector.matchExpressions)].ports'}
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: krateo-system
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: agentgateway
+            ports:
+              - protocol: TCP
+                port: 9978
+
+  - it: a single gateway name is still accepted
+    set:
+      tenantIsolation.parentGateway.name: only-gw
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: krateo-system
+                podSelector:
+                  matchExpressions:
+                    - key: gateway.networking.k8s.io/gateway-name
+                      operator: In
+                      values:
+                        - only-gw

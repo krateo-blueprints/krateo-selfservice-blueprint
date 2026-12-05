@@ -32,7 +32,10 @@
     },
     {
       "rule": "has(self.datastore) == has(oldSelf.datastore) && (!has(self.datastore) || self.datastore == oldSelf.datastore)",
-      "message": "datastore can't be changed after creation: the child's control plane would lose its data. Create a new instance instead."
+      "message": "datastore can't be changed after creation: the child's control plane would lose its data. Create a new instance instead."    },
+    {
+      "rule": "!has(oldSelf.instanceName) || (has(self.instanceName) && self.instanceName == oldSelf.instanceName)",
+      "message": "instanceName can't be changed after creation: the instance's gateway key, budget alert and hostname are named from it. Create a new instance instead."
     }
   ],
   "properties": {
@@ -133,7 +136,7 @@
     },
     "childKrateo": {
       "type": "object",
-      "description": "Child Krateo config. Tenant-choosable: features, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled and ssoFederation.demoUser. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. Platform-owned fields (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart, identityChart and keystoneImage, agents.registryPull repo and username, agents.kagentSettle.image, telemetryGateway) are set by the blueprint release and a CR that sets them is refused.",
+      "description": "Child Krateo config. Tenant-choosable: features, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled and ssoFederation.demoUser. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. Platform-owned fields (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart, identityChart and keystoneImage, agents.registryPull repo and username, agents.kagentSettle.image, telemetryGateway, blueprintRollout) are set by the blueprint release and a CR that sets them is refused.",
       "additionalProperties": false,
       "x-kubernetes-validations": [
         {
@@ -167,6 +170,10 @@
         {
           "rule": "!has(self.nodes)",
           "message": "childKrateo.nodes is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.blueprintRollout)",
+          "message": "childKrateo.blueprintRollout is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
         },
         {
           "rule": "!has(self.telemetryGateway)",
@@ -418,6 +425,18 @@
                 }
               }
             }
+          }
+        },
+        "blueprintRollout": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Expose the blueprints an admin rolled out (blueprint-rollout chart) in the child's catalog. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+          "properties": {
+            "enabled": {"type": "boolean", "description": "Default false. On, the child installer's components get one entry per exposed blueprint; needs a child installer >= 0.3.751 and the rollout ConfigMap."},
+            "configNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Namespace of the rollout ConfigMap."},
+            "configName": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "description": "Name of the rollout ConfigMap."},
+            "recordNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Namespace of the blueprint records."},
+            "recordPrefix": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9-])?$", "description": "Record ConfigMap name prefix; the record of blueprint <name> is <prefix><name>."}
           }
         },
         "telemetryGateway": {
@@ -675,7 +694,19 @@
               "type": "string"
             },
             "name": {
-              "type": "string"
+              "description": "Gateway name(s): the values of the pod label gateway.networking.k8s.io/gateway-name that tenant pods may reach. A single string or a list.",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             }
           }
         },

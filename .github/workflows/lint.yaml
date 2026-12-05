@@ -7,7 +7,7 @@ on:
   pull_request:
     paths:
       - "**"
-  # Also on main. release-tag.yaml refuses a commit with no successful lint run (krateo-blueprints/
+  # Also on main. release.yaml refuses a commit with no successful lint run (krateo-blueprints/
   # charts PUBLISHING.md rule 10), and a squash merge creates a main commit that no pull request run
   # ever saw, so without this every release would be refused.
   push:
@@ -32,7 +32,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Gating. release-tag attaches the stamped CompositionDefinition to a release that release-notes
+      # Gating. release.yaml attaches the stamped CompositionDefinition to a release that release-notes
       # may create concurrently; the publisher must treat "already exists" as success and still fail on
       # anything else. Runs against a stand-in gh, no network.
       - name: Release asset publisher survives the release-notes race (hack/test-publish-release-assets.sh)
@@ -56,10 +56,11 @@ jobs:
           set -euo pipefail
           helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1
           helm unittest chart
-          helm unittest hack/charts/host-name-test
+          helm unittest test/charts/host-name-test
           helm unittest tenant-access
           helm unittest tenant-admission
           helm unittest tenant-capacity
+          helm unittest blueprint-rollout
           helm unittest tenant-onboarding
           helm unittest user-layouts
           helm unittest selfservice-status
@@ -90,6 +91,25 @@ jobs:
           set -euo pipefail
           # The checksum-verified CLI the step above extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash user-layouts/hack/kyverno-test.sh
+      # Authoritative. blueprint-rollout: strict lint, and a plain render that yields exactly the
+      # three ValidatingPolicies, the settings ConfigMap and the record Namespace, and no RBAC object (RBAC for Kyverno's controllers is not this chart's job).
+      - name: blueprint-rollout helm lint --strict and render
+        run: |
+          set -euo pipefail
+          helm lint --strict blueprint-rollout
+          helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 5 ]
+          [ "$(grep -cx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 3 ]
+          grep -qx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml"
+          grep -qx 'kind: Namespace' "$RUNNER_TEMP/blueprint-rollout.yaml"
+      # Authoritative. blueprint-rollout's ValidatingPolicy, as rendered, against the same kyverno CLI: one case
+      # per rule outcome (allow and deny), the exact denial messages, the order in which violations are
+      # reported, and that a request outside the guarded ConfigMap is not evaluated.
+      - name: blueprint-rollout kyverno test
+        run: |
+          set -euo pipefail
+          # The checksum-verified CLI the tenant-onboarding step extracted.
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-rollout/hack/kyverno-test.sh
       # Authoritative. trial-reaper's tenant-to-user mapping (which session Secrets a teardown
       # deletes, the ledger key) against a fake kubectl; includes the X/Y aliasing case.
       - name: trial-reaper tests
@@ -105,6 +125,36 @@ jobs:
       # docs/configuration.md documents. A platform installer reads that file as the contract.
       - name: platform keys declared and documented
         run: python3 hack/check-platform-keys.py
+
+      # Authoritative. The two fixture charts the portal's blueprint onboarding pages are tested against.
+      # The valid one must lint strictly and render. The invalid one is a NEGATIVE test: its defaults violate
+      # its own schema (a required key missing AND an integer below its minimum), so `helm lint` and
+      # `helm template` must FAIL on the schema naming both, while the template still renders with
+      # --skip-schema-validation. A fixture that accidentally becomes valid fails this step.
+      - name: fixture charts (valid passes, invalid fails its schema)
+        run: |
+          set -euo pipefail
+          helm lint --strict fixture-valid-blueprint
+          helm template fixture fixture-valid-blueprint | grep -qx 'kind: ConfigMap'
+          if helm lint fixture-invalid-defaults > "$RUNNER_TEMP/fixture-lint.out" 2>&1; then
+            echo "::error::fixture-invalid-defaults passed helm lint: its defaults no longer violate its schema"; exit 1
+          fi
+          if helm template fixture fixture-invalid-defaults > /dev/null 2> "$RUNNER_TEMP/fixture-template.err"; then
+            echo "::error::fixture-invalid-defaults rendered with schema validation on"; exit 1
+          fi
+          for f in "$RUNNER_TEMP/fixture-lint.out" "$RUNNER_TEMP/fixture-template.err"; do
+            grep -q "missing property 'message'" "$f" || { echo "::error::$f does not report the missing required key"; exit 1; }
+            grep -q "minimum: got 0, want 1" "$f" || { echo "::error::$f does not report replicas below its minimum"; exit 1; }
+          done
+          helm template fixture fixture-invalid-defaults --skip-schema-validation | grep -qx 'kind: ConfigMap'
+          # The release image gate (chart-images.yaml) renders a chart with every ci/*-values.yaml; those
+          # values satisfy the schema, and the file must stay out of the published package.
+          helm template fixture fixture-invalid-defaults -f fixture-invalid-defaults/ci/render-values.yaml | grep -qx 'kind: ConfigMap'
+          pkg="$(mktemp -d)"
+          helm package fixture-invalid-defaults -d "$pkg" > /dev/null
+          if tar tzf "$pkg"/fixture-invalid-defaults-*.tgz | grep -E '(^|/)ci(/|$)|/\.helmignore$'; then
+            echo "::error::the packaged fixture-invalid-defaults contains ci/ or .helmignore"; exit 1
+          fi
 
       - name: helm template + lint every chart (informational)
         run: |

@@ -1,0 +1,240 @@
+{{- /*
+Blueprint record guard (docs/blueprint-rollout.md, "The record").
+
+One Kyverno ValidatingPolicy on CREATE and UPDATE of the ConfigMaps {{ .Values.recordPrefix }}<name> in
+{{ .Values.recordNamespace }}: the onboarding record the portal writes in three steps (Register, Validate,
+Approve). It makes the approval a four-eyes decision that cannot be forged or skipped, because the
+rollout guard and the child catalog trust `approved.*`.
+
+Keys (all strings):
+  chart.url                              the pin's source; immutable
+  chart.version chart.digest             the version being submitted; mutable (a new version updates them)
+  chart.metering                         adapter | host (absent means host): the chart's declared metering mode
+                                         (Chart.yaml annotation krateo.io/metering), written with the other chart.*
+                                         keys by the portal's resolve step; treated exactly like chart.version and
+                                         chart.digest (rules 8, 9, 10: a change is a new submission)
+  chart.by chart.at                      who submitted the current chart.version/chart.digest and when; written
+                                         with them, never alone; chart.by is the requester (on CREATE: registered.by)
+  registered.by registered.at            written once, at CREATE; registered.by is the requester
+  validated.version validated.digest validated.by validated.at
+                                         written together; validated.by is the requester
+  approved.by approved.at approved.version approved.digest
+                                         written together on UPDATE by an approver other than chart.by
+  approved.metering                      written with them, equal to chart.metering at approval time (absent means
+                                         host on both sides); the mode billing follows
+
+Rules, in the order a violation is reported (the first wins):
+   1  CREATE: the name is not in reservedNames
+   2  CREATE: registered.by is the requester
+   3  CREATE: registered.at is present
+   4  CREATE: chart.by equals registered.by
+   5  CREATE: chart.at is present
+   6  CREATE: no approved.* (an approval needs an existing, validated record)
+   7  UPDATE: registered.by, registered.at and chart.url are not changed or removed
+   8  UPDATE: when chart.version, chart.digest or chart.metering changes, chart.by is the requester
+   9  UPDATE: when chart.version, chart.digest or chart.metering changes, chart.at is set to a new value
+  10  UPDATE: chart.by and chart.at change only together with chart.version, chart.digest or chart.metering
+  11  validated.* is written together (all four, or untouched)
+  12  validated.by is the requester
+  13  approved.* is written together (all four, never removed)
+  14  the requester is in approverGroups
+  15  approved.by is the requester
+  16  approved.by differs from chart.by (four-eyes: the approver did not submit the version approved)
+  17  approved.version = validated.version, approved.digest = validated.digest = chart.digest
+  19  chart.metering and approved.metering, when present, are adapter or host
+  20  approved.metering changes only together with an approval
+  21  an approval carries the submission's metering: approved.metering = chart.metering (absent means host on both
+      sides), as approved.digest = chart.digest. Billing follows what was approved, never a pending submission
+  18  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
+      <name>.last-test Passed and <name>.tested-digest = approved.digest
+
+`previous` is the object before the request, as its own variable so the kyverno CLI suite can supply a
+different old state (the CLI sets oldObject equal to the object on UPDATE); see hack/kyverno-test.sh.
+
+Fail closed: failurePolicy Fail, validationActions Deny, scoped by namespaceSelector to the record namespace
+so Kyverno being down blocks writes there and nowhere else. DELETE is not matched. No RBAC is created here:
+the portal's derived roles grant the writes, and Kyverno's admission controller needs `get` on ConfigMaps in
+{{ .Values.config.namespace }} (rule 13).
+*/}}
+{{- $ns := .Values.recordNamespace }}
+{{- $prefix := .Values.recordPrefix }}
+{{- $regKeys := list "registered.by" "registered.at" "chart.url" }}
+{{- $valKeys := list "validated.version" "validated.digest" "validated.by" "validated.at" }}
+{{- $appKeys := list "approved.by" "approved.at" "approved.version" "approved.digest" }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering" "approved.metering") $regKeys $valKeys $appKeys }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-blueprint-record
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Blueprint record
+    policies.kyverno.io/description: >-
+      Guards the blueprint records {{ $ns }}/{{ $prefix }}<name>: who registered, validated and approved a
+      version, and that an approval is a second admin's, of the validated version, after a passing sandbox test.
+spec:
+  validationActions: [Deny]
+  # Fail is deliberate, as for the rollout guard: if Kyverno's admission webhook is unavailable, every write to
+  # a record is rejected rather than let through. The blast radius is the record namespace; the remedy is
+  # restoring Kyverno, not changing this policy.
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+  matchConditions:
+    - name: record-namespace
+      expression: >-
+        request.namespace == {{ $ns | quote }}
+    - name: record-name
+      expression: >-
+        object.metadata.name.startsWith({{ $prefix | quote }})
+  variables:
+    - name: previous
+      expression: "oldObject"
+    - name: isCreate
+      expression: >-
+        request.operation == "CREATE"
+    - name: user
+      expression: >-
+        request.userInfo.username
+    - name: name
+      expression: >-
+        object.metadata.name.substring({{ len $prefix }})
+    - name: isApprover
+      expression: >-
+        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups)
+    - name: oldData
+      expression: >-
+        variables.previous != null && has(variables.previous.data)
+        ? dyn(variables.previous.data) : dyn({})
+    - name: newData
+      expression: >-
+        object != null && has(object.data) ? dyn(object.data) : dyn({})
+    # Every key the guard looks at, as a string; an absent key is "".
+    - name: old
+      expression: >-
+        dyn({
+{{- range $k := $all }}
+        {{ $k | quote }}: {{ $k | quote }} in variables.oldData ? string(variables.oldData[{{ $k | quote }}]) : "",
+{{- end }}
+        })
+    - name: new
+      expression: >-
+        dyn({
+{{- range $k := $all }}
+        {{ $k | quote }}: {{ $k | quote }} in variables.newData ? string(variables.newData[{{ $k | quote }}]) : "",
+{{- end }}
+        })
+    - name: regChanged
+      expression: >-
+        {{ $regKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
+    - name: verChanged
+      expression: >-
+        ["chart.version","chart.digest"].exists(k, variables.old[k] != variables.new[k])
+        || (variables.old["chart.metering"] == "" ? "host" : variables.old["chart.metering"])
+        != (variables.new["chart.metering"] == "" ? "host" : variables.new["chart.metering"])
+    - name: subChanged
+      expression: >-
+        ["chart.by","chart.at"].exists(k, variables.old[k] != variables.new[k])
+    - name: valChanged
+      expression: >-
+        {{ $valKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
+    - name: valMissing
+      expression: >-
+        {{ $valKeys | toJson }}.exists(k, variables.new[k] == "")
+    - name: appChanged
+      expression: >-
+        {{ $appKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
+    - name: appMissing
+      expression: >-
+        {{ $appKeys | toJson }}.exists(k, variables.new[k] == "")
+    - name: appAny
+      expression: >-
+        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != ""
+    # Absent means host, so absent and host are the same value.
+    - name: appMetChanged
+      expression: >-
+        (variables.old["approved.metering"] == "" ? "host" : variables.old["approved.metering"])
+        != (variables.new["approved.metering"] == "" ? "host" : variables.new["approved.metering"])
+    - name: appMetBound
+      expression: >-
+        (variables.new["approved.metering"] == "" ? "host" : variables.new["approved.metering"])
+        == (variables.new["chart.metering"] == "" ? "host" : variables.new["chart.metering"])
+    # The sandbox test, read from the rollout ConfigMap only when an approval is being written.
+    - name: tested
+      expression: >-
+        !variables.appChanged || variables.appMissing ? false
+        : cel.bind(cfg, dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }})),
+        cfg != null && has(cfg.data)
+        && (variables.name + ".last-test") in cfg.data && string(cfg.data[variables.name + ".last-test"]).startsWith("Passed")
+        && (variables.name + ".tested-digest") in cfg.data
+        && string(cfg.data[variables.name + ".tested-digest"]) == variables.new["approved.digest"])
+    - name: violations
+      expression: >-
+        (
+        []
+        + (variables.isCreate && {{ .Values.reservedNames | toJson }}.exists(r, r == variables.name)
+        ? ["01\u0001blueprint-rollout: " + variables.name + ": the name is used by a platform component and cannot be registered as a blueprint; register it under another name."] : [])
+        + (variables.isCreate && variables.new["registered.by"] != variables.user
+        ? ["02\u0001blueprint-rollout: " + variables.name + ": registered.by must be the username of the person registering."] : [])
+        + (variables.isCreate && variables.new["registered.at"] == ""
+        ? ["03\u0001blueprint-rollout: " + variables.name + ": registered.at is required when a blueprint is registered."] : [])
+        + (variables.isCreate && variables.new["chart.by"] != variables.new["registered.by"]
+        ? ["04\u0001blueprint-rollout: " + variables.name + ": chart.by must be the username of the person registering, as registered.by is."] : [])
+        + (variables.isCreate && variables.new["chart.at"] == ""
+        ? ["05\u0001blueprint-rollout: " + variables.name + ": chart.at is required when a blueprint is registered."] : [])
+        + (variables.isCreate && variables.appAny
+        ? ["06\u0001blueprint-rollout: " + variables.name + ": a blueprint cannot be created already approved; approve a validated record."] : [])
+        + (!variables.isCreate && variables.regChanged
+        ? ["07\u0001blueprint-rollout: " + variables.name + ": registered.by, registered.at and chart.url cannot be changed after registration."] : [])
+        + (!variables.isCreate && variables.verChanged && variables.new["chart.by"] != variables.user
+        ? ["08\u0001blueprint-rollout: " + variables.name + ": chart.by must be the username of the person submitting this version."] : [])
+        + (!variables.isCreate && variables.verChanged && (variables.new["chart.at"] == "" || variables.new["chart.at"] == variables.old["chart.at"])
+        ? ["09\u0001blueprint-rollout: " + variables.name + ": chart.at must be set to the time this version is submitted."] : [])
+        + (!variables.isCreate && !variables.verChanged && variables.subChanged
+        ? ["10\u0001blueprint-rollout: " + variables.name + ": chart.by and chart.at change only together with chart.version, chart.digest or chart.metering."] : [])
+        + (variables.new["chart.metering"] != "" && !(variables.new["chart.metering"] in ["adapter", "host"])
+        ? ["19\u0001blueprint-rollout: " + variables.name + ": chart.metering must be adapter or host."] : [])
+        + (variables.new["approved.metering"] != "" && !(variables.new["approved.metering"] in ["adapter", "host"])
+        ? ["19\u0001blueprint-rollout: " + variables.name + ": approved.metering must be adapter or host."] : [])
+        + (!variables.isCreate && variables.appMetChanged && !variables.appChanged
+        ? ["20\u0001blueprint-rollout: " + variables.name + ": approved.metering changes only together with an approval."] : [])
+        + (variables.appChanged && !variables.appMissing && !variables.appMetBound
+        ? ["21\u0001blueprint-rollout: " + variables.name + ": approved.metering must be the chart.metering of the version approved (absent means host)."] : [])
+        + (variables.valChanged && variables.valMissing
+        ? ["11\u0001blueprint-rollout: " + variables.name + ": validated.version, validated.digest, validated.by and validated.at are written together."] : [])
+        + (variables.valChanged && !variables.valMissing && variables.new["validated.by"] != variables.user
+        ? ["12\u0001blueprint-rollout: " + variables.name + ": validated.by must be the username of the person validating."] : [])
+        + (variables.appChanged && variables.appMissing
+        ? ["13\u0001blueprint-rollout: " + variables.name + ": approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed."] : [])
+        + (variables.appChanged && !variables.appMissing && !variables.isApprover
+        ? ["14\u0001blueprint-rollout: " + variables.name + ": only rollout approvers can approve a blueprint version."] : [])
+        + (variables.appChanged && !variables.appMissing && variables.new["approved.by"] != variables.user
+        ? ["15\u0001blueprint-rollout: " + variables.name + ": approved.by must be the username of the person approving."] : [])
+        + (variables.appChanged && !variables.appMissing && (variables.new["chart.by"] == "" || variables.new["approved.by"] == variables.new["chart.by"])
+        ? ["16\u0001blueprint-rollout: " + variables.name + ": a version must be approved by a second admin, not the one who submitted it."] : [])
+        + (variables.appChanged && !variables.appMissing
+        && !(variables.new["approved.version"] == variables.new["validated.version"] && variables.new["approved.digest"] == variables.new["validated.digest"] && variables.new["validated.digest"] == variables.new["chart.digest"])
+        ? ["17\u0001blueprint-rollout: " + variables.name + ": the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest."] : [])
+        + (variables.appChanged && !variables.appMissing && !variables.tested
+        ? ["18\u0001blueprint-rollout: " + variables.name + ": the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required)."] : [])
+        ).sort()
+  validations:
+    - expression: "size(variables.violations) == 0"
+      messageExpression: >-
+        variables.violations[0].split("\u0001")[1]

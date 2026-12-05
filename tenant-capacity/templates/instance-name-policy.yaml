@@ -1,0 +1,75 @@
+{{- /*
+Unique instance name (docs/tenant-capacity.md, "Unique instance names").
+
+spec.instanceName is the platform-wide identity of a SelfserviceKrateo: the parent LLM gateway key Secret
+<instanceName>-llm-client-key and the budget alert llm-budget-<instanceName> (both in krateo-system), the
+hostname <instanceName>.<domain>, and the `tenant` the gateway attributes LLM spend to are all named from it.
+Nothing else makes it unique: the CRD only constrains its shape, and the object is namespaced, so the same
+name in two namespaces is accepted by the API server and the second instance overwrites the first one's key.
+
+One Kyverno ValidatingPolicy, shaped like krateo-tenant-capacity:
+- CREATE: refused when any SelfserviceKrateo in ANY namespace, at the request's version, already has the
+  same spec.instanceName. Objects being deleted count: their key Secret and hostname still exist.
+  The message names the instanceName the caller sent and never the other instance's namespace or name.
+- UPDATE: refused when spec.instanceName changes (a rename could collide, and it would orphan the key,
+  alert and hostname). Setting it on an object that had none is allowed (an instance older than the field).
+  An UPDATE that leaves it alone is never refused, so a pre-existing duplicate is not frozen.
+
+Failure behaviour: failurePolicy Fail, as capacity: if Kyverno is down or the list errors, the create is
+refused. Concurrency: admission is not serialized, so two creates of the same new name evaluated at the
+same instant both see none and both pass. Documented, not worked around.
+*/}}
+{{- if .Values.instanceNameUnique.enabled }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-instance-name-unique
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Unique instance name
+    policies.kyverno.io/description: >-
+      Refuses a SelfserviceKrateo whose spec.instanceName another instance already uses, and any
+      change of spec.instanceName after creation.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [composition.krateo.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [selfservicekrateoes]
+  variables:
+    - name: wanted
+      expression: >-
+        has(object.spec) && has(object.spec.instanceName) ? string(object.spec.instanceName) : ""
+    - name: previous
+      expression: >-
+        request.operation == "UPDATE" && has(oldObject.spec) && has(oldObject.spec.instanceName)
+        ? string(oldObject.spec.instanceName) : ""
+    # A CREATE has no object of its own in the list yet, so every match is another instance.
+    - name: taken
+      expression: >-
+        request.operation == "CREATE" && variables.wanted != ""
+        ? dyn(resource.List(string(object.apiVersion), "selfservicekrateoes", "").items)
+          .filter(i, has(i.spec) && has(i.spec.instanceName) && string(i.spec.instanceName) == variables.wanted).size()
+        : 0
+  validations:
+    - expression: "variables.taken == 0"
+      messageExpression: >-
+        "instanceName " + variables.wanted + " is already used by another Krateo instance on this
+        platform. Choose a different instanceName."
+    - expression: 'variables.previous == "" || variables.previous == variables.wanted'
+      message: >-
+        instanceName can't be changed after creation: the instance's gateway key, budget alert and
+        hostname are named from it. Create a new instance instead.
+{{- end }}

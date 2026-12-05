@@ -51,7 +51,7 @@ so the whole `k3k.serviceCIDR` class of failure is gone.
 
 ## Register this blueprint
 
-Apply the sibling `CompositionDefinition` so the host serves the `SelfServiceKrateo`
+Apply the `CompositionDefinition` (`chart/compositiondefinition.yaml`) so the host serves the `SelfServiceKrateo`
 CRD:
 
 ```yaml

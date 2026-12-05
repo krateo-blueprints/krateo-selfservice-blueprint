@@ -1,0 +1,6 @@
+# Test fixture, not a blueprint: no CompositionDefinition, never indexed.
+tests/
+hack/
+# Render values for the release image gate; not part of the package.
+ci/
+.helmignore

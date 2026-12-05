@@ -10,39 +10,51 @@ timestamp: 2026-11-07T00:00:00Z
 # Release
 
 One plain-semver tag (`X.Y.Z`, **no** `v` prefix) releases every chart in this repository. The tag
-push triggers `.github/workflows/release-tag.yaml`, which follows the organisation's publishing
-standard, krateo-blueprints/charts `PUBLISHING.md`.
+push triggers `.github/workflows/release.yaml`, which calls the organisation's shared `release-oci`
+workflow (krateo-platformops/.github), the one release path every Krateo repository uses
+(krateo-blueprints/charts `PUBLISHING.md`, rule R5). The version is the tag: every `Chart.yaml` and
+`chart/compositiondefinition.yaml` carry the `CHART_VERSION` placeholder, which the release stamps,
+and no version is written anywhere else.
 
 ## What a tag ships
 
 1. **preflight.** The tagged commit must have a successful `lint` run (rule 10; `lint.yaml` also
-   runs on pushes to `main` for this reason), and the `CHARTS_PUBLISH_TOKEN` org secret must be able
-   to write to krateo-blueprints/charts (rule 7). If either fails, nothing is packaged or pushed.
-2. **package-and-push.** The `CHART_VERSION` placeholder is stamped from the tag in every `Chart.yaml`
-   and in the root `compositiondefinition.yaml` (rule 4; git always keeps the placeholder). The
-   stamped CompositionDefinition is copied into `chart/`, every chart is packaged once, and the
-   archives of the indexed charts are checked before anything is pushed: channel, version,
-   `sources`, and for `selfservice-krateo` its `values.schema.json`, its CompositionDefinition, `icon`
-   and `keywords` (rules 2 and 3). Then every chart is pushed to
-   `oci://ghcr.io/krateo-blueprints/charts/<name>:<tag>`, and the stamped CompositionDefinition is
-   attached to this repository's release.
-3. **publish-blueprints / publish-operators.** The same tarballs are handed to the organisation's
-   publisher, once per channel, which stores them, merges the Marketplace index and installs each
-   one anonymously before it succeeds (rules 1 and 8).
+   runs on pushes to `main` for this reason). If not, nothing is packaged or pushed.
+2. **release-oci.** Before anything is pushed it checks that every image the charts reference exists,
+   that the version is a plain `X.Y.Z`, that `PACKAGES_TOKEN` is present, and that each indexed
+   archive passes the index's own content gate: channel, version, `sources`, and for
+   `selfservice-krateo` its `values.schema.json`, its CompositionDefinition, `icon` and `keywords`
+   (rules 2 and 3). Then every chart is pushed to
+   `oci://ghcr.io/krateo-blueprints/charts/<name>:<tag>` (a published version is never replaced with
+   different contents), the charts are resolved anonymously, and the indexed ones are pulled back from
+   GHCR and published to the Marketplace index with the same bytes (rules 1 and 8), once per channel.
+3. **packages-are-our-charts.** The packages release-oci built are exactly the thirteen charts below at
+   the tag's version.
+4. **release-assets.** The stamped CompositionDefinition (`chart/compositiondefinition.yaml`) is
+   attached to this repository's release as `compositiondefinition.yaml`, after the charts are
+   published.
 
 ## Which charts reach the Marketplace index
 
-The `INDEXED_CHARTS` list in `release-tag.yaml` is the only place this is decided. Indexing makes a
-chart public, so a chart is listed only once someone has cleared that.
+The `index_charts` input in `release.yaml` is the only place this is decided. Indexing makes a chart
+public, so a chart is listed only once someone has cleared that. The channel of each indexed chart is
+derived from its content (`index_channel: auto`): a chart with a CompositionDefinition in its own
+directory is a `blueprints` chart, one without is an `operators` chart.
 
 | Chart | GHCR | Index channel |
 |---|---|---|
 | `selfservice-krateo` (`chart/`) | yes | `blueprints` |
 | `selfservice-status` | yes | `operators` |
 | `child-parent-sso` | yes | `operators` |
-| `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-placement`, `trial-reaper` | yes, private package | not indexed |
+| `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
+| `blueprint-rollout`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
-The release log names every chart it leaves out of the index.
+The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
+A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added
+to `index_charts`; add it to the list in `packages-are-our-charts` too. Test fixtures live under
+`test/` (for example `test/charts/host-name-test`), which the release never discovers.
+
+Version 0.2.87 was skipped: the release image gate refused `fixture-invalid-defaults` (its defaults fail its schema, so it did not render) and nothing was published. The chart now ships `ci/render-values.yaml` for the gate, kept out of the package.
 
 ## Steps
 

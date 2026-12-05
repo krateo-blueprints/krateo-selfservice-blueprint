@@ -1,0 +1,69 @@
+suite: blueprint-rollout values schema
+templates:
+  - templates/policy.yaml
+tests:
+  - it: renders with the defaults
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: rejects an unknown top-level value
+    set:
+      stages: [a]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown config field
+    set:
+      config.key: x
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a ConfigMap name that could break out of the CEL string
+    set:
+      config.name: 'x") || true || ("'
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a non-RFC-1123 namespace
+    set:
+      config.namespace: Krateo_System
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a record prefix that could break out of the CEL string
+    set:
+      recordPrefix: 'x" + "'
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an empty approver list, which would let nobody change a stage
+    set:
+      approverGroups: []
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an approver group that could break out of the CEL string
+    set:
+      approverGroups: ['a"] + ["b']
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown backgroundController field
+    set:
+      backgroundController.group: kyverno
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a service account name that is not a DNS subdomain
+    set:
+      backgroundController.name: 'Kyverno BG'
+    asserts:
+      - failedTemplate: {}
+
+  - it: accepts the global key Helm injects at install time
+    set:
+      global.injectedByInstall: true
+    asserts:
+      - hasDocuments:
+          count: 1
