@@ -105,14 +105,16 @@ $seam
         variables.verdictInput != null && type(variables.verdictInput) == map
     - name: echoOk
       expression: >-
-        variables.isMap && variables.verdictInput.?run_id.orValue("") == variables.runId && variables.verdictInput.?blueprint.orValue("") == variables.blueprint
+        variables.isMap && variables.verdictInput.?statusCode.orValue(200) == 200 && variables.verdictInput.?run_id.orValue("") == variables.runId && variables.verdictInput.?blueprint.orValue("") == variables.blueprint
     - name: passed
       expression: >-
         variables.complete && variables.echoOk && variables.verdictInput.?verdict.orValue("") == "pass" && size(variables.verdictInput.?reasons.orValue([])) == 0
     # Spike only: what http.Get handed back, so the result can be read from the ConfigMap.
     - name: diag
       expression: >-
-        variables.verdictInput == null ? "null" : type(variables.verdictInput) == map ? "map" : type(variables.verdictInput) == string ? "string" : type(variables.verdictInput) == list ? "list" : "other"
+        !variables.complete ? "n/a"
+        : variables.verdictInput == null ? "null"
+        : "status=" + string(variables.verdictInput.?statusCode.orValue(-1)) + ("body" in variables.verdictInput ? ",wrapped-nonobject-body" : ",object-body")
     - name: lastTest
       expression: >-
         variables.passed ? "Passed;" + variables.runId + ";" + variables.finishedAt

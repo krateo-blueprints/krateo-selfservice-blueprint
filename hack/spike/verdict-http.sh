@@ -138,10 +138,10 @@ sleep 60
 for pair in $SCEN; do
   rid=${pair%%:*}; bp=${pair##*:}
   c=$(calls_for "$rid"); k=$(cm_key "$bp.last-test")
-  echo "$rid: stub calls=$c, $bp.last-test='${k}', $bp.diag(type http.Get returned)='$(cm_key "$bp.diag")'"
+  echo "$rid: stub calls=$c, $bp.last-test='${k}', $bp.diag(what http.Get returned)='$(cm_key "$bp.diag")'"
   [ "$c" -ge 1 ] && pass "4. the stub received the call for $rid ($c)" || fail "4. no call for $rid"
   if [ -z "$k" ]; then pass "4. $rid: NO patch applied"
-  elif grep -q '^Passed;' <<<"$k"; then fail "4. $rid: a PASSED verdict was written from a failed/garbage/foreign answer: $k"
+  elif grep -q '^Passed;' <<<"$k"; then fail "4. $rid: a PASSED verdict was written from a failed/garbage/foreign answer: $k (diag $(cm_key "$bp.diag"))"
   else pass "4. $rid: a patch WAS applied, but only Failed;...;verdict-unavailable, never Passed"; fi
 done
 echo "--- Kyverno background controller: what it logged about these runs (normal level, trimmed, timestamps stripped) ---"
@@ -195,6 +195,24 @@ if [ "$BGOK" = 1 ]; then
   if wait_key bbgtrue.last-test 150; then pass "6. mutateExisting also fires with background:true: $(cm_key bbgtrue.last-test)"; else note "6. background:true: the mutateExisting path did NOT patch"; fi
   sleep 20; n=$(calls_for r-bgtrue); echo "calls for r-bgtrue: $n"; [ "$n" -eq 1 ] && pass "6. background:true: exactly one call per Job" || note "6. background:true: $n calls for one Job"
 fi
+
+step "10. Endpoint unreachable (connection refused): the evaluation errors, nothing is written, and it recovers"
+kubectl delete mutatingpolicies.policies.kyverno.io verdict-http-writeback >/dev/null 2>&1
+kubectl apply -f "$WORK/policy-http-false.yaml" >/dev/null
+waitFor 120 bash -c "kubectl get mutatingpolicies.policies.kyverno.io verdict-http-writeback -o jsonpath='{.status.conditionStatus.ready}' | grep -q true" || note "policy not Ready"
+sleep 10
+kubectl -n verdict-stub scale deploy/verdict-stub --replicas=0 >/dev/null; kubectl -n verdict-stub wait --for=delete pod -l app=verdict-stub --timeout=60s >/dev/null 2>&1
+echo "stub endpoints while down: '$(kubectl -n verdict-stub get endpoints verdict-stub -o jsonpath='{.subsets}')'"
+run_job job-refused r-refused brefused
+kubectl -n sbx-jobs wait --for=condition=complete job/job-refused --timeout=120s >/dev/null || fail "job-refused not complete"
+sleep 60
+[ -z "$(cm_key brefused.last-test)" ] && pass "10. connection refused: NO patch applied (an evaluation error, not a verdict)" || fail "10. wrote on refused: $(cm_key brefused.last-test)"
+collect_logs refused; sed -E 's/\x1b\[[0-9;]*m//g' "$WORK/logs-refused.txt" >"$WORK/logs-refused-plain.txt"
+echo "background-controller lines about the failure (trimmed):"
+grep 'kyverno-background-controller' "$WORK/logs-refused-plain.txt" | grep -iE 'refused|request failed|r-refused|verdict-stub|sandbox-verdict|failed to (mutate|process)|ERR|WRN' | cut -c1-420 | sort -u | head -12
+kubectl -n verdict-stub scale deploy/verdict-stub --replicas=1 >/dev/null; kubectl -n verdict-stub rollout status deploy/verdict-stub --timeout=120s >/dev/null
+t0=$SECONDS; if wait_key brefused.last-test 240; then pass "10. after the endpoint came back the pending evaluation was RETRIED and wrote ($((SECONDS-t0))s): $(cm_key brefused.last-test)"; else note "10. the failed evaluation was NOT retried within 240s of the endpoint coming back (the run stays unwritten)"; fi
+absent "Kyverno logs after the refused-connection errors" "$WORK/logs-refused.txt"
 kubectl delete mutatingpolicies.policies.kyverno.io verdict-http-writeback >/dev/null 2>&1
 
 summary
