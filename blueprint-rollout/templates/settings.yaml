@@ -1,14 +1,19 @@
 {{- /*
 Read-only settings the portal reads, rendered from the same values the policies are built from, so the
-guard and the portal have ONE source. No secret data. The portal needs `get` on this one ConfigMap
-(Role in {{ .Values.recordNamespace }} with resourceNames: [{{ .Values.settingsName }}]); this chart creates no RBAC.
+guard and the portal have ONE source. No secret data. Lives in {{ .Values.settingsNamespace }}, never in
+{{ .Values.recordNamespace }}: approvers hold `patch` on every ConfigMap in the record namespace, so a settings
+ConfigMap there could be edited by them to add groups to approverGroups. Approvers get `get` on this one name
+(templates/approver-rbac.yaml).
   approverGroups   JSON array of the groups whose members may approve (the policies' approverGroups).
 */}}
+{{- if eq .Values.settingsNamespace .Values.recordNamespace }}
+{{- fail "settingsNamespace must not be recordNamespace: approvers can patch every ConfigMap in the record namespace" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ .Values.settingsName }}
-  namespace: {{ .Values.recordNamespace }}
+  namespace: {{ .Values.settingsNamespace }}
   labels:
     app.kubernetes.io/part-of: krateo-blueprint-rollout
 data:

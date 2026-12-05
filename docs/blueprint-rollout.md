@@ -116,8 +116,7 @@ message names the first thing to fix.
 Each blueprint has one record ConfigMap, `<recordPrefix><name>` in `recordNamespace`, written by the portal in
 three steps: Register, Validate, Approve. A second ValidatingPolicy, `krateo-blueprint-record`, guards it on
 CREATE and UPDATE (DELETE is not matched). The rollout guard and the child catalog trust `approved.*`, so
-the policy makes an approval a four-eyes decision that cannot be forged or skipped. The chart creates no
-RBAC: the portal's derived roles grant the writes, and the policy only decides whether a write is allowed.
+the policy makes an approval a four-eyes decision that cannot be forged or skipped. The policy only decides whether a write is allowed; what an approver may reach is the approver RBAC below.
 
 All values are strings.
 
@@ -288,9 +287,27 @@ The policy **fails closed** (`failurePolicy: Fail`, `validationActions: [Deny]`)
 
 A stage cannot move while Kyverno is down. That is the intended trade-off.
 
-## RBAC is not this chart's job
+## Approver RBAC
 
-The chart creates no Role or ClusterRole. For the policy to read what it needs, Kyverno's
+Unless `approverRbac.enabled` is `false`, the chart renders, for each group in `approverGroups`, a RoleBinding (subject kind `Group`) to each of these Roles. There is never a ClusterRole or ClusterRoleBinding: a tenant must never hold one.
+
+| namespace | resource | verbs |
+|---|---|---|
+| `recordNamespace` | `configmaps`, any name | `get`, `patch` |
+| `config.namespace` | `configmaps` named `config.name` (and `settingsName` when `settingsNamespace` is the same namespace) | `get` |
+| `settingsNamespace`, when it is not `config.namespace` | `configmaps` named `settingsName` | `get` |
+| `approverRbac.pageNamespace` | `widgets.templates.krateo.io` (every widget kind), and `templates.krateo.io` `restactions` | `get`, `list`; `get` |
+
+The record rule is unnamed because record names vary and RBAC has no prefix match. It means an approver can `patch`
+every ConfigMap in `recordNamespace`, so that namespace must hold only records and image indexes, each with its
+own guard; this is why the settings (which list the approver groups) render in `settingsNamespace`, where an
+approver can only read them, and why the chart fails to render with `settingsNamespace` equal to `recordNamespace`.
+A test asserts that no ConfigMap of the chart lands in `recordNamespace`, and the kind test patches as a user of an
+approver group to show the guard still evaluates the write.
+
+## Other RBAC is not this chart's job
+
+The chart creates no other Role or ClusterRole. For the policy to read what it needs, Kyverno's
 **admission controller** must be able to `get` ConfigMaps in the record namespace and `list`
 Namespaces. Kyverno's default aggregated roles already grant both; if you restrict them, grant it
 where the rest of Kyverno's access is granted. The background controller
@@ -312,14 +329,17 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `recordPrefix` | `blueprint-record-` | the per-blueprint record ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `recordNamespace` | `krateo-blueprint-records` | the namespace the record ConfigMaps live in; the policy reads records there only |
 | `createRecordNamespace` | `true` | render the `recordNamespace` Namespace (kept on uninstall); set `false` when the installer pre-creates it |
-| `settingsName` | `blueprint-rollout-settings` | name of the read-only ConfigMap in `recordNamespace` the portal reads: key `approverGroups`, a JSON array rendered from `approverGroups`, so the policies and the portal share one source. The portal needs `get` on that one name (a Role in `recordNamespace` with `resourceNames`); the chart creates no RBAC |
+| `settingsName` | `blueprint-rollout-settings` | name of the read-only ConfigMap the portal reads: key `approverGroups`, a JSON array rendered from `approverGroups`, so the policies and the portal share one source |
+| `settingsNamespace` | `krateo-system` | the namespace the settings ConfigMap renders in. Never `recordNamespace`: approvers can patch every ConfigMap there, so the chart refuses to render the settings in it |
+| `approverRbac.enabled` | `true` | render the approver Roles and RoleBindings (see "Approver RBAC"); set `false` when the platform grants them itself |
+| `approverRbac.pageNamespace` | `krateo-blueprint-onboarding` | the namespace of the onboarding page the approver reads widgets and RESTActions from; it must exist when the chart installs |
 | `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants, and to approve a blueprint version |
 | `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |
 | `imageIndex.prefix` | `blueprint-images-` | the per-blueprint image index ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `imageIndex.writers` | `[system:serviceaccount:krateo-system:cmp-usage-collector-index-writer]` | the only usernames that may write an image index |
 | `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-digest` |
 
-The chart renders five objects: the three policies, the settings ConfigMap and, unless `createRecordNamespace` is `false`, the record
+The chart renders the three policies, the settings ConfigMap, the approver RBAC (three Roles, and three RoleBindings per approver group) and, unless `createRecordNamespace` is `false`, the record
 Namespace, annotated `helm.sh/resource-policy: keep`. It holds blueprint records, which are data:
 without `keep`, `helm uninstall` would delete the namespace and every record in it. This follows the
 platform's pattern: namespaces that hold records carry `keep` (for example the access-requests
