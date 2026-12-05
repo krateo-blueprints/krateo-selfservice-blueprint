@@ -111,17 +111,17 @@ jobs:
           # The checksum-verified CLI the step above extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash user-layouts/hack/kyverno-test.sh
       # Authoritative. blueprint-rollout: strict lint, and a plain render that yields exactly the
-      # three ValidatingPolicies, the settings ConfigMap, the record Namespace and the approver RBAC (3 Roles and 3
-      # RoleBindings for the one default group), and never a ClusterRole or ClusterRoleBinding. RBAC for Kyverno's
+      # three ValidatingPolicies, the settings ConfigMap, the record Namespace and the approver RBAC (2 Roles and 2
+      # RoleBindings for the one default group, none in a namespace the chart does not create), and never a ClusterRole or ClusterRoleBinding. RBAC for Kyverno's
       # controllers is not this chart's job.
       - name: blueprint-rollout helm lint --strict and render
         run: |
           set -euo pipefail
           helm lint --strict blueprint-rollout
           helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 11 ]
-          [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 3 ]
-          [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 3 ]
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 9 ]
+          [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
+          [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           if grep -qE '^kind: ClusterRole(Binding)?$' "$RUNNER_TEMP/blueprint-rollout.yaml"; then echo "::error::blueprint-rollout must not render a ClusterRole or ClusterRoleBinding"; exit 1; fi
           [ "$(grep -cx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 3 ]
           grep -qx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml"

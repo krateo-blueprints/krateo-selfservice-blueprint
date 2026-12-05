@@ -70,10 +70,9 @@
       "title": "Approver RBAC",
       "description": "Roles and RoleBindings (no ClusterRole) for each approver group, so the portal's Approve step works for non-admins.",
       "additionalProperties": false,
-      "required": ["enabled", "pageNamespace"],
+      "required": ["enabled"],
       "properties": {
-        "enabled": {"type": "boolean", "title": "Render the approver RBAC", "default": true},
-        "pageNamespace": {"type": "string", "title": "Onboarding page namespace", "default": "krateo-blueprint-onboarding", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63}
+        "enabled": {"type": "boolean", "title": "Render the approver RBAC", "default": true}
       }
     },
     "approverGroups": {
