@@ -1,7 +1,8 @@
 # The daily LLM budget Alert reads both access-log shapes while the gateway migrates, and
-# takes its threshold from the tenant's plan. Faked parent cluster: the limit and the plan are
+# takes its threshold from the tenant's plan. The companion unpriced Alert flags LLM calls with no
+# cost_usd. Faked parent cluster: the limit and the plan are
 # resolved by `lookup`, which a plain `helm template` turns off.
-suite: the LLM budget alert reads both gateway log shapes
+suite: the LLM budget and unpriced alerts
 templates:
   - templates/llm-budget-alert.yaml
 release:
@@ -46,6 +47,7 @@ kubernetesProvider:
         tenant-acme: "standard"
 tests:
   - it: standard instance reads both log shapes at the standard limit
+    documentIndex: 0
     asserts:
       - equal: {path: metadata.name, value: llm-budget-acme}
       - equal: {path: metadata.namespace, value: krateo-system}
@@ -54,10 +56,11 @@ tests:
       - equal: {path: spec.aggregation, value: sum}
       - equal: {path: spec.interval, value: 1d}
       - equal: {path: spec.thresholdType, value: above}
-      # Both arms, parenthesised so the OR cannot swallow the legacy arm's ANDs.
+      # Both arms, parenthesised so the OR cannot swallow the legacy arm's ANDs. The structured
+      # arm takes only the tenant's own (non-empty tenant) LLM completions (input-token marker).
       - equal:
           path: spec.where
-          value: (ServiceName = 'krateo-gateway' AND Body LIKE '%tenant="acme"%' AND Body LIKE '%agw.ai.usage.cost.total=%') OR (ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'acme')
+          value: (ServiceName = 'krateo-gateway' AND Body LIKE '%tenant="acme"%' AND Body LIKE '%agw.ai.usage.cost.total=%') OR (ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'acme' AND LogAttributes['tenant'] != '' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens'))
       - equal:
           path: spec.value
           value: if(ScopeName = 'agentgateway.access', toFloat64OrZero(LogAttributes['cost_usd']), toFloat64OrZero(extract(Body, 'agw\\.ai\\.usage\\.cost\\.total=([0-9.]+)')))
@@ -65,20 +68,71 @@ tests:
   - it: trial instance gets the trial limit and its own name quoted in both arms
     release: {name: globex, namespace: tenant-globex}
     set: {instanceName: globex}
+    documentIndex: 0
     asserts:
       - equal: {path: metadata.name, value: llm-budget-globex}
       - equal: {path: 'metadata.labels["llm.krateo.io/plan"]', value: trial}
       - equal: {path: spec.threshold, value: 11}
       - equal:
           path: spec.where
-          value: (ServiceName = 'krateo-gateway' AND Body LIKE '%tenant="globex"%' AND Body LIKE '%agw.ai.usage.cost.total=%') OR (ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'globex')
-      # The legacy arm quotes the name in double quotes inside the LIKE pattern, the structured
-      # arm in single quotes.
+          value: (ServiceName = 'krateo-gateway' AND Body LIKE '%tenant="globex"%' AND Body LIKE '%agw.ai.usage.cost.total=%') OR (ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'globex' AND LogAttributes['tenant'] != '' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens'))
       - matchRegex: {path: spec.where, pattern: '%tenant="globex"%'}
       - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] = 'globex'"}
       - notMatchRegex: {path: spec.where, pattern: acme}
 
   - it: the structured arm is not keyed on ServiceName
+    documentIndex: 0
     asserts:
-      - matchRegex: {path: spec.where, pattern: "OR \\(ScopeName = 'agentgateway.access' AND LogAttributes\\['tenant'\\] = 'acme'\\)$"}
+      - matchRegex: {path: spec.where, pattern: "OR \\(ScopeName = 'agentgateway.access' AND "}
       - notMatchRegex: {path: spec.where, pattern: "OR \\(ServiceName"}
+
+  # The Alert CRD has `description`, not `message`; a `message` is pruned or refused.
+  - it: carries a description and no message on both alerts
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: spec.description, pattern: "^Tenant acme spent at least 22 USD of LLM in a day \\(plan standard\\)"}
+      - notExists: {path: spec.message}
+  - it: the unpriced alert carries a description and no message
+    documentIndex: 1
+    asserts:
+      - matchRegex: {path: spec.description, pattern: "could not price"}
+      - notExists: {path: spec.message}
+
+  # Row filters: red cases (a filter missing) are the notMatch/equal pairs below; green are the
+  # exact predicates.
+  - it: the structured arm refuses an empty tenant and a non-LLM row
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] != ''"}
+      - matchRegex: {path: spec.where, pattern: "has\\(mapKeys\\(LogAttributes\\), 'gen_ai.usage.input_tokens'\\)"}
+
+  - it: raises an unpriced alert for the tenant's LLM calls without cost_usd
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: llm-unpriced-acme}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: 'metadata.labels["llm.krateo.io/plan"]', value: standard}
+      - equal: {path: 'metadata.labels["krateo.io/tenant"]', value: acme}
+      - equal: {path: spec.threshold, value: 1}
+      - equal: {path: spec.thresholdType, value: above}
+      - equal: {path: spec.interval, value: 1d}
+      # A count alert: value and aggregation are for aggregated alerts only.
+      - notExists: {path: spec.value}
+      - notExists: {path: spec.aggregation}
+      - equal:
+          path: spec.where
+          value: ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = 'acme' AND LogAttributes['tenant'] != '' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens') AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0
+
+  - it: the unpriced alert follows the instance name and refuses another tenant's rows
+    release: {name: globex, namespace: tenant-globex}
+    set: {instanceName: globex}
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: llm-unpriced-globex}
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] = 'globex'"}
+      - notMatchRegex: {path: spec.where, pattern: acme}
+      - notMatchRegex: {path: spec.where, pattern: Body}
+
+  - it: renders exactly the two alerts
+    asserts:
+      - hasDocuments: {count: 2}

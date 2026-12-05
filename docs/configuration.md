@@ -218,7 +218,12 @@ Moving an existing tenant to parent SSO: remove `childAdmin.password` from its S
 
 ## Daily LLM budget alert
 
-When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders an alert-provider `Alert` named `llm-budget-<instanceName>` in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own budget alert. It sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`, or `cost_usd` on `agentgateway.access` rows whose `tenant` attribute is the instance, so the alert works on both gateway log shapes while the gateway migrates). It fires above the limit. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders two alert-provider `Alert`s in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own alerts. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+
+- `llm-budget-<instanceName>` sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`, or `cost_usd` on `agentgateway.access` rows whose `tenant` attribute is the instance, so the alert works on both gateway log shapes while the gateway migrates). It fires at or above the limit. It is a one-day notification per plan, a different signal from the credit cap's enforcement.
+- `llm-unpriced-<instanceName>` fires on the first LLM call of the tenant in the day whose `cost_usd` is missing or `0`. The gateway logs no `cost_usd` for a call it could not price (for example a model missing from its cost catalog). Such a call adds nothing to the budget sum, and the credit cap reads the showback ledger, so neither would show the gap. It covers the structured rows only; the legacy plain-text format carries no token marker.
+
+On the structured `agentgateway.access` rows both alerts count only the tenant's own calls (`LogAttributes['tenant']` is non-empty and equals the `instanceName`; a JWT call carries an empty tenant) that are real LLM completions (the row carries `gen_ai.usage.input_tokens`), so a refused or non-LLM request is neither spend nor an unpriced call. Each Alert describes itself in `spec.description`.
 
 | ConfigMap key | Meaning |
 |---|---|

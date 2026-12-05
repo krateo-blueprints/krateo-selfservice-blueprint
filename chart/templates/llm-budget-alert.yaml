@@ -1,12 +1,24 @@
 {{- include "selfservice-krateo.applyPlatform" . -}}
-{{/* The tenant's daily LLM budget alert. One alert-provider Alert per tenant, in the parent
-     broker namespace (krateo-system) next to the platform's other alerts, so platform admins see
-     every tenant's budget and the tenant, who holds no rights there, cannot edit or delete it.
+{{/* The tenant's daily LLM budget alert and its companion unpriced-usage alert. Two
+     alert-provider Alerts per tenant, in the parent broker namespace (krateo-system) next to the
+     platform's other alerts, so platform admins see every tenant's budget and the tenant, who
+     holds no rights there, cannot edit or delete them.
 
      It sums the USD cost the parent LLM gateway logs for each of this tenant's calls
      (agw.ai.usage.cost.total on the access-log line, which also carries tenant="<instanceName>"
      from the gateway key's metadata, rendered in vcluster.yaml) over one day, and fires above the
      tenant plan's daily limit. A day is the longest window HyperDX alerts support.
+
+     Structured rows (ScopeName 'agentgateway.access') count only when they are the tenant's own
+     (LogAttributes['tenant'] is non-empty and equals the instanceName; a JWT call carries "") and
+     a real LLM completion (the row carries gen_ai.usage.input_tokens), so a refused or non-LLM
+     request is neither spend nor an unpriced call.
+
+     llm-unpriced-<instanceName> counts those same structured rows whose cost_usd is missing or 0
+     and fires on the first. A call the gateway could not price (a model missing from its cost
+     catalog) adds 0 to the budget sum, so without this alert a pricing gap reads as "under
+     budget"; the credit cap reads the showback ledger and cannot see such rows either. The legacy
+     plain-text arm has no token marker, so it is not covered.
 
      The limit is a platform setting, never a chart value: the admin-owned ConfigMap
      <brokerNs>/selfservice-platform holds llm-budget-daily-usd-<plan> (e.g.
@@ -57,6 +69,8 @@
 {{-     if le (float64 $limit) 0.0 -}}
 {{-       fail (printf "%s/selfservice-platform llm-budget-daily-usd-%s must be greater than 0, got %q" $brokerNs $plan (toString $limit)) -}}
 {{-     end }}
+{{/*    The structured arm's row filter, shared by both alerts. $tenant is a validated DNS label. */}}
+{{-     $rows := printf "ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = '%s' AND LogAttributes['tenant'] != '' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')" $tenant }}
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
 metadata:
@@ -73,13 +87,30 @@ spec:
     (ServiceName = '{{ $gatewayService }}'
     AND Body LIKE '%tenant="{{ $tenant }}"%'
     AND Body LIKE '%agw.ai.usage.cost.total=%')
-    OR (ScopeName = 'agentgateway.access'
-    AND LogAttributes['tenant'] = '{{ $tenant }}')
+    OR ({{ $rows }})
   value: if(ScopeName = 'agentgateway.access', toFloat64OrZero(LogAttributes['cost_usd']), toFloat64OrZero(extract(Body, 'agw\\.ai\\.usage\\.cost\\.total=([0-9.]+)')))
   aggregation: sum
   interval: 1d
   threshold: {{ $limit }}
   thresholdType: above
-  message: {{ printf "Tenant %s spent more than %s USD of LLM in a day (plan %s)." $tenant (toString $limit) $plan | quote }}
+  description: {{ printf "Tenant %s spent at least %s USD of LLM in a day (plan %s). Unpriced calls add 0 here: see llm-unpriced-%s." $tenant (toString $limit) $plan $tenant | quote }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: llm-unpriced-{{ $tenant }}
+  namespace: {{ $brokerNs }}
+  labels:
+    krateo.io/tenant: {{ $tenant | quote }}
+    llm.krateo.io/plan: {{ $plan | quote }}
+spec:
+  displayName: {{ printf "Unpriced LLM calls of tenant %s" $tenant | quote }}
+  description: {{ printf "Tenant %s made LLM calls the gateway could not price (cost_usd missing or 0) in the last day, so llm-budget-%s under-reports its spend." $tenant $tenant | quote }}
+  where: >-
+    {{ $rows }}
+    AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0
+  interval: 1d
+  threshold: 1
+  thresholdType: above
 {{-   end -}}
 {{- end -}}
