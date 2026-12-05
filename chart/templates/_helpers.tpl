@@ -262,6 +262,41 @@ the credit bucket and the budget alert can never disagree.
 {{- end -}}
 
 {{/*
+The tenant's USD credit suspension, as a JSON object to merge into the gateway key's metadata:
+{"suspended":"<reason>"} and, for a monthly limit, "suspended_until":"<RFC3339>"; "{}" otherwise.
+
+Source of truth: <broker namespace>/llm-credit-state, written by the trial-reaper (credits.enabled),
+one JSON entry per tenant namespace. Tenants cannot read or edit krateo-system.
+FAIL OPEN HERE, on purpose: a missing ConfigMap, a missing or unparsable entry, or any state other
+than "suspended" means active. This is safe only because the reaper fails CLOSED upstream: when it
+cannot read the spend it keeps the entry it already wrote (a suspended tenant stays suspended) and
+never suspends or restores anyone. Failing closed here would lock every tenant out whenever the
+reaper is not installed.
+The gateway refuses a key whose metadata carries `suspended`. The composition re-renders this
+Secret on its resync (3 minutes by default), so a state change reaches the key within one resync.
+*/}}
+{{- define "selfservice-krateo.creditSuspension" -}}
+{{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
+{{- $out := dict -}}
+{{- with (lookup "v1" "ConfigMap" $brokerNs "llm-credit-state") -}}
+{{-   $raw := index (.data | default dict) $.Release.Namespace | default "" -}}
+{{-   if $raw -}}
+{{-     $e := fromJson $raw -}}
+{{-     $reason := "" -}}
+{{-     if kindIs "map" $e -}}{{- $reason = get $e "reason" | default "" | toString -}}{{- end -}}
+{{/*    The gateway contract: suspended is exactly trial_exhausted or monthly_limit, absent when
+        active (never empty); suspended_until (RFC 3339 UTC) only with monthly_limit. Any other
+        value is treated as active rather than inventing a reason the gateway does not know. */}}
+{{-     if and (kindIs "map" $e) (eq (get $e "state" | default "") "suspended") (has $reason (list "trial_exhausted" "monthly_limit")) -}}
+{{-       $_ := set $out "suspended" $reason -}}
+{{-       if and (eq $reason "monthly_limit") (get $e "suspendedUntil") -}}{{- $_ := set $out "suspended_until" (get $e "suspendedUntil" | toString) -}}{{- end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/*
 When the tenant's trial ends, or nothing when the tenant is not on a trial. Computed exactly as
 the trial-reaper computes the deadline it enforces: the namespace's creationTimestamp + the
 namespace annotation trial.krateo.io/duration-hours, else tenant-onboarding trial-duration-hours

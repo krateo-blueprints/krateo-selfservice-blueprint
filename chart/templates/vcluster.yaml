@@ -697,5 +697,7 @@ stringData:
   {{ .Values.instanceName }}: |
     {{- /* `plan` selects the tenant's LLM credit bucket on the parent gateway (ingress-blueprint
            credits: conditional on apiKey.plan, unknown/absent plan -> its defaultPlan). */}}
-    {{ dict "keyHash" (printf "sha256:%s" ($agents.clientKey | sha256sum)) "metadata" (dict "tenant" .Values.instanceName "plan" $plan) | toJson }}
+    {{- /* USD credit suspension: {"suspended":"<reason>"[,"suspended_until":...]} while the trial-reaper's
+           llm-credit-state says this tenant is suspended, nothing otherwise (see the helper). */}}
+    {{ dict "keyHash" (printf "sha256:%s" ($agents.clientKey | sha256sum)) "metadata" (merge (dict "tenant" .Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" . | fromJson)) | toJson }}
 {{- end }}
