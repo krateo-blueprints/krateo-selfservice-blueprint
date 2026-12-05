@@ -75,7 +75,10 @@ tests:
           pattern: 'chart\.by must be the username of the person submitting this version\.'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: 'chart\.by and chart\.at change only together with chart\.version or chart\.digest\.'
+          pattern: 'chart\.by and chart\.at change only together with chart\.version, chart\.digest or chart\.metering\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.metering must be adapter or host\.'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'the sandbox test has not passed for this digest \(last-test Passed and tested-digest equal to the approved digest are required\)\.'
