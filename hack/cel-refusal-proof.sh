@@ -141,6 +141,7 @@ SAMPLES = {
     "childKrateo.exposure": {"type": "NodePort"},
     "childKrateo.nodes": {"mode": "real"},
     "childKrateo.telemetryGateway": {"enabled": True},
+    "childKrateo.blueprintRollout": {"enabled": True},
     "childKrateo.ssoFederation.chart": {"version": "9.9.9"},
     "childKrateo.ssoFederation.identityChart": {"repo": "https://charts.invalid"},
     "childKrateo.ssoFederation.keystoneImage": "tenant-keystone:1",
