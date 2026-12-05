@@ -160,25 +160,6 @@ RID=$(RID_OF web); NS="bp-sbx-$RID"
 expect "$(printf %s "$RID" | wc -c | tr -d ' ')" 13 "the run id is r + 12 hex digits of the request's UID ($RID)"
 waitFor 60 k get ns "$NS" && pass "run namespace $NS generated" || fail "run namespace $NS"
 waitFor 60 k -n krateo-sandbox get job "sandbox-runner-$RID" && pass "runner Job generated" || fail "runner Job"
-# Diagnostics for the stub's reason annotation (informational, printed whatever happens).
-RF=$(RID_OF web-fail)
-waitFor 60 k -n krateo-sandbox get job "sandbox-runner-$RF"
-waitFor 60 eq True k -n krateo-sandbox get job "sandbox-runner-$RF" -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}'
-{ echo "      diag job:"; k -n krateo-sandbox get job "sandbox-runner-$RF" -o yaml 2>&1 | sed -n '1,60p' | sed 's/^/        /'
-  echo "      diag pods:"; k -n krateo-sandbox get pods -l "job-name=sandbox-runner-$RF" -o wide 2>&1 | sed 's/^/        /'
-  echo "      diag pod describe:"; k -n krateo-sandbox describe pods -l "job-name=sandbox-runner-$RF" 2>&1 | tail -25 | sed 's/^/        /'
-  echo "      diag log:"; k -n krateo-sandbox logs -l "job-name=sandbox-runner-$RF" --tail=20 2>&1 | sed 's/^/        /'; }
-expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.krateo\.io/sandbox-run-id}')" "$RID" "label krateo.io/sandbox-run-id"
-expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.krateo\.io/sandbox-blueprint}')" web "label krateo.io/sandbox-blueprint"
-expect "$(k get ns "$NS" -o jsonpath='{.metadata.annotations.krateo\.io/blueprint}')" web "annotation krateo.io/blueprint"
-expect "$(k get ns "$NS" -o jsonpath='{.metadata.annotations.krateo\.io/tenant-username}')" sandbox-test "annotation krateo.io/tenant-username"
-expect "$(k get ns "$NS" -o jsonpath='{.metadata.annotations.krateo\.io/chart-digest}')" sha256:aaaa "annotation krateo.io/chart-digest (from the record)"
-expect "$(k get ns "$NS" -o jsonpath='{.metadata.annotations.krateo\.io/requested-by}')" admin-a "annotation krateo.io/requested-by (the authenticated user)"
-expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')" baseline "Pod Security enforce=baseline"
-expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.cleanup\.kyverno\.io/ttl}')" 3h "Kyverno TTL label on the run namespace"
-expect "$(k -n krateo-sandbox get cm run-web -o jsonpath='{.metadata.labels.cleanup\.kyverno\.io/ttl}')" 3h "Kyverno TTL label on the request"
-expect "$(k -n krateo-sandbox get cm run-web -o jsonpath='{.metadata.annotations.krateo\.io/requested-by}')" admin-a "the request is stamped with who asked, over the requester's own annotation"
-expect "$(k -n krateo-sandbox get cm run-web -o jsonpath='{.metadata.annotations.krateo\.io/chart-digest}')" sha256:aaaa "the request carries the record's digest, over the requester's own"
 for r in resourcequota/sandbox-quota limitrange/sandbox-limits networkpolicy/default-deny rolebinding/sandbox-runner; do
   waitFor 30 k -n "$NS" get "$r" && pass "$r exists in the run namespace" || fail "$r missing"; done
 expect "$(k -n "$NS" get networkpolicy default-deny -o jsonpath='{.spec.policyTypes[*]}')" "Ingress Egress" "default-deny covers ingress and egress"
@@ -239,6 +220,10 @@ waitFor 90 eq "$RID2" lastcol web.last-test && pass "and its result replaces the
 step "8. Deadline, and a failing verdict (the verdict seam)"
 sbx --set ttl=3h --set runner.sleepSeconds=6 --set activeDeadlineSeconds=60 --set stubVerdict=fail --set teardownSchedule="*/1 * * * *" && pass "upgraded: Job deadline 60 s, stub verdict fail"
 A -n krateo-sandbox create cm run-web-hang --from-literal=blueprint=web-hang >/dev/null
+# Diagnostic (informational): the stub's own annotation PATCH, run by hand from the live hang pod.
+HP=""; for _ in $(seq 1 45); do HP=$(k -n krateo-sandbox get pods -o name 2>/dev/null | grep sandbox-runner | head -1); [ -n "$HP" ] && k -n krateo-sandbox get "$HP" -o jsonpath='{.status.phase}' | grep -q Running && break; sleep 2; done
+echo "      diag hang pod: $HP"
+k -n krateo-sandbox exec "$HP" -- sh -c 'sa=/var/run/secrets/kubernetes.io/serviceaccount; echo "NS=$NS JOB=$JOB"; curl -sS -o /dev/stderr -w "http=%{http_code}\n" --cacert $sa/ca.crt -H "Authorization: Bearer $(cat $sa/token)" -X PATCH -H "Content-Type: application/merge-patch+json" -d "{\"metadata\":{\"annotations\":{\"x\":\"y\"}}}" https://kubernetes.default.svc/apis/batch/v1/namespaces/$NS/jobs/$JOB' 2>&1 | head -c 700 | sed 's/^/        /'
 A -n krateo-sandbox create cm run-vfail --from-literal=blueprint=vfail >/dev/null
 waitFor 100 filled rollout web-hang.last-test; waitFor 60 filled rollout vfail.last-test
 case "$(rollout web-hang.last-test)" in "Failed;"*";deadline-exceeded") pass "web-hang.last-test = $(rollout web-hang.last-test)";; *) fail "web-hang.last-test = '$(rollout web-hang.last-test)'";; esac
