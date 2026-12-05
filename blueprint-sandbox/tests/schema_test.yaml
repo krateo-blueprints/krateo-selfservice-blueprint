@@ -82,3 +82,21 @@ tests:
       runner.privileged: true
     asserts:
       - failedTemplate: {}
+
+  - it: rejects a malformed CIDR in networkPolicy
+    set:
+      networkPolicy.apiServerCIDRs: [not-a-cidr]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown networkPolicy key
+    set:
+      networkPolicy.allowAll: true
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a gateway namespace that is not RFC 1123
+    set:
+      collector.gatewayNamespace: Krateo_System
+    asserts:
+      - failedTemplate: {}

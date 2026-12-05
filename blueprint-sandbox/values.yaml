@@ -101,6 +101,10 @@ collector:
   version: 0.1.48
   digest: sha256:83abadcc5538befcb0ae88be77f389f94e7f5149a3c1545e3c8cd9560b676e64
   gatewayEndpoint: krateo-otel-gateway.krateo-system.svc:4317
+  # The namespace the gateway runs in: the run namespace's collector may reach the gateway pods there, and only the pods
+  # that carry the label app.kubernetes.io/component=krateo-otel-gateway (published by otel-collector-gateway 0.1.1; never a
+  # release name), on the port of gatewayEndpoint.
+  gatewayNamespace: krateo-system
 
 # real runner: the observation window of a run, from the request's creation. The runner holds the Job until
 # startAfterSeconds + observationSeconds after the request, plus settleSeconds, so that the verdict a later layer asks
@@ -109,6 +113,26 @@ verdict:
   startAfterSeconds: 600
   observationSeconds: 300
   settleSeconds: 120
+
+# real runner: the NetworkPolicies. Every CIDR is a value and none has a default: the right ranges are the cluster's.
+#   dnsNamespace, dnsPodLabels  where the cluster DNS pods are (a run namespace may reach them on port 53).
+#   dnsCIDRs        the DNS service addresses to allow on port 53 as well, where a node-local DNS cache answers on the
+#                   node and the pod selector alone is not enough (e.g. the kube-dns Service IP and the cache's link-local IP).
+#   apiServerCIDRs  the API server's addresses (REQUIRED): the runner may reach them on apiServerPorts.
+#   egressDenyCIDRs the ranges the runner must NOT reach on TCP 443 (REQUIRED): the private ranges, link-local (which holds the
+#                   cloud metadata server) and the cluster's pod, service and node ranges. The runner may reach every
+#                   other address on TCP 443 (anonymous registries), and nothing else.
+#   allowCIDRs      extra destinations the runner may reach on any TCP port, e.g. a plain-HTTP registry of a test.
+# In real mode the chart refuses to render with apiServerCIDRs or egressDenyCIDRs empty.
+networkPolicy:
+  dnsNamespace: kube-system
+  dnsPodLabels:
+    k8s-app: kube-dns
+  dnsCIDRs: []
+  apiServerCIDRs: []
+  apiServerPorts: [443, 6443]
+  egressDenyCIDRs: []
+  allowCIDRs: []
 
 # What the stub verdict says: pass or fail. The write-back reads it from ConfigMap sandbox-stub-verdict, the one
 # place the telemetry verdict replaces.
