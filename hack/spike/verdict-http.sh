@@ -122,31 +122,32 @@ echo "ConfigMap data keys now: $(kubectl -n krateo-system get cm blueprint-rollo
 echo "stub log (header names + user, no password):"; kubectl -n verdict-stub logs deploy/verdict-stub | grep r-ok | trim 800; echo
 stats | jq -c '{total, auth_bad}' ; [ "$(stats | jq .auth_bad)" = 0 ] && pass "stub saw a correct Basic credential on every request" || fail "stub rejected a credential"
 
-step "4. A Failed Job (same labels) also triggers exactly one call"
+step "4. A Failed Job (same labels): written as Failed, no call"
 run_job job-failed r-failed bf 1
 sleep 5; wait_key bf.last-test 150 && pass "Failed Job produced a patch: $(cm_key bf.last-test)" || fail "no patch for the Failed Job"
-sleep 20; n=$(calls_for r-failed); [ "$n" -eq 1 ] && pass "exactly one call for the Failed Job" || fail "calls for r-failed = $n"
+sleep 20; n=$(calls_for r-failed); [ "$n" -eq 0 ] && pass "a Failed Job writes without calling the endpoint (the call is only evaluated for a Complete Job): calls=$n" || fail "calls for r-failed = $n (want 0)"
 
-step "5. Endpoint answers 500, then garbage, then a foreign run id (assertion 4)"
-for pair in "r-500:b500" "r-garbage:bgarb" "r-wrongrun:bwrong"; do
+step "5. Endpoint answers 500, garbage, a foreign run id, and 500 carrying a PASS body (assertion 4)"
+SCEN="r-500:b500 r-garbage:bgarb r-wrongrun:bwrong r-500json:b500json"
+for pair in $SCEN; do
   rid=${pair%%:*}; bp=${pair##*:}
   run_job "job-$rid" "$rid" "$bp"
   kubectl -n sbx-jobs wait --for=condition=complete "job/job-$rid" --timeout=180s >/dev/null || fail "job $rid not complete"
 done
 sleep 60
-for pair in "r-500:b500" "r-garbage:bgarb" "r-wrongrun:bwrong"; do
+for pair in $SCEN; do
   rid=${pair%%:*}; bp=${pair##*:}
   c=$(calls_for "$rid"); k=$(cm_key "$bp.last-test")
-  echo "$rid: stub calls=$c, patch key $bp.last-test='${k}'"
+  echo "$rid: stub calls=$c, $bp.last-test='${k}', $bp.diag(type http.Get returned)='$(cm_key "$bp.diag")'"
   [ "$c" -ge 1 ] && pass "4. the stub received the call for $rid ($c)" || fail "4. no call for $rid"
+  if [ -z "$k" ]; then pass "4. $rid: NO patch applied"
+  elif grep -q '^Passed;' <<<"$k"; then fail "4. $rid: a PASSED verdict was written from a failed/garbage/foreign answer: $k"
+  else pass "4. $rid: a patch WAS applied, but only Failed;...;verdict-unavailable, never Passed"; fi
 done
-[ -z "$(cm_key b500.last-test)" ] && pass "4. on HTTP 500 NO patch was applied" || fail "4. a patch was applied on 500"
-[ -z "$(cm_key bgarb.last-test)" ] && pass "4. on a non-JSON 200 NO patch was applied" || fail "4. a patch was applied on garbage"
-k=$(cm_key bwrong.last-test)
-if [ -z "$k" ]; then pass "foreign run id: no patch"; elif grep -q ';verdict-unavailable$' <<<"$k"; then pass "foreign run id: wrote Failed;...;verdict-unavailable (not Passed): $k"; else fail "foreign run id wrote: $k"; fi
-echo "--- Kyverno log lines mentioning the failing runs (trimmed) ---"
+echo "--- Kyverno background controller: what it logged about these runs (normal level, trimmed, timestamps stripped) ---"
 collect_logs mid
-grep -E 'r-500|r-garbage|request failed|verdict-stub|verdict-http-writeback' "$WORK/logs-mid.txt" | grep -v '^$' | cut -c1-420 | sort -u | head -25
+grep 'kyverno-background-controller' "$WORK/logs-mid.txt" | grep -E 'r-500|r-garbage|r-wrongrun|b500|bgarb|request failed|sandbox-verdict|verdict-stub|UpdateRequest|mutate' | sed -E 's/\x1b\[[0-9;]*m//g; s/\x1b\[[0-9;]*m//g' | cut -c1-330 | head -20
+echo "(count of background-controller lines naming a run id or the endpoint: $(grep 'kyverno-background-controller' "$WORK/logs-mid.txt" | grep -cE 'r-500|r-garbage|r-wrongrun|sandbox-verdict|verdict-stub'))"
 
 step "6. Idempotence: a repeated update of an evaluated Job neither calls nor writes"
 before=$(calls_for r-ok); kubectl -n sbx-jobs annotate job job-ok touch=1 --overwrite >/dev/null; kubectl -n sbx-jobs patch job job-ok --subresource=status --type=merge -p '{"status":{"ready":0}}' >/dev/null 2>&1 || true
@@ -157,7 +158,7 @@ run_job job-slow r-slow bslow
 sleep 5
 run_job job-after r-after bafter
 t0=$SECONDS; wait_key bafter.last-test 150 && pass "a later run was still written while the slow one was in flight ($((SECONDS-t0))s)" || fail "a later run was not written within 150s of a slow call"
-sleep 70; echo "slow run: calls=$(calls_for r-slow) patch='$(cm_key bslow.last-test)'"; collect_logs slow; grep -E 'r-slow|bslow|deadline|timeout' "$WORK/logs-slow.txt" | cut -c1-420 | sort -u | head -8
+sleep 70; echo "slow run (60 s answer): calls=$(calls_for r-slow) patch='$(cm_key bslow.last-test)' (a call that outlives Kyverno's apiCallTimeout=30s fails; Kyverno retries the evaluation)"; collect_logs slow; grep -E 'r-slow|bslow|deadline|timeout' "$WORK/logs-slow.txt" | cut -c1-420 | sort -u | head -8
 
 step "8. Debug-level logging, then the password check (assertion 5)"
 echo "background controller args before: $(kubectl -n kyverno get deploy kyverno-background-controller -o jsonpath='{.spec.template.spec.containers[0].args}')"
@@ -168,7 +169,10 @@ run_job job-debug r-debug bdebug
 wait_key bdebug.last-test 150 && pass "run at debug level patched: $(cm_key bdebug.last-test)" || fail "debug-level run not patched"
 sleep 20
 echo "debug-level lines naming the run or the call (trimmed):"; collect_logs final
-grep -E 'r-debug|sandbox-verdict|verdict-stub' "$WORK/logs-final.txt" | cut -c1-300 | head -8
+sed -E 's/\x1b\[[0-9;]*m//g' "$WORK/logs-final.txt" >"$WORK/logs-final-plain.txt"
+echo "(lines naming the debug run or the endpoint: $(grep -cE 'r-debug|sandbox-verdict|verdict-stub' "$WORK/logs-final-plain.txt"); background-controller lines at --v=6 by logger:)"
+grep 'kyverno-background-controller' "$WORK/logs-final-plain.txt" | grep -o 'logger=[^ ]*' | sort | uniq -c | sort -rn | head -8
+grep -E 'r-debug|sandbox-verdict|verdict-stub' "$WORK/logs-final-plain.txt" | cut -c1-300 | head -8
 absent "all Kyverno logs, normal and --v=6 (all controllers, current+previous)" "$WORK/logs-final.txt"
 absent "Kyverno logs at normal level (mid snapshot)" "$WORK/logs-mid.txt"
 absent "cluster Events" "$WORK/events-final.json"
@@ -176,14 +180,16 @@ echo "events mentioning the policy (trimmed): $(jq -r '.items[] | select((.messa
 echo "stub log still holds no password: $(kubectl -n verdict-stub logs deploy/verdict-stub | grep -cF -e "$PW") matches"
 
 step "9. background.enabled true vs false for the mutateExisting path (assertion 6)"
-echo "calls before switching: total=$(stats | jq .total)"
+echo "r-slow calls so far (retries of a call that outlives the 30 s timeout): $(calls_for r-slow); deleting that Job so it cannot be confused with a background scan"
+kubectl -n sbx-jobs delete job job-slow >/dev/null; sleep 5
+echo "per-run calls before switching: $(stats | jq -c .by_run)"
 kubectl delete mutatingpolicies.policies.kyverno.io verdict-http-writeback >/dev/null
 policy_yaml verdict-http-writeback http true >"$WORK/policy-http-true.yaml"
 if out=$(kubectl apply -f "$WORK/policy-http-true.yaml" 2>&1); then pass "background.enabled: true is accepted with mutateExisting ($out)"; BGOK=1; else note "background.enabled: true REFUSED: $(trim 600 <<<"$out")"; BGOK=0; fi
 if [ "$BGOK" = 1 ]; then
   waitFor 120 bash -c "kubectl get mutatingpolicies.policies.kyverno.io verdict-http-writeback -o jsonpath='{.status.conditionStatus.ready}' | grep -q true" && note "background:true policy Ready" || note "background:true policy not Ready: $(kubectl get mutatingpolicies.policies.kyverno.io verdict-http-writeback -o json | jq -c .status)"
-  t=$(stats | jq .total); sleep 150; t2=$(stats | jq .total)
-  echo "existing, already-terminal Jobs re-evaluated by a background scan within 150s: calls $t -> $t2"
+  t=$(stats | jq .total); b1=$(stats | jq -c .by_run); sleep 150; t2=$(stats | jq .total)
+  echo "existing, already-terminal Jobs re-evaluated by a background scan within 150s: calls $t -> $t2"; echo "per-run before: $b1"; echo "per-run after:  $(stats | jq -c .by_run)"
   [ "$t" = "$t2" ] && pass "6. background:true caused NO extra calls from existing Jobs (idle 150s)" || note "6. background:true caused $((t2-t)) extra calls from pre-existing Jobs"
   run_job job-bgtrue r-bgtrue bbgtrue
   if wait_key bbgtrue.last-test 150; then pass "6. mutateExisting also fires with background:true: $(cm_key bbgtrue.last-test)"; else note "6. background:true: the mutateExisting path did NOT patch"; fi

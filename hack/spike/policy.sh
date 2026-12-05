@@ -109,6 +109,10 @@ $seam
     - name: passed
       expression: >-
         variables.complete && variables.echoOk && variables.verdictInput.?verdict.orValue("") == "pass" && size(variables.verdictInput.?reasons.orValue([])) == 0
+    # Spike only: what http.Get handed back, so the result can be read from the ConfigMap.
+    - name: diag
+      expression: >-
+        variables.verdictInput == null ? "null" : string(type(variables.verdictInput))
     - name: lastTest
       expression: >-
         variables.passed ? "Passed;" + variables.runId + ";" + variables.finishedAt
@@ -123,7 +127,8 @@ $seam
           variables.write
           ? Object{
               data: {
-                variables.blueprint + ".last-test": variables.lastTest
+                variables.blueprint + ".last-test": variables.lastTest,
+                variables.blueprint + ".diag": variables.diag
               }
             }
           : Object{}

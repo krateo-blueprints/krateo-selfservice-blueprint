@@ -1,4 +1,5 @@
 # In-cluster stand-in for the verdict endpoint. The run id in the query picks the behaviour:
+#   r-500json*  HTTP 500 whose body is a valid PASS answer (is the status code visible to the policy?)
 #   r-500*      HTTP 500            r-garbage*  HTTP 200 with a body that is not JSON
 #   r-wrongrun* valid JSON echoing a different run id        r-slow*  answers after 60 s
 #   anything else: {"verdict":"pass",...} echoing run id and blueprint
@@ -33,6 +34,7 @@ class H(BaseHTTPRequestHandler):
         print("REQ n=%d path=%s run_id=%s blueprint=%s scheme=%s user=%s auth_ok=%s headers=%s" % (
             n, u.path, run, bp, auth.split(" ")[0] if auth else "none", user, ok, sorted(self.headers.keys())), flush=True)
         if not ok: return self._send(403, "forbidden")
+        if run.startswith("r-500json"): return self._send(500, json.dumps({"verdict": "pass", "reasons": [], "run_id": run, "blueprint": bp}))
         if run.startswith("r-500"): return self._send(500, "boom")
         if run.startswith("r-garbage"): return self._send(200, "<html>not json</html>", "text/html")
         if run.startswith("r-slow"): time.sleep(60)
