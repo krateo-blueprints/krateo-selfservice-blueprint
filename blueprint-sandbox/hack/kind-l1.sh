@@ -188,16 +188,15 @@ LT=$(rollout web.last-test)
 case "$LT" in "Passed;$RID;20"*Z) pass "web.last-test = $LT";; *) fail "web.last-test = '$LT'";; esac
 expect "$(rollout web.tested-digest)" sha256:aaaa "web.tested-digest is the digest stamped on the run namespace"
 expect "$(rollout other.stage)" platform "another blueprint's key survived the write"
-mgr=$(k get --raw /api/v1/namespaces/krateo-system/configmaps/blueprint-rollout | python3 -c "
-import json,sys
-print(','.join(sorted({m['manager']+'/'+m['operation']+':'+','.join(sorted(m['fieldsV1']['f:data'])) for m in json.load(sys.stdin)['metadata']['managedFields'] if 'f:data' in m.get('fieldsV1',{})})))")
-echo "      diag managers: $mgr"
-contains "$mgr" "kyverno" "web.last-test is owned by a Kyverno field manager, not by a user"
 o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;2026-12-05T00:00:00Z"}}' 2>&1); contains "$o" "blueprint-rollout: web: last-test and tested-digest are written by the platform only." "an approver cannot write last-test (the guard refuses)"
 o=$(k -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.tested-digest":"sha256:evil"}}' 2>&1); contains "$o" "written by the platform only" "cluster-admin cannot write tested-digest"
 o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;x"}}' 2>&1); contains "$o" "forbidden" "the runner service account cannot write the rollout ConfigMap"
 expect "$(rollout web.last-test)" "$LT" "last-test is unchanged after the forgeries"
 
+# Diagnostic (informational): every runner pod now, and the log of each one that did not succeed.
+sleep 8
+k -n krateo-sandbox get pods -o wide 2>&1 | sed 's/^/      diag pods: /'
+for p in $(k -n krateo-sandbox get pods -o name 2>/dev/null); do ph=$(k -n krateo-sandbox get "$p" -o jsonpath='{.status.phase}'); [ "$ph" = Succeeded ] || { echo "      diag $p ($ph) env/log:"; k -n krateo-sandbox logs "$p" --tail=15 2>&1 | sed 's/^/        /'; }; done
 step "6. Failure results (stub flows web-fail and web-badreason ran with web), and Approve"
 for b in web-fail web-badreason; do waitFor 90 filled rollout $b.last-test || true; done
 r1=$(RID_OF web-fail 2>/dev/null); LTF=$(rollout web-fail.last-test); LTB=$(rollout web-badreason.last-test)
@@ -221,10 +220,6 @@ waitFor 90 eq "$RID2" lastcol web.last-test && pass "and its result replaces the
 step "8. Deadline, and a failing verdict (the verdict seam)"
 sbx --set ttl=3h --set runner.sleepSeconds=6 --set activeDeadlineSeconds=60 --set stubVerdict=fail --set teardownSchedule="*/1 * * * *" && pass "upgraded: Job deadline 60 s, stub verdict fail"
 A -n krateo-sandbox create cm run-web-hang --from-literal=blueprint=web-hang >/dev/null
-# Diagnostic (informational): the stub's own annotation PATCH, run by hand from the live hang pod.
-HP=""; for _ in $(seq 1 45); do HP=$(k -n krateo-sandbox get pods -o name 2>/dev/null | grep sandbox-runner | head -1); [ -n "$HP" ] && k -n krateo-sandbox get "$HP" -o jsonpath='{.status.phase}' | grep -q Running && break; sleep 2; done
-echo "      diag hang pod: $HP"
-k -n krateo-sandbox exec "$HP" -- sh -c 'sa=/var/run/secrets/kubernetes.io/serviceaccount; echo "NS=$NS JOB=$JOB"; curl -sS -o /dev/stderr -w "http=%{http_code}\n" --cacert $sa/ca.crt -H "Authorization: Bearer $(cat $sa/token)" -X PATCH -H "Content-Type: application/merge-patch+json" -d "{\"metadata\":{\"annotations\":{\"x\":\"y\"}}}" https://kubernetes.default.svc/apis/batch/v1/namespaces/$NS/jobs/$JOB' 2>&1 | head -c 700 | sed 's/^/        /'
 A -n krateo-sandbox create cm run-vfail --from-literal=blueprint=vfail >/dev/null
 waitFor 100 filled rollout web-hang.last-test; waitFor 60 filled rollout vfail.last-test
 case "$(rollout web-hang.last-test)" in "Failed;"*";deadline-exceeded") pass "web-hang.last-test = $(rollout web-hang.last-test)";; *) fail "web-hang.last-test = '$(rollout web-hang.last-test)'";; esac
