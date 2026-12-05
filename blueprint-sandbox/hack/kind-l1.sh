@@ -343,25 +343,45 @@ expect "$(k -n "$NSR" get networkpolicy allow-same-namespace -o jsonpath='{.spec
 expect "$(k -n "$NSR" get networkpolicy collector-egress-gateway -o jsonpath='{.spec.policyTypes[*]} {.spec.podSelector.matchLabels}')" 'Egress {"app.kubernetes.io/instance":"sandbox-collector","app.kubernetes.io/name":"opentelemetry-collector"}' "collector-egress-gateway selects the collector's pods only"
 expect "$(k -n "$NSR" get networkpolicy collector-egress-gateway -o jsonpath='{.spec.egress[0].to[0].namespaceSelector.matchLabels} {.spec.egress[0].to[0].podSelector.matchLabels} {.spec.egress[0].ports[0].port}')" '{"kubernetes.io/metadata.name":"krateo-system"} {"app.kubernetes.io/component":"krateo-otel-gateway"} 4317' "it reaches the gateway by the component label alone, on 4317"
 expect "$(k -n "$NSR" get networkpolicy -o json | python3 -c 'import json,sys;print(sorted(x["metadata"]["name"] for x in json.load(sys.stdin)["items"]))')" "['allow-dns', 'allow-same-namespace', 'collector-egress-gateway', 'default-deny']" "the run namespace has exactly these four NetworkPolicies"
-# What the run's account can and cannot do, as the API server's authorizer answers (a SubjectAccessReview per question).
+# What the run's account can and cannot do, as the API server's authorizer answers (a SubjectAccessReview per question; the
+# reason of an allow, which names the binding, is printed when an unexpected allow is found).
 RSA="system:serviceaccount:krateo-sandbox:$SAN"
-can() { k --as="$RSA" auth can-i "$@" 2>&1; }
-expect "$(can create deployments.apps -n "$NSR")" yes "the run's account can create deployments in its run namespace"
-expect "$(can create secrets -n "$NSR")" yes "and Secrets there (Helm's release storage)"
-expect "$(can get pods -n "$NSR")" yes "and read pods there (readiness)"
-for v in create delete update patch deletecollection get list; do expect "$(can "$v" networkpolicies.networking.k8s.io -n "$NSR")" no "it cannot $v networkpolicies in its run namespace"; done
-expect "$(can create resourcequotas -n "$NSR")" no "it cannot change the run's quota"
-expect "$(can create pods/exec -n "$NSR")" no "it cannot exec into a pod"
-expect "$(can get secrets -n krateo-system)" no "it cannot read Secrets of krateo-system"
-expect "$(can get configmaps -n krateo-system)" no "or ConfigMaps of krateo-system"
-expect "$(can patch configmaps/blueprint-rollout -n krateo-system)" no "or write the rollout ConfigMap"
-expect "$(can get secrets -n krateo-sandbox)" no "or read Secrets of krateo-sandbox"
-expect "$(can get configmaps -n krateo-sandbox)" no "or ConfigMaps of krateo-sandbox"
-expect "$(can create deployments.apps -n default)" no "or create anything in another namespace"
-for r in namespaces clusterroles clusterrolebindings customresourcedefinitions.apiextensions.k8s.io nodes; do expect "$(can get "$r")" no "it cannot read $r (cluster-scoped)"; done
-expect "$(can create clusterroles.rbac.authorization.k8s.io)" no "it cannot create a ClusterRole"
-expect "$(can bind clusterroles.rbac.authorization.k8s.io/krateo-sandbox-runner)" no "it cannot bind roles"
-expect "$(can patch pods -n krateo-sandbox)" yes "it can patch pods of krateo-sandbox (its reason annotation; the reason guard confines it to its own pod)"
+SARPY='import json,sys
+d=json.load(sys.stdin)["status"]
+print("yes" if d.get("allowed") else "no")
+if d.get("allowed"): sys.stderr.write("      allowed by: %s\n" % d.get("reason"))'
+can() {   # can VERB GROUP RESOURCE [SUBRESOURCE [NAMESPACE [NAME]]]  ->  yes | no
+  local v=$1 g=$2 r=$3 sub=${4:-} ns=${5:-} nm=${6:-}
+  cat <<YAML | k create -o json -f - 2>&1 | python3 -c "$SARPY"
+apiVersion: authorization.k8s.io/v1
+kind: SubjectAccessReview
+spec:
+  user: $RSA
+  groups: [system:serviceaccounts, "system:serviceaccounts:krateo-sandbox", system:authenticated]
+  resourceAttributes: {verb: "$v", group: "$g", resource: "$r", subresource: "$sub", namespace: "$ns", name: "$nm"}
+YAML
+}
+expect "$(can create apps deployments "" "$NSR")" yes "the run's account can create deployments in its run namespace"
+expect "$(can create "" secrets "" "$NSR")" yes "and Secrets there (Helm's release storage)"
+expect "$(can get "" pods "" "$NSR")" yes "and read pods there (readiness)"
+for v in create delete update patch deletecollection get list watch; do expect "$(can "$v" networking.k8s.io networkpolicies "" "$NSR")" no "it cannot $v networkpolicies in its run namespace"; done
+expect "$(can create "" resourcequotas "" "$NSR")" no "it cannot change the run's quota"
+expect "$(can create "" pods exec "$NSR")" no "it cannot exec into a pod"
+expect "$(can get "" secrets "" krateo-system)" no "it cannot read Secrets of krateo-system"
+expect "$(can get "" configmaps "" krateo-system)" no "or ConfigMaps of krateo-system"
+expect "$(can patch "" configmaps "" krateo-system blueprint-rollout)" no "or write the rollout ConfigMap"
+expect "$(can get "" secrets "" krateo-sandbox)" no "or read Secrets of krateo-sandbox"
+expect "$(can get "" configmaps "" krateo-sandbox)" no "or ConfigMaps of krateo-sandbox"
+expect "$(can create apps deployments "" default)" no "or create anything in another namespace"
+expect "$(can get "" namespaces)" no "it cannot read namespaces (cluster-scoped)"
+expect "$(can get rbac.authorization.k8s.io clusterroles)" no "it cannot read clusterroles"
+expect "$(can get rbac.authorization.k8s.io clusterrolebindings)" no "it cannot read clusterrolebindings"
+expect "$(can get apiextensions.k8s.io customresourcedefinitions)" no "it cannot read customresourcedefinitions"
+expect "$(can get "" nodes)" no "it cannot read nodes"
+expect "$(can create rbac.authorization.k8s.io clusterroles)" no "it cannot create a ClusterRole"
+expect "$(can bind rbac.authorization.k8s.io clusterroles "" "" krateo-sandbox-runner)" no "it cannot bind roles"
+expect "$(can escalate rbac.authorization.k8s.io roles "" "$NSR")" no "it cannot escalate a role"
+expect "$(can patch "" pods "" krateo-sandbox)" yes "it can patch pods of krateo-sandbox (its reason annotation; the reason guard confines it to its own pod)"
 o=$(k --as="$RSA" -n "$NSR" delete networkpolicy default-deny 2>&1); contains "$o" "forbidden" "deleting the run's default-deny is refused"
 o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner-rzzzzzzzzzzz -n "$NSR" get pods 2>&1); contains "$o" "forbidden" "another run's account holds nothing in this run namespace"
 # The reason guard in real mode: the run's account counts only from its own pod, and the shared account's name is no longer enough.
