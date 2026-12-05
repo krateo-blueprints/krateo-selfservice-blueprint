@@ -140,27 +140,33 @@ To report live health instead, drop the first branch of the expression. The rest
 ## RBAC
 
 core-provider generates the read grants for the apiRef itself: with `apiRefRBAC.enabled` (the chart
-default) it asks snowplow's `GET /rbac` for the RESTAction's read set when the CompositionDefinition is
-deployed, and binds the rows to the group `krateo:cdc:<resource>-<apiVersion>` (the per-composition
-identity of the composition-dynamic-controller; no tenant holds it). The new stages add the rows
-`list vclusters.composition.krateo.io` and `list pods`. Nothing is added to this chart.
+default) it asks snowplow's `GET /rbac` for the RESTAction's read set and binds the rows to the group
+`krateo:cdc:<resource>-<apiVersion>` (the per-composition identity of the composition-dynamic-controller;
+no tenant holds it). Nothing is added to this chart.
 
-Two properties of that generation matter and are the reason this page does not claim "scoped to the
-composition's namespace":
+Since core-provider 2.13.138, a read whose namespace comes from the composition's extras
+(`compositionNamespace`) becomes a `Role` and `RoleBinding` in that namespace, not a cluster-wide grant.
+A tenant must never hold a cluster-scoped grant, so every path of this RESTAction is written to be placed
+that way:
 
-- **Scope.** At deploy time there is no composition, so the namespace is unknown, and snowplow marks the
-  rows `namespaceUnknown`. The deploy path in 2.13.135 (`applyRestActionRBAC`) calls
-  `GenerateClusterScoped`, which ignores each row's namespace and writes one `ClusterRole` and
-  `ClusterRoleBinding` for the group. The grants are therefore cluster-wide `list`, as the existing
-  `httproutes` grant already is. The stages themselves only ever ask for the composition's own namespace.
-  The namespace-aware generator (`Generate`, which defers rows with an unknown namespace instead of
-  widening them) exists in the same package but is not called from the deploy path.
-- **Enumerability.** `GET /rbac` answers 422, and the CompositionDefinition stops with
-  `ApiRefRBACComplete=False`, if any stage cannot be enumerated. The new stages are written to stay
-  enumerable: a static group, version and resource, an empty default on every interpolated segment, no
-  iterator over upstream data. The `vclusters` row is also validated against discovery, so the `vcluster`
-  CompositionDefinition (the `composition.krateo.io/v0-36-0` CRD) must exist before the selfservice-krateo
-  CompositionDefinition is deployed; core-provider retries until it does.
+- Each path is namespaced, and its namespace segment is `(.compositionNamespace // "")`: from the
+  composition's extras, never from a prior stage's output and never a cluster-scoped list.
+- The only value `childPods` takes from the `vcluster` stage is the `labelSelector` value in the query
+  string. That does not move the namespace, so the row stays a concrete `list pods` in the composition's
+  namespace.
+
+The reads, all in the composition's namespace: `get`/`list` `httproutes.gateway.networking.k8s.io`,
+`list vclusters.composition.krateo.io`, `list pods`. After an upgrade, the CompositionDefinition's
+`status.apiRefRBAC.clusterWide` must be empty and `status.apiRefRBAC.namespaces` must contain the
+composition's namespace. `restaction_test.yaml` fails if any path is cluster-scoped or takes its namespace
+from a stage.
+
+Enumerability: `GET /rbac` answers 422, and the CompositionDefinition stops with `ApiRefRBACComplete=False`,
+if any stage cannot be enumerated. The stages stay enumerable: a static group, version and resource, an
+empty default on every interpolated segment, no iterator over upstream data. The `vclusters` row is also
+validated against discovery, so the `vcluster` CompositionDefinition (the `composition.krateo.io/v0-36-0`
+CRD) must exist before the selfservice-krateo CompositionDefinition is deployed; core-provider retries
+until it does.
 
 ## Limits
 

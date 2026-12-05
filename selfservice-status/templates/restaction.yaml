@@ -20,6 +20,10 @@ pods exist.
   childPods  the synced pods of that vcluster in the composition's namespace, reduced to
              {ready, components, message}: ready is true only when frontend, authn and snowplow each
              have a pod and every one of their live pods has Ready=True.
+Every path is namespaced and takes its namespace from the composition's extras, never from a prior stage
+and never cluster-wide: core-provider grants such a read as a Role and RoleBinding in that namespace. The
+one value childPods takes from the vcluster stage is the labelSelector value, which does not move the
+namespace.
 Both are continueOnError, so a failure there leaves the portal URL, plan and deadline above intact. Both
 render the same way as the stage above: a path with an empty default, never `\(...)`, because
 core-provider reads this action's read set with no composition in hand. See docs/child-readiness.md.

@@ -101,6 +101,8 @@ frontend, authn and snowplow pods are all Ready, and docs/child-readiness.md car
 statusDataTemplate entry the installer declares to hold the composition at `Creating` until they are.
 Nothing changes until that entry is declared.
 
+The reads are granted as a Role and RoleBinding in the composition's namespace (core-provider 2.13.138 and later), not cluster-wide: every path takes its namespace from the composition's extras, and a test fails on a cluster-scoped path or a namespace taken from a stage.
+
 ## 2026-11-28 — etcd surge report sorted
 
 - The `krateo.io/etcd-surge` annotation on `tenant-quota` listed its entries in the order the engine

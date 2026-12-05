@@ -76,3 +76,28 @@ tests:
       - notMatchRegex:
           path: 'spec.api[2].path'
           pattern: '\\\('
+
+  - it: reads only in the composition's namespace, from the extras, never cluster-wide or from a stage
+    asserts:
+      - matchRegex:
+          path: 'spec.api[0].path'
+          pattern: '^\$\{ "/apis/gateway\.networking\.k8s\.io/v1/namespaces/" \+ \(\.compositionNamespace // ""\) \+ "/httproutes\?'
+      - matchRegex:
+          path: 'spec.api[1].path'
+          pattern: '^\$\{ "/apis/composition\.krateo\.io/v0-36-0/namespaces/" \+ \(\.compositionNamespace // ""\) \+ "/vclusters\?'
+      - matchRegex:
+          path: 'spec.api[2].path'
+          pattern: '^\$\{ "/api/v1/namespaces/" \+ \(\.compositionNamespace // ""\) \+ "/pods\?'
+      # a stage's output may appear only after the "?", as a label value
+      - notMatchRegex:
+          path: 'spec.api[0].path'
+          pattern: '\.(portal|vcluster|childPods)\b'
+      - notMatchRegex:
+          path: 'spec.api[1].path'
+          pattern: '\.(portal|vcluster|childPods)\b'
+      - notMatchRegex:
+          path: 'spec.api[2].path'
+          pattern: '^[^?]*\.(portal|vcluster|childPods)\b'
+      - matchRegex:
+          path: 'spec.api[2].path'
+          pattern: '\?labelSelector=vcluster\.loft\.sh%2Fmanaged-by%3D" \+ \(\.vcluster\.name // ""\) \}$'
