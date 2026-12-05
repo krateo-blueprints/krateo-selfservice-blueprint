@@ -35,12 +35,12 @@ tests:
       runner.mode: real
       runner.image: attacker/image:latest
     asserts:
-      - equal:
+      - matchRegex:
           path: metadata.annotations["krateo.io/runner-image"]
-          value: ghcr.io/krateo-blueprints/blueprint-sandbox-runner:1.2.3
+          pattern: '^ghcr\.io/krateo-blueprints/blueprint-sandbox-runner:1\.2\.3$'
       - matchRegex:
           path: spec.variables[?(@.name == "job")].expression
-          pattern: '"image": "ghcr.io/krateo-blueprints/blueprint-sandbox-runner:1.2.3"'
+          pattern: '"image": "ghcr\.io/krateo-blueprints/blueprint-sandbox-runner:1\.2\.3"'
       - notMatchRegex:
           path: spec.variables[?(@.name == "job")].expression
           pattern: 'curlimages|attacker'
@@ -59,7 +59,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "job")].expression
-          pattern: '"image": "registry.example/team/runner:1.2.3"'
+          pattern: '"image": "registry\.example/team/runner:1\.2\.3"'
 
   - it: in real mode gives the runner the run's stamped values as env, from the same variables that stamp the namespace
     template: templates/run-policy.yaml
