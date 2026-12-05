@@ -31,8 +31,6 @@ metadata:
     policies.kyverno.io/title: Sandbox run
     policies.kyverno.io/description: >-
       Generates the stamped, confined run namespace and the runner Job for a sandbox test request.
-    {{- /* The image the Job runs, as a plain `image:` line so the release image gate (chart-images) sees it: the Job itself is inside a CEL string. */}}
-    krateo.io/runner-image: {{ include "blueprint-sandbox.runnerImage" . | quote }}
 spec:
   useServerSideApply: true
   evaluation:

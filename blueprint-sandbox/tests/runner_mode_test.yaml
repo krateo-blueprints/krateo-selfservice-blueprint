@@ -8,9 +8,6 @@ tests:
   - it: defaults to the stub, so a plain install changes nothing
     template: templates/run-policy.yaml
     asserts:
-      - equal:
-          path: metadata.annotations["krateo.io/runner-image"]
-          value: curlimages/curl:8.11.1
       - matchRegex:
           path: spec.variables[?(@.name == "job")].expression
           pattern: '"command": \["sh", "/stub/run.sh"\]'
@@ -35,9 +32,6 @@ tests:
       runner.mode: real
       runner.image: attacker/image:latest
     asserts:
-      - matchRegex:
-          path: metadata.annotations["krateo.io/runner-image"]
-          pattern: '^ghcr\.io/krateo-blueprints/blueprint-sandbox-runner:1\.2\.3$'
       - matchRegex:
           path: spec.variables[?(@.name == "job")].expression
           pattern: '"image": "ghcr\.io/krateo-blueprints/blueprint-sandbox-runner:1\.2\.3"'

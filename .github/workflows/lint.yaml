@@ -148,10 +148,12 @@ jobs:
           [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox.yaml")" = 19 ]
           if grep -qx 'kind: ClusterRoleBinding' "$RUNNER_TEMP/blueprint-sandbox.yaml"; then echo "::error::blueprint-sandbox must not render a ClusterRoleBinding"; exit 1; fi
           grep -q 'rbac.kyverno.io/aggregate-to-background-controller' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml"
-          # The real runner's image, which the release image gate must see: it renders the ci values and greps `image: <ref>`.
-          # It carries the chart's version, never a value, and the default render still runs the stub.
-          grep -oE 'image: *"?[A-Za-z0-9._/-]+:[A-Za-z0-9._-]+"?' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml" | grep -q 'ghcr\.io/krateo-blueprints/blueprint-sandbox-runner:0\.0\.0-ci' \
-            || { echo "::error::the ci render does not expose the runner image to the release image gate"; exit 1; }
+          # The image the chart declares (Chart.yaml krateo.io/images) must appear literally in the real-mode render, at the
+          # chart's version, which is what the release image gate checks.
+          ref="$(sed -n 's/^    \(ghcr\.io\/krateo-blueprints\/blueprint-sandbox-runner:.*\)$/\1/p' blueprint-sandbox/Chart.yaml)"
+          [ "$ref" = "ghcr.io/krateo-blueprints/blueprint-sandbox-runner:0.0.0-ci" ] || { echo "::error::Chart.yaml krateo.io/images is '${ref}'"; exit 1; }
+          grep -qF "\"image\": \"${ref}\"" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml" \
+            || { echo "::error::the real-mode render does not carry the declared image ${ref}"; exit 1; }
           if grep -q 'blueprint-sandbox-runner' "$RUNNER_TEMP/blueprint-sandbox.yaml"; then echo "::error::the default render must run the stub, not the real runner"; exit 1; fi
           [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 19 ] || { echo "::error::real mode renders another number of kinds"; exit 1; }
           pkg="$(mktemp -d)"
