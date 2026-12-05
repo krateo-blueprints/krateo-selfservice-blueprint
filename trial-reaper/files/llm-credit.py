@@ -2,6 +2,7 @@
 """USD LLM credit state, computed by trial-reaper.sh on every pass.
 
   llm-credit.py reconcile TMPDIR   one pass: read spend, decide, write krateo-system/llm-credit-state
+  llm-credit.py metrics            serve /metrics (reaper_spend_read_errors_total{code}) on METRICS_PORT
 
 The reaper's own loop decides WHO is a tenant, WHICH plan it is on and WHEN it signed up (the
 plan chain llm.krateo.io/plan > tenant-plans > tenant-onboarding default-llm-plan > trial, the
@@ -13,27 +14,34 @@ selfservice chart reads it (lookup) and adds suspended / suspended_until to the 
 metadata, and the gateway refuses a key that carries `suspended`. Restoring access is writing
 state `active`; the composition re-renders the key without the field.
 
-  trial     credits.trialUsd, LIFETIME: spend since the namespace was created.
-  standard  credits.standardMonthlyUsd per ANNIVERSARY window: the window starts on the signup day
-            of the month (clamped to the month's last day) and ends on the next one. An upgrade
-            starts a fresh window (spend before the upgrade is not carried).
+  trial     credits.trialUsd, LIFETIME: spend since the signup instant.
+  standard  credits.standardMonthlyUsd per ANNIVERSARY window: boundaries are the signup instant's
+            day of month and time of day (day clamped to the month's last day, always computed from
+            the original day: Jan 31 -> Feb 28/29 -> Mar 31). An upgrade starts a fresh window at the
+            upgrade instant, and the window still ends at the next signup anniversary.
   other     not metered: no entry (a tenant that was suspended and moved to such a plan is active).
 
-Spend = the USAGE LEDGER (showback), never the gateway log: otel_logs keeps 7 days, so a lifetime or a
-monthly cap cannot be read from it. The gateway's LLM cost is written to showback as source `gateway`,
-metric `llm_cost_usd` (quantity in USD), one record per (owner, 5-minute window), tenant = the OWNER, the
-tenant user. The reaper reads `GET /v1/showback` (daily rollups), tenant = the owner, metric llm_cost_usd,
-and sums `quantity`. The owner is the namespace label krateo.io/tenant-user, the same one the selfservice
-chart renders as `owner` on the gateway key. Spend is per OWNER: a user with several namespaces or instances
-has one balance per namespace entry, all computed from the same owner total.
-Known limits, all documented in docs/llm-credits.md:
-  * the ledger has day granularity: every window is whole UTC days, [first day, today] inclusive;
-  * the rollups lag ingest by up to 5 minutes (refreshable view);
-  * spend before the ledger existed is not counted;
-  * showback's read API is unauthenticated today (a known follow-up).
+The ledger stores 5-minute windows and `/v1/usage/sum` counts a window when its START lies in
+[from, to). So every boundary is aligned to a 5-minute ledger boundary, whole windows only:
+  * a window START (signup, an anniversary) is FLOORED: the partial window that contains the instant
+    is counted. That cannot overcount, the tenant's key does not exist before signup, so nothing was
+    spent in that window before the instant. Adjacent windows share the same computed boundary
+    (the end of one is the start of the next), so no ledger window falls between or into both.
+  * an upgrade instant is CEILED: the partial window around it is counted toward NEITHER plan (at
+    most 5 minutes of spend, in the customer's favour), so no ledger window counts toward both.
+  * `to` is `now` FLOORED: the 5-minute window still filling is not read yet.
 
-FAIL CLOSED ON UNKNOWN. If spend cannot be read (showback unreachable, any non-200 answer, an unreadable body), nobody is suspended and nobody is restored: the
-entry stays as it is, the failure is logged and a Kubernetes Event is written.
+Spend = the USAGE LEDGER (showback >= 0.4.0), never the gateway log (otel_logs keeps 7 days). One call per
+tenant per pass: GET /v1/usage/sum?tenant=<owner>&metric=llm_cost_usd&source=gateway&from=&to= (RFC 3339),
+FINAL-deduplicated, unpriced rows counted, window at most 400 days, USD. The owner is the namespace label
+krateo.io/tenant-user, the one the selfservice chart renders as `owner` on the gateway key. Spend is per
+OWNER: a user with several namespaces has one balance per namespace entry, all from the same owner total.
+Auth: a projected ServiceAccount token (audience `showback`, file SHOWBACK_TOKEN_FILE) as Bearer; showback
+lists this ServiceAccount under auth.readers with the metric (see docs/llm-credits.md).
+
+FAIL CLOSED ON UNKNOWN. On any non-200, an unreadable body, a unit other than USD, an unreachable showback or
+a missing token, nobody is suspended and nobody is restored: the entry stays as it is, the failure is logged,
+counted in reaper_spend_read_errors_total{code} and a Kubernetes Event is written. An error is never zero spend.
 
 State: ConfigMap CREDIT_NS/llm-credit-state, one key per tenant NAMESPACE (the tenant) holding JSON:
   plan, planSince, owner, state (active|suspended), reason (trial_exhausted|monthly_limit, only when
@@ -42,7 +50,8 @@ State: ConfigMap CREDIT_NS/llm-credit-state, one key per tenant NAMESPACE (the t
 
 Env: CREDIT_NS, DRY (1 = no write at all), KUBECONFIG, CREDIT_NOW (ISO UTC, test clock),
 CREDIT_TRIAL_USD, CREDIT_STANDARD_MONTHLY_USD, SHOWBACK_URL, SHOWBACK_METRIC (default llm_cost_usd),
-SHOWBACK_TIMEOUT (seconds).
+SHOWBACK_SOURCE (default gateway), SHOWBACK_TOKEN_FILE, SHOWBACK_TIMEOUT (seconds), METRICS_PORT,
+METRICS_FILE.
 """
 import calendar
 import datetime as dt
@@ -59,7 +68,13 @@ STATE_CM = "llm-credit-state"
 
 
 class Unavailable(Exception):
-    """Spend could not be read: the caller must change nothing."""
+    """Spend could not be read: the caller must change nothing. `code` labels the error counter."""
+    def __init__(self, msg, code="error"):
+        super().__init__(msg)
+        self.code = str(code)
+
+
+LEDGER_STEP = 300  # seconds: the ledger's window size
 
 
 # --- window math (pure) ------------------------------------------------------------------------
@@ -72,6 +87,18 @@ def iso(t):
     return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def floor5(t):
+    """t floored to the 5-minute ledger boundary (seconds and microseconds dropped)."""
+    t = t.astimezone(UTC)
+    return t.replace(minute=t.minute - t.minute % 5, second=0, microsecond=0)
+
+
+def ceil5(t):
+    """t ceiled to the next 5-minute ledger boundary (t itself when it is on one)."""
+    f = floor5(t)
+    return f if f == t.astimezone(UTC) else f + dt.timedelta(seconds=LEDGER_STEP)
+
+
 def add_months(start, n):
     """start + n calendar months, the day clamped to the target month's last day. Always
     computed from the ORIGINAL day, so Jan 31 -> Feb 28/29 -> Mar 31 (never drifts to the 28th)."""
@@ -80,32 +107,33 @@ def add_months(start, n):
     return start.replace(year=y, month=m + 1, day=day)
 
 
-def day(t):
-    """The UTC day t falls on, as midnight."""
-    return t.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+def boundary(signup, n):
+    """The n-th anniversary of the signup instant, floored to the ledger boundary. The end of window n-1
+    and the start of window n are this same value."""
+    return floor5(add_months(signup, n))
 
 
 def anniversary_window(signup, now):
-    """The [start, end) window of the signup-day anniversary month that contains `now`, whole UTC
-    days (the ledger's granularity): signed up on the 12th -> the 12th 00:00Z to the next 12th."""
-    s = day(signup)
-    if now < s:
-        return s, add_months(s, 1)
-    n = (now.year - s.year) * 12 + (now.month - s.month)
-    if add_months(s, n) > now:
+    """The [start, end) window between two signup anniversaries that contains `now`."""
+    if now < boundary(signup, 0):
+        return boundary(signup, 0), boundary(signup, 1)
+    n = (now.year - signup.year) * 12 + (now.month - signup.month)
+    while n > 0 and boundary(signup, n) > now:
         n -= 1
-    return add_months(s, n), add_months(s, n + 1)
+    while boundary(signup, n + 1) <= now:
+        n += 1
+    return boundary(signup, n), boundary(signup, n + 1)
 
 
 def window_for(plan, signup, now, plan_since):
-    """(start, end or None) of the window the allowance of `plan` is counted over, in whole UTC days."""
+    """(start, end or None) of the window the allowance of `plan` is counted over."""
     if plan == "trial":
-        return day(signup), None
+        return floor5(signup), None
     start, end = anniversary_window(signup, now)
     if plan_since:
-        # An upgrade starts a fresh window: spend before it is not carried. The ledger counts whole
-        # days, so the first day counted is the day AFTER the upgrade (the upgrade day mixes trial spend).
-        first = day(plan_since) + dt.timedelta(days=1)
+        # An upgrade starts a fresh window: spend before it is not carried. CEIL, so the 5-minute window
+        # that straddles the upgrade counts toward neither plan.
+        first = ceil5(plan_since)
         if first > start:
             start = first
     return start, end
@@ -113,32 +141,101 @@ def window_for(plan, signup, now, plan_since):
 
 # --- spend (showback, read only) --------------------------------------------------------------
 
+def rfc3339(t):
+    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def showback_spend(owner, start, now, env=os.environ):
-    """USD of `owner` in the ledger over the whole UTC days start..now inclusive. Raises Unavailable."""
-    first, last = day(start), day(now) + dt.timedelta(days=1)  # the API's `to` is exclusive
+    """USD of `owner` in the ledger over the whole 5-minute windows whose start is in [start, floor5(now)).
+    One call to GET /v1/usage/sum. Raises Unavailable, with a code for reaper_spend_read_errors_total."""
+    first, last = start, floor5(now)
     if first >= last:
-        return 0.0
+        return 0.0  # nothing can have been recorded yet; no read is made
     url = env.get("SHOWBACK_URL", "")
     if not url:
-        raise Unavailable("SHOWBACK_URL is not set")
+        raise Unavailable("SHOWBACK_URL is not set", "config")
+    try:
+        with open(env.get("SHOWBACK_TOKEN_FILE", "/var/run/secrets/showback/token")) as f:
+            token = f.read().strip()
+    except OSError:
+        raise Unavailable("the showback token cannot be read", "token")
+    if not token:
+        raise Unavailable("the showback token is empty", "token")
+    metric = env.get("SHOWBACK_METRIC", "llm_cost_usd")
     q = urllib.parse.urlencode({
-        "tenant": owner, "metric": env.get("SHOWBACK_METRIC", "llm_cost_usd"), "granularity": "daily",
-        "from": first.strftime("%Y-%m-%d"), "to": last.strftime("%Y-%m-%d"),
+        "tenant": owner, "metric": metric, "source": env.get("SHOWBACK_SOURCE", "gateway"),
+        "from": rfc3339(first), "to": rfc3339(last),
     })
-    req = urllib.request.Request(url.rstrip("/") + "/v1/showback?" + q, method="GET")
+    req = urllib.request.Request(url.rstrip("/") + "/v1/usage/sum?" + q, method="GET",
+                                 headers={"Authorization": "Bearer " + token})
     try:
         with urllib.request.urlopen(req, timeout=float(env.get("SHOWBACK_TIMEOUT", "20"))) as r:
-            body = r.read().decode()
+            status, body = r.status, r.read().decode()
     except urllib.error.HTTPError as e:
-        raise Unavailable("showback answered HTTP %d" % e.code)
+        raise Unavailable("showback answered HTTP %d" % e.code, e.code)
     except Exception as e:  # connection refused, timeout, DNS
-        raise Unavailable("showback unreachable: %s" % type(e).__name__)
+        raise Unavailable("showback unreachable: %s" % type(e).__name__, "network")
+    if status != 200:
+        raise Unavailable("showback answered HTTP %d" % status, status)
     try:
-        items = json.loads(body)["items"]
-        # The tenant filter is the server's; checked again so an ignoring server cannot inflate a balance.
-        return float(sum(float(i["quantity"]) for i in items if i.get("tenant") == owner and i.get("metric") == env.get("SHOWBACK_METRIC", "llm_cost_usd")))
+        d = json.loads(body)
+        unit, qty = d["unit"], float(d["quantity"])
     except (ValueError, KeyError, TypeError):
-        raise Unavailable("showback returned an unreadable answer")
+        raise Unavailable("showback returned an unreadable answer", "body")
+    if unit != "USD":
+        raise Unavailable("showback answered unit %r, not USD" % (unit,), "unit")
+    if qty != qty or qty < 0:
+        raise Unavailable("showback returned an impossible quantity", "body")
+    return qty
+
+
+# --- error counter -----------------------------------------------------------------------------
+
+def counters_path(env=os.environ):
+    return env.get("METRICS_FILE") or os.path.join(env.get("TMPDIR", "/tmp"), "reaper-spend-read-errors.json")
+
+
+def count_error(code, env=os.environ):
+    """reaper_spend_read_errors_total{code} += 1, persisted across passes in a file the `metrics` server reads."""
+    p = counters_path(env)
+    try:
+        cur = json.load(open(p))
+    except (OSError, ValueError):
+        cur = {}
+    cur[str(code)] = int(cur.get(str(code), 0)) + 1
+    try:
+        tmp = p + ".tmp"
+        json.dump(cur, open(tmp, "w"))
+        os.replace(tmp, p)
+    except OSError as e:
+        log("WARN cannot persist the error counter: %s" % e)
+
+
+def render_metrics(env=os.environ):
+    try:
+        cur = json.load(open(counters_path(env)))
+    except (OSError, ValueError):
+        cur = {}
+    out = ["# HELP reaper_spend_read_errors_total Failed spend reads from showback, by HTTP status or failure kind.",
+           "# TYPE reaper_spend_read_errors_total counter"]
+    out += ['reaper_spend_read_errors_total{code="%s"} %d' % (k, v) for k, v in sorted(cur.items())]
+    return "\n".join(out) + "\n"
+
+
+def serve_metrics(env=os.environ):
+    import http.server
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path.split("?")[0] != "/metrics":
+                self.send_response(404); self.end_headers(); return
+            b = render_metrics(env).encode()
+            self.send_response(200); self.send_header("Content-Type", "text/plain; version=0.0.4"); self.end_headers()
+            self.wfile.write(b)
+    http.server.ThreadingHTTPServer(("0.0.0.0", int(env.get("METRICS_PORT", "9102"))), H).serve_forever()
 
 
 # --- decision (pure given a spend function) ----------------------------------------------------
@@ -264,6 +361,8 @@ def reconcile(tmp, cfg=None, spend=None):
             ent = evaluate(row, prior, now, cfg["allowance"], spend)
         except Unavailable as e:
             unavailable.append("ns/%s: %s" % (name, e))
+            count_error(e.code)
+            log("reaper_spend_read_errors_total{code=\"%s\"} +1" % e.code)
             log("ns/%s: spend unknown (%s) -- state kept: %s" % (name, e, (prior or {}).get("state", "none")))
             continue
         if ent is None:
@@ -308,5 +407,7 @@ def reconcile(tmp, cfg=None, spend=None):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "reconcile":
         reconcile(sys.argv[2])
+    elif len(sys.argv) == 2 and sys.argv[1] == "metrics":
+        serve_metrics()
     else:
-        sys.exit("usage: llm-credit.py reconcile TMPDIR")
+        sys.exit("usage: llm-credit.py reconcile TMPDIR | metrics")

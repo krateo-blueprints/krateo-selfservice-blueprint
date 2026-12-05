@@ -20,24 +20,30 @@ tenantNamespacePrefix: tenant-
 creditNamespace: krateo-system
 
 # USD LLM credit state. OFF by default. When on, every pass reads each tenant owner's LLM spend from the
-# usage ledger (showback: metric llm_cost_usd, written from the gateway's access log, tenant = the owner)
-# and writes <creditNamespace>/llm-credit-state; the selfservice chart turns a suspended entry into
-# `suspended` on the tenant's gateway key and the gateway answers 402. The reaper never touches a key Secret
-# for credits. The owner is the tenant namespace's label krateo.io/tenant-user. Spend before the ledger
-# existed is not counted. Windows are whole UTC days.
-#   trial     trialUsd, LIFETIME, counted from the tenant's signup (its namespace's creationTimestamp)
-#   standard  standardMonthlyUsd per window, an ANNIVERSARY of the signup day (signed up on the 12th:
-#             the 12th to the 12th; clamped to the month's last day for the 29th-31st), UTC. An
-#             upgrade from trial starts a fresh window: trial spend is not carried.
-# Spend that cannot be read changes nothing (nobody is suspended or restored) and raises an Event.
+# usage ledger (showback >= 0.4.0: metric llm_cost_usd, source gateway, written from the gateway's access log,
+# tenant = the owner) with ONE GET /v1/usage/sum per tenant, and writes <creditNamespace>/llm-credit-state; the
+# selfservice chart turns a suspended entry into `suspended` on the tenant's gateway key and the gateway answers 402.
+# The reaper never touches a key Secret for credits. The owner is the tenant namespace's label krateo.io/tenant-user.
+# Spend before the ledger existed is not counted. Boundaries are whole 5-minute ledger windows.
+#   trial     trialUsd, LIFETIME, counted from the signup instant (the namespace's creationTimestamp)
+#   standard  standardMonthlyUsd per window between two ANNIVERSARIES of the signup instant (same day of
+#             month and time of day, clamped to the month's last day), UTC. An upgrade from trial starts a
+#             fresh window at the upgrade instant (rounded up to the next 5 minutes): trial spend is not carried.
+# Spend that cannot be read (any non-200, a unit other than USD, no token) changes nothing: nobody is suspended
+# or restored, reaper_spend_read_errors_total{code} is counted and an Event is raised.
+# showback must list this chart's ServiceAccount (trial-reaper, in the release namespace) under auth.readers
+# with the metric: system:serviceaccount:<release namespace>:trial-reaper -> [llm_cost_usd]. The reaper sends a
+# projected token with audience `showback`.
 credits:
   enabled: false
   trialUsd: 7.5
   standardMonthlyUsd: 40
+  # /metrics (reaper_spend_read_errors_total{code}) listens here while credits are on.
+  metricsPort: 9102
   showback:
-    # GET /v1/showback is read without credentials today (a known follow-up on the showback side).
     url: http://showback.krateo-system.svc:8080
     metric: llm_cost_usd
+    source: gateway
     timeoutSeconds: 20
 
 resources:

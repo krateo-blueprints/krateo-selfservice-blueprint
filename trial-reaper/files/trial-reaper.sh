@@ -33,7 +33,7 @@
 #
 # USD LLM credits (CREDITS_ENABLED=1): for every namespace that is a person's tenant and is not being
 # torn down, the pass hands (namespace, plan, signup, owner) to llm-credit.py, which reads the owner's
-# spend from the usage ledger (showback, metric llm_cost_usd) and writes CREDIT_NS/llm-credit-state. It never touches a key
+# spend from the usage ledger (showback >= 0.4.0, GET /v1/usage/sum, metric llm_cost_usd, source gateway) and writes CREDIT_NS/llm-credit-state. It never touches a key
 # Secret: the selfservice chart reads the state and the gateway refuses a suspended key. The plan and
 # signup are the values computed below, not re-derived. CREDIT_* / SHOWBACK_* env: see llm-credit.py.
 set -uo pipefail
@@ -157,5 +157,7 @@ PY
 
 echo "[reap] start: interval=${INTERVAL}s dry_run=${DRY} tenant=${TENANT_LABEL}|${TENANT_NS_PREFIX}* config=${CREDIT_NS}" >&2
 if [ "${ONESHOT:-0}" = "1" ]; then reconcile; else
+  # reaper_spend_read_errors_total{code} on :${METRICS_PORT:-9102}/metrics
+  if [ "$CREDITS" = 1 ]; then python3 "$CP" metrics & fi
   while true; do reconcile; sleep "$INTERVAL"; done
 fi

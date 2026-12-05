@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of the USD credit state on a kind cluster (run by .github/workflows/trial-reaper-credits.yaml).
 #
-#   real showback 0.3.0 (over a real ClickHouse) seeded with `gateway` usage records -> the REAL trial-reaper
+#   real showback 0.4.0 (over a real ClickHouse, reads authenticated by TokenReview) seeded with `gateway` usage records -> the REAL trial-reaper
 #   chart -> krateo-system/llm-credit-state -> the REAL selfservice chart rendered with helm's server-side
 #   lookup (what a composition's reconcile does) -> the gateway key's metadata JSON.
 #
@@ -15,7 +15,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 NS=krateo-system
 INTERVAL=15
-SHOWBACK_VERSION=0.3.0
+SHOWBACK_VERSION=0.4.0
 WORK="$(mktemp -d)"
 dump(){ echo "::group::reaper log"; kubectl -n $NS logs deploy/trial-reaper --tail=200 || true; echo "::endgroup::"
         echo "::group::showback log"; kubectl -n $NS logs deploy/showback --tail=100 || true; echo "::endgroup::"
@@ -29,9 +29,9 @@ wait_for(){ local t=$1; shift; local i; for i in $(seq 1 "$t"); do if eval "$*" 
 cp -R "$ROOT/trial-reaper" "$WORK/reaper"; cp -R "$ROOT/chart" "$WORK/chart"
 sed -i "s/CHART_VERSION/0.0.0-ci/" "$WORK/reaper/Chart.yaml" "$WORK/chart/Chart.yaml"
 
-# --- ClickHouse (showback's store) and showback 0.3.0, the published chart
-# showback 0.3.0's price dictionary reads its own table as the ClickHouse `default` user, so the test store runs
-# with the default user open (CLICKHOUSE_SKIP_USER_SETUP, a throwaway cluster-internal ClickHouse, nothing in it but test rows).
+# --- ClickHouse (showback's store) and showback 0.4.0, the published chart
+# The test store runs with the default user open (CLICKHOUSE_SKIP_USER_SETUP, a throwaway cluster-internal ClickHouse,
+# nothing in it but test rows). Reads (GET /v1/usage/sum) are allowed to the reaper's ServiceAccount, for llm_cost_usd only.
 kubectl create namespace $NS
 kubectl apply -f - <<YAML
 apiVersion: v1
@@ -65,19 +65,21 @@ kubectl -n $NS rollout status statefulset/clickhouse --timeout=300s
 kubectl -n $NS create serviceaccount seeder
 helm install showback oci://ghcr.io/krateo-platformops/charts/showback --version "$SHOWBACK_VERSION" -n $NS \
   --set clickhouse.address=clickhouse.$NS.svc:9000 \
-  --set "auth.writers[0].user=system:serviceaccount:$NS:seeder" --set "auth.writers[0].sources={gateway}" --set "auth.writers[0].admin=true"
+  --set "auth.writers[0].user=system:serviceaccount:$NS:seeder" --set "auth.writers[0].sources={gateway}" --set "auth.writers[0].admin=true" \
+  --set "auth.readers[0].user=system:serviceaccount:$NS:trial-reaper" --set "auth.readers[0].metrics={llm_cost_usd}"
 kubectl -n $NS rollout status deploy/showback --timeout=300s
 kubectl -n $NS port-forward svc/showback 18080:8080 >/dev/null 2>&1 & PF=$!
 wait_for 30 'curl -fsS localhost:18080/readyz'
 TOKEN="$(kubectl -n $NS create token seeder --audience showback --duration 1h)"; echo "::add-mask::$TOKEN"
 sb_post(){ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "localhost:18080$1" -d "$2" >/dev/null; }
-# the gateway's LLM cost is a priced metric (unit price 1: quantity is already USD); an unpriced record never reaches the rollups
-sb_post /v1/pricelists '{"priceListId":"ci","blueprint":"llm-gateway","metric":"llm_cost_usd","unit":"USD","unitPrice":1,"currency":"USD","validFrom":"2020-01-01T00:00:00Z"}'
-TODAY="$(date -u +%Y-%m-%d)"; SEQ=0
-addspend(){ # $1 owner $2 usd: one gateway record in a 5-minute window of today, source gateway, tenant = the owner
-  SEQ=$((SEQ + 1)); local m=$((SEQ * 5)); local ws; ws="$(date -u -d "$TODAY 00:00:00 +${m} minutes" +%Y-%m-%dT%H:%M:%SZ)"; local we; we="$(date -u -d "$TODAY 00:00:00 +$((m + 5)) minutes" +%Y-%m-%dT%H:%M:%SZ)"
-  sb_post /v1/usage "{\"org\":\"krateo\",\"tenant\":\"$1\",\"blueprint\":\"llm-gateway\",\"resourceId\":\"gateway-$SEQ\",\"metric\":\"llm_cost_usd\",\"quantity\":$2,\"unit\":\"USD\",\"windowStart\":\"$ws\",\"windowEnd\":\"$we\",\"source\":\"gateway\"}"; }
-refresh(){ sb_post "/v1/admin/rerate?from=$(date -u -d '-1 day' +%Y-%m-%d)&to=$(date -u -d '+2 days' +%Y-%m-%d)" '{}'; }  # forces the (otherwise 5-minute) rollup refresh
+# Unpriced on purpose: no price list is created, the raw read counts usage whatever its price.
+# Time: the reaper's injectable clock (CREDIT_NOW) is set one hour ahead, so the 5-minute windows seeded after the
+# tenants' signup instant are in the past of the reaper's `now`.
+BASE="$(( $(date -u +%s) / 300 * 300 ))"; SEQ=0
+at(){ date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+addspend(){ # $1 owner $2 usd: one gateway record in a 5-minute window after the signup, source gateway, tenant = the owner
+  SEQ=$((SEQ + 1)); local ws=$((BASE + SEQ * 300))
+  sb_post /v1/usage "{\"org\":\"krateo\",\"tenant\":\"$1\",\"blueprint\":\"llm-gateway\",\"resourceId\":\"gateway-$SEQ\",\"metric\":\"llm_cost_usd\",\"quantity\":$2,\"unit\":\"USD\",\"windowStart\":\"$(at $ws)\",\"windowEnd\":\"$(at $((ws + 300)))\",\"source\":\"gateway\"}"; }
 
 # --- the fake composition CRD, the two tenants (owner = the namespace label), their keys
 kubectl apply -f - <<'YAML'
@@ -111,10 +113,10 @@ uid(){ kubectl -n $NS get secret "$1" -o jsonpath='{.metadata.uid}'; }
 UID_ACME="$(uid acme-llm-client-key)"; UID_GLOBEX="$(uid globex-llm-client-key)"
 addspend alice 4.0; addspend alice 3.6; addspend bob 3.0
 addspend carol 999        # another owner: must not count
-refresh
 
 # --- install the reaper (real chart), enforcing, a short interval; showback at its default URL
 helm install trial-reaper "$WORK/reaper" -n $NS --set dryRun=false --set intervalSeconds=$INTERVAL --set credits.enabled=true
+kubectl -n $NS set env deploy/trial-reaper CREDIT_NOW="$(at $((BASE + 3600)))"
 kubectl -n $NS rollout status deploy/trial-reaper --timeout=300s
 
 state(){ kubectl -n $NS get cm llm-credit-state -o jsonpath="{.data.$1}" 2>/dev/null | jq -c .; }
@@ -139,7 +141,7 @@ meta_has tenant-trial-t acme '.suspended == "trial_exhausted" and (has("suspende
 meta_has tenant-std-s globex '(has("suspended") | not) and .owner == "bob"' || fail "active tenant's key: $(keymeta tenant-std-s globex)"
 
 echo "== B standard over its monthly allowance: monthly_limit until the window ends"
-addspend bob 38; refresh
+addspend bob 38
 wait_for 60 '[ "$(sfield tenant-std-s state)" = suspended ]'
 [ "$(sfield tenant-std-s reason)" = monthly_limit ] || fail "std reason"
 [ -n "$(sfield tenant-std-s suspendedUntil)" ] || fail "std suspendedUntil missing"
@@ -152,6 +154,9 @@ wait_for 60 'kubectl -n $NS get events --field-selector reason=LLMCreditSpendUna
 sleep $((INTERVAL * 2))
 [ "$(kubectl -n $NS get cm llm-credit-state -o jsonpath='{.data}')" = "$before" ] || fail "state changed while spend was unreadable"
 kubectl -n $NS logs deploy/trial-reaper --tail=100 | grep -q 'spend unknown' || fail "no 'spend unknown' log"
+kubectl -n $NS port-forward deploy/trial-reaper 19102:9102 >/dev/null 2>&1 & PF2=$!
+wait_for 15 'curl -fsS localhost:19102/metrics | grep -q "^reaper_spend_read_errors_total{code=\"network\"} [1-9]"' || { kill $PF2; fail "reaper_spend_read_errors_total{code=network} not exposed"; }
+kill $PF2 2>/dev/null || true
 kubectl -n $NS scale deploy/showback --replicas=1
 kubectl -n $NS rollout status deploy/showback --timeout=300s
 

@@ -1,6 +1,6 @@
 name: trial-reaper-credits
 
-# End-to-end test of the USD LLM credit state on kind: a real showback 0.3.0 over ClickHouse, the real trial-reaper chart and
+# End-to-end test of the USD LLM credit state on kind: a real showback 0.4.0 over ClickHouse, the real trial-reaper chart and
 # the real selfservice chart (rendered against the cluster's lookup). The offline tests are in lint.yaml.
 on:
   pull_request:
