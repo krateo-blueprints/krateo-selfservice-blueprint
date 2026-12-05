@@ -204,7 +204,7 @@ expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.krateo\.io/sandbox-run-i
 k delete ns team-a >/dev/null 2>&1 && pass "an ordinary namespace is deleted as usual" || fail "an ordinary namespace could not be deleted"
 
 step "5. The result: Kyverno's background controller writes last-test and tested-digest, and the rollout guard admits it"
-waitFor 90 k -n krateo-sandbox wait --for=condition=complete "job/sandbox-runner-$RID" --timeout=1s && pass "the runner Job completed" || fail "the runner Job did not complete"
+waitFor 90 k -n krateo-sandbox wait --for=condition=complete "job/sandbox-runner-$RID" --timeout=1s && pass "the runner Job completed" || { fail "the runner Job did not complete"; k -n krateo-sandbox describe job "sandbox-runner-$RID" 2>&1 | tail -15 | sed "s/^/      diag job: /"; k -n krateo-sandbox get events --sort-by=.lastTimestamp 2>&1 | tail -8 | cut -c1-400 | sed "s/^/      diag event: /"; }
 waitFor 60 filled rollout web.last-test && pass "web.last-test was written" || fail "web.last-test was not written"
 LT=$(rollout web.last-test)
 case "$LT" in "Passed;$RID;20"*Z) pass "web.last-test = $LT";; *) fail "web.last-test = '$LT'";; esac
