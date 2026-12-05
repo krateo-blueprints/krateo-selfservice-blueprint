@@ -10,7 +10,7 @@ metadata:
 data:
   run.sh: |
     #!/bin/sh
-    # Stub: sleep, set the reason annotation on this Job, exit 0 or 1.
+    # Stub: sleep, set the reason annotation on this pod, exit 0 or 1.
     sleep "$SLEEP"
     code=0; reason=""
     case "$BLUEPRINT" in
@@ -23,8 +23,8 @@ data:
       curl -sS --fail --cacert "$sa/ca.crt" -H "Authorization: Bearer $(cat "$sa/token")" \
         -X PATCH -H 'Content-Type: application/merge-patch+json' \
         -d "{\"metadata\":{\"annotations\":{\"krateo.io/sandbox-reason\":\"$reason\"}}}" \
-        "https://kubernetes.default.svc/apis/batch/v1/namespaces/$NS/jobs/$JOB" > /tmp/patched.json || exit 2
-      echo "annotated $NS/$JOB: $(grep -o '"krateo.io/sandbox-reason": *"[^"]*"' /tmp/patched.json)"
+        "https://kubernetes.default.svc/api/v1/namespaces/$NS/pods/$POD" > /tmp/patched.json || exit 2
+      echo "annotated $NS/$POD: $(grep -o '"krateo.io/sandbox-reason": *"[^"]*"' /tmp/patched.json)"
     fi
     exit "$code"
 ---

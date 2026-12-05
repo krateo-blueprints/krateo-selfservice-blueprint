@@ -127,6 +127,7 @@ def generated(bp, uid, digest, requester):
              "containers": [{"name": "runner", "image": "curlimages/curl:8.11.1", "command": ["sh", "/stub/run.sh"],
                  "env": [{"name": "BLUEPRINT", "value": bp}, {"name": "SLEEP", "value": "5"},
                          {"name": "NS", "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}}},
+                         {"name": "POD", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
                          {"name": "JOB", "valueFrom": {"fieldRef": {"fieldPath": "metadata.labels['job-name']"}}}],
                  "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
                  "volumeMounts": [{"name": "stub", "mountPath": "/stub"}]}],
@@ -212,10 +213,13 @@ for c in spec["cases"]:
         rid = c.get("runId", RID)
         job = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-runner-" + rid, "namespace": SBX,
                "labels": {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}}}
+        # The runner annotates its pod (Kyverno reverts an annotation on the generated Job); a pod is always there.
+        pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sandbox-runner-" + rid + "-abcde", "namespace": SBX,
+               "labels": {"job-name": "sandbox-runner-" + rid}}}
         if c.get("job_annotations"):
-            job["metadata"]["annotations"] = c["job_annotations"]
+            pod["metadata"]["annotations"] = c["job_annotations"]
         job["status"] = {"conditions": c["conditions"]}
-        ctx = [job]
+        ctx = [job] + ([pod] if pod else [])
         ns_ok = c.get("namespace", "ok")
         if ns_ok != "missing":
             ns_labels = {"krateo.io/sandbox-run-id": rid if ns_ok != "other-run" else "rffffffffffff", "krateo.io/sandbox-blueprint": bp}

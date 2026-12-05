@@ -202,7 +202,7 @@ The closed list of tokens after the fourth `;` of a Failed result, a constant fo
 - reason-malformed         # the runner's reason is not a plain token (a ';', a newline, uppercase, over 121 characters)
 - verdict:fail             # the Job completed and the verdict is fail
 - verdict-unavailable      # the Job completed and there is no verdict, or not pass or fail
-# Set by the runner on its own Job (annotation krateo.io/sandbox-reason). The stub sets install:helm-failed and a malformed one.
+# Set by the runner on its own pod (annotation krateo.io/sandbox-reason). The stub sets install:helm-failed and a malformed one.
 - install:helm-failed
 # Reserved for the real runner (the next layer); the portal can map these now. <...> is a variable part.
 - preflight:name-mismatch
@@ -237,7 +237,7 @@ Three independent layers:
 
 | in this layer | replaced by, in the next |
 |---|---|
-| the runner Job's script (ConfigMap `sandbox-runner-stub`): sleeps, sets `krateo.io/sandbox-reason`, exits; a blueprint named `*-fail` exits 1 with `install:helm-failed`, `*-badreason` exits 1 with a malformed reason, `*-hang` sleeps past the deadline | the runner image: pull at the chart digest, preflight, install into the run namespace, readiness, descriptor |
+| the runner Job's script (ConfigMap `sandbox-runner-stub`): sleeps, sets `krateo.io/sandbox-reason` on its own pod, exits; a blueprint named `*-fail` exits 1 with `install:helm-failed`, `*-badreason` exits 1 with a malformed reason, `*-hang` sleeps past the deadline | the runner image: pull at the chart digest, preflight, install into the run namespace, readiness, descriptor |
 | the verdict: ConfigMap `sandbox-stub-verdict` (`verdict: pass` or `fail`, value `stubVerdict`), read by the variable **`verdictInput`** of the write-back policy | the platform's telemetry verdict of the run. **That variable, and only it, is the seam.** |
 | the default `default-deny` NetworkPolicy alone | the allow rules (DNS, the run's own pods, the telemetry collector) |
 

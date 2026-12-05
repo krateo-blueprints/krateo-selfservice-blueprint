@@ -154,6 +154,7 @@ spec:
                       dyn({"name": "BLUEPRINT", "value": variables.blueprint}),
                       dyn({"name": "SLEEP", "value": {{ .Values.runner.sleepSeconds | quote }}}),
                       dyn({"name": "NS", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.namespace"})})}),
+                      dyn({"name": "POD", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.name"})})}),
                       dyn({"name": "JOB", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.labels['job-name']"})})})
                     ],
                     "securityContext": dyn({"allowPrivilegeEscalation": false, "capabilities": dyn({"drop": ["ALL"]})}),

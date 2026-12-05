@@ -104,10 +104,14 @@ spec:
       expression: >-
         variables.verdictInput != null && has(variables.verdictInput.data) && "verdict" in variables.verdictInput.data
         ? string(variables.verdictInput.data["verdict"]) : ""
-    # The runner's reason token, kept only when it is a plain token.
+    # The runner's reason token, kept only when it is a plain token. It is read from the runner's pod: Kyverno keeps the
+    # generated Job in sync with its definition and reverts an annotation set on the Job (measured).
+    - name: jobPods
+      expression: >-
+        dyn(resource.List("v1", "pods", request.namespace).items).filter(p, p.?metadata.labels[?"job-name"].orValue("") == request.name)
     - name: runnerReason
       expression: >-
-        variables.job.?metadata.annotations[?"krateo.io/sandbox-reason"].orValue("")
+        size(variables.jobPods) > 0 ? variables.jobPods[0].?metadata.annotations[?"krateo.io/sandbox-reason"].orValue("") : ""
     - name: reason
       expression: >-
         variables.ended.exists(c, c.type == "Failed" && c.?reason.orValue("") == "DeadlineExceeded") ? "deadline-exceeded"

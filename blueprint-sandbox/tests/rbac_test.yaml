@@ -114,6 +114,6 @@ tests:
       - equal:
           path: rules
           value:
-            - apiGroups: [batch]
-              resources: [jobs]
+            - apiGroups: [""]
+              resources: [pods]
               verbs: [get, patch]
