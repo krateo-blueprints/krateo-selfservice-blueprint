@@ -53,9 +53,7 @@ a `schema`:
 statusDataTemplate:
   - forPath: health
     expression: >-
-      ${ if ((.status.health | type) == "object") and ((.status.health | has("ready")) | not)
-      then {}
-      elif ((.api.childPods | type) == "object")
+      ${ if ((.api.childPods | type) == "object")
            and ((.api.childPods.ready | type) == "boolean")
            and ((.api.vcluster.name // "") != "")
       then (if .api.childPods.ready
@@ -82,17 +80,20 @@ boolean, not a string, and `{}` (the ready verdict) is valid because no property
 The expression between `${ ` and ` }` is `selfservice-status/tests/health-expression.jq`, and
 `selfservice-status/tests/filters.sh` fails if this page and that file differ.
 
+It reports live health: each resync projects the current pod readiness, so a child that was Ready and later
+has a pod NotReady moves the composition back to `Ready=False` and returns to the rollup when it recovers.
+The reason stays `Creating` (the only reason the schema and core-provider's projected-health document); the
+message says which pod is held back.
+
 What it does, in order:
 
-1. **Latched.** If a previous pass already withdrew the verdict (`.status.health` is an object with no
-   `ready` key), it projects `{}` again.
-2. **Not ready.** If the child answered and a pod is missing or NotReady, it projects
+1. **Not ready.** If the child answered and a pod is missing or NotReady, it projects
    `{ready: false, reason: "Creating", message: ...}`, which core-provider turns into
    `Ready=False`/`Creating` with that message.
-3. **Ready.** If all three are Ready it projects `{}`, which hands the verdict back to the generic
+2. **Ready.** If all three are Ready it projects `{}`, which hands the verdict back to the generic
    rollup. It never projects `{ready: true}`: that is not neutral. core-provider honours it as evidence
    when the rollup has none, so it would declare the composition healthy on the strength of three pods.
-4. **No answer.** If `.api` has no usable `childPods` (see below) or the vcluster was not found, it
+3. **No answer.** If `.api` has no usable `childPods` (see below) or the vcluster was not found, it
    produces no output.
 
 ## What core-provider does (2.13.135)
@@ -118,24 +119,17 @@ at core-provider 2.13.135.
 - The cost of "no answer" while a composition is new is the old behaviour: the generic rollup decides, so
   `Ready` can come early. This gate only ever makes `Ready` later, never earlier.
 
-## Latch or not
+## Live health, not a latch
 
-**Latch (the entry above).** Once all three pods have been seen Ready the composition's own
-`.status.health` holds `{}`, and later pod restarts do not change it.
+The verdict is recomputed on every resync from the child's current pods. The point of the report is that the
+parent sees a child that is NotReady now, including after it was once Ready; a latch would hide exactly that.
 
-- `Ready=False`/`Creating` is the answer to "has this child finished being created". A pod restart or a
-  snowplow roll (which takes minutes to become ready) later does not un-create the child, and flipping a
-  running tenant's composition back to `Creating` would tell the portal, and anything ordered on it, that
-  the tenant is being built again.
-- Without the latch, one transient `Ready=False` from a probe blip or a rolling update, or a partial
-  resolve that drops `childPods`, would move the composition's Ready in both directions with no
-  distinction between "still creating" and "degraded".
-- The latch needs no extra state: `.status.health` is only ever written by this mapping, and an object with
-  no `ready` key only arises from the ready branch.
-- Steady-state health of a running child is a different question (a `Degraded` signal) and deserves its
-  own condition rather than overloading `Creating`.
-
-To report live health instead, drop the first branch of the expression. The rest is unchanged.
+- A transient `Ready=False` from a probe blip or a rolling update shows as `Ready=False` for as long as it
+  lasts, with the message naming the pod.
+- A partial resolve that drops `childPods` produces no output, so `status.health` keeps its last value
+  rather than flapping.
+- Because the entry is written on every pass, a `{ready: false}` left by an earlier pass is replaced by `{}`
+  as soon as all three pods are Ready again.
 
 ## RBAC
 
@@ -143,6 +137,18 @@ core-provider generates the read grants for the apiRef itself: with `apiRefRBAC.
 default) it asks snowplow's `GET /rbac` for the RESTAction's read set and binds the rows to the group
 `krateo:cdc:<resource>-<apiVersion>` (the per-composition identity of the composition-dynamic-controller;
 no tenant holds it). Nothing is added to this chart.
+
+Evidence (checked with the snowplow and core-provider owners):
+
+- snowplow, `InspectReadSet` on main at `afce5e7c`: the three paths give namespaced `list` rows when the
+  extras carry `compositionNamespace`, `(.x // "")` behaves like a bare `.x`, and the stage that depends on
+  another stays namespaced. See `inspect_1617_namespace_kept_test.go` and `rbac_namespace_kept_1617_test.go`.
+- core-provider, `restactionrbac/compose.go` lines 30 to 60: when the CompositionDefinition deploys,
+  namespaced and namespace-unknown rows produce no grant. Per composition they become a Role in the
+  composition's namespace. Only rows still unresolved with a composition's extras reach
+  `status.apiRefRBAC.clusterWide`.
+- Caveat: `vclusters` at `composition.krateo.io/v0-36-0` must be served before this CompositionDefinition
+  deploys, or `GET /rbac` answers 422 and no RBAC is generated.
 
 Since core-provider 2.13.138, a read whose namespace comes from the composition's extras
 (`compositionNamespace`) becomes a `Role` and `RoleBinding` in that namespace, not a cluster-wide grant.

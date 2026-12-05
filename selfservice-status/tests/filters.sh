@@ -67,8 +67,8 @@ check "expr: first pass, all Ready -> {} (rollup decides)" \
   "$(health null "$(api vcluster-one pods-all-ready)")" '{}'
 check "expr: was Creating, now all Ready -> {}" \
   "$(health "$not_ready" "$(api vcluster-one pods-all-ready)")" '{}'
-check "expr: latched, a pod restarts later -> stays {}" \
-  "$(health '{}' "$(api vcluster-one pods-snowplow-notready)")" '{}'
+check "expr: was ready ({}), a pod goes NotReady later -> Creating again (live, no latch)" \
+  "$(health '{}' "$(api vcluster-one pods-snowplow-notready)")" '{"ready":false,"reason":"Creating","message":"child portal not ready: snowplow is not Ready"}'
 check "expr: .api missing (ApiResolved=False) -> no output, never ready" \
   "$(health null '{}')" '<no output>'
 check "expr: .api missing but earlier Creating -> no output (field untouched, stays Creating)" \

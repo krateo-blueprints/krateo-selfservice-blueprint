@@ -99,7 +99,7 @@ child portal served (issue [#5](https://github.com/krateo-blueprints/krateo-self
 two stages (the Vcluster found by composition id, then its synced pods) that say whether the child's
 frontend, authn and snowplow pods are all Ready, and docs/child-readiness.md carries the `health`
 statusDataTemplate entry the installer declares to hold the composition at `Creating` until they are.
-Nothing changes until that entry is declared.
+Nothing changes until that entry is declared. The entry reports live health on every resync, with no latch, so a child that goes NotReady after it was Ready is visible on the parent.
 
 The reads are granted as a Role and RoleBinding in the composition's namespace (core-provider 2.13.138 and later), not cluster-wide: every path takes its namespace from the composition's extras, and a test fails on a cluster-scoped path or a namespace taken from a stage.
 
