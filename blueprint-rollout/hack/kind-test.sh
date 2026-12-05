@@ -161,8 +161,8 @@ done
 expect_sar() {
   local want="$1" what="$2" sns="$3" verb="$4" grp="$5" res="$6" out got=no
   out="$(printf '{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","spec":{"resourceAttributes":{"namespace":"%s","verb":"%s","group":"%s","resource":"%s"}}}' "$sns" "$verb" "$grp" "$res" \
-    | asU create -f - -o jsonpath='{.status.allowed}' 2>&1 || true)"
-  [ "$out" = true ] && got=yes
+    | asU create --validate=false -f - -o jsonpath='{.status.allowed}' 2>&1 || true)"
+  case "$out" in true) got=yes;; false) got=no;; *) got="error: $out";; esac
   if [ "$got" = "$want" ]; then pass=$((pass+1)); echo "ok   SAR $what -> $want"; else fail=$((fail+1)); echo "FAIL SAR $what: wanted $want, got '$out'"; fi
 }
 W=widgets.templates.krateo.io; P=krateo-blueprint-onboarding
