@@ -1,7 +1,7 @@
 # The blueprint sandbox runner: one static binary on a distroless, non-root base. No shell, nothing to exec into.
 # Built in CI only (.github/workflows/blueprint-sandbox-runner.yaml on a PR without pushing, release.yaml on a tag
 # with the tag as the image tag). Both base images are pinned by digest.
-FROM --platform=$BUILDPLATFORM golang:1.25.5@sha256:8bbd14091f2c61916134fa6aeb8f76b18693fcb29a39ec6d8be9242c0a7e9260 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11@sha256:dd1390438221f8eeb6ac8d2c298a22a55a7212a09d2e66bee100f6103e036d62 AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
