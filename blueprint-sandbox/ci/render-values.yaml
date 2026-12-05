@@ -6,3 +6,6 @@ approverGroups:
 rbac:
   aggregateToKyverno: true
 stubVerdict: pass
+# The real runner's Job, so the release image gate sees the image it runs (the annotation krateo.io/runner-image).
+runner:
+  mode: real

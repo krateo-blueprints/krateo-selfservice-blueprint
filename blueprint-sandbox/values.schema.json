@@ -207,6 +207,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "mode": {
+          "enum": [
+            "stub",
+            "real"
+          ],
+          "description": "stub: the first layer's script. real: the runner image."
+        },
         "image": {
           "type": "string",
           "minLength": 1,
@@ -217,6 +224,37 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 600
+        },
+        "imageRepository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[a-z0-9][a-z0-9._/-]*$",
+          "description": "The runner image's repository, without a tag: the tag is the chart's version."
+        },
+        "pullTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "installTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "collectorTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "plainHttpRegistries": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$",
+            "maxLength": 253
+          }
         }
       }
     },
@@ -260,6 +298,50 @@
               }
             }
           }
+        }
+      }
+    },
+    "collector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chart": {
+          "type": "string",
+          "pattern": "^oci://[^\\s\"']+$",
+          "maxLength": 300
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "gatewayEndpoint": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9.-]+:[0-9]{1,5}$"
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startAfterSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14400
+        },
+        "observationSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 14400
+        },
+        "settleSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
         }
       }
     }

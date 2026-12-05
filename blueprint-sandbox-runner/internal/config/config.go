@@ -1,0 +1,167 @@
+// Package config reads and validates the runner's inputs. Every input comes from the platform, as container env on
+// the generated Job; nothing comes from the requester or from the chart under test. A missing or malformed input is
+// a platform defect, so Load returns an error and the process exits 2 (no reason).
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	digestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	runIDRe  = regexp.MustCompile(`^r[0-9a-f]{12}$`)
+	nameRe   = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+	// versionRe is a semver, with the optional pre-release and build parts.
+	versionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+)
+
+// Config is the validated input of one run.
+type Config struct {
+	RunID        string
+	RunNamespace string
+	Blueprint    string
+
+	ChartURL     string // oci://host/path/name
+	ChartVersion string
+	ChartDigest  string
+
+	Pod          string
+	PodNamespace string
+
+	CollectorChart   string
+	CollectorVersion string
+	CollectorDigest  string
+	GatewayEndpoint  string
+
+	Deadline time.Time // sandbox-deadline: the platform starts asking for a verdict from here
+	Settle   time.Duration
+
+	InstallTimeout   time.Duration
+	CollectorTimeout time.Duration
+	PullTimeout      time.Duration
+
+	// PlainHTTPRegistries are registry hosts reached over plain HTTP. Empty except in the CI end to end test.
+	PlainHTTPRegistries []string
+}
+
+// Load validates the environment returned by getenv.
+func Load(getenv func(string) string) (Config, error) {
+	var errs []error
+	req := func(key string) string {
+		v := getenv(key)
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s is not set", key))
+		}
+		return v
+	}
+	match := func(key string, re *regexp.Regexp) string {
+		v := req(key)
+		if v != "" && !re.MatchString(v) {
+			errs = append(errs, fmt.Errorf("%s is malformed", key))
+			return ""
+		}
+		return v
+	}
+	seconds := func(key string, min int) time.Duration {
+		v := req(key)
+		if v == "" {
+			return 0
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < min || n > 86400 {
+			errs = append(errs, fmt.Errorf("%s must be an integer number of seconds between %d and 86400", key, min))
+			return 0
+		}
+		return time.Duration(n) * time.Second
+	}
+	chartURL := func(key string) string {
+		v := req(key)
+		if v == "" {
+			return ""
+		}
+		if !validOCIURL(v) {
+			errs = append(errs, fmt.Errorf("%s must be oci://<host>/<path>/<name>", key))
+			return ""
+		}
+		return v
+	}
+
+	c := Config{
+		RunID:            match("RUN_ID", runIDRe),
+		RunNamespace:     match("RUN_NAMESPACE", nameRe),
+		Blueprint:        match("BLUEPRINT", nameRe),
+		ChartURL:         chartURL("CHART_URL"),
+		ChartVersion:     match("CHART_VERSION", versionRe),
+		ChartDigest:      match("CHART_DIGEST", digestRe),
+		Pod:              match("POD", nameRe),
+		PodNamespace:     match("POD_NAMESPACE", nameRe),
+		CollectorChart:   chartURL("COLLECTOR_CHART"),
+		CollectorVersion: match("COLLECTOR_VERSION", versionRe),
+		CollectorDigest:  match("COLLECTOR_DIGEST", digestRe),
+		GatewayEndpoint:  req("GATEWAY_ENDPOINT"),
+		Settle:           seconds("SETTLE_SECONDS", 0),
+		InstallTimeout:   seconds("INSTALL_TIMEOUT", 1),
+		CollectorTimeout: seconds("COLLECTOR_TIMEOUT", 1),
+		PullTimeout:      seconds("PULL_TIMEOUT", 1),
+	}
+	if c.RunID != "" && c.RunNamespace != "" && !strings.HasSuffix(c.RunNamespace, "-"+c.RunID) {
+		errs = append(errs, errors.New("RUN_NAMESPACE must end with -<RUN_ID>"))
+	}
+	if c.GatewayEndpoint != "" && !regexp.MustCompile(`^[A-Za-z0-9.-]+:[0-9]{1,5}$`).MatchString(c.GatewayEndpoint) {
+		errs = append(errs, errors.New("GATEWAY_ENDPOINT must be <host>:<port>"))
+	}
+	if v := req("SANDBOX_DEADLINE"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			errs = append(errs, errors.New("SANDBOX_DEADLINE is not RFC 3339"))
+		}
+		c.Deadline = t.UTC()
+	}
+	if v := getenv("PLAIN_HTTP_REGISTRIES"); v != "" {
+		for _, h := range strings.Split(v, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				c.PlainHTTPRegistries = append(c.PlainHTTPRegistries, h)
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return Config{}, errors.Join(errs...)
+	}
+	return c, nil
+}
+
+// validOCIURL accepts oci://<host[:port]>/<path>/<name> with at least one path segment and no query, userinfo or
+// fragment.
+func validOCIURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "oci" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	p := strings.Trim(u.Path, "/")
+	return p != "" && !strings.Contains(p, "//") && !strings.Contains(u.Path, "..") && !strings.HasSuffix(u.Path, "/")
+}
+
+// ChartName is the last path segment of an oci:// chart URL.
+func ChartName(chartURL string) string {
+	u, err := url.Parse(chartURL)
+	if err != nil {
+		return ""
+	}
+	p := strings.Trim(u.Path, "/")
+	return p[strings.LastIndex(p, "/")+1:]
+}
+
+// RepositoryOf is host/path of an oci:// chart URL, the repository the chart is pulled from.
+func RepositoryOf(chartURL string) (string, error) {
+	if !validOCIURL(chartURL) {
+		return "", fmt.Errorf("not an oci:// chart URL: %q", chartURL)
+	}
+	u, _ := url.Parse(chartURL)
+	return u.Host + "/" + strings.Trim(u.Path, "/"), nil
+}

@@ -13,6 +13,9 @@ background controller (the only identity that can stamp, see krateo-sandbox-name
   in it: ResourceQuota, LimitRange, NetworkPolicy default-deny, RoleBinding to ClusterRole krateo-sandbox-runner
   in {{ .Values.sandboxNamespace }}: Job sandbox-runner-<runId>
 
+The Job runs the stub (runner.mode stub, the default) or the real runner image (runner.mode real: the image
+{{ .Values.runner.imageRepository }}:<this chart's version>, given the run's stamped values as env; docs/blueprint-sandbox.md, "Runner").
+
 runId = "r" + the first 12 hex digits of the request's UID: the apiserver's, so the requester cannot choose it.
 Every stamped value is computed here from the request (itself stamped by krateo-sandbox-request-stamp); none comes
 from the requester. synchronize is on: deleting the request deletes everything above (measured on Kyverno 1.19.2).
@@ -28,6 +31,8 @@ metadata:
     policies.kyverno.io/title: Sandbox run
     policies.kyverno.io/description: >-
       Generates the stamped, confined run namespace and the runner Job for a sandbox test request.
+    {{- /* The image the Job runs, as a plain `image:` line so the release image gate (chart-images) sees it: the Job itself is inside a CEL string. */}}
+    krateo.io/runner-image: {{ include "blueprint-sandbox.runnerImage" . | quote }}
 spec:
   useServerSideApply: true
   evaluation:
@@ -58,6 +63,13 @@ spec:
     - name: blueprint-is-valid
       expression: >-
         string(object.data["blueprint"]).matches({{ include "blueprint-sandbox.namePattern" . | quote }}) && size(string(object.data["blueprint"])) <= 50
+{{- if eq .Values.runner.mode "real" }}
+    # The real runner pulls what the request names: the stamp policy wrote both.
+    - name: has-chart-url-and-version
+      expression: >-
+        object.metadata.?annotations[?"krateo.io/chart-url"].orValue("") != ""
+        && object.metadata.?annotations[?"krateo.io/chart-version"].orValue("") != ""
+{{- end }}
   variables:
     - name: blueprint
       expression: string(object.data["blueprint"])
@@ -70,6 +82,17 @@ spec:
       expression: string(object.metadata.annotations["krateo.io/chart-digest"])
     - name: requestedBy
       expression: string(object.metadata.annotations["krateo.io/requested-by"])
+{{- if eq .Values.runner.mode "real" }}
+    - name: chartUrl
+      expression: string(object.metadata.annotations["krateo.io/chart-url"])
+    - name: chartVersion
+      expression: string(object.metadata.annotations["krateo.io/chart-version"])
+    # The end of the observation window: the request's creation plus the start-after and observation seconds. The
+    # runner holds the Job until this plus the settle seconds. RFC 3339, UTC.
+    - name: deadline
+      expression: >-
+        string(timestamp(object.metadata.creationTimestamp) + duration({{ printf "%ds" (add .Values.verdict.startAfterSeconds .Values.verdict.observationSeconds) | quote }}))
+{{- end }}
     - name: stamps
       expression: >-
         {"krateo.io/sandbox-run-id": variables.runId, "krateo.io/sandbox-blueprint": variables.blueprint}
@@ -148,6 +171,32 @@ spec:
                   "securityContext": dyn({"runAsNonRoot": true, "runAsUser": dyn(100), "seccompProfile": dyn({"type": "RuntimeDefault"})}),
                   "containers": [dyn({
                     "name": "runner",
+{{- if eq .Values.runner.mode "real" }}
+                    "image": {{ include "blueprint-sandbox.runnerImage" . | quote }},
+                    "env": [
+                      dyn({"name": "RUN_ID", "value": variables.runId}),
+                      dyn({"name": "RUN_NAMESPACE", "value": variables.ns}),
+                      dyn({"name": "BLUEPRINT", "value": variables.blueprint}),
+                      dyn({"name": "CHART_URL", "value": variables.chartUrl}),
+                      dyn({"name": "CHART_VERSION", "value": variables.chartVersion}),
+                      dyn({"name": "CHART_DIGEST", "value": variables.digest}),
+                      dyn({"name": "POD", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.name"})})}),
+                      dyn({"name": "POD_NAMESPACE", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.namespace"})})}),
+                      dyn({"name": "COLLECTOR_CHART", "value": {{ .Values.collector.chart | quote }}}),
+                      dyn({"name": "COLLECTOR_VERSION", "value": {{ .Values.collector.version | quote }}}),
+                      dyn({"name": "COLLECTOR_DIGEST", "value": {{ .Values.collector.digest | quote }}}),
+                      dyn({"name": "GATEWAY_ENDPOINT", "value": {{ .Values.collector.gatewayEndpoint | quote }}}),
+                      dyn({"name": "SANDBOX_DEADLINE", "value": variables.deadline}),
+                      dyn({"name": "SETTLE_SECONDS", "value": {{ .Values.verdict.settleSeconds | toString | quote }}}),
+                      dyn({"name": "INSTALL_TIMEOUT", "value": {{ .Values.runner.installTimeoutSeconds | toString | quote }}}),
+                      dyn({"name": "COLLECTOR_TIMEOUT", "value": {{ .Values.runner.collectorTimeoutSeconds | toString | quote }}}),
+                      dyn({"name": "PULL_TIMEOUT", "value": {{ .Values.runner.pullTimeoutSeconds | toString | quote }}}),
+                      dyn({"name": "PLAIN_HTTP_REGISTRIES", "value": {{ .Values.runner.plainHttpRegistries | join "," | quote }}})
+                    ],
+                    "resources": dyn({"requests": dyn({"cpu": "100m", "memory": "128Mi"}), "limits": dyn({"cpu": "1", "memory": "512Mi"})}),
+                    "securityContext": dyn({"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": dyn({"drop": ["ALL"]})}),
+                    "volumeMounts": [dyn({"name": "tmp", "mountPath": "/tmp"})]
+{{- else }}
                     "image": {{ .Values.runner.image | quote }},
                     "command": ["sh", "/stub/run.sh"],
                     "env": [
@@ -159,8 +208,13 @@ spec:
                     ],
                     "securityContext": dyn({"allowPrivilegeEscalation": false, "capabilities": dyn({"drop": ["ALL"]})}),
                     "volumeMounts": [dyn({"name": "stub", "mountPath": "/stub"})]
+{{- end }}
                   })],
+{{- if eq .Values.runner.mode "real" }}
+                  "volumes": [dyn({"name": "tmp", "emptyDir": dyn({})})]
+{{- else }}
                   "volumes": [dyn({"name": "stub", "configMap": dyn({"name": "sandbox-runner-stub"})})]
+{{- end }}
                 })
               })
             })

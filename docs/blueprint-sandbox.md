@@ -221,16 +221,22 @@ The closed list of tokens after the fourth `;` of a Failed result, a constant fo
 - verdict-unavailable      # the Job completed and there is no verdict, or not pass or fail
 # Set by the runner on its own pod (annotation krateo.io/sandbox-reason). The stub sets install:helm-failed and a malformed one.
 - install:helm-failed
-# Reserved for the real runner (the next layer); the portal can map these now. <...> is a variable part.
+# Set by the real runner (runner.mode real, see "Runner"). <...> is a variable part, always lowercase.
 - preflight:name-mismatch
-- preflight:cluster-scoped:<Kind>/<name>
-- preflight:foreign-namespace:<Kind>/<namespace>/<name>
-- preflight:sandbox-values:<why>
+- preflight:cluster-scoped:<kind>/<name>
+- preflight:foreign-namespace:<kind>/<namespace>/<name>
+- preflight:networkpolicy:<name>
+- preflight:sandbox-values:<why>        # <why> is not-yaml, not-a-map, oversize or schema
 - preflight:pull:digest-not-found
 - preflight:digest-moved
-- install:not-ready:<workload>
+- install:not-ready:<kind>/<name>
+# Reserved for the verdict (a later layer).
 - verdict:<reason>[,<reason>]
 ```
+
+A `<kind>` is lowercase (`preflight:cluster-scoped:clusterrole/sandbox-collector`): an uppercase letter would not match
+the token grammar above and would be replaced by `reason-malformed`. For the same reason the verdict's reason words
+will be written with `-` where the telemetry handler writes `_`.
 
 `verdict:fail` is the stub's. The real verdict replaces it with `verdict:<reason>[,<reason>]` using the telemetry
 handler's own reason words.
@@ -249,6 +255,138 @@ input, never from this annotation, so a forged reason could at most change the t
 all the same, and the live script proves each refusal and that the result is unchanged.
 
 Refusal: `blueprint-sandbox: a runner's reason is set by that runner on its own pod only.`
+
+## Runner
+
+`runner.mode` selects what the Job runs. `stub` (the default) is the first layer's script and changes nothing. `real`
+runs the runner image, `ghcr.io/krateo-blueprints/blueprint-sandbox-runner:<chart version>`. Switching a cluster to `real`
+is a deliberate step; this chart's tests prove the rendered Job, not a live run.
+
+What `real` does not yet change, and is stated so it is not assumed: the Job still runs as the shared
+`sandbox-runner` service account, the run namespace has only `default-deny` (the runner's own API access is not
+confined by a NetworkPolicy), and the verdict is still `sandbox-stub-verdict`. A per-run service account, the allow
+rules, and the telemetry verdict are later changes. A run in `real` mode therefore ends `Passed` or `Failed` by the
+runner's own reasons and the stubbed verdict.
+
+### Inputs
+
+Every input is platform-set, as container env of the generated Job, computed from the same stamped request that
+stamps the namespace. The runner trusts nothing else, and refuses to start (exit 2, no reason) if one is missing or
+malformed.
+
+| env | value |
+|---|---|
+| `RUN_ID`, `RUN_NAMESPACE` | `r<12 hex>`, `<runNamespacePrefix>r<12 hex>` |
+| `BLUEPRINT` | the record name; also the Helm release name |
+| `CHART_URL`, `CHART_VERSION`, `CHART_DIGEST` | the request's stamped `krateo.io/chart-url`, `chart-version`, `chart-digest`; the digest is the OCI manifest digest |
+| `POD`, `POD_NAMESPACE` | downward API: the pod to annotate |
+| `COLLECTOR_CHART`, `COLLECTOR_VERSION`, `COLLECTOR_DIGEST` | values `collector.chart`, `version`, `digest`; the collector is pulled by digest and the runner refuses a digest that is not `sha256:` plus 64 hex |
+| `GATEWAY_ENDPOINT` | value `collector.gatewayEndpoint` |
+| `SANDBOX_DEADLINE` | RFC 3339 UTC: the request's creation plus `verdict.startAfterSeconds` plus `verdict.observationSeconds` |
+| `SETTLE_SECONDS`, `PULL_TIMEOUT`, `INSTALL_TIMEOUT`, `COLLECTOR_TIMEOUT` | values `verdict.settleSeconds`, `runner.pullTimeoutSeconds`, `installTimeoutSeconds`, `collectorTimeoutSeconds` |
+| `PLAIN_HTTP_REGISTRIES` | value `runner.plainHttpRegistries`, a comma list of registry hosts reached over plain HTTP; empty except in a test that runs its own registry |
+
+### Steps
+
+Nothing is written to the cluster before step 4.
+
+1. **Pull by digest, anonymously.** The manifest is fetched by the stamped digest and its bytes must hash to it
+   (otherwise `preflight:digest-moved`); the chart must be one Helm chart layer, whose bytes must hash to the manifest's
+   layer digest (otherwise `preflight:digest-moved`). The version tag is then looked up and must still resolve to the
+   same digest (otherwise `preflight:digest-moved`): tenants install by the approved version, so a tag that moved means
+   what was tested is not what would be installed. A tag that no longer exists is not drift and is recorded. A
+   manifest that is not a single-layer Helm chart is `preflight:name-mismatch`. 404, 401 and 403 are
+   `preflight:pull:digest-not-found` (an anonymous client cannot tell a missing package from a private one). A timeout,
+   429 or 5xx is retried three times and then ends the run with no reason (`runner-failed`): it says nothing about the chart.
+2. **Identity, values, render, classify.** `Chart.yaml` must name the last segment of the URL, at the stamped version,
+   and be an application chart (`preflight:name-mismatch`). The values are the chart's `values.yaml` under its
+   optional `sandbox-values.yaml` (at most 64 KiB), plus `global.compositionId` set to the run id, which no chart may
+   choose. A failure is `preflight:sandbox-values:<why>`: `not-yaml`, `not-a-map`, `oversize`, or `schema` (the merged
+   values fail `values.schema.json`, including the chart's own defaults with no `sandbox-values.yaml`). The chart is
+   rendered with the Helm engine against the live API (capabilities, and `lookup` under the runner's own namespaced
+   credentials); a render error is `install:helm-failed`. Every rendered object, hooks and the `crds/` directory
+   included, is classified from API discovery, and the first offender in sorted order (kind, namespace, name) is
+   refused:
+   * a cluster-scoped object, or anything in `crds/`: `preflight:cluster-scoped:<kind>/<name>`
+   * a namespaced object whose namespace is set to another one: `preflight:foreign-namespace:<kind>/<namespace>/<name>`
+   * a `NetworkPolicy`: `preflight:networkpolicy:<name>`. The runner has no NetworkPolicy verbs by design (it must not
+     be able to delete the run's `default-deny`), so a blueprint that ships one is refused up front, with this reason,
+     instead of failing half way through an install. A blueprint that needs one is not testable in the sandbox yet.
+
+   Every image the pod templates reference is also looked up anonymously. That is advisory: an unresolvable image is
+   logged and listed in the descriptor, never refused, because an anonymous client cannot see a private registry a node
+   can pull from. Private images are not supported: no credential is copied into a run namespace, and such a pod fails in
+   step 4 as `install:not-ready:<kind>/<name>`.
+3. **The per-run collector.** The pinned otel-collector-daemonset chart is pulled by digest, checked the same way,
+   and installed as release `sandbox-collector` with the platform's values: `mode: deployment`,
+   `priorityClassName: ""`, `fullnameOverride: sandbox-collector`, `extraEnvs: []` (its defaults read a Secret the run
+   cannot have), the `logsCollection`, `hostMetrics`, `kubeletMetrics` and `kubernetesAttributes` presets off,
+   `clusterRole.create: false`, and `krateoGateway` with `forwardOnly: true`, the gateway endpoint and the run id. Its
+   rendered objects go through the same classification, so a pin that starts rendering a ClusterRole fails as
+   `preflight:cluster-scoped:clusterrole/sandbox-collector`, naming the culprit. It is installed before the blueprint so
+   its endpoint exists when the blueprint's adapter starts. Failure: `install:helm-failed`, or
+   `install:not-ready:deployment/sandbox-collector` if the Deployment is not available within `COLLECTOR_TIMEOUT`.
+4. **Install the blueprint.** A server dry run first, then `helm install` into the run namespace with `SkipCRDs`, no
+   wait, and hooks waited for by Helm; a failure is `install:helm-failed` (this is where Pod Security `baseline`, the
+   quota, and a kind whose CRD is not installed refuse a chart). Then readiness, below, within `INSTALL_TIMEOUT`;
+   the first object not ready, sorted by `<kind>/<name>`, is `install:not-ready:<kind>/<name>`. A pod stuck in
+   `ErrImagePull` or `ImagePullBackOff` for over 60 seconds fails its workload at once.
+5. **The descriptor.** One JSON document, schema 1, in ConfigMap `sandbox-descriptor` of the run namespace and in one
+   `DESCRIPTOR` log line: the chart (pulled manifest and layer digests, what the tag resolved to), the collector pin,
+   the sha256 of the merged values and whether `sandbox-values.yaml` was present, the objects, what was not waited for,
+   the workloads and when they were ready, the image references with what the anonymous lookup resolved, and the image
+   ids the kubelet reports running. It is informational, dies with the namespace and is never read by the result.
+   It is readable until the teardown (`teardownSchedule`), a window of about a minute after the result is written.
+6. **Hold.** The Job is kept alive until `SANDBOX_DEADLINE` plus `SETTLE_SECONDS`, because the platform's telemetry
+   verdict does not exist before the end of the window and the write-back fires on the Job's end. Every 10 seconds the
+   runner re-checks readiness; a workload not ready for over 60 seconds, continuously, fails the run
+   `install:not-ready:<kind>/<name>`.
+7. **Exit 0.** The runner never learns a verdict.
+
+Exit codes: 0 the run held to the end, 1 a failure with a reason (the runner first sets `krateo.io/sandbox-reason` on its
+own pod, the same annotation the stub uses and the same guard protects), 2 an internal error with no reason (the write-back
+then records `runner-failed`). The runner builds every token through one function that lowercases, maps any character
+outside `[a-z0-9:._/,-]` to `.`, cuts to 121 characters and makes the first character alphanumeric, and a property test
+checks that no input can produce a token the platform would call `reason-malformed`.
+
+### What ready means
+
+| kind | ready when |
+|---|---|
+| Deployment | `observedGeneration >= generation`, `Available`, `availableReplicas >= replicas`, no `ProgressDeadlineExceeded` (that one is final) |
+| StatefulSet | `readyReplicas` and `updatedReplicas` equal `replicas` |
+| DaemonSet | `numberReady` equals `desiredNumberScheduled` (none desired counts as ready) |
+| Job | `Complete` (`Failed` is final) |
+| CronJob | it exists |
+| PersistentVolumeClaim | `Bound`, or a pod that mounts it is scheduled and no longer `Pending` (the runner may not read StorageClasses, so the test is the consumer, not the binding mode) |
+| bare Pod | `Ready` or `Succeeded` |
+| any other kind | its `Ready` condition is `True`; a kind with no `Ready` condition is not waited for and is listed as `unwaited` in the descriptor |
+
+Services, Ingresses, ConfigMaps, Secrets, ServiceAccounts, Roles, RoleBindings and the like are not waited for. Helm's own
+`--wait` is not used: its failure does not name the workload, and the reason must.
+
+### What it means for a blueprint
+
+* A blueprint chart may ship `sandbox-values.yaml` at its root. It is the values the sandbox installs with, so a chart
+  whose defaults need a real database, a domain or a credential gives the sandbox stand-ins there.
+* The chart must create only namespaced objects in the release namespace, and no NetworkPolicy. A blueprint that
+  creates a CRD, a ClusterRole or a Namespace cannot pass this test.
+* A telemetry adapter reaches the collector at `http://sandbox-collector:4318` (HTTP) or `sandbox-collector:4317` (gRPC).
+  Nothing injects that: the chart's own `sandbox-values.yaml` sets it.
+* Every image must be pullable anonymously.
+* A blueprint metered `host`, which has no adapter and declares no telemetry, is tested for install and readiness only,
+  and its pass is recorded as `Passed (install-only)`. That is the telemetry verdict's job, a later layer; the runner has
+  no part in it.
+
+### The image
+
+`blueprint-sandbox-runner/` is a Go module that builds one static binary (Helm SDK, go-containerregistry for the
+anonymous digest pull) on a distroless non-root base, user 100, with no shell. `ghcr.io/krateo-blueprints/blueprint-sandbox-runner:<X.Y.Z>`
+is built by the organisation's shared `component-image-build` workflow, for `linux/amd64` and `linux/arm64`, with the release tag as
+its tag. On a pull request the workflow `blueprint-sandbox-runner` runs the unit tests and builds the image without
+pushing. On a release tag, the `image` job of `release.yaml` runs before `release-oci` (see [release](./release.md)); the
+chart's Job takes its image from `.Chart.Version`, so a chart is always published with the image of its own version.
+The pod runs with a read-only root filesystem and an emptyDir at `/tmp`, requests 100m and 128Mi, limits 1 CPU and 512Mi.
 
 ## Teardown
 
@@ -269,19 +407,21 @@ Three independent layers:
 
 | in this layer | replaced by, in the next |
 |---|---|
-| the runner Job's script (ConfigMap `sandbox-runner-stub`): sleeps, sets `krateo.io/sandbox-reason` on its own pod, exits; a blueprint named `*-fail` exits 1 with `install:helm-failed`, `*-badreason` exits 1 with a malformed reason, `*-hang` sleeps past the deadline | the runner image: pull at the chart digest, preflight, install into the run namespace, readiness, descriptor |
+| the runner Job's script (ConfigMap `sandbox-runner-stub`): sleeps, sets `krateo.io/sandbox-reason` on its own pod, exits; a blueprint named `*-fail` exits 1 with `install:helm-failed`, `*-badreason` exits 1 with a malformed reason, `*-hang` sleeps past the deadline | the runner image: pull at the chart digest, preflight, install into the run namespace, readiness, descriptor. It exists (`runner.mode: real`, see [Runner](#runner)); the stub stays the default until it is proven on a live cluster |
 | the verdict: ConfigMap `sandbox-stub-verdict` (`verdict: pass` or `fail`, value `stubVerdict`), read by the variable **`verdictInput`** of the write-back policy | the platform's telemetry verdict of the run. **That variable, and only it, is the seam.** |
 | the default `default-deny` NetworkPolicy alone | the allow rules (DNS, the run's own pods, the telemetry collector) |
 
-Not in this layer, and not claimed: installing the blueprint, the telemetry path, the `krateo.blueprint` stamp the
-gateway reads from the namespace (the annotation is stamped; nothing reads it yet), cluster-scoped object
-classification, `sandbox-values.yaml`, the CompositionDefinition conformance stage.
+Not in the stub layer, and not claimed: the telemetry path, the `krateo.blueprint` stamp the gateway reads from the
+namespace (the annotation is stamped; the gateway reads it once it is installed), the CompositionDefinition conformance
+stage. Installing the blueprint, cluster-scoped object classification and `sandbox-values.yaml` are the runner's, see
+[Runner](#runner).
 
-### For the next layer: the per-run collector
+### The per-run collector
 
-This layer deploys no collector. When the runner installs the per-run `sandbox-collector` (the otel-collector-daemonset
-chart in `mode: deployment`), from otel-collector-daemonset 0.1.44 it must set `opentelemetry-collector.priorityClassName: ""`
-in that install's values, or the render fails naming that value.
+With `runner.mode: stub` this chart deploys no collector. The real runner installs the per-run `sandbox-collector` (the
+otel-collector-daemonset chart in `mode: deployment`); from otel-collector-daemonset 0.1.45 the install must set
+`opentelemetry-collector.priorityClassName: ""`, or the render fails naming that value (0.1.44 is retracted). The runner
+sets it, see [Runner](#runner).
 
 ## Measured on Kyverno 1.19.2 (chart 3.9.2)
 
@@ -300,6 +440,10 @@ in that install's values, or the render fails naming that value.
 ## Tests
 
 * `helm unittest blueprint-sandbox`: the rendered policies, RBAC and schema.
+* `go test ./...` in `blueprint-sandbox-runner/` (workflow `blueprint-sandbox-runner`): every runner step and every
+  reason, table-driven, against a fake registry (digest never pushed, 401, 403, other bytes served for a digest, other
+  layer bytes, a re-pushed tag, a missing tag, transient faults), fake discovery, fake clients and a fake clock; and the
+  property test of the token builder.
 * `blueprint-sandbox/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against the policies as rendered, one case per
   outcome, the denial messages compared byte for byte, the objects generated for a run and the patch the write-back
   makes compared field by field. The CLI cannot express the `jobs/status` trigger, so for the CLI only one line of the
