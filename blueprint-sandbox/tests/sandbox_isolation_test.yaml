@@ -401,3 +401,30 @@ tests:
       - equal:
           path: spec.validations[0].expression
           value: variables.newReason == variables.oldReason || variables.ownPod
+      - lengthEqual:
+          path: spec.validations
+          count: 2
+      - equal:
+          path: spec.validations[1].message
+          value: "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: 'request.operation == "UPDATE" && variables.callerRun != "" && variables.oldRun == variables.callerRun'
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: 'object.spec == oldObject.spec'
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: 'object.metadata.\?labels.orValue\(\{\}\) == oldObject.metadata.\?labels.orValue\(\{\}\)'
+      - equal:
+          path: spec.variables[?(@.name == "isRunnerAccount")].expression
+          value: 'request.userInfo.username.startsWith("system:serviceaccount:sbx:sandbox-runner")'
+
+  - it: in stub mode keeps the one validation
+    template: templates/reason-guard.yaml
+    set:
+      runner.mode: stub
+    asserts:
+      - lengthEqual:
+          path: spec.validations
+          count: 1

@@ -392,6 +392,27 @@ if [ -n "$RPN" ]; then
   o=$(k --as="$RSA" -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$RM" "real mode: the run's account, used from outside the pod, cannot"
   o=$(k --as="$RSA" --as-user-extra=authentication.kubernetes.io/pod-name="$RPN" -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-reason=install:x --overwrite 2>&1); expect "$(grep -c 'annotated' <<<"$o")" 1 "real mode: the run's account, on the pod its token was issued to, can"
 else fail "no runner pod to test the real-mode reason guard against"; fi
+# The run's account may change only the reason of a pod of its own run (admission, same policy as the reason guard): a second run
+# supplies another run's pod. Its pod may sit in ImagePullBackOff; it exists, which is all that is needed.
+record realbp2
+A -n krateo-sandbox create cm run-realbp2 --from-literal=blueprint=realbp2 >/dev/null
+RR2=$(RID_OF realbp2); RSA2="system:serviceaccount:krateo-sandbox:sandbox-runner-$RR2"; RPN2=""
+for _ in $(seq 1 60); do RPN2=$(k -n krateo-sandbox get pods -l "job-name=sandbox-runner-$RR2" -o name 2>/dev/null | head -1); RPN2=${RPN2#pod/}; [ -n "$RPN2" ] && break; sleep 2; done
+if [ -n "$RPN" ] && [ -n "$RPN2" ]; then
+  RM2="a runner may change the reason of a pod of its own run and nothing else."
+  AS="--as=$RSA --as-user-extra=authentication.kubernetes.io/pod-name=$RPN -n krateo-sandbox"
+  o=$(k $AS annotate pod "$RPN2" krateo.io/sandbox-reason=install:x --overwrite 2>&1); contains "$o" "set by that runner on its own pod only" "run A cannot set the reason on run B's pod"
+  o=$(k $AS label pod "$RPN2" foo=bar 2>&1); contains "$o" "$RM2" "run A cannot change anything else on run B's pod"
+  o=$(k $AS label pod "$RPN" krateo.io/sandbox-run-id- 2>&1); contains "$o" "$RM2" "run A cannot remove its own pod's run-id label"
+  o=$(k $AS label pod "$RPN" krateo.io/sandbox-run-id="$RR2" --overwrite 2>&1); contains "$o" "$RM2" "run A cannot relabel its own pod as run B"
+  o=$(k $AS label pod "$RPN" foo=bar 2>&1); contains "$o" "$RM2" "run A cannot add a label to its own pod"
+  o=$(k $AS annotate pod "$RPN" foo=bar 2>&1); contains "$o" "$RM2" "run A cannot add another annotation to its own pod"
+  expect "$(k -n krateo-sandbox get pod "$RPN2" -o jsonpath='{.metadata.labels.foo} {.metadata.labels.krateo\.io/sandbox-run-id}')" " $RR2" "run B's pod is unchanged after all of that"
+  expect "$(k -n krateo-sandbox get pod "$RPN" -o jsonpath='{.metadata.labels.foo} {.metadata.labels.krateo\.io/sandbox-run-id}')" " $RR" "and so is run A's"
+  o=$(k $AS annotate pod "$RPN" krateo.io/sandbox-reason=install:again --overwrite 2>&1); contains "$o" "annotated" "run A can still set its own reason"
+  o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner --as-user-extra=authentication.kubernetes.io/pod-name="$RPN" -n krateo-sandbox label pod "$RPN" foo=bar 2>&1); contains "$o" "forbidden" "the old shared account holds nothing (and has no binding in real mode)"
+else fail "no runner pods of two runs to test the cross-run guard against"; fi
+k -n krateo-sandbox delete cm run-realbp2 >/dev/null
 # Teardown removes everything the run generated, the account included.
 k -n krateo-sandbox delete cm run-realbp >/dev/null
 waitFor 60 eq 0 runs_left && pass "the real-mode run namespace is gone with its request" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"

@@ -1006,7 +1006,8 @@
    "annotations": {
     "krateo.io/sandbox-reason": "install:helm-failed"
    },
-   "result": "pass"
+   "result": "pass",
+   "op": "UPDATE"
   },
   {
    "name": "reason-real-deny-another-runs-account",
@@ -1094,6 +1095,95 @@
    "name": "reason-real-allow-pod-without-reason",
    "p": "reason",
    "real": true,
+   "user": "tenant",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "pass"
+  },
+  {
+   "name": "reason-real-deny-run-account-updating-another-runs-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "run-sa-of-another-run",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-deny-run-account-with-a-reason-on-another-runs-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "run-sa-of-another-run",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-deny-shared-account-updating-a-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "runner-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-deny-run-account-creating-a-pod",
+   "p": "reason",
+   "real": true,
+   "op": "CREATE",
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-deny-run-account-updating-an-unlabelled-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "run-sa-own",
+   "labels": {},
+   "annotations": {},
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-allow-run-account-updating-its-own-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "pass"
+  },
+  {
+   "name": "reason-real-allow-others-updating-pods",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
    "user": "tenant",
    "labels": {
     "krateo.io/sandbox-run-id": "r1"

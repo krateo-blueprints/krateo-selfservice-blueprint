@@ -58,6 +58,16 @@ spec:
     - name: runId
       expression: >-
         object.metadata.?labels[?"krateo.io/sandbox-run-id"].orValue("")
+    - name: isRunnerAccount
+      expression: >-
+        request.userInfo.username.startsWith("system:serviceaccount:{{ .Values.sandboxNamespace }}:sandbox-runner")
+    - name: callerRun
+      expression: >-
+        request.userInfo.username.startsWith("system:serviceaccount:{{ .Values.sandboxNamespace }}:sandbox-runner-")
+        ? request.userInfo.username.substring(size("system:serviceaccount:{{ .Values.sandboxNamespace }}:sandbox-runner-")) : ""
+    - name: oldRun
+      expression: >-
+        oldObject != null && has(oldObject.metadata) ? oldObject.metadata.?labels[?"krateo.io/sandbox-run-id"].orValue("") : ""
     - name: ownPod
       expression: >-
         variables.runId != ""
@@ -72,3 +82,19 @@ spec:
   validations:
     - expression: "variables.newReason == variables.oldReason || variables.ownPod"
       message: "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+{{- if eq .Values.runner.mode "real" }}
+    # Real mode: the run's account holds pods get and patch on every pod of this namespace (a Role cannot name a pod whose
+    # name is random), so this narrows it at admission, with the same policy that guards the reason. An account of the form
+    # sandbox-runner-<runId> (or the old shared sandbox-runner) may only UPDATE a pod of its own run, and change nothing but
+    # the reason annotation: not another run's pod, not the run-id label or any other label, annotation or spec.
+    - expression: >-
+        !variables.isRunnerAccount
+        || (request.operation == "UPDATE" && variables.callerRun != "" && variables.oldRun == variables.callerRun
+            && object.spec == oldObject.spec
+            && object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
+            && object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])
+            && object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
+            && size(object.metadata.?annotations.orValue({}).filter(k, k != "krateo.io/sandbox-reason")) == size(oldObject.metadata.?annotations.orValue({}).filter(k, k != "krateo.io/sandbox-reason"))
+            && object.metadata.?annotations.orValue({}).all(k, k == "krateo.io/sandbox-reason" || (k in oldObject.metadata.?annotations.orValue({}) && oldObject.metadata.annotations[k] == object.metadata.annotations[k])))
+      message: "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+{{- end }}
