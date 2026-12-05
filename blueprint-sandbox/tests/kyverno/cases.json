@@ -1,0 +1,863 @@
+{
+"cases": [
+{
+"name": "req-allow-approver",
+"p": "request",
+"user": "approver",
+"result": "pass"
+},
+{
+"name": "req-allow-four-running",
+"p": "request",
+"user": "approver",
+"running": 4,
+"result": "pass"
+},
+{
+"name": "req-allow-other-blueprint",
+"p": "request",
+"user": "approver",
+"bp": "api-gateway",
+"result": "pass"
+},
+{
+"name": "req-deny-tenant",
+"p": "request",
+"user": "tenant",
+"result": "fail",
+"msg": "blueprint-sandbox: only rollout approvers can start a sandbox test."
+},
+{
+"name": "req-deny-no-groups",
+"p": "request",
+"user": "nogroups",
+"result": "fail",
+"msg": "blueprint-sandbox: only rollout approvers can start a sandbox test."
+},
+{
+"name": "req-deny-platform-create",
+"p": "request",
+"user": "platform",
+"result": "fail",
+"msg": "blueprint-sandbox: only rollout approvers can start a sandbox test."
+},
+{
+"name": "req-deny-extra-data-key",
+"p": "request",
+"user": "approver",
+"data": {
+"blueprint": "web",
+"digest": "sha256:evil"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: a test request carries the data key blueprint and nothing else."
+},
+{
+"name": "req-deny-no-data",
+"p": "request",
+"user": "approver",
+"data": null,
+"result": "fail",
+"msg": "blueprint-sandbox: a test request carries the data key blueprint and nothing else."
+},
+{
+"name": "req-deny-data-without-blueprint-key",
+"p": "request",
+"user": "approver",
+"data": {
+"name": "web"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: a test request carries the data key blueprint and nothing else."
+},
+{
+"name": "req-deny-name-differs-from-data",
+"p": "request",
+"user": "approver",
+"data": {
+"blueprint": "api"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: a test request is named run-<blueprint>, and <blueprint> is a valid blueprint name."
+},
+{
+"name": "req-deny-invalid-blueprint-name",
+"p": "request",
+"user": "approver",
+"bp": "Web_1",
+"result": "fail",
+"msg": "blueprint-sandbox: a test request is named run-<blueprint>, and <blueprint> is a valid blueprint name."
+},
+{
+"name": "req-deny-name-over-50",
+"p": "request",
+"user": "approver",
+"bp": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+"result": "fail",
+"msg": "blueprint-sandbox: a test request is named run-<blueprint>, and <blueprint> is a valid blueprint name."
+},
+{
+"name": "req-deny-no-record",
+"p": "request",
+"user": "approver",
+"record": "none",
+"result": "fail",
+"msg": "blueprint-sandbox: web: no blueprint record exists; register the blueprint first."
+},
+{
+"name": "req-deny-validated-another-digest",
+"p": "request",
+"user": "approver",
+"record": "unvalidated-digest",
+"result": "fail",
+"msg": "blueprint-sandbox: web: the record's current version is not validated; validate it before testing."
+},
+{
+"name": "req-deny-validated-another-version",
+"p": "request",
+"user": "approver",
+"record": "unvalidated-version",
+"result": "fail",
+"msg": "blueprint-sandbox: web: the record's current version is not validated; validate it before testing."
+},
+{
+"name": "req-deny-never-validated",
+"p": "request",
+"user": "approver",
+"record": "unvalidated-missing",
+"result": "fail",
+"msg": "blueprint-sandbox: web: the record's current version is not validated; validate it before testing."
+},
+{
+"name": "req-deny-forged-requested-by",
+"p": "request",
+"user": "approver",
+"annotations": {
+"krateo.io/requested-by": "someone-else"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+},
+{
+"name": "req-deny-forged-digest",
+"p": "request",
+"user": "approver",
+"annotations": {
+"krateo.io/chart-digest": "sha256:evil"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+},
+{
+"name": "req-deny-missing-stamps",
+"p": "request",
+"user": "approver",
+"annotations": {
+"*": "none"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+},
+{
+"name": "req-deny-extra-krateo-annotation",
+"p": "request",
+"user": "approver",
+"annotations": {
+"krateo.io/blueprint": "web"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+},
+{
+"name": "req-deny-sandbox-run-id-label",
+"p": "request",
+"user": "approver",
+"labels": {
+"krateo.io/sandbox-run-id": "rabc"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+},
+{
+"name": "req-deny-ttl-label-changed",
+"p": "request",
+"user": "approver",
+"labels": {
+"cleanup.kyverno.io/ttl": "999d"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+},
+{
+"name": "req-deny-ttl-label-missing",
+"p": "request",
+"user": "approver",
+"labels": {
+"*": "none"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+},
+{
+"name": "req-deny-five-running",
+"p": "request",
+"user": "approver",
+"running": 5,
+"result": "fail",
+"msg": "blueprint-sandbox: too many sandbox tests are running (5); try again when one has finished."
+},
+{
+"name": "req-order-approver-before-data",
+"p": "request",
+"user": "tenant",
+"data": {
+"x": "y"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: only rollout approvers can start a sandbox test."
+},
+{
+"name": "req-order-data-before-record",
+"p": "request",
+"user": "approver",
+"data": {
+"blueprint": "web",
+"x": "y"
+},
+"record": "none",
+"result": "fail",
+"msg": "blueprint-sandbox: a test request carries the data key blueprint and nothing else."
+},
+{
+"name": "req-order-record-before-stamps",
+"p": "request",
+"user": "approver",
+"record": "none",
+"annotations": {
+"*": "none"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: web: no blueprint record exists; register the blueprint first."
+},
+{
+"name": "req-deny-update-by-approver",
+"p": "request",
+"user": "approver",
+"op": "UPDATE",
+"result": "fail",
+"msg": "blueprint-sandbox: a test request cannot be changed."
+},
+{
+"name": "req-allow-update-by-platform",
+"p": "request",
+"user": "platform",
+"op": "UPDATE",
+"result": "pass"
+},
+{
+"name": "req-skip-not-a-run-request",
+"p": "request",
+"user": "tenant",
+"object": "result-web",
+"result": "skip"
+},
+{
+"name": "stamp-from-record-and-requester",
+"p": "stamp",
+"user": "approver",
+"result": "pass",
+"patched": {
+"krateo.io/requested-by": "admin-a",
+"krateo.io/chart-digest": "sha256:aaaa",
+"krateo.io/chart-version": "1.0.0",
+"krateo.io/chart-url": "oci://x/web"
+}
+},
+{
+"name": "stamp-overwrites-forged-values",
+"p": "stamp",
+"user": "approver",
+"annotations": {
+"krateo.io/requested-by": "evil",
+"krateo.io/chart-digest": "sha256:evil"
+},
+"result": "pass",
+"patched": {
+"krateo.io/requested-by": "admin-a",
+"krateo.io/chart-digest": "sha256:aaaa",
+"krateo.io/chart-version": "1.0.0",
+"krateo.io/chart-url": "oci://x/web"
+}
+},
+{
+"name": "stamp-by-another-requester",
+"p": "stamp",
+"user": "tenant",
+"result": "pass",
+"patched": {
+"krateo.io/requested-by": "alice",
+"krateo.io/chart-digest": "sha256:aaaa",
+"krateo.io/chart-version": "1.0.0",
+"krateo.io/chart-url": "oci://x/web"
+}
+},
+{
+"name": "stamp-unknown-record-stamps-empty",
+"p": "stamp",
+"user": "approver",
+"record": "none",
+"result": "pass",
+"patched": {
+"krateo.io/requested-by": "admin-a",
+"krateo.io/chart-digest": "",
+"krateo.io/chart-version": "",
+"krateo.io/chart-url": ""
+}
+},
+{
+"name": "stamp-skip-not-a-run-request",
+"p": "stamp",
+"user": "approver",
+"object": "result-web",
+"result": "skip"
+},
+{
+"name": "ns-allow-platform-create-run-namespace",
+"p": "namespace",
+"user": "platform",
+"ns": "bp-sbx-r1",
+"labels": {
+"krateo.io/sandbox-run-id": "r1"
+},
+"annotations": {
+"krateo.io/blueprint": "web",
+"krateo.io/tenant-username": "sandbox-test"
+},
+"result": "pass"
+},
+{
+"name": "ns-allow-cleanup-delete-run-namespace",
+"p": "namespace",
+"user": "cleanup",
+"op": "DELETE",
+"ns": "bp-sbx-r1",
+"labels": {
+"krateo.io/sandbox-run-id": "r1"
+},
+"result": "pass"
+},
+{
+"name": "ns-allow-admin-ordinary-namespace",
+"p": "namespace",
+"user": "approver",
+"ns": "team-a",
+"result": "pass"
+},
+{
+"name": "ns-allow-tenant-namespace-other-username",
+"p": "namespace",
+"user": "platform",
+"ns": "tenant-alice",
+"labels": {
+"krateo.io/tenant": "true"
+},
+"annotations": {
+"krateo.io/tenant-username": "alice"
+},
+"result": "pass"
+},
+{
+"name": "ns-allow-admin-tenant-namespace-other-username",
+"p": "namespace",
+"user": "approver",
+"ns": "tenant-alice",
+"annotations": {
+"krateo.io/tenant-username": "alice"
+},
+"result": "pass"
+},
+{
+"name": "ns-allow-admin-delete-ordinary-namespace",
+"p": "namespace",
+"user": "approver",
+"op": "DELETE",
+"ns": "team-a",
+"result": "pass"
+},
+{
+"name": "ns-deny-admin-create-by-prefix",
+"p": "namespace",
+"user": "approver",
+"ns": "bp-sbx-forged",
+"result": "fail",
+"msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+},
+{
+"name": "ns-deny-admin-run-id-label",
+"p": "namespace",
+"user": "approver",
+"ns": "team-a",
+"labels": {
+"krateo.io/sandbox-run-id": "r1"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+},
+{
+"name": "ns-deny-admin-blueprint-label",
+"p": "namespace",
+"user": "approver",
+"ns": "team-a",
+"labels": {
+"krateo.io/sandbox-blueprint": "web"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+},
+{
+"name": "ns-deny-admin-blueprint-annotation",
+"p": "namespace",
+"user": "approver",
+"ns": "team-a",
+"annotations": {
+"krateo.io/blueprint": "web"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+},
+{
+"name": "ns-deny-admin-sandbox-tenant-username",
+"p": "namespace",
+"user": "approver",
+"ns": "team-a",
+"annotations": {
+"krateo.io/tenant-username": "sandbox-test"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+},
+{
+"name": "ns-deny-tenant-run-id-label",
+"p": "namespace",
+"user": "tenant",
+"ns": "tenant-alice",
+"labels": {
+"krateo.io/sandbox-run-id": "r1"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+},
+{
+"name": "ns-deny-admin-update-run-namespace",
+"p": "namespace",
+"user": "approver",
+"op": "UPDATE",
+"ns": "bp-sbx-r1",
+"labels": {
+"krateo.io/sandbox-run-id": "r1"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+},
+{
+"name": "ns-deny-admin-delete-run-namespace",
+"p": "namespace",
+"user": "approver",
+"op": "DELETE",
+"ns": "bp-sbx-r1",
+"labels": {
+"krateo.io/sandbox-run-id": "r1"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+},
+{
+"name": "ns-deny-same-name-other-namespace-sa",
+"p": "namespace",
+"user": "other-sa",
+"ns": "bp-sbx-r1",
+"labels": {
+"krateo.io/sandbox-run-id": "r1"
+},
+"result": "fail",
+"msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+},
+{
+"name": "run-generates-the-stamped-namespace",
+"p": "run",
+"user": "approver",
+"result": "pass"
+},
+{
+"name": "run-id-comes-from-the-uid",
+"p": "run",
+"uid": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+"result": "pass"
+},
+{
+"name": "run-other-blueprint-digest-requester",
+"p": "run",
+"bp": "api-gateway",
+"uid": "11111111-2222-3333-4444-555555555555",
+"digest": "sha256:cccc",
+"requester": "bob",
+"annotations": {
+"krateo.io/requested-by": "bob",
+"krateo.io/chart-digest": "sha256:cccc"
+},
+"result": "pass"
+},
+{
+"name": "run-skip-unstamped-request",
+"p": "run",
+"annotations": {
+"*": "none"
+},
+"result": "skip"
+},
+{
+"name": "run-skip-name-differs-from-data",
+"p": "run",
+"data": {
+"blueprint": "api"
+},
+"result": "skip"
+},
+{
+"name": "run-skip-invalid-blueprint",
+"p": "run",
+"bp": "Web_1",
+"result": "skip"
+},
+{
+"name": "run-skip-not-a-run-request",
+"p": "run",
+"object": "result-web",
+"result": "skip"
+},
+{
+"name": "wb-passed",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z"
+},
+{
+"name": "wb-passed-tested-digest-is-the-namespace-digest",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"digest": "sha256:dddd",
+"tested": "sha256:dddd",
+"last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z"
+},
+{
+"name": "wb-passed-another-blueprint-only-its-two-keys",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"bp": "api-gateway",
+"last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z"
+},
+{
+"name": "wb-failed-verdict-fail",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"verdict": "fail",
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict:fail"
+},
+{
+"name": "wb-failed-verdict-unavailable",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"verdict": "none",
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+},
+{
+"name": "wb-failed-verdict-unknown-value",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"verdict": "maybe",
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+},
+{
+"name": "wb-failed-runner-reason",
+"p": "writeback",
+"conditions": [
+{
+"type": "Failed",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z",
+"reason": "BackoffLimitExceeded"
+}
+],
+"result": "pass",
+"job_annotations": {
+"krateo.io/sandbox-reason": "install:helm-failed"
+},
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;install:helm-failed"
+},
+{
+"name": "wb-failed-no-reason",
+"p": "writeback",
+"conditions": [
+{
+"type": "Failed",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z",
+"reason": "BackoffLimitExceeded"
+}
+],
+"result": "pass",
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;runner-failed"
+},
+{
+"name": "wb-failed-reason-with-semicolon",
+"p": "writeback",
+"conditions": [
+{
+"type": "Failed",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"job_annotations": {
+"krateo.io/sandbox-reason": "x;y"
+},
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;reason-malformed"
+},
+{
+"name": "wb-failed-reason-with-newline",
+"p": "writeback",
+"conditions": [
+{
+"type": "Failed",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"job_annotations": {
+"krateo.io/sandbox-reason": "x\ny"
+},
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;reason-malformed"
+},
+{
+"name": "wb-failed-reason-over-121-chars",
+"p": "writeback",
+"conditions": [
+{
+"type": "Failed",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"job_annotations": {
+"krateo.io/sandbox-reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+},
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;reason-malformed"
+},
+{
+"name": "wb-failed-reason-uppercase",
+"p": "writeback",
+"conditions": [
+{
+"type": "Failed",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"job_annotations": {
+"krateo.io/sandbox-reason": "Install"
+},
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;reason-malformed"
+},
+{
+"name": "wb-failed-deadline-exceeded",
+"p": "writeback",
+"conditions": [
+{
+"type": "Failed",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z",
+"reason": "DeadlineExceeded"
+}
+],
+"result": "pass",
+"job_annotations": {
+"krateo.io/sandbox-reason": "install:helm-failed"
+},
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;deadline-exceeded"
+},
+{
+"name": "wb-failed-job-with-a-pass-verdict-stays-failed",
+"p": "writeback",
+"conditions": [
+{
+"type": "Failed",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"verdict": "pass",
+"job_annotations": {
+"krateo.io/sandbox-reason": "passed"
+},
+"last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;passed"
+},
+{
+"name": "wb-nothing-when-the-run-namespace-is-gone",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"namespace": "missing"
+},
+{
+"name": "wb-nothing-when-the-namespace-is-another-run",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"namespace": "other-run"
+},
+{
+"name": "wb-nothing-when-the-namespace-is-another-blueprint",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"namespace": "other-blueprint"
+},
+{
+"name": "wb-nothing-when-the-namespace-has-no-digest",
+"p": "writeback",
+"conditions": [
+{
+"type": "Complete",
+"status": "True",
+"lastTransitionTime": "2026-12-05T08:10:00Z"
+}
+],
+"result": "pass",
+"digest": ""
+},
+{
+"name": "teardown-when-its-result-is-written",
+"p": "teardown",
+"rollout": {
+"web.last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z"
+},
+"result": "pass"
+},
+{
+"name": "teardown-not-for-another-runs-result",
+"p": "teardown",
+"rollout": {
+"web.last-test": "Passed;rffffffffffff;2026-12-05T08:10:00Z"
+},
+"result": "fail"
+},
+{
+"name": "teardown-not-when-the-blueprint-has-no-result",
+"p": "teardown",
+"rollout": {
+"api.last-test": "Passed;r384d24863456;x"
+},
+"result": "fail"
+},
+{
+"name": "teardown-a-failed-result-counts",
+"p": "teardown",
+"rollout": {
+"web.last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict:fail"
+},
+"result": "pass"
+},
+{
+"name": "teardown-pods-when-the-run-namespace-is-gone",
+"p": "teardown-pods",
+"labels": {
+"krateo.io/sandbox-run-id": "r384d24863456"
+},
+"namespaces": [],
+"result": "pass"
+},
+{
+"name": "teardown-pods-not-while-the-namespace-exists",
+"p": "teardown-pods",
+"labels": {
+"krateo.io/sandbox-run-id": "r384d24863456"
+},
+"namespaces": [
+"r384d24863456"
+],
+"result": "fail"
+},
+{
+"name": "teardown-pods-not-an-unlabelled-pod",
+"p": "teardown-pods",
+"labels": {},
+"namespaces": [],
+"result": "fail"
+}
+]
+}

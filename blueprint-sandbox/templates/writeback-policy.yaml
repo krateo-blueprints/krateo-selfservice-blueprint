@@ -1,0 +1,140 @@
+{{- /*
+The write-back (docs/blueprint-sandbox.md, "The result").
+
+A MutatingPolicy with mutateExisting. Trigger: a status update of a runner Job in {{ .Values.sandboxNamespace }} that carries the run
+labels and has reached Complete or Failed. Target: the ONE ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} (pinned by name).
+One patch writes both keys, <blueprint>.last-test and <blueprint>.tested-digest, and no other key. The write is
+made by Kyverno's background controller, the only identity the rollout guard lets write them.
+
+  last-test      Passed;<runId>;<finishedAt>
+                 Failed;<runId>;<finishedAt>;<reason>      (reason: docs/blueprint-sandbox.md, "Failed reasons")
+  tested-digest  the krateo.io/chart-digest annotation of the run namespace
+
+What it reads, and who wrote it: the Job's conditions (the Job controller), the run namespace's stamps (the
+background controller, protected by krateo-sandbox-namespace), and the verdict. The only value the runner supplies
+is the reason token on its Job, which can turn a Failed into another Failed and never into a Passed. A run whose
+namespace is gone, or whose stamps do not match the Job's labels, writes nothing.
+
+THE VERDICT SEAM: the variable `verdictInput` below, and only it. The first layer reads the stub input (ConfigMap
+sandbox-stub-verdict, key verdict). The next layer replaces that variable with the telemetry verdict of the run.
+Passed needs the Job Complete AND verdictInput = pass.
+*/}}
+{{- $sbx := .Values.sandboxNamespace }}
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: krateo-sandbox-writeback
+  annotations:
+    policies.kyverno.io/title: Sandbox write-back
+    policies.kyverno.io/description: >-
+      When a runner Job ends, writes the blueprint's last-test and tested-digest to the rollout ConfigMap.
+spec:
+  evaluation:
+    mutateExisting:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [jobs/status]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $sbx | quote }}
+  matchConditions:
+    - name: is-runner-job
+      expression: >-
+        object.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue() && object.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
+    - name: has-ended
+      expression: >-
+        has(object.status) && has(object.status.conditions)
+        && object.status.conditions.exists(c, (c.type == "Complete" || c.type == "Failed") && c.status == "True")
+  targetMatchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [configmaps]
+        resourceNames: [{{ .Values.config.name | quote }}]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.config.namespace | quote }}
+  variables:
+    # The Job as it is now, read from the API server.
+    - name: job
+      expression: >-
+        dyn(resource.Get("batch/v1", "jobs", request.namespace, request.name))
+    - name: runId
+      expression: >-
+        variables.job.?metadata.labels[?"krateo.io/sandbox-run-id"].orValue("")
+    - name: blueprint
+      expression: >-
+        variables.job.?metadata.labels[?"krateo.io/sandbox-blueprint"].orValue("")
+    - name: runNamespace
+      expression: >-
+        variables.runId != "" ? dyn(resource.Get("v1", "namespaces", "", {{ .Values.runNamespacePrefix | quote }} + variables.runId)) : null
+    - name: runMatches
+      expression: >-
+        variables.job != null && variables.runNamespace != null && variables.blueprint != ""
+        && variables.runNamespace.?metadata.labels[?"krateo.io/sandbox-run-id"].orValue("") == variables.runId
+        && variables.runNamespace.?metadata.labels[?"krateo.io/sandbox-blueprint"].orValue("") == variables.blueprint
+        && variables.runNamespace.?metadata.annotations[?"krateo.io/blueprint"].orValue("") == variables.blueprint
+        && variables.runNamespace.?metadata.annotations[?"krateo.io/chart-digest"].orValue("") != ""
+    - name: digest
+      expression: >-
+        variables.runMatches ? string(variables.runNamespace.metadata.annotations["krateo.io/chart-digest"]) : ""
+    - name: conditions
+      expression: >-
+        variables.job != null && variables.job.?status.conditions.hasValue() ? dyn(variables.job.status.conditions) : dyn([])
+    - name: ended
+      expression: >-
+        variables.conditions.filter(c, (c.type == "Complete" || c.type == "Failed") && c.status == "True")
+    - name: complete
+      expression: variables.ended.exists(c, c.type == "Complete")
+    - name: finishedAt
+      expression: >-
+        size(variables.ended) > 0 ? string(variables.ended[0].?lastTransitionTime.orValue("")) : ""
+    # THE VERDICT SEAM. Replaced by the telemetry verdict of the run in the next layer.
+    - name: verdictInput
+      expression: >-
+        dyn(resource.Get("v1", "configmaps", {{ $sbx | quote }}, "sandbox-stub-verdict"))
+    - name: verdict
+      expression: >-
+        variables.verdictInput != null && has(variables.verdictInput.data) && "verdict" in variables.verdictInput.data
+        ? string(variables.verdictInput.data["verdict"]) : ""
+    # The runner's reason token, kept only when it is a plain token.
+    - name: runnerReason
+      expression: >-
+        variables.job.?metadata.annotations[?"krateo.io/sandbox-reason"].orValue("")
+    - name: reason
+      expression: >-
+        variables.ended.exists(c, c.type == "Failed" && c.?reason.orValue("") == "DeadlineExceeded") ? "deadline-exceeded"
+        : !variables.complete
+          ? (variables.runnerReason == "" ? "runner-failed"
+            : variables.runnerReason.matches("^[a-z0-9][a-z0-9:._/,-]{0,120}$") ? variables.runnerReason : "reason-malformed")
+        : variables.verdict == "fail" ? "verdict:fail"
+        : "verdict-unavailable"
+    - name: passed
+      expression: variables.complete && variables.verdict == "pass"
+    - name: lastTest
+      expression: >-
+        variables.passed
+        ? "Passed;" + variables.runId + ";" + variables.finishedAt
+        : "Failed;" + variables.runId + ";" + variables.finishedAt + ";" + variables.reason
+    - name: write
+      expression: >-
+        variables.runMatches && variables.digest != "" && variables.finishedAt != ""
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          variables.write
+          ? Object{
+              data: {
+                variables.blueprint + ".last-test": variables.lastTest,
+                variables.blueprint + ".tested-digest": variables.digest
+              }
+            }
+          : Object{}

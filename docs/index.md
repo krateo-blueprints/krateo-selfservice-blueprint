@@ -45,6 +45,8 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   new `SelfserviceKrateo` once the platform runs the admin-configured maximum (`max-children`).
 - [blueprint-rollout](./blueprint-rollout.md): the `blueprint-rollout` platform chart, a Kyverno ValidatingPolicy that guards the
   admin ConfigMap recording each blueprint's rollout stage and tenants: forward-only, after a passing test, by approvers.
+- [blueprint-sandbox](./blueprint-sandbox.md): the `blueprint-sandbox` platform chart, the first layer of a blueprint's sandbox test: a request
+  ConfigMap starts a run in its own stamped, confined namespace, and the platform alone writes the result to the rollout ConfigMap.
 - [tenant-onboarding](./tenant-onboarding.md): the `tenant-onboarding` platform chart, a Kyverno
   GeneratingPolicy that onboards human sign-ins as `tenant-<username-label>` and never deletes a
   tenant; replaces the hand-applied `tenant-namespace-on-login`.

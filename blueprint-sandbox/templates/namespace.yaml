@@ -1,0 +1,13 @@
+{{- /*
+The platform namespace of the sandbox test (docs/blueprint-sandbox.md): the requests run-<blueprint>, the runner
+Jobs and the runner's service account live here. Tenants have no access. Kept on uninstall: it may hold a
+request that is still running.
+*/}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.sandboxNamespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-sandbox

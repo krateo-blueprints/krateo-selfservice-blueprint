@@ -1,0 +1,60 @@
+suite: blueprint-sandbox values schema
+templates:
+  - templates/namespace.yaml
+tests:
+  - it: renders with the defaults
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: accepts the CI render values
+    values:
+      - ../ci/render-values.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: rejects an unknown top-level value
+    set:
+      sandbox: true
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a non-RFC-1123 sandbox namespace
+    set:
+      sandboxNamespace: Krateo_Sandbox
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a stub verdict that is neither pass nor fail
+    set:
+      stubVerdict: maybe
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an empty approver group list
+    set:
+      approverGroups: []
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a runner rule that grants bind or escalate
+    set:
+      runnerRules:
+        - apiGroups: [rbac.authorization.k8s.io]
+          resources: [clusterroles]
+          verbs: [bind]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a TTL that is not a duration
+    set:
+      ttl: forever
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a run namespace prefix that does not end in a dash
+    set:
+      runNamespacePrefix: sbx
+    asserts:
+      - failedTemplate: {}

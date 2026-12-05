@@ -1,0 +1,64 @@
+{{- /*
+The namespace guard (docs/blueprint-sandbox.md, "Who can stamp").
+
+The gateway and the write-back trust the stamps of a run namespace: the label krateo.io/sandbox-run-id, the label
+krateo.io/sandbox-blueprint, and the annotations krateo.io/blueprint and krateo.io/tenant-username. This policy makes
+them unforgeable. A Namespace is PROTECTED when, before or after the request, any of these holds:
+  - its name starts with {{ .Values.runNamespacePrefix }}
+  - it carries the label krateo.io/sandbox-run-id or krateo.io/sandbox-blueprint
+  - it carries the annotation krateo.io/blueprint
+  - its annotation krateo.io/tenant-username is {{ .Values.tenantUsername }}
+Creating, changing or deleting a protected Namespace is refused to everyone except Kyverno's background controller
+(which generates and stamps it) and Kyverno's cleanup controller (the TTL). Any other Namespace is not evaluated
+further: this policy never touches tenant namespaces or their onboarding (krateo.io/tenant-username on a tenant
+namespace is another username).
+Fail closed: failurePolicy Fail.
+*/}}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-sandbox-namespace
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Sandbox namespace guard
+    policies.kyverno.io/description: >-
+      Run namespaces and their run stamps are created, changed and deleted by the platform only.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [namespaces]
+  variables:
+    - name: isPlatform
+      expression: >-
+        request.userInfo.username in [{{ include "blueprint-sandbox.bgUser" . | quote }}, {{ include "blueprint-sandbox.cleanupUser" . | quote }}]
+    - name: protectedNew
+      expression: >-
+        object != null && has(object.metadata) && (object.metadata.name.startsWith({{ .Values.runNamespacePrefix | quote }})
+        || object.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue()
+        || object.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
+        || object.metadata.?annotations[?"krateo.io/blueprint"].hasValue()
+        || object.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == {{ .Values.tenantUsername | quote }})
+    - name: protectedOld
+      expression: >-
+        oldObject != null && has(oldObject.metadata) && (oldObject.metadata.name.startsWith({{ .Values.runNamespacePrefix | quote }})
+        || oldObject.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue()
+        || oldObject.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
+        || oldObject.metadata.?annotations[?"krateo.io/blueprint"].hasValue()
+        || oldObject.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == {{ .Values.tenantUsername | quote }})
+  validations:
+    - expression: "variables.isPlatform || !(variables.protectedNew || variables.protectedOld)"
+      message: "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
