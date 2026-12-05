@@ -7,13 +7,14 @@ per-blueprint index ConfigMaps. The index is a contract between its one writer (
 the billing readers, so it must be impossible for anyone else to add, move or retract an attribution.
 
 Data shape (the contract; all keys are ConfigMap data keys, so a digest key uses "-" where the digest has ":"):
-  metering                    adapter | host. How this blueprint's usage is metered. Required, writer-only.
+  metering                    adapter | host. How this blueprint's usage is metered. Absent means host. Writer-only.
   sha256-<64 hex>             a chart digest, as the record's approved.digest "sha256:<64 hex>" with ":" -> "-".
   value of such a key         the image digests that chart carries: "sha256:<64 hex>" entries separated by ",",
                               no spaces. Empty means none (an adapter blueprint has no host pods).
 Nothing else: any other key, and any binaryData, is refused.
 
 Rules, in the order a violation is reported (the first wins):
+  00 a writer touching any ConfigMap in the namespace that is not an index (a record, anything): refused
   01 the requester is a writer in imageIndex.writers (every operation; cluster-admin humans are not)
   02 DELETE is refused for everyone, writer included, unless the namespace itself is being deleted
   03 every key is "metering" or "sha256-<64 hex>", and there is no binaryData
@@ -21,6 +22,7 @@ Rules, in the order a violation is reported (the first wins):
   05 every image digest matches sha256:[a-f0-9]{64}
   06 UPDATE: no digest key is removed
   07 UPDATE: no image digest is removed from a key's set (append-only)
+  09 CREATE: the blueprint record {{ .Values.recordPrefix }}<name> exists
   08 a digest key added by this request equals the blueprint record's approved.digest, read with resource.Get
      from {{ .Values.recordNamespace }}/{{ .Values.recordPrefix }}<name>. The record keeps no history of earlier
      approved digests, so only the current approved.digest qualifies; a key already in the index stays when
@@ -79,9 +81,6 @@ spec:
     - name: record-namespace
       expression: >-
         request.namespace == {{ $ns | quote }}
-    - name: index-name
-      expression: >-
-        (object != null && has(object.metadata) ? object.metadata.name : oldObject.metadata.name).startsWith({{ $prefix | quote }})
   variables:
     - name: previous
       expression: "oldObject"
@@ -94,9 +93,15 @@ spec:
     - name: user
       expression: >-
         request.userInfo.username
+    - name: objName
+      expression: >-
+        object != null && has(object.metadata) ? object.metadata.name : oldObject.metadata.name
+    - name: isIndex
+      expression: >-
+        variables.objName.startsWith({{ $prefix | quote }})
     - name: name
       expression: >-
-        (object != null && has(object.metadata) ? object.metadata.name : oldObject.metadata.name).substring({{ len $prefix }})
+        variables.isIndex ? variables.objName.substring({{ len $prefix }}) : variables.objName
     - name: isWriter
       expression: >-
         {{ .Values.imageIndex.writers | toJson }}.exists(w, w == variables.user)
@@ -124,9 +129,10 @@ spec:
     - name: badKeys
       expression: >-
         variables.newKeys.filter(k, k != "metering" && !k.matches("^sha256-{{ $d }}$"))
+    # metering absent means host.
     - name: metering
       expression: >-
-        "metering" in variables.newData ? string(variables.newData["metering"]) : ""
+        "metering" in variables.newData ? string(variables.newData["metering"]) : "host"
     - name: badImages
       expression: >-
         variables.newKeys.filter(k, k.matches("^sha256-{{ $d }}$")
@@ -147,16 +153,29 @@ spec:
       expression: >-
         variables.isDelete ? []
         : variables.newKeys.filter(k, k.matches("^sha256-{{ $d }}$") && !(k in variables.oldData)).sort()
-    # The record is read only when a key is being added. A missing record fails the evaluation, which Fail denies.
+    # The blueprint record, read (listed, so that a missing record is a refusal with a message and not an
+    # evaluation error) only for an index being created or a key being added.
+    - name: records
+      expression: >-
+        variables.isIndex && !variables.isDelete && (variables.isCreate || size(variables.addedKeys) > 0)
+        ? dyn(resource.List("v1", "configmaps", {{ $ns | quote }}).items)
+        .filter(c, c.metadata.name == {{ .Values.recordPrefix | quote }} + variables.name)
+        : []
+    - name: noRecord
+      expression: >-
+        variables.isIndex && variables.isCreate && size(variables.records) == 0
     - name: wrongKeys
       expression: >-
-        size(variables.addedKeys) == 0 ? []
-        : cel.bind(rec, dyn(resource.Get("v1", "configmaps", {{ $ns | quote }}, {{ .Values.recordPrefix | quote }} + variables.name)),
-        variables.addedKeys.filter(k, !(rec != null && has(rec.data) && "approved.digest" in rec.data
+        size(variables.addedKeys) == 0 || size(variables.records) == 0 ? []
+        : cel.bind(rec, variables.records[0],
+        variables.addedKeys.filter(k, !(has(rec.data) && "approved.digest" in rec.data
         && string(rec.data["approved.digest"]) != "" && string(rec.data["approved.digest"]) == k.replace("sha256-", "sha256:"))))
     - name: violations
       expression: >-
-        variables.teardown ? [] : (
+        variables.teardown ? [] : !variables.isIndex ? (
+        variables.isWriter
+        ? ["00\u0001blueprint-images: the image index writer can change image indexes only, and " + variables.objName + " is not one."] : []
+        ) : (
         []
         + (!variables.isWriter
         ? ["01\u0001blueprint-images: " + variables.name + ": only the blueprint image index writer can change an image index."] : [])
@@ -174,6 +193,8 @@ spec:
         ? ["07\u0001blueprint-images: " + variables.name + ": image digests cannot be removed from an image index: " + variables.shrunkKeys.join(", ") + "."] : [])
         + (size(variables.wrongKeys) > 0
         ? ["08\u0001blueprint-images: " + variables.name + ": a chart digest can be added only when it is the approved digest of the blueprint record: " + variables.wrongKeys.join(", ") + "."] : [])
+        + (variables.noRecord
+        ? ["09\u0001blueprint-images: " + variables.name + ": there is no blueprint record for this index; an index can be created only for a registered blueprint."] : [])
         ).sort()
   validations:
     - expression: "size(variables.violations) == 0"

@@ -42,4 +42,4 @@ imageIndex:
   # The identities that alone may create or update an index (full usernames, system:serviceaccount:<ns>:<name>).
   # Nobody else, cluster-admin included. Set this to the usage collector's service account.
   writers:
-    - system:serviceaccount:krateo-system:cmp-usage-collector
+    - system:serviceaccount:krateo-system:cmp-usage-collector-index-writer

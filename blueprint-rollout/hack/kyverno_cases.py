@@ -29,9 +29,9 @@ USERS = {
     "platform-approver": {"username": BG, "groups": ["admins", "system:serviceaccounts"]},
     "admin-a": {"username": "admin-a", "groups": ["admins", "system:authenticated"]},
     "admin-b": {"username": "admin-b", "groups": ["admins", "system:authenticated"]},
-    "index-writer": {"username": "system:serviceaccount:krateo-system:cmp-usage-collector",
+    "index-writer": {"username": "system:serviceaccount:krateo-system:cmp-usage-collector-index-writer",
                      "groups": ["system:serviceaccounts", "system:serviceaccounts:krateo-system"]},
-    "other-writer-sa": {"username": "system:serviceaccount:krateo-system:cmp-usage-collector-2",
+    "other-writer-sa": {"username": "system:serviceaccount:krateo-system:cmp-usage-collector-other",
                         "groups": ["system:serviceaccounts"]},
     "cluster-admin": {"username": "kubernetes-admin", "groups": ["system:masters", "system:authenticated"]},
     "namespace-controller": {"username": "system:serviceaccount:kube-system:namespace-controller",
@@ -74,6 +74,8 @@ RMSG = {
 }
 # The image index guard's messages, likewise copied.
 IMSG = {
+    "foreign": "blueprint-images: the image index writer can change image indexes only, and {name} is not one.",
+    "no-record": "blueprint-images: {name}: there is no blueprint record for this index; an index can be created only for a registered blueprint.",
     "writer": "blueprint-images: {name}: only the blueprint image index writer can change an image index.",
     "delete": "blueprint-images: {name}: an image index cannot be deleted.",
     "keys": "blueprint-images: {name}: the only keys are metering and sha256-<64 hex digits> (a chart digest with - for :), and there is no binaryData.",

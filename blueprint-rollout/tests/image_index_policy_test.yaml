@@ -28,7 +28,7 @@ tests:
             matchLabels:
               kubernetes.io/metadata.name: krateo-blueprint-records
       - equal: {path: "spec.matchConditions[0].expression", value: request.namespace == "krateo-blueprint-records"}
-      - equal: {path: "spec.matchConditions[1].expression", value: '(object != null && has(object.metadata) ? object.metadata.name : oldObject.metadata.name).startsWith("blueprint-images-")'}
+      - lengthEqual: {path: spec.matchConditions, count: 1}
 
   - it: reads the old state through the single `previous` variable the CLI suite replaces
     asserts:
@@ -36,20 +36,20 @@ tests:
           path: spec.variables[?(@.name == "previous")].expression
           value: oldObject
 
-  - it: reads the blueprint record, and only when a key is added
+  - it: reads the blueprint record, only for a CREATE or an added key
     asserts:
       - matchRegex:
-          path: spec.variables[?(@.name == "wrongKeys")].expression
-          pattern: 'resource\.Get\("v1", "configmaps", "krateo-blueprint-records", "blueprint-record-" \+ variables\.name\)'
+          path: spec.variables[?(@.name == "records")].expression
+          pattern: 'resource\.List\("v1", "configmaps", "krateo-blueprint-records"\)\.items\)'
       - matchRegex:
-          path: spec.variables[?(@.name == "wrongKeys")].expression
-          pattern: 'size\(variables\.addedKeys\) == 0'
+          path: spec.variables[?(@.name == "records")].expression
+          pattern: 'size\(variables\.addedKeys\) > 0'
 
   - it: lets the default writer through and nobody else
     asserts:
       - equal:
           path: spec.variables[?(@.name == "isWriter")].expression
-          value: '["system:serviceaccount:krateo-system:cmp-usage-collector"].exists(w, w == variables.user)'
+          value: '["system:serviceaccount:krateo-system:cmp-usage-collector-index-writer"].exists(w, w == variables.user)'
 
   - it: follows relocated values
     set:
@@ -67,8 +67,8 @@ tests:
           path: spec.variables[?(@.name == "name")].expression
           pattern: 'substring\(4\)'
       - matchRegex:
-          path: spec.variables[?(@.name == "wrongKeys")].expression
-          pattern: 'resource\.Get\("v1", "configmaps", "records-ns", "rec-" \+ variables\.name\)'
+          path: spec.variables[?(@.name == "records")].expression
+          pattern: 'resource\.List\("v1", "configmaps", "records-ns"\).*"rec-" \+ variables\.name'
       - matchRegex:
           path: spec.variables[?(@.name == "teardown")].expression
           pattern: 'resource\.Get\("v1", "namespaces", "", "records-ns"\)'
@@ -84,6 +84,12 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'metering must be adapter or host\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'the image index writer can change image indexes only'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'there is no blueprint record for this index'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'a chart digest can be added only when it is the approved digest of the blueprint record: '

@@ -33,7 +33,7 @@ helm --kubeconfig "$kc" --kube-context "kind-$cluster" install kyverno kyverno -
 K -n kyverno get deploy -o wide | sed -n 1,5p
 
 ns=krateo-blueprint-records
-writer="system:serviceaccount:krateo-system:cmp-usage-collector"
+writer="system:serviceaccount:krateo-system:cmp-usage-collector-index-writer"
 K create namespace krateo-system
 # Setup as cluster-admin, BEFORE the guards exist: the blueprint record for "web" (approved digest A) and a
 # record that has no approval yet ("raw"). The writer's RBAC is not the chart's job (docs), so grant it here.
@@ -90,6 +90,14 @@ expect "deny:the only keys are metering" "writer cannot add an unknown key" -- a
 expect "deny:approved digest of the blueprint record" "no key while the record has no approval" -- create_idx blueprint-images-raw "{\"metering\":\"host\",\"$KEYA\":\"$I1\"}"
 expect allow "writer creates an index with no digest key for a record without approval" -- asW create configmap blueprint-images-raw --from-literal=metering=adapter
 expect allow "a ConfigMap with the same name outside the record namespace is not guarded" -- K -n default create configmap blueprint-images-web --from-literal=x=y
+
+F="the image index writer can change image indexes only"
+expect "deny:$F" "the writer cannot patch a blueprint record" -- asW patch configmap blueprint-record-web --type merge -p '{"data":{"note":"x"}}'
+expect "deny:$F" "the writer cannot create a record" -- asW create configmap blueprint-record-new --from-literal=chart.url=x
+expect "deny:$F" "the writer cannot delete a record" -- asW delete configmap blueprint-record-web
+expect "deny:$F" "the writer cannot create foo" -- asW create configmap foo --from-literal=a=b
+expect "deny:there is no blueprint record for this index" "the writer cannot create an index for an unregistered blueprint" -- asW create configmap blueprint-images-ghost --from-literal=metering=host
+expect allow "cluster-admin may still touch a non-index ConfigMap (not this guard's business)" -- asAdmin create configmap foo --from-literal=a=b
 
 # Teardown: deleting the namespace is the one delete that passes; the namespace controller must empty it.
 K delete namespace "$ns" --wait=false >/dev/null
