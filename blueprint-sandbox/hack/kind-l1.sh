@@ -164,8 +164,10 @@ waitFor 60 k -n krateo-sandbox get job "sandbox-runner-$RID" && pass "runner Job
 RF=$(RID_OF web-fail)
 waitFor 60 k -n krateo-sandbox get job "sandbox-runner-$RF"
 waitFor 60 eq True k -n krateo-sandbox get job "sandbox-runner-$RF" -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}'
-echo "      diag web-fail job annotations: $(k -n krateo-sandbox get job "sandbox-runner-$RF" -o jsonpath='{.metadata.annotations}' 2>&1)"
-echo "      diag web-fail pod log: $(k -n krateo-sandbox logs -l job-name="sandbox-runner-$RF" --tail=5 2>&1 | tr '\n' '|')"
+{ echo "      diag job:"; k -n krateo-sandbox get job "sandbox-runner-$RF" -o yaml 2>&1 | sed -n '1,60p' | sed 's/^/        /'
+  echo "      diag pods:"; k -n krateo-sandbox get pods -l "job-name=sandbox-runner-$RF" -o wide 2>&1 | sed 's/^/        /'
+  echo "      diag pod describe:"; k -n krateo-sandbox describe pods -l "job-name=sandbox-runner-$RF" 2>&1 | tail -25 | sed 's/^/        /'
+  echo "      diag log:"; k -n krateo-sandbox logs -l "job-name=sandbox-runner-$RF" --tail=20 2>&1 | sed 's/^/        /'; }
 expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.krateo\.io/sandbox-run-id}')" "$RID" "label krateo.io/sandbox-run-id"
 expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.krateo\.io/sandbox-blueprint}')" web "label krateo.io/sandbox-blueprint"
 expect "$(k get ns "$NS" -o jsonpath='{.metadata.annotations.krateo\.io/blueprint}')" web "annotation krateo.io/blueprint"
@@ -205,7 +207,7 @@ LT=$(rollout web.last-test)
 case "$LT" in "Passed;$RID;20"*Z) pass "web.last-test = $LT";; *) fail "web.last-test = '$LT'";; esac
 expect "$(rollout web.tested-digest)" sha256:aaaa "web.tested-digest is the digest stamped on the run namespace"
 expect "$(rollout other.stage)" platform "another blueprint's key survived the write"
-mgr=$(k -n krateo-system get cm blueprint-rollout --show-managed-fields -o json | python3 -c "
+mgr=$(k get --raw /api/v1/namespaces/krateo-system/configmaps/blueprint-rollout | python3 -c "
 import json,sys
 print(','.join(sorted({m['manager'] for m in json.load(sys.stdin)['metadata']['managedFields'] if 'f:data' in m.get('fieldsV1',{}) and ('f:web.last-test' in m['fieldsV1']['f:data'])})))")
 contains "$mgr" "background" "the field manager of web.last-test is Kyverno's background controller ($mgr)"
