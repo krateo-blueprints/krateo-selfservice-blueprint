@@ -297,6 +297,38 @@ Secret on its resync (3 minutes by default), so a state change reaches the key w
 {{- end -}}
 
 {{/*
+What the tenant may see of its USD credit state, as a JSON object of strings for the child ConfigMap
+tenant-trial: {} when krateo-system/llm-credit-state has no entry for this namespace, else
+  creditState (active|suspended), creditAllowanceUsd, creditWindowEnd (standard only),
+  and, only while suspended, creditReason (trial_exhausted|monthly_limit) and, for monthly_limit,
+  creditSuspendedUntil (RFC 3339 UTC).
+The amount spent is deliberately NOT included: it changes on every reaper pass, and these values are
+rendered into the Vcluster spec, so a moving value would re-apply the child's manifests every pass.
+Everything here changes only when the state flips or a window rolls over. Same fail-open reading as
+selfservice-krateo.creditSuspension.
+*/}}
+{{- define "selfservice-krateo.creditView" -}}
+{{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
+{{- $out := dict -}}
+{{- with (lookup "v1" "ConfigMap" $brokerNs "llm-credit-state") -}}
+{{-   $raw := index (.data | default dict) $.Release.Namespace | default "" -}}
+{{-   if $raw -}}
+{{-     $e := fromJson $raw -}}
+{{-     if and (kindIs "map" $e) (has (get $e "state" | default "") (list "active" "suspended")) -}}
+{{-       $_ := set $out "creditState" (get $e "state") -}}
+{{-       if get $e "allowanceUsd" -}}{{- $_ := set $out "creditAllowanceUsd" (printf "%v" (get $e "allowanceUsd")) -}}{{- end -}}
+{{-       if get $e "windowEnd" -}}{{- $_ := set $out "creditWindowEnd" (get $e "windowEnd" | toString) -}}{{- end -}}
+{{-       if and (eq (get $e "state") "suspended") (has (get $e "reason" | default "") (list "trial_exhausted" "monthly_limit")) -}}
+{{-         $_ := set $out "creditReason" (get $e "reason") -}}
+{{-         if and (eq (get $e "reason") "monthly_limit") (get $e "suspendedUntil") -}}{{- $_ := set $out "creditSuspendedUntil" (get $e "suspendedUntil" | toString) -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/*
 When the tenant's trial ends, or nothing when the tenant is not on a trial. Computed exactly as
 the trial-reaper computes the deadline it enforces: the namespace's creationTimestamp + the
 namespace annotation trial.krateo.io/duration-hours, else tenant-onboarding trial-duration-hours

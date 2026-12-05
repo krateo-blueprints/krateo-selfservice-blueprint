@@ -389,8 +389,16 @@ stringData:
 `
   $manifests $childNs $childPass -}}
 {{- end -}}
-{{- if $trialExpires -}}
-{{-   $manifests = printf "%s---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: tenant-trial\n  namespace: %s\ndata:\n  expiresAt: %q\n  plan: %q\n" $manifests $childNs $trialExpires $plan -}}
+{{/* USD credit view for the tenant (selfservice-krateo.creditView): why a 402, and until when. Seeded for
+     standard tenants too, which have no trial expiry; the portal card keys on expiresAt, so a
+     ConfigMap without it shows no countdown. Display-only, like the trial countdown. */}}
+{{- $creditView := include "selfservice-krateo.creditView" . | fromJson -}}
+{{- if or $trialExpires $creditView -}}
+{{-   $tt := printf "%s---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: tenant-trial\n  namespace: %s\ndata:\n" $manifests $childNs -}}
+{{-   if $trialExpires -}}{{- $tt = printf "%s  expiresAt: %q\n" $tt $trialExpires -}}{{- end -}}
+{{-   $tt = printf "%s  plan: %q\n" $tt $plan -}}
+{{-   range $k := keys $creditView | sortAlpha -}}{{- $tt = printf "%s  %s: %q\n" $tt $k (get $creditView $k) -}}{{- end -}}
+{{-   $manifests = $tt -}}
 {{- end -}}
 {{/* Child-side LLM broker key. The RAW per-tenant client key, seeded INSIDE the
      virtual cluster as an Opaque Secret (data key `apiKey`) that the child's model-configs
