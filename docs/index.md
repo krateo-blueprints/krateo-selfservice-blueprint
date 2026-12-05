@@ -51,6 +51,9 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   tenant; replaces the hand-applied `tenant-namespace-on-login`.
 - [user-layouts](./user-layouts.md): the `user-layouts` platform chart, a Kyverno GeneratingPolicy that
   gives each human one `dashboard-<hex>` layout ConfigMap with a Role scoped to it; never deletes one.
+- [child-readiness](./child-readiness.md): the `selfservice-status` stages that say whether the child
+  portal's frontend, authn and snowplow pods are Ready, and the `health` statusDataTemplate entry (with its exact object `schema`) that
+  holds a `SelfserviceKrateo` at `Creating` until they are.
 - [log](./log.md) — curated history, including the k3k → vcluster migration.
 - [llms.txt](./llms.txt) — the version-pinned doc index of this bundle.
 

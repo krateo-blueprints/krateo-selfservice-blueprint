@@ -1,0 +1,12 @@
+{
+  "vcluster": {
+    "kind": "VclusterList",
+    "items": [
+      {
+        "metadata": {
+          "name": "acme"
+        }
+      }
+    ]
+  }
+}

@@ -85,6 +85,24 @@ Curated history; release notes live in GitHub Releases.
   (an etcd-datastore child not measured), and records the tenant label as confirmed on 13 tenant
   namespaces of the live platform.
 
+## 2026-11-28 — the `health` entry declares an exact schema
+
+An untyped `statusDataTemplate` entry is typed `string` (since core-provider 2.12.0), so the composition failed with `health in body must be of type string` (live proof on earlier PR 139). docs/child-readiness.md now shows the entry with
+`schema: {type: object, properties: {ready: boolean, reason: string, message: string}}`, so the apiserver
+rejects a mistyped `ready` at write time, which `preserveUnknownFields: true` would not. The projected
+values (`{}` or `{ready: false, reason, message}`) are checked against it in `tests/filters.sh`.
+
+## 2026-11-28 — the status RESTAction reports the child portal's pods
+
+`Ready` on a `SelfserviceKrateo` came from the vcluster's control plane, about 6 minutes before the
+child portal served (issue [#5](https://github.com/krateo-blueprints/krateo-selfservice-blueprint/issues/5)). `selfservice-status` gains
+two stages (the Vcluster found by composition id, then its synced pods) that say whether the child's
+frontend, authn and snowplow pods are all Ready, and docs/child-readiness.md carries the `health`
+statusDataTemplate entry the installer declares to hold the composition at `Creating` until they are.
+Nothing changes until that entry is declared. The entry reports live health on every resync, with no latch, so a child that goes NotReady after it was Ready is visible on the parent.
+
+The reads are granted as a Role and RoleBinding in the composition's namespace (core-provider 2.13.138 and later), not cluster-wide: every path takes its namespace from the composition's extras, and a test fails on a cluster-scoped path or a namespace taken from a stage.
+
 ## 2026-11-28 — etcd surge report sorted
 
 - The `krateo.io/etcd-surge` annotation on `tenant-quota` listed its entries in the order the engine
