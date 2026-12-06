@@ -14,7 +14,10 @@ Keys (all strings):
                                          other chart.* keys; a record without it is host; treated exactly like
                                          chart.version and chart.digest (rules 8, 9, 10: a change is a new submission)
   chart.usage                            the metrics the chart declares (its default values,
-                                         blueprintContract.usage.metrics[], projected to {name, unit, kind} and sorted
+                                         blueprintContract.usage.metrics[]; during the blueprint-contract v1
+                                         migration window, serviceContract.usage.metrics[] for a chart whose only
+                                         contract key is serviceContract, a chart with both keys being refused at
+                                         registration; projected to {name, unit, kind} and sorted
                                          by name), written by the registrar with the other chart.* keys: a JSON array of
                                          {"name","unit","kind"}, compact, keys in that order, 1 to 200 entries (absent
                                          means none declared); treated exactly like chart.metering (rules 8, 9, 10: a
