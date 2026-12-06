@@ -76,8 +76,8 @@ jobs:
           docker run -d --name "${NAME}" -p 127.0.0.1:8123:8123 \
             -e CLICKHOUSE_USER_SANDBOX_READER_SHA256="$(printf %s "${PW}" | sha256sum | cut -d' ' -f1)" \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 \
-            -v "${FX}/users.d/sandbox-reader.yaml:/etc/clickhouse-server/users.d/sandbox-reader.yaml:ro" \
-            -v "${FX}/config.d/sandbox-verdict.yaml:/etc/clickhouse-server/config.d/sandbox-verdict.yaml:ro" \
+            --mount "type=bind,source=${FX}/users.d/sandbox-reader.yaml,target=/etc/clickhouse-server/users.d/sandbox-reader.yaml,readonly" \
+            --mount "type=bind,source=${FX}/config.d/sandbox-verdict.yaml,target=/etc/clickhouse-server/config.d/sandbox-verdict.yaml,readonly" \
             "${CLICKHOUSE_IMAGE}" > /dev/null
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8123/ping > /dev/null 2>&1 && break; sleep 2; [ "$i" != 60 ] || { echo "::error::ClickHouse did not answer"; exit 1; }; done
           docker exec -i "${NAME}" clickhouse-client --multiquery < "${FX}/ddl.sql"
