@@ -6,16 +6,17 @@
 # Jobs under the narrow Kyverno grants, the verdict Job's ConfigMap read, its Secret mount and NetworkPolicies, the verdict
 # against the real handler, and the write-back on the verdict Job's status. Not a chart install (the runner's tests cover it).
 #
-#   usage (CI only): SCRATCH=<empty dir> STANDIN_IMAGE=<tag, already built> FIXTURE_DIR=<fixture checkout dir> \
+#   usage (CI only): SCRATCH=<empty dir> STANDIN_REPO=<local image repository, tag 0.0.0-ci already built> FIXTURE_DIR=<fixture checkout dir> \
 #                    CLICKHOUSE_IMAGE=<image> bash hack/kind-l2.sh
 #
 # One script holds the cluster's whole life. Every kubectl and helm call names --kubeconfig and --context. The ClickHouse
 # login is generated here, only its SHA-256 reaches the fixture, the password goes into the Secret the platform's
 # observability chart would provision and is never printed or written to a file.
 set -uo pipefail
-: "${SCRATCH:?}" "${STANDIN_IMAGE:?}" "${FIXTURE_DIR:?}" "${CLICKHOUSE_IMAGE:?}"
+: "${SCRATCH:?}" "${STANDIN_REPO:?}" "${FIXTURE_DIR:?}" "${CLICKHOUSE_IMAGE:?}"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 NAME=${NAME:-bpsbx-l2}
+STANDIN_IMAGE="$STANDIN_REPO:0.0.0-ci"
 KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
 VNS=krateo-sandbox-verdict
 k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
@@ -134,7 +135,7 @@ step "2. blueprint-sandbox (working tree) in real mode; the endpoint Secret is p
 API=$(k get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}'); DNS=$(k -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
 echo "      API server $API, DNS $DNS"
 h upgrade --install blueprint-sandbox "$S/chart" -n kyverno --wait \
-  --set runner.mode=real --set ttl=3h --set activeDeadlineSeconds=180 --set teardownSchedule="0 0 1 1 *" \
+  --set runner.mode=real --set runner.imageRepository="$STANDIN_REPO" --set ttl=3h --set activeDeadlineSeconds=180 --set teardownSchedule="0 0 1 1 *" \
   --set verdict.attempts=5 --set verdict.startAfterSeconds=10 --set verdict.observationSeconds=20 --set verdict.settleSeconds=0 \
   --set "networkPolicy.apiServerCIDRs={$API/32}" --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16}' --set "networkPolicy.dnsCIDRs={$DNS/32}" \
   --set verdict.clickhouse.namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=clickhouse-fixture \

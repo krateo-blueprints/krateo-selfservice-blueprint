@@ -60,6 +60,8 @@ jobs:
     env:
       FIXTURE_SHA: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
       CLICKHOUSE_IMAGE: clickhouse/clickhouse-server:26.10.3.7
+      # A local repository name: the stand-in is loaded into kind, never pulled or pushed.
+      STANDIN_REPO: bpsbx-runner-standin
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,13 +83,12 @@ jobs:
         run: |
           set -euo pipefail
           [ "$(git -C observability-fixture rev-parse HEAD)" = "${FIXTURE_SHA}" ] || { echo "::error::the fixture is not at ${FIXTURE_SHA}"; exit 1; }
-          docker build -t ghcr.io/krateo-blueprints/blueprint-sandbox-runner:0.0.0-ci -f blueprint-sandbox/hack/l2-standin/Dockerfile blueprint-sandbox-runner
+          docker build -t "${STANDIN_REPO}:0.0.0-ci" -f blueprint-sandbox/hack/l2-standin/Dockerfile blueprint-sandbox-runner
 
       - name: blueprint-sandbox verdict path live (hack/kind-l2.sh)
         run: |
           set -euo pipefail
           export SCRATCH="$(mktemp -d)"
-          export STANDIN_IMAGE=ghcr.io/krateo-blueprints/blueprint-sandbox-runner:0.0.0-ci
           export FIXTURE_DIR="$PWD/observability-fixture/tests/fixtures/sandbox-verdict-clickhouse"
           bash blueprint-sandbox/hack/kind-l2.sh
 
