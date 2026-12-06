@@ -141,6 +141,77 @@ class Decision(unittest.TestCase):
         self.assertEqual(e2["since"], "2026-12-01T00:00:00Z")
 
 
+class Overrides(unittest.TestCase):
+    """The admin allowance override: parse_overrides and its effect on evaluate (the window stays the plan's)."""
+    row = {"namespace": "tenant-a", "plan": "trial", "created": "2026-03-12T09:32:00Z", "owner": "tenant-zz-example"}
+    now = T("2026-12-05T00:00:00Z")
+
+    def ev(self, usd, ov, row=None, prior=None):
+        return c.evaluate(row or self.row, prior, self.now, ALLOW, spender(usd), ov)
+
+    def test_parse_accepts_non_negative_decimals(self):
+        ov, warns = c.parse_overrides({"a": "0", "b": "0.05", "c": " 12 ", "d": "7.", "e": ".5", "f": "007.50"})
+        self.assertEqual(ov, {"a": 0.0, "b": 0.05, "c": 12.0, "d": 7.0, "e": 0.5, "f": 7.5})
+        self.assertEqual(warns, [])
+
+    def test_parse_rejects_garbage_with_a_warning_that_names_the_tenant_not_the_value(self):
+        bad = ["", " ", "abc", "-1", "-0", "+1", "nan", "NaN", "inf", "Infinity", "1e3", "1,5", "$4", "1 2", "0x10", "9" * 400]
+        ov, warns = c.parse_overrides({"t%d" % i: v for i, v in enumerate(bad)})
+        self.assertEqual(ov, {})
+        self.assertEqual(len(warns), len(bad))
+        for i, w in enumerate(sorted(warns)):
+            self.assertIn("tenant t", w)
+            self.assertNotIn("abc", w)
+        self.assertTrue(any("tenant t0:" in w for w in warns))
+
+    def test_parse_non_string_and_missing_data(self):
+        self.assertEqual(c.parse_overrides(None), ({}, []))
+        self.assertEqual(c.parse_overrides({}), ({}, []))
+        ov, warns = c.parse_overrides({"a": 5, "b": None})
+        self.assertEqual(ov, {}); self.assertEqual(len(warns), 2)
+
+    def test_lower_than_spent_suspends_trial_and_standard(self):
+        e = self.ev(0.06, {"tenant-zz-example": 0.05})
+        self.assertEqual((e["state"], e["reason"], e["allowanceUsd"], e["allowanceSource"]),
+                         ("suspended", "trial_exhausted", 0.05, "override"))
+        e = self.ev(3, {"tenant-zz-example": 2}, dict(self.row, plan="standard"))
+        self.assertEqual((e["state"], e["reason"], e["allowanceSource"], e["suspendedUntil"]),
+                         ("suspended", "monthly_limit", "override", "2026-12-12T09:30:00Z"))
+        self.assertEqual(e["windowStart"], "2026-11-12T09:30:00Z")  # the window is still the plan's
+
+    def test_higher_than_spent_is_active_even_when_the_plan_would_suspend(self):
+        e = self.ev(9, {"tenant-zz-example": 20})
+        self.assertEqual((e["state"], e["allowanceUsd"], e["allowanceSource"]), ("active", 20.0, "override"))
+        self.assertNotIn("reason", e)
+        e = self.ev(45, {"tenant-zz-example": 100}, dict(self.row, plan="standard"))
+        self.assertEqual(e["state"], "active")
+
+    def test_zero_suspends_at_any_spend(self):
+        e = self.ev(0, {"tenant-zz-example": 0.0})
+        self.assertEqual((e["state"], e["reason"], e["allowanceUsd"]), ("suspended", "trial_exhausted", 0.0))
+
+    def test_no_override_is_the_plan_default_with_source_plan(self):
+        for ov in (None, {}, {"someone-else": 0.0}):
+            e = self.ev(5, ov)
+            self.assertEqual((e["state"], e["allowanceUsd"], e["allowanceSource"]), ("active", 7.5, "plan"))
+
+    def test_an_override_for_tenant_a_does_not_affect_tenant_b(self):
+        ov = {"tenant-zz-example": 0.0}
+        b = dict(self.row, namespace="tenant-b", owner="tenant-zz-other")
+        e = self.ev(5, ov, b)
+        self.assertEqual((e["state"], e["allowanceUsd"], e["allowanceSource"]), ("active", 7.5, "plan"))
+        self.assertEqual(self.ev(5, ov)["state"], "suspended")
+
+    def test_an_override_does_not_make_an_unmetered_plan_metered(self):
+        self.assertIsNone(self.ev(999, {"tenant-zz-example": 0.0}, dict(self.row, plan="enterprise")))
+
+    def test_removing_the_override_restores_the_plan_allowance(self):
+        e1 = self.ev(5, {"tenant-zz-example": 1})
+        self.assertEqual(e1["state"], "suspended")
+        e2 = self.ev(5, {}, prior=e1)
+        self.assertEqual((e2["state"], e2["allowanceSource"]), ("active", "plan"))
+
+
 class Showback(unittest.TestCase):
     """The read path against the fake showback 0.4.0 (auth + exact query)."""
     TOKEN, USER = "tok-reaper", "system:serviceaccount:krateo-system:trial-reaper"

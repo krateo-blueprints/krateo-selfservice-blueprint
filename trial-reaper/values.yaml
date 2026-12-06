@@ -29,6 +29,9 @@ creditNamespace: krateo-system
 #   standard  standardMonthlyUsd per window between two ANNIVERSARIES of the signup instant (same day of
 #             month and time of day, clamped to the month's last day), UTC. An upgrade from trial starts a
 #             fresh window at the upgrade instant (rounded up to the next 5 minutes): trial spend is not carried.
+# An admin can override ONE owner's allowance with the ConfigMap <creditNamespace>/tenant-credit-allowances,
+# data <owner>: "<usd>" (the owner = the namespace label krateo.io/tenant-user). It replaces the plan's amount, the
+# window stays the plan's; an unparsable or negative value is ignored with a warning (docs/llm-credits.md).
 # Spend that cannot be read (any non-200, a unit other than USD, no token) changes nothing: nobody is suspended
 # or restored, reaper_spend_read_errors_total{code} is counted and an Event is raised.
 # showback must list this chart's ServiceAccount (trial-reaper, in the release namespace) under auth.readers
