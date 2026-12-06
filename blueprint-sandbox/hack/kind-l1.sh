@@ -316,8 +316,14 @@ step "10. Real mode (second layer's isolation): the per-run account, the run nam
 # policy generates and what the cluster accepts and grants, not a live run (that is a later change).
 sbx --set runner.mode=real --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8,169.254.0.0/16}' \
     --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' --set teardownSchedule="0 0 1 1 *" \
+    --set verdict.clickhouse.namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=krateo-system \
+    --set verdict.clickhouse.podSelector.matchLabels.app=krateo-clickstack-clickhouse-clickhouse --set verdict.clickhouse.port=8123 \
   && pass "upgraded to runner.mode real, with the required CIDRs" || { fail "real mode install"; exit 1; }
 o=$(h -n kyverno upgrade --install blueprint-sandbox "$S/chart" --set runner.mode=real --dry-run 2>&1); contains "$o" "needs networkPolicy.apiServerCIDRs" "real mode refuses to render without the API server's addresses"
+o=$(h -n kyverno upgrade --install blueprint-sandbox "$S/chart" --set runner.mode=real --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' --dry-run 2>&1); contains "$o" "needs verdict.clickhouse.namespaceSelector" "real mode refuses to render without where ClickHouse is"
+waitFor 60 k get ns krateo-sandbox-verdict && pass "the verdict namespace exists" || fail "verdict namespace missing"
+expect "$(k -n krateo-sandbox-verdict get networkpolicy -o json | python3 -c 'import json,sys;print(sorted(x["metadata"]["name"] for x in json.load(sys.stdin)["items"]))')" "['sandbox-verdict-apiserver', 'sandbox-verdict-clickhouse', 'sandbox-verdict-default-deny', 'sandbox-verdict-dns']" "the verdict namespace has the four verdict NetworkPolicies"
+expect "$(k -n krateo-sandbox-verdict get networkpolicy sandbox-verdict-clickhouse -o jsonpath='{.spec.egress[0].to[0].namespaceSelector.matchLabels} {.spec.egress[0].to[0].podSelector.matchLabels} {.spec.egress[0].ports[0].port}')" '{"kubernetes.io/metadata.name":"krateo-system"} {"app":"krateo-clickstack-clickhouse-clickhouse"} 8123' "ClickHouse egress follows the values"
 waitFor 60 k -n krateo-sandbox get networkpolicy sandbox-runner && pass "the runner's NetworkPolicy exists in krateo-sandbox" || fail "runner NetworkPolicy missing"
 expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.policyTypes[*]}')" "Ingress Egress" "it covers ingress and egress"
 expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.podSelector.matchExpressions[0].key}/{.spec.podSelector.matchExpressions[0].operator}')" "krateo.io/sandbox-run-id/Exists" "it selects every runner pod by the run-id label"
