@@ -352,18 +352,12 @@
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
           "maxLength": 63,
-          "description": "Where the verdict Job runs: the namespace of the endpoint Secret."
+          "description": "The platform namespace of the verdict Job, its account, its NetworkPolicies, the ClickHouse login Secret and the result ConfigMaps. This chart creates and keeps it."
         },
         "endpointSecret": {
           "type": "string",
           "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
           "maxLength": 253
-        },
-        "resultNamespace": {
-          "type": "string",
-          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
-          "maxLength": 63,
-          "description": "The platform namespace of the result ConfigMaps sandbox-verdict-<runId>."
         },
         "callTimeoutSeconds": {
           "type": "integer",
@@ -384,6 +378,50 @@
           "type": "integer",
           "minimum": 60,
           "maximum": 3600
+        },
+        "clickhouse": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Where ClickHouse is, for the verdict Job's egress. No default: required in real mode.",
+          "properties": {
+            "namespaceSelector": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "matchLabels": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "minProperties": 1
+                }
+              },
+              "required": [
+                "matchLabels"
+              ]
+            },
+            "podSelector": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "matchLabels": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "minProperties": 1
+                }
+              },
+              "required": [
+                "matchLabels"
+              ]
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
         }
       }
     },

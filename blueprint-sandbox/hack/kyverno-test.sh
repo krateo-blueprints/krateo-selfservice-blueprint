@@ -20,7 +20,7 @@ done
 for t in run-policy reason-guard request-policy writeback-policy; do
   helm template blueprint-sandbox "$work/chart" --show-only "templates/$t.yaml" --set runner.mode=real \
     --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' \
-    --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' > "$work/$t-real.yaml"
+    --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' -f "$here/ci/render-values.yaml" > "$work/$t-real.yaml"
 done
 old='        resources: [jobs/status]'
 [ "$(grep -cxF "$old" "$work/writeback-policy.yaml")" = 1 ] || { echo "FAIL: the write-back must have exactly one 'jobs/status' trigger line"; exit 1; }

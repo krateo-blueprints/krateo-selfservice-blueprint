@@ -175,7 +175,7 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage=""):
         ("RUN_ID", rid), ("BLUEPRINT", bp), ("RUNNER_NAMESPACE", SBX), ("RUNNER_JOB", "sandbox-runner-" + rid),
         ("RESULT_NAMESPACE", "krateo-sandbox-verdict"), ("RESULT_TTL", "2h"), ("SANDBOX_DEADLINE", REAL_DEADLINE), ("METERING", metering),
         ("DECLARED", usage), ("WAIT_TIMEOUT", "2700"), ("CALL_TIMEOUT", "15"), ("ATTEMPTS", "3"), ("RETRY_SECONDS", "20")]]
-    vjob = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-verdict-" + rid, "namespace": "krateo-system", "labels": vlabels},
+    vjob = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-verdict-" + rid, "namespace": "krateo-sandbox-verdict", "labels": vlabels},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 3000, "template": {
                 "metadata": {"labels": {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-role": "verdict"}}, "spec": {
                 "serviceAccountName": "sandbox-verdict", "restartPolicy": "Never",
@@ -348,7 +348,7 @@ for c in spec["cases"]:
         # Real mode: the trigger is the platform's verdict Job in krateo-system; the runner Job, its pod, the run namespace, the
         # result ConfigMap and the rollout ConfigMap are what the policy reads.
         rid = c.get("runId", RID)
-        vjob = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-verdict-" + rid, "namespace": "krateo-system",
+        vjob = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-verdict-" + rid, "namespace": "krateo-sandbox-verdict",
                 "labels": {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp, "krateo.io/sandbox-role": "verdict"}},
                 "status": {"conditions": c["conditions"]}}
         rjob = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-runner-" + rid, "namespace": SBX,

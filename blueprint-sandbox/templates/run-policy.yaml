@@ -306,7 +306,7 @@ spec:
                       dyn({"name": "BLUEPRINT", "value": variables.blueprint}),
                       dyn({"name": "RUNNER_NAMESPACE", "value": {{ $sbx | quote }}}),
                       dyn({"name": "RUNNER_JOB", "value": "sandbox-runner-" + variables.runId}),
-                      dyn({"name": "RESULT_NAMESPACE", "value": {{ .Values.verdict.resultNamespace | quote }}}),
+                      dyn({"name": "RESULT_NAMESPACE", "value": {{ .Values.verdict.namespace | quote }}}),
                       dyn({"name": "RESULT_TTL", "value": {{ .Values.ttl | quote }}}),
                       dyn({"name": "SANDBOX_DEADLINE", "value": variables.deadline}),
                       dyn({"name": "METERING", "value": variables.metering}),

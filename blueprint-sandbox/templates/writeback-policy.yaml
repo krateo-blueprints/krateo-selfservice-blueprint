@@ -20,7 +20,7 @@ sandbox-stub-verdict, key verdict). Passed needs the Job Complete AND verdictInp
 
 REAL MODE (runner.mode real) fires on the end of the PLATFORM's verdict Job (sandbox-verdict-<runId> in
 {{ .Values.verdict.namespace }}), not on the runner's, so the verdict is there when it runs. It reads the runner Job's
-conditions and reason, the verdict Job's conditions, and ConfigMap sandbox-verdict-<runId> in {{ .Values.verdict.resultNamespace }},
+conditions and reason, the verdict Job's conditions, and ConfigMap sandbox-verdict-<runId> in the same namespace,
 which only the verdict Job's account can write. A result counts only when its runId and blueprint echo the run's.
 
   runner Job             verdict Job        result            last-test
@@ -139,7 +139,7 @@ spec:
     # THE VERDICT SEAM: the platform verdict Job's result ConfigMap. It counts only when it echoes this run and blueprint.
     - name: verdictInput
       expression: >-
-        variables.runId != "" ? dyn(resource.Get("v1", "configmaps", {{ .Values.verdict.resultNamespace | quote }}, "sandbox-verdict-" + variables.runId)) : null
+        variables.runId != "" ? dyn(resource.Get("v1", "configmaps", {{ .Values.verdict.namespace | quote }}, "sandbox-verdict-" + variables.runId)) : null
     - name: verdictMatches
       expression: >-
         variables.verdictInput != null && has(variables.verdictInput.data)

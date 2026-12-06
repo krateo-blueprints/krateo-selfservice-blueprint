@@ -108,10 +108,13 @@ rules:
   - apiGroups: [""]
     resources: [resourcequotas, limitranges]
     verbs: [get, list, watch]
+{{- /* Cluster-wide, because the aggregated role cannot name a namespace; in real mode this rule is not rendered and the same verbs are granted by namespaced Roles (verdict-rbac.yaml). */}}
+{{- if ne .Values.runner.mode "real" }}
   # The runner Job, in the sandbox namespace.
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [get, list, watch, create, update, patch, delete]
+{{- end }}
   # The runner's pod, whose reason annotation the write-back reads (the generated Job is kept in sync by Kyverno, so an
   # annotation set on it is reverted).
   - apiGroups: [""]

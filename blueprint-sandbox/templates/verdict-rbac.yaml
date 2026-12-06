@@ -1,23 +1,25 @@
 {{- /*
-The verdict Job's account and what it may do (real mode only; docs/blueprint-sandbox.md, "The verdict Job").
+The verdict Job's namespace, account and what it may do (real mode only; docs/blueprint-sandbox.md, "The verdict Job").
 
-The Job runs in {{ .Values.verdict.namespace }} as ServiceAccount sandbox-verdict. The ClickHouse login (Secret
-{{ .Values.verdict.endpointSecret }}) is MOUNTED into the Job, so the account holds no Secret permission at all: it cannot read that
-Secret or any other through the API. It holds exactly two namespaced grants, and no ClusterRole:
+Everything of the verdict Job is in {{ .Values.verdict.namespace }}, a platform namespace this chart creates and keeps. Nothing of
+real mode is generated in krateo-system. The Job runs as ServiceAccount sandbox-verdict. The ClickHouse login (Secret
+{{ .Values.verdict.endpointSecret }}, provisioned into that namespace by its owner) is MOUNTED into the Job, so the account holds no
+Secret permission at all: it cannot read that Secret or any other through the API. It holds exactly two namespaced grants,
+and no ClusterRole:
 
-  {{ .Values.sandboxNamespace }}   Role sandbox-verdict-runner-status   get Jobs, to see when a runner Job ends
-  {{ .Values.verdict.resultNamespace }}   Role sandbox-verdict-result         create ConfigMaps, to write sandbox-verdict-<runId>
+  {{ .Values.sandboxNamespace }}  Role sandbox-verdict-runner-status   get Jobs, to see when a runner Job ends
+  {{ .Values.verdict.namespace }}  Role sandbox-verdict-result         create ConfigMaps, to write sandbox-verdict-<runId>
 
-{{ .Values.verdict.resultNamespace }} is a platform namespace this chart creates and keeps. The approvers' Role (rbac.yaml) is in
-{{ .Values.sandboxNamespace }} only, no tenant or runner account has a binding there, so nobody but this account can create or
-change a result. There is no update and no delete verb: a result is written once, and the Kyverno TTL label removes it.
+The approvers' Role (rbac.yaml) is in {{ .Values.sandboxNamespace }} only and no tenant or runner account has a binding in
+{{ .Values.verdict.namespace }}, so nobody but this account can create or change a result. There is no update and no delete
+verb: a result is written once, and the Kyverno TTL label removes it.
 */}}
 {{- if eq .Values.runner.mode "real" }}
 {{- $v := .Values.verdict }}
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ $v.resultNamespace }}
+  name: {{ $v.namespace }}
   annotations:
     helm.sh/resource-policy: keep
   labels:
@@ -57,7 +59,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: sandbox-verdict-result
-  namespace: {{ $v.resultNamespace }}
+  namespace: {{ $v.namespace }}
 rules:
   - apiGroups: [""]
     resources: [configmaps]
@@ -67,7 +69,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: sandbox-verdict-result
-  namespace: {{ $v.resultNamespace }}
+  namespace: {{ $v.namespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -76,4 +78,55 @@ subjects:
   - kind: ServiceAccount
     name: sandbox-verdict
     namespace: {{ $v.namespace }}
+---
+{{- /* Kyverno's background controller generates, reads and keeps in sync the runner Job and the verdict Job. In real mode that
+is granted per namespace, to exactly the two namespaces, instead of the cluster-wide Jobs rule of the aggregated ClusterRole
+(rbac.yaml). */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-sandbox-kyverno-jobs
+  namespace: {{ .Values.sandboxNamespace }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-sandbox-kyverno-jobs
+  namespace: {{ .Values.sandboxNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-sandbox-kyverno-jobs
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.backgroundController.name }}
+    namespace: {{ .Values.backgroundController.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-sandbox-kyverno-jobs
+  namespace: {{ $v.namespace }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-sandbox-kyverno-jobs
+  namespace: {{ $v.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-sandbox-kyverno-jobs
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.backgroundController.name }}
+    namespace: {{ .Values.backgroundController.namespace }}
 {{- end }}

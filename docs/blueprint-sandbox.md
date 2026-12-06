@@ -37,7 +37,7 @@ the Kyverno install. It is published as `oci://ghcr.io/krateo-blueprints/charts/
    |-- real runner only: ServiceAccount sandbox-runner-<runId> and its RoleBinding, in krateo-sandbox
    `-- Job krateo-sandbox/sandbox-runner-<runId>        (the stub runner, or the real one)
    v   the Job ends (Complete or Failed); with the real runner, the verdict Job ends after it
- real runner only: Job krateo-system/sandbox-verdict-<runId> (the platform's verdict Job) waits for the runner Job,
+ real runner only: Job krateo-sandbox-verdict/sandbox-verdict-<runId> (the platform's verdict Job) waits for the runner Job,
    fetches the verdict from ClickHouse, writes ConfigMap krateo-sandbox-verdict/sandbox-verdict-<runId>; its end is the trigger
  krateo-sandbox-writeback       (MutatingPolicy, mutateExisting, as Kyverno's background controller)
    `-- one patch: krateo-system/blueprint-rollout   <blueprint>.last-test and <blueprint>.tested-digest
@@ -301,9 +301,21 @@ not yet change: nothing proves it on a live cluster, and the default stays `stub
 
 ### The verdict Job
 
-With the real runner the policy `krateo-sandbox-run` also generates, in `verdict.namespace` (default `krateo-system`, the
-namespace of the ClickHouse login), Job `sandbox-verdict-<runId>`: the same image, command `/verdict`, ServiceAccount
-`sandbox-verdict`. It is neither the runner nor the tenant: it holds the only copy of the ClickHouse login the sandbox uses.
+With the real runner the policy `krateo-sandbox-run` also generates, in `verdict.namespace` (default `krateo-sandbox-verdict`, a
+platform namespace this chart creates and keeps), Job `sandbox-verdict-<runId>`: the same image, command `/verdict`,
+ServiceAccount `sandbox-verdict`. It is neither the runner nor the tenant: it holds the only copy of the ClickHouse login
+the sandbox uses. Nothing of real mode is generated or rendered in `krateo-system`.
+
+**Prerequisites.**
+- This chart is applied first: it owns and creates the namespace `verdict.namespace`.
+- The Secret `verdict.endpointSecret` (default `clickhouse-sandbox-endpoint`; keys `server-url`, `username`, `password`: the
+  ClickHouse user `sandbox-reader`) is provisioned INTO that namespace by its owner, the krateo-observability chart (its value
+  `sandboxVerdict.endpointSecret.namespace`); that chart does not create the namespace. This chart never copies the login.
+  `server-url` is the ClickHouse HTTP endpoint, e.g. `http://krateo-clickstack-clickhouse-clickhouse-headless.krateo-system.svc:8123`.
+- `verdict.clickhouse` (`namespaceSelector`, `podSelector`, `port`) says where ClickHouse is, for the Job's egress. There is no
+  default and real mode refuses to render without it. Example: `namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}`,
+  `podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}` (`clickhouse.com/role: clickhouse-server` is stable
+  too), `port: 8123`. `networkPolicy.apiServerCIDRs` and `networkPolicy.dnsCIDRs` are shared with the run namespaces.
 
 1. It polls the runner Job (`krateo-sandbox`) until it is Complete or Failed. A Failed runner: it writes nothing and
    exits 0, so a failed run makes no call; the write-back reads the runner's reason.
@@ -316,7 +328,7 @@ namespace of the ClickHouse login), Job `sandbox-verdict-<runId>`: the same imag
    else is no verdict, and so is a `pass` that carries reasons. After the last attempt it exits 1 with no result.
    Its logs show every attempt, never the login. (A Kyverno `http.Get` was rejected: its transport errors abort the
    evaluation silently, with no log and no retry.)
-4. A definite answer is written once as ConfigMap `sandbox-verdict-<runId>` in `verdict.resultNamespace`: `runId`,
+4. A definite answer is written once as ConfigMap `sandbox-verdict-<runId>` in `verdict.namespace`: `runId`,
    `blueprint`, `verdict` (`pass`, `fail` or `install-only`), `reason` (the failure words), `evaluatedAt`, `deadline`,
    and the TTL label. The full answer, metric names included, is not stored.
 
@@ -330,13 +342,20 @@ Job refuses anything else before a request is made, and an adapter-metered bluep
 
 **Who can do what.** The account `sandbox-verdict` holds no Secret permission: the Secret `verdict.endpointSecret` is
 mounted (read-only, mode 0440) into its pod, which only the platform can create in `verdict.namespace`. Its two grants are
-namespaced: `get` on Jobs in `krateo-sandbox`, and `create` on ConfigMaps in `verdict.resultNamespace`, a platform namespace
-this chart creates and keeps. No tenant, approver or runner account has any binding there, and there is no `update` or
-`delete`, so nobody but that account can write a result. The runner's account, ClusterRole and NetworkPolicy reach neither
-the result namespace nor `verdict.namespace`.
+namespaced: `get` on Jobs in `krateo-sandbox`, and `create` on ConfigMaps in `verdict.namespace`. No tenant, approver or runner
+account has any binding there, and there is no `update` or `delete`, so nobody but that account can write a result. The
+runner's account, ClusterRole and NetworkPolicy reach nothing in `verdict.namespace`.
 
-**Network.** This chart adds no NetworkPolicy for the verdict Job. Where `verdict.namespace` has a default-deny, its owner
-must allow the Job's pods (label `krateo.io/sandbox-role: verdict`) DNS, the API server and ClickHouse on port 8123.
+**What Kyverno is granted for it.** To generate and read the Jobs, Kyverno's background controller needs Jobs verbs. Before real
+mode that is the rule `batch/jobs get, list, watch, create, update, patch, delete` of the aggregated ClusterRole
+`krateo-sandbox-kyverno-background`, which is cluster-wide. In real mode that rule is not rendered; instead a namespaced Role
+`krateo-sandbox-kyverno-jobs` with the same verbs, bound to the background controller by a RoleBinding, exists in `krateo-sandbox`
+and in `verdict.namespace`, and nowhere else. The controller therefore cannot create a Job in `krateo-system` or any other namespace.
+
+**Network.** Four NetworkPolicies in `verdict.namespace` select the verdict pods (`krateo.io/sandbox-role: verdict`):
+`sandbox-verdict-default-deny` (ingress and egress, no rule), `sandbox-verdict-dns` (cluster DNS pods and `networkPolicy.dnsCIDRs`,
+UDP and TCP 53), `sandbox-verdict-apiserver` (`networkPolicy.apiServerCIDRs` on `networkPolicy.apiServerPorts`) and
+`sandbox-verdict-clickhouse` (the pods `verdict.clickhouse` selects, on its port). Nothing else is allowed.
 
 ### Isolation in real mode
 

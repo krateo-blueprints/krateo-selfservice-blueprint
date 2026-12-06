@@ -40,7 +40,7 @@ tests:
       runner.mode: real
     asserts:
       - hasDocuments:
-          count: 6
+          count: 10
       - documentSelector: {path: kind, value: Namespace}
         equal:
           path: metadata.name
@@ -48,7 +48,7 @@ tests:
       - documentSelector: {path: kind, value: ServiceAccount}
         equal:
           path: metadata.namespace
-          value: krateo-system
+          value: krateo-sandbox-verdict
       - documentSelector: {path: kind, value: ServiceAccount}
         equal:
           path: metadata.name
@@ -128,12 +128,12 @@ tests:
       - equal:
           path: subjects
           value:
-            - {kind: ServiceAccount, name: sandbox-verdict, namespace: krateo-system}
+            - {kind: ServiceAccount, name: sandbox-verdict, namespace: krateo-sandbox-verdict}
         documentIndex: 3
       - equal:
           path: subjects
           value:
-            - {kind: ServiceAccount, name: sandbox-verdict, namespace: krateo-system}
+            - {kind: ServiceAccount, name: sandbox-verdict, namespace: krateo-sandbox-verdict}
         documentIndex: 5
       - equal:
           path: roleRef.kind
@@ -155,7 +155,7 @@ tests:
         documentIndex: 0
       - notContains:
           path: subjects
-          content: {kind: ServiceAccount, name: sandbox-verdict, namespace: krateo-system}
+          content: {kind: ServiceAccount, name: sandbox-verdict, namespace: krateo-sandbox-verdict}
         documentIndex: 1
 
   - it: the runner's per-run account and its ClusterRole reach neither the result namespace nor the verdict namespace
@@ -192,7 +192,7 @@ tests:
           pattern: '"name": dyn\("sandbox-verdict-" \+ variables.runId\)'
       - matchRegex:
           path: spec.variables[?(@.name == "verdictJob")].expression
-          pattern: '"namespace": dyn\("krateo-system"\)'
+          pattern: '"namespace": dyn\("krateo-sandbox-verdict"\)'
       - matchRegex:
           path: spec.variables[?(@.name == "verdictJob")].expression
           pattern: '"serviceAccountName": "sandbox-verdict"'
@@ -208,7 +208,7 @@ tests:
       - contains:
           path: spec.generate
           content:
-            expression: 'generator.Apply("krateo-system", variables.verdictJob)'
+            expression: 'generator.Apply("krateo-sandbox-verdict", variables.verdictJob)'
 
   - it: mounts the endpoint Secret by name, read-only, and puts no credential in env, args or the policy
     template: templates/run-policy.yaml
@@ -255,7 +255,7 @@ tests:
       verdict.callTimeoutSeconds: 9
       verdict.attempts: 4
       verdict.retrySeconds: 7
-      verdict.resultNamespace: results
+      verdict.namespace: results
       ttl: 3h
     asserts:
       - matchRegex:
@@ -433,3 +433,119 @@ tests:
       verdict.password: x
     asserts:
       - failedTemplate: {}
+
+  - it: nothing real mode renders lands in krateo-system, and the run policy generates nothing there
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 1
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 2
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 4
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 6
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 8
+
+  - it: the run policy generates into the run namespace, krateo-sandbox and the verdict namespace, never krateo-system
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - notMatchRegex:
+          path: spec.generate[0].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.generate[1].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.generate[2].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.generate[3].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.generate[4].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: krateo-system
+
+  - it: gives Kyverno's background controller Jobs in krateo-sandbox and in the verdict namespace only, by namespaced Roles
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox
+        documentIndex: 6
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [batch]
+              resources: [jobs]
+              verbs: [get, list, watch, create, update, patch, delete]
+        documentIndex: 6
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: kyverno-background-controller, namespace: kyverno}
+        documentIndex: 7
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox-verdict
+        documentIndex: 8
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [batch]
+              resources: [jobs]
+              verbs: [get, list, watch, create, update, patch, delete]
+        documentIndex: 8
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: kyverno-background-controller, namespace: kyverno}
+        documentIndex: 9
+
+  - it: in real mode the aggregated ClusterRole no longer grants Jobs cluster-wide
+    template: templates/rbac.yaml
+    set:
+      runner.mode: real
+    documentSelector:
+      path: metadata.name
+      value: krateo-sandbox-kyverno-background
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [batch]
+            resources: [jobs]
+            verbs: [get, list, watch, create, update, patch, delete]
+
+  - it: in stub mode the aggregated ClusterRole keeps the Jobs rule
+    template: templates/rbac.yaml
+    documentSelector:
+      path: metadata.name
+      value: krateo-sandbox-kyverno-background
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [batch]
+            resources: [jobs]
+            verbs: [get, list, watch, create, update, patch, delete]

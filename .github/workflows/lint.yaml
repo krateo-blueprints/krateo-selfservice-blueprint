@@ -162,13 +162,24 @@ jobs:
           if grep -q 'blueprint-sandbox-runner' "$RUNNER_TEMP/blueprint-sandbox.yaml"; then echo "::error::the default render must run the stub, not the real runner"; exit 1; fi
           # Real mode: the shared runner ServiceAccount and its RoleBinding are gone (the run policy generates one account per
           # run), the runner's own NetworkPolicy is there, and the verdict Job's account is: 19 - 1 - 1 + 1, then + Namespace
-          # (the result namespace), ServiceAccount, 2 Roles, 2 RoleBindings.
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 24 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 24"; exit 1; }
-          for kind in NetworkPolicy:1 ServiceAccount:1 RoleBinding:3 Role:4 ClusterRole:3 GeneratingPolicy:1 Namespace:2; do
+          # (the verdict namespace), ServiceAccount, 2 Roles and 2 RoleBindings for its account, 2 Roles and 2 RoleBindings that give Kyverno
+          # Jobs in exactly two namespaces, and 4 NetworkPolicies: 24 + 8.
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 32 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 32"; exit 1; }
+          for kind in NetworkPolicy:5 ServiceAccount:1 RoleBinding:5 Role:6 ClusterRole:3 GeneratingPolicy:1 Namespace:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = "${kind##*:}" ] || { echo "::error::blueprint-sandbox in real mode renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
           # Real mode needs the API server's and the denied ranges: no default has an address, so it refuses without them.
           if helm template blueprint-sandbox blueprint-sandbox --set runner.mode=real > /dev/null 2>&1; then echo "::error::real mode rendered without networkPolicy.apiServerCIDRs and egressDenyCIDRs"; exit 1; fi
+          # And without where ClickHouse is: no default guesses the verdict Job's egress.
+          if helm template blueprint-sandbox blueprint-sandbox --set runner.mode=real --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' > /dev/null 2>&1; then echo "::error::real mode rendered without verdict.clickhouse"; exit 1; fi
+          # Nothing of real mode is rendered into krateo-system.
+          if python3 - "$RUNNER_TEMP/blueprint-sandbox-ci.yaml" <<'PY2'
+          import re, sys
+          docs = open(sys.argv[1]).read().split("\n---\n")
+          bad = [d for d in docs if re.search(r"^  namespace: krateo-system$", d, re.M)]
+          sys.exit(1 if bad else 0)
+          PY2
+          then :; else echo "::error::real mode renders an object into krateo-system"; exit 1; fi
           if grep -qx 'kind: ClusterRoleBinding' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml"; then echo "::error::blueprint-sandbox must not render a ClusterRoleBinding in real mode"; exit 1; fi
           # The runner's ClusterRole (bound by a RoleBinding in each run namespace) has no networkpolicies verb, no escalate or bind,
           # and no cluster-scoped kind; the runner's NetworkPolicy has no ingress rule and no address the values did not give.
@@ -179,7 +190,7 @@ jobs:
           assert len(role) == 1, "ClusterRole krateo-sandbox-runner not found once"
           bad = re.findall(r"\b(networkpolicies|namespaces|nodes|customresourcedefinitions|clusterroles|clusterrolebindings|escalate|bind|pods/exec|resourcequotas|limitranges)\b", role[0])
           assert not bad, "krateo-sandbox-runner grants " + ", ".join(bad)
-          np = [d for d in docs if re.search(r"^kind: NetworkPolicy$", d, re.M)]
+          np = [d for d in docs if re.search(r"^kind: NetworkPolicy$", d, re.M) and re.search(r"^  name: sandbox-runner$", d, re.M)]
           assert len(np) == 1 and "  ingress:" not in np[0], "the runner NetworkPolicy must exist once and have no ingress rule"
           ips = set(re.findall(r"\b\d+\.\d+\.\d+\.\d+(?:/\d+)?", np[0]))
           want = {"192.0.2.53/32", "192.0.2.1/32", "0.0.0.0/0", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
