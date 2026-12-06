@@ -185,6 +185,10 @@ for t in ovr-t:dave ctl-t:erin; do
   IFS=: read -r short owner <<<"$t"; ns="tenant-$short"
   kubectl create namespace "$ns"; kubectl label namespace "$ns" krateo.io/tenant=true "krateo.io/tenant-user=$owner"
 done
+# the port-forward from the start pointed at the showback pod scaled away in C: open a new one
+kill "$PF" 2>/dev/null || true
+kubectl -n $NS port-forward svc/showback 18080:8080 >/dev/null 2>&1 & PF=$!
+wait_for 30 'curl -fsS localhost:18080/readyz'
 BASE="$(( $(date -u +%s) / 300 * 300 ))"   # windows after the new tenants' signup, before the reaper clock (D moved it +40 days)
 addspend dave 1.0; addspend erin 1.0
 kubectl -n $NS create configmap tenant-credit-allowances --from-literal=dave=0.05
