@@ -79,7 +79,8 @@ jobs:
             --mount "type=bind,source=${FX}/users.d/sandbox-reader.yaml,target=/etc/clickhouse-server/users.d/sandbox-reader.yaml,readonly" \
             --mount "type=bind,source=${FX}/config.d/sandbox-verdict.yaml,target=/etc/clickhouse-server/config.d/sandbox-verdict.yaml,readonly" \
             "${CLICKHOUSE_IMAGE}" > /dev/null
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8123/ping > /dev/null 2>&1 && break; sleep 2; [ "$i" != 60 ] || { echo "::error::ClickHouse did not answer"; exit 1; }; done
+          # Not /ping: the fixture's http_handlers replace the default routes, so the server's own client is the readiness probe.
+          for i in $(seq 1 60); do docker exec "${NAME}" clickhouse-client --query 'SELECT 1' > /dev/null 2>&1 && break; sleep 2; [ "$i" != 60 ] || { echo "::error::ClickHouse did not answer"; exit 1; }; done
           docker exec -i "${NAME}" clickhouse-client --multiquery < "${FX}/ddl.sql"
           cd blueprint-sandbox-runner
           VERDICT_FIXTURE_URL=http://127.0.0.1:8123 VERDICT_FIXTURE_PASSWORD="${PW}" VERDICT_FIXTURE_CONTAINER="${NAME}" \
