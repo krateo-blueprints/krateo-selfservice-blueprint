@@ -413,7 +413,8 @@ func (e *Env) writeDescriptor(ctx context.Context, bp *prepared, probes []images
 			PulledManifestDigest: bp.pull.ManifestDigest, LayerDigest: bp.pull.LayerDigest, TagResolvedTo: bp.pull.TagResolvedTo},
 		Collector: descriptor.Collector{Chart: cfg.CollectorChart, Version: cfg.CollectorVersion, Digest: cfg.CollectorDigest},
 		Values:    descriptor.Values{SandboxValuesPresent: bp.sandboxFile, MergedSha256: bp.values.Sha256},
-		Unwaited:  in.unwaited, Workloads: in.workloads, Images: descriptor.FromProbes(probes),
+		Metering:  cfg.Metering, Declared: cfg.Declared,
+		Unwaited: in.unwaited, Workloads: in.workloads, Images: descriptor.FromProbes(probes),
 		UnknownKinds: bp.cls.UnknownKinds, StartedAt: started.UTC(), ReadyAt: readyAt.UTC(),
 	}
 	if d.Unwaited == nil {

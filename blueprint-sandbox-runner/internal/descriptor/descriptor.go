@@ -43,6 +43,10 @@ type Descriptor struct {
 	UnknownKinds []string  `json:"unknownKinds,omitempty"`
 	StartedAt    time.Time `json:"startedAt"`
 	ReadyAt      time.Time `json:"readyAt"`
+	// Metering is adapter or host. Declared is the declared metrics as the platform stamped them (JSON text), empty when
+	// none are declared.
+	Metering string `json:"metering"`
+	Declared string `json:"declared"`
 }
 
 type Chart struct {
