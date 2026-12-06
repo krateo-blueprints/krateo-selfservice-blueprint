@@ -1,0 +1,123 @@
+{
+  "childPods": {
+    "kind": "PodList",
+    "items": [
+      {
+        "metadata": {
+          "name": "frontend-old",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "frontend",
+            "vcluster.loft.sh/managed-by": "acme"
+          },
+          "deletionTimestamp": "2026-11-28T10:00:00Z"
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "False"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "frontend-evicted",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "frontend",
+            "vcluster.loft.sh/managed-by": "acme"
+          }
+        },
+        "status": {
+          "phase": "Failed",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "False"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "frontend-new",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "frontend",
+            "vcluster.loft.sh/managed-by": "acme"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "True"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "authn-x",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "authn",
+            "vcluster.loft.sh/managed-by": "acme"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "True"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "snowplow-x",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "snowplow",
+            "vcluster.loft.sh/managed-by": "acme"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "True"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

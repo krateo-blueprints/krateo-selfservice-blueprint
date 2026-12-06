@@ -1,0 +1,16 @@
+{
+  "vcluster": {
+    "kind": "VclusterList",
+    "items": [
+      {
+        "metadata": {
+          "name": "acme-vc",
+          "labels": {
+            "krateo.io/composition-id": "11111111-2222-3333-4444-555555555555",
+            "krateo.io/release-name": "acme"
+          }
+        }
+      }
+    ]
+  }
+}

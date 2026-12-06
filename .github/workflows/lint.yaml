@@ -134,6 +134,11 @@ jobs:
           helm unittest child-parent-sso
           helm unittest trial-reaper
 
+      # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
+      # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
+      - name: selfservice-status filter tests
+        run: bash selfservice-status/tests/filters.sh
+
       # Authoritative. tenant-onboarding's GeneratingPolicy, as rendered, against the kyverno CLI of
       # the Kyverno the platform runs (who is onboarded, what is generated, the ownership guard).
       - name: tenant-onboarding kyverno test
