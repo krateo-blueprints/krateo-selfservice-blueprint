@@ -132,6 +132,7 @@ All values are strings.
 | `validated.version`, `validated.digest`, `validated.by`, `validated.at` | the validator (Validate), all four together, `validated.by` equal to the requester | after Register, again for each new version | yes, always all four together |
 | `approved.by`, `approved.at`, `approved.version`, `approved.digest` | an approver other than `chart.by` (Approve), all four together, `approved.by` equal to the requester | UPDATE only, after a validated version passed the sandbox test | yes, only by a new approval; never removed, never partially |
 | `approved.metering` | the approver, with `approved.*`, equal to the `chart.metering` of the version approved (absent means `host` on both sides) | UPDATE, at approval | only by a new approval (rules 20, 21). It is the mode billing follows |
+| `approved.usage` | the approver, with `approved.*`, equal to the `chart.usage` of the version approved (absent means none, and absent on both sides is equal) | UPDATE, at approval | only by a new approval (rules 24, 25). It is the declaration the sandbox verdict was judged against |
 
 The rules, in the order a violation is reported (the first wins):
 
@@ -156,7 +157,10 @@ The rules, in the order a violation is reported (the first wins):
 19. `chart.metering` and `approved.metering`, when present, are `adapter` or `host`. `chart.metering` has no other rule: it is treated exactly as `chart.version` and `chart.digest` (same writer, same immutability and re-approval model: after an approval, a change to it only moves the record to a new unapproved submission and leaves the approval as it was).
 20. `approved.metering` changes only together with an approval (it cannot be edited, or removed, on its own).
 21. An approval carries the submission's metering: `approved.metering` equals `chart.metering`, an absent value counting as `host` on both sides, as `approved.digest` equals `chart.digest` (rule 17). Billing follows what was approved, never a pending submission: a registrant who submits a new version with another `chart.metering` changes nothing that is billed until a second admin approves it.
-22. `chart.usage`, when present, is a compact JSON array (no spaces) of 1 to 200 objects `{"name":...,"unit":...,"kind":...}` with exactly those keys in that order: `name` matches `[a-z0-9._-]{1,128}`, `unit` matches `[A-Za-z0-9._/%{}-]{1,32}`, `kind` is `gauge`, `capacity` or `counter`. These are the sandbox verdict client's own limits, so a record that passes here is a declaration the verdict Job accepts. It has no `approved.*` counterpart: a change is a new submission (rules 8 to 10) and an approval already given is not withdrawn by it.
+22. `chart.usage`, when present, is a compact JSON array (no spaces) of 1 to 200 objects `{"name":...,"unit":...,"kind":...}` with exactly those keys in that order: `name` matches `[a-z0-9._-]{1,128}`, `unit` matches `[A-Za-z0-9._/%{}-]{1,32}`, `kind` is `gauge`, `capacity` or `counter`. The entries are sorted by `name` ascending in byte order and no `name` appears twice (consecutive names are compared after the split), so a declaration has exactly one valid string. The writer's contract: the portal reads `blueprintContract.usage.metrics[]` from the chart's `values.yaml`, projects each metric to `{name, unit, kind}`, sorts the list by `name`, and serialises it compactly (no spaces, keys in that order). These are the sandbox verdict client's own limits, so a record that passes here is a declaration the verdict Job accepts. Its approval counterpart is `approved.usage` (rules 23 to 25).
+23. `approved.usage`, when present, has the shape of rule 22.
+24. `approved.usage` changes only together with an approval (it cannot be edited, or removed, on its own).
+25. An approval carries the submission's usage: `approved.usage` equals `chart.usage` (both absent is equal), as `approved.metering` equals `chart.metering` (rule 21). A later change to `chart.usage` is a new submission (rules 8 to 10) that leaves `approved.usage` as it was until a new approval, exactly as for metering.
 
 Approving does not touch the rollout ConfigMap, and the test is pinned to the digest, so the test stays valid
 after the approval write. Submitting a newer chart version later changes `chart.version`, `chart.digest`, `chart.by` and `chart.at`
@@ -185,7 +189,10 @@ blueprint-rollout: <name>: a version must be approved by a second admin, not the
 blueprint-rollout: <name>: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.
 blueprint-rollout: <name>: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).
 blueprint-rollout: <name>: chart.metering must be adapter or host.
-blueprint-rollout: <name>: chart.usage must be a compact JSON array of 1 to 200 {"name","unit","kind"} objects (kind gauge, capacity or counter).
+blueprint-rollout: <name>: chart.usage must be a compact JSON array of 1 to 200 {"name","unit","kind"} objects (kind gauge, capacity or counter), sorted by name with no name twice.
+blueprint-rollout: <name>: approved.usage must be a compact JSON array of 1 to 200 {"name","unit","kind"} objects (kind gauge, capacity or counter), sorted by name with no name twice.
+blueprint-rollout: <name>: approved.usage changes only together with an approval.
+blueprint-rollout: <name>: approved.usage must be the chart.usage of the version approved (absent means none).
 blueprint-rollout: <name>: approved.metering must be adapter or host.
 blueprint-rollout: <name>: approved.metering changes only together with an approval.
 blueprint-rollout: <name>: approved.metering must be the chart.metering of the version approved (absent means host).

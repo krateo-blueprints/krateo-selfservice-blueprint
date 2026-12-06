@@ -81,7 +81,7 @@ tests:
           pattern: 'chart\.metering must be adapter or host\.'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: 'chart\.usage must be a compact JSON array of 1 to 200 \{\\"name\\",\\"unit\\",\\"kind\\"\} objects \(kind gauge, capacity or counter\)\.'
+          pattern: 'chart\.usage must be a compact JSON array of 1 to 200 \{\\"name\\",\\"unit\\",\\"kind\\"\} objects \(kind gauge, capacity or counter\), sorted by name with no name twice\.'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'the sandbox test has not passed for this digest \(last-test Passed and tested-digest equal to the approved digest are required\)\.'
@@ -141,7 +141,34 @@ tests:
           pattern: 'gauge\|capacity\|counter'
       - matchRegex:
           path: spec.variables[?(@.name == "usageOk")].expression
-          pattern: 'split\(\"\},\{\"\)\.size\(\) <= 200'
+          pattern: 'size\(variables\.usageParts\) <= 200'
       - matchRegex:
           path: spec.variables[?(@.name == "usagePiece")].expression
           pattern: '\{1,128\}.*\{1,32\}'
+
+  - it: binds approved.usage to the submission exactly as approved.metering is
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "appUseBound")].expression
+          pattern: 'variables\.new\["approved\.usage"\] == variables\.new\["chart\.usage"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "appUseChanged")].expression
+          pattern: 'variables\.old\["approved\.usage"\] != variables\.new\["approved\.usage"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "appAny")].expression
+          pattern: 'variables\.new\["approved\.usage"\] != ""'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'approved\.usage changes only together with an approval\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'approved\.usage must be the chart\.usage of the version approved \(absent means none\)\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'approved\.usage must be a compact JSON array of 1 to 200 .* sorted by name with no name twice\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "appUsageOk")].expression
+          pattern: 'variables\.appUsageNames\[i - 1\] < n'
+      - matchRegex:
+          path: spec.variables[?(@.name == "usageOk")].expression
+          pattern: 'variables\.usageNames\[i - 1\] < n'

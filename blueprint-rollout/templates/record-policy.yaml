@@ -25,6 +25,9 @@ Keys (all strings):
                                          written together; validated.by is the requester
   approved.by approved.at approved.version approved.digest
                                          written together on UPDATE by an approver other than chart.by
+  approved.usage                         written with them, equal to chart.usage at approval time (absent on both
+                                         sides means no declaration); the declaration the sandbox verdict was judged
+                                         against
   approved.metering                      written with them, equal to chart.metering at approval time (absent means
                                          host on both sides); the mode billing follows
 
@@ -51,7 +54,13 @@ Rules, in the order a violation is reported (the first wins):
   21  an approval carries the submission's metering: approved.metering = chart.metering (absent means host on both
       sides), as approved.digest = chart.digest. Billing follows what was approved, never a pending submission
   22  chart.usage, when present, is a compact JSON array of 1 to 200 {"name","unit","kind"} objects: name
-      [a-z0-9._-]{1,128}, unit [A-Za-z0-9._/%{}-]{1,32}, kind gauge, capacity or counter
+      [a-z0-9._-]{1,128}, unit [A-Za-z0-9._/%{}-]{1,32}, kind gauge, capacity or counter; sorted by name
+      ascending (byte order) with no name twice, so a declaration has exactly one valid string
+  23  approved.usage, when present, has the same shape
+  24  approved.usage changes only together with an approval
+  25  an approval carries the submission's usage: approved.usage = chart.usage (absent on both sides is equal), as
+      approved.digest = chart.digest. A later change to chart.usage is a new submission (rules 8 to 10) that leaves
+      approved.usage as it was until a new approval, as for approved.metering
   18  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
       <name>.last-test Passed and <name>.tested-digest = approved.digest
 
@@ -73,7 +82,7 @@ unbounded counts, then the bounds on each entry (split at "},{": a comma is not 
 {{- $usageEntry := `\{"name":"[a-z0-9._-]+","unit":"[A-Za-z0-9._/%{}-]+","kind":"(gauge|capacity|counter)"\}` }}
 {{- $usageRe := printf `^\[%s(,%s)*\]$` $usageEntry $usageEntry }}
 {{- $usagePiece := `^\{?"name":"[a-z0-9._-]{1,128}","unit":"[A-Za-z0-9._/%{}-]{1,32}","kind":"(gauge|capacity|counter)"\}?$` }}
-{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering" "chart.usage" "approved.metering") $regKeys $valKeys $appKeys }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering" "chart.usage" "approved.metering" "approved.usage") $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -158,11 +167,28 @@ spec:
     - name: usagePiece
       expression: >-
         {{ $usagePiece | quote }}
+    - name: usageParts
+      expression: >-
+        variables.new["chart.usage"].matches(variables.usageShape) ? variables.new["chart.usage"].substring(1, size(variables.new["chart.usage"]) - 1).split("},{") : []
+    - name: usageNames
+      expression: >-
+        variables.usageParts.map(p, p.split("\"")[3])
     - name: usageOk
       expression: >-
-        variables.new["chart.usage"] == "" || (variables.new["chart.usage"].matches(variables.usageShape)
-        && variables.new["chart.usage"].substring(1, size(variables.new["chart.usage"]) - 1).split("},{").size() <= 200
-        && variables.new["chart.usage"].substring(1, size(variables.new["chart.usage"]) - 1).split("},{").all(p, p.matches(variables.usagePiece)))
+        variables.new["chart.usage"] == "" || (size(variables.usageParts) > 0 && size(variables.usageParts) <= 200
+        && variables.usageParts.all(p, p.matches(variables.usagePiece))
+        && variables.usageNames.all(i, n, i == 0 || variables.usageNames[i - 1] < n))
+    - name: appUsageParts
+      expression: >-
+        variables.new["approved.usage"].matches(variables.usageShape) ? variables.new["approved.usage"].substring(1, size(variables.new["approved.usage"]) - 1).split("},{") : []
+    - name: appUsageNames
+      expression: >-
+        variables.appUsageParts.map(p, p.split("\"")[3])
+    - name: appUsageOk
+      expression: >-
+        variables.new["approved.usage"] == "" || (size(variables.appUsageParts) > 0 && size(variables.appUsageParts) <= 200
+        && variables.appUsageParts.all(p, p.matches(variables.usagePiece))
+        && variables.appUsageNames.all(i, n, i == 0 || variables.appUsageNames[i - 1] < n))
     - name: regChanged
       expression: >-
         {{ $regKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
@@ -189,12 +215,19 @@ spec:
         {{ $appKeys | toJson }}.exists(k, variables.new[k] == "")
     - name: appAny
       expression: >-
-        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != ""
+        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != "" || variables.new["approved.usage"] != ""
     # Absent means host, so absent and host are the same value.
     - name: appMetChanged
       expression: >-
         (variables.old["approved.metering"] == "" ? "host" : variables.old["approved.metering"])
         != (variables.new["approved.metering"] == "" ? "host" : variables.new["approved.metering"])
+    # An absent usage is the empty string on both sides: no declaration is approved as no declaration.
+    - name: appUseChanged
+      expression: >-
+        variables.old["approved.usage"] != variables.new["approved.usage"]
+    - name: appUseBound
+      expression: >-
+        variables.new["approved.usage"] == variables.new["chart.usage"]
     - name: appMetBound
       expression: >-
         (variables.new["approved.metering"] == "" ? "host" : variables.new["approved.metering"])
@@ -235,13 +268,19 @@ spec:
         + (variables.new["chart.metering"] != "" && !(variables.new["chart.metering"] in ["adapter", "host"])
         ? ["19\u0001blueprint-rollout: " + variables.name + ": chart.metering must be adapter or host."] : [])
         + (!variables.usageOk
-        ? ["22\u0001blueprint-rollout: " + variables.name + ": chart.usage must be a compact JSON array of 1 to 200 {\"name\",\"unit\",\"kind\"} objects (kind gauge, capacity or counter)."] : [])
+        ? ["22\u0001blueprint-rollout: " + variables.name + ": chart.usage must be a compact JSON array of 1 to 200 {\"name\",\"unit\",\"kind\"} objects (kind gauge, capacity or counter), sorted by name with no name twice."] : [])
         + (variables.new["approved.metering"] != "" && !(variables.new["approved.metering"] in ["adapter", "host"])
         ? ["19\u0001blueprint-rollout: " + variables.name + ": approved.metering must be adapter or host."] : [])
         + (!variables.isCreate && variables.appMetChanged && !variables.appChanged
         ? ["20\u0001blueprint-rollout: " + variables.name + ": approved.metering changes only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.appMetBound
         ? ["21\u0001blueprint-rollout: " + variables.name + ": approved.metering must be the chart.metering of the version approved (absent means host)."] : [])
+        + (!variables.appUsageOk
+        ? ["23\u0001blueprint-rollout: " + variables.name + ": approved.usage must be a compact JSON array of 1 to 200 {\"name\",\"unit\",\"kind\"} objects (kind gauge, capacity or counter), sorted by name with no name twice."] : [])
+        + (!variables.isCreate && variables.appUseChanged && !variables.appChanged
+        ? ["24\u0001blueprint-rollout: " + variables.name + ": approved.usage changes only together with an approval."] : [])
+        + (variables.appChanged && !variables.appMissing && !variables.appUseBound
+        ? ["25\u0001blueprint-rollout: " + variables.name + ": approved.usage must be the chart.usage of the version approved (absent means none)."] : [])
         + (variables.valChanged && variables.valMissing
         ? ["11\u0001blueprint-rollout: " + variables.name + ": validated.version, validated.digest, validated.by and validated.at are written together."] : [])
         + (variables.valChanged && !variables.valMissing && variables.new["validated.by"] != variables.user
