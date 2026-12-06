@@ -183,7 +183,8 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
 
 ## Handover from `tenant-namespace-on-login`
 
-The order matters. Each step is verified before the next one starts.
+The commands, verification and stop points are in the runbook [tenant-onboarding-migration](./tenant-onboarding-migration.md),
+whose command blocks a CI job executes on kind. The order matters. Each step is verified before the next one starts.
 
 1. **Inventory**, read only: classify every session Secret and tenant namespace.
 2. **Orphan.** Add `generate.orphanDownstreamOnPolicyDelete: true` to all five legacy rules. In
