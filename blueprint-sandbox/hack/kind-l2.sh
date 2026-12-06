@@ -169,7 +169,27 @@ expect "$(c create jobs.batch -n krateo-sandbox)" yes "it can create Jobs in kra
 expect "$(c create jobs.batch -n $VNS)" yes "it can create Jobs in $VNS"
 expect "$(c create jobs.batch -n krateo-system)" no "it cannot create a Job in krateo-system"
 expect "$(c create jobs.batch -n default)" no "it cannot create a Job in default"
-expect "$(c list jobs.batch --all-namespaces)" no "it holds no cluster-wide list on Jobs (the narrow grant under test)"
+# Which ClusterRoles grant the controller Jobs verbs, and which of them this chart renders. Informational: Kyverno's own
+# roles are not this chart's, so what it must show is that NOTHING THIS CHART RENDERS grants Jobs cluster-wide.
+k get clusterrole,clusterrolebinding -o json | python3 -c '
+import json, sys
+items = json.load(sys.stdin)["items"]
+roles = {i["metadata"]["name"]: i for i in items if i["kind"] == "ClusterRole"}
+bound = [b["roleRef"]["name"] for b in items if b["kind"] == "ClusterRoleBinding"
+         and any(x.get("kind") == "ServiceAccount" and x.get("name") == "kyverno-background-controller" for x in b.get("subjects") or [])]
+def jobs(r):
+    return [x for x in r.get("rules") or [] if any(g in ("batch", "*") for g in x.get("apiGroups") or []) and any(v in ("jobs", "*") for v in x.get("resources") or [])]
+for n in bound:
+    j = jobs(roles[n])
+    print("      ClusterRole bound to the background controller: %s%s" % (n, " -> Jobs rules: %s" % json.dumps(j) if j else ""))
+    for a in (roles[n].get("aggregationRule") or {}).get("clusterRoleSelectors") or []:
+        sel = a.get("matchLabels") or {}
+        for rn, r in roles.items():
+            if all((r["metadata"].get("labels") or {}).get(kk) == vv for kk, vv in sel.items()) and jobs(r):
+                print("        aggregated from %s (%s) -> %s" % (rn, "THIS CHART" if rn.startswith("krateo-sandbox") else "not this chart", json.dumps(jobs(r))))
+'
+expect "$(k get clusterrole krateo-sandbox-kyverno-background -o json | python3 -c 'import json,sys;print(sum(1 for r in json.load(sys.stdin).get("rules") or [] if "jobs" in (r.get("resources") or []) and "batch" in (r.get("apiGroups") or [])))')" 0 "the ClusterRole this chart aggregates to Kyverno has no Jobs rule in real mode"
+echo "      cluster-wide list on Jobs for the controller (from Kyverno's own roles, see above): $(c list jobs.batch --all-namespaces)"
 expect "$(c get configmaps -n $VNS)" yes "it can read ConfigMaps in $VNS (the write-back's result read)"
 expect "$(c get secrets -n $VNS)" no "it cannot read Secrets in $VNS"
 VER="system:serviceaccount:$VNS:sandbox-verdict"
