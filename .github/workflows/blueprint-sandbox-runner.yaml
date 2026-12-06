@@ -72,7 +72,7 @@ jobs:
           PW="$(openssl rand -hex 16)"
           echo "::add-mask::${PW}"
           NAME=ch-verdict-fixture
-          trap 'docker logs --tail 30 "${NAME}" || true; docker rm -f "${NAME}" > /dev/null 2>&1 || true' EXIT
+          trap 'docker ps -a --filter name="${NAME}" --format "{{.Status}}" || true; docker logs --tail 30 "${NAME}" || true; docker exec "${NAME}" tail -n 30 /var/log/clickhouse-server/clickhouse-server.err.log || true; docker rm -f "${NAME}" > /dev/null 2>&1 || true' EXIT
           docker run -d --name "${NAME}" -p 127.0.0.1:8123:8123 \
             -e CLICKHOUSE_USER_SANDBOX_READER_SHA256="$(printf %s "${PW}" | sha256sum | cut -d' ' -f1)" \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 \
