@@ -15,11 +15,30 @@ background controller, protected by krateo-sandbox-namespace), and the verdict. 
 is the reason token on its Job, which can turn a Failed into another Failed and never into a Passed. A run whose
 namespace is gone, or whose stamps do not match the Job's labels, writes nothing.
 
-THE VERDICT SEAM: the variable `verdictInput` below, and only it. The first layer reads the stub input (ConfigMap
-sandbox-stub-verdict, key verdict). The next layer replaces that variable with the telemetry verdict of the run.
-Passed needs the Job Complete AND verdictInput = pass.
+THE VERDICT SEAM: the variable `verdictInput` below, and only it. In stub mode it reads the stub input (ConfigMap
+sandbox-stub-verdict, key verdict). Passed needs the Job Complete AND verdictInput = pass.
+
+REAL MODE (runner.mode real) fires on the end of the PLATFORM's verdict Job (sandbox-verdict-<runId> in
+{{ .Values.verdict.namespace }}), not on the runner's, so the verdict is there when it runs. It reads the runner Job's
+conditions and reason, the verdict Job's conditions, and ConfigMap sandbox-verdict-<runId> in {{ .Values.verdict.resultNamespace }},
+which only the verdict Job's account can write. A result counts only when its runId and blueprint echo the run's.
+
+  runner Job             verdict Job        result            last-test
+  Failed (DeadlineExceeded)  any            any               Failed;..;deadline-exceeded
+  Failed                     any            any               Failed;..;<runner reason: preflight:* or install:*> | runner-failed | reason-malformed
+  Complete, adapter          Complete       verdict pass      Passed;<runId>;<finishedAt>
+  Complete, adapter          Complete       verdict fail      Failed;..;verdict:<reason words>  (verdict:fail when there are none)
+  Complete, adapter          Complete       none / unmatched  Failed;..;verdict-unavailable
+  Complete, host             Complete       install-only      Passed (install-only);<runId>;<finishedAt>
+  Complete, host             Complete       anything else     Failed;..;verdict-unavailable
+  Complete                   Failed         any               Failed;..;verdict-unavailable
+  not ended / gone           any            any               Failed;..;verdict-unavailable
+
+finishedAt is the verdict Job's terminal condition time. The first result written for a run wins: a later update of the
+verdict Job writes nothing when last-test already names the run.
 */}}
 {{- $sbx := .Values.sandboxNamespace }}
+{{- $real := eq .Values.runner.mode "real" }}
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:
@@ -42,11 +61,14 @@ spec:
         resources: [jobs/status]
     namespaceSelector:
       matchLabels:
-        kubernetes.io/metadata.name: {{ $sbx | quote }}
+        kubernetes.io/metadata.name: {{ $real | ternary .Values.verdict.namespace $sbx | quote }}
   matchConditions:
     - name: is-runner-job
       expression: >-
         object.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue() && object.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
+{{- if $real }}
+        && object.metadata.?labels[?"krateo.io/sandbox-role"].orValue("") == "verdict"
+{{- end }}
     - name: has-ended
       expression: >-
         has(object.status) && has(object.status.conditions)
@@ -96,6 +118,80 @@ spec:
     - name: finishedAt
       expression: >-
         size(variables.ended) > 0 ? string(variables.ended[0].?lastTransitionTime.orValue("")) : ""
+{{- if $real }}
+    # The runner Job of this run, and how it ended.
+    - name: runnerJob
+      expression: >-
+        variables.runId != "" ? dyn(resource.Get("batch/v1", "jobs", {{ $sbx | quote }}, "sandbox-runner-" + variables.runId)) : null
+    - name: runnerConditions
+      expression: >-
+        variables.runnerJob != null && variables.runnerJob.?status.conditions.hasValue() ? dyn(variables.runnerJob.status.conditions) : dyn([])
+    - name: runnerEnded
+      expression: >-
+        variables.runnerConditions.filter(c, (c.type == "Complete" || c.type == "Failed") && c.status == "True")
+    - name: runnerComplete
+      expression: variables.runnerEnded.exists(c, c.type == "Complete")
+    - name: runnerFailed
+      expression: variables.runnerEnded.exists(c, c.type == "Failed")
+    - name: metering
+      expression: >-
+        variables.runMatches && variables.runNamespace.?metadata.annotations[?"krateo.io/chart-metering"].orValue("host") == "adapter" ? "adapter" : "host"
+    # THE VERDICT SEAM: the platform verdict Job's result ConfigMap. It counts only when it echoes this run and blueprint.
+    - name: verdictInput
+      expression: >-
+        variables.runId != "" ? dyn(resource.Get("v1", "configmaps", {{ .Values.verdict.resultNamespace | quote }}, "sandbox-verdict-" + variables.runId)) : null
+    - name: verdictMatches
+      expression: >-
+        variables.verdictInput != null && has(variables.verdictInput.data)
+        && variables.verdictInput.data.?runId.orValue("") == variables.runId
+        && variables.verdictInput.data.?blueprint.orValue("") == variables.blueprint
+    - name: verdict
+      expression: >-
+        variables.verdictMatches ? string(variables.verdictInput.data.?verdict.orValue("")) : ""
+    # The reason words of a failing verdict, only when they are a plain token body; otherwise the token is verdict:fail.
+    - name: words
+      expression: >-
+        variables.verdictMatches ? string(variables.verdictInput.data.?reason.orValue("")) : ""
+    - name: validWords
+      expression: >-
+        variables.words != "" && size(variables.words) <= 113 && variables.words.matches("^[a-z0-9][a-z0-9,-]*$")
+    - name: jobPods
+      expression: >-
+        dyn(resource.List("v1", "pods", {{ $sbx | quote }}).items).filter(p, p.?metadata.labels[?"job-name"].orValue("") == "sandbox-runner-" + variables.runId)
+    - name: runnerReason
+      expression: >-
+        size(variables.jobPods) > 0 ? variables.jobPods[0].?metadata.annotations[?"krateo.io/sandbox-reason"].orValue("") : ""
+    # A runner can only report what the runner reports: preflight:* and install:*. verdict:* is the platform's, never the runner's.
+    - name: reason
+      expression: >-
+        variables.runnerEnded.exists(c, c.type == "Failed" && c.?reason.orValue("") == "DeadlineExceeded") ? "deadline-exceeded"
+        : variables.runnerFailed
+          ? (variables.runnerReason == "" ? "runner-failed"
+            : variables.runnerReason.matches("^(preflight|install):[a-z0-9:._/,-]{0,110}$") ? variables.runnerReason : "reason-malformed")
+        : !variables.runnerComplete || !variables.complete || variables.metering == "host" || variables.verdict != "fail" ? "verdict-unavailable"
+        : variables.validWords ? "verdict:" + variables.words
+        : "verdict:fail"
+    - name: passed
+      expression: >-
+        variables.runnerComplete && variables.complete
+        && (variables.metering == "host" ? variables.verdict == "install-only" : variables.verdict == "pass")
+    - name: lastTest
+      expression: >-
+        variables.passed
+        ? (variables.metering == "host" ? "Passed (install-only);" : "Passed;") + variables.runId + ";" + variables.finishedAt
+        : "Failed;" + variables.runId + ";" + variables.finishedAt + ";" + variables.reason
+    # The first result of a run wins.
+    - name: rollout
+      expression: >-
+        dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }}))
+    - name: alreadyWritten
+      expression: >-
+        variables.rollout != null && has(variables.rollout.data)
+        && variables.rollout.data[?variables.blueprint + ".last-test"].orValue("").contains(";" + variables.runId + ";")
+    - name: write
+      expression: >-
+        variables.runMatches && variables.digest != "" && variables.finishedAt != "" && !variables.alreadyWritten
+{{- else }}
     # THE VERDICT SEAM. Replaced by the telemetry verdict of the run in the next layer.
     - name: verdictInput
       expression: >-
@@ -130,6 +226,7 @@ spec:
     - name: write
       expression: >-
         variables.runMatches && variables.digest != "" && variables.finishedAt != ""
+{{- end }}
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:

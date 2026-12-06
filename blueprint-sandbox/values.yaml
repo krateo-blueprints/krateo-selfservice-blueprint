@@ -113,6 +113,20 @@ verdict:
   startAfterSeconds: 600
   observationSeconds: 300
   settleSeconds: 120
+  # real runner: the verdict Job (docs/blueprint-sandbox.md, "The verdict Job"). It runs in `namespace`, which must be the
+  # namespace of Secret endpointSecret (keys server-url, username, password: the ClickHouse user sandbox-reader, rendered
+  # by krateo-observability), because the Secret is mounted into the Job: no copy of the login exists anywhere else, and
+  # the Job's account holds no Secret permission. It writes ConfigMap sandbox-verdict-<runId> into resultNamespace, a
+  # platform namespace this chart creates and nobody but the verdict account can write.
+  namespace: krateo-system
+  endpointSecret: clickhouse-sandbox-endpoint
+  resultNamespace: krateo-sandbox-verdict
+  # One call to /sandbox-verdict is cut after callTimeoutSeconds; `attempts` calls are made, retrySeconds apart.
+  callTimeoutSeconds: 15
+  attempts: 3
+  retrySeconds: 20
+  # The Job waits for the runner Job to end; its own hard deadline is activeDeadlineSeconds + this.
+  jobGraceSeconds: 300
 
 # real runner: the NetworkPolicies. Every CIDR is a value and none has a default: the right ranges are the cluster's.
 #   dnsNamespace, dnsPodLabels  where the cluster DNS pods are (a run namespace may reach them on port 53).

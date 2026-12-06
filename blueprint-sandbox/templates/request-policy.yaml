@@ -23,6 +23,7 @@ The name run-<blueprint> is the lock: a second request for the same blueprint is
 Fail closed: failurePolicy Fail.
 */}}
 {{- $sbx := .Values.sandboxNamespace }}
+{{- $real := eq .Values.runner.mode "real" }}
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:
@@ -77,6 +78,15 @@ spec:
     - name: url
       expression: >-
         "chart.url" in variables.recordData ? string(variables.recordData["chart.url"]) : ""
+{{- if $real }}
+    # How the blueprint is metered (absent means host) and what it declares, from its record: the real run reads both.
+    - name: metering
+      expression: >-
+        "chart.metering" in variables.recordData && string(variables.recordData["chart.metering"]) == "adapter" ? "adapter" : "host"
+    - name: usage
+      expression: >-
+        "chart.usage" in variables.recordData ? string(variables.recordData["chart.usage"]) : ""
+{{- end }}
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:
@@ -89,6 +99,10 @@ spec:
                 "krateo.io/chart-digest": variables.digest,
                 "krateo.io/chart-version": variables.version,
                 "krateo.io/chart-url": variables.url
+{{- if $real }},
+                "krateo.io/chart-metering": variables.metering,
+                "krateo.io/chart-usage": variables.usage
+{{- end }}
               }
             }
           }
@@ -160,6 +174,14 @@ spec:
     - name: url
       expression: >-
         "chart.url" in variables.recordData ? string(variables.recordData["chart.url"]) : ""
+{{- if $real }}
+    - name: metering
+      expression: >-
+        "chart.metering" in variables.recordData && string(variables.recordData["chart.metering"]) == "adapter" ? "adapter" : "host"
+    - name: usage
+      expression: >-
+        "chart.usage" in variables.recordData ? string(variables.recordData["chart.usage"]) : ""
+{{- end }}
     - name: validated
       expression: >-
         variables.digest.matches("^sha256:[a-f0-9]{64}$") && variables.version != ""
@@ -177,7 +199,13 @@ spec:
         variables.labels.map(k, k).filter(k, k.contains("krateo.io/") || k.contains("cleanup.kyverno.io/")).sort() == ["cleanup.kyverno.io/ttl"]
         && string(variables.labels["cleanup.kyverno.io/ttl"]) == {{ .Values.ttl | quote }}
         && variables.annotations.map(k, k).filter(k, k.contains("krateo.io/")).sort()
+{{- if $real }}
+           == ["krateo.io/chart-digest", "krateo.io/chart-metering", "krateo.io/chart-url", "krateo.io/chart-usage", "krateo.io/chart-version", "krateo.io/requested-by"]
+        && string(variables.annotations["krateo.io/chart-metering"]) == variables.metering
+        && string(variables.annotations["krateo.io/chart-usage"]) == variables.usage
+{{- else }}
            == ["krateo.io/chart-digest", "krateo.io/chart-url", "krateo.io/chart-version", "krateo.io/requested-by"]
+{{- end }}
         && string(variables.annotations["krateo.io/requested-by"]) == request.userInfo.username
         && string(variables.annotations["krateo.io/chart-digest"]) == variables.digest
         && string(variables.annotations["krateo.io/chart-version"]) == variables.version

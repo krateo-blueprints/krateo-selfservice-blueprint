@@ -94,3 +94,26 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadMeteringAndDeclared(t *testing.T) {
+	c, err := load(goodEnv())
+	if err != nil || c.Metering != "host" || c.Declared != "" {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	env := goodEnv()
+	env["METERING"] = "adapter"
+	env["SANDBOX_DECLARED"] = `[{"name":"a","unit":"u","kind":"gauge"}]`
+	c, err = load(env)
+	if err != nil || c.Metering != "adapter" || c.Declared != env["SANDBOX_DECLARED"] {
+		t.Fatalf("adapter: %+v %v", c, err)
+	}
+	env["METERING"] = "both"
+	if _, err = load(env); err == nil || !strings.Contains(err.Error(), "METERING must be adapter or host") {
+		t.Errorf("a bad metering must be refused: %v", err)
+	}
+	env["METERING"] = "host"
+	env["SANDBOX_DECLARED"] = strings.Repeat("x", 65537)
+	if _, err = load(env); err == nil {
+		t.Error("an oversize declared must be refused")
+	}
+}

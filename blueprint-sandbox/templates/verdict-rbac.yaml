@@ -1,0 +1,79 @@
+{{- /*
+The verdict Job's account and what it may do (real mode only; docs/blueprint-sandbox.md, "The verdict Job").
+
+The Job runs in {{ .Values.verdict.namespace }} as ServiceAccount sandbox-verdict. The ClickHouse login (Secret
+{{ .Values.verdict.endpointSecret }}) is MOUNTED into the Job, so the account holds no Secret permission at all: it cannot read that
+Secret or any other through the API. It holds exactly two namespaced grants, and no ClusterRole:
+
+  {{ .Values.sandboxNamespace }}   Role sandbox-verdict-runner-status   get Jobs, to see when a runner Job ends
+  {{ .Values.verdict.resultNamespace }}   Role sandbox-verdict-result         create ConfigMaps, to write sandbox-verdict-<runId>
+
+{{ .Values.verdict.resultNamespace }} is a platform namespace this chart creates and keeps. The approvers' Role (rbac.yaml) is in
+{{ .Values.sandboxNamespace }} only, no tenant or runner account has a binding there, so nobody but this account can create or
+change a result. There is no update and no delete verb: a result is written once, and the Kyverno TTL label removes it.
+*/}}
+{{- if eq .Values.runner.mode "real" }}
+{{- $v := .Values.verdict }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $v.resultNamespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-sandbox
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sandbox-verdict
+  namespace: {{ $v.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-verdict-runner-status
+  namespace: {{ .Values.sandboxNamespace }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sandbox-verdict-runner-status
+  namespace: {{ .Values.sandboxNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sandbox-verdict-runner-status
+subjects:
+  - kind: ServiceAccount
+    name: sandbox-verdict
+    namespace: {{ $v.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-verdict-result
+  namespace: {{ $v.resultNamespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sandbox-verdict-result
+  namespace: {{ $v.resultNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sandbox-verdict-result
+subjects:
+  - kind: ServiceAccount
+    name: sandbox-verdict
+    namespace: {{ $v.namespace }}
+{{- end }}

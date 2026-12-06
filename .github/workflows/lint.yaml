@@ -161,9 +161,10 @@ jobs:
           if bounded "${ref%i}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml"; then echo "::error::the boundary check matched ${ref%i} inside ${ref}"; exit 1; fi
           if grep -q 'blueprint-sandbox-runner' "$RUNNER_TEMP/blueprint-sandbox.yaml"; then echo "::error::the default render must run the stub, not the real runner"; exit 1; fi
           # Real mode: the shared runner ServiceAccount and its RoleBinding are gone (the run policy generates one account per
-          # run), and the runner's own NetworkPolicy is there: 19 - 1 - 1 + 1.
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 18 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 18"; exit 1; }
-          for kind in NetworkPolicy:1 ServiceAccount:0 RoleBinding:1 Role:2 ClusterRole:3 GeneratingPolicy:1; do
+          # run), the runner's own NetworkPolicy is there, and the verdict Job's account is: 19 - 1 - 1 + 1, then + Namespace
+          # (the result namespace), ServiceAccount, 2 Roles, 2 RoleBindings.
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 24 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 24"; exit 1; }
+          for kind in NetworkPolicy:1 ServiceAccount:1 RoleBinding:3 Role:4 ClusterRole:3 GeneratingPolicy:1 Namespace:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = "${kind##*:}" ] || { echo "::error::blueprint-sandbox in real mode renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
           # Real mode needs the API server's and the denied ranges: no default has an address, so it refuses without them.

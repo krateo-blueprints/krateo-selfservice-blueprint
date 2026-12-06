@@ -224,6 +224,7 @@ tests:
             - expression: generator.Apply(variables.ns, variables.inNamespace)
             - expression: generator.Apply("krateo-sandbox", variables.runnerAccess)
             - expression: generator.Apply("krateo-sandbox", variables.job)
+            - expression: generator.Apply("krateo-system", variables.verdictJob)
 
   - it: runs the Job as that account and binds the run namespace's role to it, not to a shared account
     template: templates/run-policy.yaml
