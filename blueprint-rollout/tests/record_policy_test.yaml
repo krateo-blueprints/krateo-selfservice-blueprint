@@ -75,10 +75,13 @@ tests:
           pattern: 'chart\.by must be the username of the person submitting this version\.'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: 'chart\.by and chart\.at change only together with chart\.version, chart\.digest or chart\.metering\.'
+          pattern: 'chart\.by and chart\.at change only together with chart\.version, chart\.digest, chart\.metering or chart\.usage\.'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'chart\.metering must be adapter or host\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.usage must be a compact JSON array of 1 to 200 \{\\"name\\",\\"unit\\",\\"kind\\"\} objects \(kind gauge, capacity or counter\)\.'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'the sandbox test has not passed for this digest \(last-test Passed and tested-digest equal to the approved digest are required\)\.'
@@ -121,3 +124,24 @@ tests:
       reservedNames: snowplow
     asserts:
       - failedTemplate: {}
+
+  - it: treats chart.usage as part of a submission and checks its shape
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verChanged")].expression
+          pattern: 'variables\.old\["chart\.usage"\] != variables\.new\["chart\.usage"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '\(!variables\.usageOk'
+      - matchRegex:
+          path: spec.variables[?(@.name == "new")].expression
+          pattern: '"chart\.usage": "chart\.usage" in variables\.newData'
+      - matchRegex:
+          path: spec.variables[?(@.name == "usageShape")].expression
+          pattern: 'gauge\|capacity\|counter'
+      - matchRegex:
+          path: spec.variables[?(@.name == "usageOk")].expression
+          pattern: 'split\(\"\},\{\"\)\.size\(\) <= 200'
+      - matchRegex:
+          path: spec.variables[?(@.name == "usagePiece")].expression
+          pattern: '\{1,128\}.*\{1,32\}'
