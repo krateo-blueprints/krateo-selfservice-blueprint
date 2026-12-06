@@ -13,6 +13,11 @@ Keys (all strings):
                                          (Chart.yaml annotation krateo.io/metering), written with the other chart.*
                                          keys by the portal's resolve step; treated exactly like chart.version and
                                          chart.digest (rules 8, 9, 10: a change is a new submission)
+  chart.usage                            the metrics the chart declares (Chart.yaml annotation krateo.io/usage), written
+                                         by the portal's resolve step with the other chart.* keys: a JSON array of
+                                         {"name","unit","kind"}, compact, keys in that order, 1 to 200 entries (absent
+                                         means none declared); treated exactly like chart.metering (rules 8, 9, 10: a
+                                         change is a new submission); its shape is rule 22
   chart.by chart.at                      who submitted the current chart.version/chart.digest and when; written
                                          with them, never alone; chart.by is the requester (on CREATE: registered.by)
   registered.by registered.at            written once, at CREATE; registered.by is the requester
@@ -20,6 +25,9 @@ Keys (all strings):
                                          written together; validated.by is the requester
   approved.by approved.at approved.version approved.digest
                                          written together on UPDATE by an approver other than chart.by
+  approved.usage                         written with them, equal to chart.usage at approval time (absent on both
+                                         sides means no declaration); the declaration the sandbox verdict was judged
+                                         against
   approved.metering                      written with them, equal to chart.metering at approval time (absent means
                                          host on both sides); the mode billing follows
 
@@ -31,9 +39,9 @@ Rules, in the order a violation is reported (the first wins):
    5  CREATE: chart.at is present
    6  CREATE: no approved.* (an approval needs an existing, validated record)
    7  UPDATE: registered.by, registered.at and chart.url are not changed or removed
-   8  UPDATE: when chart.version, chart.digest or chart.metering changes, chart.by is the requester
-   9  UPDATE: when chart.version, chart.digest or chart.metering changes, chart.at is set to a new value
-  10  UPDATE: chart.by and chart.at change only together with chart.version, chart.digest or chart.metering
+   8  UPDATE: when chart.version, chart.digest, chart.metering or chart.usage changes, chart.by is the requester
+   9  UPDATE: when chart.version, chart.digest, chart.metering or chart.usage changes, chart.at is set to a new value
+  10  UPDATE: chart.by and chart.at change only together with chart.version, chart.digest, chart.metering or chart.usage
   11  validated.* is written together (all four, or untouched)
   12  validated.by is the requester
   13  approved.* is written together (all four, never removed)
@@ -45,6 +53,14 @@ Rules, in the order a violation is reported (the first wins):
   20  approved.metering changes only together with an approval
   21  an approval carries the submission's metering: approved.metering = chart.metering (absent means host on both
       sides), as approved.digest = chart.digest. Billing follows what was approved, never a pending submission
+  22  chart.usage, when present, is a compact JSON array of 1 to 200 {"name","unit","kind"} objects: name
+      [a-z0-9._-]{1,128}, unit [A-Za-z0-9._/%{}-]{1,32}, kind gauge, capacity or counter; sorted by name
+      ascending (byte order) with no name twice, so a declaration has exactly one valid string
+  23  approved.usage, when present, has the same shape
+  24  approved.usage changes only together with an approval
+  25  an approval carries the submission's usage: approved.usage = chart.usage (absent on both sides is equal), as
+      approved.digest = chart.digest. A later change to chart.usage is a new submission (rules 8 to 10) that leaves
+      approved.usage as it was until a new approval, as for approved.metering
   18  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
       <name>.last-test Passed and <name>.tested-digest = approved.digest
 
@@ -61,7 +77,12 @@ templates/approver-rbac.yaml, and Kyverno's admission controller needs `get` on 
 {{- $regKeys := list "registered.by" "registered.at" "chart.url" }}
 {{- $valKeys := list "validated.version" "validated.digest" "validated.by" "validated.at" }}
 {{- $appKeys := list "approved.by" "approved.at" "approved.version" "approved.digest" }}
-{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering" "approved.metering") $regKeys $valKeys $appKeys }}
+{{- /* RE2 refuses nested bounded repeats whose product passes 1000, so the shape is two checks: the structure with
+unbounded counts, then the bounds on each entry (split at "},{": a comma is not in any allowed unit character) */ -}}
+{{- $usageEntry := `\{"name":"[a-z0-9._-]+","unit":"[A-Za-z0-9._/%{}-]+","kind":"(gauge|capacity|counter)"\}` }}
+{{- $usageRe := printf `^\[%s(,%s)*\]$` $usageEntry $usageEntry }}
+{{- $usagePiece := `^\{?"name":"[a-z0-9._-]{1,128}","unit":"[A-Za-z0-9._/%{}-]{1,32}","kind":"(gauge|capacity|counter)"\}?$` }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering" "chart.usage" "approved.metering" "approved.usage") $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -140,6 +161,34 @@ spec:
         {{ $k | quote }}: {{ $k | quote }} in variables.newData ? string(variables.newData[{{ $k | quote }}]) : "",
 {{- end }}
         })
+    - name: usageShape
+      expression: >-
+        {{ $usageRe | quote }}
+    - name: usagePiece
+      expression: >-
+        {{ $usagePiece | quote }}
+    - name: usageParts
+      expression: >-
+        variables.new["chart.usage"].matches(variables.usageShape) ? variables.new["chart.usage"].substring(1, size(variables.new["chart.usage"]) - 1).split("},{") : []
+    - name: usageNames
+      expression: >-
+        variables.usageParts.map(p, p.split("\"")[3])
+    - name: usageOk
+      expression: >-
+        variables.new["chart.usage"] == "" || (size(variables.usageParts) > 0 && size(variables.usageParts) <= 200
+        && variables.usageParts.all(p, p.matches(variables.usagePiece))
+        && variables.usageNames.all(i, n, i == 0 || variables.usageNames[i - 1] < n))
+    - name: appUsageParts
+      expression: >-
+        variables.new["approved.usage"].matches(variables.usageShape) ? variables.new["approved.usage"].substring(1, size(variables.new["approved.usage"]) - 1).split("},{") : []
+    - name: appUsageNames
+      expression: >-
+        variables.appUsageParts.map(p, p.split("\"")[3])
+    - name: appUsageOk
+      expression: >-
+        variables.new["approved.usage"] == "" || (size(variables.appUsageParts) > 0 && size(variables.appUsageParts) <= 200
+        && variables.appUsageParts.all(p, p.matches(variables.usagePiece))
+        && variables.appUsageNames.all(i, n, i == 0 || variables.appUsageNames[i - 1] < n))
     - name: regChanged
       expression: >-
         {{ $regKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
@@ -148,6 +197,7 @@ spec:
         ["chart.version","chart.digest"].exists(k, variables.old[k] != variables.new[k])
         || (variables.old["chart.metering"] == "" ? "host" : variables.old["chart.metering"])
         != (variables.new["chart.metering"] == "" ? "host" : variables.new["chart.metering"])
+        || variables.old["chart.usage"] != variables.new["chart.usage"]
     - name: subChanged
       expression: >-
         ["chart.by","chart.at"].exists(k, variables.old[k] != variables.new[k])
@@ -165,12 +215,19 @@ spec:
         {{ $appKeys | toJson }}.exists(k, variables.new[k] == "")
     - name: appAny
       expression: >-
-        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != ""
+        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != "" || variables.new["approved.usage"] != ""
     # Absent means host, so absent and host are the same value.
     - name: appMetChanged
       expression: >-
         (variables.old["approved.metering"] == "" ? "host" : variables.old["approved.metering"])
         != (variables.new["approved.metering"] == "" ? "host" : variables.new["approved.metering"])
+    # An absent usage is the empty string on both sides: no declaration is approved as no declaration.
+    - name: appUseChanged
+      expression: >-
+        variables.old["approved.usage"] != variables.new["approved.usage"]
+    - name: appUseBound
+      expression: >-
+        variables.new["approved.usage"] == variables.new["chart.usage"]
     - name: appMetBound
       expression: >-
         (variables.new["approved.metering"] == "" ? "host" : variables.new["approved.metering"])
@@ -207,15 +264,23 @@ spec:
         + (!variables.isCreate && variables.verChanged && (variables.new["chart.at"] == "" || variables.new["chart.at"] == variables.old["chart.at"])
         ? ["09\u0001blueprint-rollout: " + variables.name + ": chart.at must be set to the time this version is submitted."] : [])
         + (!variables.isCreate && !variables.verChanged && variables.subChanged
-        ? ["10\u0001blueprint-rollout: " + variables.name + ": chart.by and chart.at change only together with chart.version, chart.digest or chart.metering."] : [])
+        ? ["10\u0001blueprint-rollout: " + variables.name + ": chart.by and chart.at change only together with chart.version, chart.digest, chart.metering or chart.usage."] : [])
         + (variables.new["chart.metering"] != "" && !(variables.new["chart.metering"] in ["adapter", "host"])
         ? ["19\u0001blueprint-rollout: " + variables.name + ": chart.metering must be adapter or host."] : [])
+        + (!variables.usageOk
+        ? ["22\u0001blueprint-rollout: " + variables.name + ": chart.usage must be a compact JSON array of 1 to 200 {\"name\",\"unit\",\"kind\"} objects (kind gauge, capacity or counter), sorted by name with no name twice."] : [])
         + (variables.new["approved.metering"] != "" && !(variables.new["approved.metering"] in ["adapter", "host"])
         ? ["19\u0001blueprint-rollout: " + variables.name + ": approved.metering must be adapter or host."] : [])
         + (!variables.isCreate && variables.appMetChanged && !variables.appChanged
         ? ["20\u0001blueprint-rollout: " + variables.name + ": approved.metering changes only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.appMetBound
         ? ["21\u0001blueprint-rollout: " + variables.name + ": approved.metering must be the chart.metering of the version approved (absent means host)."] : [])
+        + (!variables.appUsageOk
+        ? ["23\u0001blueprint-rollout: " + variables.name + ": approved.usage must be a compact JSON array of 1 to 200 {\"name\",\"unit\",\"kind\"} objects (kind gauge, capacity or counter), sorted by name with no name twice."] : [])
+        + (!variables.isCreate && variables.appUseChanged && !variables.appChanged
+        ? ["24\u0001blueprint-rollout: " + variables.name + ": approved.usage changes only together with an approval."] : [])
+        + (variables.appChanged && !variables.appMissing && !variables.appUseBound
+        ? ["25\u0001blueprint-rollout: " + variables.name + ": approved.usage must be the chart.usage of the version approved (absent means none)."] : [])
         + (variables.valChanged && variables.valMissing
         ? ["11\u0001blueprint-rollout: " + variables.name + ": validated.version, validated.digest, validated.by and validated.at are written together."] : [])
         + (variables.valChanged && !variables.valMissing && variables.new["validated.by"] != variables.user
