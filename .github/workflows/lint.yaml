@@ -48,6 +48,50 @@ jobs:
           export SCRATCH="$(mktemp -d)"
           bash blueprint-sandbox/hack/kind-l1.sh
 
+  # The verdict path of real mode, live (blueprint-sandbox/hack/kind-l2.sh): the narrow Kyverno grants, the verdict Job in its
+  # own namespace, the platform's ClickHouse fixture (pinned by commit, as in blueprint-sandbox-runner.yaml) in the cluster, and
+  # the Passed, Failed (with a reason) and Passed (install-only) results. The runner image is a CI-built stand-in that is never
+  # pushed. Not run on a developer machine.
+  blueprint-sandbox-verdict-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      FIXTURE_SHA: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
+      CLICKHOUSE_IMAGE: clickhouse/clickhouse-server:26.10.3.7
+      # A local repository name: the stand-in is loaded into kind, never pulled or pushed.
+      STANDIN_REPO: bpsbx-runner-standin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout the ClickHouse fixture at its pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: krateo-platformops/observability
+          ref: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
+          path: observability-fixture
+          sparse-checkout: tests/fixtures/sandbox-verdict-clickhouse
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Build the stand-in runner image (not pushed)
+        run: |
+          set -euo pipefail
+          [ "$(git -C observability-fixture rev-parse HEAD)" = "${FIXTURE_SHA}" ] || { echo "::error::the fixture is not at ${FIXTURE_SHA}"; exit 1; }
+          docker build -t "${STANDIN_REPO}:0.0.0-ci" -f blueprint-sandbox/hack/l2-standin/Dockerfile blueprint-sandbox-runner
+
+      - name: blueprint-sandbox verdict path live (hack/kind-l2.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          export FIXTURE_DIR="$PWD/observability-fixture/tests/fixtures/sandbox-verdict-clickhouse"
+          bash blueprint-sandbox/hack/kind-l2.sh
+
   lint:
     runs-on: ubuntu-latest
     steps:
