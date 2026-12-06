@@ -10,7 +10,9 @@
 # trial_exhausted`; standard under -> no field; standard over -> monthly_limit + suspended_until; showback
 # down -> nothing changes and an Event is raised; simulated window rollover (the reaper's injectable clock,
 # CREDIT_NOW) -> the field is removed; upgrade trial -> standard -> fresh window, field removed. The reaper
-# must never touch a key Secret (their UIDs are compared). Secret CONTENT is never read or printed.
+# must never touch a key Secret (their UIDs are compared). An admin allowance override (ConfigMap
+# tenant-credit-allowances, keyed by owner) suspends a tenant far under the plan allowance while an identical tenant
+# without an entry stays active; deleting the entry restores it. Secret CONTENT is never read or printed.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 NS=krateo-system
@@ -175,6 +177,30 @@ kubectl -n $NS patch configmap tenant-plans --type merge -p '{"data":{"tenant-tr
 wait_for 60 '[ "$(sfield tenant-trial-t plan)" = standard ] && [ "$(sfield tenant-trial-t state)" = active ]'
 num_eq "$(sfield tenant-trial-t spentUsd)" 0 || fail "trial spend carried over"
 meta_has tenant-trial-t acme 'has("suspended") | not' || fail "field not removed after upgrade: $(keymeta tenant-trial-t acme)"
+
+echo "== G admin allowance override: one tenant with a tiny override is suspended, a twin without one is not"
+# tenant-ovr-t (owner dave) has an entry of 0.05 USD in krateo-system/tenant-credit-allowances; tenant-ctl-t (owner erin) has none.
+# Both trials get the same seeded spend (1.0 USD), far under the 7.5 plan allowance and far over 0.05.
+for t in ovr-t:dave ctl-t:erin; do
+  IFS=: read -r short owner <<<"$t"; ns="tenant-$short"
+  kubectl create namespace "$ns"; kubectl label namespace "$ns" krateo.io/tenant=true "krateo.io/tenant-user=$owner"
+done
+BASE="$(( $(date -u +%s) / 300 * 300 ))"   # windows after the new tenants' signup, before the reaper clock (D moved it +40 days)
+addspend dave 1.0; addspend erin 1.0
+kubectl -n $NS create configmap tenant-credit-allowances --from-literal=dave=0.05
+wait_for 60 '[ "$(sfield tenant-ovr-t state)" = suspended ]'
+[ "$(sfield tenant-ovr-t reason)" = trial_exhausted ] || fail "override tenant reason"
+[ "$(sfield tenant-ovr-t allowanceSource)" = override ] || fail "override tenant source: $(state tenant-ovr-t)"
+num_eq "$(sfield tenant-ovr-t allowanceUsd)" 0.05 || fail "override tenant allowance $(sfield tenant-ovr-t allowanceUsd) != 0.05"
+wait_for 60 '[ "$(sfield tenant-ctl-t state)" = active ]'
+[ "$(sfield tenant-ctl-t allowanceSource)" = plan ] || fail "control tenant source: $(state tenant-ctl-t)"
+num_eq "$(sfield tenant-ctl-t allowanceUsd)" 7.5 || fail "control tenant allowance $(sfield tenant-ctl-t allowanceUsd) != 7.5"
+num_eq "$(sfield tenant-ctl-t spentUsd)" 1 || fail "control tenant spend $(sfield tenant-ctl-t spentUsd) != 1"
+meta_has tenant-ovr-t ovr '.suspended == "trial_exhausted" and .owner == "dave"' || fail "override tenant's key not suspended: $(keymeta tenant-ovr-t ovr)"
+meta_has tenant-ctl-t ctl '(has("suspended") | not) and .owner == "erin"' || fail "control tenant's key: $(keymeta tenant-ctl-t ctl)"
+echo "== G2 removing the override restores the plan allowance"
+kubectl -n $NS delete configmap tenant-credit-allowances
+wait_for 60 '[ "$(sfield tenant-ovr-t state)" = active ] && [ "$(sfield tenant-ovr-t allowanceSource)" = plan ]'
 
 echo "== F the reaper never touched a key Secret"
 [ "$(uid acme-llm-client-key)" = "$UID_ACME" ] && [ "$(uid globex-llm-client-key)" = "$UID_GLOBEX" ] || fail "a key Secret was recreated"
