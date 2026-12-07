@@ -48,6 +48,12 @@ type Config struct {
 
 	// PlainHTTPRegistries are registry hosts reached over plain HTTP. Empty except in the CI end to end test.
 	PlainHTTPRegistries []string
+
+	// Metering is adapter or host (host when the platform stamps nothing). Declared is the blueprint's declared metrics
+	// exactly as the platform stamped them (JSON), empty when it declares none. Both are recorded in the descriptor; the
+	// platform's verdict Job, not the runner, uses them to ask for the verdict.
+	Metering string
+	Declared string
 }
 
 // Load validates the environment returned by getenv.
@@ -122,6 +128,19 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, errors.New("SANDBOX_DEADLINE is not RFC 3339"))
 		}
 		c.Deadline = t.UTC()
+	}
+	c.Metering = "host"
+	switch m := getenv("METERING"); m {
+	case "adapter":
+		c.Metering = "adapter"
+	case "", "host":
+	default:
+		errs = append(errs, errors.New("METERING must be adapter or host"))
+	}
+	if v := getenv("SANDBOX_DECLARED"); len(v) > 65536 {
+		errs = append(errs, errors.New("SANDBOX_DECLARED is over 64 KiB"))
+	} else {
+		c.Declared = v
 	}
 	if v := getenv("PLAIN_HTTP_REGISTRIES"); v != "" {
 		for _, h := range strings.Split(v, ",") {

@@ -9,6 +9,7 @@
 #   - krateo-system ConfigMaps, which tenants cannot read or edit:
 #       tenant-plans       <namespace>: trial | standard   (per-tenant overrides, admin-written)
 #       tenant-onboarding  default-llm-plan, trial-duration-hours   (deploy-time config)
+#       tenant-credit-allowances  <owner>: "<usd>"   (credits only: per-owner LLM allowance override)
 #   - otherwise the plan is trial with no length, i.e. no expiry.
 # They are not stamped on a Kyverno-generated namespace on purpose: onboarding generates it
 # with synchronize: true, which rewrites its metadata on every sync.
@@ -65,6 +66,9 @@ reconcile(){
     echo "[reap] ERROR listing SelfserviceKrateo: $(cat "$TMP/err")" >&2; return 1
   fi
   configmap tenant-onboarding && configmap tenant-plans && configmap trial-ledger || return 1
+  # Admin allowance overrides, keyed by owner (credits only). Missing = none; any other read error fails the pass.
+  rm -f "$TMP/cm-tenant-credit-allowances.json"
+  if [ "$CREDITS" = 1 ]; then configmap tenant-credit-allowances || return 1; fi
   rm -f "$TMP/credit-in.json"
   # Python does the date math and emits, per trial namespace to tear down, one line:
   #   TEARDOWN <ns> <cr>:<cluster> <cr>:<cluster> ...
@@ -143,7 +147,8 @@ for n in load("ns").get("items",[]):
         emit(ns,"EXPIRED %.2fh ago" % ((now-exp).total_seconds()/3600))
 if os.environ.get("CREDITS")=="1":
     rows=[r for r in credit_rows if r["namespace"] not in torn]
-    json.dump({"namespaces":[n["metadata"]["name"] for n in load("ns").get("items",[])],"rows":rows},open(f"{tmp}/credit-in.json","w"))
+    allow=data("cm-tenant-credit-allowances") if os.path.exists(f"{tmp}/cm-tenant-credit-allowances.json") else {}
+    json.dump({"namespaces":[n["metadata"]["name"] for n in load("ns").get("items",[])],"rows":rows,"allowances":allow},open(f"{tmp}/credit-in.json","w"))
 PY
       [ "$verb" = "TEARDOWN" ] || continue
       [ "$pairs" = "-" ] && pairs=""

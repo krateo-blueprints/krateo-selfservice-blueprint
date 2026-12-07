@@ -79,6 +79,7 @@ func TestTokens(t *testing.T) {
 		{NotFound(nil), "preflight:pull:digest-not-found"},
 		{Moved(nil), "preflight:digest-moved"},
 		{Mismatch(nil), "preflight:name-mismatch"},
+		{NotChart(nil), "preflight:not-a-chart"},
 		{Helm(nil), "install:helm-failed"},
 		{Values(ValuesSchema, nil), "preflight:sandbox-values:schema"},
 		{Values(ValuesNotYAML, nil), "preflight:sandbox-values:not-yaml"},

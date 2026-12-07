@@ -400,7 +400,7 @@ func TestPreflightRefusalsInstallNothing(t *testing.T) {
 			"preflight:cluster-scoped:namespace/sneaky"},
 		{"name differs from the URL", chartSpec{name: "other", templates: map[string]string{"d.yaml": deployTpl}}, "preflight:name-mismatch"},
 		{"version differs from the record", chartSpec{version: "9.9.9", templates: map[string]string{"d.yaml": deployTpl}}, "preflight:name-mismatch"},
-		{"library chart", chartSpec{typ: "library", templates: map[string]string{"d.yaml": deployTpl}}, "preflight:name-mismatch"},
+		{"library chart", chartSpec{typ: "library", templates: map[string]string{"d.yaml": deployTpl}}, "preflight:not-a-chart"},
 		{"values not yaml", chartSpec{templates: map[string]string{"d.yaml": deployTpl}, hasSandbox: true, sandboxValues: "a: [1, 2\n"}, "preflight:sandbox-values:not-yaml"},
 		{"values not a map", chartSpec{templates: map[string]string{"d.yaml": deployTpl}, hasSandbox: true, sandboxValues: "- a\n- b\n"}, "preflight:sandbox-values:not-a-map"},
 		{"values a scalar", chartSpec{templates: map[string]string{"d.yaml": deployTpl}, hasSandbox: true, sandboxValues: "just text\n"}, "preflight:sandbox-values:not-a-map"},
@@ -454,7 +454,7 @@ func TestPullFailures(t *testing.T) {
 	}{
 		{"blueprint digest not found", func(h *harness) { h.puller.errs[bpURL] = reason.NotFound(nil) }, "preflight:pull:digest-not-found", false},
 		{"blueprint digest moved", func(h *harness) { h.puller.errs[bpURL] = reason.Moved(nil) }, "preflight:digest-moved", false},
-		{"blueprint is not a chart", func(h *harness) { h.puller.charts[bpURL] = []byte("not a gzip") }, "preflight:name-mismatch", false},
+		{"blueprint is not a chart", func(h *harness) { h.puller.charts[bpURL] = []byte("not a gzip") }, "preflight:not-a-chart", false},
 		{"collector digest moved", func(h *harness) { h.puller.errs[colURL] = reason.Moved(nil) }, "preflight:digest-moved", false},
 		{"collector digest not found", func(h *harness) { h.puller.errs[colURL] = reason.NotFound(nil) }, "preflight:pull:digest-not-found", false},
 		{"transient registry fault is not a reason", func(h *harness) { h.puller.errs[bpURL] = errors.New("registry 503") }, "", true},

@@ -198,20 +198,22 @@ tests:
           path: spec.variables[?(@.name == "job")].expression
           pattern: '"runAsNonRoot": true, "runAsUser": dyn\(100\)'
 
-  - it: keeps the shared service account until the per-run one lands, and the same three generation scopes
+  - it: in real mode runs as the run's own service account, with the same scopes plus the one that creates it
     template: templates/run-policy.yaml
     set:
       runner.mode: real
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "job")].expression
-          pattern: '"serviceAccountName": "sandbox-runner"'
+          pattern: '"serviceAccountName": "sandbox-runner-" \+ variables.runId'
       - equal:
           path: spec.generate
           value:
             - expression: generator.Apply("", variables.namespace)
             - expression: generator.Apply(variables.ns, variables.inNamespace)
+            - expression: generator.Apply("krateo-sandbox", variables.runnerAccess)
             - expression: generator.Apply("krateo-sandbox", variables.job)
+            - expression: generator.Apply("krateo-sandbox-verdict", variables.verdictJob)
 
   - it: in real mode the stubbed verdict is still the verdict input, so a real run ends the way the first layer's did
     template: templates/stub-runner.yaml

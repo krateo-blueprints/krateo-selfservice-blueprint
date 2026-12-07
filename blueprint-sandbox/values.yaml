@@ -101,6 +101,10 @@ collector:
   version: 0.1.48
   digest: sha256:83abadcc5538befcb0ae88be77f389f94e7f5149a3c1545e3c8cd9560b676e64
   gatewayEndpoint: krateo-otel-gateway.krateo-system.svc:4317
+  # The namespace the gateway runs in: the run namespace's collector may reach the gateway pods there, and only the pods
+  # that carry the label app.kubernetes.io/component=krateo-otel-gateway (published by otel-collector-gateway 0.1.1; never a
+  # release name), on the port of gatewayEndpoint.
+  gatewayNamespace: krateo-system
 
 # real runner: the observation window of a run, from the request's creation. The runner holds the Job until
 # startAfterSeconds + observationSeconds after the request, plus settleSeconds, so that the verdict a later layer asks
@@ -109,6 +113,47 @@ verdict:
   startAfterSeconds: 600
   observationSeconds: 300
   settleSeconds: 120
+  # real runner: the verdict Job (docs/blueprint-sandbox.md, "The verdict Job"). Everything of it lives in `namespace`, a
+  # platform namespace this chart creates and keeps: the Job, its account, its NetworkPolicies, the result ConfigMaps
+  # sandbox-verdict-<runId>, and the ClickHouse login Secret `endpointSecret` (keys server-url, username, password: the
+  # user sandbox-reader), which the OWNER OF THAT SECRET (the krateo-observability chart) provisions into this namespace.
+  # The Secret is mounted into the Job, so no copy of the login is made by this chart and the Job's account holds no
+  # Secret permission. Nothing of real mode is generated in krateo-system.
+  namespace: krateo-sandbox-verdict
+  endpointSecret: clickhouse-sandbox-endpoint
+  # Where ClickHouse is, for the verdict Job's egress: its namespace's labels, its pods' labels, its HTTP port. No default,
+  # because a guess would be wrong or too wide: in real mode the chart refuses to render without all three.
+  #   clickhouse:
+  #     namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+  #     podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}   # clickhouse.com/role: clickhouse-server is stable too
+  #     port: 8123
+  clickhouse: {}
+  # One call to /sandbox-verdict is cut after callTimeoutSeconds; `attempts` calls are made, retrySeconds apart.
+  callTimeoutSeconds: 15
+  attempts: 3
+  retrySeconds: 20
+  # The Job waits for the runner Job to end; its own hard deadline is activeDeadlineSeconds + this.
+  jobGraceSeconds: 300
+
+# real runner: the NetworkPolicies. Every CIDR is a value and none has a default: the right ranges are the cluster's.
+#   dnsNamespace, dnsPodLabels  where the cluster DNS pods are (a run namespace may reach them on port 53).
+#   dnsCIDRs        the DNS service addresses to allow on port 53 as well, where a node-local DNS cache answers on the
+#                   node and the pod selector alone is not enough (e.g. the kube-dns Service IP and the cache's link-local IP).
+#   apiServerCIDRs  the API server's addresses (REQUIRED): the runner may reach them on apiServerPorts.
+#   egressDenyCIDRs the ranges the runner must NOT reach on TCP 443 (REQUIRED): the private ranges, link-local (which holds the
+#                   cloud metadata server) and the cluster's pod, service and node ranges. The runner may reach every
+#                   other address on TCP 443 (anonymous registries), and nothing else.
+#   allowCIDRs      extra destinations the runner may reach on any TCP port, e.g. a plain-HTTP registry of a test.
+# In real mode the chart refuses to render with apiServerCIDRs or egressDenyCIDRs empty.
+networkPolicy:
+  dnsNamespace: kube-system
+  dnsPodLabels:
+    k8s-app: kube-dns
+  dnsCIDRs: []
+  apiServerCIDRs: []
+  apiServerPorts: [443, 6443]
+  egressDenyCIDRs: []
+  allowCIDRs: []
 
 # What the stub verdict says: pass or fail. The write-back reads it from ConfigMap sandbox-stub-verdict, the one
 # place the telemetry verdict replaces.

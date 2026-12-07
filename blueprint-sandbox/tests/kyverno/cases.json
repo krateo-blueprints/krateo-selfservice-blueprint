@@ -964,6 +964,974 @@
    },
    "result": "fail",
    "msg": "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+  },
+  {
+   "name": "run-real-generates-per-run-account-policies-and-job",
+   "p": "run",
+   "real": true,
+   "user": "approver",
+   "result": "pass"
+  },
+  {
+   "name": "run-real-other-blueprint-and-uid",
+   "p": "run",
+   "real": true,
+   "bp": "api-gateway",
+   "uid": "11111111-2222-3333-4444-555555555555",
+   "digest": "sha256:cccc",
+   "requester": "bob",
+   "annotations": {
+    "krateo.io/requested-by": "bob",
+    "krateo.io/chart-digest": "sha256:cccc"
+   },
+   "result": "pass"
+  },
+  {
+   "name": "run-real-skip-request-without-chart-url",
+   "p": "run",
+   "real": true,
+   "annotations": {
+    "krateo.io/chart-url": null
+   },
+   "result": "skip"
+  },
+  {
+   "name": "reason-real-allow-run-account-own-pod",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "pass",
+   "op": "UPDATE"
+  },
+  {
+   "name": "reason-real-deny-another-runs-account",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-of-another-run",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-run-account-on-another-pod",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-other-pod",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-the-shared-account",
+   "p": "reason",
+   "real": true,
+   "user": "runner-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-run-account-on-an-unlabelled-pod",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-own",
+   "labels": {},
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-run-account-relabelling-the-pod-as-another-run",
+   "p": "reason",
+   "real": true,
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r2"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-deny-approver",
+   "p": "reason",
+   "real": true,
+   "user": "approver",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "reason-real-allow-pod-without-reason",
+   "p": "reason",
+   "real": true,
+   "user": "tenant",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "pass"
+  },
+  {
+   "name": "reason-real-deny-run-account-updating-another-runs-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "run-sa-of-another-run",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-deny-run-account-with-a-reason-on-another-runs-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "run-sa-of-another-run",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-reason": "install:helm-failed"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-deny-shared-account-updating-a-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "runner-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-deny-run-account-creating-a-pod",
+   "p": "reason",
+   "real": true,
+   "op": "CREATE",
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-deny-run-account-updating-an-unlabelled-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "run-sa-own",
+   "labels": {},
+   "annotations": {},
+   "result": "fail",
+   "msg": "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
+  },
+  {
+   "name": "reason-real-allow-run-account-updating-its-own-pod",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "pass"
+  },
+  {
+   "name": "reason-real-allow-others-updating-pods",
+   "p": "reason",
+   "real": true,
+   "op": "UPDATE",
+   "user": "tenant",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {},
+   "result": "pass"
+  },
+  {
+   "name": "wbr-passed",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z"
+  },
+  {
+   "name": "wbr-passed-another-blueprint-only-its-two-keys",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "bp": "api-gateway",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z"
+  },
+  {
+   "name": "wbr-install-only-host-metered",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "host",
+   "result_cm": {
+    "verdict": "install-only",
+    "reason": ""
+   },
+   "last-test": "Passed (install-only);r384d24863456;2026-12-05T08:10:00Z"
+  },
+  {
+   "name": "wbr-install-only-when-metering-is-absent-means-host",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "absent",
+   "result_cm": {
+    "verdict": "install-only",
+    "reason": ""
+   },
+   "last-test": "Passed (install-only);r384d24863456;2026-12-05T08:10:00Z"
+  },
+  {
+   "name": "wbr-host-metered-without-a-result-is-unavailable",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "host",
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-host-metered-never-passes-on-a-telemetry-pass",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "host",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-adapter-never-passes-on-install-only",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "install-only",
+    "reason": ""
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-verdict-fail-with-reason-words",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "fail",
+    "reason": "declared-missing,health-not-ok"
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict:declared-missing,health-not-ok"
+  },
+  {
+   "name": "wbr-verdict-fail-without-words",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "fail",
+    "reason": ""
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict:fail"
+  },
+  {
+   "name": "wbr-verdict-fail-with-malformed-words",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "fail",
+    "reason": "x;y"
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict:fail"
+  },
+  {
+   "name": "wbr-verdict-fail-with-uppercase-words",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "fail",
+    "reason": "Declared-Missing"
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict:fail"
+  },
+  {
+   "name": "wbr-verdict-fail-with-too-long-words",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "fail",
+    "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict:fail"
+  },
+  {
+   "name": "wbr-verdict-unavailable-no-result",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-verdict-unavailable-unknown-value",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "maybe",
+    "reason": ""
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-verdict-unavailable-result-of-another-run",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "runId": "rffffffffffff"
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-verdict-unavailable-result-of-another-blueprint",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "blueprint": "api"
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-verdict-job-failed-is-unavailable-even-with-a-pass-result",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z",
+     "reason": "BackoffLimitExceeded"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-verdict-job-failed-host-metered",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z",
+     "reason": "BackoffLimitExceeded"
+    }
+   ],
+   "result": "pass",
+   "metering": "host",
+   "result_cm": {
+    "verdict": "install-only",
+    "reason": ""
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-runner-failed-with-its-reason",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "runner": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z",
+     "reason": "BackoffLimitExceeded"
+    }
+   ],
+   "runner_reason": "install:helm-failed",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;install:helm-failed"
+  },
+  {
+   "name": "wbr-runner-failed-with-a-preflight-reason",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "runner": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "runner_reason": "preflight:name-mismatch",
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;preflight:name-mismatch"
+  },
+  {
+   "name": "wbr-runner-failed-without-a-reason",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "runner": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;runner-failed"
+  },
+  {
+   "name": "wbr-runner-failed-reason-is-never-a-verdict-token",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "runner": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "runner_reason": "verdict:fail",
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;reason-malformed"
+  },
+  {
+   "name": "wbr-runner-failed-reason-passed-is-malformed",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "runner": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "runner_reason": "passed",
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;reason-malformed"
+  },
+  {
+   "name": "wbr-runner-failed-reason-with-a-semicolon",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "runner": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "runner_reason": "install:x;y",
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;reason-malformed"
+  },
+  {
+   "name": "wbr-runner-failed-host-metered-keeps-its-reason",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "host",
+   "runner": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "runner_reason": "install:not-ready:deployment/web",
+   "result_cm": {
+    "verdict": "install-only",
+    "reason": ""
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;install:not-ready:deployment/web"
+  },
+  {
+   "name": "wbr-runner-deadline-exceeded",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "runner": [
+    {
+     "type": "Failed",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z",
+     "reason": "DeadlineExceeded"
+    }
+   ],
+   "runner_reason": "install:helm-failed",
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;deadline-exceeded"
+  },
+  {
+   "name": "wbr-runner-not-ended-is-unavailable",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "runner": [],
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable"
+  },
+  {
+   "name": "wbr-first-result-wins",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "rollout_data": {
+    "web.last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict-unavailable",
+    "web.tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "wbr-a-result-of-an-older-run-does-not-block",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "rollout_data": {
+    "web.last-test": "Failed;rold;2026-01-01T00:00:00Z;runner-failed"
+   },
+   "last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z"
+  },
+  {
+   "name": "wbr-nothing-when-the-run-namespace-is-gone",
+   "p": "writeback",
+   "real": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "namespace": "missing",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   }
+  },
+  {
+   "name": "stamp-real-adapter-metering-and-usage-from-the-record",
+   "p": "stamp",
+   "real": true,
+   "user": "approver",
+   "record_extra": {
+    "chart.metering": "adapter",
+    "chart.usage": "[{\"name\":\"instances.count\",\"unit\":\"count\",\"kind\":\"gauge\"}]"
+   },
+   "result": "pass",
+   "patched": {
+    "krateo.io/requested-by": "admin-a",
+    "krateo.io/chart-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "krateo.io/chart-version": "1.0.0",
+    "krateo.io/chart-url": "oci://x/web",
+    "krateo.io/chart-metering": "adapter",
+    "krateo.io/chart-usage": "[{\"name\":\"instances.count\",\"unit\":\"count\",\"kind\":\"gauge\"}]"
+   }
+  },
+  {
+   "name": "stamp-real-host-when-the-record-has-no-metering",
+   "p": "stamp",
+   "real": true,
+   "user": "approver",
+   "result": "pass",
+   "patched": {
+    "krateo.io/requested-by": "admin-a",
+    "krateo.io/chart-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "krateo.io/chart-version": "1.0.0",
+    "krateo.io/chart-url": "oci://x/web",
+    "krateo.io/chart-metering": "host",
+    "krateo.io/chart-usage": ""
+   }
+  },
+  {
+   "name": "stamp-real-an-unknown-metering-value-is-host",
+   "p": "stamp",
+   "real": true,
+   "user": "approver",
+   "record_extra": {
+    "chart.metering": "both"
+   },
+   "result": "pass",
+   "patched": {
+    "krateo.io/requested-by": "admin-a",
+    "krateo.io/chart-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "krateo.io/chart-version": "1.0.0",
+    "krateo.io/chart-url": "oci://x/web",
+    "krateo.io/chart-metering": "host",
+    "krateo.io/chart-usage": ""
+   }
+  },
+  {
+   "name": "stamp-real-overwrites-forged-metering",
+   "p": "stamp",
+   "real": true,
+   "user": "approver",
+   "annotations": {
+    "krateo.io/chart-metering": "adapter",
+    "krateo.io/chart-usage": "forged"
+   },
+   "result": "pass",
+   "patched": {
+    "krateo.io/requested-by": "admin-a",
+    "krateo.io/chart-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "krateo.io/chart-version": "1.0.0",
+    "krateo.io/chart-url": "oci://x/web",
+    "krateo.io/chart-metering": "host",
+    "krateo.io/chart-usage": ""
+   }
+  },
+  {
+   "name": "req-real-allow-approver",
+   "p": "request",
+   "real": true,
+   "user": "approver",
+   "result": "pass"
+  },
+  {
+   "name": "req-real-allow-adapter-with-usage",
+   "p": "request",
+   "real": true,
+   "user": "approver",
+   "metering": "adapter",
+   "usage": "[{\"name\":\"instances.count\",\"unit\":\"count\",\"kind\":\"gauge\"}]",
+   "record_extra": {
+    "chart.metering": "adapter",
+    "chart.usage": "[{\"name\":\"instances.count\",\"unit\":\"count\",\"kind\":\"gauge\"}]"
+   },
+   "result": "pass"
+  },
+  {
+   "name": "req-real-deny-forged-metering",
+   "p": "request",
+   "real": true,
+   "user": "approver",
+   "metering": "adapter",
+   "result": "fail",
+   "msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+  },
+  {
+   "name": "req-real-deny-forged-usage",
+   "p": "request",
+   "real": true,
+   "user": "approver",
+   "usage": "forged",
+   "result": "fail",
+   "msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+  },
+  {
+   "name": "req-real-deny-missing-metering-stamp",
+   "p": "request",
+   "real": true,
+   "user": "approver",
+   "annotations": {
+    "krateo.io/chart-metering": null
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox: the labels and annotations of a test request are set by the platform."
+  },
+  {
+   "name": "run-real-adapter-carries-metering-and-usage",
+   "p": "run",
+   "real": true,
+   "user": "approver",
+   "metering": "adapter",
+   "usage": "[{\"name\":\"instances.count\",\"unit\":\"count\",\"kind\":\"gauge\"}]",
+   "result": "pass"
   }
  ]
 }

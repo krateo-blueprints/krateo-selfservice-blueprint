@@ -85,7 +85,7 @@ type manifest struct {
 }
 
 // Pull implements Puller. Errors: *reason.Error for a statement about the chart (digest-not-found, digest-moved,
-// name-mismatch for a wrong shape); any other error is a transient or platform fault.
+// not-a-chart for a wrong shape); any other error is a transient or platform fault.
 func (f *Fetcher) Pull(ctx context.Context, chartURL, version, digest string) (*Result, error) {
 	repoStr, err := config.RepositoryOf(chartURL)
 	if err != nil {
@@ -133,14 +133,14 @@ func (f *Fetcher) Pull(ctx context.Context, chartURL, version, digest string) (*
 	// 3. Exactly one chart layer, then the layer bytes against its own descriptor.
 	var m manifest
 	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, reason.Mismatch(fmt.Errorf("manifest is not JSON: %w", err))
+		return nil, reason.NotChart(fmt.Errorf("manifest is not JSON: %w", err))
 	}
 	if m.Config.MediaType != ChartConfigMediaType || len(m.Layers) != 1 || m.Layers[0].MediaType != ChartLayerMediaType {
-		return nil, reason.Mismatch(errors.New("the manifest is not a single-layer Helm chart"))
+		return nil, reason.NotChart(errors.New("the manifest is not a single-layer Helm chart"))
 	}
 	layer := m.Layers[0]
 	if layer.Size <= 0 || layer.Size > maxChartBytes {
-		return nil, reason.Mismatch(fmt.Errorf("chart layer size %d is outside 1..%d bytes", layer.Size, maxChartBytes))
+		return nil, reason.NotChart(fmt.Errorf("chart layer size %d is outside 1..%d bytes", layer.Size, maxChartBytes))
 	}
 	archive, _, err := c.get(ctx, "blobs/"+layer.Digest, "", maxChartBytes)
 	if errors.Is(err, errAbsent) {

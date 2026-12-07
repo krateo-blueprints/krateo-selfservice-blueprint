@@ -310,3 +310,116 @@ waitFor 60 filled rollout ttlbp.last-test && pass "its result was written"
 sleep 20; expect "$(k -n krateo-sandbox get cm run-ttlbp -o name 2>/dev/null)" "configmap/run-ttlbp" "the request is still there before the TTL (teardown is off)"
 waitFor 130 eq "" bash -c "kubectl --kubeconfig $KC --context $CTX -n krateo-sandbox get cm run-ttlbp -o name 2>/dev/null" && pass "the TTL deleted the request" || fail "the request outlived its TTL"
 waitFor 60 eq 0 runs_left && pass "and the run namespace is gone" || fail "the run namespace outlived its TTL"
+
+step "10. Real mode (second layer's isolation): the per-run account, the run namespace's policies and the runner's own policy are generated and accepted"
+# The runner image of this tree does not exist in a registry, so the Job's pod cannot start; what is proven here is what the
+# policy generates and what the cluster accepts and grants, not a live run (that is a later change).
+sbx --set runner.mode=real --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8,169.254.0.0/16}' \
+    --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' --set teardownSchedule="0 0 1 1 *" \
+    --set verdict.clickhouse.namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=krateo-system \
+    --set verdict.clickhouse.podSelector.matchLabels.app=krateo-clickstack-clickhouse-clickhouse --set verdict.clickhouse.port=8123 \
+  && pass "upgraded to runner.mode real, with the required CIDRs" || { fail "real mode install"; exit 1; }
+o=$(h -n kyverno upgrade --install blueprint-sandbox "$S/chart" --set runner.mode=real --set verdict.clickhouse.namespaceSelector.matchLabels.a=b --set verdict.clickhouse.podSelector.matchLabels.a=b --set verdict.clickhouse.port=8123 --dry-run 2>&1); contains "$o" "needs networkPolicy.apiServerCIDRs" "real mode refuses to render without the API server's addresses"
+o=$(h -n kyverno upgrade --install blueprint-sandbox "$S/chart" --set runner.mode=real --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' --dry-run 2>&1); contains "$o" "needs verdict.clickhouse.namespaceSelector" "real mode refuses to render without where ClickHouse is"
+waitFor 60 k get ns krateo-sandbox-verdict && pass "the verdict namespace exists" || fail "verdict namespace missing"
+expect "$(k -n krateo-sandbox-verdict get networkpolicy -o json | python3 -c 'import json,sys;print(sorted(x["metadata"]["name"] for x in json.load(sys.stdin)["items"]))')" "['sandbox-verdict-apiserver', 'sandbox-verdict-clickhouse', 'sandbox-verdict-default-deny', 'sandbox-verdict-dns']" "the verdict namespace has the four verdict NetworkPolicies"
+expect "$(k -n krateo-sandbox-verdict get networkpolicy sandbox-verdict-clickhouse -o jsonpath='{.spec.egress[0].to[0].namespaceSelector.matchLabels} {.spec.egress[0].to[0].podSelector.matchLabels} {.spec.egress[0].ports[0].port}')" '{"kubernetes.io/metadata.name":"krateo-system"} {"app":"krateo-clickstack-clickhouse-clickhouse"} 8123' "ClickHouse egress follows the values"
+waitFor 60 k -n krateo-sandbox get networkpolicy sandbox-runner && pass "the runner's NetworkPolicy exists in krateo-sandbox" || fail "runner NetworkPolicy missing"
+expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.policyTypes[*]}')" "Ingress Egress" "it covers ingress and egress"
+expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.podSelector.matchExpressions[0].key}/{.spec.podSelector.matchExpressions[0].operator}')" "krateo.io/sandbox-run-id/Exists" "it selects every runner pod by the run-id label"
+expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.ingress}')" "" "it has no ingress rule"
+expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.egress[2].to[0].ipBlock.cidr} {.spec.egress[2].to[0].ipBlock.except[*]} {.spec.egress[2].ports[0].port}')" "0.0.0.0/0 10.0.0.0/8 169.254.0.0/16 443" "its internet rule is TCP 443 minus the denied ranges"
+expect "$(k -n krateo-sandbox get serviceaccount sandbox-runner -o name 2>/dev/null)" "" "the shared runner service account no longer exists"
+record realbp
+# The run policy is updated in place; give Kyverno's controllers time to compile and load the real-mode version before a request.
+waitFor 60 eq 1 bash -c "kubectl --kubeconfig $KC --context $CTX get generatingpolicy krateo-sandbox-run -o jsonpath='{.spec.variables[*].name}' | grep -c runnerAccess"
+waitFor 60 eq true bash -c "kubectl --kubeconfig $KC --context $CTX get generatingpolicy krateo-sandbox-run -o jsonpath='{.status.conditionStatus.ready}'"; sleep 20
+A -n krateo-sandbox create cm run-realbp --from-literal=blueprint=realbp >/dev/null && pass "a request for realbp is created"
+RR=$(RID_OF realbp); NSR="bp-sbx-$RR"; SAN="sandbox-runner-$RR"
+waitFor 60 k get ns "$NSR" && pass "run namespace $NSR generated" || fail "run namespace $NSR"
+for r in networkpolicy/default-deny networkpolicy/allow-dns networkpolicy/allow-same-namespace networkpolicy/collector-egress-gateway rolebinding/sandbox-runner; do
+  waitFor 30 k -n "$NSR" get "$r" && pass "$r exists in the run namespace" || fail "$r missing"; done
+waitFor 30 k -n krateo-sandbox get serviceaccount "$SAN" && pass "ServiceAccount $SAN exists in krateo-sandbox" || fail "ServiceAccount $SAN missing"
+expect "$(k -n krateo-sandbox get rolebinding "$SAN" -o jsonpath='{.roleRef.kind}/{.roleRef.name} {.subjects[0].name}')" "Role/sandbox-runner $SAN" "its RoleBinding binds the Role that sets the reason on a pod"
+expect "$(k -n "$NSR" get rolebinding sandbox-runner -o jsonpath='{.roleRef.kind}/{.roleRef.name} {.subjects[0].namespace}/{.subjects[0].name}')" "ClusterRole/krateo-sandbox-runner krateo-sandbox/$SAN" "the run namespace's RoleBinding names this run's account, not a shared one"
+waitFor 60 k -n krateo-sandbox get job "sandbox-runner-$RR" && pass "the runner Job is generated" || fail "runner Job missing"
+expect "$(k -n krateo-sandbox get job "sandbox-runner-$RR" -o jsonpath='{.spec.template.spec.serviceAccountName}')" "$SAN" "the Job runs as the run's own account"
+expect "$(k -n "$NSR" get networkpolicy allow-dns -o jsonpath='{.spec.policyTypes[*]} {.spec.egress[0].to[0].podSelector.matchLabels.k8s-app} {.spec.egress[0].to[1].ipBlock.cidr} {.spec.egress[0].ports[*].port}')" "Egress kube-dns 192.0.2.53/32 53 53" "allow-dns: egress to the DNS pods and the DNS address of the values, on 53"
+expect "$(k -n "$NSR" get networkpolicy allow-same-namespace -o jsonpath='{.spec.policyTypes[*]} {.spec.ingress[0].from[0].podSelector} {.spec.egress[0].to[0].podSelector}')" "Ingress Egress {} {}" "allow-same-namespace: the run's own pods, both ways"
+expect "$(k -n "$NSR" get networkpolicy collector-egress-gateway -o jsonpath='{.spec.policyTypes[*]} {.spec.podSelector.matchLabels}')" 'Egress {"app.kubernetes.io/instance":"sandbox-collector","app.kubernetes.io/name":"opentelemetry-collector"}' "collector-egress-gateway selects the collector's pods only"
+expect "$(k -n "$NSR" get networkpolicy collector-egress-gateway -o jsonpath='{.spec.egress[0].to[0].namespaceSelector.matchLabels} {.spec.egress[0].to[0].podSelector.matchLabels} {.spec.egress[0].ports[0].port}')" '{"kubernetes.io/metadata.name":"krateo-system"} {"app.kubernetes.io/component":"krateo-otel-gateway"} 4317' "it reaches the gateway by the component label alone, on 4317"
+expect "$(k -n "$NSR" get networkpolicy -o json | python3 -c 'import json,sys;print(sorted(x["metadata"]["name"] for x in json.load(sys.stdin)["items"]))')" "['allow-dns', 'allow-same-namespace', 'collector-egress-gateway', 'default-deny']" "the run namespace has exactly these four NetworkPolicies"
+# What the run's account can and cannot do, as the API server's authorizer answers (a SubjectAccessReview per question; the
+# reason of an allow, which names the binding, is printed when an unexpected allow is found).
+RSA="system:serviceaccount:krateo-sandbox:$SAN"
+SARPY='import json,sys
+d=json.load(sys.stdin)["status"]
+print("yes" if d.get("allowed") else "no")
+if d.get("allowed"): sys.stderr.write("      allowed by: %s\n" % d.get("reason"))'
+can() {   # can VERB GROUP RESOURCE [SUBRESOURCE [NAMESPACE [NAME]]]  ->  yes | no
+  local v=$1 g=$2 r=$3 sub=${4:-} ns=${5:-} nm=${6:-}
+  cat <<YAML | k create -o json -f - 2>&1 | python3 -c "$SARPY"
+apiVersion: authorization.k8s.io/v1
+kind: SubjectAccessReview
+spec:
+  user: $RSA
+  groups: [system:serviceaccounts, "system:serviceaccounts:krateo-sandbox", system:authenticated]
+  resourceAttributes: {verb: "$v", group: "$g", resource: "$r", subresource: "$sub", namespace: "$ns", name: "$nm"}
+YAML
+}
+expect "$(can create apps deployments "" "$NSR")" yes "the run's account can create deployments in its run namespace"
+expect "$(can create "" secrets "" "$NSR")" yes "and Secrets there (Helm's release storage)"
+expect "$(can get "" pods "" "$NSR")" yes "and read pods there (readiness)"
+for v in create delete update patch deletecollection get list watch; do expect "$(can "$v" networking.k8s.io networkpolicies "" "$NSR")" no "it cannot $v networkpolicies in its run namespace"; done
+expect "$(can create "" resourcequotas "" "$NSR")" no "it cannot change the run's quota"
+expect "$(can create "" pods exec "$NSR")" no "it cannot exec into a pod"
+expect "$(can get "" secrets "" krateo-system)" no "it cannot read Secrets of krateo-system"
+expect "$(can get "" configmaps "" krateo-system)" no "or ConfigMaps of krateo-system"
+expect "$(can patch "" configmaps "" krateo-system blueprint-rollout)" no "or write the rollout ConfigMap"
+expect "$(can get "" secrets "" krateo-sandbox)" no "or read Secrets of krateo-sandbox"
+expect "$(can get "" configmaps "" krateo-sandbox)" no "or ConfigMaps of krateo-sandbox"
+expect "$(can create apps deployments "" default)" no "or create anything in another namespace"
+expect "$(can get "" namespaces)" no "it cannot read namespaces (cluster-scoped)"
+expect "$(can get rbac.authorization.k8s.io clusterroles)" no "it cannot read clusterroles"
+expect "$(can get rbac.authorization.k8s.io clusterrolebindings)" no "it cannot read clusterrolebindings"
+expect "$(can get apiextensions.k8s.io customresourcedefinitions)" no "it cannot read customresourcedefinitions"
+expect "$(can get "" nodes)" no "it cannot read nodes"
+expect "$(can create rbac.authorization.k8s.io clusterroles)" no "it cannot create a ClusterRole"
+expect "$(can bind rbac.authorization.k8s.io clusterroles "" "" krateo-sandbox-runner)" no "it cannot bind roles"
+expect "$(can escalate rbac.authorization.k8s.io roles "" "$NSR")" no "it cannot escalate a role"
+expect "$(can patch "" pods "" krateo-sandbox)" yes "it can patch pods of krateo-sandbox (its reason annotation; the reason guard confines it to its own pod)"
+o=$(k --as="$RSA" -n "$NSR" delete networkpolicy default-deny 2>&1); contains "$o" "forbidden" "deleting the run's default-deny is refused"
+o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner-rzzzzzzzzzzz -n "$NSR" get pods 2>&1); contains "$o" "forbidden" "another run's account holds nothing in this run namespace"
+# The reason guard in real mode: the run's account counts only from its own pod, and the shared account's name is no longer enough.
+RP=$(k -n krateo-sandbox get pods -l "job-name=sandbox-runner-$RR" -o name 2>/dev/null | head -1); RPN=${RP#pod/}
+if [ -n "$RPN" ]; then
+  RM="a runner's reason is set by that runner on its own pod only."
+  o=$(k -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$RM" "real mode: cluster-admin cannot set the reason on the runner pod"
+  o=$(k --as="$RSA" -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$RM" "real mode: the run's account, used from outside the pod, cannot"
+  o=$(k --as="$RSA" --as-user-extra=authentication.kubernetes.io/pod-name="$RPN" -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-reason=install:x --overwrite 2>&1); expect "$(grep -c 'annotated' <<<"$o")" 1 "real mode: the run's account, on the pod its token was issued to, can"
+else fail "no runner pod to test the real-mode reason guard against"; fi
+# The run's account may change only the reason of a pod of its own run (admission, same policy as the reason guard): a second run
+# supplies another run's pod. Its pod may sit in ImagePullBackOff; it exists, which is all that is needed.
+record realbp2
+A -n krateo-sandbox create cm run-realbp2 --from-literal=blueprint=realbp2 >/dev/null
+RR2=$(RID_OF realbp2); RSA2="system:serviceaccount:krateo-sandbox:sandbox-runner-$RR2"; RPN2=""
+for _ in $(seq 1 60); do RPN2=$(k -n krateo-sandbox get pods -l "job-name=sandbox-runner-$RR2" -o name 2>/dev/null | head -1); RPN2=${RPN2#pod/}; [ -n "$RPN2" ] && break; sleep 2; done
+if [ -n "$RPN" ] && [ -n "$RPN2" ]; then
+  RM2="a runner may change the reason of a pod of its own run and nothing else."
+  AS="--as=$RSA --as-user-extra=authentication.kubernetes.io/pod-name=$RPN -n krateo-sandbox"
+  o=$(k $AS annotate pod "$RPN2" krateo.io/sandbox-reason=install:x --overwrite 2>&1); contains "$o" "set by that runner on its own pod only" "run A cannot set the reason on run B's pod"
+  o=$(k $AS label pod "$RPN2" foo=bar 2>&1); contains "$o" "$RM2" "run A cannot change anything else on run B's pod"
+  o=$(k $AS label pod "$RPN" krateo.io/sandbox-run-id- 2>&1); contains "$o" "$RM2" "run A cannot remove its own pod's run-id label"
+  o=$(k $AS label pod "$RPN" krateo.io/sandbox-run-id="$RR2" --overwrite 2>&1); contains "$o" "$RM2" "run A cannot relabel its own pod as run B"
+  o=$(k $AS label pod "$RPN" foo=bar 2>&1); contains "$o" "$RM2" "run A cannot add a label to its own pod"
+  o=$(k $AS annotate pod "$RPN" foo=bar 2>&1); contains "$o" "$RM2" "run A cannot add another annotation to its own pod"
+  expect "$(k -n krateo-sandbox get pod "$RPN2" -o jsonpath='{.metadata.labels.foo} {.metadata.labels.krateo\.io/sandbox-run-id}')" " $RR2" "run B's pod is unchanged after all of that"
+  expect "$(k -n krateo-sandbox get pod "$RPN" -o jsonpath='{.metadata.labels.foo} {.metadata.labels.krateo\.io/sandbox-run-id}')" " $RR" "and so is run A's"
+  o=$(k $AS annotate pod "$RPN" krateo.io/sandbox-reason=install:again --overwrite 2>&1); contains "$o" "annotated" "run A can still set its own reason"
+  o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner --as-user-extra=authentication.kubernetes.io/pod-name="$RPN" -n krateo-sandbox label pod "$RPN" foo=bar 2>&1); contains "$o" "forbidden" "the old shared account holds nothing (and has no binding in real mode)"
+else fail "no runner pods of two runs to test the cross-run guard against"; fi
+k -n krateo-sandbox delete cm run-realbp2 >/dev/null
+# Teardown removes everything the run generated, the account included.
+k -n krateo-sandbox delete cm run-realbp >/dev/null
+waitFor 60 eq 0 runs_left && pass "the real-mode run namespace is gone with its request" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"
+waitFor 30 eq "" bash -c "kubectl --kubeconfig $KC --context $CTX -n krateo-sandbox get serviceaccount $SAN -o name 2>/dev/null" && pass "and the run's ServiceAccount is gone" || fail "ServiceAccount $SAN outlived the run"

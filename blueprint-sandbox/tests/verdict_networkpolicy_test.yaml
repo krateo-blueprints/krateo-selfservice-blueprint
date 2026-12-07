@@ -1,0 +1,192 @@
+suite: blueprint-sandbox verdict Job NetworkPolicies (real mode)
+templates:
+  - templates/verdict-networkpolicy.yaml
+set:
+  runner.mode: real
+  networkPolicy.apiServerCIDRs: [192.0.2.1/32]
+  networkPolicy.dnsCIDRs: [192.0.2.53/32]
+  verdict.clickhouse:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+    podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}
+    port: 8123
+tests:
+  - it: renders nothing in stub mode
+    set:
+      runner.mode: stub
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders four NetworkPolicies in the verdict namespace, each selecting only the verdict pods
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: spec.podSelector
+          value: {matchLabels: {krateo.io/sandbox-role: verdict}}
+        documentIndex: 0
+      - equal:
+          path: spec.podSelector
+          value: {matchLabels: {krateo.io/sandbox-role: verdict}}
+        documentIndex: 1
+      - equal:
+          path: spec.podSelector
+          value: {matchLabels: {krateo.io/sandbox-role: verdict}}
+        documentIndex: 2
+      - equal:
+          path: spec.podSelector
+          value: {matchLabels: {krateo.io/sandbox-role: verdict}}
+        documentIndex: 3
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox-verdict
+        documentIndex: 3
+
+  - it: default-deny covers ingress and egress and has no rule
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: metadata.name
+          value: sandbox-verdict-default-deny
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress, Egress]
+      - notExists:
+          path: spec.ingress
+      - notExists:
+          path: spec.egress
+
+  - it: allows DNS on UDP and TCP 53 to the cluster DNS pods and the dnsCIDRs, and nothing else
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: sandbox-verdict-dns
+      - equal:
+          path: spec.policyTypes
+          value: [Egress]
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+                  podSelector: {matchLabels: {k8s-app: kube-dns}}
+                - ipBlock: {cidr: 192.0.2.53/32}
+              ports:
+                - {protocol: UDP, port: 53}
+                - {protocol: TCP, port: 53}
+
+  - it: takes the DNS addresses from the same value as the run namespaces, and has no address of its own
+    documentIndex: 1
+    set:
+      networkPolicy.dnsCIDRs: []
+    asserts:
+      - equal:
+          path: spec.egress[0].to
+          value:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+              podSelector: {matchLabels: {k8s-app: kube-dns}}
+
+  - it: allows the API server's addresses on its ports only
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: metadata.name
+          value: sandbox-verdict-apiserver
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - ipBlock: {cidr: 192.0.2.1/32}
+              ports:
+                - {protocol: TCP, port: 443}
+                - {protocol: TCP, port: 6443}
+
+  - it: follows apiServerPorts
+    documentIndex: 2
+    set:
+      networkPolicy.apiServerPorts: [8443]
+    asserts:
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - {protocol: TCP, port: 8443}
+
+  - it: allows ClickHouse by the given namespace and pod selectors on the given port, and nothing else
+    documentIndex: 3
+    asserts:
+      - equal:
+          path: metadata.name
+          value: sandbox-verdict-clickhouse
+      - equal:
+          path: spec.policyTypes
+          value: [Egress]
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+                  podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}
+              ports:
+                - {protocol: TCP, port: 8123}
+
+  - it: follows the ClickHouse port value
+    documentIndex: 3
+    set:
+      verdict.clickhouse.port: 9000
+    asserts:
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - {protocol: TCP, port: 9000}
+
+  - it: has no rule for the internet, the metadata server or any other pod
+    asserts:
+      - notMatchRegex:
+          path: spec.egress[0].to[0].ipBlock.cidr
+          pattern: '0\.0\.0\.0|169\.254'
+        documentIndex: 3
+      - notExists:
+          path: spec.ingress
+        documentIndex: 1
+      - notExists:
+          path: spec.ingress
+        documentIndex: 2
+      - notExists:
+          path: spec.ingress
+        documentIndex: 3
+
+  - it: refuses to render in real mode without the ClickHouse namespace selector
+    set:
+      verdict.clickhouse.namespaceSelector: null
+    asserts:
+      - failedTemplate:
+          errorPattern: verdict.clickhouse.namespaceSelector
+
+  - it: refuses to render in real mode without the ClickHouse pod selector
+    set:
+      verdict.clickhouse.podSelector: null
+    asserts:
+      - failedTemplate:
+          errorPattern: verdict.clickhouse.podSelector
+
+  - it: refuses to render in real mode without the ClickHouse port
+    set:
+      verdict.clickhouse.port: null
+    asserts:
+      - failedTemplate:
+          errorPattern: verdict.clickhouse.port
+
+  - it: refuses to render in real mode with no ClickHouse values at all
+    set:
+      verdict.clickhouse: null
+    asserts:
+      - failedTemplate:
+          errorPattern: verdict.clickhouse
+
+  - it: refuses to render in real mode without the API server's addresses
+    set:
+      networkPolicy.apiServerCIDRs: []
+    asserts:
+      - failedTemplate:
+          errorPattern: apiServerCIDRs

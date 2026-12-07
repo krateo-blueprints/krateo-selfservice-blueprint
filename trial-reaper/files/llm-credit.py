@@ -43,10 +43,20 @@ FAIL CLOSED ON UNKNOWN. On any non-200, an unreadable body, a unit other than US
 a missing token, nobody is suspended and nobody is restored: the entry stays as it is, the failure is logged,
 counted in reaper_spend_read_errors_total{code} and a Kubernetes Event is written. An error is never zero spend.
 
+Per-tenant allowance OVERRIDE (admin only): ConfigMap CREDIT_NS/tenant-credit-allowances, data
+<owner>: "<usd>", keyed by the OWNER (the namespace label krateo.io/tenant-user, the identity the spend
+is read under). The value replaces the plan's allowance for that owner's namespaces; the window stays the
+plan's. Only an admin can write krateo-system, so nothing a tenant can edit (CR values) is ever read. A missing
+ConfigMap is no overrides. An entry that is not a non-negative decimal (garbage, negative, empty, nan, inf,
+exponent) is IGNORED with a warning naming the tenant and the plan allowance applies: never 0 (that would
+suspend), never unlimited. 0 is a valid override and suspends at any spend. The state entry records the
+allowance used (allowanceUsd) and where it came from (allowanceSource: plan|override). An override does not
+make an unmetered plan metered.
+
 State: ConfigMap CREDIT_NS/llm-credit-state, one key per tenant NAMESPACE (the tenant) holding JSON:
   plan, planSince, owner, state (active|suspended), reason (trial_exhausted|monthly_limit, only when
   suspended), since, windowStart, windowEnd (null for trial), suspendedUntil (RFC 3339, only for
-  monthly_limit: the window end), spentUsd, allowanceUsd, checkedAt.
+  monthly_limit: the window end), spentUsd, allowanceUsd (the one used), allowanceSource (plan|override), checkedAt.
 
 Env: CREDIT_NS, DRY (1 = no write at all), KUBECONFIG, CREDIT_NOW (ISO UTC, test clock),
 CREDIT_TRIAL_USD, CREDIT_STANDARD_MONTHLY_USD, SHOWBACK_URL, SHOWBACK_METRIC (default llm_cost_usd),
@@ -57,6 +67,7 @@ import calendar
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -240,15 +251,41 @@ def serve_metrics(env=os.environ):
     http.server.ThreadingHTTPServer(("0.0.0.0", int(env.get("METRICS_PORT", "9102"))), H).serve_forever()
 
 
+# --- allowance overrides (pure) -----------------------------------------------------------------
+
+OVERRIDE_CM = "tenant-credit-allowances"
+_USD = re.compile(r"^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$")
+
+
+def parse_overrides(data):
+    """({owner: usd}, [warning]) from the ConfigMap's data. A value that is not a non-negative decimal
+    (empty, negative, text, nan, inf, exponent, a sign) is dropped with a warning naming the tenant, never
+    echoing the value: that tenant keeps its plan allowance. Garbage is neither 0 nor unlimited."""
+    out, warns = {}, []
+    for owner, raw in sorted((data or {}).items()):
+        v = raw.strip() if isinstance(raw, str) else ""
+        usd = float(v) if _USD.match(v) else None
+        if usd is None or usd != usd or usd == float("inf"):  # a 400-digit string overflows float
+            warns.append("tenant %s: ignoring its entry in %s (not a non-negative finite decimal USD amount); "
+                         "the plan allowance applies" % (owner, OVERRIDE_CM))
+            continue
+        out[owner] = usd
+    return out, warns
+
+
 # --- decision (pure given a spend function) ----------------------------------------------------
 
-def evaluate(row, prior, now, allowance, spend):
+def evaluate(row, prior, now, allowance, spend, overrides=None):
     """The new state entry for one namespace, or None when its plan is not metered.
+    `overrides` maps owner -> USD and replaces the plan's allowance (the window stays the plan's).
     `spend(owner, start, now) -> usd`; raises Unavailable."""
     plan = row["plan"]
     amount = allowance.get(plan)
     if amount is None:
         return None
+    source = "plan"
+    if overrides and row["owner"] in overrides:
+        amount, source = overrides[row["owner"]], "override"
     prior = prior or {}
     if prior and prior.get("plan") == plan:
         plan_since = prior.get("planSince")
@@ -266,7 +303,7 @@ def evaluate(row, prior, now, allowance, spend):
         "plan": plan, "planSince": plan_since, "state": state,
         "since": prior["since"] if same else iso(now),
         "windowStart": iso(start), "windowEnd": iso(end) if end else None,
-        "spentUsd": round(usd, 6), "allowanceUsd": amount,
+        "spentUsd": round(usd, 6), "allowanceUsd": amount, "allowanceSource": source,
         "owner": row["owner"], "checkedAt": iso(now),
     }
     if suspended:
@@ -351,6 +388,9 @@ def reconcile(tmp, cfg=None, spend=None):
     data = read_state(ns)
     if data is None:
         return  # cannot read the state: change nothing
+    overrides, warns = parse_overrides(inp.get("allowances"))
+    for w in warns:
+        log("WARN " + w)
     new = dict(data)
     unavailable = []
     for row in inp["rows"]:
@@ -360,7 +400,7 @@ def reconcile(tmp, cfg=None, spend=None):
         except ValueError:
             prior = None
         try:
-            ent = evaluate(row, prior, now, cfg["allowance"], spend)
+            ent = evaluate(row, prior, now, cfg["allowance"], spend, overrides)
         except Unavailable as e:
             unavailable.append("ns/%s: %s" % (name, e))
             count_error(e.code)
@@ -376,8 +416,8 @@ def reconcile(tmp, cfg=None, spend=None):
                           "ns/%s moved to unmetered plan %s: LLM access resumes" % (name, row["plan"]), False, now)
             continue
         was = (prior or {}).get("state")
-        log("ns/%s: plan %s, spend %.4f of %.2f USD, window %s..%s -> %s%s" % (
-            name, ent["plan"], ent["spentUsd"], ent["allowanceUsd"], ent["windowStart"],
+        log("ns/%s: plan %s, spend %.4f of %.2f USD (%s), window %s..%s -> %s%s" % (
+            name, ent["plan"], ent["spentUsd"], ent["allowanceUsd"], ent["allowanceSource"], ent["windowStart"],
             ent["windowEnd"] or "lifetime", ent["state"], " (DRY_RUN)" if dry else ""))
         new[name] = json.dumps(ent, sort_keys=True)
         if dry:

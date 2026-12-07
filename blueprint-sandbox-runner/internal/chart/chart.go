@@ -34,25 +34,25 @@ const (
 func Load(archive []byte) (*chart.Chart, error) {
 	c, err := loader.LoadArchive(bytes.NewReader(archive))
 	if err != nil {
-		return nil, reason.Mismatch(fmt.Errorf("not a loadable Helm chart: %w", err))
+		return nil, reason.NotChart(fmt.Errorf("not a loadable Helm chart: %w", err))
 	}
 	return c, nil
 }
 
-// CheckIdentity requires Chart.yaml's name to be the last segment of chartURL, its version to be version, and its
-// type to be application.
+// CheckIdentity requires Chart.yaml's type to be application (otherwise preflight:not-a-chart) and its name to be the
+// last segment of chartURL and its version to be version (otherwise preflight:name-mismatch).
 func CheckIdentity(c *chart.Chart, chartURL, version string) error {
 	if c.Metadata == nil {
-		return reason.Mismatch(errors.New("chart has no Chart.yaml"))
+		return reason.NotChart(errors.New("chart has no Chart.yaml"))
+	}
+	if t := c.Metadata.Type; t != "" && t != "application" {
+		return reason.NotChart(fmt.Errorf("chart type is %q, not application", t))
 	}
 	if want := config.ChartName(chartURL); c.Metadata.Name != want {
 		return reason.Mismatch(fmt.Errorf("chart is named %q, the URL names %q", c.Metadata.Name, want))
 	}
 	if c.Metadata.Version != version {
 		return reason.Mismatch(fmt.Errorf("chart is version %q, the record names %q", c.Metadata.Version, version))
-	}
-	if t := c.Metadata.Type; t != "" && t != "application" {
-		return reason.Mismatch(fmt.Errorf("chart type is %q, not application", t))
 	}
 	return nil
 }

@@ -31,6 +31,13 @@ USERS = {
     "runner-other-pod": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner", "groups": ["system:serviceaccounts"],
                          "extra": {"authentication.kubernetes.io/pod-name": ["sandbox-runner-r2-zzzzz"]}},
     "runner-no-pod": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner", "groups": ["system:serviceaccounts"]},
+    # The real runner's account is per run: sandbox-runner-<runId>.
+    "run-sa-own": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner-r1", "groups": ["system:serviceaccounts"],
+                   "extra": {"authentication.kubernetes.io/pod-name": ["sandbox-runner-r1-abcde"]}},
+    "run-sa-of-another-run": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner-r2", "groups": ["system:serviceaccounts"],
+                              "extra": {"authentication.kubernetes.io/pod-name": ["sandbox-runner-r1-abcde"]}},
+    "run-sa-other-pod": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner-r1", "groups": ["system:serviceaccounts"],
+                         "extra": {"authentication.kubernetes.io/pod-name": ["sandbox-runner-r2-zzzzz"]}},
     "other-sa": {"username": "system:serviceaccount:other:kyverno-background-controller", "groups": ["system:serviceaccounts"]},
 }
 SBX, RECNS = "krateo-sandbox", "krateo-blueprint-records"
@@ -59,7 +66,7 @@ def merged(base, over):
     return out
 
 
-def record(kind, bp):
+def record(kind, bp, extra=None):
     d = {"chart.digest": DIGEST, "chart.version": "1.0.0", "chart.url": "oci://x/" + bp,
          "validated.digest": DIGEST, "validated.version": "1.0.0"}
     if kind == "unvalidated-digest":
@@ -70,6 +77,7 @@ def record(kind, bp):
         d["validated.version"] = "0.9.0"
     elif kind == "unvalidated-missing":
         del d["validated.digest"]
+    d.update(extra or {})
     return d
 
 
@@ -92,6 +100,10 @@ def namespace(name, labels=None, annotations=None):
 
 
 def policy_file(c):
+    if c.get("real"):  # the policies as rendered with runner.mode real (hack/kyverno-test.sh)
+        return {"run": ("run-policy-real.yaml", "GeneratingPolicy"), "reason": ("reason-guard-real.yaml", "ValidatingPolicy"),
+                "request": ("request-policy-real.yaml", "ValidatingPolicy"), "stamp": ("request-policy-real.yaml", "MutatingPolicy"),
+                "writeback": ("writeback-real-cli.yaml", "MutatingPolicy")}[c["p"]]
     return {"request": ("request-policy.yaml", "ValidatingPolicy"), "stamp": ("request-policy.yaml", "MutatingPolicy"),
             "namespace": ("namespace-guard.yaml", "ValidatingPolicy"), "reason": ("reason-guard.yaml", "ValidatingPolicy"), "run": ("run-policy.yaml", "GeneratingPolicy"),
             "writeback": ("writeback-cli.yaml", "MutatingPolicy"),
@@ -108,14 +120,85 @@ def extract(path, want):
     raise SystemExit("no %s in %s" % (want, path))
 
 
-def generated(bp, uid, digest, requester):
+# The values hack/kyverno-test.sh renders the real-mode policies with.
+DNS_CIDR = "192.0.2.53/32"
+REAL_DEADLINE = "2026-12-05T08:15:00Z"  # REAL_CREATED + startAfterSeconds 600 + observationSeconds 300
+REAL_CREATED = "2026-12-05T08:00:00Z"
+
+
+def real_objects(bp, rid, ns, labels, digest, metering="host", usage=""):
+    """What the run policy generates beyond the stub's, and instead of the stub's, with runner.mode real."""
+    sa = "sandbox-runner-" + rid
+    subject = [{"kind": "ServiceAccount", "name": sa, "namespace": SBX}]
+    def np(name, spec):
+        return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"name": name, "namespace": ns}, "spec": spec}
+    inns = [
+        {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": {"name": "sandbox-runner", "namespace": ns},
+         "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "krateo-sandbox-runner"}, "subjects": subject},
+        np("allow-dns", {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{
+            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}, "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}},
+                   {"ipBlock": {"cidr": DNS_CIDR}}],
+            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]}]}),
+        np("allow-same-namespace", {"podSelector": {}, "policyTypes": ["Ingress", "Egress"],
+            "ingress": [{"from": [{"podSelector": {}}]}], "egress": [{"to": [{"podSelector": {}}]}]}),
+        np("collector-egress-gateway", {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "opentelemetry-collector", "app.kubernetes.io/instance": "sandbox-collector"}},
+            "policyTypes": ["Egress"], "egress": [{
+            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "krateo-system"}},
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/component": "krateo-otel-gateway"}}}],
+            "ports": [{"protocol": "TCP", "port": 4317}]}]}),
+    ]
+    access = [
+        {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": sa, "namespace": SBX, "labels": labels}},
+        {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": {"name": sa, "namespace": SBX, "labels": labels},
+         "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "sandbox-runner"}, "subjects": subject},
+    ]
+    env = [("RUN_ID", rid), ("RUN_NAMESPACE", ns), ("BLUEPRINT", bp), ("CHART_URL", "oci://x/" + bp), ("CHART_VERSION", "1.0.0"), ("CHART_DIGEST", digest)]
+    env = [{"name": k, "value": v} for k, v in env]
+    env += [{"name": "POD", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
+            {"name": "POD_NAMESPACE", "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}}}]
+    env += [{"name": k, "value": v} for k, v in [
+        ("COLLECTOR_CHART", "oci://ghcr.io/krateo-platformops/charts/otel-collector-daemonset"), ("COLLECTOR_VERSION", "0.1.48"),
+        ("COLLECTOR_DIGEST", "sha256:83abadcc5538befcb0ae88be77f389f94e7f5149a3c1545e3c8cd9560b676e64"),
+        ("GATEWAY_ENDPOINT", "krateo-otel-gateway.krateo-system.svc:4317"), ("SANDBOX_DEADLINE", REAL_DEADLINE), ("METERING", metering), ("SANDBOX_DECLARED", usage), ("SETTLE_SECONDS", "120"),
+        ("INSTALL_TIMEOUT", "600"), ("COLLECTOR_TIMEOUT", "180"), ("PULL_TIMEOUT", "120"), ("PLAIN_HTTP_REGISTRIES", "")]]
+    job = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-runner-" + rid, "namespace": SBX, "labels": labels},
+           "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 2700, "template": {"metadata": {"labels": labels}, "spec": {
+               "serviceAccountName": sa, "restartPolicy": "Never",
+               "securityContext": {"runAsNonRoot": True, "runAsUser": 100, "seccompProfile": {"type": "RuntimeDefault"}},
+               "containers": [{"name": "runner", "image": "ghcr.io/krateo-blueprints/blueprint-sandbox-runner:0.0.0-ci", "env": env,
+                   "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}, "limits": {"cpu": "1", "memory": "512Mi"}},
+                   "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
+                   "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}]}],
+               "volumes": [{"name": "tmp", "emptyDir": {}}]}}}}
+    vlabels = {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp, "krateo.io/sandbox-role": "verdict"}
+    venv = [{"name": k, "value": v} for k, v in [
+        ("RUN_ID", rid), ("BLUEPRINT", bp), ("RUNNER_NAMESPACE", SBX), ("RUNNER_JOB", "sandbox-runner-" + rid),
+        ("RESULT_NAMESPACE", "krateo-sandbox-verdict"), ("RESULT_TTL", "2h"), ("SANDBOX_DEADLINE", REAL_DEADLINE), ("METERING", metering),
+        ("DECLARED", usage), ("WAIT_TIMEOUT", "2700"), ("CALL_TIMEOUT", "15"), ("ATTEMPTS", "3"), ("RETRY_SECONDS", "20")]]
+    vjob = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-verdict-" + rid, "namespace": "krateo-sandbox-verdict", "labels": vlabels},
+            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 3000, "template": {
+                "metadata": {"labels": {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-role": "verdict"}}, "spec": {
+                "serviceAccountName": "sandbox-verdict", "restartPolicy": "Never",
+                "securityContext": {"runAsNonRoot": True, "runAsUser": 100, "fsGroup": 100, "seccompProfile": {"type": "RuntimeDefault"}},
+                "containers": [{"name": "verdict", "image": "ghcr.io/krateo-blueprints/blueprint-sandbox-runner:0.0.0-ci", "command": ["/verdict"], "env": venv,
+                    "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}},
+                    "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
+                    "volumeMounts": [{"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": True}]}],
+                "volumes": [{"name": "clickhouse", "secret": {"secretName": "clickhouse-sandbox-endpoint", "defaultMode": 288}}]}}}}
+    return inns, access, job, vjob
+
+
+def generated(bp, uid, digest, requester, real=False, metering="host", usage=""):
     rid = "r" + uid.replace("-", "")[:12]
     ns = "bp-sbx-" + rid
     labels = {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}
-    return rid, [
+    if real:
+        inns, access, job, vjob = real_objects(bp, rid, ns, labels, digest, metering, usage)
+    objs = [
         {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns,
             "labels": dict(labels, **{"cleanup.kyverno.io/ttl": "2h", "pod-security.kubernetes.io/enforce": "baseline", "pod-security.kubernetes.io/warn": "restricted"}),
-            "annotations": {"krateo.io/blueprint": bp, "krateo.io/tenant-username": "sandbox-test", "krateo.io/chart-digest": digest, "krateo.io/requested-by": requester}}},
+            "annotations": {"krateo.io/blueprint": bp, "krateo.io/tenant-username": "sandbox-test", "krateo.io/chart-digest": digest, "krateo.io/requested-by": requester,
+                                **({"krateo.io/chart-metering": metering} if real else {})}}},
         {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "sandbox-quota", "namespace": ns}, "spec": {"hard": {
             "pods": "20", "requests.cpu": "4", "requests.memory": "8Gi", "limits.cpu": "8", "limits.memory": "16Gi",
             "persistentvolumeclaims": "5", "requests.storage": "20Gi", "services.loadbalancers": "0", "services.nodeports": "0",
@@ -139,6 +222,11 @@ def generated(bp, uid, digest, requester):
                  "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
                  "volumeMounts": [{"name": "stub", "mountPath": "/stub"}]}],
              "volumes": [{"name": "stub", "configMap": {"name": "sandbox-runner-stub"}}]}}}}]
+    if real:
+        # the namespace, quota, limits and default-deny are the same; the run namespace's binding and policies, the run's
+        # account in the sandbox namespace, and the Job are the real ones
+        objs = objs[:4] + inns + access + [job, vjob]
+    return rid, objs
 
 
 def build(c, d):
@@ -147,20 +235,24 @@ def build(c, d):
     ctx, extra, res = [], {}, None
     if p in ("request", "stamp", "run"):
         stamped = {"krateo.io/requested-by": "admin-a", "krateo.io/chart-digest": DIGEST, "krateo.io/chart-version": "1.0.0", "krateo.io/chart-url": "oci://x/" + bp}
+        if c.get("real"):
+            stamped.update({"krateo.io/chart-metering": c.get("metering", "host"), "krateo.io/chart-usage": c.get("usage", "")})
         ann = merged(stamped if p != "stamp" else {}, c.get("annotations"))
         lab = merged({"cleanup.kyverno.io/ttl": "2h"} if p == "request" else {}, c.get("labels"))
         name = c.get("object", "run-" + bp)
         data = c.get("data", {"blueprint": bp})
         res = cm(name, SBX, data if data is not None else None, labels=lab, annotations=ann)
         res["metadata"]["uid"] = c.get("uid", UID)
+        if c.get("real"):
+            res["metadata"]["creationTimestamp"] = REAL_CREATED
         if p != "run" and c.get("record", "valid") != "none":
-            ctx.append(cm("blueprint-record-" + bp, RECNS, record(c.get("record", "valid"), bp)))
+            ctx.append(cm("blueprint-record-" + bp, RECNS, record(c.get("record", "valid"), bp, c.get("record_extra"))))
         for i in range(c.get("running", 0)):
             ctx.append(namespace("bp-sbx-r%012d" % i))
         ctx.append(namespace("tenant-alice"))  # a namespace that is not a run namespace is not counted
     elif p == "reason":
         res = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sandbox-runner-r1-abcde", "namespace": SBX,
-               "annotations": c.get("annotations", {})}, "spec": {"containers": [{"name": "runner", "image": "x"}]}}
+               "annotations": c.get("annotations", {}), "labels": c.get("labels", {})}, "spec": {"containers": [{"name": "runner", "image": "x"}]}}
     elif p == "namespace":
         res = namespace(c["ns"], c.get("labels"), c.get("annotations"))
     elif p == "writeback":
@@ -214,12 +306,12 @@ for c in spec["cases"]:
     elif p == "run":
         r = {"policy": "krateo-sandbox-run", "isGeneratingPolicy": True, "kind": kind, "resources": [rname], "result": result}
         if result == "pass":
-            rid, objs = generated(bp, c.get("uid", UID), c.get("digest", DIGEST), c.get("requester", "admin-a"))
+            rid, objs = generated(bp, c.get("uid", UID), c.get("digest", DIGEST), c.get("requester", "admin-a"), c.get("real", False), c.get("metering", "host"), c.get("usage", ""))
             with open(os.path.join(d, "generated.yaml"), "w") as f:
                 f.write("\n---\n".join(json.dumps(o) for o in objs))
             r["generatedResource"] = "generated.yaml"
         test["results"] = [r]
-    elif p == "writeback":
+    elif p == "writeback" and not c.get("real"):
         rid = c.get("runId", RID)
         job = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-runner-" + rid, "namespace": SBX,
                "labels": {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}}}
@@ -244,6 +336,47 @@ for c in spec["cases"]:
         dump(os.path.join(d, "target.yaml"), target)
         exp = copy.deepcopy(target)
         exp["metadata"]["labels"] = {"app.kubernetes.io/managed-by": "kyverno"}  # the CLI's own stamp on a mutated target
+        if c.get("last-test"):
+            exp["data"][bp + ".last-test"] = c["last-test"]
+            exp["data"][bp + ".tested-digest"] = c.get("tested", DIGEST)
+        dump(os.path.join(d, "patched.yaml"), exp)
+        test.update({"resources": ["job.yaml"], "targetResources": ["target.yaml"]})
+        test["results"] = [{"policy": "krateo-sandbox-writeback", "isMutatingPolicy": True, "kind": "ConfigMap", "resources": ["blueprint-rollout"],
+                            "patchedResources": "patched.yaml", "operation": "UPDATE", "result": result}]
+        kind = "ConfigMap"
+    elif p == "writeback" and c.get("real"):
+        # Real mode: the trigger is the platform's verdict Job in krateo-system; the runner Job, its pod, the run namespace, the
+        # result ConfigMap and the rollout ConfigMap are what the policy reads.
+        rid = c.get("runId", RID)
+        vjob = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-verdict-" + rid, "namespace": "krateo-sandbox-verdict",
+                "labels": {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp, "krateo.io/sandbox-role": "verdict"}},
+                "status": {"conditions": c["conditions"]}}
+        rjob = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-runner-" + rid, "namespace": SBX,
+                "labels": {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}},
+                "status": {"conditions": c.get("runner", [{"type": "Complete", "status": "True", "lastTransitionTime": "2026-12-05T08:09:00Z"}])}}
+        pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sandbox-runner-" + rid + "-abcde", "namespace": SBX,
+               "labels": {"job-name": "sandbox-runner-" + rid}}}
+        if c.get("runner_reason"):
+            pod["metadata"]["annotations"] = {"krateo.io/sandbox-reason": c["runner_reason"]}
+        ctx = [vjob, rjob, pod]
+        ns_ok = c.get("namespace", "ok")
+        if ns_ok != "missing":
+            ns_labels = {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}
+            ns_ann = {"krateo.io/blueprint": bp, "krateo.io/chart-digest": c.get("digest", DIGEST)}
+            if c.get("metering", "host") != "absent":
+                ns_ann["krateo.io/chart-metering"] = c.get("metering", "host")
+            ctx.append(namespace("bp-sbx-" + rid, ns_labels, ns_ann))
+        if c.get("result_cm") is not None:
+            data = {"schema": "1", "runId": rid, "blueprint": bp, "deadline": REAL_DEADLINE, "evaluatedAt": REAL_DEADLINE}
+            data.update(c["result_cm"])
+            ctx.append(cm("sandbox-verdict-" + rid, "krateo-sandbox-verdict", data))
+        target = cm("blueprint-rollout", "krateo-system", {"web.stage": "platform", "api.stage": "all", "api.last-test": "Passed;rold;2026-01-01T00:00:00Z", "api.tested-digest": "sha256:old"})
+        target["data"].update(c.get("rollout_data", {}))
+        ctx.append(copy.deepcopy(target))
+        dump(os.path.join(d, "job.yaml"), vjob)
+        dump(os.path.join(d, "target.yaml"), target)
+        exp = copy.deepcopy(target)
+        exp["metadata"]["labels"] = {"app.kubernetes.io/managed-by": "kyverno"}
         if c.get("last-test"):
             exp["data"][bp + ".last-test"] = c["last-test"]
             exp["data"][bp + ".tested-digest"] = c.get("tested", DIGEST)

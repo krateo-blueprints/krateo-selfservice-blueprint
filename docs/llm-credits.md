@@ -50,7 +50,47 @@ revoked key stays `401`.
 
 One key per tenant namespace, JSON: `plan`, `planSince`, `state` (`active|suspended`), `reason`
 (`trial_exhausted|monthly_limit`, only when suspended), `since`, `windowStart`, `windowEnd` (null for a trial),
-`suspendedUntil` (only `monthly_limit`), `owner`, `spentUsd`, `allowanceUsd`, `checkedAt`.
+`suspendedUntil` (only `monthly_limit`), `owner`, `spentUsd`, `allowanceUsd` (the allowance actually used),
+`allowanceSource` (`plan` or `override`), `checkedAt`.
+
+## Per-tenant allowance override (admin only)
+
+An admin can give one customer a bigger or smaller allowance than the plan's, for example a goodwill top-up, a
+reduced allowance, or a tiny one on a throwaway tenant to check that the gateway answers 402 without spending the real amount.
+The platform-wide chart values stay untouched, so no other tenant is affected.
+
+Source: the ConfigMap `krateo-system/tenant-credit-allowances`, one key per tenant, value a USD amount:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-credit-allowances
+  namespace: krateo-system
+data:
+  tenant-zz-example: "0.05"
+```
+
+* **Key = the owner**, the namespace label `krateo.io/tenant-user`: the same identity the reaper reads the spend
+  under and the chart renders as `owner` on the gateway key. It is not the namespace name (unlike `tenant-plans`).
+  The override therefore applies to every namespace of that owner, as the spend does. A ConfigMap key may only hold
+  letters, digits, `-`, `_` and `.`: an owner outside that alphabet cannot be keyed.
+* **Value** = a non-negative decimal USD string (`"0.05"`, `"25"`, `"0"`). It **replaces** the plan's allowance for that
+  owner. The window stays the plan's: the lifetime for a trial, the anniversary month for standard. `"0"` suspends at any spend.
+  An override does not meter a plan that is not metered.
+* **Admin only.** The reaper reads only this ConfigMap in krateo-system, which tenants cannot write. Nothing a tenant can edit
+  (composition values, namespace annotations they own) is read.
+* **Garbage fails closed.** An entry that is empty, negative, signed, not a plain decimal (`abc`, `1e3`, `nan`, `inf`,
+  `1,5`) is ignored: the reaper logs `WARN tenant <owner>: ignoring its entry in tenant-credit-allowances ...` (it
+  names the tenant, never the value) and the plan allowance applies. Garbage is never read as 0 (that would suspend a customer)
+  nor as unlimited.
+* **No ConfigMap** means no overrides, and is not an error. The reaper's Role already grants `get` on ConfigMaps in
+  krateo-system (it reads `tenant-plans` the same way), so the feature needs no new RBAC.
+* **Effect.** The next reaper pass writes the effective `allowanceUsd` and `allowanceSource: override` into `llm-credit-state`.
+  The child `tenant-trial` ConfigMap copies `allowanceUsd` from the state, so the tenant sees the effective allowance.
+  Deleting the entry puts the plan allowance back on the next pass; a tenant suspended only by a low override is restored then.
+  A change reaches the key within one reaper interval plus one composition resync, as for any state change
+  (see [How fast a change reaches the key](#how-fast-a-change-reaches-the-key)).
 
 ## Failure behaviour
 

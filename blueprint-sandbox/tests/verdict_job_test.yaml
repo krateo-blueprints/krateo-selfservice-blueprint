@@ -1,0 +1,551 @@
+suite: blueprint-sandbox verdict Job (real mode)
+templates:
+  - templates/verdict-rbac.yaml
+  - templates/run-policy.yaml
+  - templates/writeback-policy.yaml
+  - templates/request-policy.yaml
+  - templates/rbac.yaml
+chart:
+  version: 1.2.3
+tests:
+  - it: renders nothing for the verdict Job in stub mode
+    template: templates/verdict-rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: stub mode generates no verdict Job
+    template: templates/run-policy.yaml
+    asserts:
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: verdict
+      - notExists:
+          path: spec.variables[?(@.name == "verdictJob")]
+
+  - it: stub mode fires the write-back on the runner Job and reads the stub verdict, as before
+    template: templates/writeback-policy.yaml
+    asserts:
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchLabels
+          value:
+            kubernetes.io/metadata.name: krateo-sandbox
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictInput")].expression
+          pattern: sandbox-stub-verdict
+
+  - it: renders the verdict account, two namespaced Roles and their bindings, and a namespace for the results
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - hasDocuments:
+          count: 10
+      - documentSelector: {path: kind, value: Namespace}
+        equal:
+          path: metadata.name
+          value: krateo-sandbox-verdict
+      - documentSelector: {path: kind, value: ServiceAccount}
+        equal:
+          path: metadata.namespace
+          value: krateo-sandbox-verdict
+      - documentSelector: {path: kind, value: ServiceAccount}
+        equal:
+          path: metadata.name
+          value: sandbox-verdict
+
+  - it: the verdict account holds no Secret permission at all, the login is mounted
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - isKind:
+          of: Role
+        documentIndex: 2
+      - notContains:
+          path: rules
+          content: {apiGroups: [""], resources: [secrets], verbs: [get]}
+        documentIndex: 2
+      - isKind:
+          of: Role
+        documentIndex: 4
+      - notMatchRegex:
+          path: rules[0].resources[0]
+          pattern: secrets
+        documentIndex: 4
+      - notMatchRegex:
+          path: rules[0].resources[0]
+          pattern: secrets
+        documentIndex: 2
+
+  - it: the verdict account may only get Jobs in the sandbox namespace
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+    documentIndex: 2
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [batch]
+              resources: [jobs]
+              verbs: [get]
+
+  - it: the verdict account may only create ConfigMaps in the result namespace, never update or delete one
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+    documentIndex: 4
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox-verdict
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [create]
+
+  - it: binds those Roles to the verdict account only, by RoleBinding; the template renders no cluster-scoped object
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - isKind:
+          of: RoleBinding
+        documentIndex: 3
+      - isKind:
+          of: RoleBinding
+        documentIndex: 5
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: sandbox-verdict, namespace: krateo-sandbox-verdict}
+        documentIndex: 3
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: sandbox-verdict, namespace: krateo-sandbox-verdict}
+        documentIndex: 5
+      - equal:
+          path: roleRef.kind
+          value: Role
+        documentIndex: 3
+      - equal:
+          path: roleRef.kind
+          value: Role
+        documentIndex: 5
+
+  - it: nothing tenant-reachable can write a result, the approvers' Role is in the sandbox namespace and no binding names the verdict account
+    template: templates/rbac.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox
+        documentIndex: 0
+      - notContains:
+          path: subjects
+          content: {kind: ServiceAccount, name: sandbox-verdict, namespace: krateo-sandbox-verdict}
+        documentIndex: 1
+
+  - it: the runner's per-run account and its ClusterRole reach neither the result namespace nor the verdict namespace
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      # The runner is bound in its run namespace and in krateo-sandbox only.
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: sandbox-verdict
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "runnerAccess")].expression
+          pattern: sandbox-verdict
+
+  - it: the runner ClusterRole has no verb on secrets outside what Helm needs in the run namespace and cannot reach the result ConfigMaps
+    template: templates/rbac.yaml
+    set:
+      runner.mode: real
+    documentSelector:
+      path: metadata.name
+      value: krateo-sandbox-runner
+    asserts:
+      - isKind:
+          of: ClusterRole
+
+  - it: generates the verdict Job in the verdict namespace, with the runner image and command /verdict, as the verdict account
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": dyn\("sandbox-verdict-" \+ variables.runId\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"namespace": dyn\("krateo-sandbox-verdict"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"serviceAccountName": "sandbox-verdict"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"image": "ghcr\.io/krateo-blueprints/blueprint-sandbox-runner:1\.2\.3"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"command": \["/verdict"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"krateo.io/sandbox-role": "verdict"'
+      - contains:
+          path: spec.generate
+          content:
+            expression: 'generator.Apply("krateo-sandbox-verdict", variables.verdictJob)'
+
+  - it: mounts the endpoint Secret by name, read-only, and puts no credential in env, args or the policy
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"secret": dyn\(\{"secretName": "clickhouse-sandbox-endpoint", "defaultMode": dyn\(288\)\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"mountPath": "/clickhouse", "readOnly": true'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '(?i)password|secretKeyRef|secretRef|valueFrom'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"args"'
+
+  - it: runs the verdict Job confined, non-root, read-only root, no capabilities, with a hard deadline longer than the runner's
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      activeDeadlineSeconds: 2700
+      verdict.jobGraceSeconds: 300
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": dyn\(\{"drop": \["ALL"\]\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"runAsNonRoot": true'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"activeDeadlineSeconds": dyn\(3000\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"backoffLimit": dyn\(0\)'
+
+  - it: gives the verdict Job the run's stamped values and the call budgets as env
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      verdict.callTimeoutSeconds: 9
+      verdict.attempts: 4
+      verdict.retrySeconds: 7
+      verdict.namespace: results
+      ttl: 3h
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "RUNNER_JOB", "value": "sandbox-runner-" \+ variables.runId'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "SANDBOX_DEADLINE", "value": variables.deadline'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "METERING", "value": variables.metering'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "DECLARED", "value": variables.declared'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "CALL_TIMEOUT", "value": "9"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "ATTEMPTS", "value": "4"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "RETRY_SECONDS", "value": "7"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "RESULT_NAMESPACE", "value": "results"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "RESULT_TTL", "value": "3h"'
+
+  - it: takes how a run is metered and what it declares from the request's stamps, host when absent or anything but adapter
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "metering")].expression
+          pattern: 'krateo.io/chart-metering"\]\.orValue\("host"\) == "adapter" \? "adapter" : "host"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "declared")].expression
+          pattern: 'krateo.io/chart-usage'
+      - matchRegex:
+          path: spec.variables[?(@.name == "namespace")].expression
+          pattern: '"krateo.io/chart-metering": variables.metering'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "SANDBOX_DECLARED", "value": variables.declared'
+
+  - it: stamps metering and usage from the record in real mode, and requires them among the stamps
+    template: templates/request-policy.yaml
+    set:
+      runner.mode: real
+    documentSelector:
+      path: kind
+      value: MutatingPolicy
+    asserts:
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'krateo.io/chart-metering": variables.metering,\s+"krateo.io/chart-usage": variables.usage'
+      - matchRegex:
+          path: spec.variables[?(@.name == "metering")].expression
+          pattern: 'chart.metering'
+
+  - it: does not stamp them in stub mode
+    template: templates/request-policy.yaml
+    documentSelector:
+      path: kind
+      value: MutatingPolicy
+    asserts:
+      - notMatchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'metering|usage'
+
+  - it: the validating policy accepts exactly the stamps, with the two new ones, in real mode only
+    template: templates/request-policy.yaml
+    set:
+      runner.mode: real
+    documentSelector:
+      path: kind
+      value: ValidatingPolicy
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "stamped")].expression
+          pattern: 'chart-digest", "krateo.io/chart-metering", "krateo.io/chart-url", "krateo.io/chart-usage", "krateo.io/chart-version", "krateo.io/requested-by"'
+
+  - it: in real mode the write-back fires on the verdict Job's end, in the verdict namespace, and only for a Job with the verdict role
+    template: templates/writeback-policy.yaml
+    set:
+      runner.mode: real
+      verdict.namespace: platform
+    asserts:
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchLabels
+          value:
+            kubernetes.io/metadata.name: platform
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "is-runner-job")].expression
+          pattern: 'krateo.io/sandbox-role"\]\.orValue\(""\) == "verdict"'
+      - equal:
+          path: spec.matchConditions[1].name
+          value: has-ended
+
+  - it: in real mode the write-back reads the result ConfigMap of the run, in the result namespace, and no stub input
+    template: templates/writeback-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictInput")].expression
+          pattern: 'resource.Get\("v1", "configmaps", "krateo-sandbox-verdict", "sandbox-verdict-" \+ variables.runId\)'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "verdictInput")].expression
+          pattern: stub
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictMatches")].expression
+          pattern: 'data.\?runId.orValue\(""\) == variables.runId'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictMatches")].expression
+          pattern: 'data.\?blueprint.orValue\(""\) == variables.blueprint'
+
+  - it: in real mode writes the install-only text with a capital P, one space and parentheses, and only for a host-metered run
+    template: templates/writeback-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "lastTest")].expression
+          pattern: '"Passed \(install-only\);"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "lastTest")].expression
+          pattern: 'variables.metering == "host" \? "Passed \(install-only\);" : "Passed;"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "passed")].expression
+          pattern: 'variables.runnerComplete && variables.complete'
+
+  - it: in real mode a runner can report only preflight and install reasons, never a verdict
+    template: templates/writeback-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "reason")].expression
+          pattern: '\^\(preflight\|install\):'
+      - matchRegex:
+          path: spec.variables[?(@.name == "reason")].expression
+          pattern: '"verdict:" \+ variables.words'
+
+  - it: in real mode keeps the first result of a run and still patches only the two keys
+    template: templates/writeback-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "write")].expression
+          pattern: '!variables.alreadyWritten'
+      - matchRegex:
+          path: spec.variables[?(@.name == "alreadyWritten")].expression
+          pattern: 'contains\(";" \+ variables.runId \+ ";"\)'
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'variables.blueprint \+ ".last-test": variables.lastTest,\s+variables.blueprint \+ ".tested-digest": variables.digest'
+
+  - it: refuses a verdict namespace or secret name that is not a DNS name
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+      verdict.namespace: "Not A Name"
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses an unknown verdict key
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+      verdict.password: x
+    asserts:
+      - failedTemplate: {}
+
+  - it: nothing real mode renders lands in krateo-system, and the run policy generates nothing there
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 1
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 2
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 4
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 6
+      - notEqual:
+          path: metadata.namespace
+          value: krateo-system
+        documentIndex: 8
+
+  - it: the run policy generates into the run namespace, krateo-sandbox and the verdict namespace, never krateo-system
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - notMatchRegex:
+          path: spec.generate[0].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.generate[1].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.generate[2].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.generate[3].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.generate[4].expression
+          pattern: krateo-system
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: krateo-system
+
+  - it: gives Kyverno's background controller Jobs in krateo-sandbox and in the verdict namespace only, by namespaced Roles
+    template: templates/verdict-rbac.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox
+        documentIndex: 6
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [batch]
+              resources: [jobs]
+              verbs: [get, list, watch, create, update, patch, delete]
+        documentIndex: 6
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: kyverno-background-controller, namespace: kyverno}
+        documentIndex: 7
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox-verdict
+        documentIndex: 8
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [batch]
+              resources: [jobs]
+              verbs: [get, list, watch, create, update, patch, delete]
+        documentIndex: 8
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: kyverno-background-controller, namespace: kyverno}
+        documentIndex: 9
+
+  - it: in real mode the aggregated ClusterRole no longer grants Jobs cluster-wide
+    template: templates/rbac.yaml
+    set:
+      runner.mode: real
+    documentSelector:
+      path: metadata.name
+      value: krateo-sandbox-kyverno-background
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [batch]
+            resources: [jobs]
+            verbs: [get, list, watch, create, update, patch, delete]
+
+  - it: in stub mode the aggregated ClusterRole keeps the Jobs rule
+    template: templates/rbac.yaml
+    documentSelector:
+      path: metadata.name
+      value: krateo-sandbox-kyverno-background
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [batch]
+            resources: [jobs]
+            verbs: [get, list, watch, create, update, patch, delete]

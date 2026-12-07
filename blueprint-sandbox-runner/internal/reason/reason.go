@@ -16,11 +16,13 @@ const MaxLen = 121
 // Pattern is the platform's token grammar.
 var Pattern = regexp.MustCompile(`^[a-z0-9][a-z0-9:._/,-]{0,120}$`)
 
-// The tokens without a variable part.
+// The tokens without a variable part. NameMismatch means only that Chart.yaml's name or version differs from what was
+// registered; NotAChart means the digest does not name a single-layer Helm chart, or names a library chart.
 const (
 	PullDigestNotFound = "preflight:pull:digest-not-found"
 	DigestMoved        = "preflight:digest-moved"
 	NameMismatch       = "preflight:name-mismatch"
+	NotAChart          = "preflight:not-a-chart"
 	HelmFailed         = "install:helm-failed"
 )
 
@@ -54,6 +56,7 @@ func New(s string, cause error) *Error { return &Error{Token: Sanitize(s), Cause
 func NotFound(cause error) *Error           { return New(PullDigestNotFound, cause) }
 func Moved(cause error) *Error              { return New(DigestMoved, cause) }
 func Mismatch(cause error) *Error           { return New(NameMismatch, cause) }
+func NotChart(cause error) *Error           { return New(NotAChart, cause) }
 func Helm(cause error) *Error               { return New(HelmFailed, cause) }
 func Values(why string, cause error) *Error { return New("preflight:sandbox-values:"+why, cause) }
 
