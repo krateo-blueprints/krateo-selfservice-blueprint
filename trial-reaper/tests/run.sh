@@ -207,6 +207,40 @@ credit $NOW
 check "upgraded tenant is active" '[ "$(field tenant-a state)" = active ] && [ "$(field tenant-a plan)" = standard ]'
 check "its window starts at the upgrade instant (a ledger boundary), not at the anniversary, and ends at the next one" '[ "$(field tenant-a windowStart)" = 2026-12-05T00:00:00Z ] && [ "$(field tenant-a windowEnd)" = 2027-01-01T00:00:00Z ] && [ "$(field tenant-a spentUsd)" = 0.0 ]'
 
+echo "# 15b admin allowance override (krateo-system/tenant-credit-allowances, keyed by owner)"
+allow(){ # $1 = the ConfigMap's data JSON, added to the current fake state
+  python3 - "$FAKE_STATE" "$1" <<'PY'
+import json,sys
+p=sys.argv[1]; st=json.load(open(p))
+st["configmaps"]["krateo-system/tenant-credit-allowances"]={"metadata":{"name":"tenant-credit-allowances"},"data":json.loads(sys.argv[2])}
+json.dump(st,open(p,"w"))
+PY
+}
+SPEND='{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":5.0}],"bob":[{"start":"2026-12-02T00:00:00Z","usd":3.0}]}}'
+credit_state '{"tenant-b":"standard"}'; sb "$SPEND"; credit $NOW
+check "no ConfigMap: plan allowances, source plan, no warning" '[ "$(field tenant-a allowanceUsd)" = 7.5 ] && [ "$(field tenant-a allowanceSource)" = plan ] && [ "$(field tenant-b allowanceUsd)" = 40.0 ] && [ "$(field tenant-b allowanceSource)" = plan ] && ! grep -q WARN "$WORK/out"'
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"4"}'; sb "$SPEND"; credit $NOW
+check "trial override below spend: suspended trial_exhausted, source override" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-a reason)" = trial_exhausted ] && [ "$(field tenant-a allowanceUsd)" = 4.0 ] && [ "$(field tenant-a allowanceSource)" = override ]'
+check "control: another owner (bob) is unaffected" '[ "$(field tenant-b state)" = active ] && [ "$(field tenant-b allowanceUsd)" = 40.0 ] && [ "$(field tenant-b allowanceSource)" = plan ]'
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"20"}'; sb '{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":9.0}]}}'; credit $NOW
+check "trial override above spend (plan would suspend at 9 >= 7.5): active" '[ "$(field tenant-a state)" = active ] && [ "$(field tenant-a allowanceUsd)" = 20.0 ] && [ "$(field tenant-a allowanceSource)" = override ]'
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"0"}'; sb '{"records":{}}'; credit $NOW
+check "override 0 suspends at zero spend" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-a spentUsd)" = 0.0 ] && [ "$(field tenant-a allowanceSource)" = override ]'
+credit_state '{"tenant-b":"standard"}'; allow '{"bob":"1.5"}'; sb "$SPEND"; credit $NOW
+check "standard override below spend: monthly_limit until the window end (the plan window)" '[ "$(field tenant-b state)" = suspended ] && [ "$(field tenant-b reason)" = monthly_limit ] && [ "$(field tenant-b suspendedUntil)" = 2027-01-01T00:00:00Z ] && [ "$(field tenant-b windowStart)" = 2026-12-01T00:00:00Z ]'
+check "control: alice (no entry) stays active on the plan allowance" '[ "$(field tenant-a state)" = active ] && [ "$(field tenant-a allowanceUsd)" = 7.5 ] && [ "$(field tenant-a allowanceSource)" = plan ]'
+for bad in 'not-a-number' '-1' '' '  ' 'NaN' 'inf' '1e3' '+5' '1,5' '$4'; do
+  credit_state '{"tenant-b":"standard"}'; allow "$(python3 -c 'import json,sys; print(json.dumps({"alice":sys.argv[1],"bob":sys.argv[1]}))' "$bad")"
+  sb '{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":8.0}],"bob":[{"start":"2026-12-02T00:00:00Z","usd":3.0}]}}'; credit $NOW
+  check "garbage [$bad]: plan default (alice 8 >= 7.5 suspended at 7.5, bob 3 < 40 active, never 0 or unlimited), source plan" \
+    '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-a allowanceUsd)" = 7.5 ] && [ "$(field tenant-a allowanceSource)" = plan ] && [ "$(field tenant-b state)" = active ] && [ "$(field tenant-b allowanceUsd)" = 40.0 ] && [ "$(field tenant-b allowanceSource)" = plan ]'
+  check "garbage [$bad]: a warning names the tenants" 'grep -q "WARN tenant alice: ignoring" "$WORK/out" && grep -q "WARN tenant bob: ignoring" "$WORK/out"'
+done
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"zzz-marker-value"}'; sb "$SPEND"; credit $NOW
+check "the warning does not echo the value" 'grep -q "WARN tenant alice: ignoring" "$WORK/out" && ! grep -q "zzz-marker-value" "$WORK/out"'
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"0","tenant-zz-example":"1"}'; sb "$SPEND"; DRYRUN=1 credit $NOW
+check "dry run with overrides writes nothing" '! grep -q "^apply" "$FAKE_LOG"'
+
 echo "# 16 dry run writes nothing, and credits off does not even look"
 credit_state '{"tenant-b":"standard"}'; sb '{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":50}]}}'
 DRYRUN=1 credit $NOW

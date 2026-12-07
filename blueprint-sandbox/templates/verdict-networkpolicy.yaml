@@ -1,0 +1,78 @@
+{{- /*
+The verdict Job's NetworkPolicies, in {{ .Values.verdict.namespace }} (real mode only). They select the verdict pods by the label
+krateo.io/sandbox-role: verdict, which the run policy puts on them, and allow nothing but what the Job does:
+
+  sandbox-verdict-default-deny  ingress and egress, no rule: the Job serves nothing and reaches nothing by default
+  sandbox-verdict-dns           the cluster DNS pods, and networkPolicy.dnsCIDRs, on port 53 (as the run namespaces)
+  sandbox-verdict-apiserver     networkPolicy.apiServerCIDRs on networkPolicy.apiServerPorts: to get the runner Job and create the result
+  sandbox-verdict-clickhouse    the ClickHouse pods named by verdict.clickhouse (namespaceSelector, podSelector), on verdict.clickhouse.port
+
+There is no default for the ClickHouse selectors or the port, and none for the API server's addresses: the chart refuses to render
+without them, as it does for the runner's policy.
+*/}}
+{{- if eq .Values.runner.mode "real" }}
+{{- $v := .Values.verdict }}
+{{- $ch := $v.clickhouse | default dict }}
+{{- if not $ch.namespaceSelector }}{{ fail "blueprint-sandbox: runner.mode real needs verdict.clickhouse.namespaceSelector (the labels of ClickHouse's namespace): the verdict Job may reach nothing else" }}{{ end }}
+{{- if not $ch.podSelector }}{{ fail "blueprint-sandbox: runner.mode real needs verdict.clickhouse.podSelector (the labels of the ClickHouse server pods): the verdict Job may reach nothing else" }}{{ end }}
+{{- if not $ch.port }}{{ fail "blueprint-sandbox: runner.mode real needs verdict.clickhouse.port (ClickHouse's HTTP port)" }}{{ end }}
+{{- if not .Values.networkPolicy.apiServerCIDRs }}{{ fail "blueprint-sandbox: runner.mode real needs networkPolicy.apiServerCIDRs (the API server's addresses): the verdict Job cannot work without them" }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-verdict-default-deny
+  namespace: {{ $v.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      krateo.io/sandbox-role: verdict
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-verdict-dns
+  namespace: {{ $v.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      krateo.io/sandbox-role: verdict
+  policyTypes: [Egress]
+  egress:
+    - {{ include "blueprint-sandbox.dnsEgress" . | nindent 6 | trim }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-verdict-apiserver
+  namespace: {{ $v.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      krateo.io/sandbox-role: verdict
+  policyTypes: [Egress]
+  egress:
+    - to:
+{{- include "blueprint-sandbox.cidrPeers" .Values.networkPolicy.apiServerCIDRs | nindent 8 }}
+      ports:
+{{- range .Values.networkPolicy.apiServerPorts }}
+        - {protocol: TCP, port: {{ . }}}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-verdict-clickhouse
+  namespace: {{ $v.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      krateo.io/sandbox-role: verdict
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {{ $ch.namespaceSelector | toJson }}
+          podSelector: {{ $ch.podSelector | toJson }}
+      ports:
+        - {protocol: TCP, port: {{ $ch.port }}}
+{{- end }}

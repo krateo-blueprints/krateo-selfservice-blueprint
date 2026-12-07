@@ -8,8 +8,9 @@
 # down a nested call either, so ANTHROPIC_API_KEY would not arrive. Triggering at the top level gives
 # both natively — which is why this needs no PAT.
 #
-# Notes never fail a release: every sink in the reusable is independently guarded, and a missing or
-# expired credential skips the job with a warning rather than a red tick.
+# Notes never fail the release itself: every sink in the reusable is independently guarded, and a missing
+# credential skips the job with a warning. When generation fails the release keeps a factual fallback
+# body and this run ends red, so the missing notes are seen; re-running it replaces that body.
 name: release-notes
 
 on:
@@ -23,9 +24,9 @@ on:
 
 jobs:
   release-notes:
-    uses: krateo-platformops/.github/.github/workflows/release-notes.yaml@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
+    uses: krateo-platformops/.github/.github/workflows/release-notes.yaml@b963a32a7dc993fb2b342f4b5caed765e6ec2fea # 3.8.1
     permissions:
-      contents: write # the release body and the CHANGELOG commit
+      contents: write # the release body
       id-token: write # claude-code-action's GitHub App auth; the reusable cannot grant itself this
     # EXPLICIT, NOT `inherit`. `secrets: inherit` carries nothing across an ORGANISATION
     # boundary, and this reusable lives in krateo-platformops while this repo does not. The
@@ -38,3 +39,4 @@ jobs:
       SLACK_RELEASE_WEBHOOK: ${{ secrets.SLACK_RELEASE_WEBHOOK }}
     with:
       tag: ${{ github.event.inputs.tag || '' }}
+      announce: auto # post to Slack and the feed only when this run created the release; a re-run that repairs a fallback body posts nothing

@@ -48,6 +48,50 @@ jobs:
           export SCRATCH="$(mktemp -d)"
           bash blueprint-sandbox/hack/kind-l1.sh
 
+  # The verdict path of real mode, live (blueprint-sandbox/hack/kind-l2.sh): the narrow Kyverno grants, the verdict Job in its
+  # own namespace, the platform's ClickHouse fixture (pinned by commit, as in blueprint-sandbox-runner.yaml) in the cluster, and
+  # the Passed, Failed (with a reason) and Passed (install-only) results. The runner image is a CI-built stand-in that is never
+  # pushed. Not run on a developer machine.
+  blueprint-sandbox-verdict-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      FIXTURE_SHA: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
+      CLICKHOUSE_IMAGE: clickhouse/clickhouse-server:26.10.3.7
+      # A local repository name: the stand-in is loaded into kind, never pulled or pushed.
+      STANDIN_REPO: bpsbx-runner-standin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout the ClickHouse fixture at its pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: krateo-platformops/observability
+          ref: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
+          path: observability-fixture
+          sparse-checkout: tests/fixtures/sandbox-verdict-clickhouse
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Build the stand-in runner image (not pushed)
+        run: |
+          set -euo pipefail
+          [ "$(git -C observability-fixture rev-parse HEAD)" = "${FIXTURE_SHA}" ] || { echo "::error::the fixture is not at ${FIXTURE_SHA}"; exit 1; }
+          docker build -t "${STANDIN_REPO}:0.0.0-ci" -f blueprint-sandbox/hack/l2-standin/Dockerfile blueprint-sandbox-runner
+
+      - name: blueprint-sandbox verdict path live (hack/kind-l2.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          export FIXTURE_DIR="$PWD/observability-fixture/tests/fixtures/sandbox-verdict-clickhouse"
+          bash blueprint-sandbox/hack/kind-l2.sh
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -161,13 +205,25 @@ jobs:
           if bounded "${ref%i}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml"; then echo "::error::the boundary check matched ${ref%i} inside ${ref}"; exit 1; fi
           if grep -q 'blueprint-sandbox-runner' "$RUNNER_TEMP/blueprint-sandbox.yaml"; then echo "::error::the default render must run the stub, not the real runner"; exit 1; fi
           # Real mode: the shared runner ServiceAccount and its RoleBinding are gone (the run policy generates one account per
-          # run), and the runner's own NetworkPolicy is there: 19 - 1 - 1 + 1.
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 18 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 18"; exit 1; }
-          for kind in NetworkPolicy:1 ServiceAccount:0 RoleBinding:1 Role:2 ClusterRole:3 GeneratingPolicy:1; do
+          # run), the runner's own NetworkPolicy is there, and the verdict Job's account is: 19 - 1 - 1 + 1, then + Namespace
+          # (the verdict namespace), ServiceAccount, 2 Roles and 2 RoleBindings for its account, 2 Roles and 2 RoleBindings that give Kyverno
+          # Jobs in exactly two namespaces, and 4 NetworkPolicies: 24 + 8.
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 32 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 32"; exit 1; }
+          for kind in NetworkPolicy:5 ServiceAccount:1 RoleBinding:5 Role:6 ClusterRole:3 GeneratingPolicy:1 Namespace:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = "${kind##*:}" ] || { echo "::error::blueprint-sandbox in real mode renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
           # Real mode needs the API server's and the denied ranges: no default has an address, so it refuses without them.
           if helm template blueprint-sandbox blueprint-sandbox --set runner.mode=real > /dev/null 2>&1; then echo "::error::real mode rendered without networkPolicy.apiServerCIDRs and egressDenyCIDRs"; exit 1; fi
+          # And without where ClickHouse is: no default guesses the verdict Job's egress.
+          if helm template blueprint-sandbox blueprint-sandbox --set runner.mode=real --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' > /dev/null 2>&1; then echo "::error::real mode rendered without verdict.clickhouse"; exit 1; fi
+          # Nothing of real mode is rendered into krateo-system.
+          if python3 - "$RUNNER_TEMP/blueprint-sandbox-ci.yaml" <<'PY2'
+          import re, sys
+          docs = open(sys.argv[1]).read().split("\n---\n")
+          bad = [d for d in docs if re.search(r"^  namespace: krateo-system$", d, re.M)]
+          sys.exit(1 if bad else 0)
+          PY2
+          then :; else echo "::error::real mode renders an object into krateo-system"; exit 1; fi
           if grep -qx 'kind: ClusterRoleBinding' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml"; then echo "::error::blueprint-sandbox must not render a ClusterRoleBinding in real mode"; exit 1; fi
           # The runner's ClusterRole (bound by a RoleBinding in each run namespace) has no networkpolicies verb, no escalate or bind,
           # and no cluster-scoped kind; the runner's NetworkPolicy has no ingress rule and no address the values did not give.
@@ -178,7 +234,7 @@ jobs:
           assert len(role) == 1, "ClusterRole krateo-sandbox-runner not found once"
           bad = re.findall(r"\b(networkpolicies|namespaces|nodes|customresourcedefinitions|clusterroles|clusterrolebindings|escalate|bind|pods/exec|resourcequotas|limitranges)\b", role[0])
           assert not bad, "krateo-sandbox-runner grants " + ", ".join(bad)
-          np = [d for d in docs if re.search(r"^kind: NetworkPolicy$", d, re.M)]
+          np = [d for d in docs if re.search(r"^kind: NetworkPolicy$", d, re.M) and re.search(r"^  name: sandbox-runner$", d, re.M)]
           assert len(np) == 1 and "  ingress:" not in np[0], "the runner NetworkPolicy must exist once and have no ingress rule"
           ips = set(re.findall(r"\b\d+\.\d+\.\d+\.\d+(?:/\d+)?", np[0]))
           want = {"192.0.2.53/32", "192.0.2.1/32", "0.0.0.0/0", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}

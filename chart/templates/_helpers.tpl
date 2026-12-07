@@ -336,7 +336,7 @@ selfservice-krateo.creditSuspension.
 {{-     $e := fromJson $raw -}}
 {{-     if and (kindIs "map" $e) (has (get $e "state" | default "") (list "active" "suspended")) -}}
 {{-       $_ := set $out "creditState" (get $e "state") -}}
-{{-       if get $e "allowanceUsd" -}}{{- $_ := set $out "creditAllowanceUsd" (printf "%v" (get $e "allowanceUsd")) -}}{{- end -}}
+{{-       if hasKey $e "allowanceUsd" -}}{{- $_ := set $out "creditAllowanceUsd" (printf "%v" (get $e "allowanceUsd")) -}}{{- end -}}
 {{-       if get $e "windowEnd" -}}{{- $_ := set $out "creditWindowEnd" (get $e "windowEnd" | toString) -}}{{- end -}}
 {{-       if and (eq (get $e "state") "suspended") (has (get $e "reason" | default "") (list "trial_exhausted" "monthly_limit")) -}}
 {{-         $_ := set $out "creditReason" (get $e "reason") -}}

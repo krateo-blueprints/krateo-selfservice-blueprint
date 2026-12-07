@@ -17,10 +17,10 @@ for t in request-policy namespace-guard reason-guard run-policy writeback-policy
 done
 # The run policy and the reason guard again with runner.mode real (the per-run account, the run namespace's NetworkPolicies,
 # the real Job). The real mode needs the API server's and the denied ranges; these are documentation addresses (RFC 5737).
-for t in run-policy reason-guard; do
+for t in run-policy reason-guard request-policy writeback-policy; do
   helm template blueprint-sandbox "$work/chart" --show-only "templates/$t.yaml" --set runner.mode=real \
     --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' \
-    --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' > "$work/$t-real.yaml"
+    --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' -f "$here/ci/render-values.yaml" > "$work/$t-real.yaml"
 done
 old='        resources: [jobs/status]'
 [ "$(grep -cxF "$old" "$work/writeback-policy.yaml")" = 1 ] || { echo "FAIL: the write-back must have exactly one 'jobs/status' trigger line"; exit 1; }
@@ -28,6 +28,12 @@ while IFS= read -r line; do
   if [ "$line" = "$old" ]; then printf '%s\n' '        resources: [jobs]'; else printf '%s\n' "$line"; fi
 done < "$work/writeback-policy.yaml" > "$work/writeback-cli.yaml"
 [ "$(diff "$work/writeback-policy.yaml" "$work/writeback-cli.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the CLI copy differs from the render by more than one line"; exit 1; }
+# The same for the real-mode write-back (the verdict Job's status).
+[ "$(grep -cxF "$old" "$work/writeback-policy-real.yaml")" = 1 ] || { echo "FAIL: the real write-back must have exactly one 'jobs/status' trigger line"; exit 1; }
+while IFS= read -r line; do
+  if [ "$line" = "$old" ]; then printf '%s\n' '        resources: [jobs]'; else printf '%s\n' "$line"; fi
+done < "$work/writeback-policy-real.yaml" > "$work/writeback-real-cli.yaml"
+[ "$(diff "$work/writeback-policy-real.yaml" "$work/writeback-real-cli.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the real CLI copy differs from the render by more than one line"; exit 1; }
 # Not `kyverno version | head -1`: head exits after one line and, under pipefail, kyverno's SIGPIPE on its next write
 # fails the script with 141. Read all of it, print the first line.
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
