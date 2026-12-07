@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -28,15 +27,19 @@ func (c Creds) String() string { return "creds(" + c.Username + "@" + c.ServerUR
 
 // LoadCreds reads the three keys of Secret clickhouse-sandbox-endpoint from the directory the Secret is mounted at.
 func LoadCreds(dir string) (Creds, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Creds{}, fmt.Errorf("endpoint secret directory: %w", errors.Unwrap(err))
+	}
+	defer root.Close()
 	read := func(k string) (string, error) {
-		b, err := os.ReadFile(filepath.Join(dir, k))
+		b, err := root.ReadFile(k)
 		if err != nil {
 			return "", fmt.Errorf("endpoint secret key %s: %w", k, errors.Unwrap(err))
 		}
 		return strings.TrimRight(string(b), "\r\n"), nil
 	}
 	var c Creds
-	var err error
 	if c.ServerURL, err = read("server-url"); err != nil {
 		return Creds{}, err
 	}

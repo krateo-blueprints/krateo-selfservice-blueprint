@@ -163,6 +163,19 @@ func TestLoadCreds(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestLoadCredsMissingKeyNamesKeyNotContents(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "server-url"), []byte("http://ch.example:8123"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "password"), []byte("pw-secret-sentinel"), 0o600))
+	_, err := LoadCreds(dir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "username")
+	require.NotContains(t, err.Error(), "pw-secret-sentinel")
+	require.NotContains(t, err.Error(), "ch.example")
+	_, err = LoadCreds(filepath.Join(dir, "absent"))
+	require.Error(t, err)
+}
+
 func env(over map[string]string) func(string) string {
 	m := map[string]string{
 		"RUN_ID": run, "BLUEPRINT": bp, "RUNNER_NAMESPACE": "krateo-sandbox", "RUNNER_JOB": "sandbox-runner-" + run,
@@ -363,4 +376,34 @@ func TestFirstResultWins(t *testing.T) {
 	cfg, _ := LoadConfig(env(nil))
 	require.NoError(t, Run(context.Background(), d, cfg))
 	require.Equal(t, "pass", result(t, kube).Data["verdict"])
+}
+
+func TestLoadCredsSecretMountSymlinkLayout(t *testing.T) {
+	// kubelet layout: <dir>/<key> -> ..data/<key>, <dir>/..data -> ..<timestamp>, files live in the timestamped dir.
+	dir := t.TempDir()
+	ts := "..2026_12_07_00_00_00.000000001"
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ts), 0o755))
+	for k, v := range map[string]string{"server-url": "http://ch.example:8123", "username": "sandbox-reader", "password": "pw-test"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ts, k), []byte(v), 0o600))
+	}
+	require.NoError(t, os.Symlink(ts, filepath.Join(dir, "..data")))
+	for _, k := range []string{"server-url", "username", "password"} {
+		require.NoError(t, os.Symlink(filepath.Join("..data", k), filepath.Join(dir, k)))
+	}
+	c, err := LoadCreds(dir)
+	require.NoError(t, err)
+	require.Equal(t, Creds{ServerURL: "http://ch.example:8123", Username: "sandbox-reader", Password: "pw-test"}, c)
+
+	// A key symlinked to an absolute path outside dir must be refused, without leaking the file's contents.
+	outside := t.TempDir()
+	secretFile := filepath.Join(outside, "other")
+	require.NoError(t, os.WriteFile(secretFile, []byte("outside-sentinel"), 0o600))
+	bad := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bad, "server-url"), []byte("http://ch.example:8123"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bad, "password"), []byte("pw-test"), 0o600))
+	require.NoError(t, os.Symlink(secretFile, filepath.Join(bad, "username")))
+	_, err = LoadCreds(bad)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "username")
+	require.NotContains(t, err.Error(), "outside-sentinel")
 }
