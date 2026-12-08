@@ -433,7 +433,7 @@ its CompositionDefinition. The child installer stamps `helm.sh/resource-policy: 
 CompositionDefinition of an appended `registerOnly` entry (installer #1342, first in installer `0.3.751`),
 and Helm reads `keep` from the live object, so it must be stamped by a render before any entry could go.
 Hence the floor of `0.3.751` for the child installer. The chart's default pin (`childKrateo.installer.version`,
-`0.3.738`) is below it: raise it before turning the switch on. A kept CompositionDefinition whose entry is
+`0.3.754`) is above it, and a unit test renders the shipped default with the switch on so a stale default fails CI. A kept CompositionDefinition whose entry is
 gone keeps its instances but nothing rebuilds it.
 
 **When a change reaches a child.** Changing the rollout ConfigMap does not change the SelfserviceKrateo, so

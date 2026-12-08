@@ -11,6 +11,18 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-08 — child installer 0.3.754, shipped default clears the blueprint-rollout floor
+
+- The child installer moves 0.3.738 -> 0.3.754 (the version the demo parent runs). The blueprint-rollout switch needs a child
+  installer of 0.3.751 or later and refused to render with the shipped 0.3.738; every rollout test overrode the version, so none
+  noticed. A new test renders the switch on with the shipped default. 94 components against 93 (agentiko-mcp-server added,
+  feature-gated); 36 pins move version only.
+- A new CI step checks the child installer values the chart renders (default, agents, ingress, no SSO federation, rollout)
+  against the pinned installer's values.schema.json: no violations at 0.3.754, and the same check at 0.3.734 fails on
+  `defaultAlerts.containerLogs`, so it does detect a refused key.
+- It also showed that `childKrateo.telemetryGateway.enabled` cannot work with any released installer yet (the key it sets
+  is declared only on the installer's main branch). The switch stays off by default and is documented as such.
+
 ## 2026-12-06 — tenant-onboarding: the hand-over from tenant-namespace-on-login is proven on kind in CI
 
 - New runbook `docs/tenant-onboarding-migration.md`. A workflow runs its command blocks on kind with Kyverno chart 3.9.2, with data in the
