@@ -183,6 +183,9 @@ echo "-- diagnostics: what the API server sees during the outage"
 k get validatingwebhookconfigurations
 for p in krateo-sandbox-namespace scope-control; do echo "webhook $p now:"; webhook_of "$p" | python3 -c 'import json,sys; [print(json.dumps({x:json.loads(l).get(x) for x in ("name","failurePolicy","timeoutSeconds")})) for l in sys.stdin]'; done
 W="failed calling webhook"
+# kube-proxy takes a few seconds to drop the old endpoint: wait until the control namespace is refused by the dead webhook.
+outage_effective() { k -n ctl delete cm settle --ignore-not-found >/dev/null 2>&1; k -n ctl create cm settle 2>&1 | grep -qF "$W"; }
+waitFor 60 outage_effective && pass "the dead webhook now refuses writes in the control namespace (the outage is effective)" || fail "the outage never became effective"
 echo "-- out of scope: must succeed"
 try "create an unrelated namespace" allow -- create_ns out-unrelated ""
 try "label an unrelated namespace" allow -- k label ns other probe=1 --overwrite
