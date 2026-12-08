@@ -99,9 +99,10 @@ kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2 (app $(k -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://'))" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
 kyverno_ready || exit 1
+k create ns krateo-system >/dev/null 2>&1   # the rollout chart installs into it and does not create it
 h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout (working tree)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
-k create ns krateo-system >/dev/null 2>&1; k -n krateo-system create cm blueprint-rollout >/dev/null
+k -n krateo-system get cm blueprint-rollout >/dev/null 2>&1 || k -n krateo-system create cm blueprint-rollout >/dev/null
 sbx --set ttl=3h --set runner.sleepSeconds=6 --set teardownSchedule="*/1 * * * *" && pass "blueprint-sandbox (working tree) installed" || { fail "sandbox install"; exit 1; }
 # A policy is in force when its webhook refuses what it must, not when its object exists: wait for the first planted refusal
 # of each guard (bounded), and FAIL by name if it never comes. This is the same refusal the later steps assert.
