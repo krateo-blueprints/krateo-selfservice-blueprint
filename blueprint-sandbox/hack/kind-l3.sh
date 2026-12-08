@@ -343,3 +343,26 @@ expect "$(k -n krateo-system get job -o name 2>/dev/null | wc -l | tr -d ' ')" 0
 
 step "11. The runner's NetworkPolicy, informational: does this cluster enforce it"
 echo "      (the runner reached the registry over plain HTTP, DNS, the API server and ghcr.io with these policies in place: $(k -n krateo-sandbox get networkpolicy -o name | tr '\n' ' '))"
+
+step "12. The verdict endpoint Secret is ABSENT from $VNS: what happens to a run"
+# The four runs are torn down. Remove the Secret the platform's observability chart would provision, and shorten the Jobs' hard
+# deadlines for NEW runs (the verdict Job's is activeDeadlineSeconds + jobGraceSeconds) so a stuck verdict Job ends within the test.
+k -n $VNS delete secret clickhouse-sandbox-endpoint >/dev/null && pass "the Secret clickhouse-sandbox-endpoint is deleted from $VNS"
+h upgrade blueprint-sandbox "$S/chart" -n kyverno --reuse-values --wait --set activeDeadlineSeconds=120 --set verdict.jobGraceSeconds=60 > "$S/sbx2.log" 2>&1 \
+  && pass "blueprint-sandbox upgraded: runner deadline 120s, verdict Job deadline 180s" || { tail -5 "$S/sbx2.log"; fail "upgrade"; exit 1; }
+sleep 20
+mkchart lnosec ok; D_lnosec=$(push lnosec); [[ "$D_lnosec" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "lnosec is in the registry" || { fail "push of lnosec"; exit 1; }
+record lnosec "$D_lnosec" "" ""; run_flow lnosec && pass "request for lnosec created, run $RID" || { fail "request"; exit 1; }
+R[lnosec]=$RID; Z=$RID
+waitFor 150 k -n $VNS get job "sandbox-verdict-$Z" && pass "the verdict Job sandbox-verdict-$Z was generated" || fail "no verdict Job"
+vstate() { k -n $VNS get pod -l krateo.io/sandbox-role=verdict -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null; }
+waitFor 150 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX -n $VNS get pod -l krateo.io/sandbox-role=verdict -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null)\" = CreateContainerConfigError ]"
+expect "$(vstate)" CreateContainerConfigError "the verdict pod is stuck: its Secret volume source cannot be mounted"
+echo "      pod events: $(k -n $VNS get events --field-selector involvedObject.kind=Pod 2>&1 | tail -3 | cut -c1-250 | tr '\n' '|')"
+T0=$(date +%s)
+waitFor 300 filled lt lnosec; L=$(lt lnosec); T1=$(date +%s)
+echo "      OBSERVED lnosec.last-test after $((T1-T0))s of waiting (empty: nothing written): '$L'"
+echo "      OBSERVED verdict Job: $(k -n $VNS get job "sandbox-verdict-$Z" -o jsonpath='{.status.conditions[*].type}/{.status.conditions[*].reason}' 2>&1)"
+echo "      OBSERVED runner Job: $(k -n krateo-sandbox get job "sandbox-runner-$Z" -o jsonpath='{.status.conditions[*].type}/{.status.conditions[*].reason}' 2>&1)"
+echo "      OBSERVED result ConfigMap: $(k -n $VNS get cm "sandbox-verdict-$Z" -o name 2>&1)"
+case "$L" in Passed*) fail "lnosec.last-test = '$L': a Passed was written with no verdict";; *) pass "no Passed was written for lnosec";; esac
