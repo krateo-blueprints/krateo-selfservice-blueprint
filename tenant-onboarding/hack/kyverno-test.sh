@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the kyverno CLI suites against the policy AS RENDERED by this chart (enabled=true), with
+# Runs the kyverno CLI suites against the policy AS RENDERED by this chart (at its defaults), with
 # the kyverno CLI on PATH (CI pins v1.19.2). The Secrets' username-label values are the vectors
 # pinned in plumbing's usernames.Bounded tests, so the policy and the Go helper agree.
 #
@@ -35,7 +35,7 @@ for i, name in ((1, "cpu"), (2, "memory")):
     assert q(c.group(i)) >= q(m.group(i)), f"etcdSurge.max.{name} {c.group(i)} is below the control plane's request {m.group(i)}"
 print("ok: etcdSurge.max covers the control plane's requests", m.group(1), m.group(2))
 PY
-helm template tenant-onboarding "$work/chart" --set enabled=true --show-only templates/policy.yaml > "$work/policy.yaml"
+helm template tenant-onboarding "$work/chart" --show-only templates/policy.yaml > "$work/policy.yaml"
 # Not `kyverno version | head -1`: head exits after one line and, under pipefail, kyverno's SIGPIPE
 # on its next write fails the script with 141 whenever it still has output to write (a timing race:
 # it passed on the PR and failed on main). Read all of it, print the first line.
@@ -43,7 +43,7 @@ kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
 suite(){ cp -R "$here/tests/$1" "$work/$1"; cp "$work/${2:-policy.yaml}" "$work/$1/policy.yaml"; kyverno test "$work/$1" --detailed-results; }
 suite kyverno
 # Rounding, measured at values the default cap would hide: see tests/kyverno-rounding/context.yaml.
-helm template tenant-onboarding "$work/chart" --set enabled=true --set-string resourceQuota.etcdSurge.max.cpu=64 --show-only templates/policy.yaml > "$work/policy-rounding.yaml"
+helm template tenant-onboarding "$work/chart" --set-string resourceQuota.etcdSurge.max.cpu=64 --show-only templates/policy.yaml > "$work/policy-rounding.yaml"
 suite kyverno-rounding policy-rounding.yaml
 objects='/tenant-(composition-role|composition-rolebinding|default-requests|quota|mallory) '
 suite kyverno-guard-control | tee "$work/control.out"
