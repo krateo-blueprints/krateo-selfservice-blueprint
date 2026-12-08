@@ -355,6 +355,34 @@ waitFor 90 eq "$RC2" lastcol cweb.last-test && pass "its result replaced the fir
 case "$(rollout cweb.last-test)" in "Failed;$RC2;"*";verdict:fail") pass "cweb.last-test = $(rollout cweb.last-test)";; *) fail "cweb.last-test = '$(rollout cweb.last-test)'";; esac
 expect "$(rolloutHas cweb.tested-contract)/$(rollout cweb.tested-contract)" "yes/" "the failed run cleared tested-contract: an earlier pass cannot outlive a new test"
 waitFor 150 eq 0 runs_left && pass "the contract runs were torn down" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"
+
+# An unstamped run REMOVES the key (a real deletion, not an empty value): "" always means the latest run was stamped and failed.
+col_not() { [ "$(lastcol "$1")" != "$2" ]; }   # col_not KEY RUNID: the key's run id is no longer RUNID
+rerun() {   # rerun BP PREVIOUS-RUN-ID: start a run of BP and wait until its result names another run
+  A -n krateo-sandbox create cm "run-$1" --from-literal=blueprint="$1" >/dev/null || return 1
+  waitFor 90 col_not "$1.last-test" "$2"
+}
+sbx --set ttl=3h --set runner.sleepSeconds=6 --set stubVerdict=pass --set teardownSchedule="*/1 * * * *" && pass "upgraded: stub verdict pass" || fail "upgrade"
+expect "$(rolloutHas cweb.tested-contract)/$(rollout cweb.tested-contract)" "yes/" "before: cweb.tested-contract is the empty string (the last stamped run failed)"
+A -n krateo-blueprint-records patch cm blueprint-record-cweb --type merge -p '{"data":{"contract.version":null}}' >/dev/null && pass "cweb opts out (an approver may remove contract.version at any time)" || fail "opt-out refused"
+rerun cweb "$RC2" && pass "an unstamped run of cweb ended" || fail "no result of the unstamped run"
+case "$(rollout cweb.last-test)" in "Passed;"*) pass "cweb.last-test = $(rollout cweb.last-test)";; *) fail "cweb.last-test = '$(rollout cweb.last-test)'";; esac
+expect "$(rolloutHas cweb.tested-contract)" no "an unstamped run after a stamped failure REMOVED the key (absent, not an empty value)"
+expect "$(rollout other.stage)" platform "other keys of the ConfigMap are untouched"
+waitFor 150 eq 0 runs_left && pass "the unstamped run was torn down" || fail "run namespaces left"
+# v2 -> absent
+A -n krateo-blueprint-records patch cm blueprint-record-cweb --type merge -p '{"data":{"contract.version":"v2"}}' >/dev/null && pass "cweb opts in again"
+RCX=$(lastcol cweb.last-test); rerun cweb "$RCX" && pass "a stamped run of cweb ended" || fail "no result of the stamped run"
+expect "$(rollout cweb.tested-contract)" v2 "a stamped pass writes v2 again"
+waitFor 150 eq 0 runs_left && pass "the stamped run was torn down" || fail "run namespaces left"
+A -n krateo-blueprint-records patch cm blueprint-record-cweb --type merge -p '{"data":{"contract.version":null}}' >/dev/null && pass "cweb opts out again"
+RCY=$(lastcol cweb.last-test); rerun cweb "$RCY" && pass "an unstamped run of cweb ended" || fail "no result of the unstamped run"
+expect "$(rolloutHas cweb.tested-contract)" no "an unstamped run after a stamped pass REMOVED the v2 key"
+# absent -> absent: another unstamped run, no key, no error
+waitFor 150 eq 0 runs_left && pass "the run was torn down" || fail "run namespaces left"
+RCZ=$(lastcol cweb.last-test); rerun cweb "$RCZ" && pass "a further unstamped run ended, with the key already absent (idempotent)" || fail "the run with an absent key wrote no result"
+expect "$(rolloutHas cweb.tested-contract)" no "the key is still absent"
+waitFor 150 eq 0 runs_left && pass "the run was torn down" || fail "run namespaces left"
 step "9. The TTL alone removes a run whose teardown never fires"
 sbx --set ttl=2m --set runner.sleepSeconds=6 --set stubVerdict=pass --set teardownSchedule="0 0 1 1 *" && pass "upgraded: TTL 2m, teardown schedule disabled"
 A -n krateo-sandbox create cm run-ttlbp --from-literal=blueprint=ttlbp >/dev/null

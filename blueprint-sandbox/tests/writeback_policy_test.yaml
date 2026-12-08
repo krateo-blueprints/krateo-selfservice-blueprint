@@ -62,32 +62,41 @@ tests:
           path: spec.variables[?(@.name == "verdictInput")].expression
           value: dyn(resource.Get("v1", "configmaps", "krateo-sandbox", "sandbox-stub-verdict"))
 
-  - it: writes last-test and tested-digest in ONE patch, and no other key, unless the run is stamped for the contract
+  - it: writes last-test and tested-digest in ONE apply patch, and no other key, unless the run is stamped for the contract
     asserts:
-      - lengthEqual:
-          path: spec.mutations
-          count: 1
       - matchRegex:
           path: spec.mutations[0].applyConfiguration.expression
           pattern: 'variables\.blueprint \+ "\.last-test": variables\.lastTest,\s+variables\.blueprint \+ "\.tested-digest": variables\.digest\s+\}'
 
-  - it: writes tested-contract in the same patch as last-test and tested-digest, only for a stamped run or to clear a stale value
+  - it: writes tested-contract in the same patch as last-test and tested-digest, only for a stamped run
     asserts:
       - matchRegex:
           path: spec.mutations[0].applyConfiguration.expression
-          pattern: 'variables\.writeContract\s+\? Object\{\s+data: \{\s+variables\.blueprint \+ "\.last-test": variables\.lastTest,\s+variables\.blueprint \+ "\.tested-digest": variables\.digest,\s+variables\.blueprint \+ "\.tested-contract": variables\.testedContract'
-      - equal:
-          path: spec.variables[?(@.name == "writeContract")].expression
-          value: variables.contract == "v2" || variables.staleContract
+          pattern: 'variables\.contract == "v2"\s+\? Object\{\s+data: \{\s+variables\.blueprint \+ "\.last-test": variables\.lastTest,\s+variables\.blueprint \+ "\.tested-digest": variables\.digest,\s+variables\.blueprint \+ "\.tested-contract": variables\.testedContract'
       - matchRegex:
           path: spec.variables[?(@.name == "testedContract")].expression
           pattern: 'variables\.contract == "v2" && variables\.passed'
       - matchRegex:
           path: spec.variables[?(@.name == "contract")].expression
           pattern: 'krateo\.io/contract-version'
+
+  - it: removes the tested-contract key, by a real JSON patch remove, for a run without the stamp, only when the key is present
+    asserts:
+      - lengthEqual:
+          path: spec.mutations
+          count: 2
+      - equal:
+          path: spec.mutations[1].patchType
+          value: JSONPatch
       - matchRegex:
-          path: spec.variables[?(@.name == "staleContract")].expression
-          pattern: 'tested-contract'
+          path: spec.mutations[1].jsonPatch.expression
+          pattern: 'variables\.removeContract\s+\? \[JSONPatch\{op: "remove", path: "/data/" \+ variables\.blueprint \+ "\.tested-contract"\}\]\s+: \[\]'
+      - equal:
+          path: spec.variables[?(@.name == "removeContract")].expression
+          value: variables.write && variables.contract != "v2" && variables.contractKeyPresent
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractKeyPresent")].expression
+          pattern: '"\.tested-contract"\) in variables\.rollout\.data'
 
   - it: passes only for a Complete Job with the pass verdict, and writes nothing when the run does not match
     asserts:
