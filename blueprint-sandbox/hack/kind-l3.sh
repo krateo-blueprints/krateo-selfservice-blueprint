@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The third layer, live, on a disposable local kind cluster: the REAL runner image (built in CI from
 # blueprint-sandbox-runner/Dockerfile, loaded into kind, never pushed) installing real charts. Kyverno chart 3.9.2,
-# blueprint-rollout 0.2.89 from the registry, this chart from the working tree in runner.mode real, the platform's ClickHouse
+# blueprint-rollout, blueprint-contract and this chart from the working tree (runner.mode real), the platform's ClickHouse
 # fixture (the real /sandbox-verdict handler, pinned by commit) and a registry:2 pod that serves the test charts by digest.
 #
 # What is proven, each through the whole path (request, stamps, run namespace, runner Job, per-run collector, install,
@@ -49,6 +49,7 @@ cleanup() {
   rc=$?
   [ -z "$PF" ] || kill "$PF" 2>/dev/null
   [ -z "${POLLER:-}" ] || kill "$POLLER" 2>/dev/null
+  [ -z "${POLLER2:-}" ] || kill "$POLLER2" 2>/dev/null
   echo; echo "== delete the cluster $NAME =="
   kind delete cluster --name "$NAME" 2>&1 | tail -2
   if kind get clusters 2>/dev/null | grep -qx "$NAME" || docker ps -a --format '{{.Names}}' | grep -q "^$NAME-"; then echo "FAIL  cluster $NAME still exists"; rc=1
@@ -60,7 +61,10 @@ trap cleanup EXIT
 command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null || { echo "need kind, helm and kubectl"; exit 2; }
 S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data" HELM_REGISTRY_CONFIG="$S/helm/registry.json"
 cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
+cp -R "$HERE/../blueprint-rollout" "$S/rollout"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/rollout/Chart.yaml"
+cp -R "$HERE/../blueprint-contract" "$S/contract"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/contract/Chart.yaml"
 RID_OF() { A -n krateo-sandbox get cm "run-$1" -o jsonpath='{.metadata.uid}' 2>/dev/null | tr -d - | cut -c1-12 | sed 's/^/r/'; }
+rolloutHas() { k -n krateo-system get cm blueprint-rollout -o json | python3 -c "import json,sys;print('yes' if sys.argv[1] in json.load(sys.stdin).get('data',{}) else 'no')" "$1"; }
 rollout() { k -n krateo-system get cm blueprint-rollout -o json | python3 -c "import json,sys;print(json.load(sys.stdin).get('data',{}).get(sys.argv[1],''))" "$1"; }
 lt() { rollout "$1.last-test"; }
 
@@ -86,6 +90,31 @@ spec:
       containers:
         - {name: main, image: {{ .Values.image | quote }}}
 YAML
+  case "$2" in contract-ok|contract-noqueue)
+    # The blueprint's descriptor, as the blueprint-contract chart's rules read it: a ConfigMap <release>-blueprint-descriptor
+    # labelled krateo.io/blueprint-descriptor, data key blueprintContract.yaml. contract-noqueue has no ticketing queue.
+    local queue='routing: {queue: demo-support}'; [ "$2" = contract-ok ] || queue='routing: {}'
+    cat > "$d/templates/descriptor.yaml" <<YAML
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-blueprint-descriptor
+  labels: {krateo.io/blueprint-descriptor: "true", app.kubernetes.io/instance: {{ .Release.Name }}}
+data:
+  blueprintContract.yaml: |
+    version: v2
+    blueprint: {name: $1, displayName: $1}
+    identity: {keycloak: {client: {clientId: $1}, groupsMapper: {claim: groups}}}
+    roleMapping: [{cmpRole: read-only, nativeRole: reader}, {cmpRole: provision, nativeRole: member}]
+    capabilities: [{name: view, aggregateTo: [read-only, operator]}, {name: provision, aggregateTo: [operator, tenant-admin]}]
+    sso: {type: none}
+    usage: {interval: 5m, metrics: [{name: demo.instances, unit: "{instance}", kind: gauge}]}
+    health: {interval: 1m, source: {type: endpoint, endpoint: "https://demo.example.com/health"}}
+    tagging: {mode: native}
+    ticketing: {category: demo, $queue}
+YAML
+    ;;
+  esac
   if [ "$2" = clusterrole ]; then
     cat > "$d/templates/clusterrole.yaml" <<'YAML'
 apiVersion: rbac.authorization.k8s.io/v1
@@ -143,7 +172,7 @@ diag() {   # diag NAME RID: what the runner, the Jobs and Kyverno said
   k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=2000 2>&1 | grep -iE 'forbidden|cannot (list|watch|get|create)|failed to (list|watch)|krateo-sandbox-run|krateo-sandbox-writeback' | tail -15 | cut -c1-400 | sed 's/^/      /'
 }
 
-step "0. The cluster, Kyverno 3.9.2, blueprint-rollout 0.2.89, the real runner image"
+step "0. The cluster, Kyverno 3.9.2, blueprint-rollout (working tree), the real runner image"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
 kind load docker-image "$RUNNER_IMAGE" --name "$NAME" > "$S/load.log" 2>&1 && pass "runner image $RUNNER_IMAGE loaded into the cluster" || { tail -3 "$S/load.log"; fail "image load"; exit 1; }
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
@@ -151,9 +180,10 @@ h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2
 for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do
   k -n kyverno rollout status "deployment/$d" --timeout=180s >/dev/null 2>&1 && pass "$d is rolled out" || { fail "$d did not roll out"; exit 1; }
 done
-h upgrade --install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-rollout --version 0.2.89 -n kyverno --wait > "$S/rollout.log" 2>&1 \
-  && pass "blueprint-rollout 0.2.89" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
-k create ns krateo-system >/dev/null 2>&1; k -n krateo-system create cm blueprint-rollout >/dev/null
+k create ns krateo-system >/dev/null 2>&1   # the rollout chart installs into it and does not create it
+h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait > "$S/rollout.log" 2>&1 \
+  && pass "blueprint-rollout (working tree)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
+k -n krateo-system get cm blueprint-rollout >/dev/null 2>&1 || k -n krateo-system create cm blueprint-rollout >/dev/null
 
 step "1. The test charts, served by digest from a registry:2 pod ($REG_HOST)"
 k create ns $RNS >/dev/null
@@ -269,7 +299,7 @@ plant "${R[ladapt]}" ladapt && pass "rows planted for ${R[ladapt]} (an adapter's
 # While the runs go on: keep each runner's log and descriptor (both die with the run) until the result is written.
 poll() {
   for _ in $(seq 1 400); do
-    for n in lpass ladapt lfail lclus; do
+    for n in "$@"; do
       r=${R[$n]}
       k -n krateo-sandbox logs -l "krateo.io/sandbox-run-id=$r" --tail=-1 > "$S/runner-$n.log.new" 2>/dev/null && [ -s "$S/runner-$n.log.new" ] && mv "$S/runner-$n.log.new" "$S/runner-$n.log"
       k -n "bp-sbx-$r" get cm sandbox-descriptor -o jsonpath='{.data.descriptor\.json}' > "$S/desc-$n.json.new" 2>/dev/null && [ -s "$S/desc-$n.json.new" ] && mv "$S/desc-$n.json.new" "$S/desc-$n.json"
@@ -277,7 +307,7 @@ poll() {
     sleep 3
   done
 }
-poll & POLLER=$!
+poll lpass ladapt lfail lclus & POLLER=$!
 NS_lclus="bp-sbx-${R[lclus]}"
 
 step "5. Preflight refusal: a chart with a ClusterRole"
@@ -389,4 +419,51 @@ for n in lnosec lnoh; do
   waitFor 120 nopods "$r"
   expect "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no runner pod of run $r remains"
   expect "$(k get deploy,pods -A -l "app.kubernetes.io/instance=$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: nothing the chart installed remains in the cluster"
+done
+
+step "13. The blueprint contract, through the real runner: blueprints that opted in with contract.version v2"
+h upgrade --install blueprint-contract "$S/contract" -n kyverno --set record.enabled=false --wait > "$S/contract.log" 2>&1 \
+  && pass "blueprint-contract (working tree, sandbox policy in Deny)" || { tail -5 "$S/contract.log"; fail "contract install"; exit 1; }
+cready() { [ "$(k get validatingpolicy krateo-blueprint-descriptor-sandbox -o jsonpath='{.status.conditionStatus.ready}')" = true ]; }
+waitFor 60 cready && pass "the sandbox contract policy is ready" || fail "the sandbox contract policy is not ready"; sleep 20
+declare -A DG
+mkchart cgood contract-ok; mkchart cbad contract-noqueue; mkchart cnone ok
+for n in cgood cbad cnone; do
+  D=$(push "$n"); [[ "$D" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "$n is in the registry" || { fail "push of $n gave '$D'"; exit 1; }
+  record "$n" "$D" "" ""
+  A -n krateo-blueprint-records patch cm "blueprint-record-$n" --type merge -p '{"data":{"contract.version":"v2"}}' >/dev/null && pass "blueprint-record-$n opted in (contract.version v2)"
+  DG[$n]=$D
+  run_flow "$n" && { R[$n]=$RID; pass "request for $n created, run $RID"; } || { fail "request for $n"; exit 1; }
+  expect "$(k get ns "bp-sbx-$RID" -o jsonpath='{.metadata.labels.krateo\.io/contract-version}' 2>/dev/null)" v2 "$n: the run namespace carries the contract stamp"
+done
+
+poll cgood cbad cnone & POLLER2=$!
+
+step "13a. A descriptor that breaks a rule: Kyverno refuses it, the real runner reports install:contract:<rule id>"
+waitFor 300 filled lt cbad; L=$(lt cbad)
+case "$L" in "Failed;${R[cbad]};20"*"Z;install:contract:ticketing-queue") pass "cbad.last-test = $L";; *) fail "cbad.last-test = '$L'"; diag cbad "${R[cbad]}";; esac
+expect "$(rolloutHas cbad.tested-contract)/$(rollout cbad.tested-contract)" "yes/" "cbad.tested-contract is written, empty: a stamped run that failed proves nothing"
+contains "$(cat "$S/runner-cbad.log" 2>/dev/null)" "blueprint-contract[ticketing-queue]" "the runner's log carries the policy's refusal"
+
+step "13b. A conforming descriptor: Passed (install-only) and tested-contract v2 in the same write"
+waitFor 300 filled lt cgood; L=$(lt cgood)
+case "$L" in "Passed (install-only);${R[cgood]};20"*Z) pass "cgood.last-test = $L";; *) fail "cgood.last-test = '$L'"; diag cgood "${R[cgood]}";; esac
+expect "$(rollout cgood.tested-digest)" "${DG[cgood]}" "cgood.tested-digest is the chart digest"
+expect "$(rollout cgood.tested-contract)" v2 "cgood.tested-contract = v2"
+
+step "13c. An opted-in blueprint that renders no descriptor"
+waitFor 300 filled lt cnone; L=$(lt cnone)
+case "$L" in "Failed;${R[cnone]};20"*"Z;install:contract:descriptor-missing") pass "cnone.last-test = $L";; *) fail "cnone.last-test = '$L'"; diag cnone "${R[cnone]}";; esac
+expect "$(rolloutHas cnone.tested-contract)/$(rollout cnone.tested-contract)" "yes/" "cnone.tested-contract is written, empty"
+expect "$(rolloutHas lpass.tested-contract)" no "a blueprint that has not opted in (lpass, an earlier run) has no tested-contract at all"
+
+step "13d. Teardown of the three contract runs"
+for n in cbad cgood cnone; do
+  r=${R[$n]}
+  waitFor 150 gone "bp-sbx-$r" && pass "$n: the run namespace bp-sbx-$r is gone" || fail "$n: the run namespace bp-sbx-$r still exists"
+  waitFor 60 nojobs "$r"
+  expect "$(k get jobs -A -o name 2>/dev/null | grep -cF "$r")" 0 "$n: no Job of run $r remains"
+  waitFor 120 nopods "$r"
+  expect "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no runner pod of run $r remains"
+  expect "$(k get deploy,pods,cm -A -l "app.kubernetes.io/instance=$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: nothing the chart installed remains in the cluster (descriptor included)"
 done

@@ -716,3 +716,8 @@ sets it, see [Runner](#runner).
   handler; what an adapter would send, and the collector's forward to the gateway, are not exercised. A last case deletes the
   verdict endpoint Secret and shows the behaviour above: an adapter-metered run fails within seconds (`verdict-unavailable`, the log names the
   Secret, never `Passed`), a host-metered run passes install-only with no Secret volume, and both are torn down.
+  The same script installs blueprint-rollout and blueprint-contract from the working tree and runs three blueprints that opted in with
+  `contract.version: v2`, through the real runner and Kyverno's refusal: a descriptor with no ticketing queue
+  (`Failed;..;install:contract:ticketing-queue`, `tested-contract` empty), a conforming descriptor (`Passed (install-only)`,
+  `tested-contract: v2`, same write) and a chart that renders no descriptor (`install:contract:descriptor-missing`); a blueprint that
+  has not opted in has no `tested-contract`.
