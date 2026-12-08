@@ -8,7 +8,7 @@
 # What it proves, each assertion failing the run on a mismatch:
 #   1. The generated ValidatingWebhookConfigurations carry the scope (match conditions, namespaceSelector, objectSelector) of
 #      both guards, and of a label-scoped probe policy (the shape a ConfigMap descriptor policy uses). The webhooks are dumped.
-#   2. With Kyverno's admission service without an endpoint (not scaled to 0: a graceful stop deletes Kyverno's webhooks), a write outside the scope succeeds (an unrelated Namespace, an unrelated
+#   2. With Kyverno's admission controller gone but its webhook configurations in place (a graceful scale-to-0 deletes them, so they are re-applied), a write outside the scope succeeds (an unrelated Namespace, an unrelated
 #      ConfigMap, a ConfigMap named like the guarded one in another namespace) and a write in scope is refused.
 #      A planted control, an unscoped Fail policy on one namespace, is refused in the same outage: the test can fail.
 #   3. With Kyverno up, every forgery of a run namespace is still refused with the guard's message (name prefix alone, each stamp
@@ -169,21 +169,29 @@ try "a tenant namespace (another tenant-username) is created" allow -- create_ns
 try "descriptor-labelled ConfigMap in the probe namespace is refused by the probe policy" deny --msg "scope-probe: denied" -- create_cm up-d probe-in true
 try "unlabelled ConfigMap in the probe namespace is admitted" allow -- create_cm up-e probe-in false
 
-step "4. The outage: the admission service has no endpoint (Kyverno's pods running but unreachable)"
-# Scaling the admission controller to 0 is NOT an outage: on a graceful stop Kyverno deletes its own webhook
-# configurations (kyverno-resource-validating-webhook-cfg disappears), so every policy fails open. A crash, a node loss or
-# an unready Kyverno leaves the configurations in place. The service selector is pointed at nothing, which is that case.
-SEL=$(k -n kyverno get svc kyverno-svc -o jsonpath='{.spec.selector}')
-k -n kyverno patch svc kyverno-svc --type json -p '[{"op":"replace","path":"/spec/selector","value":{"outage":"none"}}]' >/dev/null
-waitFor 60 bash -c "[ -z \"\$(kubectl --kubeconfig $KC --context $CTX -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o jsonpath='{.items[*].endpoints[*].addresses[*]}')\" ]" \
-  && pass "kyverno-svc has no endpoint" || fail "kyverno-svc still has an endpoint"
+step "4. The outage: Kyverno's admission controller is gone and its webhook configurations are still there"
+# A graceful stop is not an outage: when the admission controller is scaled to 0, Kyverno deletes its own webhook
+# configurations (kyverno-resource-validating-webhook-cfg disappears) and every policy fails open. A crash, a node loss or
+# an unready Kyverno leaves the configurations in place. So the configuration is saved, the admission controller scaled to 0
+# and, once its pods are gone, the saved configuration applied again: dead pods, no stale connection, webhooks in place.
+k get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o json | python3 -c '
+import json,sys
+o=json.load(sys.stdin); m=o["metadata"]
+for f in ("uid","resourceVersion","creationTimestamp","generation","managedFields","ownerReferences"): m.pop(f,None)
+json.dump(o,sys.stdout)' > "$S/vwc.json"
+k -n kyverno scale deploy kyverno-admission-controller --replicas=0 >/dev/null
+waitFor 90 bash -c "[ -z \"\$(kubectl --kubeconfig $KC --context $CTX -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o name)\" ]" \
+  && pass "no admission controller pod is left" || fail "the admission controller pods did not go away"
+echo "after the graceful stop, Kyverno's own configurations: $(k get validatingwebhookconfigurations -o name | tr '\n' ' ')"
+k apply -f "$S/vwc.json" >/dev/null && pass "the saved webhook configuration is back in place" || fail "could not re-apply the saved webhook configuration"
 [ -n "$(webhook_of scope-control)" ] && [ -n "$(webhook_of krateo-sandbox-namespace)" ] && [ -n "$(webhook_of krateo-blueprint-rollout)" ] \
-  && pass "the generated webhooks are still configured during the outage" || fail "a generated webhook vanished: the outage is not the one under test"
+  && pass "the generated webhooks are configured during the outage" || fail "a generated webhook is missing: the outage is not the one under test"
+W="failed calling webhook"
 echo "-- diagnostics: what the API server sees during the outage"
 k get validatingwebhookconfigurations
 for p in krateo-sandbox-namespace scope-control; do echo "webhook $p now:"; webhook_of "$p" | python3 -c 'import json,sys; [print(json.dumps({x:json.loads(l).get(x) for x in ("name","failurePolicy","timeoutSeconds")})) for l in sys.stdin]'; done
 W="failed calling webhook"
-# kube-proxy takes a few seconds to drop the old endpoint: wait until the control namespace is refused by the dead webhook.
+# Wait until the control namespace is refused by the dead webhook (the outage is effective, the control can fail).
 outage_effective() { k -n ctl delete cm settle --ignore-not-found >/dev/null 2>&1; local o; o=$(k -n ctl create cm settle 2>&1); grep -qF "$W" <<<"$o"; }
 waitFor 60 outage_effective && pass "the dead webhook now refuses writes in the control namespace (the outage is effective)" || fail "the outage never became effective"
 echo "-- out of scope: must succeed"
@@ -205,8 +213,10 @@ echo "-- planted control: an unscoped Fail policy on one namespace is refused in
 try "control: ConfigMap in the namespace the unscoped control policy guards" deny --msg "$W" -- k -n ctl create cm control
 
 step "5. Kyverno back; the guarded ConfigMap survives helm upgrade"
-SELJSON=$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])))' "$SEL")
-k -n kyverno patch svc kyverno-svc --type json -p "[{\"op\":\"replace\",\"path\":\"/spec/selector\",\"value\":$SELJSON}]" >/dev/null && pass "the admission service selector is restored" || fail "selector restore"
+k -n kyverno scale deploy kyverno-admission-controller --replicas=1 >/dev/null
+kyverno_ready && pass "Kyverno is back" || fail "Kyverno did not come back"
+for p in krateo-sandbox-namespace krateo-blueprint-rollout; do waitFor 90 policy_ready "$p" || fail "policy $p is not ready again"; done
+sleep 5
 waitFor 90 bash -c "kubectl --kubeconfig $KC --context $CTX -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o jsonpath='{.items[*].endpoints[*].conditions.ready}' | grep -q true"
 [ "$(k -n krateo-system get cm blueprint-rollout -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')" = keep ] \
   && pass "the chart created krateo-system/blueprint-rollout, kept on uninstall" || fail "krateo-system/blueprint-rollout is missing or not kept"
