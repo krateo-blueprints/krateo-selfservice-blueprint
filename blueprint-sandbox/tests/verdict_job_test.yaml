@@ -210,17 +210,20 @@ tests:
           content:
             expression: 'generator.Apply("krateo-sandbox-verdict", variables.verdictJob)'
 
-  - it: mounts the endpoint Secret by name, read-only, and puts no credential in env, args or the policy
+  - it: mounts the endpoint Secret by name, read-only and OPTIONAL, for an adapter-metered run only, and puts no credential in env, args or the policy
     template: templates/run-policy.yaml
     set:
       runner.mode: real
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "verdictJob")].expression
-          pattern: '"secret": dyn\(\{"secretName": "clickhouse-sandbox-endpoint", "defaultMode": dyn\(288\)\}\)'
+          pattern: '"volumes": variables.metering == "adapter" \? \[dyn\(\{"name": "clickhouse", "secret": dyn\(\{"secretName": "clickhouse-sandbox-endpoint", "defaultMode": dyn\(288\), "optional": true\}\)\}\)\] : dyn\(\[\]\)'
       - matchRegex:
           path: spec.variables[?(@.name == "verdictJob")].expression
-          pattern: '"mountPath": "/clickhouse", "readOnly": true'
+          pattern: '"volumeMounts": variables.metering == "adapter" \? \[dyn\(\{"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": true\}\)\] : dyn\(\[\]\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"name": "ENDPOINT_SECRET", "value": "clickhouse-sandbox-endpoint"'
       - notMatchRegex:
           path: spec.variables[?(@.name == "verdictJob")].expression
           pattern: '(?i)password|secretKeyRef|secretRef|valueFrom'
@@ -228,12 +231,11 @@ tests:
           path: spec.variables[?(@.name == "verdictJob")].expression
           pattern: '"args"'
 
-  - it: runs the verdict Job confined, non-root, read-only root, no capabilities, with a hard deadline longer than the runner's
+  - it: runs the verdict Job confined, non-root, read-only root, no capabilities, with a deadline derived from the window, the runner's budgets and the calls
     template: templates/run-policy.yaml
     set:
       runner.mode: real
       activeDeadlineSeconds: 2700
-      verdict.jobGraceSeconds: 300
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "verdictJob")].expression
@@ -243,7 +245,7 @@ tests:
           pattern: '"runAsNonRoot": true'
       - matchRegex:
           path: spec.variables[?(@.name == "verdictJob")].expression
-          pattern: '"activeDeadlineSeconds": dyn\(3000\)'
+          pattern: '"activeDeadlineSeconds": dyn\(1425\)'
       - matchRegex:
           path: spec.variables[?(@.name == "verdictJob")].expression
           pattern: '"backoffLimit": dyn\(0\)'
@@ -549,3 +551,55 @@ tests:
             apiGroups: [batch]
             resources: [jobs]
             verbs: [get, list, watch, create, update, patch, delete]
+
+  # The verdict Job's own deadline: max(window, runner budgets) + attempts x (call + retry) + grace, capped at the runner's deadline + grace.
+  - it: derives the verdict Job's deadline from the longer of the window and the runner's budgets, plus the calls and the grace
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      activeDeadlineSeconds: 2700
+      verdict.startAfterSeconds: 100
+      verdict.observationSeconds: 200
+      verdict.settleSeconds: 0
+      runner.pullTimeoutSeconds: 10
+      runner.collectorTimeoutSeconds: 20
+      runner.installTimeoutSeconds: 30
+      verdict.attempts: 3
+      verdict.callTimeoutSeconds: 5
+      verdict.retrySeconds: 5
+      verdict.jobGraceSeconds: 60
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"activeDeadlineSeconds": dyn\(390\)'
+
+  - it: takes the runner's budgets when they are longer than the window
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      activeDeadlineSeconds: 2700
+      verdict.startAfterSeconds: 10
+      verdict.observationSeconds: 20
+      verdict.settleSeconds: 0
+      runner.pullTimeoutSeconds: 100
+      runner.collectorTimeoutSeconds: 200
+      runner.installTimeoutSeconds: 300
+      verdict.attempts: 1
+      verdict.callTimeoutSeconds: 10
+      verdict.retrySeconds: 0
+      verdict.jobGraceSeconds: 60
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"activeDeadlineSeconds": dyn\(770\)'
+
+  - it: never gives the verdict Job more than the runner's deadline plus the grace
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      activeDeadlineSeconds: 100
+      verdict.jobGraceSeconds: 60
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verdictJob")].expression
+          pattern: '"activeDeadlineSeconds": dyn\(160\)'

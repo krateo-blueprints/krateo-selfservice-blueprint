@@ -174,17 +174,17 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contrac
     venv = [{"name": k, "value": v} for k, v in [
         ("RUN_ID", rid), ("BLUEPRINT", bp), ("RUNNER_NAMESPACE", SBX), ("RUNNER_JOB", "sandbox-runner-" + rid),
         ("RESULT_NAMESPACE", "krateo-sandbox-verdict"), ("RESULT_TTL", "2h"), ("SANDBOX_DEADLINE", REAL_DEADLINE), ("METERING", metering),
-        ("DECLARED", usage), ("WAIT_TIMEOUT", "2700"), ("CALL_TIMEOUT", "15"), ("ATTEMPTS", "3"), ("RETRY_SECONDS", "20")]]
+        ("DECLARED", usage), ("WAIT_TIMEOUT", "2700"), ("CALL_TIMEOUT", "15"), ("ATTEMPTS", "3"), ("RETRY_SECONDS", "20"), ("ENDPOINT_SECRET", "clickhouse-sandbox-endpoint")]]
     vjob = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-verdict-" + rid, "namespace": "krateo-sandbox-verdict", "labels": vlabels},
-            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 3000, "template": {
+            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 1425, "template": {
                 "metadata": {"labels": {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-role": "verdict"}}, "spec": {
                 "serviceAccountName": "sandbox-verdict", "restartPolicy": "Never",
                 "securityContext": {"runAsNonRoot": True, "runAsUser": 100, "fsGroup": 100, "seccompProfile": {"type": "RuntimeDefault"}},
                 "containers": [{"name": "verdict", "image": "ghcr.io/krateo-blueprints/blueprint-sandbox-runner:0.0.0-ci", "command": ["/verdict"], "env": venv,
                     "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}},
                     "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
-                    "volumeMounts": [{"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": True}]}],
-                "volumes": [{"name": "clickhouse", "secret": {"secretName": "clickhouse-sandbox-endpoint", "defaultMode": 288}}]}}}}
+                    "volumeMounts": [{"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": True}] if metering == "adapter" else []}],
+                "volumes": [{"name": "clickhouse", "secret": {"secretName": "clickhouse-sandbox-endpoint", "defaultMode": 288, "optional": True}}] if metering == "adapter" else []}}}}
     return inns, access, job, vjob
 
 

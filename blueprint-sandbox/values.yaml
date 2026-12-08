@@ -132,7 +132,8 @@ verdict:
   callTimeoutSeconds: 15
   attempts: 3
   retrySeconds: 20
-  # The Job waits for the runner Job to end; its own hard deadline is activeDeadlineSeconds + this.
+  # The Job waits for the runner Job to end. Its own hard deadline is derived (helper blueprint-sandbox.verdictDeadline): the longer of
+  # the window and the runner's budgets, plus every call, plus this; never more than activeDeadlineSeconds + this.
   jobGraceSeconds: 300
 
 # real runner: the NetworkPolicies. Every CIDR is a value and none has a default: the right ranges are the cluster's.

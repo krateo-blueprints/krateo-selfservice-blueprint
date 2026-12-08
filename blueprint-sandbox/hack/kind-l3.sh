@@ -344,33 +344,49 @@ expect "$(k -n krateo-system get job -o name 2>/dev/null | wc -l | tr -d ' ')" 0
 step "11. The runner's NetworkPolicy, informational: does this cluster enforce it"
 echo "      (the runner reached the registry over plain HTTP, DNS, the API server and ghcr.io with these policies in place: $(k -n krateo-sandbox get networkpolicy -o name | tr '\n' ' '))"
 
-step "12. The verdict endpoint Secret is ABSENT from $VNS: what happens to a run"
-# The four runs are torn down. Remove the Secret the platform's observability chart would provision, and shorten the Jobs' hard
-# deadlines for NEW runs (the verdict Job's is activeDeadlineSeconds + jobGraceSeconds) so a stuck verdict Job ends within the test.
+step "12. The verdict endpoint Secret is ABSENT from $VNS: an adapter-metered run fails at once, a host-metered run needs no Secret"
+# The four runs are torn down. Remove the Secret the platform's observability chart would provision. Default deadlines throughout:
+# what is asserted is that nothing waits for the verdict Job's hard deadline.
 k -n $VNS delete secret clickhouse-sandbox-endpoint >/dev/null && pass "the Secret clickhouse-sandbox-endpoint is deleted from $VNS"
-h upgrade blueprint-sandbox "$S/chart" -n kyverno --reuse-values --wait --set activeDeadlineSeconds=120 --set verdict.jobGraceSeconds=60 > "$S/sbx2.log" 2>&1 \
-  && pass "blueprint-sandbox upgraded: runner deadline 120s, verdict Job deadline 180s" || { tail -5 "$S/sbx2.log"; fail "upgrade"; exit 1; }
-sleep 20
-mkchart lnosec ok; D_lnosec=$(push lnosec); [[ "$D_lnosec" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "lnosec is in the registry" || { fail "push of lnosec"; exit 1; }
-record lnosec "$D_lnosec" "" ""; run_flow lnosec && pass "request for lnosec created, run $RID" || { fail "request"; exit 1; }
-R[lnosec]=$RID; Z=$RID
-waitFor 150 k -n $VNS get job "sandbox-verdict-$Z" && pass "the verdict Job sandbox-verdict-$Z was generated" || fail "no verdict Job"
-# the pods of this run's verdict Job only (the verdict pods of the four earlier runs are still there, Completed)
-vstate() { k -n $VNS get pod -l "job-name=sandbox-verdict-$Z" -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null; }
-vstuck() { [ "$(vstate)" = ContainerCreating ]; }
-waitFor 60 vstuck
-# A Secret VOLUME that does not exist keeps the container in ContainerCreating (FailedMount events); CreateContainerConfigError is
-# what a missing secretKeyRef env var gives, which this Job does not use.
-expect "$(vstate)" ContainerCreating "the verdict pod never starts: it is held in ContainerCreating"
-waitFor 60 filled k -n $VNS get events --field-selector reason=FailedMount -o name
-contains "$(k -n $VNS get events --field-selector reason=FailedMount -o jsonpath='{.items[*].message}' 2>&1)" 'secret "clickhouse-sandbox-endpoint" not found' "  the kubelet reports FailedMount: secret clickhouse-sandbox-endpoint not found"
-expect "$(k -n $VNS get pod -l "job-name=sandbox-verdict-$Z" -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" Pending "  and it stays Pending"
+mkchart lnoh ok; mkchart lnosec ok
+D_lnoh=$(push lnoh); D_lnosec=$(push lnosec)
+for n in lnoh lnosec; do v=D_$n; [[ "${!v}" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "$n is in the registry" || { fail "push of $n gave '${!v}'"; exit 1; }; done
+record lnoh "$D_lnoh" "" ""; record lnosec "$D_lnosec" adapter "$USAGE"
 T0=$(date +%s)
-waitFor 300 filled lt lnosec; L=$(lt lnosec); T1=$(date +%s)
-echo "      OBSERVED lnosec.last-test after $((T1-T0))s of waiting (empty: nothing written): '$L'"
-echo "      OBSERVED verdict Job: $(k -n $VNS get job "sandbox-verdict-$Z" -o jsonpath='{.status.conditions[*].type}/{.status.conditions[*].reason}' 2>&1)"
-echo "      OBSERVED runner Job: $(k -n krateo-sandbox get job "sandbox-runner-$Z" -o jsonpath='{.status.conditions[*].type}/{.status.conditions[*].reason}' 2>&1)"
-echo "      OBSERVED result ConfigMap: $(k -n $VNS get cm "sandbox-verdict-$Z" -o name 2>&1)"
-case "$L" in "Failed;$Z;20"*"Z;verdict-unavailable") pass "lnosec.last-test = $L (written when the verdict Job's own deadline ended it, not before)";; *) fail "lnosec.last-test = '$L'";; esac
+for n in lnoh lnosec; do run_flow "$n" && { R[$n]=$RID; pass "request for $n created, run $RID"; } || { fail "request for $n"; exit 1; }; done
+vpod() { k -n $VNS get pod -l "job-name=sandbox-verdict-$1" "${@:2}"; }
+
+step "12a. Adapter-metered, Secret absent: the verdict Job fails within seconds and names the missing Secret"
+Z=${R[lnosec]}
+waitFor 150 k -n $VNS get job "sandbox-verdict-$Z" && pass "the verdict Job sandbox-verdict-$Z was generated" || fail "no verdict Job"
+expect "$(k -n $VNS get job "sandbox-verdict-$Z" -o jsonpath='{.spec.template.spec.volumes[0].secret.optional}' 2>/dev/null)" true "its Secret volume is optional"
+vfailed() { [ "$(vpod "$Z" -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" = Failed ]; }
+waitFor 60 vfailed
+expect "$(vpod "$Z" -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" Failed "the verdict pod ran and failed (it was not held in ContainerCreating)"
+expect "$(vpod "$Z" -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode}' 2>/dev/null)" 1 "  with exit code 1"
+contains "$(k -n $VNS logs -l "job-name=sandbox-verdict-$Z" 2>&1)" "credential missing: clickhouse-sandbox-endpoint/$VNS" "its log names the missing Secret and namespace"
+waitFor 150 filled lt lnosec; L=$(lt lnosec); T1=$(date +%s)
+case "$L" in "Failed;$Z;20"*"Z;verdict-unavailable") pass "lnosec.last-test = $L";; *) fail "lnosec.last-test = '$L'"; diag lnosec "$Z";; esac
+[ $((T1-T0)) -lt 240 ] && pass "the result was written $((T1-T0))s after the request (not after the verdict Job's hard deadline, $(k -n $VNS get job "sandbox-verdict-$Z" -o jsonpath='{.spec.activeDeadlineSeconds}')s)" || fail "the result took $((T1-T0))s"
+expect "$(k -n $VNS get job "sandbox-verdict-$Z" -o jsonpath='{.status.conditions[?(@.type=="Failed")].reason}' 2>/dev/null)" BackoffLimitExceeded "the verdict Job failed by its own exit, not by DeadlineExceeded"
 case "$L" in Passed*) fail "a Passed was written with no verdict";; *) pass "no Passed was written for lnosec";; esac
 expect "$(k -n $VNS get cm "sandbox-verdict-$Z" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "no result ConfigMap exists for lnosec"
+
+step "12b. Host-metered, Secret absent: no Secret volume, and the run passes install-only"
+Y=${R[lnoh]}
+waitFor 150 k -n $VNS get job "sandbox-verdict-$Y" && pass "the verdict Job sandbox-verdict-$Y was generated" || fail "no verdict Job"
+expect "$(k -n $VNS get job "sandbox-verdict-$Y" -o jsonpath='{.spec.template.spec.volumes}' 2>/dev/null)" "" "its pod template has no volume (no Secret is mounted)"
+waitFor 300 filled lt lnoh; L=$(lt lnoh)
+case "$L" in "Passed (install-only);$Y;20"*Z) pass "lnoh.last-test = $L";; *) fail "lnoh.last-test = '$L'"; diag lnoh "$Y";; esac
+
+step "12c. Teardown of both runs"
+for n in lnosec lnoh; do
+  r=${R[$n]}
+  waitFor 150 gone "bp-sbx-$r" && pass "$n: the run namespace bp-sbx-$r is gone" || fail "$n: the run namespace bp-sbx-$r still exists"
+  expect "$(A -n krateo-sandbox get cm "run-$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: the request is deleted"
+  waitFor 60 nojobs "$r"
+  expect "$(k get jobs -A -o name 2>/dev/null | grep -cF "$r")" 0 "$n: no Job of run $r remains (runner and verdict)"
+  waitFor 120 nopods "$r"
+  expect "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no runner pod of run $r remains"
+  expect "$(k get deploy,pods -A -l "app.kubernetes.io/instance=$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: nothing the chart installed remains in the cluster"
+done
