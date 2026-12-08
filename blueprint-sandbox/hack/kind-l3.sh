@@ -355,14 +355,19 @@ mkchart lnosec ok; D_lnosec=$(push lnosec); [[ "$D_lnosec" =~ ^sha256:[0-9a-f]{6
 record lnosec "$D_lnosec" "" ""; run_flow lnosec && pass "request for lnosec created, run $RID" || { fail "request"; exit 1; }
 R[lnosec]=$RID; Z=$RID
 waitFor 150 k -n $VNS get job "sandbox-verdict-$Z" && pass "the verdict Job sandbox-verdict-$Z was generated" || fail "no verdict Job"
-vstate() { k -n $VNS get pod -l krateo.io/sandbox-role=verdict -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null; }
-waitFor 150 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX -n $VNS get pod -l krateo.io/sandbox-role=verdict -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null)\" = CreateContainerConfigError ]"
-expect "$(vstate)" CreateContainerConfigError "the verdict pod is stuck: its Secret volume source cannot be mounted"
-echo "      pod events: $(k -n $VNS get events --field-selector involvedObject.kind=Pod 2>&1 | tail -3 | cut -c1-250 | tr '\n' '|')"
+# the pods of this run's verdict Job only (the verdict pods of the four earlier runs are still there, Completed)
+vstate() { k -n $VNS get pod -l "job-name=sandbox-verdict-$Z" -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null; }
+vstuck() { [ "$(vstate)" = CreateContainerConfigError ]; }
+waitFor 60 vstuck
+expect "$(vstate)" CreateContainerConfigError "the verdict pod is stuck in CreateContainerConfigError: its Secret volume source cannot be mounted"
+echo "      pod message: $(k -n $VNS get pod -l "job-name=sandbox-verdict-$Z" -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.message}' 2>&1 | cut -c1-200)"
+expect "$(k -n $VNS get pod -l "job-name=sandbox-verdict-$Z" -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" Pending "  and it stays Pending"
 T0=$(date +%s)
 waitFor 300 filled lt lnosec; L=$(lt lnosec); T1=$(date +%s)
 echo "      OBSERVED lnosec.last-test after $((T1-T0))s of waiting (empty: nothing written): '$L'"
 echo "      OBSERVED verdict Job: $(k -n $VNS get job "sandbox-verdict-$Z" -o jsonpath='{.status.conditions[*].type}/{.status.conditions[*].reason}' 2>&1)"
 echo "      OBSERVED runner Job: $(k -n krateo-sandbox get job "sandbox-runner-$Z" -o jsonpath='{.status.conditions[*].type}/{.status.conditions[*].reason}' 2>&1)"
 echo "      OBSERVED result ConfigMap: $(k -n $VNS get cm "sandbox-verdict-$Z" -o name 2>&1)"
-case "$L" in Passed*) fail "lnosec.last-test = '$L': a Passed was written with no verdict";; *) pass "no Passed was written for lnosec";; esac
+case "$L" in "Failed;$Z;20"*"Z;verdict-unavailable") pass "lnosec.last-test = $L (written when the verdict Job's own deadline ended it, not before)";; *) fail "lnosec.last-test = '$L'";; esac
+case "$L" in Passed*) fail "a Passed was written with no verdict";; *) pass "no Passed was written for lnosec";; esac
+expect "$(k -n $VNS get cm "sandbox-verdict-$Z" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "no result ConfigMap exists for lnosec"
