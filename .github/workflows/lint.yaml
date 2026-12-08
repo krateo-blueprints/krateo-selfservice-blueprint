@@ -188,7 +188,8 @@ jobs:
           set -euo pipefail
           helm lint --strict blueprint-rollout
           helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 9 ]
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 10 ]
+          [ "$(grep -cx 'kind: ConfigMap' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           if grep -qE '^kind: ClusterRole(Binding)?$' "$RUNNER_TEMP/blueprint-rollout.yaml"; then echo "::error::blueprint-rollout must not render a ClusterRole or ClusterRoleBinding"; exit 1; fi

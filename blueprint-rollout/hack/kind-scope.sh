@@ -174,6 +174,11 @@ step "4. The outage: Kyverno's admission controller scaled to 0"
 k -n kyverno scale deploy kyverno-admission-controller --replicas=0 >/dev/null
 waitFor 90 bash -c "[ -z \"\$(kubectl --kubeconfig $KC --context $CTX -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o name)\" ]" \
   && pass "no admission controller pod is left" || fail "the admission controller pods did not go away"
+echo "-- diagnostics: what the API server sees during the outage"
+k -n kyverno get pods -o wide
+k -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o yaml | head -30
+k get validatingwebhookconfigurations
+for p in krateo-sandbox-namespace scope-control; do echo "webhook $p now:"; webhook_of "$p" | python3 -c 'import json,sys; [print(json.dumps({x:json.loads(l).get(x) for x in ("name","failurePolicy","timeoutSeconds")})) for l in sys.stdin]'; done
 W="failed calling webhook"
 echo "-- out of scope: must succeed"
 try "create an unrelated namespace" allow -- create_ns out-unrelated ""
