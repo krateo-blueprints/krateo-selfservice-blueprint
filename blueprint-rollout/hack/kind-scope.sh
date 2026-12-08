@@ -8,7 +8,7 @@
 # What it proves, each assertion failing the run on a mismatch:
 #   1. The generated ValidatingWebhookConfigurations carry the scope (match conditions, namespaceSelector, objectSelector) of
 #      both guards, and of a label-scoped probe policy (the shape a ConfigMap descriptor policy uses). The webhooks are dumped.
-#   2. With Kyverno's admission controller scaled to 0, a write outside the scope succeeds (an unrelated Namespace, an unrelated
+#   2. With Kyverno's admission service without an endpoint (not scaled to 0: a graceful stop deletes Kyverno's webhooks), a write outside the scope succeeds (an unrelated Namespace, an unrelated
 #      ConfigMap, a ConfigMap named like the guarded one in another namespace) and a write in scope is refused.
 #      A planted control, an unscoped Fail policy on one namespace, is refused in the same outage: the test can fail.
 #   3. With Kyverno up, every forgery of a run namespace is still refused with the guard's message (name prefix alone, each stamp
@@ -100,7 +100,6 @@ kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2 (app $(k -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://'))" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
 kyverno_ready || exit 1
-REPLICAS=$(k -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.replicas}')
 k create ns krateo-system >/dev/null; k create ns other >/dev/null; k create ns ctl >/dev/null
 k create ns probe-in >/dev/null; k label ns probe-in probe-scope=yes >/dev/null
 # a run namespace that exists BEFORE the guard (cluster-admin cannot create one afterwards), for the old-object cases
@@ -170,13 +169,17 @@ try "a tenant namespace (another tenant-username) is created" allow -- create_ns
 try "descriptor-labelled ConfigMap in the probe namespace is refused by the probe policy" deny --msg "scope-probe: denied" -- create_cm up-d probe-in true
 try "unlabelled ConfigMap in the probe namespace is admitted" allow -- create_cm up-e probe-in false
 
-step "4. The outage: Kyverno's admission controller scaled to 0"
-k -n kyverno scale deploy kyverno-admission-controller --replicas=0 >/dev/null
-waitFor 90 bash -c "[ -z \"\$(kubectl --kubeconfig $KC --context $CTX -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o name)\" ]" \
-  && pass "no admission controller pod is left" || fail "the admission controller pods did not go away"
+step "4. The outage: the admission service has no endpoint (Kyverno's pods running but unreachable)"
+# Scaling the admission controller to 0 is NOT an outage: on a graceful stop Kyverno deletes its own webhook
+# configurations (kyverno-resource-validating-webhook-cfg disappears), so every policy fails open. A crash, a node loss or
+# an unready Kyverno leaves the configurations in place. The service selector is pointed at nothing, which is that case.
+SEL=$(k -n kyverno get svc kyverno-svc -o jsonpath='{.spec.selector}')
+k -n kyverno patch svc kyverno-svc --type json -p '[{"op":"replace","path":"/spec/selector","value":{"outage":"none"}}]' >/dev/null
+waitFor 60 bash -c "[ -z \"\$(kubectl --kubeconfig $KC --context $CTX -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o jsonpath='{.items[*].endpoints[*].addresses[*]}')\" ]" \
+  && pass "kyverno-svc has no endpoint" || fail "kyverno-svc still has an endpoint"
+[ -n "$(webhook_of scope-control)" ] && [ -n "$(webhook_of krateo-sandbox-namespace)" ] && [ -n "$(webhook_of krateo-blueprint-rollout)" ] \
+  && pass "the generated webhooks are still configured during the outage" || fail "a generated webhook vanished: the outage is not the one under test"
 echo "-- diagnostics: what the API server sees during the outage"
-k -n kyverno get pods -o wide
-k -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o yaml | head -30
 k get validatingwebhookconfigurations
 for p in krateo-sandbox-namespace scope-control; do echo "webhook $p now:"; webhook_of "$p" | python3 -c 'import json,sys; [print(json.dumps({x:json.loads(l).get(x) for x in ("name","failurePolicy","timeoutSeconds")})) for l in sys.stdin]'; done
 W="failed calling webhook"
@@ -199,8 +202,8 @@ echo "-- planted control: an unscoped Fail policy on one namespace is refused in
 try "control: ConfigMap in the namespace the unscoped control policy guards" deny --msg "$W" -- k -n ctl create cm control
 
 step "5. Kyverno back; the guarded ConfigMap survives helm upgrade"
-k -n kyverno scale deploy kyverno-admission-controller --replicas="$REPLICAS" >/dev/null
-k -n kyverno rollout status deploy/kyverno-admission-controller --timeout=300s >/dev/null 2>&1 && pass "admission controller is back" || fail "admission controller did not come back"
+SELJSON=$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])))' "$SEL")
+k -n kyverno patch svc kyverno-svc --type json -p "[{\"op\":\"replace\",\"path\":\"/spec/selector\",\"value\":$SELJSON}]" >/dev/null && pass "the admission service selector is restored" || fail "selector restore"
 waitFor 90 bash -c "kubectl --kubeconfig $KC --context $CTX -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o jsonpath='{.items[*].endpoints[*].conditions.ready}' | grep -q true"
 [ "$(k -n krateo-system get cm blueprint-rollout -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')" = keep ] \
   && pass "the chart created krateo-system/blueprint-rollout, kept on uninstall" || fail "krateo-system/blueprint-rollout is missing or not kept"
