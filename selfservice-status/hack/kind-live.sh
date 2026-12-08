@@ -93,12 +93,12 @@ log "authn $AUTHN_VERSION (real: issues the JWTs snowplow validates)"
 H install authn-crds "$ocirepo/authn-crds" --version "$AUTHN_VERSION" -n "$ns" --wait
 openssl genrsa 2048 2>/dev/null | K -n "$ns" create secret generic authn-jwt-signing-key --from-file=private.pem=/dev/stdin >/dev/null
 H install authn "$ocirepo/authn" --version "$AUTHN_VERSION" -n "$ns" --wait --timeout 5m \
-  --set env.OTEL_ENABLED=false --set internal.networkPolicy.enabled=false --set image.pullPolicy=IfNotPresent
+  --set-string env.OTEL_ENABLED=false --set internal.networkPolicy.enabled=false --set image.pullPolicy=IfNotPresent
 
 log "snowplow $SNOWPLOW_VERSION"
 H install snowplow-crds "$ocirepo/snowplow-crds" --version "$SNOWPLOW_VERSION" -n "$ns" --wait
 H install snowplow "$ocirepo/snowplow" --version "$SNOWPLOW_VERSION" -n "$ns" --wait --timeout 10m \
-  --set service.type=ClusterIP --set image.pullPolicy=IfNotPresent --set env.OTEL_ENABLED=false \
+  --set service.type=ClusterIP --set image.pullPolicy=IfNotPresent --set-string env.OTEL_ENABLED=false \
   --set resources.requests.cpu=100m --set resources.requests.memory=256Mi \
   --set resources.limits.cpu=2 --set resources.limits.memory=2Gi
 
