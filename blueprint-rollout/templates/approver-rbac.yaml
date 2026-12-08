@@ -1,0 +1,58 @@
+{{- /*
+Approver RBAC: what the portal's Approve step needs from the caller's own identity, for EACH group in
+approverGroups. Roles and RoleBindings only, never a ClusterRole: a tenant must never hold one.
+
+  {{ .Values.recordNamespace }}   configmaps get, patch, unnamed (record names vary and RBAC has no prefix match;
+                                  the record guard decides every write). No list, no create, no delete.
+  {{ .Values.config.namespace }}  configmaps get, named {{ .Values.config.name }}
+  {{ .Values.settingsNamespace }} configmaps get, named {{ .Values.settingsName }}
+
+Only namespaces this chart creates (the record namespace) or the platform guarantees (krateo-system) get RBAC here.
+Read access to the onboarding page's widgets and RESTActions is granted by the page chart that owns the page namespace.
+
+Because approvers can patch every ConfigMap in the record namespace, that namespace must hold only records and
+image indexes, which have their own guards; settings.yaml refuses to render there.
+Binding names carry a hash of the group name: group names (platform:approvers) are not valid object names.
+*/}}
+{{- if .Values.approverRbac.enabled }}
+{{- $cfgNames := list .Values.config.name }}
+{{- $splitSettings := ne .Values.settingsNamespace .Values.config.namespace }}
+{{- if not $splitSettings }}{{- $cfgNames = append $cfgNames .Values.settingsName }}{{- end }}
+{{- $roles := list
+  (dict "name" "blueprint-rollout-approver-records" "ns" .Values.recordNamespace "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "verbs" (list "get" "patch"))))
+  (dict "name" "blueprint-rollout-approver-rollout" "ns" .Values.config.namespace "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "resourceNames" $cfgNames "verbs" (list "get"))))
+}}
+{{- if $splitSettings }}
+{{- $roles = append $roles (dict "name" "blueprint-rollout-approver-settings" "ns" .Values.settingsNamespace "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "resourceNames" (list .Values.settingsName) "verbs" (list "get")))) }}
+{{- end }}
+{{- range $role := $roles }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $role.name }}
+  namespace: {{ $role.ns }}
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-rollout
+rules:
+{{ toYaml $role.rules }}
+{{- range $group := $.Values.approverGroups }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $role.name }}-{{ $group | sha256sum | trunc 10 }}
+  namespace: {{ $role.ns }}
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-rollout
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $role.name }}
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ $group | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Unit tests for files/llm-credit.py: window math and the pure decision. Run: python3 test_credit.py"""
-import importlib.util, os, sys, unittest
-import datetime as dt
+"""Unit tests for files/llm-credit.py: window math, the pure decision and the showback read path.
+Run: python3 test_credit.py"""
+import importlib.util, json, os, sys, tempfile, threading, unittest
 
-spec = importlib.util.spec_from_file_location("credit", os.path.join(os.path.dirname(__file__), "..", "files", "llm-credit.py"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("credit", os.path.join(HERE, "..", "files", "llm-credit.py"))
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+fspec = importlib.util.spec_from_file_location("fakeshowback", os.path.join(HERE, "fake", "showback.py"))
+fake = importlib.util.module_from_spec(fspec); fspec.loader.exec_module(fake)
 T = c.parse_ts
 ALLOW = {"trial": 7.5, "standard": 40.0}
 
 
 def spender(usd, seen=None):
-    def f(tenants, since, until):
-        if seen is not None: seen.append((tenants, c.iso(since), c.iso(until)))
-        return (3, 3, usd)
+    def f(owner, since, until):
+        if seen is not None: seen.append((owner, c.iso(since), c.iso(until)))
+        return usd
     return f
 
 
@@ -20,75 +24,286 @@ class Windows(unittest.TestCase):
     def w(self, signup, now):
         s, e = c.anniversary_window(T(signup), T(now)); return c.iso(s), c.iso(e)
 
-    def test_anniversary_from_signup_day(self):
-        self.assertEqual(self.w("2026-03-12T09:30:00Z", "2026-12-05T00:00:00Z"), ("2026-11-12T09:30:00Z", "2026-12-12T09:30:00Z"))
-        self.assertEqual(self.w("2026-03-12T09:30:00Z", "2026-12-12T09:30:00Z"), ("2026-12-12T09:30:00Z", "2027-01-12T09:30:00Z"))
-        self.assertEqual(self.w("2026-03-12T09:30:00Z", "2026-12-12T09:29:59Z"), ("2026-11-12T09:30:00Z", "2026-12-12T09:30:00Z"))
+    def test_floor_and_ceil_to_the_ledger_boundary(self):
+        self.assertEqual(c.iso(c.floor5(T("2026-03-12T09:32:41Z"))), "2026-03-12T09:30:00Z")
+        self.assertEqual(c.iso(c.floor5(T("2026-03-12T09:35:00Z"))), "2026-03-12T09:35:00Z")
+        self.assertEqual(c.iso(c.floor5(T("2026-03-12T09:59:59Z"))), "2026-03-12T09:55:00Z")
+        self.assertEqual(c.iso(c.ceil5(T("2026-03-12T09:32:00Z"))), "2026-03-12T09:35:00Z")
+        self.assertEqual(c.iso(c.ceil5(T("2026-03-12T09:35:00Z"))), "2026-03-12T09:35:00Z")
+        self.assertEqual(c.iso(c.ceil5(T("2026-03-12T09:35:01Z"))), "2026-03-12T09:40:00Z")
+        self.assertEqual(c.iso(c.ceil5(T("2026-03-12T23:58:00Z"))), "2026-03-13T00:00:00Z")
 
-    def test_first_window_starts_at_signup(self):
-        self.assertEqual(self.w("2026-12-01T10:00:00Z", "2026-12-05T00:00:00Z"), ("2026-12-01T10:00:00Z", "2027-01-01T10:00:00Z"))
+    def test_trial_is_lifetime_from_the_signup_instant_floored(self):
+        s, e = c.window_for("trial", T("2026-03-12T09:32:00Z"), T("2030-01-01T00:00:00Z"), None)
+        self.assertEqual((c.iso(s), e), ("2026-03-12T09:30:00Z", None))
+
+    def test_anniversary_keeps_the_signup_time_of_day(self):
+        # signed up on the 12th at 09:32: boundaries are the 12th 09:30, the window between two of them
+        self.assertEqual(self.w("2026-03-12T09:32:10Z", "2026-12-05T00:00:00Z"), ("2026-11-12T09:30:00Z", "2026-12-12T09:30:00Z"))
+        self.assertEqual(self.w("2026-03-12T09:32:10Z", "2026-12-12T09:29:59Z"), ("2026-11-12T09:30:00Z", "2026-12-12T09:30:00Z"))
+        self.assertEqual(self.w("2026-03-12T09:32:10Z", "2026-12-12T09:30:00Z"), ("2026-12-12T09:30:00Z", "2027-01-12T09:30:00Z"))
+
+    def test_first_window_starts_at_the_signup_instant_floored(self):
+        self.assertEqual(self.w("2026-12-01T10:02:00Z", "2026-12-05T00:00:00Z"), ("2026-12-01T10:00:00Z", "2027-01-01T10:00:00Z"))
 
     def test_end_of_month_clamp_never_drifts(self):
-        self.assertEqual(self.w("2026-01-31T00:00:00Z", "2026-02-15T00:00:00Z"), ("2026-01-31T00:00:00Z", "2026-02-28T00:00:00Z"))
-        self.assertEqual(self.w("2026-01-31T00:00:00Z", "2026-03-10T00:00:00Z"), ("2026-02-28T00:00:00Z", "2026-03-31T00:00:00Z"))
-        self.assertEqual(self.w("2026-01-30T00:00:00Z", "2026-04-29T00:00:00Z"), ("2026-03-30T00:00:00Z", "2026-04-30T00:00:00Z"))
-        self.assertEqual(self.w("2026-01-29T00:00:00Z", "2026-02-28T12:00:00Z"), ("2026-02-28T00:00:00Z", "2026-03-29T00:00:00Z"))
+        # Jan 31 -> Feb 28 -> Mar 31 (not Mar 28)
+        self.assertEqual(self.w("2026-01-31T09:32:00Z", "2026-02-15T00:00:00Z"), ("2026-01-31T09:30:00Z", "2026-02-28T09:30:00Z"))
+        self.assertEqual(self.w("2026-01-31T09:32:00Z", "2026-02-28T09:30:00Z"), ("2026-02-28T09:30:00Z", "2026-03-31T09:30:00Z"))
+        self.assertEqual(self.w("2026-01-31T09:32:00Z", "2026-03-10T00:00:00Z"), ("2026-02-28T09:30:00Z", "2026-03-31T09:30:00Z"))
+        self.assertEqual(self.w("2026-01-31T09:32:00Z", "2026-04-30T09:29:00Z"), ("2026-03-31T09:30:00Z", "2026-04-30T09:30:00Z"))
+        self.assertEqual(self.w("2026-01-30T09:32:00Z", "2026-04-29T00:00:00Z"), ("2026-03-30T09:30:00Z", "2026-04-30T09:30:00Z"))
+        self.assertEqual(self.w("2026-01-29T09:32:00Z", "2026-02-28T12:00:00Z"), ("2026-02-28T09:30:00Z", "2026-03-29T09:30:00Z"))
 
     def test_leap_year(self):
-        self.assertEqual(self.w("2027-12-31T00:00:00Z", "2028-02-10T00:00:00Z"), ("2028-01-31T00:00:00Z", "2028-02-29T00:00:00Z"))
-        self.assertEqual(self.w("2027-12-31T00:00:00Z", "2028-02-29T00:00:00Z"), ("2028-02-29T00:00:00Z", "2028-03-31T00:00:00Z"))
-        self.assertEqual(self.w("2028-02-29T00:00:00Z", "2029-02-28T00:00:00Z"), ("2029-02-28T00:00:00Z", "2029-03-29T00:00:00Z"))
-        self.assertEqual(self.w("2028-02-29T00:00:00Z", "2029-03-01T00:00:00Z"), ("2029-02-28T00:00:00Z", "2029-03-29T00:00:00Z"))
+        self.assertEqual(self.w("2027-12-31T09:32:00Z", "2028-02-10T00:00:00Z"), ("2028-01-31T09:30:00Z", "2028-02-29T09:30:00Z"))
+        self.assertEqual(self.w("2027-12-31T09:32:00Z", "2028-02-29T09:30:00Z"), ("2028-02-29T09:30:00Z", "2028-03-31T09:30:00Z"))
+        self.assertEqual(self.w("2028-02-29T09:32:00Z", "2029-02-28T09:30:00Z"), ("2029-02-28T09:30:00Z", "2029-03-29T09:30:00Z"))
 
     def test_year_boundary(self):
-        self.assertEqual(self.w("2026-11-20T00:00:00Z", "2027-01-05T00:00:00Z"), ("2026-12-20T00:00:00Z", "2027-01-20T00:00:00Z"))
+        self.assertEqual(self.w("2026-11-20T09:32:00Z", "2027-01-05T00:00:00Z"), ("2026-12-20T09:30:00Z", "2027-01-20T09:30:00Z"))
 
-    def test_trial_is_lifetime(self):
-        s, e = c.window_for("trial", T("2026-03-12T09:30:00Z"), T("2030-01-01T00:00:00Z"), None)
-        self.assertEqual((c.iso(s), e), ("2026-03-12T09:30:00Z", None))
+    def test_adjacent_windows_share_their_boundary(self):
+        # the end of one window is the start of the next, computed from the same instant: nothing falls between
+        # or into both, around month ends and a clamped month too
+        signup = T("2026-01-31T09:32:00Z")
+        for now in ("2026-02-28T09:29:59Z", "2026-02-28T09:30:00Z", "2026-03-31T09:30:00Z", "2026-05-01T00:00:00Z", "2027-01-31T09:30:00Z"):
+            s, e = c.anniversary_window(signup, T(now))
+            self.assertLessEqual(s, T(now)); self.assertLess(T(now), e)
+            s2, e2 = c.anniversary_window(signup, e)       # the window that starts where this one ends
+            self.assertEqual(s2, e)
+            self.assertEqual(c.anniversary_window(signup, e - __import__("datetime").timedelta(seconds=1))[1], e)
+
+    def test_upgrade_instant_is_ceiled_and_the_window_still_ends_at_the_anniversary(self):
+        signup, now = T("2026-03-12T09:32:00Z"), T("2026-12-05T10:00:00Z")
+        s, e = c.window_for("standard", signup, now, T("2026-12-05T09:32:00Z"))
+        self.assertEqual((c.iso(s), c.iso(e)), ("2026-12-05T09:35:00Z", "2026-12-12T09:30:00Z"))
+        s, _ = c.window_for("standard", signup, now, T("2026-12-05T09:35:00Z"))   # on a boundary: itself
+        self.assertEqual(c.iso(s), "2026-12-05T09:35:00Z")
+
+    def test_an_upgrade_before_the_window_start_does_not_move_it(self):
+        s, e = c.window_for("standard", T("2026-03-12T09:32:00Z"), T("2026-12-13T00:00:00Z"), T("2026-12-05T09:32:00Z"))
+        self.assertEqual((c.iso(s), c.iso(e)), ("2026-12-12T09:30:00Z", "2027-01-12T09:30:00Z"))
 
 
 class Decision(unittest.TestCase):
-    row = {"namespace": "tenant-a", "plan": "trial", "created": "2026-03-12T09:30:00Z", "tenants": ["a"]}
+    row = {"namespace": "tenant-a", "plan": "trial", "created": "2026-03-12T09:32:00Z", "owner": "alice"}
     now = T("2026-12-05T00:00:00Z")
 
-    def test_trial_lifetime_suspends_until_upgrade(self):
+    def test_trial_lifetime_suspends_at_the_allowance_until_upgrade(self):
         seen = []
         e = c.evaluate(self.row, None, self.now, ALLOW, spender(7.5, seen))
         self.assertEqual((e["state"], e["reason"], e["windowEnd"], "suspendedUntil" in e), ("suspended", "trial_exhausted", None, False))
-        self.assertEqual(seen[0], (["a"], "2026-03-12T09:30:00Z", "2026-12-05T00:00:00Z"))  # bounded: signup..now
+        self.assertEqual(seen, [("alice", "2026-03-12T09:30:00Z", c.iso(self.now))])  # [signup floored, now)
         e = c.evaluate(self.row, None, self.now, ALLOW, spender(7.49))
         self.assertEqual(e["state"], "active"); self.assertNotIn("reason", e)
 
-    def test_standard_monthly_limit_has_an_end_and_rolls_over(self):
+    def test_standard_suspends_at_the_allowance_and_rolls_over(self):
         row = dict(self.row, plan="standard")
         e = c.evaluate(row, None, T("2026-12-05T00:00:00Z"), ALLOW, spender(40))
         self.assertEqual((e["state"], e["reason"], e["suspendedUntil"], e["windowStart"]),
                          ("suspended", "monthly_limit", "2026-12-12T09:30:00Z", "2026-11-12T09:30:00Z"))
+        self.assertEqual(c.evaluate(row, None, T("2026-12-05T00:00:00Z"), ALLOW, spender(39.99))["state"], "active")
         seen = []
-        e2 = c.evaluate(row, e, T("2026-12-12T09:30:00Z"), ALLOW, spender(0, seen))  # rollover: new window, no spend yet
+        e2 = c.evaluate(row, e, T("2026-12-12T09:30:00Z"), ALLOW, spender(0, seen))  # the new window: no spend yet, lifted
         self.assertEqual((e2["state"], e2["windowStart"], e2["since"]), ("active", "2026-12-12T09:30:00Z", "2026-12-12T09:30:00Z"))
+        self.assertNotIn("reason", e2); self.assertNotIn("suspendedUntil", e2)
         self.assertEqual(seen[0][1], "2026-12-12T09:30:00Z")
 
-    def test_upgrade_starts_a_fresh_window_and_drops_trial_spend(self):
-        trial = c.evaluate(self.row, None, self.now, ALLOW, spender(9))
+    def test_one_read_per_evaluation(self):
         seen = []
-        up = c.evaluate(dict(self.row, plan="standard"), trial, self.now, ALLOW, spender(0, seen))
-        self.assertEqual((up["state"], up["planSince"]), ("active", "2026-12-05T00:00:00Z"))
-        self.assertEqual(seen[0][1], "2026-12-05T00:00:00Z")  # not the anniversary start, not the signup
-        self.assertEqual(up["since"], "2026-12-05T00:00:00Z")
+        c.evaluate(self.row, None, T("2026-12-05T10:07:45Z"), ALLOW, spender(0, seen))
+        self.assertEqual(len(seen), 1)  # (the read floors `to` itself: see Showback)
+
+    def test_upgrade_starts_a_fresh_window_at_the_ceiled_instant_and_drops_trial_spend(self):
+        trial = c.evaluate(self.row, None, T("2026-12-05T09:32:00Z"), ALLOW, spender(9))
+        seen = []
+        now = T("2026-12-05T09:32:00Z")
+        up = c.evaluate(dict(self.row, plan="standard"), trial, now, ALLOW, spender(0, seen))
+        self.assertEqual((up["state"], up["planSince"]), ("active", "2026-12-05T09:32:00Z"))
+        self.assertEqual(seen[0][1], "2026-12-05T09:35:00Z")  # ceiled: after `now`, so the window is still empty
+        self.assertEqual(c.showback_spend("alice", T(seen[0][1]), T(seen[0][2]), {}), 0.0)  # and no read is made
+        seen = []
+        c.evaluate(dict(self.row, plan="standard"), up, T("2026-12-05T10:02:00Z"), ALLOW, spender(0, seen))
+        self.assertEqual(seen[0][1:], ("2026-12-05T09:35:00Z", "2026-12-05T10:02:00Z"))
 
     def test_unmetered_plan_has_no_entry(self):
         self.assertIsNone(c.evaluate(dict(self.row, plan="enterprise"), None, self.now, ALLOW, spender(999)))
 
-    def test_unavailable_propagates(self):
-        def boom(*a): raise c.Unavailable("down")
-        with self.assertRaises(c.Unavailable): c.evaluate(self.row, None, self.now, ALLOW, boom)
+    def test_unavailable_propagates_with_its_code(self):
+        def boom(*a): raise c.Unavailable("down", 503)
+        with self.assertRaises(c.Unavailable) as cm: c.evaluate(self.row, None, self.now, ALLOW, boom)
+        self.assertEqual(cm.exception.code, "503")
 
     def test_since_is_kept_while_the_state_holds(self):
         e1 = c.evaluate(self.row, None, T("2026-12-01T00:00:00Z"), ALLOW, spender(8))
         e2 = c.evaluate(self.row, e1, self.now, ALLOW, spender(8))
         self.assertEqual(e2["since"], "2026-12-01T00:00:00Z")
+
+
+class Overrides(unittest.TestCase):
+    """The admin allowance override: parse_overrides and its effect on evaluate (the window stays the plan's)."""
+    row = {"namespace": "tenant-a", "plan": "trial", "created": "2026-03-12T09:32:00Z", "owner": "tenant-zz-example"}
+    now = T("2026-12-05T00:00:00Z")
+
+    def ev(self, usd, ov, row=None, prior=None):
+        return c.evaluate(row or self.row, prior, self.now, ALLOW, spender(usd), ov)
+
+    def test_parse_accepts_non_negative_decimals(self):
+        ov, warns = c.parse_overrides({"a": "0", "b": "0.05", "c": " 12 ", "d": "7.", "e": ".5", "f": "007.50"})
+        self.assertEqual(ov, {"a": 0.0, "b": 0.05, "c": 12.0, "d": 7.0, "e": 0.5, "f": 7.5})
+        self.assertEqual(warns, [])
+
+    def test_parse_rejects_garbage_with_a_warning_that_names_the_tenant_not_the_value(self):
+        bad = ["", " ", "abc", "-1", "-0", "+1", "nan", "NaN", "inf", "Infinity", "1e3", "1,5", "$4", "1 2", "0x10", "9" * 400]
+        ov, warns = c.parse_overrides({"t%d" % i: v for i, v in enumerate(bad)})
+        self.assertEqual(ov, {})
+        self.assertEqual(len(warns), len(bad))
+        for i, w in enumerate(sorted(warns)):
+            self.assertIn("tenant t", w)
+            self.assertNotIn("abc", w)
+        self.assertTrue(any("tenant t0:" in w for w in warns))
+
+    def test_parse_non_string_and_missing_data(self):
+        self.assertEqual(c.parse_overrides(None), ({}, []))
+        self.assertEqual(c.parse_overrides({}), ({}, []))
+        ov, warns = c.parse_overrides({"a": 5, "b": None})
+        self.assertEqual(ov, {}); self.assertEqual(len(warns), 2)
+
+    def test_lower_than_spent_suspends_trial_and_standard(self):
+        e = self.ev(0.06, {"tenant-zz-example": 0.05})
+        self.assertEqual((e["state"], e["reason"], e["allowanceUsd"], e["allowanceSource"]),
+                         ("suspended", "trial_exhausted", 0.05, "override"))
+        e = self.ev(3, {"tenant-zz-example": 2}, dict(self.row, plan="standard"))
+        self.assertEqual((e["state"], e["reason"], e["allowanceSource"], e["suspendedUntil"]),
+                         ("suspended", "monthly_limit", "override", "2026-12-12T09:30:00Z"))
+        self.assertEqual(e["windowStart"], "2026-11-12T09:30:00Z")  # the window is still the plan's
+
+    def test_higher_than_spent_is_active_even_when_the_plan_would_suspend(self):
+        e = self.ev(9, {"tenant-zz-example": 20})
+        self.assertEqual((e["state"], e["allowanceUsd"], e["allowanceSource"]), ("active", 20.0, "override"))
+        self.assertNotIn("reason", e)
+        e = self.ev(45, {"tenant-zz-example": 100}, dict(self.row, plan="standard"))
+        self.assertEqual(e["state"], "active")
+
+    def test_zero_suspends_at_any_spend(self):
+        e = self.ev(0, {"tenant-zz-example": 0.0})
+        self.assertEqual((e["state"], e["reason"], e["allowanceUsd"]), ("suspended", "trial_exhausted", 0.0))
+
+    def test_no_override_is_the_plan_default_with_source_plan(self):
+        for ov in (None, {}, {"someone-else": 0.0}):
+            e = self.ev(5, ov)
+            self.assertEqual((e["state"], e["allowanceUsd"], e["allowanceSource"]), ("active", 7.5, "plan"))
+
+    def test_an_override_for_tenant_a_does_not_affect_tenant_b(self):
+        ov = {"tenant-zz-example": 0.0}
+        b = dict(self.row, namespace="tenant-b", owner="tenant-zz-other")
+        e = self.ev(5, ov, b)
+        self.assertEqual((e["state"], e["allowanceUsd"], e["allowanceSource"]), ("active", 7.5, "plan"))
+        self.assertEqual(self.ev(5, ov)["state"], "suspended")
+
+    def test_an_override_does_not_make_an_unmetered_plan_metered(self):
+        self.assertIsNone(self.ev(999, {"tenant-zz-example": 0.0}, dict(self.row, plan="enterprise")))
+
+    def test_removing_the_override_restores_the_plan_allowance(self):
+        e1 = self.ev(5, {"tenant-zz-example": 1})
+        self.assertEqual(e1["state"], "suspended")
+        e2 = self.ev(5, {}, prior=e1)
+        self.assertEqual((e2["state"], e2["allowanceSource"]), ("active", "plan"))
+
+
+class Showback(unittest.TestCase):
+    """The read path against the fake showback 0.4.0 (auth + exact query)."""
+    TOKEN, USER = "tok-reaper", "system:serviceaccount:krateo-system:trial-reaper"
+
+    def setUp(self):
+        self.cfg = {"tokens": {self.TOKEN: self.USER}, "readers": {self.USER: ["llm_cost_usd"]}, "records": {}}
+        self.lines = []
+        self.srv = fake.make_server(lambda: self.cfg, self.lines.append)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tokfile = os.path.join(self.tmp.name, "token"); open(self.tokfile, "w").write(self.TOKEN + "\n")
+        self.env = {"SHOWBACK_URL": "http://127.0.0.1:%d" % self.srv.server_port, "SHOWBACK_TIMEOUT": "5",
+                    "SHOWBACK_TOKEN_FILE": self.tokfile}
+
+    def tearDown(self):
+        self.srv.shutdown(); self.srv.server_close(); self.tmp.cleanup()
+
+    def rec(self, start, usd, **kw):
+        return dict(start=start, usd=usd, **kw)
+
+    def spend(self, start="2026-11-12T09:30:00Z", now="2026-12-05T10:07:00Z", env=None, owner="alice"):
+        return c.showback_spend(owner, T(start), T(now), self.env if env is None else env)
+
+    def code(self, **kw):
+        with self.assertRaises(c.Unavailable) as cm: self.spend(**kw)
+        return cm.exception.code
+
+    def test_the_exact_query_and_the_sum(self):
+        self.cfg["records"] = {"alice": [
+            self.rec("2026-11-12T09:30:00Z", 1.5),      # the first window start: in [from, to)
+            self.rec("2026-12-05T10:00:00Z", 2.25),     # the last counted window start
+            self.rec("2026-12-05T10:05:00Z", 100),      # start == to: out
+            self.rec("2026-11-12T09:25:00Z", 100),      # before from: out
+            self.rec("2026-11-20T00:00:00Z", 50, metric="other"), self.rec("2026-11-20T00:00:00Z", 50, source="otel")],
+            "bob": [self.rec("2026-11-20T00:00:00Z", 100)]}
+        self.assertEqual(self.spend(), 3.75)
+        self.assertEqual(self.lines, ["user=%s tenant=alice metric=llm_cost_usd source=gateway from=2026-11-12T09:30:00Z to=2026-12-05T10:05:00Z" % self.USER])
+
+    def test_no_records_is_a_real_zero(self):
+        self.assertEqual(self.spend(), 0.0)
+        self.assertEqual(len(self.lines), 1)
+
+    def test_an_empty_range_is_zero_without_asking(self):
+        self.assertEqual(self.spend(start="2026-12-05T10:05:00Z", now="2026-12-05T10:07:00Z"), 0.0)
+        self.assertEqual(self.lines, [])
+
+    def test_no_token_is_401_and_unlisted_or_wrong_metric_is_403(self):
+        self.cfg["tokens"] = {}
+        self.assertEqual(self.code(), "401")
+        self.cfg["tokens"] = {self.TOKEN: self.USER}; self.cfg["readers"] = {}
+        self.assertEqual(self.code(), "403")
+        self.cfg["readers"] = {self.USER: ["something_else"]}
+        self.assertEqual(self.code(), "403")
+        self.cfg["readers"] = {self.USER: "*"}
+        self.assertEqual(self.spend(), 0.0)
+
+    def test_the_bearer_is_the_projected_token_read_on_every_call(self):
+        open(self.tokfile, "w").write("rotated\n")
+        self.assertEqual(self.code(), "401")
+        self.cfg["tokens"]["rotated"] = self.USER
+        self.assertEqual(self.spend(), 0.0)
+
+    def test_any_non_200_is_an_error_never_zero(self):
+        for status in (400, 404, 409, 500, 503):
+            self.cfg["status"] = status
+            self.assertEqual(self.code(), str(status))
+
+    def test_a_unit_other_than_usd_is_an_error(self):
+        self.cfg["records"] = {"alice": [self.rec("2026-11-20T00:00:00Z", 1)]}
+        self.cfg["unit"] = "EUR"
+        self.assertEqual(self.code(), "unit")
+        self.cfg["unit"] = "usd"  # showback documents the unit in lower case; the comparison ignores case
+        self.assertEqual(self.spend(), 1.0)
+
+    def test_an_empty_range_answers_unit_empty_and_is_a_real_zero(self):
+        # showback 0.4.0: no records -> unit "", records 0, quantity 0. Not a unit error: verified zero spend.
+        self.assertEqual(self.spend(), 0.0)
+
+    def test_unreadable_bodies_and_missing_inputs_are_errors(self):
+        self.assertEqual(self.code(env=dict(self.env, SHOWBACK_URL="http://127.0.0.1:1")), "network")
+        self.assertEqual(self.code(env={k: v for k, v in self.env.items() if k != "SHOWBACK_URL"}), "config")
+        self.assertEqual(self.code(env=dict(self.env, SHOWBACK_TOKEN_FILE=self.tokfile + ".none")), "token")
+        open(self.tokfile, "w").write("")
+        self.assertEqual(self.code(), "token")
+
+    def test_the_error_counter_accumulates_per_code(self):
+        env = {"METRICS_FILE": os.path.join(self.tmp.name, "m.json")}
+        c.count_error(403, env); c.count_error("403", env); c.count_error("unit", env)
+        out = c.render_metrics(env)
+        self.assertIn('reaper_spend_read_errors_total{code="403"} 2', out)
+        self.assertIn('reaper_spend_read_errors_total{code="unit"} 1', out)
+        self.assertIn("# TYPE reaper_spend_read_errors_total counter", out)
 
 
 if __name__ == "__main__":

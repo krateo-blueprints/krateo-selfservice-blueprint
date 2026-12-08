@@ -1,0 +1,339 @@
+{{- /*
+The run (docs/blueprint-sandbox.md, "The run namespace").
+
+A GeneratingPolicy on the request ConfigMap run-<blueprint>. For each request it generates, as Kyverno's
+background controller (the only identity that can stamp, see krateo-sandbox-namespace):
+
+  Namespace {{ .Values.runNamespacePrefix }}<runId>   label  krateo.io/sandbox-run-id        the run id
+                                                      label  krateo.io/sandbox-blueprint      the blueprint
+                                                      annot  krateo.io/blueprint              the blueprint (record name)
+                                                      annot  krateo.io/tenant-username        {{ .Values.tenantUsername }}
+                                                      annot  krateo.io/chart-digest, krateo.io/requested-by
+                                                      label  cleanup.kyverno.io/ttl, Pod Security labels
+  in it: ResourceQuota, LimitRange, NetworkPolicy default-deny, RoleBinding to ClusterRole krateo-sandbox-runner
+  in {{ .Values.sandboxNamespace }}: Job sandbox-runner-<runId>
+  real runner only: in {{ .Values.verdict.namespace }}, Job sandbox-verdict-<runId> (the verdict Job; the write-back fires on its end)
+  real runner only: in the run namespace the NetworkPolicies allow-dns, allow-same-namespace and collector-egress-gateway,
+  and the RoleBinding names the run's own ServiceAccount; in {{ .Values.sandboxNamespace }} the ServiceAccount
+  sandbox-runner-<runId> and its RoleBinding to Role sandbox-runner (the pod's own reason annotation), which the Job runs as.
+
+The Job runs the stub (runner.mode stub, the default) or the real runner image (runner.mode real: the image
+{{ .Values.runner.imageRepository }}:<this chart's version>, given the run's stamped values as env; docs/blueprint-sandbox.md, "Runner").
+
+runId = "r" + the first 12 hex digits of the request's UID: the apiserver's, so the requester cannot choose it.
+Every stamped value is computed here from the request (itself stamped by krateo-sandbox-request-stamp); none comes
+from the requester. synchronize is on: deleting the request deletes everything above (measured on Kyverno 1.19.2).
+skipBackgroundRequests is false for the same reason as in the tenant admin binding policy.
+*/}}
+{{- $sbx := .Values.sandboxNamespace }}
+{{- $pfx := .Values.runNamespacePrefix }}
+{{- $real := eq .Values.runner.mode "real" }}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: krateo-sandbox-run
+  annotations:
+    policies.kyverno.io/title: Sandbox run
+    policies.kyverno.io/description: >-
+      Generates the stamped, confined run namespace and the runner Job for a sandbox test request.
+spec:
+  useServerSideApply: true
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: false
+    synchronize:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $sbx | quote }}
+  matchConditions:
+    - name: is-run-request
+      expression: >-
+        object.metadata.name.startsWith("run-") && has(object.data) && "blueprint" in object.data
+        && object.metadata.name == "run-" + string(object.data["blueprint"])
+    # Only a request the stamp policy has stamped: the digest is what the run is pinned to.
+    - name: is-stamped
+      expression: >-
+        object.metadata.?annotations[?"krateo.io/chart-digest"].orValue("") != ""
+        && object.metadata.?annotations[?"krateo.io/requested-by"].orValue("") != ""
+    - name: blueprint-is-valid
+      expression: >-
+        string(object.data["blueprint"]).matches({{ include "blueprint-sandbox.namePattern" . | quote }}) && size(string(object.data["blueprint"])) <= 50
+{{- if eq .Values.runner.mode "real" }}
+    # The real runner pulls what the request names: the stamp policy wrote both.
+    - name: has-chart-url-and-version
+      expression: >-
+        object.metadata.?annotations[?"krateo.io/chart-url"].orValue("") != ""
+        && object.metadata.?annotations[?"krateo.io/chart-version"].orValue("") != ""
+{{- end }}
+  variables:
+    - name: blueprint
+      expression: string(object.data["blueprint"])
+    - name: runId
+      expression: '"r" + string(object.metadata.uid).replace("-", "").substring(0, 12)'
+    - name: ns
+      expression: >-
+        {{ $pfx | quote }} + variables.runId
+    - name: digest
+      expression: string(object.metadata.annotations["krateo.io/chart-digest"])
+    - name: requestedBy
+      expression: string(object.metadata.annotations["krateo.io/requested-by"])
+{{- if eq .Values.runner.mode "real" }}
+    - name: chartUrl
+      expression: string(object.metadata.annotations["krateo.io/chart-url"])
+    - name: chartVersion
+      expression: string(object.metadata.annotations["krateo.io/chart-version"])
+    # How the blueprint is metered, and what it declares, both stamped from its record (the record's chart.metering,
+    # absent meaning host, and chart.usage). Host-metered: install and health only, no telemetry verdict.
+    - name: metering
+      expression: >-
+        object.metadata.?annotations[?"krateo.io/chart-metering"].orValue("host") == "adapter" ? "adapter" : "host"
+    - name: declared
+      expression: >-
+        object.metadata.?annotations[?"krateo.io/chart-usage"].orValue("")
+    # The end of the observation window: the request's creation plus the start-after and observation seconds. The
+    # runner holds the Job until this plus the settle seconds. RFC 3339, UTC.
+    - name: deadline
+      expression: >-
+        string(timestamp(object.metadata.creationTimestamp) + duration({{ printf "%ds" (add .Values.verdict.startAfterSeconds .Values.verdict.observationSeconds) | quote }}))
+{{- end }}
+    - name: stamps
+      expression: >-
+        {"krateo.io/sandbox-run-id": variables.runId, "krateo.io/sandbox-blueprint": variables.blueprint}
+    - name: namespace
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("Namespace"),
+            "metadata": dyn({
+              "name": dyn(variables.ns),
+              "labels": dyn({
+                "krateo.io/sandbox-run-id": variables.runId,
+                "krateo.io/sandbox-blueprint": variables.blueprint,
+                "cleanup.kyverno.io/ttl": {{ .Values.ttl | quote }},
+                "pod-security.kubernetes.io/enforce": {{ .Values.podSecurity.enforce | quote }},
+                "pod-security.kubernetes.io/warn": {{ .Values.podSecurity.warn | quote }}
+              }),
+              "annotations": dyn({
+                "krateo.io/blueprint": variables.blueprint,
+                "krateo.io/tenant-username": {{ .Values.tenantUsername | quote }},
+                "krateo.io/chart-digest": variables.digest,
+                "krateo.io/requested-by": variables.requestedBy
+{{- if $real }},
+                "krateo.io/chart-metering": variables.metering
+{{- end }}
+              })
+            })
+          }
+        ]
+    - name: inNamespace
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("ResourceQuota"),
+            "metadata": dyn({"name": dyn("sandbox-quota"), "namespace": dyn(variables.ns)}),
+            "spec": dyn({"hard": dyn({{ .Values.quota.hard | toJson }})})
+          },
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("LimitRange"),
+            "metadata": dyn({"name": dyn("sandbox-limits"), "namespace": dyn(variables.ns)}),
+            "spec": dyn({"limits": [dyn({"type": dyn("Container"), "defaultRequest": dyn({{ .Values.limitRange.defaultRequest | toJson }}), "default": dyn({{ .Values.limitRange.default | toJson }})})]})
+          },
+          {
+            "apiVersion": dyn("networking.k8s.io/v1"),
+            "kind": dyn("NetworkPolicy"),
+            "metadata": dyn({"name": dyn("default-deny"), "namespace": dyn(variables.ns)}),
+            "spec": dyn({"podSelector": dyn({}), "policyTypes": dyn(["Ingress", "Egress"])})
+          },
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("RoleBinding"),
+            "metadata": dyn({"name": dyn("sandbox-runner"), "namespace": dyn(variables.ns)}),
+            "roleRef": dyn({"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "krateo-sandbox-runner"}),
+{{- if $real }}
+            "subjects": dyn([dyn({"kind": "ServiceAccount", "name": "sandbox-runner-" + variables.runId, "namespace": {{ $sbx | quote }}})])
+          }
+{{- range $name, $spec := (include "blueprint-sandbox.runNetworkPolicies" . | fromYaml) }},
+          {
+            "apiVersion": dyn("networking.k8s.io/v1"),
+            "kind": dyn("NetworkPolicy"),
+            "metadata": dyn({"name": dyn({{ $name | quote }}), "namespace": dyn(variables.ns)}),
+            "spec": {{ include "blueprint-sandbox.cel" $spec }}
+          }
+{{- end }}
+{{- else }}
+            "subjects": dyn([dyn({"kind": "ServiceAccount", "name": "sandbox-runner", "namespace": {{ $sbx | quote }}})])
+          }
+{{- end }}
+        ]
+{{- if $real }}
+    # The ServiceAccount this run's Job runs as, and what it may do in {{ $sbx }}: the Role sandbox-runner, to set the
+    # reason on its own pod. Per run, so the runner of one run holds nothing in another run's namespace.
+    - name: runnerAccess
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("ServiceAccount"),
+            "metadata": dyn({"name": dyn("sandbox-runner-" + variables.runId), "namespace": dyn({{ $sbx | quote }}), "labels": dyn(variables.stamps)})
+          },
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("RoleBinding"),
+            "metadata": dyn({"name": dyn("sandbox-runner-" + variables.runId), "namespace": dyn({{ $sbx | quote }}), "labels": dyn(variables.stamps)}),
+            "roleRef": dyn({"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "sandbox-runner"}),
+            "subjects": dyn([dyn({"kind": "ServiceAccount", "name": "sandbox-runner-" + variables.runId, "namespace": {{ $sbx | quote }}})])
+          }
+        ]
+{{- end }}
+    - name: job
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("batch/v1"),
+            "kind": dyn("Job"),
+            "metadata": dyn({
+              "name": dyn("sandbox-runner-" + variables.runId),
+              "namespace": dyn({{ $sbx | quote }}),
+              "labels": dyn(variables.stamps)
+            }),
+            "spec": dyn({
+              "backoffLimit": dyn(0),
+              "activeDeadlineSeconds": dyn({{ .Values.activeDeadlineSeconds }}),
+              "template": dyn({
+                "metadata": dyn({"labels": dyn(variables.stamps)}),
+                "spec": dyn({
+{{- if $real }}
+                  "serviceAccountName": "sandbox-runner-" + variables.runId,
+{{- else }}
+                  "serviceAccountName": "sandbox-runner",
+{{- end }}
+                  "restartPolicy": "Never",
+                  "securityContext": dyn({"runAsNonRoot": true, "runAsUser": dyn(100), "seccompProfile": dyn({"type": "RuntimeDefault"})}),
+                  "containers": [dyn({
+                    "name": "runner",
+{{- if eq .Values.runner.mode "real" }}
+                    "image": {{ include "blueprint-sandbox.runnerImage" . | quote }},
+                    "env": [
+                      dyn({"name": "RUN_ID", "value": variables.runId}),
+                      dyn({"name": "RUN_NAMESPACE", "value": variables.ns}),
+                      dyn({"name": "BLUEPRINT", "value": variables.blueprint}),
+                      dyn({"name": "CHART_URL", "value": variables.chartUrl}),
+                      dyn({"name": "CHART_VERSION", "value": variables.chartVersion}),
+                      dyn({"name": "CHART_DIGEST", "value": variables.digest}),
+                      dyn({"name": "POD", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.name"})})}),
+                      dyn({"name": "POD_NAMESPACE", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.namespace"})})}),
+                      dyn({"name": "COLLECTOR_CHART", "value": {{ .Values.collector.chart | quote }}}),
+                      dyn({"name": "COLLECTOR_VERSION", "value": {{ .Values.collector.version | quote }}}),
+                      dyn({"name": "COLLECTOR_DIGEST", "value": {{ .Values.collector.digest | quote }}}),
+                      dyn({"name": "GATEWAY_ENDPOINT", "value": {{ .Values.collector.gatewayEndpoint | quote }}}),
+                      dyn({"name": "SANDBOX_DEADLINE", "value": variables.deadline}),
+                      dyn({"name": "METERING", "value": variables.metering}),
+                      dyn({"name": "SANDBOX_DECLARED", "value": variables.declared}),
+                      dyn({"name": "SETTLE_SECONDS", "value": {{ .Values.verdict.settleSeconds | toString | quote }}}),
+                      dyn({"name": "INSTALL_TIMEOUT", "value": {{ .Values.runner.installTimeoutSeconds | toString | quote }}}),
+                      dyn({"name": "COLLECTOR_TIMEOUT", "value": {{ .Values.runner.collectorTimeoutSeconds | toString | quote }}}),
+                      dyn({"name": "PULL_TIMEOUT", "value": {{ .Values.runner.pullTimeoutSeconds | toString | quote }}}),
+                      dyn({"name": "PLAIN_HTTP_REGISTRIES", "value": {{ .Values.runner.plainHttpRegistries | join "," | quote }}})
+                    ],
+                    "resources": dyn({"requests": dyn({"cpu": "100m", "memory": "128Mi"}), "limits": dyn({"cpu": "1", "memory": "512Mi"})}),
+                    "securityContext": dyn({"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": dyn({"drop": ["ALL"]})}),
+                    "volumeMounts": [dyn({"name": "tmp", "mountPath": "/tmp"})]
+{{- else }}
+                    "image": {{ .Values.runner.image | quote }},
+                    "command": ["sh", "/stub/run.sh"],
+                    "env": [
+                      dyn({"name": "BLUEPRINT", "value": variables.blueprint}),
+                      dyn({"name": "SLEEP", "value": {{ .Values.runner.sleepSeconds | quote }}}),
+                      dyn({"name": "NS", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.namespace"})})}),
+                      dyn({"name": "POD", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.name"})})}),
+                      dyn({"name": "JOB", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.labels['job-name']"})})})
+                    ],
+                    "securityContext": dyn({"allowPrivilegeEscalation": false, "capabilities": dyn({"drop": ["ALL"]})}),
+                    "volumeMounts": [dyn({"name": "stub", "mountPath": "/stub"})]
+{{- end }}
+                  })],
+{{- if eq .Values.runner.mode "real" }}
+                  "volumes": [dyn({"name": "tmp", "emptyDir": dyn({})})]
+{{- else }}
+                  "volumes": [dyn({"name": "stub", "configMap": dyn({"name": "sandbox-runner-stub"})})]
+{{- end }}
+                })
+              })
+            })
+          }
+        ]
+{{- if $real }}
+    # The platform's verdict Job, in {{ .Values.verdict.namespace }}: it waits for this run's runner Job, then writes the verdict
+    # ConfigMap, and the write-back fires on ITS end. Same image as the runner, command /verdict. The ClickHouse login is the
+    # Secret {{ .Values.verdict.endpointSecret }} mounted read-only; nothing of it is in the Job's env or in a policy.
+    - name: verdictJob
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("batch/v1"),
+            "kind": dyn("Job"),
+            "metadata": dyn({
+              "name": dyn("sandbox-verdict-" + variables.runId),
+              "namespace": dyn({{ .Values.verdict.namespace | quote }}),
+              "labels": dyn({"krateo.io/sandbox-run-id": variables.runId, "krateo.io/sandbox-blueprint": variables.blueprint, "krateo.io/sandbox-role": "verdict"})
+            }),
+            "spec": dyn({
+              "backoffLimit": dyn(0),
+              "activeDeadlineSeconds": dyn({{ add .Values.activeDeadlineSeconds .Values.verdict.jobGraceSeconds }}),
+              "template": dyn({
+                "metadata": dyn({"labels": dyn({"krateo.io/sandbox-run-id": variables.runId, "krateo.io/sandbox-role": "verdict"})}),
+                "spec": dyn({
+                  "serviceAccountName": "sandbox-verdict",
+                  "restartPolicy": "Never",
+                  "securityContext": dyn({"runAsNonRoot": true, "runAsUser": dyn(100), "fsGroup": dyn(100), "seccompProfile": dyn({"type": "RuntimeDefault"})}),
+                  "containers": [dyn({
+                    "name": "verdict",
+                    "image": {{ include "blueprint-sandbox.runnerImage" . | quote }},
+                    "command": ["/verdict"],
+                    "env": [
+                      dyn({"name": "RUN_ID", "value": variables.runId}),
+                      dyn({"name": "BLUEPRINT", "value": variables.blueprint}),
+                      dyn({"name": "RUNNER_NAMESPACE", "value": {{ $sbx | quote }}}),
+                      dyn({"name": "RUNNER_JOB", "value": "sandbox-runner-" + variables.runId}),
+                      dyn({"name": "RESULT_NAMESPACE", "value": {{ .Values.verdict.namespace | quote }}}),
+                      dyn({"name": "RESULT_TTL", "value": {{ .Values.ttl | quote }}}),
+                      dyn({"name": "SANDBOX_DEADLINE", "value": variables.deadline}),
+                      dyn({"name": "METERING", "value": variables.metering}),
+                      dyn({"name": "DECLARED", "value": variables.declared}),
+                      dyn({"name": "WAIT_TIMEOUT", "value": {{ .Values.activeDeadlineSeconds | toString | quote }}}),
+                      dyn({"name": "CALL_TIMEOUT", "value": {{ .Values.verdict.callTimeoutSeconds | toString | quote }}}),
+                      dyn({"name": "ATTEMPTS", "value": {{ .Values.verdict.attempts | toString | quote }}}),
+                      dyn({"name": "RETRY_SECONDS", "value": {{ .Values.verdict.retrySeconds | toString | quote }}})
+                    ],
+                    "resources": dyn({"requests": dyn({"cpu": "10m", "memory": "32Mi"}), "limits": dyn({"cpu": "200m", "memory": "128Mi"})}),
+                    "securityContext": dyn({"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": dyn({"drop": ["ALL"]})}),
+                    "volumeMounts": [dyn({"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": true})]
+                  })],
+                  "volumes": [dyn({"name": "clickhouse", "secret": dyn({"secretName": {{ .Values.verdict.endpointSecret | quote }}, "defaultMode": dyn(288)})})]
+                })
+              })
+            })
+          }
+        ]
+{{- end }}
+  generate:
+    - expression: 'generator.Apply("", variables.namespace)'
+    - expression: 'generator.Apply(variables.ns, variables.inNamespace)'
+{{- if $real }}
+    - expression: 'generator.Apply({{ $sbx | quote }}, variables.runnerAccess)'
+{{- end }}
+    - expression: 'generator.Apply({{ $sbx | quote }}, variables.job)'
+{{- if $real }}
+    - expression: 'generator.Apply({{ .Values.verdict.namespace | quote }}, variables.verdictJob)'
+{{- end }}

@@ -1,0 +1,185 @@
+# The platform namespace the requests, the runner Jobs and the runner's service account live in. Tenants
+# have no access to it. Kept on uninstall.
+sandboxNamespace: krateo-sandbox
+
+# Run namespaces are <runNamespacePrefix><runId>. The runId is r + the first 12 hex digits of the request
+# ConfigMap's UID.
+runNamespacePrefix: bp-sbx-
+
+# The blueprint rollout ConfigMap the result is written to, and the blueprint records read. These must match the
+# blueprint-rollout chart's config.*, recordPrefix and recordNamespace.
+config:
+  namespace: krateo-system
+  name: blueprint-rollout
+recordPrefix: blueprint-record-
+recordNamespace: krateo-blueprint-records
+
+# Groups whose members may start a sandbox test (any group in the list is enough). Keep equal to the
+# blueprint-rollout chart's approverGroups.
+approverGroups:
+  - admins
+
+# The username the sandbox runs report telemetry under (the namespace annotation krateo.io/tenant-username).
+tenantUsername: sandbox-test
+
+# Kyverno controllers' service accounts. The background controller alone writes the result, and the namespace
+# stamps; it must be the account blueprint-rollout's backgroundController names.
+backgroundController:
+  namespace: kyverno
+  name: kyverno-background-controller
+cleanupController:
+  namespace: kyverno
+  name: kyverno-cleanup-controller
+
+# Render the grants the policies need on Kyverno's controllers, as ClusterRoles Kyverno aggregates into its own
+# (rbac.kyverno.io/aggregate-to-*). Turn off when the Kyverno install values carry them.
+rbac:
+  aggregateToKyverno: true
+
+# At most this many run namespaces exist at once (soft: a few more can slip through a race).
+maxRuns: 5
+
+# Lifetime of a run: the Job's hard deadline, and the Kyverno TTL (cleanup.kyverno.io/ttl) of the request and
+# the run namespace, the independent backstop. ttl must be longer than activeDeadlineSeconds.
+activeDeadlineSeconds: 2700
+ttl: 2h
+
+# How often the teardown policy looks for requests whose result is written.
+teardownSchedule: "*/1 * * * *"
+
+# Inside every run namespace.
+podSecurity:
+  enforce: baseline
+  warn: restricted
+quota:
+  hard:
+    pods: "20"
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+    persistentvolumeclaims: "5"
+    requests.storage: 20Gi
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+    count/secrets: "50"
+    count/configmaps: "50"
+limitRange:
+  defaultRequest:
+    cpu: 50m
+    memory: 64Mi
+  default:
+    cpu: 500m
+    memory: 512Mi
+
+# The runner Job. mode stub (the default): a script that sleeps, sets krateo.io/sandbox-reason on its own pod and
+# exits, with a stubbed verdict. mode real: the runner image, which pulls the request's chart by digest, installs it
+# with a per-run collector and holds to the end of the window (docs/blueprint-sandbox.md, "Runner").
+#   a blueprint named *-fail      exits 1 with reason install:helm-failed         (stub only)
+#   a blueprint named *-badreason exits 1 with a malformed reason                 (stub only)
+#   a blueprint named *-hang      sleeps past activeDeadlineSeconds               (stub only)
+runner:
+  mode: stub
+  # stub: the image the script runs in.
+  image: curlimages/curl:8.11.1
+  sleepSeconds: 5
+  # real: the image repository. The tag is this chart's version (.Chart.Version), set by the release that builds the
+  # image; it is not a value.
+  imageRepository: ghcr.io/krateo-blueprints/blueprint-sandbox-runner
+  # real: the runner's budgets, in seconds.
+  pullTimeoutSeconds: 120
+  installTimeoutSeconds: 600
+  collectorTimeoutSeconds: 180
+  # real: registry hosts reached over plain HTTP. Empty except in a test that runs its own registry.
+  plainHttpRegistries: []
+
+# real runner: the per-run collector it installs before the blueprint. A chart by digest, never by tag: the runner
+# refuses to start if the digest is not sha256:.... 0.1.48 fails its render if forwardOnly is on while kubernetesAttributes or clusterRole.create is, so the runner keeps both explicitly off. The collector is the otel-collector-daemonset chart in
+# mode deployment, forwarding only to the gateway.
+collector:
+  chart: oci://ghcr.io/krateo-platformops/charts/otel-collector-daemonset
+  version: 0.1.48
+  digest: sha256:83abadcc5538befcb0ae88be77f389f94e7f5149a3c1545e3c8cd9560b676e64
+  gatewayEndpoint: krateo-otel-gateway.krateo-system.svc:4317
+  # The namespace the gateway runs in: the run namespace's collector may reach the gateway pods there, and only the pods
+  # that carry the label app.kubernetes.io/component=krateo-otel-gateway (published by otel-collector-gateway 0.1.1; never a
+  # release name), on the port of gatewayEndpoint.
+  gatewayNamespace: krateo-system
+
+# real runner: the observation window of a run, from the request's creation. The runner holds the Job until
+# startAfterSeconds + observationSeconds after the request, plus settleSeconds, so that the verdict a later layer asks
+# for is asked at the end of the window.
+verdict:
+  startAfterSeconds: 600
+  observationSeconds: 300
+  settleSeconds: 120
+  # real runner: the verdict Job (docs/blueprint-sandbox.md, "The verdict Job"). Everything of it lives in `namespace`, a
+  # platform namespace this chart creates and keeps: the Job, its account, its NetworkPolicies, the result ConfigMaps
+  # sandbox-verdict-<runId>, and the ClickHouse login Secret `endpointSecret` (keys server-url, username, password: the
+  # user sandbox-reader), which the OWNER OF THAT SECRET (the krateo-observability chart) provisions into this namespace.
+  # The Secret is mounted into the Job, so no copy of the login is made by this chart and the Job's account holds no
+  # Secret permission. Nothing of real mode is generated in krateo-system.
+  namespace: krateo-sandbox-verdict
+  endpointSecret: clickhouse-sandbox-endpoint
+  # Where ClickHouse is, for the verdict Job's egress: its namespace's labels, its pods' labels, its HTTP port. No default,
+  # because a guess would be wrong or too wide: in real mode the chart refuses to render without all three.
+  #   clickhouse:
+  #     namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+  #     podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}   # clickhouse.com/role: clickhouse-server is stable too
+  #     port: 8123
+  clickhouse: {}
+  # One call to /sandbox-verdict is cut after callTimeoutSeconds; `attempts` calls are made, retrySeconds apart.
+  callTimeoutSeconds: 15
+  attempts: 3
+  retrySeconds: 20
+  # The Job waits for the runner Job to end; its own hard deadline is activeDeadlineSeconds + this.
+  jobGraceSeconds: 300
+
+# real runner: the NetworkPolicies. Every CIDR is a value and none has a default: the right ranges are the cluster's.
+#   dnsNamespace, dnsPodLabels  where the cluster DNS pods are (a run namespace may reach them on port 53).
+#   dnsCIDRs        the DNS service addresses to allow on port 53 as well, where a node-local DNS cache answers on the
+#                   node and the pod selector alone is not enough (e.g. the kube-dns Service IP and the cache's link-local IP).
+#   apiServerCIDRs  the API server's addresses (REQUIRED): the runner may reach them on apiServerPorts.
+#   egressDenyCIDRs the ranges the runner must NOT reach on TCP 443 (REQUIRED): the private ranges, link-local (which holds the
+#                   cloud metadata server) and the cluster's pod, service and node ranges. The runner may reach every
+#                   other address on TCP 443 (anonymous registries), and nothing else.
+#   allowCIDRs      extra destinations the runner may reach on any TCP port, e.g. a plain-HTTP registry of a test.
+# In real mode the chart refuses to render with apiServerCIDRs or egressDenyCIDRs empty.
+networkPolicy:
+  dnsNamespace: kube-system
+  dnsPodLabels:
+    k8s-app: kube-dns
+  dnsCIDRs: []
+  apiServerCIDRs: []
+  apiServerPorts: [443, 6443]
+  egressDenyCIDRs: []
+  allowCIDRs: []
+
+# What the stub verdict says: pass or fail. The write-back reads it from ConfigMap sandbox-stub-verdict, the one
+# place the telemetry verdict replaces.
+stubVerdict: pass
+
+# The rules of ClusterRole krateo-sandbox-runner. It is bound by a RoleBinding in each run namespace only, so it
+# grants nothing cluster-wide. No escalate, no bind, no networkpolicies.
+runnerRules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, services, endpoints, configmaps, secrets, serviceaccounts, persistentvolumeclaims, events]
+    verbs: ["*"]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: ["*"]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: ["*"]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: ["*"]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: ["*"]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: ["*"]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create, get, list, watch, update, patch, delete]

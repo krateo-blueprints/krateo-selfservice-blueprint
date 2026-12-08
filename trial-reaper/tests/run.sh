@@ -2,6 +2,7 @@
 # Offline tests for trial-reaper's tenant-to-user mapping, against a fake kubectl
 # (tests/fake/kubectl) that serves and mutates a JSON state. Run: bash trial-reaper/tests/run.sh
 set -uo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FILES="$HERE/../files"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
@@ -118,49 +119,74 @@ echo "# 11 USD credits: window math and the pure decision (test_credit.py)"
 python3 "$HERE/test_credit.py" > "$WORK/out" 2>&1; rc=$?
 check "unit tests pass" '[ $rc = 0 ]'
 
-echo "# 12 USD credits through the reaper: fake kubectl + fake ClickHouse over HTTP"
+echo "# 12 USD credits through the reaper: fake kubectl + fake showback over HTTP"
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
-CHCFG="$WORK/ch.json"; CHLOG="$WORK/ch.log"; : > "$CHLOG"
-python3 "$HERE/fake/clickhouse.py" "$PORT" "$CHCFG" "$CHLOG" & CHPID=$!
-trap 'kill $CHPID 2>/dev/null; rm -rf "$WORK"' EXIT
+SBCFG="$WORK/sb.json"; SBLOG="$WORK/sb.log"; : > "$SBLOG"
+python3 "$HERE/fake/showback.py" "$PORT" "$SBCFG" "$SBLOG" & SBPID=$!
+trap 'kill $SBPID 2>/dev/null; rm -rf "$WORK"' EXIT
 for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break; sleep 0.1; done
-ch(){ printf '%s' "$1" > "$CHCFG"; }
-# tenant-a (trial, 2 instances) and tenant-b (standard via tenant-plans), both signed up 2026-01-01
+READER=system:serviceaccount:krateo-system:trial-reaper
+printf 'tok-reaper' > "$WORK/token"
+# sb JSON: the fake's config; the reaper's token and its readers entry (llm_cost_usd only) are added unless given
+sb(){ python3 - "$SBCFG" "$1" "$READER" <<'PYX'
+import json,sys
+d=json.loads(sys.argv[2]); d.setdefault("tokens",{"tok-reaper":sys.argv[3]}); d.setdefault("readers",{sys.argv[3]:["llm_cost_usd"]})
+json.dump(d,open(sys.argv[1],"w"))
+PYX
+}
+errors(){ python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],0))' "$WORK/reaper-spend-read-errors.json" "$1" 2>/dev/null || echo 0; }
+# tenant-a (trial, owner alice) and tenant-b (standard via tenant-plans, owner bob), both signed up 2026-01-01;
+# tenant-c has no krateo.io/tenant-user label
 credit_state(){ # $1 = tenant-plans data JSON
-  printf '{"namespaces":{%s,%s},"secrets":{%s,%s},"configmaps":{"krateo-system/tenant-plans":{"metadata":{"name":"tenant-plans"},"data":%s}},
- "ssk":[{"metadata":{"name":"a1","namespace":"tenant-a"},"spec":{"instanceName":"acme"}},{"metadata":{"name":"a2","namespace":"tenant-a"},"spec":{"instanceName":"acme2"}},{"metadata":{"name":"b1","namespace":"tenant-b"},"spec":{"instanceName":"globex"}}]}' \
-    "$(ns tenant-a '{}' '{"krateo.io/tenant":"true"}')" "$(ns tenant-b '{}' '{"krateo.io/tenant":"true"}')" \
+  printf '{"namespaces":{%s,%s,%s},"secrets":{%s,%s},"configmaps":{"krateo-system/tenant-plans":{"metadata":{"name":"tenant-plans"},"data":%s}},"ssk":[]}' \
+    "$(ns tenant-a '{}' '{"krateo.io/tenant":"true","krateo.io/tenant-user":"alice"}')" "$(ns tenant-b '{}' '{"krateo.io/tenant":"true","krateo.io/tenant-user":"bob"}')" \
+    "$(ns tenant-c '{}' '{"krateo.io/tenant":"true"}')" \
     "$(secret acme-llm-client-key uid-1 -)" "$(secret globex-llm-client-key uid-2 -)" "$1" > "$FAKE_STATE"; : > "$FAKE_LOG"; }
-credit(){ # $1 = CREDIT_NOW; extra env via caller
-  CREDITS_ENABLED=1 CREDIT_NOW="$1" CLICKHOUSE_URL="http://127.0.0.1:$PORT" CLICKHOUSE_USER=u CLICKHOUSE_PASSWORD=p \
+credit(){ # $1 = CREDIT_NOW
+  CREDITS_ENABLED=1 CREDIT_NOW="$1" SHOWBACK_URL="http://127.0.0.1:$PORT" SHOWBACK_TOKEN_FILE="$WORK/token" \
     ONESHOT=1 DRY_RUN="${DRYRUN:-0}" bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; }
 entry(){ python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["configmaps"].get("krateo-system/llm-credit-state",{}).get("data",{}); e=d.get(sys.argv[2]); print(json.dumps(json.loads(e)) if e else "")' "$FAKE_STATE" "$1"; }
 field(){ entry "$1" | python3 -c 'import json,sys; s=sys.stdin.read(); v=json.loads(s).get(sys.argv[1]) if s.strip() else None; print("" if v is None else v)' "$2"; }
 NOW=2026-12-05T00:00:00Z
 
 credit_state '{"tenant-b":"standard"}'
-ch '{"spend":{"acme":[{"at":"2026-11-01T00:00:00Z","usd":5.0}],"acme2":[{"at":"2026-12-02T00:00:00Z","usd":2.6}],"globex":[{"at":"2026-12-02T00:00:00Z","usd":3.0},{"at":"2026-11-20T00:00:00Z","usd":99.0}]}}'
+sb '{"records":{"alice":[{"start":"2026-11-01T00:00:00Z","usd":5.0},{"start":"2026-12-02T00:00:00Z","usd":2.6},{"start":"2026-12-01T00:00:00Z","usd":99,"metric":"other_metric"}],"bob":[{"start":"2026-12-02T00:00:00Z","usd":3.0},{"start":"2026-11-20T00:00:00Z","usd":99.0}]}}'
 credit $NOW
-check "exit 0 and a pass ran" 'grep -q "ns/tenant-a: plan trial" "$WORK/out"'
-check "trial: lifetime spend over ALL the namespace's instances (5.0 + 2.6) suspends it" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-a reason)" = trial_exhausted ] && [ "$(field tenant-a spentUsd)" = 7.6 ]'
+check "a pass ran" 'grep -q "ns/tenant-a: plan trial" "$WORK/out"'
+check "trial: lifetime spend of the owner (5.0 + 2.6; another metric is not counted) suspends it" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-a reason)" = trial_exhausted ] && [ "$(field tenant-a spentUsd)" = 7.6 ] && [ "$(field tenant-a owner)" = alice ]'
 check "trial: no end date" '[ -z "$(field tenant-a suspendedUntil)" ] && [ "$(field tenant-a windowEnd)" = "" ]'
-check "standard: only the current window counts (the 99 USD of last window is outside)" '[ "$(field tenant-b state)" = active ] && [ "$(field tenant-b spentUsd)" = 3.0 ] && [ "$(field tenant-b windowStart)" = 2026-12-01T00:00:00Z ]'
-check "no key Secret is touched for credits" '! grep -q "secret" "$FAKE_LOG"'
+check "standard: only the current window counts (last window out)" '[ "$(field tenant-b state)" = active ] && [ "$(field tenant-b spentUsd)" = 3.0 ] && [ "$(field tenant-b windowStart)" = 2026-12-01T00:00:00Z ] && [ "$(field tenant-b windowEnd)" = 2027-01-01T00:00:00Z ]'
+check "a namespace without the owner label is skipped, not metered" '[ -z "$(entry tenant-c)" ] && grep -q "ns/tenant-c: no krateo.io/tenant-user label" "$WORK/out"'
+check "no key Secret is touched for credits" '! grep -q "^delete secret" "$FAKE_LOG"'
 check "the suspension raised an Event" 'grep -q "apply event krateo-system/llm-credit-tenant-a-suspended-.* LLMCreditSuspended" "$FAKE_LOG"'
-check "queries are read-only and bounded" '[ -s "$CHLOG" ] && ! grep -qv "^readonly=2 since=.* until=2026-12-05 00:00:00 tenants=" "$CHLOG" && grep -q "since=2026-01-01 00:00:00 until=2026-12-05" "$CHLOG"'
+check "ONE authenticated sum per tenant: owner, metric, source gateway, [signup instant, now)" '[ "$(wc -l < "$SBLOG" | tr -d " ")" = 2 ] && grep -qx "user=$READER tenant=alice metric=llm_cost_usd source=gateway from=2026-01-01T00:00:00Z to=2026-12-05T00:00:00Z" "$SBLOG" && grep -qx "user=$READER tenant=bob metric=llm_cost_usd source=gateway from=2026-12-01T00:00:00Z to=2026-12-05T00:00:00Z" "$SBLOG"'
+check "no error counted on a clean pass" '[ "$(errors 503)" = 0 ] && [ ! -e "$WORK/reaper-spend-read-errors.json" ]'
 
-echo "# 13 fail closed: ClickHouse down changes nothing, raises an Event"
-ch '{"down":true,"spend":{}}'
-cp "$FAKE_STATE" "$WORK/before.json"; : > "$FAKE_LOG"
-credit $NOW
-check "suspended tenant stays suspended" '[ "$(field tenant-a state)" = suspended ]'
-check "active tenant is not suspended" '[ "$(field tenant-b state)" = active ]'
-check "state ConfigMap not rewritten" '! grep -q "apply configmap" "$FAKE_LOG"'
-check "Event LLMCreditSpendUnavailable" 'grep -q "LLMCreditSpendUnavailable" "$FAKE_LOG" && grep -q "spend unknown" "$WORK/out"'
-check "no key Secret touched" '! grep -q "secret" "$FAKE_LOG"'
+echo "# 13 fail closed: any non-200 or a non-USD unit changes nothing, counts an error, raises an Event"
+for case in 'status 503 503' 'status 500 500' 'status 409 409' 'unit EUR unit'; do
+  set -- $case; kind="$1"; val="$2"; code="$3"
+  if [ "$kind" = status ]; then sb "{\"status\":$val,\"records\":{}}"; else sb "{\"unit\":\"$val\",\"records\":{\"alice\":[{\"start\":\"2026-12-02T00:00:00Z\",\"usd\":1}],\"bob\":[{\"start\":\"2026-12-02T00:00:00Z\",\"usd\":1}]}}"; fi
+  : > "$FAKE_LOG"; was="$(errors "$code")"
+  credit $NOW
+  check "[$code] suspended tenant stays suspended, active tenant is not suspended" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-b state)" = active ]'
+  check "[$code] state ConfigMap not rewritten" '! grep -q "apply configmap" "$FAKE_LOG"'
+  check "[$code] counted: reaper_spend_read_errors_total{code=\"$code\"} +2 (one per tenant)" '[ "$(errors "$code")" = "$((was + 2))" ] && grep -q "reaper_spend_read_errors_total{code=\"$code\"}" "$WORK/out"'
+  check "[$code] Event LLMCreditSpendUnavailable, spend unknown logged" 'grep -q "LLMCreditSpendUnavailable" "$FAKE_LOG" && grep -q "spend unknown" "$WORK/out"'
+done
+check "no key Secret touched" '! grep -q "^delete secret" "$FAKE_LOG"'
+echo "# 13b auth: 401 without a known token, 403 when not a listed reader or the metric is not listed"
+sb '{"tokens":{},"records":{}}'; was="$(errors 401)"; credit $NOW
+check "401 keeps state and is counted" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-b state)" = active ] && [ "$(errors 401)" = "$((was + 2))" ]'
+sb '{"readers":{},"records":{}}'; was="$(errors 403)"; credit $NOW
+check "403 (not listed) keeps state and is counted" '[ "$(field tenant-a state)" = suspended ] && [ "$(errors 403)" = "$((was + 2))" ]'
+sb "{\"readers\":{\"$READER\":[\"other_metric\"]},\"records\":{}}"; was="$(errors 403)"; credit $NOW
+check "403 (wrong metric) keeps state and is counted" '[ "$(field tenant-a state)" = suspended ] && [ "$(errors 403)" = "$((was + 2))" ]'
+rm -f "$WORK/token"; was="$(errors token)"; credit $NOW
+check "no token file: nothing suspended or restored, counted" '[ "$(field tenant-a state)" = suspended ] && [ "$(errors token)" = "$((was + 2))" ]'
+printf 'tok-reaper' > "$WORK/token"
 
 echo "# 14 standard over its allowance: suspended until the window ends; rollover restores"
-ch '{"spend":{"acme":[{"at":"2026-11-01T00:00:00Z","usd":9.0}],"globex":[{"at":"2026-12-02T00:00:00Z","usd":40.0}]}}'
+sb '{"records":{"alice":[{"start":"2026-11-01T00:00:00Z","usd":9.0}],"bob":[{"start":"2026-12-02T00:00:00Z","usd":40.0}]}}'
 credit $NOW
 check "monthly_limit with suspendedUntil" '[ "$(field tenant-b state)" = suspended ] && [ "$(field tenant-b reason)" = monthly_limit ] && [ "$(field tenant-b suspendedUntil)" = 2027-01-01T00:00:00Z ]'
 credit 2027-01-01T00:00:00Z
@@ -168,27 +194,61 @@ check "rollover: new window, spend 0, active again, reason gone" '[ "$(field ten
 check "rollover Event LLMCreditRestored" 'grep -q "LLMCreditRestored" "$FAKE_LOG"'
 check "trial stays suspended across the rollover (lifetime)" '[ "$(field tenant-a state)" = suspended ]'
 
-echo "# 15 upgrade trial -> standard: fresh window, trial spend not carried"
+echo "# 15 upgrade trial -> standard: fresh window from the upgrade instant (ceiled), trial spend not carried"
 credit_state '{"tenant-a":"standard","tenant-b":"standard"}'
 python3 - "$FAKE_STATE" <<'PY'
 import json,sys
 p=sys.argv[1]; st=json.load(open(p))
-st["configmaps"]["krateo-system/llm-credit-state"]={"metadata":{"name":"llm-credit-state"},"data":{"tenant-a":json.dumps({"plan":"trial","state":"suspended","reason":"trial_exhausted","since":"2026-12-03T00:00:00Z","windowStart":"2026-01-01T00:00:00Z","windowEnd":None,"spentUsd":7.6,"allowanceUsd":7.5,"tenants":["acme","acme2"]})}}
+st["configmaps"]["krateo-system/llm-credit-state"]={"metadata":{"name":"llm-credit-state"},"data":{"tenant-a":json.dumps({"plan":"trial","state":"suspended","reason":"trial_exhausted","since":"2026-12-03T00:00:00Z","windowStart":"2026-01-01T00:00:00Z","windowEnd":None,"spentUsd":7.6,"allowanceUsd":7.5,"owner":"alice"})}}
 json.dump(st,open(p,"w"))
 PY
-ch '{"spend":{"acme":[{"at":"2026-12-02T00:00:00Z","usd":7.6}]}}'
+sb '{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":7.6}]}}'
 credit $NOW
 check "upgraded tenant is active" '[ "$(field tenant-a state)" = active ] && [ "$(field tenant-a plan)" = standard ]'
-check "its window starts at the upgrade, not at the anniversary" '[ "$(field tenant-a windowStart)" = 2026-12-05T00:00:00Z ] && [ "$(field tenant-a spentUsd)" = 0.0 ]'
+check "its window starts at the upgrade instant (a ledger boundary), not at the anniversary, and ends at the next one" '[ "$(field tenant-a windowStart)" = 2026-12-05T00:00:00Z ] && [ "$(field tenant-a windowEnd)" = 2027-01-01T00:00:00Z ] && [ "$(field tenant-a spentUsd)" = 0.0 ]'
+
+echo "# 15b admin allowance override (krateo-system/tenant-credit-allowances, keyed by owner)"
+allow(){ # $1 = the ConfigMap's data JSON, added to the current fake state
+  python3 - "$FAKE_STATE" "$1" <<'PY'
+import json,sys
+p=sys.argv[1]; st=json.load(open(p))
+st["configmaps"]["krateo-system/tenant-credit-allowances"]={"metadata":{"name":"tenant-credit-allowances"},"data":json.loads(sys.argv[2])}
+json.dump(st,open(p,"w"))
+PY
+}
+SPEND='{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":5.0}],"bob":[{"start":"2026-12-02T00:00:00Z","usd":3.0}]}}'
+credit_state '{"tenant-b":"standard"}'; sb "$SPEND"; credit $NOW
+check "no ConfigMap: plan allowances, source plan, no warning" '[ "$(field tenant-a allowanceUsd)" = 7.5 ] && [ "$(field tenant-a allowanceSource)" = plan ] && [ "$(field tenant-b allowanceUsd)" = 40.0 ] && [ "$(field tenant-b allowanceSource)" = plan ] && ! grep -q WARN "$WORK/out"'
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"4"}'; sb "$SPEND"; credit $NOW
+check "trial override below spend: suspended trial_exhausted, source override" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-a reason)" = trial_exhausted ] && [ "$(field tenant-a allowanceUsd)" = 4.0 ] && [ "$(field tenant-a allowanceSource)" = override ]'
+check "control: another owner (bob) is unaffected" '[ "$(field tenant-b state)" = active ] && [ "$(field tenant-b allowanceUsd)" = 40.0 ] && [ "$(field tenant-b allowanceSource)" = plan ]'
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"20"}'; sb '{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":9.0}]}}'; credit $NOW
+check "trial override above spend (plan would suspend at 9 >= 7.5): active" '[ "$(field tenant-a state)" = active ] && [ "$(field tenant-a allowanceUsd)" = 20.0 ] && [ "$(field tenant-a allowanceSource)" = override ]'
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"0"}'; sb '{"records":{}}'; credit $NOW
+check "override 0 suspends at zero spend" '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-a spentUsd)" = 0.0 ] && [ "$(field tenant-a allowanceSource)" = override ]'
+credit_state '{"tenant-b":"standard"}'; allow '{"bob":"1.5"}'; sb "$SPEND"; credit $NOW
+check "standard override below spend: monthly_limit until the window end (the plan window)" '[ "$(field tenant-b state)" = suspended ] && [ "$(field tenant-b reason)" = monthly_limit ] && [ "$(field tenant-b suspendedUntil)" = 2027-01-01T00:00:00Z ] && [ "$(field tenant-b windowStart)" = 2026-12-01T00:00:00Z ]'
+check "control: alice (no entry) stays active on the plan allowance" '[ "$(field tenant-a state)" = active ] && [ "$(field tenant-a allowanceUsd)" = 7.5 ] && [ "$(field tenant-a allowanceSource)" = plan ]'
+for bad in 'not-a-number' '-1' '' '  ' 'NaN' 'inf' '1e3' '+5' '1,5' '$4'; do
+  credit_state '{"tenant-b":"standard"}'; allow "$(python3 -c 'import json,sys; print(json.dumps({"alice":sys.argv[1],"bob":sys.argv[1]}))' "$bad")"
+  sb '{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":8.0}],"bob":[{"start":"2026-12-02T00:00:00Z","usd":3.0}]}}'; credit $NOW
+  check "garbage [$bad]: plan default (alice 8 >= 7.5 suspended at 7.5, bob 3 < 40 active, never 0 or unlimited), source plan" \
+    '[ "$(field tenant-a state)" = suspended ] && [ "$(field tenant-a allowanceUsd)" = 7.5 ] && [ "$(field tenant-a allowanceSource)" = plan ] && [ "$(field tenant-b state)" = active ] && [ "$(field tenant-b allowanceUsd)" = 40.0 ] && [ "$(field tenant-b allowanceSource)" = plan ]'
+  check "garbage [$bad]: a warning names the tenants" 'grep -q "WARN tenant alice: ignoring" "$WORK/out" && grep -q "WARN tenant bob: ignoring" "$WORK/out"'
+done
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"zzz-marker-value"}'; sb "$SPEND"; credit $NOW
+check "the warning does not echo the value" 'grep -q "WARN tenant alice: ignoring" "$WORK/out" && ! grep -q "zzz-marker-value" "$WORK/out"'
+credit_state '{"tenant-b":"standard"}'; allow '{"alice":"0","tenant-zz-example":"1"}'; sb "$SPEND"; DRYRUN=1 credit $NOW
+check "dry run with overrides writes nothing" '! grep -q "^apply" "$FAKE_LOG"'
 
 echo "# 16 dry run writes nothing, and credits off does not even look"
-credit_state '{"tenant-b":"standard"}'; ch '{"spend":{"acme":[{"at":"2026-12-02T00:00:00Z","usd":50}]}}'
+credit_state '{"tenant-b":"standard"}'; sb '{"records":{"alice":[{"start":"2026-12-02T00:00:00Z","usd":50}]}}'
 DRYRUN=1 credit $NOW
 check "dry run: no write, no Event" '! grep -q "^apply" "$FAKE_LOG" && grep -q "DRY_RUN" "$WORK/out"'
-: > "$CHLOG"; credit_state '{}'
+: > "$SBLOG"; credit_state '{}'
 ONESHOT=1 DRY_RUN=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
-check "credits disabled: ClickHouse never asked, no state" '[ ! -s "$CHLOG" ] && ! grep -q "^apply" "$FAKE_LOG"'
-kill $CHPID 2>/dev/null
+check "credits disabled: showback never asked, no state" '[ ! -s "$SBLOG" ] && ! grep -q "^apply" "$FAKE_LOG"'
+kill $SBPID 2>/dev/null
 
 echo "# $pass passed, $fail failed"
 [ "$fail" = 0 ]

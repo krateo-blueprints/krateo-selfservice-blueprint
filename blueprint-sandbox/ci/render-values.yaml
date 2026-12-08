@@ -1,0 +1,22 @@
+# Render values for the release image gate: it passes every ci/*-values.yaml to helm template. These values
+# satisfy the schema and exercise every optional branch. Not part of the package (.helmignore lists ci/).
+approverGroups:
+  - admins
+  - platform-owners
+rbac:
+  aggregateToKyverno: true
+stubVerdict: pass
+# The real runner's Job, so the render carries the image Chart.yaml declares in krateo.io/images.
+runner:
+  mode: real
+# Required in real mode. Documentation ranges (RFC 5737), for rendering only.
+networkPolicy:
+  dnsCIDRs: [192.0.2.53/32]
+  apiServerCIDRs: [192.0.2.1/32]
+  egressDenyCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+# Required in real mode: where ClickHouse is, for the verdict Job's egress (no default).
+verdict:
+  clickhouse:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+    podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}
+    port: 8123

@@ -1,0 +1,131 @@
+suite: blueprint-sandbox request policies
+templates:
+  - templates/request-policy.yaml
+tests:
+  - it: renders the stamp MutatingPolicy and the request ValidatingPolicy, failing closed, at admission only
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: MutatingPolicy
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: krateo-sandbox-request-stamp
+        documentIndex: 0
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentIndex: 0
+      - equal:
+          path: spec.evaluation.mutateExisting.enabled
+          value: false
+        documentIndex: 0
+      - isKind:
+          of: ValidatingPolicy
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: krateo-sandbox-request
+        documentIndex: 1
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentIndex: 1
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentIndex: 1
+      - equal:
+          path: spec.evaluation.background.enabled
+          value: false
+        documentIndex: 1
+
+  - it: matches CREATE of ConfigMaps in the sandbox namespace only (and UPDATE, for the guard)
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].operations
+          value: [CREATE]
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].operations
+          value: [CREATE, UPDATE]
+        documentIndex: 1
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchLabels
+          value:
+            kubernetes.io/metadata.name: krateo-sandbox
+        documentIndex: 1
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: object.metadata.name.startsWith("run-")
+        documentIndex: 1
+
+  - it: recognises an approver by group membership and the platform by the background controller's username
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "isApprover")].expression
+          value: 'has(request.userInfo.groups) && ["admins"].exists(g, g in request.userInfo.groups)'
+        documentIndex: 1
+      - equal:
+          path: spec.variables[?(@.name == "isPlatform")].expression
+          value: request.userInfo.username == "system:serviceaccount:kyverno:kyverno-background-controller"
+        documentIndex: 1
+
+  - it: reads the record from the record namespace with the record prefix, and counts run namespaces by prefix
+    set:
+      recordPrefix: rec-
+      recordNamespace: records
+      runNamespacePrefix: sbx-
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "record")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "records", "rec-" \+ variables\.blueprint\)'
+        documentIndex: 1
+      - matchRegex:
+          path: spec.variables[?(@.name == "running")].expression
+          pattern: 'startsWith\("sbx-"\)'
+        documentIndex: 1
+
+  - it: stamps the requester, the record's chart digest, version and url, and the TTL label, from the platform
+    set:
+      ttl: 90m
+    asserts:
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: '"cleanup.kyverno.io/ttl": "90m"'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: '"krateo.io/requested-by": request.userInfo.username'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: '"krateo.io/chart-digest": variables.digest'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "stamped")].expression
+          pattern: '== "90m"'
+        documentIndex: 1
+
+  - it: caps the concurrent runs at maxRuns, in the check and in its message
+    set:
+      maxRuns: 3
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'variables\.running >= 3'
+        documentIndex: 1
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'too many sandbox tests are running \(3\)'
+        documentIndex: 1
+
+  - it: reports the first violation
+    asserts:
+      - equal:
+          path: spec.validations
+          value:
+            - expression: size(variables.violations) == 0
+              messageExpression: variables.violations[0]
+        documentIndex: 1

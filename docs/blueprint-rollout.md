@@ -40,6 +40,16 @@ once on the parent. It renders one Kyverno `ValidatingPolicy`, `krateo-blueprint
 name, and by namespace through a match condition) and nothing else. Any other ConfigMap is never
 evaluated.
 
+The scope is also enforced by the API server. Kyverno copies the policy's `namespaceSelector` and
+`matchConditions` into the webhook configuration it generates (a webhook rule cannot carry `resourceNames`,
+so the name is a match condition). A write to any other ConfigMap, or to a ConfigMap of the same name in
+another namespace, is never sent to Kyverno, so `failurePolicy: Fail` applies to the guarded ConfigMap
+only: while Kyverno is down, every other ConfigMap write still succeeds.
+
+The chart also creates the guarded ConfigMap, empty (`createConfig`, kept on uninstall). The guard admits
+that create, because an object with no blueprint key has nothing to check. Helm leaves keys it did not render
+alone, so an upgrade keeps the stages that approvers and the platform wrote.
+
 ## The rules
 
 1. **The stage is valid and only moves forward.** Every `<name>.stage` in the new object must be
@@ -116,8 +126,7 @@ message names the first thing to fix.
 Each blueprint has one record ConfigMap, `<recordPrefix><name>` in `recordNamespace`, written by the portal in
 three steps: Register, Validate, Approve. A second ValidatingPolicy, `krateo-blueprint-record`, guards it on
 CREATE and UPDATE (DELETE is not matched). The rollout guard and the child catalog trust `approved.*`, so
-the policy makes an approval a four-eyes decision that cannot be forged or skipped. The chart creates no
-RBAC: the portal's derived roles grant the writes, and the policy only decides whether a write is allowed.
+the policy makes an approval a four-eyes decision that cannot be forged or skipped. The policy only decides whether a write is allowed; what an approver may reach is the approver RBAC below.
 
 All values are strings.
 
@@ -125,13 +134,15 @@ All values are strings.
 |---|---|---|---|
 | `chart.url` | the registrar (Register) | CREATE | no |
 | `chart.version`, `chart.digest` | whoever submits a version (Register) | CREATE, and later when a new version is registered | yes |
-| `chart.metering` | the same writer, at the same moment as `chart.url`, `chart.version` and `chart.digest` (the portal's resolve step reads the chart's `Chart.yaml` annotation `krateo.io/metering` and writes it with them): `adapter` or `host`; absent means `host` | CREATE, and later with a new version | yes, as `chart.version` and `chart.digest`: a change is a new submission (rules 8 to 10) |
-| `chart.by`, `chart.at` | the submitter of the current `chart.version`, `chart.digest` and `chart.metering`, written with them and never alone; `chart.by` is the requester (on CREATE it equals `registered.by`) | CREATE, and each time `chart.version` or `chart.digest` changes | only together with `chart.version` or `chart.digest` |
+| `chart.metering` | the same writer, at the same moment as `chart.url`, `chart.version` and `chart.digest` (the registrar writes it from the chart's `Chart.yaml` annotation `krateo.io/metering`): `adapter` or `host`; absent means `host`. Records registered before the registrar writes this field have no `chart.metering` and are therefore `host`: an adapter blueprint approved that way bills as `host` until it is resubmitted with `chart.metering: adapter` and approved again | CREATE, and later with a new version | yes, as `chart.version` and `chart.digest`: a change is a new submission (rules 8 to 10) |
+| `chart.usage` | the same writer, at the same moment as `chart.metering` (the registrar writes it from the chart's default values, `blueprintContract.usage.metrics[]` of contract v2; during the v1 migration window, `serviceContract.usage.metrics[]` is read for a chart whose only contract key is `serviceContract`, and a chart with both keys is refused; projected to `{name, unit, kind}`, sorted by `name` and serialised compactly, which is rule 22): a compact JSON array of `{"name","unit","kind"}` objects, keys in that order, sorted by name, 1 to 200 entries, which the blueprint sandbox stamps on the test request as the metrics the run must find; absent means none declared | CREATE, and later with a new version | yes, as `chart.metering`: a change, or its removal, is a new submission (rules 8 to 10) |
+| `chart.by`, `chart.at` | the submitter of the current `chart.version`, `chart.digest`, `chart.metering` and `chart.usage`, written with them and never alone; `chart.by` is the requester (on CREATE it equals `registered.by`) | CREATE, and each time `chart.version` or `chart.digest` changes | only together with `chart.version` or `chart.digest` |
 | `registered.by` | the registrar, equal to the requester | CREATE | no |
 | `registered.at` | the registrar | CREATE | no |
 | `validated.version`, `validated.digest`, `validated.by`, `validated.at` | the validator (Validate), all four together, `validated.by` equal to the requester | after Register, again for each new version | yes, always all four together |
 | `approved.by`, `approved.at`, `approved.version`, `approved.digest` | an approver other than `chart.by` (Approve), all four together, `approved.by` equal to the requester | UPDATE only, after a validated version passed the sandbox test | yes, only by a new approval; never removed, never partially |
 | `approved.metering` | the approver, with `approved.*`, equal to the `chart.metering` of the version approved (absent means `host` on both sides) | UPDATE, at approval | only by a new approval (rules 20, 21). It is the mode billing follows |
+| `approved.usage` | the approver, with `approved.*`, equal to the `chart.usage` of the version approved (absent means none, and absent on both sides is equal) | UPDATE, at approval | only by a new approval (rules 24, 25). It is the declaration the sandbox verdict was judged against |
 
 The rules, in the order a violation is reported (the first wins):
 
@@ -142,9 +153,9 @@ The rules, in the order a violation is reported (the first wins):
 5. CREATE: `chart.at` is present.
 6. CREATE: no `approved.*` (a record cannot be created already approved).
 7. UPDATE: `registered.by`, `registered.at` and `chart.url` do not change and are not removed.
-8. UPDATE: when `chart.version`, `chart.digest` or `chart.metering` changes (an absent `chart.metering` is `host`), `chart.by` is the requester.
-9. UPDATE: when `chart.version`, `chart.digest` or `chart.metering` changes, `chart.at` is set to a new value.
-10. UPDATE: `chart.by` and `chart.at` change only together with `chart.version`, `chart.digest` or `chart.metering`.
+8. UPDATE: when `chart.version`, `chart.digest`, `chart.metering` or `chart.usage` changes (an absent `chart.metering` is `host`), `chart.by` is the requester.
+9. UPDATE: when `chart.version`, `chart.digest`, `chart.metering` or `chart.usage` changes, `chart.at` is set to a new value.
+10. UPDATE: `chart.by` and `chart.at` change only together with `chart.version`, `chart.digest`, `chart.metering` or `chart.usage`.
 11. `validated.*` is written together: all four present, or none changed.
 12. `validated.by` is the requester.
 13. `approved.*` is written together and never removed.
@@ -156,6 +167,10 @@ The rules, in the order a violation is reported (the first wins):
 19. `chart.metering` and `approved.metering`, when present, are `adapter` or `host`. `chart.metering` has no other rule: it is treated exactly as `chart.version` and `chart.digest` (same writer, same immutability and re-approval model: after an approval, a change to it only moves the record to a new unapproved submission and leaves the approval as it was).
 20. `approved.metering` changes only together with an approval (it cannot be edited, or removed, on its own).
 21. An approval carries the submission's metering: `approved.metering` equals `chart.metering`, an absent value counting as `host` on both sides, as `approved.digest` equals `chart.digest` (rule 17). Billing follows what was approved, never a pending submission: a registrant who submits a new version with another `chart.metering` changes nothing that is billed until a second admin approves it.
+22. `chart.usage`, when present, is a compact JSON array (no spaces) of 1 to 200 objects `{"name":...,"unit":...,"kind":...}` with exactly those keys in that order: `name` matches `[a-z0-9._-]{1,128}`, `unit` matches `[A-Za-z0-9._/%{}-]{1,32}`, `kind` is `gauge`, `capacity` or `counter`. The entries are sorted by `name` ascending in byte order and no `name` appears twice (consecutive names are compared after the split), so a declaration has exactly one valid string. The writer's contract: the registrar reads `blueprintContract.usage.metrics[]` (contract v2) from the chart's default values, which are the one source, except that during the blueprint-contract v1 migration window a chart whose only contract key is the v1 `serviceContract` is read from `serviceContract.usage.metrics[]` instead (the item schema is identical in v1 and v2: `name`, `unit`, `kind`, with the same `name` pattern and `kind` values), and a chart carrying both keys is refused at registration; the window ends when no v1 chart is registered any more. The registrar projects each metric to `{name, unit, kind}`, sorts the list by `name`, and serialises it compactly (no spaces, keys in that order). These are the sandbox verdict client's own limits, so a record that passes here is a declaration the verdict Job accepts. Its approval counterpart is `approved.usage` (rules 23 to 25).
+23. `approved.usage`, when present, has the shape of rule 22.
+24. `approved.usage` changes only together with an approval (it cannot be edited, or removed, on its own).
+25. An approval carries the submission's usage: `approved.usage` equals `chart.usage` (both absent is equal), as `approved.metering` equals `chart.metering` (rule 21). A later change to `chart.usage` is a new submission (rules 8 to 10) that leaves `approved.usage` as it was until a new approval, exactly as for metering.
 
 Approving does not touch the rollout ConfigMap, and the test is pinned to the digest, so the test stays valid
 after the approval write. Submitting a newer chart version later changes `chart.version`, `chart.digest`, `chart.by` and `chart.at`
@@ -174,7 +189,7 @@ blueprint-rollout: <name>: chart.at is required when a blueprint is registered.
 blueprint-rollout: <name>: registered.by, registered.at and chart.url cannot be changed after registration.
 blueprint-rollout: <name>: chart.by must be the username of the person submitting this version.
 blueprint-rollout: <name>: chart.at must be set to the time this version is submitted.
-blueprint-rollout: <name>: chart.by and chart.at change only together with chart.version, chart.digest or chart.metering.
+blueprint-rollout: <name>: chart.by and chart.at change only together with chart.version, chart.digest, chart.metering or chart.usage.
 blueprint-rollout: <name>: validated.version, validated.digest, validated.by and validated.at are written together.
 blueprint-rollout: <name>: validated.by must be the username of the person validating.
 blueprint-rollout: <name>: approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed.
@@ -184,6 +199,10 @@ blueprint-rollout: <name>: a version must be approved by a second admin, not the
 blueprint-rollout: <name>: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.
 blueprint-rollout: <name>: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).
 blueprint-rollout: <name>: chart.metering must be adapter or host.
+blueprint-rollout: <name>: chart.usage must be a compact JSON array of 1 to 200 {"name","unit","kind"} objects (kind gauge, capacity or counter), sorted by name with no name twice.
+blueprint-rollout: <name>: approved.usage must be a compact JSON array of 1 to 200 {"name","unit","kind"} objects (kind gauge, capacity or counter), sorted by name with no name twice.
+blueprint-rollout: <name>: approved.usage changes only together with an approval.
+blueprint-rollout: <name>: approved.usage must be the chart.usage of the version approved (absent means none).
 blueprint-rollout: <name>: approved.metering must be adapter or host.
 blueprint-rollout: <name>: approved.metering changes only together with an approval.
 blueprint-rollout: <name>: approved.metering must be the chart.metering of the version approved (absent means host).
@@ -288,9 +307,30 @@ The policy **fails closed** (`failurePolicy: Fail`, `validationActions: [Deny]`)
 
 A stage cannot move while Kyverno is down. That is the intended trade-off.
 
-## RBAC is not this chart's job
+## Approver RBAC
 
-The chart creates no Role or ClusterRole. For the policy to read what it needs, Kyverno's
+Unless `approverRbac.enabled` is `false`, the chart renders, for each group in `approverGroups`, a RoleBinding (subject kind `Group`) to each of these Roles. There is never a ClusterRole or ClusterRoleBinding: a tenant must never hold one.
+
+| namespace | resource | verbs |
+|---|---|---|
+| `recordNamespace` | `configmaps`, any name | `get`, `patch` |
+| `config.namespace` | `configmaps` named `config.name` (and `settingsName` when `settingsNamespace` is the same namespace) | `get` |
+| `settingsNamespace`, when it is not `config.namespace` | `configmaps` named `settingsName` | `get` |
+
+The chart grants RBAC only in namespaces it creates (the record namespace) or the platform guarantees (`krateo-system`). The
+page's widget and RESTAction reads are not granted here: the page chart that owns the page namespace grants them. A test
+asserts that the chart renders no object outside the record, settings and rollout namespaces.
+
+The record rule is unnamed because record names vary and RBAC has no prefix match. It means an approver can `patch`
+every ConfigMap in `recordNamespace`, so that namespace must hold only records and image indexes, each with its
+own guard; this is why the settings (which list the approver groups) render in `settingsNamespace`, where an
+approver can only read them, and why the chart fails to render with `settingsNamespace` equal to `recordNamespace`.
+A test asserts that no ConfigMap of the chart lands in `recordNamespace`, and the kind test patches as a user of an
+approver group to show the guard still evaluates the write.
+
+## Other RBAC is not this chart's job
+
+The chart creates no other Role or ClusterRole. For the policy to read what it needs, Kyverno's
 **admission controller** must be able to `get` ConfigMaps in the record namespace and `list`
 Namespaces. Kyverno's default aggregated roles already grant both; if you restrict them, grant it
 where the rest of Kyverno's access is granted. The background controller
@@ -311,15 +351,18 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `config.namespace`, `config.name` | `krateo-system`, `blueprint-rollout` | the guarded ConfigMap |
 | `recordPrefix` | `blueprint-record-` | the per-blueprint record ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `recordNamespace` | `krateo-blueprint-records` | the namespace the record ConfigMaps live in; the policy reads records there only |
+| `createConfig` | `true` | render the guarded ConfigMap itself, empty and kept on uninstall (the portal reads it by name); set `false` when a hand-made ConfigMap of that name already exists (Helm refuses to adopt it; or have its owner delete it first), or the installer creates it |
 | `createRecordNamespace` | `true` | render the `recordNamespace` Namespace (kept on uninstall); set `false` when the installer pre-creates it |
-| `settingsName` | `blueprint-rollout-settings` | name of the read-only ConfigMap in `recordNamespace` the portal reads: key `approverGroups`, a JSON array rendered from `approverGroups`, so the policies and the portal share one source. The portal needs `get` on that one name (a Role in `recordNamespace` with `resourceNames`); the chart creates no RBAC |
+| `settingsName` | `blueprint-rollout-settings` | name of the read-only ConfigMap the portal reads: key `approverGroups`, a JSON array rendered from `approverGroups`, so the policies and the portal share one source |
+| `settingsNamespace` | `krateo-system` | the namespace the settings ConfigMap renders in. Never `recordNamespace`: approvers can patch every ConfigMap there, so the chart refuses to render the settings in it |
+| `approverRbac.enabled` | `true` | render the approver Roles and RoleBindings (see "Approver RBAC"); set `false` when the platform grants them itself |
 | `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants, and to approve a blueprint version |
 | `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |
 | `imageIndex.prefix` | `blueprint-images-` | the per-blueprint image index ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `imageIndex.writers` | `[system:serviceaccount:krateo-system:cmp-usage-collector-index-writer]` | the only usernames that may write an image index |
 | `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-digest` |
 
-The chart renders five objects: the three policies, the settings ConfigMap and, unless `createRecordNamespace` is `false`, the record
+The chart renders the three policies, the settings ConfigMap, the approver RBAC (two Roles, and two RoleBindings per approver group) and, unless `createRecordNamespace` is `false`, the record
 Namespace, annotated `helm.sh/resource-policy: keep`. It holds blueprint records, which are data:
 without `keep`, `helm uninstall` would delete the namespace and every record in it. This follows the
 platform's pattern: namespaces that hold records carry `keep` (for example the access-requests

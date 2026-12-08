@@ -11,8 +11,11 @@
 #   - the index: it pulls each indexed chart back from GHCR, so the index stores the registry's exact bytes
 #     (rule 1), and calls the org's one index publisher once per channel.
 #
+# This file also builds and pushes the one image a chart here references, blueprint-sandbox-runner, before release-oci
+# runs (job `image`).
+#
 # This file supplies the trigger, our OCI path, the channel rule and three things the shared workflow does
-# not do: the commit being released passed lint (rule 10), the packages are exactly our thirteen charts, and the
+# not do: the commit being released passed lint (rule 10), the packages are exactly our fifteen charts, and the
 # stamped CompositionDefinition is attached to the GitHub release (release-oci is contents: read, so that is
 # a top-level job of the caller).
 #
@@ -83,9 +86,26 @@ jobs:
             exit 1
           fi
 
-  release-oci:
+  # The runner image that blueprint-sandbox's Job runs (blueprint-sandbox-runner/). It is built and pushed BEFORE
+  # release-oci, whose release image gate refuses any chart that references an image that does not exist yet.
+  # The image tag is the release tag, the same string the charts are stamped with, and the chart renders its Job's
+  # image from .Chart.Version, so the chart and the image it references are always the same version. `version` is
+  # passed so the image gets exactly that tag and nothing else. component-image-build refuses a tag that is not
+  # contained in main.
+  image:
     needs: preflight
-    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@36959c09771caaa981bb4b51816ccc15fec844d1 # 3.6.0
+    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@459315be46c3bfbb95639cfd6c6063ee90d08dd5 # main 2026-12-05
+    permissions:
+      contents: read
+      packages: write
+    with:
+      modules: '[{"mod":"blueprint-sandbox-runner","context":"blueprint-sandbox-runner"}]'
+      push: true
+      version: ${{ github.ref_name }}
+
+  release-oci:
+    needs: [preflight, image]
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@459315be46c3bfbb95639cfd6c6063ee90d08dd5 # main 2026-12-05
     permissions:
       contents: read
       packages: write
@@ -99,7 +119,7 @@ jobs:
   # release-oci discovers what to publish from the repository layout and checks the index against the set it
   # discovered, so a chart that discovery missed (or an extra one, such as a fixture chart) would be missing
   # from, or added to, both and nothing would fail. This names the set: the packages it built (the
-  # release-oci-charts artifact) must be exactly these thirteen charts at the release version. It runs after the
+  # release-oci-charts artifact) must be exactly these fifteen charts at the release version. It runs after the
   # push, so it reports a wrong set rather than preventing it. The previous release workflow packaged every
   # Chart.yaml it found and pushed them all; this keeps the set explicit.
   packages-are-our-charts:
@@ -115,12 +135,12 @@ jobs:
         with:
           name: release-oci-charts
           path: built
-      - name: The packages are exactly our thirteen charts at this version
+      - name: The packages are exactly our fifteen charts at this version
         env:
           VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          charts="blueprint-rollout child-parent-sso fixture-invalid-defaults fixture-valid-blueprint selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
+          charts="blueprint-contract blueprint-rollout blueprint-sandbox child-parent-sso fixture-invalid-defaults fixture-valid-blueprint selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
           want=""
           for c in ${charts}; do want="${want}${c}-${VERSION}.tgz "; done
           want="${want% }"

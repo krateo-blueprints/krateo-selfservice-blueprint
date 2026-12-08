@@ -1,0 +1,16 @@
+apiVersion: v2
+# Blueprint contract: a PLATFORM singleton, installed once on the parent. Two Kyverno ValidatingPolicies that keep
+# blueprints honest against the blueprint contract: one checks a blueprint's descriptor (the contract document), the
+# other checks that a registered blueprint has a descriptor that passes the same rules. Both ship
+# in Audit. See docs/blueprint-contract.md. Released by this repo's release workflow.
+name: blueprint-contract
+description: "Kyverno ValidatingPolicies for the blueprint contract: a descriptor check (sections, role mapping, capabilities, ticket queue, usage metrics) and a registration check (a blueprint's CompositionDefinition has a descriptor that passes the same rules). Both ship in Audit."
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfblueprint
+  - contract
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfblueprint-blueprint

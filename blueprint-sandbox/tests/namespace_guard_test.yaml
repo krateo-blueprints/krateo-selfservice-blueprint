@@ -1,0 +1,128 @@
+suite: blueprint-sandbox namespace guard
+templates:
+  - templates/namespace-guard.yaml
+tests:
+  - it: renders one ValidatingPolicy on Namespaces, failing closed
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ValidatingPolicy
+      - equal:
+          path: metadata.name
+          value: krateo-sandbox-namespace
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE, DELETE]
+              resources: [namespaces]
+
+  - it: protects the chart digest annotation and fixes it once set, even against the platform
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedNew")].expression
+          pattern: 'krateo.io/chart-digest'
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedOld")].expression
+          pattern: 'krateo.io/chart-digest'
+      - equal:
+          path: spec.validations[1].message
+          value: "blueprint-sandbox: the chart digest of a run namespace is fixed when it is created."
+
+  - it: lets only Kyverno's background and cleanup controllers through
+    set:
+      backgroundController.namespace: kv
+      cleanupController.name: cleaner
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "isPlatform")].expression
+          value: request.userInfo.username in ["system:serviceaccount:kv:kyverno-background-controller", "system:serviceaccount:kyverno:cleaner"]
+
+  - it: protects the run namespace prefix and the stamp keys, before and after the request
+    set:
+      runNamespacePrefix: sbx-
+      tenantUsername: sbx-user
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedNew")].expression
+          pattern: 'startsWith\("sbx-"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedNew")].expression
+          pattern: 'krateo\.io/sandbox-run-id'
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedNew")].expression
+          pattern: 'krateo\.io/sandbox-blueprint'
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedOld")].expression
+          pattern: 'krateo\.io/blueprint'
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedOld")].expression
+          pattern: '== "sbx-user"'
+
+  - it: refuses with the exact message
+    asserts:
+      - equal:
+          path: spec.validations[0].message
+          value: "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+
+  - it: scopes the webhook to protected Namespaces by one match condition on the new and the old object
+    set:
+      runNamespacePrefix: sbx-
+      tenantUsername: sbx-user
+    asserts:
+      - equal:
+          path: spec.matchConditions[0].name
+          value: protected-namespace
+      - lengthEqual:
+          path: spec.matchConditions
+          count: 1
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '^\(object != null && has\(object\.metadata\) && \(object\.metadata\.name\.startsWith\("sbx-"\)'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '\|\| \(oldObject != null && has\(oldObject\.metadata\) && \(oldObject\.metadata\.name\.startsWith\("sbx-"\)'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: 'oldObject\.metadata\.\?annotations\[\?"krateo\.io/tenant-username"\]\.orValue\(""\) == "sbx-user"\)\)$'
+
+  - it: puts every stamp, on the new and on the old object, in the webhook scope so a look-alike cannot dodge it
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?labels\[\?"krateo\.io/sandbox-run-id"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?labels\[\?"krateo\.io/sandbox-blueprint"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?annotations\[\?"krateo\.io/blueprint"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?annotations\[\?"krateo\.io/chart-digest"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?annotations\[\?"krateo\.io/tenant-username"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?labels\[\?"krateo\.io/sandbox-run-id"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?labels\[\?"krateo\.io/sandbox-blueprint"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?annotations\[\?"krateo\.io/blueprint"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?annotations\[\?"krateo\.io/chart-digest"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?annotations\[\?"krateo\.io/tenant-username"\]'

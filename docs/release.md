@@ -20,7 +20,13 @@ and no version is written anywhere else.
 
 1. **preflight.** The tagged commit must have a successful `lint` run (rule 10; `lint.yaml` also
    runs on pushes to `main` for this reason). If not, nothing is packaged or pushed.
-2. **release-oci.** Before anything is pushed it checks that every image the charts reference exists,
+2. **image.** The one image a chart here references, `ghcr.io/krateo-blueprints/blueprint-sandbox-runner`
+   (`blueprint-sandbox-runner/`, the runner `blueprint-sandbox` runs), is built for `linux/amd64` and `linux/arm64` by
+   the organisation's shared `component-image-build` workflow and pushed with the tag as its tag. It runs before
+   `release-oci`, which refuses a chart that references an image that does not exist yet. `blueprint-sandbox` renders its
+   Job's image from `.Chart.Version`, so the chart and its image always have the same version. The first push creates the
+   package private; it is made public once, in the package's settings.
+3. **release-oci.** Before anything is pushed it checks that every image the charts reference exists,
    that the version is a plain `X.Y.Z`, that `PACKAGES_TOKEN` is present, and that each indexed
    archive passes the index's own content gate: channel, version, `sources`, and for
    `selfservice-krateo` its `values.schema.json`, its CompositionDefinition, `icon` and `keywords`
@@ -28,9 +34,9 @@ and no version is written anywhere else.
    `oci://ghcr.io/krateo-blueprints/charts/<name>:<tag>` (a published version is never replaced with
    different contents), the charts are resolved anonymously, and the indexed ones are pulled back from
    GHCR and published to the Marketplace index with the same bytes (rules 1 and 8), once per channel.
-3. **packages-are-our-charts.** The packages release-oci built are exactly the thirteen charts below at
+4. **packages-are-our-charts.** The packages release-oci built are exactly the fifteen charts below at
    the tag's version.
-4. **release-assets.** The stamped CompositionDefinition (`chart/compositiondefinition.yaml`) is
+5. **release-assets.** The stamped CompositionDefinition (`chart/compositiondefinition.yaml`) is
    attached to this repository's release as `compositiondefinition.yaml`, after the charts are
    published.
 
@@ -47,7 +53,7 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `selfservice-status` | yes | `operators` |
 | `child-parent-sso` | yes | `operators` |
 | `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
-| `blueprint-rollout`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
+| `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
 A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added

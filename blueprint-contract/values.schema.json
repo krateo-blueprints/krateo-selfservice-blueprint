@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller at install time. Platform-owned, never per composition.",
+      "additionalProperties": true
+    },
+    "descriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The descriptor policy.",
+      "properties": {
+        "validationActions": {
+          "type": "array",
+          "title": "Validation actions",
+          "description": "Audit reports a violation and blocks nothing; Deny blocks the write. The default is Audit.",
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "Audit",
+              "Deny"
+            ]
+          },
+          "default": [
+            "Audit"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "title": "Descriptor label",
+          "description": "The label key that marks a ConfigMap as a blueprint descriptor (its value must be \"true\").",
+          "default": "krateo.io/blueprint-descriptor",
+          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$",
+          "maxLength": 253
+        }
+      }
+    },
+    "registration": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The registration policy.",
+      "properties": {
+        "validationActions": {
+          "type": "array",
+          "title": "Validation actions",
+          "description": "Audit reports a violation and blocks nothing; Deny blocks the write. The default is Audit.",
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "Audit",
+              "Deny"
+            ]
+          },
+          "default": [
+            "Audit"
+          ]
+        }
+      }
+    },
+    "rbac": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "aggregateToKyverno": {
+          "type": "boolean",
+          "title": "Aggregate read grants into Kyverno",
+          "description": "Render the grants Kyverno's admission and reports controllers need: read of CompositionDefinitions (ClusterRoles Kyverno aggregates) and of ConfigMaps (aggregated ClusterRoles, or Roles and RoleBindings in descriptorNamespaces). Turn off when the Kyverno install values carry them.",
+          "default": true
+        }
+      }
+    },
+    "descriptorNamespaces": {
+      "type": "array",
+      "title": "Descriptor namespaces",
+      "description": "Namespaces whose CompositionDefinitions the registration policy evaluates and where Kyverno is granted ConfigMap read. Empty means every namespace (a cluster-wide ConfigMap read grant).",
+      "default": [],
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+        "maxLength": 63
+      }
+    },
+    "kyverno": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Kyverno controllers' service accounts (bound only when descriptorNamespaces is set).",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "default": "kyverno",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        },
+        "admissionController": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
+          "maxLength": 253,
+          "default": "kyverno-admission-controller"
+        },
+        "reportsController": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
+          "maxLength": 253,
+          "default": "kyverno-reports-controller"
+        }
+      }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where the blueprint records live (the blueprint rollout chart's recordNamespace and recordPrefix).",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63,
+          "default": "krateo-blueprint-records",
+          "title": "Record namespace"
+        },
+        "prefix": {
+          "type": "string",
+          "default": "blueprint-record-",
+          "pattern": "^[a-z0-9]([-.a-z0-9]*)?$",
+          "maxLength": 100,
+          "title": "Record prefix"
+        }
+      }
+    }
+  }
+}

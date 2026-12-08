@@ -8,6 +8,11 @@ config:
   namespace: krateo-system
   name: blueprint-rollout
 
+# Render the guarded ConfigMap above, empty and kept on uninstall (the portal reads it by name, so it must exist).
+# A cluster that already has a hand-made ConfigMap of this name must set this to false, or have its owner delete the
+# ConfigMap first: Helm refuses to adopt an object it did not create. Also off when the installer creates it.
+createConfig: true
+
 # The blueprint record read for each blueprint: ConfigMap <prefix><name> in recordNamespace. A stage can be
 # raised only after a passing test of that record's current resourceVersion.
 recordPrefix: blueprint-record-
@@ -23,9 +28,12 @@ createRecordNamespace: true
 # supplies the names of its own components here, so a blueprint cannot shadow one.
 reservedNames: []
 
-# A read-only ConfigMap in recordNamespace the portal reads (key approverGroups, a JSON array), rendered from
-# approverGroups below so the policies and the portal share one source. The portal needs `get` on this name only.
+# A read-only ConfigMap the portal reads (key approverGroups, a JSON array), rendered from approverGroups below so
+# the policies and the portal share one source. It lives in settingsNamespace, NOT in recordNamespace: approvers
+# hold `patch` on every ConfigMap in recordNamespace (RBAC has no name prefix match), so anything else there would
+# be theirs to edit, including the list of approver groups. The chart refuses settingsNamespace == recordNamespace.
 settingsName: blueprint-rollout-settings
+settingsNamespace: krateo-system
 
 # Groups whose members may change a blueprint's stage or tenants, and approve a blueprint version (any group in the list is enough).
 approverGroups:
@@ -47,3 +55,13 @@ imageIndex:
   # Nobody else, cluster-admin included. Set this to the usage collector's service account.
   writers:
     - system:serviceaccount:krateo-system:cmp-usage-collector-index-writer
+
+# Roles and RoleBindings (never a ClusterRole) that let each group in approverGroups use the portal's Approve step.
+# For EACH group, a RoleBinding to these Roles:
+#   recordNamespace      configmaps get, patch (unnamed: record names vary; the record guard decides every write)
+#   config.namespace     configmaps get, only config.name (and settingsName when settingsNamespace is the same)
+#   settingsNamespace    configmaps get, only settingsName (a separate Role when it differs from config.namespace)
+# Only namespaces this chart creates or the platform guarantees get RBAC; page read access belongs to the page chart.
+# Turn off when the platform grants these itself.
+approverRbac:
+  enabled: true

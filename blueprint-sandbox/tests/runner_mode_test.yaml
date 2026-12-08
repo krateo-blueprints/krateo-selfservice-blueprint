@@ -1,0 +1,227 @@
+suite: blueprint-sandbox runner mode
+templates:
+  - templates/run-policy.yaml
+  - templates/stub-runner.yaml
+chart:
+  version: 1.2.3
+tests:
+  - it: defaults to the stub, so a plain install changes nothing
+    template: templates/run-policy.yaml
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"command": \["sh", "/stub/run.sh"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"image": "curlimages/curl:8.11.1"'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: RUN_NAMESPACE
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: ghcr.io/krateo-blueprints/blueprint-sandbox-runner
+      - notExists:
+          path: spec.variables[?(@.name == "deadline")]
+      - lengthEqual:
+          path: spec.matchConditions
+          count: 3
+
+  - it: in real mode runs the runner image at this chart's version, not at a value
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      runner.image: attacker/image:latest
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"image": "ghcr\.io/krateo-blueprints/blueprint-sandbox-runner:1\.2\.3"'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'curlimages|attacker'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"command"'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: sandbox-runner-stub
+
+  - it: in real mode takes the repository from a value but never the tag
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      runner.imageRepository: registry.example/team/runner
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"image": "registry\.example/team/runner:1\.2\.3"'
+
+  - it: in real mode gives the runner the run's stamped values as env, from the same variables that stamp the namespace
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'dyn\(\{"name": "RUN_ID", "value": variables.runId\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'dyn\(\{"name": "RUN_NAMESPACE", "value": variables.ns\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'dyn\(\{"name": "BLUEPRINT", "value": variables.blueprint\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'dyn\(\{"name": "CHART_URL", "value": variables.chartUrl\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'dyn\(\{"name": "CHART_VERSION", "value": variables.chartVersion\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'dyn\(\{"name": "CHART_DIGEST", "value": variables.digest\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'dyn\(\{"name": "SANDBOX_DEADLINE", "value": variables.deadline\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "POD", "valueFrom": dyn\(\{"fieldRef": dyn\(\{"fieldPath": "metadata.name"\}\)\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "POD_NAMESPACE", "valueFrom": dyn\(\{"fieldRef": dyn\(\{"fieldPath": "metadata.namespace"\}\)\}\)'
+      - equal:
+          path: spec.variables[?(@.name == "chartUrl")].expression
+          value: string(object.metadata.annotations["krateo.io/chart-url"])
+      - equal:
+          path: spec.variables[?(@.name == "chartVersion")].expression
+          value: string(object.metadata.annotations["krateo.io/chart-version"])
+      - equal:
+          path: spec.variables[?(@.name == "digest")].expression
+          value: string(object.metadata.annotations["krateo.io/chart-digest"])
+
+  - it: in real mode passes the collector pin, the gateway, the timeouts and the settle from values
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      runner.plainHttpRegistries: ["registry.default.svc:5000", "10.0.0.1:5000"]
+      runner.pullTimeoutSeconds: 30
+      runner.installTimeoutSeconds: 120
+      runner.collectorTimeoutSeconds: 60
+      verdict.settleSeconds: 45
+      collector.gatewayEndpoint: gw.example.svc:4317
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "COLLECTOR_CHART", "value": "oci://ghcr.io/krateo-platformops/charts/otel-collector-daemonset"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "COLLECTOR_VERSION", "value": "0.1.48"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "COLLECTOR_DIGEST", "value": "sha256:83abadcc5538befcb0ae88be77f389f94e7f5149a3c1545e3c8cd9560b676e64"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "GATEWAY_ENDPOINT", "value": "gw.example.svc:4317"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "SETTLE_SECONDS", "value": "45"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "PULL_TIMEOUT", "value": "30"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "INSTALL_TIMEOUT", "value": "120"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "COLLECTOR_TIMEOUT", "value": "60"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "PLAIN_HTTP_REGISTRIES", "value": "registry.default.svc:5000,10.0.0.1:5000"'
+
+  - it: in real mode leaves PLAIN_HTTP_REGISTRIES empty by default
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "PLAIN_HTTP_REGISTRIES", "value": ""'
+
+  - it: in real mode sets the deadline to the request's creation plus start-after and observation
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "deadline")].expression
+          value: string(timestamp(object.metadata.creationTimestamp) + duration("900s"))
+
+  - it: the deadline follows the window values
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+      verdict.startAfterSeconds: 120
+      verdict.observationSeconds: 60
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "deadline")].expression
+          value: string(timestamp(object.metadata.creationTimestamp) + duration("180s"))
+
+  - it: in real mode acts only on a request that carries the chart URL and version
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - lengthEqual:
+          path: spec.matchConditions
+          count: 4
+      - equal:
+          path: spec.matchConditions[3].name
+          value: has-chart-url-and-version
+
+  - it: in real mode confines the pod, with a read-only root filesystem and a scratch directory
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"securityContext": dyn\(\{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": dyn\(\{"drop": \["ALL"\]\}\)\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"volumeMounts": \[dyn\(\{"name": "tmp", "mountPath": "/tmp"\}\)\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"volumes": \[dyn\(\{"name": "tmp", "emptyDir": dyn\(\{\}\)\}\)\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"requests": dyn\(\{"cpu": "100m", "memory": "128Mi"\}\), "limits": dyn\(\{"cpu": "1", "memory": "512Mi"\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"runAsNonRoot": true, "runAsUser": dyn\(100\)'
+
+  - it: in real mode runs as the run's own service account, with the same scopes plus the one that creates it
+    template: templates/run-policy.yaml
+    set:
+      runner.mode: real
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"serviceAccountName": "sandbox-runner-" \+ variables.runId'
+      - equal:
+          path: spec.generate
+          value:
+            - expression: generator.Apply("", variables.namespace)
+            - expression: generator.Apply(variables.ns, variables.inNamespace)
+            - expression: generator.Apply("krateo-sandbox", variables.runnerAccess)
+            - expression: generator.Apply("krateo-sandbox", variables.job)
+            - expression: generator.Apply("krateo-sandbox-verdict", variables.verdictJob)
+
+  - it: in real mode the stubbed verdict is still the verdict input, so a real run ends the way the first layer's did
+    template: templates/stub-runner.yaml
+    set:
+      runner.mode: real
+      stubVerdict: fail
+    asserts:
+      - equal:
+          path: data.verdict
+          value: fail
+        documentIndex: 1

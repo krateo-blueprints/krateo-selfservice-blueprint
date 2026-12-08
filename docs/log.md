@@ -11,6 +11,24 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-06 — tenant-onboarding: the hand-over from tenant-namespace-on-login is proven on kind in CI
+
+- New runbook `docs/tenant-onboarding-migration.md`. A workflow runs its command blocks on kind with Kyverno chart 3.9.2, with data in the
+  tenants, and a planted control that deletes the legacy policy without the orphan flag and must lose the namespaces.
+- The chart itself is unchanged: it deliberately never adopts an existing namespace, so a legacy tenant needs its
+  `krateo.io/tenant-username` annotation before its four objects are regenerated (step 4 of the runbook).
+
+## 2026-12-05 — blueprint-rollout: approverRbac.pageNamespace removed (breaking)
+
+- The approver RBAC no longer renders a Role and RoleBindings in `approverRbac.pageNamespace`. That namespace is not
+  created by this chart or by any other on a real cluster, so a first install of 0.2.94 failed. A chart grants RBAC
+  only in namespaces it creates or the platform guarantees; page read access (widgets, RESTActions) belongs to the page
+  chart that owns the page namespace.
+- Breaking value removal: `approverRbac.pageNamespace` is gone from `values.yaml` and the closed schema, so a values file
+  that still sets it now fails validation. Delete the key.
+- Rendered RBAC is now 2 Roles and 2 RoleBindings per approver group (record namespace, `krateo-system`). A whole-chart
+  test and the kind test assert that nothing renders outside the record, settings and rollout namespaces.
+
 ## 2026-12-01 — instanceName has no default
 
 - `instanceName` is removed from `values.yaml`. Its default `""` violated the schema's own pattern, so the

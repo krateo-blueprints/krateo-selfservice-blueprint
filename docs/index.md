@@ -44,11 +44,18 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   ClickHouse, with one stock otel-collector DaemonSet per child in a shared namespace; off by default
 - [tenant-capacity](./tenant-capacity.md): the `tenant-capacity` platform chart, which refuses a
   new `SelfserviceKrateo` once the platform runs the admin-configured maximum (`max-children`).
+- [blueprint-contract](./blueprint-contract.md): the `blueprint-contract` platform chart, two Kyverno ValidatingPolicies: a descriptor check (contract
+  sections, role mapping, capability aggregation, ticket queue, usage metrics) and a registration check (a blueprint's CompositionDefinition has a
+  descriptor that passes the same rules); Audit by default.
 - [blueprint-rollout](./blueprint-rollout.md): the `blueprint-rollout` platform chart, a Kyverno ValidatingPolicy that guards the
   admin ConfigMap recording each blueprint's rollout stage and tenants: forward-only, after a passing test, by approvers.
+- [blueprint-sandbox](./blueprint-sandbox.md): the `blueprint-sandbox` platform chart, the first layer of a blueprint's sandbox test: a request
+  ConfigMap starts a run in its own stamped, confined namespace, and the platform alone writes the result to the rollout ConfigMap.
 - [tenant-onboarding](./tenant-onboarding.md): the `tenant-onboarding` platform chart, a Kyverno
   GeneratingPolicy that onboards human sign-ins as `tenant-<username-label>` and never deletes a
   tenant; replaces the hand-applied `tenant-namespace-on-login`.
+- [tenant-onboarding-migration](./tenant-onboarding-migration.md): the runbook that hands onboarding from `tenant-namespace-on-login`
+  to the chart with no tenant lost; its command blocks are run by a CI e2e on kind.
 - [user-layouts](./user-layouts.md): the `user-layouts` platform chart, a Kyverno GeneratingPolicy that
   gives each human one `dashboard-<hex>` layout ConfigMap with a Role scoped to it; never deletes one.
 - [child-readiness](./child-readiness.md): the `selfservice-status` stages that say whether the child

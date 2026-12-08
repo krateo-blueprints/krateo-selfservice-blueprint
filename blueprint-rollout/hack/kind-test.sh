@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Live test of the image index guard (templates/image-index-policy.yaml) on a throw-away kind cluster with
+# Live test of the image index guard (templates/image-index-policy.yaml), and of the approver RBAC with the record guard
+# (templates/approver-rbac.yaml, impersonating a user in an approver group), on a throw-away kind cluster with
 # the real Kyverno the chart targets (Kyverno 3.9.2 = v1.19.2, as docs/blueprint-rollout.md requires).
 #
 # The cluster's whole life is inside this one script: create, install, test, delete by its exact name (trap, so
@@ -35,6 +36,8 @@ K -n kyverno get deploy -o wide | sed -n 1,5p
 ns=krateo-blueprint-records
 writer="system:serviceaccount:krateo-system:cmp-usage-collector-index-writer"
 K create namespace krateo-system
+# The rollout ConfigMap the record guard reads at approval time (rule 18) is created, empty, by the chart itself
+# (templates/config.yaml): no test result in it.
 # Setup as cluster-admin, BEFORE the guards exist: the blueprint record for "web" (approved digest A) and a
 # record that has no approval yet ("raw"). The writer's RBAC is not the chart's job (docs), so grant it here.
 K create namespace "$ns"
@@ -113,6 +116,77 @@ expect "deny:$F" "the writer cannot delete a record" -- asW delete configmap blu
 expect "deny:$F" "the writer cannot create foo" -- asW create configmap foo --from-literal=a=b
 expect "deny:there is no blueprint record for this index" "the writer cannot create an index for an unregistered blueprint" -- asW create configmap blueprint-images-ghost --from-literal=metering=host
 expect allow "cluster-admin may still touch a non-index ConfigMap (not this guard's business)" -- asAdmin create configmap foo --from-literal=a=b
+
+# Approver RBAC (templates/approver-rbac.yaml): a user in an approver group, as the portal's Approve step runs. The record guard
+# still evaluates every write, and the approver can reach nothing that could widen the approver list.
+appr=admins; me=approver-u
+asU() { K --as "$me" --as-group "$appr" "$@"; }
+# expect_can <yes|no> <description> -- <kubectl auth can-i args>; decided by the API server's SelfSubjectAccessReview.
+expect_can() {
+  local want="$1" what="$2"; shift 3
+  local out; out="$(asU auth can-i "$@" 2>/dev/null || true)"; out="${out%%$'\n'*}"
+  if [ "$out" = "$want" ]; then pass=$((pass+1)); echo "ok   can-i $what -> $want"; else fail=$((fail+1)); echo "FAIL can-i $what: wanted $want, got '$out'"; fi
+}
+settings_json="$(K -n krateo-system get configmap blueprint-rollout-settings -o jsonpath='{.data.approverGroups}')"
+if [ "$settings_json" = '["admins"]' ]; then pass=$((pass+1)); echo "ok   settings render in krateo-system"; else fail=$((fail+1)); echo "FAIL settings in krateo-system: '$settings_json'"; fi
+if K -n "$ns" get configmap blueprint-rollout-settings >/dev/null 2>&1; then fail=$((fail+1)); echo "FAIL settings also exist in the record namespace"; else pass=$((pass+1)); echo "ok   no settings ConfigMap in the record namespace"; fi
+expect allow "remove the scratch ConfigMap foo the earlier case left in the record namespace" -- asAdmin delete configmap foo
+other="$(K -n "$ns" get configmap -o name | grep -v -e '/blueprint-record-' -e '/blueprint-images-' -e '/kube-root-ca.crt$' || true)"
+if [ -z "$other" ]; then pass=$((pass+1)); echo "ok   the record namespace holds only records and image indexes"; else fail=$((fail+1)); echo "FAIL the record namespace holds: $other"; fi
+if [ -z "$(K get clusterrole,clusterrolebinding -l app.kubernetes.io/part-of=krateo-blueprint-rollout -o name)" ]; then pass=$((pass+1)); echo "ok   the chart created no ClusterRole or ClusterRoleBinding"; else fail=$((fail+1)); echo "FAIL the chart created a cluster-scoped RBAC object"; fi
+expect_can yes "approver can patch a record" -- patch configmaps/blueprint-record-x -n "$ns"
+expect_can yes "approver can get a record" -- get configmaps/blueprint-record-x -n "$ns"
+expect_can no "approver cannot list configmaps in the record namespace" -- list configmaps -n "$ns"
+expect_can no "approver cannot create a configmap in the record namespace" -- create configmaps -n "$ns"
+expect_can no "approver cannot update a configmap in the record namespace" -- update configmaps/blueprint-record-x -n "$ns"
+expect_can no "approver cannot delete a record" -- delete configmaps/blueprint-record-x -n "$ns"
+expect_can yes "approver can get the settings" -- get configmaps/blueprint-rollout-settings -n krateo-system
+expect_can yes "approver can get the rollout ConfigMap" -- get configmaps/blueprint-rollout -n krateo-system
+for v in patch update delete; do
+  expect_can no "approver cannot $v the settings" -- "$v" configmaps/blueprint-rollout-settings -n krateo-system
+  expect_can no "approver cannot $v the rollout ConfigMap" -- "$v" configmaps/blueprint-rollout -n krateo-system
+done
+expect_can no "approver cannot create configmaps in krateo-system" -- create configmaps -n krateo-system
+expect_can no "approver cannot get another ConfigMap in krateo-system" -- get configmaps/other -n krateo-system
+expect_can no "approver cannot read Secrets cluster-wide" -- get secrets --all-namespaces
+for n in "$ns" krateo-system kyverno default; do
+  expect_can no "approver cannot get Secrets in $n" -- get secrets -n "$n"
+  expect_can no "approver cannot list Secrets in $n" -- list secrets -n "$n"
+done
+# The widget and RESTAction kinds are not installed on this cluster, and `kubectl auth can-i` treats a kind it cannot discover as
+# cluster-scoped. So these are SelfSubjectAccessReviews made as the approver, with the namespace set explicitly.
+# expect_sar <yes|no> <description> <namespace> <verb> <group> <resource>
+expect_sar() {
+  local want="$1" what="$2" sns="$3" verb="$4" grp="$5" res="$6" out got=no
+  out="$(printf '{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","spec":{"resourceAttributes":{"namespace":"%s","verb":"%s","group":"%s","resource":"%s"}}}' "$sns" "$verb" "$grp" "$res" \
+    | asU create --validate=false -f - -o jsonpath='{.status.allowed}' 2>&1 || true)"
+  case "$out" in true) got=yes;; false) got=no;; *) got="error: $out";; esac
+  if [ "$got" = "$want" ]; then pass=$((pass+1)); echo "ok   SAR $what -> $want"; else fail=$((fail+1)); echo "FAIL SAR $what: wanted $want, got '$out'"; fi
+}
+W=widgets.templates.krateo.io
+expect_sar no "approver cannot read widgets (the page chart grants that, not this one)" default get $W buttons
+expect_sar no "approver cannot read RESTActions (the page chart grants that, not this one)" default get templates.krateo.io restactions
+expect_can no "approver cannot read cluster-wide" -- get namespaces
+# The chart renders nothing in a namespace it does not create or the platform does not guarantee: every namespaced object of the
+# release is in the record namespace or krateo-system (the settings and rollout namespace).
+nss="$(helm --kubeconfig "$kc" --kube-context "kind-$cluster" get manifest blueprint-rollout | sed -n 's/^  namespace: *//p' | tr -d '"' | sort -u | tr '\n' ' ')"
+bad="$(for x in $nss; do [ "$x" = "$ns" ] || [ "$x" = krateo-system ] || echo "$x"; done)"
+if [ -n "$nss" ] && [ -z "$bad" ]; then pass=$((pass+1)); echo "ok   the release renders only in: $nss"; else fail=$((fail+1)); echo "FAIL the release renders in unexpected namespaces: '$bad' (all: '$nss')"; fi
+# A user in no approver group gets nothing from the chart.
+out="$(K --as stranger --as-group tenants auth can-i patch configmaps/blueprint-record-x -n "$ns" 2>/dev/null || true)"
+if [ "$out" = no ]; then pass=$((pass+1)); echo "ok   a user outside the approver groups cannot patch a record"; else fail=$((fail+1)); echo "FAIL a non-approver can patch a record: '$out'"; fi
+# Real requests as the approver. The settings read returns the groups.
+got="$(asU -n krateo-system get configmap blueprint-rollout-settings -o jsonpath='{.data.approverGroups}' 2>&1 || true)"
+if [ "$got" = '["admins"]' ]; then pass=$((pass+1)); echo "ok   approver reads the settings"; else fail=$((fail+1)); echo "FAIL approver read of the settings: $got"; fi
+expect "deny:forbidden" "approver cannot patch the settings (RBAC)" -- asU -n krateo-system patch configmap blueprint-rollout-settings --type merge -p '{"data":{"approverGroups":"[\"admins\",\"tenants\"]"}}'
+expect "deny:forbidden" "approver cannot patch the rollout ConfigMap (RBAC)" -- asU -n krateo-system patch configmap blueprint-rollout --type merge -p '{"data":{"web.stage":"all"}}'
+expect "deny:forbidden" "approver cannot create a ConfigMap in the record namespace (RBAC)" -- asU -n "$ns" create configmap sneaky --from-literal=approverGroups='["tenants"]'
+expect "deny:forbidden" "approver cannot delete a record (RBAC)" -- asU -n "$ns" delete configmap blueprint-record-m1
+# The approver's merge-PATCH of a record reaches the record guard: allowed when it follows the rules, refused by the guard otherwise.
+expect allow "approver merge-patches blueprint-record-m1 (validate step), allowed by the guard" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"validated.version\":\"1\",\"validated.digest\":\"sha256:$A\",\"validated.by\":\"$me\",\"validated.at\":\"2026-12-05T10:00:00Z\"}}"
+expect "deny:registered.by, registered.at and chart.url cannot be changed" "the record guard refuses an approver's patch of registered.by" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"registered.by\":\"$me\"}}"
+expect "deny:are written together and cannot be removed" "the record guard refuses a partial approval from an approver" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"approved.by\":\"$me\"}}"
+expect "deny:the sandbox test has not passed" "the record guard refuses an approval without a passing sandbox test" -- asU -n "$ns" patch configmap blueprint-record-m1 --type merge -p "{\"data\":{\"approved.by\":\"$me\",\"approved.at\":\"2026-12-05T11:00:00Z\",\"approved.version\":\"1\",\"approved.digest\":\"sha256:$A\",\"approved.metering\":\"adapter\"}}"
 
 # Teardown: deleting the namespace is the one delete that passes; the namespace controller must empty it.
 K delete namespace "$ns" --wait=false >/dev/null

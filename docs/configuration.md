@@ -218,12 +218,16 @@ Moving an existing tenant to parent SSO: remove `childAdmin.password` from its S
 
 ## Daily LLM budget alert
 
-When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders an alert-provider `Alert` named `llm-budget-<instanceName>` in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own budget alert. It sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`, or `cost_usd` on `agentgateway.access` rows whose `tenant` attribute is the instance, so the alert works on both gateway log shapes while the gateway migrates). It fires above the limit. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders two alert-provider `Alert`s in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own alerts. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+
+- `llm-budget-<instanceName>` sums, over one day, `LogAttributes['cost_usd']` of the agentgateway OTLP access log (ClickHouse `otel_logs`, `ServiceName = 'krateo-agent-gateway'`, `ScopeName = 'agentgateway.access'`) for the tenant's owner. It fires at or above the limit. It is a one-day notification per plan, a different signal from the credit cap's enforcement.
+- `llm-unpriced-<instanceName>` fires on the first LLM call of the owner in the day whose `cost_usd` is missing or `0`. The gateway sets no `cost_usd` for a call it could not price (for example a model missing from its cost catalog), and an absent or `0` cost means unpriced, never free. Such a call adds nothing to the budget sum, and the credit cap reads the showback ledger, so neither would show the gap.
+
+Both alerts count only rows whose `LogAttributes['owner']` equals the tenant user, the value of the tenant namespace's `krateo.io/tenant-user` label (the owner the gateway key and the usage ledger use, so the budget agrees with them), and that are real LLM completions (the row carries `gen_ai.usage.input_tokens`). The owner is read from that namespace label at render time, never from a CR value; a namespace without the label is refused at render time, because an alert filtering on an empty owner would never fire. Several instances of one owner share that owner's spend. Each Alert describes itself in `spec.description`.
 
 | ConfigMap key | Meaning |
 |---|---|
 | `llm-budget-daily-usd-<plan>` | the daily limit in USD for tenants on `<plan>` (e.g. `llm-budget-daily-usd-trial`), greater than 0. No key for any plan means no budget alerts. |
-| `llm-gateway-service` | the gateway's log `ServiceName` the alert filters on (default `krateo-gateway`) |
 
 The plan is resolved exactly as for the gateway key's credit bucket (`selfservice-krateo.plan`), so the alert always matches the bucket the tenant is metered against. **It fails closed.** Once any `llm-budget-daily-usd-*` key exists, a tenant whose plan has no key is refused at render time rather than left without an alert. On a platform the plan is admin-set (see [the trial lifecycle](trial-lifecycle.md)), so this catches a `tenant-plans` entry naming a plan that has no limit. Limits are platform configuration and belong only in that ConfigMap, never in this chart or its values.
 

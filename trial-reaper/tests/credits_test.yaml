@@ -1,0 +1,63 @@
+suite: trial-reaper credits (showback read)
+templates:
+  - templates/reaper.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: credits off mounts no token and sets no showback env
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - isKind: {of: Deployment}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SHOWBACK_TOKEN_FILE, value: /var/run/secrets/showback/token}
+      - lengthEqual: {path: spec.template.spec.volumes, count: 2}
+      - notExists: {path: "spec.template.spec.containers[0].ports"}
+
+  - it: credits on projects a token with audience showback and passes the read settings
+    set:
+      credits.enabled: true
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: showback-token
+            projected:
+              sources:
+                - serviceAccountToken:
+                    audience: showback
+                    expirationSeconds: 3600
+                    path: token
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: showback-token, mountPath: /var/run/secrets/showback, readOnly: true}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SHOWBACK_TOKEN_FILE, value: /var/run/secrets/showback/token}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SHOWBACK_SOURCE, value: gateway}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SHOWBACK_METRIC, value: llm_cost_usd}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: METRICS_PORT, value: "9102"}
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: metrics, containerPort: 9102}
+      - equal: {path: spec.template.spec.serviceAccountName, value: trial-reaper}
+
+  - it: the ServiceAccount showback must list is trial-reaper in the release namespace
+    set:
+      credits.enabled: true
+    template: templates/reaper.yaml
+    documentIndex: 1
+    asserts:
+      - isKind: {of: ServiceAccount}
+      - equal: {path: metadata.name, value: trial-reaper}
+      - equal: {path: metadata.namespace, value: krateo-system}

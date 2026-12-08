@@ -1,0 +1,89 @@
+suite: blueprint-sandbox write-back policy
+templates:
+  - templates/writeback-policy.yaml
+tests:
+  - it: renders one MutatingPolicy that mutates an existing object, in the background controller
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: MutatingPolicy
+      - equal:
+          path: metadata.name
+          value: krateo-sandbox-writeback
+      - equal:
+          path: spec.evaluation.mutateExisting.enabled
+          value: true
+      - equal:
+          path: spec.evaluation.background.enabled
+          value: false
+
+  - it: is triggered by the status of a Job in the sandbox namespace, and only once the Job has ended
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [batch]
+              apiVersions: [v1]
+              operations: [UPDATE]
+              resources: [jobs/status]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchLabels
+          value:
+            kubernetes.io/metadata.name: krateo-sandbox
+      - equal:
+          path: spec.matchConditions[0].name
+          value: is-runner-job
+      - equal:
+          path: spec.matchConditions[1].name
+          value: has-ended
+
+  - it: targets the one rollout ConfigMap, pinned by name and namespace
+    set:
+      config.name: roll
+      config.namespace: plat
+    asserts:
+      - equal:
+          path: spec.targetMatchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [UPDATE]
+              resources: [configmaps]
+              resourceNames: [roll]
+      - equal:
+          path: spec.targetMatchConstraints.namespaceSelector.matchLabels
+          value:
+            kubernetes.io/metadata.name: plat
+
+  - it: has exactly one verdict seam, the variable verdictInput, reading the stub verdict
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "verdictInput")].expression
+          value: dyn(resource.Get("v1", "configmaps", "krateo-sandbox", "sandbox-stub-verdict"))
+
+  - it: writes last-test and tested-digest in ONE patch, and no other key
+    asserts:
+      - lengthEqual:
+          path: spec.mutations
+          count: 1
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'variables\.blueprint \+ "\.last-test": variables\.lastTest,\s+variables\.blueprint \+ "\.tested-digest": variables\.digest\s+\}'
+
+  - it: passes only for a Complete Job with the pass verdict, and writes nothing when the run does not match
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "passed")].expression
+          value: variables.complete && variables.verdict == "pass"
+      - matchRegex:
+          path: spec.variables[?(@.name == "write")].expression
+          pattern: 'variables\.runMatches && variables\.digest != ""'
+
+  - it: reads the run namespace by the configured prefix
+    set:
+      runNamespacePrefix: sbx-
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "runNamespace")].expression
+          pattern: '"sbx-" \+ variables\.runId'

@@ -297,6 +297,26 @@ Secret on its resync (3 minutes by default), so a state change reaches the key w
 {{- end -}}
 
 {{/*
+The tenant's OWNER: the user, from the label krateo.io/tenant-user of the composition's namespace
+(tenant-onboarding writes it), read with lookup at render time. Empty when the namespace has no such
+label or the label is empty: the caller then renders no `owner` field, never an empty string.
+The gateway key carries it as metadata.owner, beside metadata.tenant (the instance name); the usage
+ledger (showback, source gateway, metric llm_cost_usd) records a tenant's LLM cost under it, and
+trial-reaper reads spend by the same label, so the two always agree.
+*/}}
+{{- define "selfservice-krateo.owner" -}}
+{{- with (lookup "v1" "Namespace" "" .Release.Namespace) -}}
+{{-   index (.metadata.labels | default dict) "krateo.io/tenant-user" | default "" -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The metadata fragment for the key: {"owner":"<user>"}, or {} when there is no owner. */}}
+{{- define "selfservice-krateo.keyOwner" -}}
+{{- $o := include "selfservice-krateo.owner" . -}}
+{{- if $o -}}{{- dict "owner" $o | toJson -}}{{- else -}}{}{{- end -}}
+{{- end -}}
+
+{{/*
 What the tenant may see of its USD credit state, as a JSON object of strings for the child ConfigMap
 tenant-trial: {} when krateo-system/llm-credit-state has no entry for this namespace, else
   creditState (active|suspended), creditAllowanceUsd, creditWindowEnd (standard only),
@@ -316,7 +336,7 @@ selfservice-krateo.creditSuspension.
 {{-     $e := fromJson $raw -}}
 {{-     if and (kindIs "map" $e) (has (get $e "state" | default "") (list "active" "suspended")) -}}
 {{-       $_ := set $out "creditState" (get $e "state") -}}
-{{-       if get $e "allowanceUsd" -}}{{- $_ := set $out "creditAllowanceUsd" (printf "%v" (get $e "allowanceUsd")) -}}{{- end -}}
+{{-       if hasKey $e "allowanceUsd" -}}{{- $_ := set $out "creditAllowanceUsd" (printf "%v" (get $e "allowanceUsd")) -}}{{- end -}}
 {{-       if get $e "windowEnd" -}}{{- $_ := set $out "creditWindowEnd" (get $e "windowEnd" | toString) -}}{{- end -}}
 {{-       if and (eq (get $e "state") "suspended") (has (get $e "reason" | default "") (list "trial_exhausted" "monthly_limit")) -}}
 {{-         $_ := set $out "creditReason" (get $e "reason") -}}

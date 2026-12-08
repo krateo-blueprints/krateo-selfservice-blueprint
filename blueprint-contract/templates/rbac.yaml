@@ -1,0 +1,78 @@
+{{- /*
+Kyverno's controllers (rbac.aggregateToKyverno). The registration policy evaluates CompositionDefinitions and reads the
+descriptor ConfigMap of each, so the admission controller (at admission) and the reports controller (background
+scans) must read both. Read verbs only. Turn the switch off when the Kyverno install values carry the same grants.
+No grant is rendered to a person or a group.
+
+1. CompositionDefinitions: two ClusterRoles Kyverno aggregates into its own by label (no service account named).
+2. ConfigMaps, descriptorNamespaces empty: the same, for configmaps. THIS WIDENS KYVERNO TO A CLUSTER-WIDE CONFIGMAP READ
+   (Kyverno's default roles already read some ConfigMaps; this is all of them).
+3. ConfigMaps, descriptorNamespaces set: a Role and a RoleBinding in each listed namespace, and in the record
+   namespace (the registration policy reads the blueprint record there), instead, bound to the two
+   named Kyverno service accounts (kyverno.*). Read in those namespaces only.
+*/}}
+{{- if .Values.rbac.aggregateToKyverno }}
+{{- $cluster := not .Values.descriptorNamespaces }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-blueprint-contract-kyverno-admission
+  labels:
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+rules:
+  - apiGroups: [core.krateo.io]
+    resources: [compositiondefinitions]
+    verbs: [get, list, watch]
+{{- if $cluster }}
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-blueprint-contract-kyverno-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [core.krateo.io]
+    resources: [compositiondefinitions]
+    verbs: [get, list, watch]
+{{- if $cluster }}
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+{{- end }}
+{{- if .Values.descriptorNamespaces }}
+{{- range (concat .Values.descriptorNamespaces (list .Values.record.namespace) | uniq) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-blueprint-contract-descriptors
+  namespace: {{ . }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-blueprint-contract-descriptors
+  namespace: {{ . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-blueprint-contract-descriptors
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Values.kyverno.admissionController }}
+    namespace: {{ $.Values.kyverno.namespace }}
+  - kind: ServiceAccount
+    name: {{ $.Values.kyverno.reportsController }}
+    namespace: {{ $.Values.kyverno.namespace }}
+{{- end }}
+{{- end }}
+{{- end }}

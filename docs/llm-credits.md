@@ -13,21 +13,21 @@ Allowances, in USD, are chart values of `trial-reaper` (`credits.trialUsd: 7.5`,
 
 | Plan | Allowance | Counted over |
 |---|---|---|
-| `trial` | `trialUsd` | the tenant's whole life, from signup |
-| `standard` | `standardMonthlyUsd` | an anniversary window: signed up on the 12th, the window runs from the 12th to the 12th (clamped to the month's last day for the 29th to the 31st), in UTC |
+| `trial` | `trialUsd` | the tenant's whole life, from the signup instant |
+| `standard` | `standardMonthlyUsd` | an anniversary window: signed up on the 12th at 09:32, the window runs from the 12th 09:30 to the next 12th 09:30 UTC (the day clamped to the month's last day for the 29th to the 31st), see [Windows](#windows) |
 | any other | not metered | |
 
 Signup is the tenant namespace's `creationTimestamp`. The plan is the one the reaper already uses
 (`llm.krateo.io/plan` annotation, then `tenant-plans`, then `tenant-onboarding` `default-llm-plan`, then
-`trial`). An upgrade from trial to standard starts a fresh window: spend before the upgrade is not carried.
+`trial`). An upgrade from trial to standard starts a fresh window at the upgrade instant: spend before the upgrade is not carried.
 A trial never resumes by itself; it ends when the plan is upgraded.
 
 ## Pipeline
 
-1. **trial-reaper** (every pass) reads each tenant's spend from the gateway access log in ClickHouse
-   (`otel_logs`, `ScopeName = 'agentgateway.access'`, `LogAttributes['tenant']` = the key's `metadata.tenant`
-   = the `SelfserviceKrateo` `spec.instanceName`, `cost_usd`), `readonly=2`, over the window only. A namespace
-   with several instances is summed. It writes `krateo-system/llm-credit-state`. It never touches a key Secret.
+1. **trial-reaper** (every pass) reads each tenant owner's spend from the usage ledger, showback
+   (one `GET /v1/usage/sum` per tenant per pass, metric `llm_cost_usd`, source `gateway`, tenant = the owner),
+   over the window, and writes `krateo-system/llm-credit-state`. It never touches a key Secret. The gateway's LLM cost reaches the ledger as
+   source `gateway`, metric `llm_cost_usd`, unit USD, one record per owner and 5-minute window (written by observability).
 2. **selfservice chart** reads that ConfigMap (`lookup`) when it renders `<cluster>-llm-client-key` and adds the
    suspension to the key's metadata JSON.
 3. **The gateway** refuses a suspended key with HTTP 402. That side lives in the agentgateway-policies chart,
@@ -35,10 +35,11 @@ A trial never resumes by itself; it ends when the plan is upgraded.
 
 ## The contract with the gateway
 
-Key metadata, next to `tenant` and `plan`:
+Key metadata, next to `tenant` (the instance name) and `plan`:
 
 | Field | Value |
 |---|---|
+| `owner` | The tenant user, from the label `krateo.io/tenant-user` of the composition's namespace (read with `lookup` at render time). **Absent** when the label is missing or empty, never an empty string. The ledger records cost under it. |
 | `suspended` | `trial_exhausted` or `monthly_limit`. **Absent** when active, never an empty string. |
 | `suspended_until` | RFC 3339 UTC. Present **only** with `monthly_limit` (the end of the window). |
 
@@ -49,14 +50,59 @@ revoked key stays `401`.
 
 One key per tenant namespace, JSON: `plan`, `planSince`, `state` (`active|suspended`), `reason`
 (`trial_exhausted|monthly_limit`, only when suspended), `since`, `windowStart`, `windowEnd` (null for a trial),
-`suspendedUntil` (only `monthly_limit`), `spentUsd`, `allowanceUsd`, `tenants[]`, `checkedAt`.
+`suspendedUntil` (only `monthly_limit`), `owner`, `spentUsd`, `allowanceUsd` (the allowance actually used),
+`allowanceSource` (`plan` or `override`), `checkedAt`.
+
+## Per-tenant allowance override (admin only)
+
+An admin can give one customer a bigger or smaller allowance than the plan's, for example a goodwill top-up, a
+reduced allowance, or a tiny one on a throwaway tenant to check that the gateway answers 402 without spending the real amount.
+The platform-wide chart values stay untouched, so no other tenant is affected.
+
+Source: the ConfigMap `krateo-system/tenant-credit-allowances`, one key per tenant, value a USD amount:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-credit-allowances
+  namespace: krateo-system
+data:
+  tenant-zz-example: "0.05"
+```
+
+* **Key = the owner**, the namespace label `krateo.io/tenant-user`: the same identity the reaper reads the spend
+  under and the chart renders as `owner` on the gateway key. It is not the namespace name (unlike `tenant-plans`).
+  The override therefore applies to every namespace of that owner, as the spend does. A ConfigMap key may only hold
+  letters, digits, `-`, `_` and `.`: an owner outside that alphabet cannot be keyed.
+* **Value** = a non-negative decimal USD string (`"0.05"`, `"25"`, `"0"`). It **replaces** the plan's allowance for that
+  owner. The window stays the plan's: the lifetime for a trial, the anniversary month for standard. `"0"` suspends at any spend.
+  An override does not meter a plan that is not metered.
+* **Admin only.** The reaper reads only this ConfigMap in krateo-system, which tenants cannot write. Nothing a tenant can edit
+  (composition values, namespace annotations they own) is read.
+* **Garbage fails closed.** An entry that is empty, negative, signed, not a plain decimal (`abc`, `1e3`, `nan`, `inf`,
+  `1,5`) is ignored: the reaper logs `WARN tenant <owner>: ignoring its entry in tenant-credit-allowances ...` (it
+  names the tenant, never the value) and the plan allowance applies. Garbage is never read as 0 (that would suspend a customer)
+  nor as unlimited.
+* **No ConfigMap** means no overrides, and is not an error. The reaper's Role already grants `get` on ConfigMaps in
+  krateo-system (it reads `tenant-plans` the same way), so the feature needs no new RBAC.
+* **Effect.** The next reaper pass writes the effective `allowanceUsd` and `allowanceSource: override` into `llm-credit-state`.
+  The child `tenant-trial` ConfigMap copies `allowanceUsd` from the state, so the tenant sees the effective allowance.
+  Deleting the entry puts the plan allowance back on the next pass; a tenant suspended only by a low override is restored then.
+  A change reaches the key within one reaper interval plus one composition resync, as for any state change
+  (see [How fast a change reaches the key](#how-fast-a-change-reaches-the-key)).
 
 ## Failure behaviour
 
-* **Reaper, fail closed.** If ClickHouse cannot be read, nobody is suspended and nobody is restored: the entries
-  stay as they are, the reaper logs `spend unknown` and writes the Event `LLMCreditSpendUnavailable`.
-  Other Events: `LLMCreditSuspended`, `LLMCreditRestored`, `LLMCreditUnpricedUsage` (gateway rows with no `cost_usd`
-  are not counted, so a gateway that stops logging cost is visible rather than reading as zero spend).
+* **Reaper, fail closed.** If the spend cannot be read, nobody is suspended and nobody is restored: the entry stays
+  exactly as it was (a suspension is neither added nor lifted), the reaper logs `spend unknown`, counts
+  `reaper_spend_read_errors_total{code}` and writes the Event `LLMCreditSpendUnavailable`. An error is never treated as
+  zero spend. "Cannot be read" is: any answer other than 200 (`code` is the HTTP status: `401` no or unknown token,
+  `403` not a listed reader or not for this metric, `409` mixed units, `400`, `5xx`), a unit other than USD (`code="unit"`),
+  an unreadable body (`body`), showback unreachable (`network`), an unreadable or empty token file (`token`) or no URL
+  (`config`). Other Events: `LLMCreditSuspended` and `LLMCreditRestored`.
+* **Metric.** `reaper_spend_read_errors_total{code}` is a counter served on `:9102/metrics` of the reaper pod while
+  `credits.enabled` (`credits.metricsPort`). It counts one error per tenant read and resets when the pod restarts.
 * **Chart, fail open.** A missing ConfigMap, a missing entry, an unparsable entry or an unknown reason renders an
   active key. That is safe only because the reaper fails closed upstream.
 * `dryRun` is honoured: the pass logs the decisions and writes nothing.
@@ -68,12 +114,64 @@ The composition's controller re-renders the chart on every resync, `COMPOSITION_
 `lookup` sees the live ConfigMap). A change to `llm-credit-state` does not trigger it: expect up to one reaper
 interval (default 5 minutes) plus one resync (default 3 minutes) before the gateway sees a change.
 
-## ClickHouse access
+## Spend source: the usage ledger
 
-`credits.clickhouse.credentialsSecret.name` names a Secret in the release namespace with keys `username` and
-`password` for a user with `SELECT` on `default.otel_logs` only (default name
-`clickhouse-credit-enforcer-credentials`; the observability chart must create it). The Secret reference is
-optional, so a missing Secret keeps the reaper's teardown running and the credit pass fails closed.
+The gateway log (`otel_logs`) keeps 7 days, which cannot answer a lifetime or a monthly cap, so spend is read from
+showback (**>= 0.4.0**), which keeps usage. Per tenant, per pass, ONE call:
+
+```
+GET <credits.showback.url>/v1/usage/sum?tenant=<owner>&metric=llm_cost_usd&source=gateway&from=<RFC 3339>&to=<RFC 3339>
+Authorization: Bearer <projected ServiceAccount token, audience showback>
+```
+
+showback sums the raw ledger: a record counts when its window start lies in `[from, to)`, duplicates are removed
+(FINAL), rows with no price are counted, the range is at most 400 days, and a mix of units is a 409. The reaper uses the
+`quantity` of the answer, whose `unit` must be USD (compared ignoring case: showback documents `usd`). A range with no records at all
+answers `records: 0`, `quantity: 0` and an empty unit: that is a verified zero, not a unit error. The owner is the namespace label `krateo.io/tenant-user`, the
+same one the chart renders as `owner` on the key; a tenant namespace without it is skipped with a log line, not metered.
+
+### Authentication: the `auth.readers` entry
+
+showback validates the bearer with a TokenReview and only serves a caller listed in its `auth.readers`. The reaper
+mounts a projected ServiceAccount token with audience `showback` (`serviceAccountToken`, 1 hour, refreshed by the kubelet)
+and reads it again on every call. The platform must add this entry to showback's values **before** enabling credits:
+
+```yaml
+auth:
+  readers:
+    - user: system:serviceaccount:krateo-system:trial-reaper
+      metrics: [llm_cost_usd]
+```
+
+The ServiceAccount is `trial-reaper` in the namespace the chart is installed in (`krateo-system` in the install
+command of [trial-lifecycle](trial-lifecycle.md); use the actual release namespace otherwise). Without the entry every
+read is 403, nothing is suspended and `reaper_spend_read_errors_total{code="403"}` climbs.
+
+### Windows
+
+The ledger holds one record per 5-minute window and showback counts a window by its START. Every boundary the reaper
+sends is therefore aligned to a 5-minute ledger boundary, and only whole windows are read (a UTC time of day, never a date):
+
+| Boundary | Rule | Why |
+|---|---|---|
+| trial `from` | the signup instant (namespace `creationTimestamp`), **floored** to 5 minutes: signup at 09:32 reads from 09:30 | the partial window that contains the signup is counted. That cannot overcount: the tenant's key does not exist before the signup, so nothing was spent in that window before it |
+| standard window start and end | the signup instant's day of month and time of day, each boundary **floored** to 5 minutes; the day is clamped to the month's last day and always computed from the original day (signed up on Jan 31: Jan 31, Feb 28 (29), Mar 31, never drifting to the 28th) | the end of one window and the start of the next are the same computed instant, so no ledger window falls between two windows or into both |
+| upgrade to standard | the upgrade instant **ceiled** to the next 5 minutes: an upgrade at 09:32 starts the window at 09:35; the window still ends at the next signup anniversary, which stays anchored on signup | ceiled, not floored, so no ledger window counts toward both plans. The partial window between the upgrade and the boundary counts toward neither: it favours the customer by at most 5 minutes |
+| `to` | `now` **floored** to 5 minutes | the window still filling is not read yet |
+
+When `from >= to` (an upgrade within the last minutes) the spend is zero and no call is made.
+
+### Limits
+
+- **Spend is per owner.** A user with two namespaces has the same spend counted for both entries.
+- **Lag.** The ledger trails the gateway by the observability pipeline, and the current 5-minute window is not read until it
+  closes, so the state trails real spend by that plus the reaper interval. A tenant can overspend by what it spends in that time.
+- **400 days.** A window longer than showback's 400-day limit is answered with an error, so it is never silently
+  truncated: a trial lives far shorter than that, and a standard window is one month.
+- **Spend before the ledger existed is not counted.** A tenant that spent before observability began writing
+  `gateway` records starts from zero.
+- **Unpriced usage is counted.** The raw read does not need a price period, unlike the daily rollups: no price
+  configuration is required for the cap to work.
 
 ## What the tenant sees
 

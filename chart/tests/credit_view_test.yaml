@@ -36,6 +36,8 @@ kubernetesProvider:
       data:
         tenant-acme: '{"plan":"trial","state":"suspended","reason":"trial_exhausted","spentUsd":7.6,"allowanceUsd":7.5,"windowEnd":null}'
         tenant-globex: '{"plan":"standard","state":"suspended","reason":"monthly_limit","spentUsd":41,"allowanceUsd":40,"windowEnd":"2026-12-12T09:30:00Z","suspendedUntil":"2026-12-12T09:30:00Z"}'
+        tenant-ovr: '{"plan":"trial","state":"suspended","reason":"trial_exhausted","spentUsd":0.06,"allowanceUsd":0.05,"allowanceSource":"override","windowEnd":null}'
+        tenant-zero: '{"plan":"trial","state":"suspended","reason":"trial_exhausted","spentUsd":0,"allowanceUsd":0,"allowanceSource":"override","windowEnd":null}'
         tenant-ok: '{"plan":"standard","state":"active","spentUsd":3,"allowanceUsd":40,"windowEnd":"2026-12-12T09:30:00Z"}'
 tests:
   - it: a suspended trial sees the reason and the allowance, no end
@@ -68,3 +70,19 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: tenant-trial'}
+
+  - it: an admin allowance override is what the tenant sees as its allowance
+    release: {name: ovr, namespace: tenant-ovr}
+    set: {instanceName: ovr}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'creditAllowanceUsd: "0.05"'}
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'creditReason: "trial_exhausted"'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'allowanceSource|override'}
+
+  - it: an override of 0 is shown as 0, not dropped
+    release: {name: zero, namespace: tenant-zero}
+    set: {instanceName: zero}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'creditAllowanceUsd: "0"'}
