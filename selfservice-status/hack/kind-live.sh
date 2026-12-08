@@ -61,6 +61,7 @@ diag() {
   for d in snowplow authn core-provider; do echo "---- logs $d"; K -n "$ns" logs "deploy/$d" --tail=60 2>&1 || true; done
   for d in $(K -n "$ns" get deploy -o name 2>/dev/null | grep -E 'fixture|vcluster' || true); do echo "---- logs $d"; K -n "$ns" logs "$d" --tail=60 2>&1 || true; done
   K -n "$tenant" get pods --show-labels 2>&1 || true
+  echo '---- vcluster syncer logs'; K -n "$tenant" logs statefulset/ci-child --tail=80 2>&1 || true
   K -n "$tenant" get pods,events 2>&1 | tail -60 || true
 }
 cleanup() {
@@ -373,8 +374,8 @@ check "4a. the portal stage is intact (one HTTPRoute of this composition)" "$(st
 # ---------------------------------------------------------------------------------------------------------------
 log "3. the vcluster syncs the stand-in pods with the labels the stage selects on"
 host_pods() { K -n "$tenant" get pods -l "vcluster.loft.sh/managed-by=$vc" -o json; }
-three_pods() { host_pods | jq -e '[.items[] | .metadata.labels["app.kubernetes.io/name"]] | sort == ["authn","frontend","snowplow"]' >/dev/null || { K -n "$tenant" get pods --show-labels; return 1; }; }
-poll "3. three pods labelled vcluster.loft.sh/managed-by=$vc and app.kubernetes.io/name appear on the host" 900 three_pods
+three_pods() { host_pods | jq -e '[.items[] | .metadata.labels["app.kubernetes.io/name"] | select(. != null)] | sort == ["authn","frontend","snowplow"]' >/dev/null || { K -n "$tenant" get pods --show-labels; return 1; }; }
+poll "3. three pods labelled vcluster.loft.sh/managed-by=$vc and app.kubernetes.io/name appear on the host (the vcluster DNS pod carries managed-by only, and is not counted)" 300 three_pods
 host_pods | jq -c '[.items[] | {n: .metadata.labels["app.kubernetes.io/name"], phase: .status.phase, ready: ([.status.conditions[]? | select(.type == "Ready") | .status] | first)}]'
 # positive counterpart of the managed-by selector: a different release name selects nothing
 check "3. planted control: another managed-by value selects no pod" \
