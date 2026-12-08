@@ -1,0 +1,76 @@
+{
+  "childPods": {
+    "kind": "PodList",
+    "items": [
+      {
+        "metadata": {
+          "name": "frontend-x",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "frontend",
+            "vcluster.loft.sh/managed-by": "acme"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "True"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "authn-x",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "authn",
+            "vcluster.loft.sh/managed-by": "acme"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "False"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "snowplow-x",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "snowplow",
+            "vcluster.loft.sh/managed-by": "acme"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "False"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

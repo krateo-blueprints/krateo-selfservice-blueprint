@@ -1,0 +1,447 @@
+#!/usr/bin/env bash
+# Live test of the selfservice-status child-readiness stages (vcluster, childPods) against the real components,
+# on a throw-away kind cluster that this script creates, checks and deletes (trap, so also on failure).
+#
+# Real, at the versions the platform installer pins for the child (installer 0.3.738, the pin chart/values.yaml
+# declares): snowplow and snowplow-crds 1.12.87, authn and authn-crds 0.59.0, core-provider and
+# core-provider-crds 2.13.144. Real vcluster: loft/vcluster chart 0.36.0 (the chart README and
+# docs/usage.md pin it), installed by core-provider from a `vcluster` CompositionDefinition, exactly as on the
+# platform.
+#
+# Stand-ins, said plainly:
+#   * The composition is a fixture chart (written below), not selfservice-krateo: it renders what the stages read
+#     (one Vcluster CR carrying krateo.io/release-name, one portal HTTPRoute) and nothing else. The real chart needs
+#     the platform ConfigMap, Keycloak and the whole child installer.
+#   * The child "portal" is three Deployments named and labelled like frontend, authn and snowplow, run INSIDE the
+#     real vcluster (delivered through the Vcluster CR's init manifests). Their readiness probe is a file, so the
+#     script can make a pod NotReady and Ready again on the host without a kubeconfig of the vcluster.
+#
+# What it asserts, and each negative has its positive counterpart:
+#   1. snowplow's gojq gives the same {name} / {ready, components, message} as jq 1.7 for every fixture of
+#      tests/filters.sh and for the health expression (POST /jq), with a planted mutated filter that must differ.
+#   2. GET /rbac answers 200 for selfservice-status (and 422 for a planted RESTAction with an unknown dependency),
+#      the CompositionDefinition reports no cluster-wide apiRef grant and the composition's namespace, and the
+#      generated grants are namespaced Roles (a member of the composition's group can list pods there, cannot
+#      list pods elsewhere, cannot read secrets).
+#   3. The synced pods carry vcluster.loft.sh/managed-by=<release name> and app.kubernetes.io/name, the Vcluster CR
+#      carries krateo.io/composition-id = the composition's uid, and a real Ready condition.
+#   4. Transitions through snowplow /call and through the composition's status.health: no pods, then all Ready,
+#      then one NotReady, then Ready again, with ready:true only when all three are Ready.
+#
+# Needs kind, kubectl, helm, docker, jq, yq (mikefarah v4), curl and openssl on PATH.
+# Env: KIND_NODE_IMAGE (default kindest/node:v1.36.4).
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+node_image="${KIND_NODE_IMAGE:-kindest/node:v1.36.4}"
+cluster="child-ready-e2e-$$"
+work="$(mktemp -d)"; kc="$work/kubeconfig"
+pids=()
+SNOWPLOW_VERSION=1.12.87
+AUTHN_VERSION=0.59.0
+CORE_PROVIDER_VERSION=2.13.144
+VCLUSTER_VERSION=0.36.0
+GATEWAY_API_VERSION=v1.3.0
+ocirepo=oci://ghcr.io/krateo-platformops/charts
+ns=krateo-system
+tenant=tenant-ci
+img_busybox=public.ecr.aws/docker/library/busybox:1.37
+img_nginx=public.ecr.aws/docker/library/nginx:1.27-alpine
+
+K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
+H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
+log() { printf '\n== %s\n' "$*"; }
+fail() { echo "FAIL: $*"; exit 1; }
+
+diag() {
+  echo; echo "######## diagnostics"
+  K get pods -A -o wide 2>&1 | sed -n 1,80p || true
+  K -n "$ns" get compositiondefinitions.core.krateo.io -o yaml 2>&1 | sed -n 1,260p || true
+  K get childreadinessfixtures.composition.krateo.io -A -o yaml 2>&1 | sed -n 1,120p || true
+  K get vclusters.composition.krateo.io -A -o yaml 2>&1 | sed -n 1,80p || true
+  for d in snowplow authn core-provider; do echo "---- logs $d"; K -n "$ns" logs "deploy/$d" --tail=60 2>&1 || true; done
+  for d in $(K -n "$ns" get deploy -o name 2>/dev/null | grep -E 'fixture|vcluster' || true); do echo "---- logs $d"; K -n "$ns" logs "$d" --tail=60 2>&1 || true; done
+  K -n "$tenant" get pods --show-labels 2>&1 || true
+  echo '---- vcluster syncer logs'; K -n "$tenant" logs statefulset/ci-child --tail=80 2>&1 || true
+  K -n "$tenant" get pods,events 2>&1 | tail -60 || true
+}
+cleanup() {
+  rc=$?
+  [ "$rc" -eq 0 ] || diag
+  for p in "${pids[@]:-}"; do [ -n "$p" ] && kill "$p" >/dev/null 2>&1 || true; done
+  kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+# poll <description> <timeout seconds> <command...>: succeeds when the command does; prints the last output on timeout.
+poll() {
+  local what="$1" limit="$2"; shift 2
+  local end=$((SECONDS + limit)) out=""
+  while :; do
+    if out="$("$@" 2>&1)"; then echo "ok   $what"; return 0; fi
+    [ "$SECONDS" -lt "$end" ] || { echo "FAIL $what (timeout ${limit}s); last output:"; echo "$out" | tail -30; return 1; }
+    sleep 3
+  done
+}
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "     want: $3"; echo "     got:  $2"; exit 1; fi; }
+
+# ---------------------------------------------------------------------------------------------------------------
+log "kind cluster $cluster ($node_image)"
+kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" --wait 180s
+K create namespace "$ns"
+K apply --server-side -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml" >/dev/null
+
+log "authn $AUTHN_VERSION (real: issues the JWTs snowplow validates)"
+H install authn-crds "$ocirepo/authn-crds" --version "$AUTHN_VERSION" -n "$ns" --wait
+openssl genrsa 2048 2>/dev/null | K -n "$ns" create secret generic authn-jwt-signing-key --from-file=private.pem=/dev/stdin >/dev/null
+H install authn "$ocirepo/authn" --version "$AUTHN_VERSION" -n "$ns" --wait --timeout 5m \
+  --set-string env.OTEL_ENABLED=false --set internal.networkPolicy.enabled=false --set image.pullPolicy=IfNotPresent
+
+log "snowplow $SNOWPLOW_VERSION"
+H install snowplow-crds "$ocirepo/snowplow-crds" --version "$SNOWPLOW_VERSION" -n "$ns" --wait
+H install snowplow "$ocirepo/snowplow" --version "$SNOWPLOW_VERSION" -n "$ns" --wait --timeout 10m \
+  --set service.type=ClusterIP --set image.pullPolicy=IfNotPresent --set-string env.OTEL_ENABLED=false \
+  --set resources.requests.cpu=100m --set resources.requests.memory=256Mi \
+  --set resources.limits.cpu=2 --set resources.limits.memory=2Gi
+
+log "core-provider $CORE_PROVIDER_VERSION"
+H install core-provider-crds "$ocirepo/core-provider-crds" --version "$CORE_PROVIDER_VERSION" -n "$ns" --wait
+H install core-provider "$ocirepo/core-provider" --version "$CORE_PROVIDER_VERSION" -n "$ns" --wait --timeout 10m \
+  --set chartInspector.replicaCount=1 --set chartInspector.podDisruptionBudget.enabled=false \
+  --set chartInspector.resources.requests.cpu=100m --set chartInspector.resources.requests.memory=128Mi \
+  --set resources.requests.cpu=100m --set resources.requests.memory=256Mi \
+  --set cdc.pool.default.resources.requests.cpu=50m --set cdc.pool.default.resources.requests.memory=256Mi \
+  --set cdc.resyncInterval=30s
+
+log "vcluster $VCLUSTER_VERSION CompositionDefinition (real: generates the Vcluster CRD and its controller)"
+K apply -f - <<EOF
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata: {name: vcluster, namespace: $ns}
+spec:
+  chart: {url: https://charts.loft.sh, repo: vcluster, version: "$VCLUSTER_VERSION"}
+EOF
+poll "vcluster CompositionDefinition Ready" 600 K -n "$ns" wait --for=condition=Ready compositiondefinition/vcluster --timeout=10s
+K get crd vclusters.composition.krateo.io -o jsonpath='{.spec.versions[*].name}{"\n"}'
+
+log "selfservice-status (the chart under test)"
+cp -R "$here" "$work/selfservice-status"; rm -rf "$work/selfservice-status/hack"
+sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/selfservice-status/Chart.yaml"
+H install selfservice-status "$work/selfservice-status" -n "$ns"
+
+# ---------------------------------------------------------------------------------------------------------------
+log "fixture composition chart and its in-cluster chart repository"
+fx="$work/fixture/child-readiness-fixture"; mkdir -p "$fx/templates"
+cat > "$fx/Chart.yaml" <<'EOF'
+apiVersion: v2
+name: child-readiness-fixture
+description: CI stand-in for selfservice-krateo, rendering only what the selfservice-status stages read.
+type: application
+version: 0.1.0
+EOF
+cat > "$fx/values.yaml" <<'EOF'
+global:
+  compositionName: ""
+instanceName: ci-child
+EOF
+cat > "$fx/values.schema.json" <<'EOF'
+{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","additionalProperties":false,
+ "required":["instanceName"],
+ "properties":{
+  "global":{"type":"object","additionalProperties":true},
+  "instanceName":{"type":"string","pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$","maxLength":40}}}
+EOF
+cat > "$fx/templates/vcluster.yaml" <<EOF
+apiVersion: composition.krateo.io/v${VCLUSTER_VERSION//./-}
+kind: Vcluster
+metadata:
+  name: {{ .Values.instanceName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    # as the real chart does: pins the vcluster Helm release name, so synced pods are managed-by=<instanceName>
+    krateo.io/release-name: {{ .Values.instanceName }}
+spec:
+  telemetry: {enabled: false}
+  controlPlane:
+    statefulSet:
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {memory: 2Gi}
+  experimental:
+    deploy:
+      vcluster:
+        manifests: |
+          {{- range \$n := list "frontend" "authn" "snowplow" }}
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: {{ \$n }}
+            namespace: default
+          spec:
+            replicas: 1
+            selector: {matchLabels: {app.kubernetes.io/name: {{ \$n }}}}
+            template:
+              metadata:
+                labels: {app.kubernetes.io/name: {{ \$n }}}
+              spec:
+                containers:
+                  - name: c
+                    image: ${img_busybox}
+                    command: ["sh", "-c", "sleep 1d"]
+                    resources: {requests: {cpu: 10m, memory: 16Mi}}
+                    # Ready only while /tmp/ready exists: the script removes and restores it.
+                    readinessProbe:
+                      exec: {command: ["test", "-f", "/tmp/ready"]}
+                      periodSeconds: 2
+                      failureThreshold: 1
+          {{- end }}
+EOF
+cat > "$fx/templates/httproute.yaml" <<'EOF'
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ .Values.instanceName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    krateo.io/portal-route: "true"
+spec:
+  hostnames: ["{{ .Values.instanceName }}.example.test"]
+  rules:
+    - backendRefs:
+        - name: nothing
+          port: 80
+EOF
+helm lint "$fx" >/dev/null
+mkdir -p "$work/repo"
+helm package "$fx" -d "$work/repo" >/dev/null
+helm repo index "$work/repo" --url "http://fixture-repo.$ns.svc.cluster.local"
+K -n "$ns" create configmap fixture-repo --from-file="$work/repo/index.yaml" --from-file="$work/repo/child-readiness-fixture-0.1.0.tgz" >/dev/null
+K apply -f - <<EOF >/dev/null
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: fixture-repo, namespace: $ns}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: fixture-repo}}
+  template:
+    metadata: {labels: {app: fixture-repo}}
+    spec:
+      containers:
+        - name: nginx
+          image: $img_nginx
+          volumeMounts: [{name: repo, mountPath: /usr/share/nginx/html}]
+      volumes: [{name: repo, configMap: {name: fixture-repo}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: fixture-repo, namespace: $ns}
+spec:
+  selector: {app: fixture-repo}
+  ports: [{port: 80, targetPort: 80}]
+EOF
+K -n "$ns" rollout status deploy/fixture-repo --timeout=3m
+
+log "fixture CompositionDefinition: apiRef selfservice-status, and the health entry exactly as docs/child-readiness.md gives it"
+# The entry is lifted from the doc, not retyped: the first ```yaml block that starts with statusDataTemplate.
+awk '/^```yaml$/{blk=""; inb=1; next} /^```$/{ if(inb && blk ~ /^statusDataTemplate:/){printf "%s", blk; exit} inb=0 } inb{blk=blk $0 "\n"}' \
+  "$here/../docs/child-readiness.md" > "$work/entry.yaml"
+[ -s "$work/entry.yaml" ] || fail "no statusDataTemplate entry found in docs/child-readiness.md"
+yq -o=json '.' "$work/entry.yaml" > "$work/entry.json"
+jq -n --argjson e "$(cat "$work/entry.json")" --arg ns "$ns" '{
+  apiVersion: "core.krateo.io/v1alpha1", kind: "CompositionDefinition",
+  metadata: {name: "child-readiness-fixture", namespace: $ns},
+  spec: ({chart: {url: ("http://fixture-repo." + $ns + ".svc.cluster.local"), repo: "child-readiness-fixture", version: "0.1.0"},
+          apiRef: {name: "selfservice-status", namespace: $ns}} + $e)}' | K apply -f - >/dev/null
+poll "fixture CompositionDefinition Ready" 600 K -n "$ns" wait --for=condition=Ready compositiondefinition/child-readiness-fixture --timeout=10s
+K -n "$ns" get compositiondefinition child-readiness-fixture -o json | jq -c '{conditions: [.status.conditions[] | {type, status, reason}], apiRefRBAC: .status.apiRefRBAC}'
+check "2a. no ApiRefRBACComplete=False on the definition (the stages did not make /rbac answer 422)" \
+  "$(K -n "$ns" get compositiondefinition child-readiness-fixture -o json | jq -r '[.status.conditions[] | select(.type == "ApiRefRBACComplete")] | map(.status) | if length == 0 then "absent" else .[0] end')" "True"
+crd_kind="$(K get crd -o json | jq -r '.items[] | select(.spec.group == "composition.krateo.io" and .spec.names.kind == "ChildReadinessFixture") | .spec.names.plural')"
+[ -n "$crd_kind" ] || fail "no ChildReadinessFixture CRD generated"
+
+# ---------------------------------------------------------------------------------------------------------------
+log "a caller for snowplow: an authn ServiceAccount mapping in the composition's own group (no hand-written RBAC)"
+group="$(K -n "$ns" get serviceaccounts.serviceaccount.authn.krateo.io -o json \
+  | jq -r '[.items[] | .spec.groups[]? | select(test("krateo:cdc:.*childreadinessfixture"))] | first // empty')"
+[ -n "$group" ] || { K -n "$ns" get serviceaccounts.serviceaccount.authn.krateo.io -o yaml | sed -n 1,80p; fail "no authn mapping for the fixture's controller group"; }
+echo "composition group: $group"
+K -n "$ns" create serviceaccount ci-probe >/dev/null
+K apply -f - <<EOF >/dev/null
+apiVersion: serviceaccount.authn.krateo.io/v1alpha1
+kind: ServiceAccount
+metadata: {name: ci-probe, namespace: $ns}
+spec:
+  serviceAccountRef: {namespace: $ns, name: ci-probe}
+  groups: ["$group"]
+  displayName: ci probe
+EOF
+K -n "$ns" port-forward svc/authn 18082:8082 >"$work/pf-authn.log" 2>&1 & pids+=($!)
+K -n "$ns" port-forward svc/snowplow 18081:8081 >"$work/pf-snowplow.log" 2>&1 & pids+=($!)
+poll "authn answers" 60 curl -fsS http://127.0.0.1:18082/health
+poll "snowplow answers" 60 curl -fsS http://127.0.0.1:18081/health
+jwtfile="$work/jwt"
+login() { # the JWT goes to a file: poll runs its command in a subshell
+  local sa t; sa="$(K -n "$ns" create token ci-probe --audience authn --duration 1h)"
+  t="$(curl -fsS -X POST -H "Authorization: Bearer $sa" -H 'Accept: application/json' http://127.0.0.1:18082/serviceaccount/login | jq -r .accessToken)"
+  [ -n "$t" ] && [ "$t" != null ] || return 1
+  printf '%s' "$t" > "$jwtfile"
+}
+poll "authn login for ci-probe" 120 login
+sp() { if [ -n "$(find "$jwtfile" -mmin +15)" ]; then login; fi; curl -sS -H "Authorization: Bearer $(cat "$jwtfile")" "$@"; }
+
+# ---------------------------------------------------------------------------------------------------------------
+log "1. snowplow gojq == jq 1.7 on the unit-test fixtures"
+helm template selfservice-status "$work/selfservice-status" -n "$ns" > "$work/rendered.yaml"
+stage_filter() { yq ".spec.api[] | select(.name == \"$1\") | .filter" "$work/rendered.yaml"; }
+vcluster_filter="$(stage_filter vcluster)"; pods_filter="$(stage_filter childPods)"
+[ -n "$vcluster_filter" ] && [ -n "$pods_filter" ] || fail "stage filters did not render"
+fixtures="$here/tests/fixtures"
+sp_jq() { # query data-file -> compact sorted output of snowplow's evaluation
+  jq -n --arg q "$1" --slurpfile d "$2" '{query: $q, data: $d[0]}' | sp -X POST -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:18081/jq | jq -S -c .
+}
+local_jq() { jq -S -c "$1" "$2"; }
+for f in vcluster-one vcluster-no-release-label vcluster-none; do
+  check "1. vcluster filter, $f" "$(sp_jq "$vcluster_filter" "$fixtures/$f.json")" "$(local_jq "$vcluster_filter" "$fixtures/$f.json")"
+done
+for f in pods-all-ready pods-frontend-missing pods-snowplow-notready pods-authn-and-snowplow-notready pods-none pods-rollout-ignores-dead-pods pods-one-of-two-replicas-notready; do
+  check "1. childPods filter, $f" "$(sp_jq "$pods_filter" "$fixtures/$f.json")" "$(local_jq "$pods_filter" "$fixtures/$f.json")"
+done
+# Planted control: a filter with one condition flipped must give a different answer, or the comparison above is blind.
+mutated="${pods_filter/deletionTimestamp == null/deletionTimestamp != null}"
+[ "$mutated" != "$pods_filter" ] || fail "the planted mutation did not change the filter"
+if [ "$(sp_jq "$mutated" "$fixtures/pods-rollout-ignores-dead-pods.json")" = "$(local_jq "$pods_filter" "$fixtures/pods-rollout-ignores-dead-pods.json")" ]; then fail "1. planted control: a mutated filter gave the same answer, the comparison cannot see a difference"; fi
+echo "ok   1. planted control: a mutated filter differs"
+expr="$(cat "$here/tests/health-expression.jq")"
+for p in pods-frontend-missing pods-all-ready pods-snowplow-notready; do
+  data="$work/health-$p.json"
+  jq -nc --argjson v "$(local_jq "$vcluster_filter" "$fixtures/vcluster-one.json")" --argjson p "$(local_jq "$pods_filter" "$fixtures/$p.json")" \
+    '{status: {health: null}, api: {vcluster: $v, childPods: $p}}' > "$data"
+  check "1. health expression, $p" "$(sp_jq "$expr" "$data")" "$(local_jq "$expr" "$data")"
+done
+
+# ---------------------------------------------------------------------------------------------------------------
+log "2. GET /rbac: 200 for selfservice-status, 422 for a planted RESTAction"
+K apply -f - <<EOF >/dev/null
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata: {name: ci-control-unknown-dependency, namespace: $ns}
+spec:
+  api:
+    - name: a
+      dependsOn: {name: nosuchstage}
+      path: /api/v1/namespaces/default/pods
+EOF
+rbac() { # name -> prints "<http status>\n<body>"
+  sp -G -w '\n%{http_code}' --data-urlencode "apiRefName=$1" --data-urlencode "apiRefNamespace=$ns" \
+    --data-urlencode 'extras={"compositionNamespace":"tenant-ci","compositionId":"00000000-0000-0000-0000-000000000000"}' http://127.0.0.1:18081/rbac
+}
+out="$(rbac selfservice-status)"; code="$(tail -n1 <<<"$out")"; body="$(sed '$d' <<<"$out")"
+echo "$body" | jq -c '{restaction, rows: [.readSet[] | {group, version, resource, namespace, verb}]}'
+check "2. GET /rbac for selfservice-status answers 200" "$code" 200
+check "2. its read-set names pods, vclusters and httproutes, every row namespaced to the composition's namespace" \
+  "$(jq -r '[.readSet[] | select(.resource == "pods" or .resource == "vclusters" or .resource == "httproutes")] | (map(.resource) | unique | join(",")) + "/" + (map(.namespace) | unique | join(","))' <<<"$body")" \
+  "httproutes,pods,vclusters/tenant-ci"
+out="$(rbac ci-control-unknown-dependency)"
+check "2. planted control: a RESTAction with an unknown dependency answers 422 (so 200 above is not a blanket)" "$(tail -n1 <<<"$out")" 422
+
+# ---------------------------------------------------------------------------------------------------------------
+log "composition: create it, nothing in the child exists yet"
+K create namespace "$tenant" >/dev/null
+K apply -f - <<EOF >/dev/null
+apiVersion: composition.krateo.io/v0-1-0
+kind: ChildReadinessFixture
+metadata: {name: ci, namespace: $tenant}
+spec: {instanceName: ci-child}
+EOF
+vc=ci-child
+uid="$(K -n "$tenant" get "$crd_kind.composition.krateo.io" ci -o jsonpath='{.metadata.uid}')"
+extras="$(jq -nc --arg ns "$tenant" --arg id "$uid" '{compositionNamespace: $ns, compositionId: $id}')"
+api_call() { sp -fsG --data-urlencode 'apiVersion=templates.krateo.io/v1' --data-urlencode 'resource=restactions' \
+  --data-urlencode 'name=selfservice-status' --data-urlencode "namespace=$ns" --data-urlencode "extras=$extras" http://127.0.0.1:18081/call; }
+# The answer's stage outputs, whichever envelope /call wraps them in.
+stages() { api_call | jq -c 'if (.status | type) == "object" then .status else . end'; }
+child() { stages | jq -c .childPods; }
+
+poll "the Vcluster CR exists" 300 K -n "$tenant" get vclusters.composition.krateo.io "$vc"
+check "3. the Vcluster CR carries krateo.io/composition-id = the composition's uid" \
+  "$(K -n "$tenant" get vclusters.composition.krateo.io "$vc" -o jsonpath='{.metadata.labels.krateo\.io/composition-id}')" "$uid"
+state_none() { stages | jq -e --arg vc "$vc" '.vcluster.name == $vc and .childPods.ready == false and (.childPods.components | to_entries | all(.value == "Missing"))' >/dev/null; }
+poll "4a. not ready: vcluster found, no child pod yet (all three Missing)" 300 state_none
+stages | jq -c '{vcluster, childPods}'
+check "4a. the portal stage is intact (one HTTPRoute of this composition)" "$(stages | jq -r '.portal.items | length')" 1
+
+# ---------------------------------------------------------------------------------------------------------------
+log "3. the vcluster syncs the stand-in pods with the labels the stage selects on"
+host_pods() { K -n "$tenant" get pods -l "vcluster.loft.sh/managed-by=$vc" -o json; }
+three_pods() { host_pods | jq -e '[.items[] | .metadata.labels["app.kubernetes.io/name"] | select(. != null)] | sort == ["authn","frontend","snowplow"]' >/dev/null || { K -n "$tenant" get pods --show-labels; return 1; }; }
+poll "3. three pods labelled vcluster.loft.sh/managed-by=$vc and app.kubernetes.io/name appear on the host (the vcluster DNS pod carries managed-by only, and is not counted)" 300 three_pods
+host_pods | jq -c '[.items[] | {n: .metadata.labels["app.kubernetes.io/name"], phase: .status.phase, ready: ([.status.conditions[]? | select(.type == "Ready") | .status] | first)}]'
+# positive counterpart of the managed-by selector: a different release name selects nothing
+check "3. planted control: another managed-by value selects no pod" \
+  "$(K -n "$tenant" get pods -l 'vcluster.loft.sh/managed-by=nobody' -o json | jq '.items | length')" 0
+check "3. every synced pod has a Ready condition" "$(host_pods | jq '[.items[] | select(([.status.conditions[]? | .type] | index("Ready")) == null)] | length')" 0
+
+# live equality of snowplow's childPods with jq over the same pods
+live_equal() {
+  local mine theirs
+  mine="$(child | jq -S -c .)" || return 1
+  theirs="$(host_pods | jq '{childPods: .}' | jq -S -c "$pods_filter")" || return 1
+  [ "$mine" = "$theirs" ] || { echo "snowplow: $mine"; echo "jq:       $theirs"; return 1; }
+}
+child_is() { child | jq -e "$1" >/dev/null; }
+not_ready_all() { live_equal && child_is '.ready == false and (.components | to_entries | all(.value == "NotReady"))'; }
+poll "4b. not ready: pods exist, none Ready (probe file absent); snowplow == jq on the live pods" 300 not_ready_all
+child | jq -c .
+
+# ---------------------------------------------------------------------------------------------------------------
+log "4. the composition's status.health follows (Creating while the child is not Ready)"
+comp() { K -n "$tenant" get "$crd_kind.composition.krateo.io" ci -o json; }
+ready_cond() { comp | jq -r '[.status.conditions[]? | select(.type == "Ready")] | first | "\(.status)/\(.reason)/\(.message // "")"'; }
+health_creating() { ready_cond | grep -q '^False/Creating/child portal not ready: frontend is not Ready, authn is not Ready, snowplow is not Ready$'; }
+poll "4b. composition Ready=False/Creating naming all three pods" 600 health_creating
+ready_cond
+
+mk_ready()   { K -n "$tenant" exec "$1" -- touch /tmp/ready; }
+mk_unready() { K -n "$tenant" exec "$1" -- rm -f /tmp/ready; }
+pod_of() { host_pods | jq -r --arg n "$1" '.items[] | select(.metadata.labels["app.kubernetes.io/name"] == $n) | .metadata.name' | head -1; }
+for n in frontend authn snowplow; do poll "container of $n is up" 300 mk_ready "$(pod_of $n)"; done
+
+all_ready() { live_equal && child_is '.ready == true and (.components | to_entries | all(.value == "Ready")) and .message == "child frontend, authn and snowplow are Ready"'; }
+poll_ready() { poll "$1" 300 "$2"; }
+poll_ready "4c. ready: all three Ready, ready:true; snowplow == jq" all_ready
+child | jq -c .
+health_clear() { [ "$(comp | jq -c '.status.health // {}')" = '{}' ] && ready_cond | grep -q '^True/'; }
+poll "4c. composition status.health is {} and the composition is Ready=True" 600 health_clear
+ready_cond
+
+mk_unready "$(pod_of snowplow)"
+one_down() { live_equal && child_is '.ready == false and .components.snowplow == "NotReady" and .components.frontend == "Ready" and .components.authn == "Ready" and .message == "child portal not ready: snowplow is not Ready"'; }
+poll_ready "4d. not ready again: only snowplow NotReady, ready:false (no latch); snowplow == jq" one_down
+child | jq -c .
+snow_creating() { ready_cond | grep -q '^False/Creating/child portal not ready: snowplow is not Ready$'; }
+poll "4d. composition goes Ready=False/Creating naming snowplow" 600 snow_creating
+ready_cond
+
+mk_ready "$(pod_of snowplow)"
+poll_ready "4e. ready again after recovery; snowplow == jq" all_ready
+poll "4e. composition is Ready=True again, status.health {}" 600 health_clear
+
+# ---------------------------------------------------------------------------------------------------------------
+log "2. the generated grants are namespaced Roles in the composition's namespace"
+K -n "$ns" get compositiondefinition child-readiness-fixture -o json | jq -c .status.apiRefRBAC
+check "2. status.apiRefRBAC.clusterWide is empty" \
+  "$(K -n "$ns" get compositiondefinition child-readiness-fixture -o json | jq -c '(.status.apiRefRBAC.clusterWide // []) | length')" 0
+check "2. status.apiRefRBAC.namespaces contains the composition's namespace" \
+  "$(K -n "$ns" get compositiondefinition child-readiness-fixture -o json | jq -r --arg t "$tenant" '(.status.apiRefRBAC.namespaces // []) | index($t) != null')" true
+can() { K auth can-i "$@" --as ci-nobody --as-group "$group" 2>&1 || true; }
+check "2. a member of the composition's group can list pods in the composition's namespace"   "$(can list pods -n "$tenant")" yes
+check "2. ... and vclusters there"                                                            "$(can list vclusters.composition.krateo.io -n "$tenant")" yes
+check "2. ... and httproutes there"                                                           "$(can list httproutes.gateway.networking.k8s.io -n "$tenant")" yes
+check "2. planted control: ... but not pods in another namespace"                             "$(can list pods -n default)" no
+check "2. planted control: ... nor pods cluster-wide"                                         "$(can list pods -A)" no
+check "2. planted control: ... nor secrets in the composition's namespace"                   "$(can list secrets -n "$tenant")" no
+check "2. the same group reads the RESTAction (the cluster-scoped grant is observable, so the pods answers above are not blind)" \
+  "$(can get restactions.templates.krateo.io/selfservice-status -n "$ns")" yes
+
+log "all checks passed"

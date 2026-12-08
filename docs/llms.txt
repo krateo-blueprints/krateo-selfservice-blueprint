@@ -19,6 +19,7 @@ docs/blueprint-rollout.md: the blueprint-rollout platform chart: a Kyverno Valid
 docs/blueprint-sandbox.md: the blueprint-sandbox platform chart, first layer of the sandbox test: the request ConfigMap krateo-sandbox/run-<blueprint>, the stamped and confined run namespace, the runner Job (a stub for now), the write-back of last-test and tested-digest by Kyverno's background controller, teardown and TTL; the exact refusal messages, the closed list of Failed reasons, RBAC, what is a stub
 docs/tenant-capacity.md: the tenant-capacity platform chart: a Kyverno ValidatingPolicy that denies a SelfserviceKrateo CREATE at max-children (krateo-system/selfservice-platform); fail-closed, concurrency overshoot
 docs/user-layouts.md: the user-layouts platform chart: a Kyverno GeneratingPolicy (synchronize off, never deletes) that gives each human a dashboard-<sha256[:16]> ConfigMap with no data key, a Role scoped to it and a RoleBinding to the exact username; hash vectors
+docs/child-readiness.md: the selfservice-status child-pod stages, the health statusDataTemplate entry (live health, with its exact `schema`), core-provider projected-health semantics, apiRef RBAC scope
 docs/log.md: curated history — the k3k -> vcluster migration, SSO federation, step-up MFA, the one-namespace rule
 examples/tenant-krateo/README.md: a namespace-scoped SelfServiceKrateo CR provisioning one child Krateo with a tenant admin + OpenStack catalog
 examples/tenant-krateo/selfservicekrateo.yaml: the minimal CR (instanceName + childAdmin)

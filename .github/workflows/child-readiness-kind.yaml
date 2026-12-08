@@ -1,0 +1,39 @@
+name: child-readiness-kind
+
+# The child-readiness stages of selfservice-status, live (selfservice-status/hack/kind-live.sh): snowplow, authn and
+# core-provider at the versions the installer pin declares, and a real vcluster 0.36.0, on a disposable kind cluster
+# that the script creates, checks and deletes itself. The composition is a fixture chart and the child portal is three
+# stand-in Deployments inside the real vcluster; the script's header says exactly what is real and what is not.
+# A separate workflow rather than a lint job: release.yaml needs a green lint run on main, and a live run that needs
+# the network and a dozen images must not be able to hold a release.
+on:
+  pull_request:
+    paths:
+      - "selfservice-status/**"
+      - "docs/child-readiness.md"
+      - ".github/workflows/child-readiness-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Child readiness live run (selfservice-status/hack/kind-live.sh)
+        run: bash selfservice-status/hack/kind-live.sh
