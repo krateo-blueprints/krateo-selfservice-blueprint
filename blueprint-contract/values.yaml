@@ -1,0 +1,42 @@
+# Two policies, each with its own action. Audit reports a violation (PolicyReport, and the dry-run answer the portal
+# reads) and blocks nothing. Deny blocks the write. Enforcing is a separate, approved change, made once the platform
+# shows no violation in the reports.
+
+# The descriptor policy: a ConfigMap whose data key `blueprintContract.yaml` holds a blueprint's contract stanza (YAML).
+descriptor:
+  validationActions:
+    - Audit
+  # The label that marks a ConfigMap as a blueprint descriptor. A ConfigMap without it is never evaluated.
+  label: krateo.io/blueprint-descriptor
+
+# The blueprint record the registration policy binds a blueprint to: ConfigMap <prefix><blueprint name> in <namespace>, with
+# chart.url and chart.version (the blueprint rollout chart's recordPrefix and recordNamespace; keep them equal).
+record:
+  namespace: krateo-blueprint-records
+  prefix: blueprint-record-
+
+# The registration policy: a CompositionDefinition that carries the label krateo.io/blueprint-contract=true must have a
+# descriptor, the ConfigMap <name>-blueprint-descriptor in its own namespace (labelled with descriptor.label), that passes
+# the same rules as the descriptor policy, and a blueprint record naming the chart it installs.
+registration:
+  validationActions:
+    - Audit
+
+# The namespaces whose CompositionDefinitions the registration policy evaluates, and the only namespaces where Kyverno's
+# admission and reports controllers are granted ConfigMap read (a Role and a RoleBinding in each; the record
+# namespace gets one too). Empty means every
+# namespace, and the grant is a ClusterRole: Kyverno can then read every ConfigMap in the cluster.
+descriptorNamespaces: []
+
+# The service accounts of Kyverno's controllers, bound only when descriptorNamespaces is set.
+kyverno:
+  namespace: kyverno
+  admissionController: kyverno-admission-controller
+  reportsController: kyverno-reports-controller
+
+# Render the grants the policies need on Kyverno's controllers, as ClusterRoles Kyverno aggregates into its own
+# (rbac.kyverno.io/aggregate-to-*): read access to CompositionDefinitions (always) and to ConfigMaps (cluster-wide, or only in descriptorNamespaces) for the
+# admission and reports controllers.
+# Turn off when the Kyverno install values carry them.
+rbac:
+  aggregateToKyverno: true

@@ -1,0 +1,75 @@
+{{- /*
+Blueprint descriptor check (docs/blueprint-contract.md).
+
+One Kyverno ValidatingPolicy on CREATE and UPDATE of ConfigMaps labelled {{ .Values.descriptor.label }}=true. The ConfigMap
+data key `blueprintContract.yaml` holds the descriptor: the blueprint's contract stanza (YAML), as the blueprint chart
+publishes it. The policy checks what CEL can state exactly; the full contract schema stays with the validator that
+produces the document. The rules are in templates/_rules.tpl, shared with the registration policy.
+
+Rules, one validation each (every validation is evaluated, so one write can report several):
+  parse    blueprintContract.yaml is present and is one YAML mapping
+  version  the contract version is v2
+  sections every section of the contract is present
+  roles    roleMapping has at least one entry; each has a nativeRole, and a cmpRole that is one of the six predefined
+           roles or the name of a capability the same descriptor declares
+  caps     capabilities has at least one entry; each aggregateTo names only predefined roles
+  queue    ticketing.routing.queue is set (a ticket must never land unrouted)
+  usage    usage.metrics has at least one entry; names are lowercase dotted or underscored words, unique; kind is
+           gauge, counter or capacity; unit is set
+  health   a health source of type endpoint names an https endpoint
+
+YAML that does not parse is an evaluation error, not a rule failure; it is reported as an error result.
+Audit by default: nothing is blocked. Reads nothing from the cluster, so Kyverno's controllers need no extra grant
+for this policy.
+*/}}
+{{- $deny := has "Deny" .Values.descriptor.validationActions }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-blueprint-descriptor
+  annotations:
+    policies.kyverno.io/title: Blueprint descriptor
+    policies.kyverno.io/description: >-
+      Checks a blueprint descriptor (a ConfigMap labelled {{ .Values.descriptor.label }}=true whose blueprintContract.yaml
+      holds the blueprint contract): the contract version, every section, a role mapping onto known roles,
+      aggregation only into the predefined roles, a ticket queue, and well-formed usage metrics.
+spec:
+  validationActions: {{ .Values.descriptor.validationActions | toJson }}
+  failurePolicy: {{ ternary "Fail" "Ignore" $deny }}
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: true
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    # Scoped at the webhook: only labelled ConfigMaps (in descriptorNamespaces, when set) ever reach Kyverno.
+    objectSelector:
+      matchLabels:
+        {{ .Values.descriptor.label }}: "true"
+{{- if .Values.descriptorNamespaces }}
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ .Values.descriptorNamespaces | toJson }}
+{{- end }}
+  matchConditions:
+    - name: is-descriptor
+      expression: >-
+        has(object.metadata.labels) && '{{ .Values.descriptor.label }}' in object.metadata.labels &&
+        object.metadata.labels['{{ .Values.descriptor.label }}'] == 'true'
+  variables:
+    - name: raw
+      expression: >-
+        has(object.data) && 'blueprintContract.yaml' in object.data ? object.data['blueprintContract.yaml'] : ''
+{{- include "blueprint-contract.variables" . }}
+  validations:
+{{- include "blueprint-contract.validations" . }}
