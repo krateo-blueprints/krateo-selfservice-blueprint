@@ -1,0 +1,55 @@
+# The real runner, live (blueprint-sandbox/hack/kind-l3.sh): the runner image built here from blueprint-sandbox-runner/Dockerfile
+# (loaded into a disposable kind cluster, never pushed) installing real test charts served by digest from a registry pod, with
+# Kyverno 3.9.2, blueprint-rollout from the registry and the platform's ClickHouse fixture. Passed (install-only), Passed (adapter
+# rows planted), Failed (never Ready), a preflight refusal, and the teardown after each. Not run on a developer machine.
+name: blueprint-sandbox-runner-live
+
+on:
+  pull_request:
+    paths:
+      - "blueprint-sandbox/**"
+      - "blueprint-sandbox-runner/**"
+      - ".github/workflows/blueprint-sandbox-runner-live.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-runner-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FIXTURE_SHA: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
+      CLICKHOUSE_IMAGE: clickhouse/clickhouse-server:26.10.3.7
+      # A local repository name: the image is loaded into kind, never pulled or pushed.
+      RUNNER_REPO: bpsbx-runner-real
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout the ClickHouse fixture at its pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: krateo-platformops/observability
+          ref: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
+          path: observability-fixture
+          sparse-checkout: tests/fixtures/sandbox-verdict-clickhouse
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Build the real runner image (not pushed)
+        run: |
+          set -euo pipefail
+          [ "$(git -C observability-fixture rev-parse HEAD)" = "${FIXTURE_SHA}" ] || { echo "::error::the fixture is not at ${FIXTURE_SHA}"; exit 1; }
+          docker build -t "${RUNNER_REPO}:0.0.0-ci" -f blueprint-sandbox-runner/Dockerfile blueprint-sandbox-runner
+
+      - name: Real runner live run (hack/kind-l3.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          export FIXTURE_DIR="$PWD/observability-fixture/tests/fixtures/sandbox-verdict-clickhouse"
+          bash blueprint-sandbox/hack/kind-l3.sh

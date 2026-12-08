@@ -1,0 +1,336 @@
+#!/usr/bin/env bash
+# The third layer, live, on a disposable local kind cluster: the REAL runner image (built in CI from
+# blueprint-sandbox-runner/Dockerfile, loaded into kind, never pushed) installing real charts. Kyverno chart 3.9.2,
+# blueprint-rollout 0.2.89 from the registry, this chart from the working tree in runner.mode real, the platform's ClickHouse
+# fixture (the real /sandbox-verdict handler, pinned by commit) and a registry:2 pod that serves the test charts by digest.
+#
+# What is proven, each through the whole path (request, stamps, run namespace, runner Job, per-run collector, install,
+# readiness, hold, verdict Job, write-back, teardown):
+#   lpass   host-metered chart, a Deployment that becomes Ready      -> Passed (install-only);<run>;<t>, tested-digest = the chart digest
+#   ladapt  adapter-metered chart declaring instances.count          -> Passed;<run>;<t>   (the adapter's rows are PLANTED in ClickHouse)
+#   lfail   a Deployment whose image can never be pulled             -> Failed;..;install:not-ready:deployment/lfail
+#   lclus   a chart that renders a ClusterRole                       -> Failed;..;preflight:cluster-scoped:clusterrole/lclus-role
+# and, after every result, the teardown: the run namespace, its Jobs and everything the chart installed are gone.
+#
+# Not proven here: a real telemetry adapter reaching the per-run collector and the collector's forward to a running telemetry
+# gateway. Neither is in the cluster (the gateway chart is not installed and the test charts ship no adapter), so the
+# adapter-metered case plants the rows an adapter's data would have produced, exactly as hack/kind-l2.sh does.
+#
+#   usage (CI only): SCRATCH=<empty dir> RUNNER_REPO=<local image repository, tag 0.0.0-ci already built> FIXTURE_DIR=<fixture checkout dir> \
+#                    CLICKHOUSE_IMAGE=<image> bash hack/kind-l3.sh
+#
+# One script holds the cluster's whole life. Every kubectl and helm call names --kubeconfig and --context. The ClickHouse login
+# is generated here, only its SHA-256 reaches the fixture, the password goes into the Secret the platform's observability chart
+# would provision and is never printed or written to a file.
+set -uo pipefail
+: "${SCRATCH:?}" "${RUNNER_REPO:?}" "${FIXTURE_DIR:?}" "${CLICKHOUSE_IMAGE:?}"
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+NAME=${NAME:-bpsbx-l3}
+REGISTRY_IMAGE=${REGISTRY_IMAGE:-registry:2.8.3}
+PAUSE_IMAGE=${PAUSE_IMAGE:-registry.k8s.io/pause:3.10}
+RUNNER_IMAGE="$RUNNER_REPO:0.0.0-ci"
+KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
+VNS=krateo-sandbox-verdict
+RNS=bpsbx-registry
+REG_HOST="registry.$RNS.svc:5000"
+k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
+h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
+A() { k --as=admin-a --as-group=admins "$@"; }
+N=0 FAILS=0
+pass() { N=$((N+1)); echo "PASS  $*"; }
+fail() { N=$((N+1)); FAILS=$((FAILS+1)); echo "FAIL  $*"; }
+expect() { if [ "$1" = "$2" ]; then pass "$3"; else fail "$3 (got '$1', want '$2')"; fi; }
+contains() { if grep -qF -- "$2" <<<"$1"; then pass "$3"; else fail "$3 (no '$2' in: $(head -c 400 <<<"$1"))"; fi; }
+waitFor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+filled() { [ -n "$("$@")" ]; }
+step() { echo; echo "== $* =="; }
+PF=""
+cleanup() {
+  rc=$?
+  [ -z "$PF" ] || kill "$PF" 2>/dev/null
+  [ -z "${POLLER:-}" ] || kill "$POLLER" 2>/dev/null
+  echo; echo "== delete the cluster $NAME =="
+  kind delete cluster --name "$NAME" 2>&1 | tail -2
+  if kind get clusters 2>/dev/null | grep -qx "$NAME" || docker ps -a --format '{{.Names}}' | grep -q "^$NAME-"; then echo "FAIL  cluster $NAME still exists"; rc=1
+  else echo "PASS  cluster $NAME is gone"; fi
+  [ "$FAILS" = 0 ] || rc=1
+  echo; echo "$N checks, $FAILS failed"; exit "$rc"
+}
+trap cleanup EXIT
+command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null || { echo "need kind, helm and kubectl"; exit 2; }
+S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data" HELM_REGISTRY_CONFIG="$S/helm/registry.json"
+cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
+RID_OF() { A -n krateo-sandbox get cm "run-$1" -o jsonpath='{.metadata.uid}' 2>/dev/null | tr -d - | cut -c1-12 | sed 's/^/r/'; }
+rollout() { k -n krateo-system get cm blueprint-rollout -o json | python3 -c "import json,sys;print(json.load(sys.stdin).get('data',{}).get(sys.argv[1],''))" "$1"; }
+lt() { rollout "$1.last-test"; }
+
+# mkchart NAME KIND: a test chart whose Chart.yaml name is NAME. KIND ok (a Deployment that becomes Ready), badimage (a
+# Deployment whose image is never pullable) or clusterrole (a Deployment and a ClusterRole).
+mkchart() {
+  local d="$S/charts/$1"; mkdir -p "$d/templates"
+  printf 'apiVersion: v2\nname: %s\nversion: 1.0.0\ntype: application\n' "$1" > "$d/Chart.yaml"
+  printf 'image: %s\n' "$PAUSE_IMAGE" > "$d/values.yaml"
+  [ "$2" != badimage ] || printf 'image: registry.k8s.io/pause:0.0.0-does-not-exist\n' > "$d/values.yaml"
+  cat > "$d/templates/deployment.yaml" <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}}}
+  template:
+    metadata: {labels: {app.kubernetes.io/instance: {{ .Release.Name }}}}
+    spec:
+      containers:
+        - {name: main, image: {{ .Values.image | quote }}}
+YAML
+  if [ "$2" = clusterrole ]; then
+    cat > "$d/templates/clusterrole.yaml" <<'YAML'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: {{ .Release.Name }}-role, labels: {app.kubernetes.io/instance: {{ .Release.Name }}}}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [get]}]
+YAML
+  fi
+  helm package "$d" -d "$S/pkg" >/dev/null
+}
+# push NAME: push the packaged chart to the in-cluster registry through the port-forward, print its manifest digest
+push() { helm push "$S/pkg/$1-1.0.0.tgz" oci://127.0.0.1:15000/charts --plain-http 2>&1 | sed -n 's/^Digest: //p'; }
+# record NAME DIGEST METERING USAGE: register and validate a record as admin-a (the portal's Register and Validate steps)
+record() {
+  python3 - "$1" "$2" "$3" "$4" "oci://$REG_HOST/charts/$1" <<'PY' | A apply -f - >/dev/null
+import json, sys
+name, dig, metering, usage, url = sys.argv[1:6]
+d = {"registered.by": "admin-a", "registered.at": "2026-12-05T08:00:00Z", "chart.url": url, "chart.version": "1.0.0",
+     "chart.digest": dig, "chart.by": "admin-a", "chart.at": "2026-12-05T08:00:00Z"}
+if metering: d["chart.metering"] = metering
+if usage: d["chart.usage"] = usage
+print(json.dumps({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "blueprint-record-" + name, "namespace": "krateo-blueprint-records"}, "data": d}))
+PY
+  A -n krateo-blueprint-records patch cm "blueprint-record-$1" --type merge -p "{\"data\":{\"validated.version\":\"1.0.0\",\"validated.digest\":\"$2\",\"validated.by\":\"admin-a\",\"validated.at\":\"2026-12-05T08:01:00Z\"}}" >/dev/null
+}
+# plant RUN BP: the rows the handler needs for a pass of the declared instances.count gauge, ten minutes in the past
+plant() {
+  python3 - "$1" "$2" <<'PY' | k -n clickhouse-fixture exec -i deploy/clickhouse-fixture -- clickhouse-client --query "INSERT INTO default.otel_metrics_gauge FORMAT JSONEachRow"
+import json, sys, datetime
+run, bp = sys.argv[1:3]
+t = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S.%f000")
+def row(metric, unit, attrs, v, interval):
+    res = {"krateo.sandbox.run_id": run, "krateo.blueprint": bp, "service.name": "sandbox-adapter"}
+    if interval: res["krateo.usage.interval"] = "60"
+    return {"ResourceAttributes": res, "ServiceName": "sandbox-adapter", "MetricName": metric, "MetricUnit": unit, "Attributes": attrs,
+            "StartTimeUnix": t, "TimeUnix": t, "Value": v}
+print(json.dumps(row("krateo.usage.instances.count", "count", {"krateo.usage.kind": "gauge", "krateo.resource.id": "r1"}, 3, True)))
+print(json.dumps(row("krateo.service.health.status", "1", {"krateo.health.component": "_service", "krateo.health.status": "OK"}, 1, False)))
+PY
+}
+run_flow() {   # run_flow NAME: create the request, returns the run id in RID
+  A -n krateo-sandbox create cm "run-$1" --from-literal=blueprint="$1" >/dev/null || return 1
+  RID=$(RID_OF "$1"); [ -n "$RID" ]
+}
+diag() {   # diag NAME RID: what the runner, the Jobs and Kyverno said
+  echo "      --- diag $1: runner log ---"; tail -n 40 "$S/runner-$1.log" 2>/dev/null | cut -c1-400 | sed 's/^/      /'
+  echo "      --- diag $1: jobs, pods ---"; k get jobs,pods -A 2>&1 | grep -E "$2|NAMESPACE" | sed 's/^/      /'
+  echo "      --- diag $1: events of the run namespace ---"; k -n "bp-sbx-$2" get events 2>&1 | tail -15 | cut -c1-300 | sed 's/^/      /'
+  echo "      --- diag: background controller ---"
+  k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=2000 2>&1 | grep -iE 'forbidden|cannot (list|watch|get|create)|failed to (list|watch)|krateo-sandbox-run|krateo-sandbox-writeback' | tail -15 | cut -c1-400 | sed 's/^/      /'
+}
+
+step "0. The cluster, Kyverno 3.9.2, blueprint-rollout 0.2.89, the real runner image"
+kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+kind load docker-image "$RUNNER_IMAGE" --name "$NAME" > "$S/load.log" 2>&1 && pass "runner image $RUNNER_IMAGE loaded into the cluster" || { tail -3 "$S/load.log"; fail "image load"; exit 1; }
+h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
+  && pass "Kyverno chart 3.9.2" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
+for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do
+  k -n kyverno rollout status "deployment/$d" --timeout=180s >/dev/null 2>&1 && pass "$d is rolled out" || { fail "$d did not roll out"; exit 1; }
+done
+h upgrade --install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-rollout --version 0.2.89 -n kyverno --wait > "$S/rollout.log" 2>&1 \
+  && pass "blueprint-rollout 0.2.89" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
+k create ns krateo-system >/dev/null 2>&1; k -n krateo-system create cm blueprint-rollout >/dev/null
+
+step "1. The test charts, served by digest from a registry:2 pod ($REG_HOST)"
+k create ns $RNS >/dev/null
+cat <<YAML | k apply -f - >/dev/null
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: registry, namespace: $RNS}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: registry}}
+  template:
+    metadata: {labels: {app: registry}}
+    spec:
+      containers:
+        - {name: registry, image: $REGISTRY_IMAGE, ports: [{containerPort: 5000}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: registry, namespace: $RNS}
+spec: {selector: {app: registry}, ports: [{port: 5000, targetPort: 5000}]}
+YAML
+k -n $RNS rollout status deploy/registry --timeout=180s >/dev/null 2>&1 && pass "the registry is rolled out" || { fail "registry"; exit 1; }
+k -n $RNS port-forward svc/registry 15000:5000 > "$S/pf.log" 2>&1 & PF=$!
+waitFor 30 curl -sf http://127.0.0.1:15000/v2/ && pass "the registry answers through the port-forward" || { cat "$S/pf.log"; fail "registry port-forward"; exit 1; }
+mkchart lpass ok; mkchart ladapt ok; mkchart lfail badimage; mkchart lclus clusterrole
+D_lpass=$(push lpass); D_ladapt=$(push ladapt); D_lfail=$(push lfail); D_lclus=$(push lclus)
+for n in lpass ladapt lfail lclus; do
+  v=D_$n; [[ "${!v}" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "$n is in the registry at ${!v}" || { fail "push of $n gave '${!v}'"; exit 1; }
+done
+# each chart has its own digest (Chart.yaml name differs), so a result can only name the one that was run
+[ "$(printf '%s\n' "$D_lpass" "$D_ladapt" "$D_lfail" "$D_lclus" | sort -u | wc -l | tr -d ' ')" = 4 ] && pass "the four digests differ" || fail "two charts share a digest"
+REG_POD_IP=$(k -n $RNS get pod -l app=registry -o jsonpath='{.items[0].status.podIP}'); REG_SVC_IP=$(k -n $RNS get svc registry -o jsonpath='{.spec.clusterIP}')
+echo "      registry pod $REG_POD_IP, service $REG_SVC_IP"
+
+step "2. The platform's ClickHouse fixture, in the cluster (namespace clickhouse-fixture)"
+k create ns clickhouse-fixture >/dev/null
+k -n clickhouse-fixture create cm fixture-users --from-file=sandbox-reader.yaml="$FIXTURE_DIR/users.d/sandbox-reader.yaml" >/dev/null
+k -n clickhouse-fixture create cm fixture-config --from-file=sandbox-verdict.yaml="$FIXTURE_DIR/config.d/sandbox-verdict.yaml" >/dev/null
+PW="$(openssl rand -hex 16)"; echo "::add-mask::${PW}"
+cat <<YAML | k apply -f - >/dev/null
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: clickhouse-fixture, namespace: clickhouse-fixture}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: clickhouse-fixture}}
+  template:
+    metadata: {labels: {app: clickhouse-fixture}}
+    spec:
+      containers:
+        - name: clickhouse
+          image: $CLICKHOUSE_IMAGE
+          env:
+            - {name: CLICKHOUSE_USER_SANDBOX_READER_SHA256, value: "$(printf %s "$PW" | sha256sum | cut -d' ' -f1)"}
+            - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
+          ports: [{containerPort: 8123}]
+          volumeMounts:
+            - {name: users, mountPath: /etc/clickhouse-server/users.d/sandbox-reader.yaml, subPath: sandbox-reader.yaml, readOnly: true}
+            - {name: config, mountPath: /etc/clickhouse-server/config.d/sandbox-verdict.yaml, subPath: sandbox-verdict.yaml, readOnly: true}
+      volumes:
+        - {name: users, configMap: {name: fixture-users}}
+        - {name: config, configMap: {name: fixture-config}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: clickhouse-fixture, namespace: clickhouse-fixture}
+spec: {selector: {app: clickhouse-fixture}, ports: [{port: 8123, targetPort: 8123}]}
+YAML
+waitFor 120 k -n clickhouse-fixture exec deploy/clickhouse-fixture -- clickhouse-client --query 'SELECT 1' && pass "ClickHouse answers" || { fail "ClickHouse did not answer"; k -n clickhouse-fixture logs deploy/clickhouse-fixture --tail=30 2>&1 | cut -c1-300; exit 1; }
+k -n clickhouse-fixture exec -i deploy/clickhouse-fixture -- clickhouse-client --multiquery < "$FIXTURE_DIR/ddl.sql" && pass "the fixture's DDL is applied" || { fail "ddl"; exit 1; }
+
+step "3. blueprint-sandbox (working tree) in real mode with the real runner; the endpoint Secret is provisioned AFTER it"
+API=$(k get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}'); DNS=$(k -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
+echo "      API server $API, DNS $DNS"
+h upgrade --install blueprint-sandbox "$S/chart" -n kyverno --wait \
+  --set runner.mode=real --set runner.imageRepository="$RUNNER_REPO" --set "runner.plainHttpRegistries={$REG_HOST}" \
+  --set ttl=3h --set activeDeadlineSeconds=900 \
+  --set verdict.attempts=5 --set verdict.startAfterSeconds=10 --set verdict.observationSeconds=60 --set verdict.settleSeconds=0 \
+  --set "networkPolicy.apiServerCIDRs={$API/32}" --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16}' \
+  --set "networkPolicy.dnsCIDRs={$DNS/32}" --set "networkPolicy.allowCIDRs={$REG_POD_IP/32,$REG_SVC_IP/32}" \
+  --set verdict.clickhouse.namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=clickhouse-fixture \
+  --set verdict.clickhouse.podSelector.matchLabels.app=clickhouse-fixture --set verdict.clickhouse.port=8123 > "$S/sbx.log" 2>&1 \
+  && pass "blueprint-sandbox installed in real mode" || { tail -8 "$S/sbx.log"; fail "sandbox install"; exit 1; }
+waitFor 30 k get ns $VNS && pass "the chart created $VNS" || { fail "no $VNS"; exit 1; }
+k -n $VNS create secret generic clickhouse-sandbox-endpoint --from-literal=server-url=http://clickhouse-fixture.clickhouse-fixture.svc:8123 \
+  --from-literal=username=sandbox-reader --from-literal=password="$PW" >/dev/null && pass "the Secret clickhouse-sandbox-endpoint is in $VNS"
+cat <<'YAML' | k apply -f - >/dev/null
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: harness-records, namespace: krateo-blueprint-records}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [create, get, list, update, patch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: harness-records, namespace: krateo-blueprint-records}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-records}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]
+YAML
+for _ in $(seq 1 60); do o=$(k create ns bp-sbx-readiness 2>&1); grep -qF "set by the platform only" <<<"$o" && break; sleep 2; done
+contains "$o" "set by the platform only" "the sandbox namespace guard is in force"
+ready() { [ "$(k get generatingpolicy krateo-sandbox-run -o jsonpath='{.status.conditionStatus.ready}')" = true ]; }
+waitFor 60 ready && pass "the run policy is ready" || fail "the run policy is not ready"; sleep 20
+
+step "4. Four runs at once: records, requests, and what the runner leaves behind while it holds"
+USAGE='[{"name":"instances.count","unit":"count","kind":"gauge"}]'
+record lpass "$D_lpass" "" ""; record ladapt "$D_ladapt" adapter "$USAGE"; record lfail "$D_lfail" "" ""; record lclus "$D_lclus" "" ""
+declare -A R
+for n in lpass ladapt lfail lclus; do
+  run_flow "$n" && { R[$n]=$RID; pass "request for $n created, run $RID"; } || { fail "request for $n"; exit 1; }
+done
+plant "${R[ladapt]}" ladapt && pass "rows planted for ${R[ladapt]} (an adapter's data, standing in for it)" || fail "plant"
+# While the runs go on: keep each runner's log and descriptor (both die with the run) until the result is written.
+poll() {
+  for _ in $(seq 1 400); do
+    for n in lpass ladapt lfail lclus; do
+      r=${R[$n]}
+      k -n krateo-sandbox logs -l "krateo.io/sandbox-run-id=$r" --tail=-1 > "$S/runner-$n.log.new" 2>/dev/null && [ -s "$S/runner-$n.log.new" ] && mv "$S/runner-$n.log.new" "$S/runner-$n.log"
+      k -n "bp-sbx-$r" get cm sandbox-descriptor -o jsonpath='{.data.descriptor\.json}' > "$S/desc-$n.json.new" 2>/dev/null && [ -s "$S/desc-$n.json.new" ] && mv "$S/desc-$n.json.new" "$S/desc-$n.json"
+    done
+    sleep 3
+  done
+}
+poll & POLLER=$!
+NS_lclus="bp-sbx-${R[lclus]}"
+
+step "5. Preflight refusal: a chart with a ClusterRole"
+waitFor 300 filled lt lclus; L=$(lt lclus)
+case "$L" in "Failed;${R[lclus]};20"*"Z;preflight:cluster-scoped:clusterrole/lclus-role") pass "lclus.last-test = $L";; *) fail "lclus.last-test = '$L'"; diag lclus "${R[lclus]}";; esac
+expect "$(rollout lclus.tested-digest)" "$D_lclus" "lclus.tested-digest is the chart digest"
+expect "$(k get clusterrole lclus-role -o name 2>&1 | grep -c 'lclus-role$')" 0 "the ClusterRole was never created"
+if k get ns "$NS_lclus" >/dev/null 2>&1; then
+  expect "$( (k -n "$NS_lclus" get deploy,secret -o name; k -n "$NS_lclus" get cm sandbox-descriptor -o name) 2>/dev/null | wc -l | tr -d ' ')" 0 "nothing of the chart, no Helm release and no collector, was written to the run namespace (refused before step 4)"
+else echo "      (the run namespace was already torn down: the nothing-written check is not made)"; fi
+
+step "6. Failed: a Deployment whose image can never be pulled"
+waitFor 300 filled lt lfail; L=$(lt lfail)
+case "$L" in "Failed;${R[lfail]};20"*"Z;install:not-ready:deployment/lfail") pass "lfail.last-test = $L";; *) fail "lfail.last-test = '$L'"; diag lfail "${R[lfail]}";; esac
+expect "$(rollout lfail.tested-digest)" "$D_lfail" "lfail.tested-digest is the chart digest"
+
+step "7. Passed (install-only): a host-metered chart whose Deployment becomes Ready"
+waitFor 300 filled lt lpass; L=$(lt lpass)
+case "$L" in "Passed (install-only);${R[lpass]};20"*Z) pass "lpass.last-test = $L";; *) fail "lpass.last-test = '$L'"; diag lpass "${R[lpass]}";; esac
+expect "$(rollout lpass.tested-digest)" "$D_lpass" "lpass.tested-digest is the chart digest"
+expect "$(k -n $VNS get cm "sandbox-verdict-${R[lpass]}" -o jsonpath='{.data.verdict}' 2>/dev/null)" install-only "the result ConfigMap says install-only"
+
+step "8. Passed: an adapter-metered chart, the telemetry verdict from the fixture's handler"
+waitFor 300 filled lt ladapt; L=$(lt ladapt)
+case "$L" in "Passed;${R[ladapt]};20"*Z) pass "ladapt.last-test = $L";; *) fail "ladapt.last-test = '$L'"; diag ladapt "${R[ladapt]}";; esac
+expect "$(rollout ladapt.tested-digest)" "$D_ladapt" "ladapt.tested-digest is the chart digest"
+expect "$(k -n $VNS get cm "sandbox-verdict-${R[ladapt]}" -o jsonpath='{.data.verdict}' 2>/dev/null)" pass "the result ConfigMap says pass"
+
+step "9. What the real runner did, from its own descriptor and log"
+for n in lpass ladapt lfail; do
+  if [ -s "$S/desc-$n.json" ]; then
+    expect "$(python3 -c '
+import json,sys
+d=json.load(open(sys.argv[1]))
+print(d["chart"]["pulledManifestDigest"]==d["chart"]["digest"], d["chart"]["tagResolvedTo"]==d["chart"]["digest"], d["collector"]["digest"].startswith("sha256:"),
+      any(w["kind"]=="Deployment" and w["name"]==sys.argv[2] for w in d["workloads"]), d["metering"])' "$S/desc-$n.json" "$n")" \
+      "True True True True $([ "$n" = ladapt ] && echo adapter || echo host)" "$n: the runner pulled the digest it was given, the tag still resolves to it, the Deployment was ready, metering as recorded" || true
+  elif [ "$n" = lfail ]; then
+    echo "      (lfail never became ready: it has no descriptor, by design)"
+  else fail "$n: no descriptor was captured"; fi
+done
+contains "$(cat "$S/runner-lpass.log" 2>/dev/null)" "collector ready" "the runner's log shows the per-run collector ready before the blueprint"
+echo "      --- lpass runner log (informational) ---"; tail -n 25 "$S/runner-lpass.log" 2>/dev/null | cut -c1-300 | sed 's/^/      /'
+
+step "10. Teardown: the run namespace, its Jobs and everything the chart installed are gone"
+gone() { ! k get ns "$1" >/dev/null 2>&1; }
+nojobs() { [ "$(k get jobs -A -o name 2>/dev/null | grep -cF "$1")" = 0 ]; }
+for n in lclus lfail lpass ladapt; do
+  r=${R[$n]}
+  waitFor 150 gone "bp-sbx-$r" && pass "$n: the run namespace bp-sbx-$r is gone" || { fail "$n: the run namespace bp-sbx-$r still exists"; k get ns "bp-sbx-$r" -o jsonpath='{.status.phase}'; echo; }
+  expect "$(A -n krateo-sandbox get cm "run-$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: the request is deleted"
+  waitFor 60 nojobs "$r"
+  expect "$(k get jobs -A -o name 2>/dev/null | grep -cF "$r")" 0 "$n: no Job of run $r remains (runner and verdict)"
+  expect "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no runner pod of run $r remains"
+  expect "$(k get deploy,pods -A -l "app.kubernetes.io/instance=$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: nothing the chart installed remains in the cluster"
+done
+expect "$(k get ns -o name | grep -c 'bp-sbx-r')" 0 "no run namespace remains"
+expect "$(k get clusterrole lclus-role -o name 2>&1 | grep -c 'lclus-role$')" 0 "still no ClusterRole lclus-role"
+expect "$(k -n krateo-system get job -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "no Job exists in krateo-system"
+
+step "11. The runner's NetworkPolicy, informational: does this cluster enforce it"
+echo "      (the runner reached the registry over plain HTTP, DNS, the API server and ghcr.io with these policies in place: $(k -n krateo-sandbox get networkpolicy -o name | tr '\n' ' '))"
