@@ -11,7 +11,14 @@ descriptor:
 
 # The blueprint record the registration policy binds a blueprint to: ConfigMap <prefix><blueprint name> in <namespace>, with
 # chart.url and chart.version (the blueprint rollout chart's recordPrefix and recordNamespace; keep them equal).
+#
+# record.enabled: when false the registration policy does not read the record and skips the three record checks
+# (record missing, url, version); it still evaluates the descriptor, and the chart grants no read on the record
+# namespace. For a cluster whose blueprint records live in another cluster: there the CompositionDefinitions are
+# rendered only from approved records, at their approved version, so the binding is guaranteed where the records are
+# and this cluster has no record to read. Leave true wherever the records are local.
 record:
+  enabled: true
   namespace: krateo-blueprint-records
   prefix: blueprint-record-
 

@@ -119,3 +119,32 @@ tests:
               - key: kubernetes.io/metadata.name
                 operator: In
                 values: [krateo-system, team-a]
+
+  - it: by default reads the record and checks it (missing, url, version)
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "records")].expression
+          pattern: "resource.List\\('v1', 'configmaps', 'krateo-blueprint-records'\\)"
+      - matchRegex:
+          path: spec.validations[2].messageExpression
+          pattern: "the blueprint record krateo-blueprint-records/"
+      - lengthEqual: {path: spec.validations, count: 13}
+
+  - it: record.enabled=false renders no record lookup and no record check, and keeps the descriptor checks
+    set:
+      record.enabled: false
+    asserts:
+      - notExists: {path: 'spec.variables[?(@.name == "recordName")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "records")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "record")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "chartRef")]'}
+      - exists: {path: 'spec.variables[?(@.name == "candidates")]'}
+      - exists: {path: 'spec.variables[?(@.name == "doc")]'}
+      - lengthEqual: {path: spec.validations, count: 10}
+      - matchRegex:
+          path: spec.validations[0].messageExpression
+          pattern: "the descriptor ConfigMap"
+      - matchRegex:
+          path: spec.validations[1].messageExpression
+          pattern: "must carry the label"
+      - notExists: {path: 'spec.validations[?(@.expression == "variables.records.size() == 1")]'}

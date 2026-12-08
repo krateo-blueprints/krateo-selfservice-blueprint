@@ -78,6 +78,7 @@ RMSG = {
     "app-metering": "blueprint-rollout: {name}: approved.metering must be the chart.metering of the version approved (absent means host).",
     "app-metering-alone": "blueprint-rollout: {name}: approved.metering changes only together with an approval.",
     "app-metering-value": "blueprint-rollout: {name}: approved.metering must be adapter or host.",
+    "contract-version": "blueprint-rollout: {name}: contract.version must be v2, or absent for a blueprint that has not opted in.",
     "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }
 # The image index guard's messages, likewise copied.

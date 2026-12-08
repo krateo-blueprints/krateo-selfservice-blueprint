@@ -34,6 +34,12 @@ Keys (all strings):
                                          against
   approved.metering                      written with them, equal to chart.metering at approval time (absent means
                                          host on both sides); the mode billing follows
+  contract.version                       the blueprint's opt-in to the blueprint contract check: absent (not opted
+                                         in) or the string "v2". Written at Register, and changed later by an approver
+                                         with a record PATCH (set to "v2", or remove the key). Rule 26 is its only
+                                         rule: it is not part of a submission (rules 8 to 10) and not part of an
+                                         approval (rules 11 to 18, 20 to 25), so changing it neither counts as an
+                                         approval nor invalidates one
 
 Rules, in the order a violation is reported (the first wins):
    1  CREATE: the name is not in reservedNames
@@ -65,6 +71,7 @@ Rules, in the order a violation is reported (the first wins):
   25  an approval carries the submission's usage: approved.usage = chart.usage (absent on both sides is equal), as
       approved.digest = chart.digest. A later change to chart.usage is a new submission (rules 8 to 10) that leaves
       approved.usage as it was until a new approval, as for approved.metering
+  26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
   18  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
       <name>.last-test Passed and <name>.tested-digest = approved.digest
 
@@ -86,7 +93,7 @@ unbounded counts, then the bounds on each entry (split at "},{": a comma is not 
 {{- $usageEntry := `\{"name":"[a-z0-9._-]+","unit":"[A-Za-z0-9._/%{}-]+","kind":"(gauge|capacity|counter)"\}` }}
 {{- $usageRe := printf `^\[%s(,%s)*\]$` $usageEntry $usageEntry }}
 {{- $usagePiece := `^\{?"name":"[a-z0-9._-]{1,128}","unit":"[A-Za-z0-9._/%{}-]{1,32}","kind":"(gauge|capacity|counter)"\}?$` }}
-{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering" "chart.usage" "approved.metering" "approved.usage") $regKeys $valKeys $appKeys }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering" "chart.usage" "approved.metering" "approved.usage" "contract.version") $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -193,6 +200,14 @@ spec:
         variables.new["approved.usage"] == "" || (size(variables.appUsageParts) > 0 && size(variables.appUsageParts) <= 200
         && variables.appUsageParts.all(p, p.matches(variables.usagePiece))
         && variables.appUsageNames.all(i, n, i == 0 || variables.appUsageNames[i - 1] < n))
+    # contract.version is read from the data itself, not from the "" default of `new`: a key that is present with an
+    # empty value is a third state, and only absent and "v2" are legal.
+    - name: contractBad
+      expression: >-
+        ("contract.version" in variables.newData)
+        && (variables.isCreate || variables.old["contract.version"] != variables.new["contract.version"]
+        || !("contract.version" in variables.oldData))
+        && variables.new["contract.version"] != "v2"
     - name: regChanged
       expression: >-
         {{ $regKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
@@ -302,6 +317,8 @@ spec:
         ? ["17\u0001blueprint-rollout: " + variables.name + ": the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.tested
         ? ["18\u0001blueprint-rollout: " + variables.name + ": the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required)."] : [])
+        + (variables.contractBad
+        ? ["26\u0001blueprint-rollout: " + variables.name + ": contract.version must be v2, or absent for a blueprint that has not opted in."] : [])
         ).sort()
   validations:
     - expression: "size(variables.violations) == 0"
