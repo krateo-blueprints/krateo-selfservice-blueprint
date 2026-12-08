@@ -99,7 +99,10 @@ YAML
 # push NAME: push the packaged chart to the in-cluster registry through the port-forward, print its manifest digest. Every chart
 # push goes through the organisation's push script (CHART_PUSH, from its chart-push action); helm falls back to plain HTTP by itself
 # when a registry answers HTTP to its TLS handshake, which the registry:2 pod does.
-push() { bash "$CHART_PUSH" "$S/pkg/$1-1.0.0.tgz" oci://127.0.0.1:15000/charts 2>&1 | sed -n 's/^Digest: //p'; }
+push() {
+  bash "$CHART_PUSH" "$S/pkg/$1-1.0.0.tgz" oci://127.0.0.1:15000/charts > "$S/push-$1.log" 2>&1 || { sed 's/^/      push: /' "$S/push-$1.log" >&2; return 1; }
+  sed -n 's/^Digest: //p' "$S/push-$1.log"
+}
 # record NAME DIGEST METERING USAGE: register and validate a record as admin-a (the portal's Register and Validate steps)
 record() {
   python3 - "$1" "$2" "$3" "$4" "oci://$REG_HOST/charts/$1" <<'PY' | A apply -f - >/dev/null
@@ -177,6 +180,7 @@ k -n $RNS port-forward svc/registry 15000:5000 > "$S/pf.log" 2>&1 & PF=$!
 waitFor 30 curl -sf http://127.0.0.1:15000/v2/ && pass "the registry answers through the port-forward" || { cat "$S/pf.log"; fail "registry port-forward"; exit 1; }
 mkchart lpass ok; mkchart ladapt ok; mkchart lfail badimage; mkchart lclus clusterrole
 D_lpass=$(push lpass); D_ladapt=$(push ladapt); D_lfail=$(push lfail); D_lclus=$(push lclus)
+helm version --short
 for n in lpass ladapt lfail lclus; do
   v=D_$n; [[ "${!v}" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "$n is in the registry at ${!v}" || { fail "push of $n gave '${!v}'"; exit 1; }
 done
