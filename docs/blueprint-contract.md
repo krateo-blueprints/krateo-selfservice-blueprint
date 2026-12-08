@@ -47,7 +47,7 @@ several; the first is the one a CLI client shows.
 | usage | `usage.metrics` has a metric; each `name` is lowercase words joined by `.` or `_`, no name twice; each has a `unit`; `kind` is `gauge`, `counter` or `capacity` |
 | health | a health source of type `endpoint` names an `https://` endpoint |
 
-The legacy v1 descriptor (a `serviceContract`) is not accepted: v1 is read-only and has its own carrier names.
+v1 carriers (`<name>-service-descriptor`, label `krateo.io/service-descriptor`, key `serviceContract.yaml`) are not evaluated: this chart neither admits nor refuses them, so a v1 blueprint stays readable during the migration window.
 
 The messages are listed in `blueprint-contract/tests/kyverno/cases.json` and compared byte for byte by the tests.
 
