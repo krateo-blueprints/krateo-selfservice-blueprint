@@ -1,0 +1,47 @@
+name: tenant-onboarding-migration-kind
+
+# Proof of the hand-over from the legacy ClusterPolicy tenant-namespace-on-login to the tenant-onboarding chart, on
+# throw-away kind clusters with Kyverno chart 3.9.2 (app v1.19.2, what the platform runs). The steps executed are the
+# command blocks of docs/tenant-onboarding-migration.md, extracted by the script, so the runbook cannot drift from the proof.
+#   migrate: the whole migration with data in the tenants, and every assertion.
+#   control: the same legacy-policy delete WITHOUT the orphan flag, which must delete the namespaces (planted control).
+on:
+  pull_request:
+    paths:
+      - "tenant-onboarding/**"
+      - "docs/tenant-onboarding-migration.md"
+      - ".github/workflows/tenant-onboarding-migration-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    name: kind (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [migrate, control]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: onb-${{ matrix.mode }}
+
+      - name: Tenant onboarding migration (${{ matrix.mode }})
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          kind export kubeconfig --name "onb-${MODE}" --kubeconfig "$RUNNER_TEMP/kc"
+          KC="$RUNNER_TEMP/kc" bash tenant-onboarding/hack/migrate-from-legacy-e2e.sh

@@ -1,0 +1,170 @@
+# The legacy ClusterPolicy tenant-namespace-on-login, as the migration e2e installs it.
+#
+# This is a RECONSTRUCTION, not an export: it was written from the platform's reference copy of the
+# policy and from what the migration has to know about the live one (five rules, every one
+# synchronize: true and generateExisting: false; the namespace is tenant-<user>, named from the
+# <user>-clientconfig Secret; LimitRange tenant-default-requests; ResourceQuota tenant-quota with
+# requests.cpu 14, requests.memory 24Gi, pods 100). Rule names and the exact Role rules are not
+# confirmed against a live cluster. The runbook's pre-checks (docs/tenant-onboarding-migration.md)
+# read the live policy and settle whatever differs. Nothing in the migration depends on the rule
+# names: the orphan patch addresses every rule by index.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tenant-namespace-on-login
+spec:
+  rules:
+    - name: create-tenant-namespace
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        synchronize: true
+        apiVersion: v1
+        kind: Namespace
+        name: "tenant-{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        data:
+          metadata:
+            labels:
+              krateo.io/tenant: "true"
+              krateo.io/tenant-user: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+
+    - name: create-tenant-role
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        synchronize: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        name: tenant-composition-role
+        namespace: "tenant-{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        data:
+          rules:
+            - apiGroups: ["composition.krateo.io"]
+              resources: ["*"]
+              verbs: [create, get, list, watch, delete, update, patch]
+            - apiGroups: ["templates.krateo.io"]
+              resources: ["*"]
+              verbs: [get, list, watch]
+
+    - name: create-tenant-rolebinding
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        synchronize: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: tenant-composition-rolebinding
+        namespace: "tenant-{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        data:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: tenant-composition-role
+          subjects:
+            - kind: User
+              name: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+              apiGroup: rbac.authorization.k8s.io
+
+    - name: create-tenant-limit-range
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        synchronize: true
+        apiVersion: v1
+        kind: LimitRange
+        name: tenant-default-requests
+        namespace: "tenant-{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        data:
+          spec:
+            limits:
+              - type: Container
+                defaultRequest:
+                  cpu: 50m
+                  memory: 64Mi
+
+    - name: create-tenant-resource-quota
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        synchronize: true
+        apiVersion: v1
+        kind: ResourceQuota
+        name: tenant-quota
+        namespace: "tenant-{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        data:
+          spec:
+            hard:
+              persistentvolumeclaims: "10"
+              pods: "100"
+              requests.cpu: "14"
+              requests.memory: 24Gi
