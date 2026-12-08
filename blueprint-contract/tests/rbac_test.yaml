@@ -2,7 +2,7 @@ suite: blueprint-contract Kyverno grants
 templates:
   - templates/rbac.yaml
 tests:
-  - it: renders two aggregated ClusterRoles by default, for the admission and reports controllers
+  - it: by default renders two aggregated ClusterRoles, for the admission and reports controllers
     asserts:
       - hasDocuments: {count: 2}
       - isKind: {of: ClusterRole}
@@ -17,7 +17,32 @@ tests:
             rbac.kyverno.io/aggregate-to-reports-controller: "true"
         documentIndex: 1
 
-  - it: grants read verbs on compositiondefinitions only, in both
+  - it: grants read verbs on compositiondefinitions and, cluster-wide, on configmaps, in both
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [core.krateo.io]
+              resources: [compositiondefinitions]
+              verbs: [get, list, watch]
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, list, watch]
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [core.krateo.io]
+              resources: [compositiondefinitions]
+              verbs: [get, list, watch]
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, list, watch]
+        documentIndex: 1
+
+  - it: with descriptorNamespaces the ClusterRoles read compositiondefinitions only
+    set:
+      descriptorNamespaces: [krateo-system, team-a]
     asserts:
       - equal:
           path: rules
@@ -33,6 +58,37 @@ tests:
               resources: [compositiondefinitions]
               verbs: [get, list, watch]
         documentIndex: 1
+
+  - it: with descriptorNamespaces a read-only Role and a RoleBinding to the two Kyverno service accounts, per namespace
+    set:
+      descriptorNamespaces: [krateo-system, team-a]
+    asserts:
+      - hasDocuments: {count: 6}
+      - isKind: {of: Role}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 2
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, list, watch]
+        documentIndex: 2
+      - isKind: {of: RoleBinding}
+        documentIndex: 3
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: kyverno-admission-controller
+              namespace: kyverno
+            - kind: ServiceAccount
+              name: kyverno-reports-controller
+              namespace: kyverno
+        documentIndex: 3
+      - equal: {path: metadata.namespace, value: team-a}
+        documentIndex: 4
 
   - it: renders nothing when the switch is off
     set:

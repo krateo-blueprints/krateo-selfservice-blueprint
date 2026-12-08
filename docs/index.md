@@ -45,8 +45,8 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [tenant-capacity](./tenant-capacity.md): the `tenant-capacity` platform chart, which refuses a
   new `SelfserviceKrateo` once the platform runs the admin-configured maximum (`max-children`).
 - [blueprint-contract](./blueprint-contract.md): the `blueprint-contract` platform chart, two Kyverno ValidatingPolicies: a descriptor check (contract
-  sections, role mapping, capability aggregation, ticket queue, usage metrics) and a registration check (the contract attestation on a
-  blueprint's CompositionDefinition); Audit by default.
+  sections, role mapping, capability aggregation, ticket queue, usage metrics) and a registration check (a blueprint's CompositionDefinition has a
+  descriptor that passes the same rules); Audit by default.
 - [blueprint-rollout](./blueprint-rollout.md): the `blueprint-rollout` platform chart, a Kyverno ValidatingPolicy that guards the
   admin ConfigMap recording each blueprint's rollout stage and tenants: forward-only, after a passing test, by approvers.
 - [blueprint-sandbox](./blueprint-sandbox.md): the `blueprint-sandbox` platform chart, the first layer of a blueprint's sandbox test: a request

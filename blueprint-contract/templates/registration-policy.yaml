@@ -1,30 +1,37 @@
 {{- /*
 Blueprint contract registration check (docs/blueprint-contract.md, "Registration").
 
-One Kyverno ValidatingPolicy on CREATE and UPDATE of CompositionDefinitions (core.krateo.io). A blueprint is a
-CompositionDefinition labelled krateo.io/blueprint-contract=true. It must carry the attestation that its contract
-passed the descriptor rules, as annotations, checked at admission and in background scans:
-  krateo.io/blueprint-contract-version: v2
-  krateo.io/blueprint-contract-validated: "true"
-CompositionDefinitions without the label are not evaluated. Every annotation is tested with `in` before it is read, so
-an incomplete attestation yields the message below, never a CEL no-such-key error.
+One Kyverno ValidatingPolicy on CREATE and UPDATE of CompositionDefinitions (core.krateo.io), and in background scans.
+A blueprint is a CompositionDefinition labelled krateo.io/blueprint-contract=true. The policy reads the blueprint's
+descriptor itself, so there is no attestation to forge: ConfigMap <name>-descriptor in the CompositionDefinition's own
+namespace, labelled {{ .Values.descriptor.label }}=true, whose data key descriptor.json is the descriptor. It then applies
+the SAME rules as the descriptor policy (templates/_rules.tpl, rendered into both). CompositionDefinitions without the
+label are not evaluated.
 
-Reads nothing but the object. Kyverno's admission and reports controllers must be able to read CompositionDefinitions
-(rbac.aggregateToKyverno renders that grant, read verbs only).
+The descriptor is found with resource.List of the ConfigMaps of that one namespace, filtered by name (resource.Get
+fails when the object is missing, resource.List does not, so a missing descriptor gets a clear message).
+{{- if .Values.descriptorNamespaces }}
+Only CompositionDefinitions in {{ join ", " .Values.descriptorNamespaces }} are evaluated, the namespaces where Kyverno is
+granted ConfigMap read (see templates/rbac.yaml).
+{{- end }}
+
+Not checked: that the descriptor describes the chart the CompositionDefinition installs. The contract has no field that
+names a chart, and none is invented here.
+
+Reads the descriptor ConfigMap, so Kyverno's admission and reports controllers need `get`, `list` and `watch` on
+configmaps and compositiondefinitions (templates/rbac.yaml).
 */}}
 {{- $deny := has "Deny" .Values.registration.validationActions }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
   name: krateo-blueprint-contract-registration
-  labels:
-    krateo.io/blueprint-contract: "true"
   annotations:
     policies.kyverno.io/title: Blueprint contract registration
     policies.kyverno.io/description: >-
-      Blueprints (CompositionDefinitions labelled krateo.io/blueprint-contract=true) must carry the attestation
-      that their contract passed the descriptor rules: krateo.io/blueprint-contract-version=v2 and
-      krateo.io/blueprint-contract-validated=true.
+      A blueprint (a CompositionDefinition labelled krateo.io/blueprint-contract=true) must have a descriptor, the
+      ConfigMap <name>-descriptor in its namespace labelled {{ .Values.descriptor.label }}=true, and that descriptor
+      must pass the blueprint contract rules.
 spec:
   validationActions: {{ .Values.registration.validationActions | toJson }}
   failurePolicy: {{ ternary "Fail" "Ignore" $deny }}
@@ -33,6 +40,9 @@ spec:
       enabled: true
     background:
       enabled: true
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
   matchConstraints:
     resourceRules:
       - apiGroups: [core.krateo.io]
@@ -44,13 +54,31 @@ spec:
       expression: >-
         has(object.metadata.labels) && 'krateo.io/blueprint-contract' in object.metadata.labels &&
         object.metadata.labels['krateo.io/blueprint-contract'] == 'true'
+{{- if .Values.descriptorNamespaces }}
+    - name: descriptor-namespaces
+      expression: object.metadata.namespace in {{ .Values.descriptorNamespaces | toJson }}
+{{- end }}
   variables:
-    - name: annotations
-      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
-    - name: attested
+    - name: descriptorName
+      expression: object.metadata.name + '-descriptor'
+    - name: candidates
       expression: >-
-        'krateo.io/blueprint-contract-version' in variables.annotations && variables.annotations['krateo.io/blueprint-contract-version'] == 'v2' &&
-        'krateo.io/blueprint-contract-validated' in variables.annotations && variables.annotations['krateo.io/blueprint-contract-validated'] == 'true'
+        dyn(resource.List('v1', 'configmaps', object.metadata.namespace)).items.filter(i, i.metadata.name == variables.descriptorName)
+    - name: labelled
+      expression: >-
+        variables.candidates.size() == 1 && has(variables.candidates[0].metadata.labels) &&
+        '{{ .Values.descriptor.label }}' in variables.candidates[0].metadata.labels &&
+        variables.candidates[0].metadata.labels['{{ .Values.descriptor.label }}'] == 'true'
+    - name: raw
+      expression: >-
+        variables.labelled && has(variables.candidates[0].data) && 'descriptor.json' in variables.candidates[0].data ?
+        variables.candidates[0].data['descriptor.json'] : ''
+{{- include "blueprint-contract.variables" . }}
   validations:
-    - expression: variables.attested
-      message: "A blueprint must carry krateo.io/blueprint-contract-version=v2 and krateo.io/blueprint-contract-validated=true."
+    - expression: variables.candidates.size() == 1
+      messageExpression: >-
+        'blueprint-contract: the descriptor ConfigMap ' + object.metadata.namespace + '/' + variables.descriptorName + ' does not exist.'
+    - expression: variables.candidates.size() != 1 || variables.labelled
+      messageExpression: >-
+        'blueprint-contract: the descriptor ConfigMap ' + object.metadata.namespace + '/' + variables.descriptorName + ' must carry the label {{ .Values.descriptor.label }}=true.'
+{{- include "blueprint-contract.validations" . }}

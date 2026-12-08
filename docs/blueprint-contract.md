@@ -1,6 +1,6 @@
 ---
 type: Decision
-title: Blueprint contract (check a blueprint's descriptor and its registration attestation at admission)
+title: Blueprint contract (check a blueprint's descriptor, and that a registered blueprint has a valid one)
 description: How the platform keeps blueprints honest against the blueprint contract with two Kyverno ValidatingPolicies: a descriptor check and a registration check. Carrier, rules, Audit default, Kyverno grants, and what is not checked.
 tags: [descriptor, contract, registration, admission, kyverno, platform, validation]
 timestamp: 2026-12-08T00:00:00Z
@@ -15,11 +15,11 @@ chart, `blueprint-contract`, is a **platform singleton**, installed once on the 
 
 * `krateo-blueprint-descriptor` checks a descriptor when it is written, so a malformed one is reported before the
   blueprint is registered ([Descriptor](#descriptor)).
-* `krateo-blueprint-contract-registration` checks that a registered blueprint, a `CompositionDefinition`, carries the
-  attestation that its contract passed the pre-flight ([Registration](#registration)).
+* `krateo-blueprint-contract-registration` checks that a registered blueprint, a `CompositionDefinition`, has a
+  descriptor and that the descriptor passes the same rules ([Registration](#registration)).
 
 They complement, and do not replace, the guards in [blueprint-rollout](./blueprint-rollout.md): those decide who may
-move a blueprint's record and stage; these decide whether the contract itself is well formed and attested.
+move a blueprint's record and stage; these decide whether the contract itself is well formed, for every registered blueprint.
 
 ## Descriptor
 
@@ -54,28 +54,36 @@ no more. A descriptor that passes here can still fail the full schema.
 
 ## Registration
 
-A blueprint is a `CompositionDefinition` labelled `krateo.io/blueprint-contract: "true"`. It must carry the
-attestation that its contract passed the descriptor rules:
+A blueprint is a `CompositionDefinition` labelled `krateo.io/blueprint-contract: "true"`. Its descriptor is the
+ConfigMap `<name>-descriptor` **in the same namespace**, labelled `krateo.io/blueprint-descriptor: "true"`, with the
+contract in `descriptor.json`. There is no attestation to write or forge: `krateo-blueprint-contract-registration`
+reads the descriptor itself, on CREATE and UPDATE of `compositiondefinitions` in `core.krateo.io` and in background
+scans, and applies the **same rules** as the descriptor policy. The rules are written once (`templates/_rules.tpl`)
+and rendered into both policies; the test script fails if the two renders differ.
 
-```yaml
-metadata:
-  labels:
-    krateo.io/blueprint-contract: "true"
-  annotations:
-    krateo.io/blueprint-contract-version: v2
-    krateo.io/blueprint-contract-validated: "true"
-```
-
-`krateo-blueprint-contract-registration` checks these on CREATE and UPDATE of `compositiondefinitions` in
-`core.krateo.io`, and in background scans (so a blueprint labelled before the policy is also reported). A
-`CompositionDefinition` without the label is not evaluated. Every annotation is tested with `in` before it is read, so
-an incomplete attestation yields the policy's message, never a CEL error. The only accepted generation is v2.
-
-The refusal message (Kyverno prefixes it with `Policy krateo-blueprint-contract-registration failed:`):
+A `CompositionDefinition` without the label is not evaluated. Before the shared rules, two refusals of its own:
 
 ```text
-A blueprint must carry krateo.io/blueprint-contract-version=v2 and krateo.io/blueprint-contract-validated=true.
+blueprint-contract: the descriptor ConfigMap <namespace>/<name>-descriptor does not exist.
+blueprint-contract: the descriptor ConfigMap <namespace>/<name>-descriptor must carry the label krateo.io/blueprint-descriptor=true.
 ```
+
+Text in `descriptor.json` that does not look like a JSON object fails the first shared rule. Text that looks like one
+(starts with `{`, ends with `}`) but is malformed is an evaluation error, as for the descriptor policy.
+
+The descriptor is found by listing the ConfigMaps of that one namespace and filtering by name (a plain get fails when
+the object is missing, a list does not, so the missing case gets the message above). `descriptorNamespaces` limits the
+policy to the listed namespaces; empty means every namespace.
+
+**Not checked: that the descriptor describes the chart the CompositionDefinition installs.** The contract has no field
+that names a chart (its `blueprint` section carries `name`, `displayName`, `description` and `owner`; `version` is the
+contract's own version), so there is nothing to compare with the CompositionDefinition's `spec.chart`. A descriptor
+that passes can belong to any chart.
+
+**When a descriptor edit is noticed.** At the next write of the `CompositionDefinition`, or at the next background scan of
+Kyverno's reports controller, whichever comes first; never at the moment the ConfigMap changes. The scan interval is the
+reports controller's `backgroundScanInterval` in the Kyverno install (its default is one hour, not verified here), and
+the chart does not set it.
 
 ## Audit first (both policies)
 
@@ -97,28 +105,39 @@ The chart is a private package, installed in the namespace of the Kyverno instal
 
 ### What Kyverno must be allowed to do (RBAC)
 
-The registration policy evaluates `CompositionDefinition` objects, so Kyverno's admission controller (at admission) and
-its reports controller (background scans) must be able to read them. `rbac.aggregateToKyverno` (default `true`)
-renders two ClusterRoles carrying Kyverno's aggregation labels, so no service account name is bound and nothing is
-added to the Kyverno install values:
+The registration policy evaluates `CompositionDefinition` objects and reads the descriptor ConfigMap of each, so
+Kyverno's admission controller (at admission) and its reports controller (background scans) must read both.
+`rbac.aggregateToKyverno` (default `true`) renders the grants, read verbs only, never to a person or a group:
 
-* `rbac.kyverno.io/aggregate-to-admission-controller`: `get`, `list`, `watch` on `compositiondefinitions.core.krateo.io`
-* `rbac.kyverno.io/aggregate-to-reports-controller`: the same
+* `compositiondefinitions.core.krateo.io` (`get`, `list`, `watch`): two ClusterRoles carrying
+  `rbac.kyverno.io/aggregate-to-admission-controller` and `rbac.kyverno.io/aggregate-to-reports-controller`, so no
+  service account is named and nothing is added to the Kyverno install values.
+* `configmaps` (`get`, `list`, `watch`), with `descriptorNamespaces` empty: the same two ClusterRoles carry it too.
+  **This widens Kyverno to a cluster-wide ConfigMap read.**
+* `configmaps`, with `descriptorNamespaces` set: no cluster-wide grant. A Role and a RoleBinding in each listed
+  namespace bind the two Kyverno service accounts (`kyverno.admissionController`, `kyverno.reportsController`, in
+  `kyverno.namespace`; defaults `kyverno-admission-controller`, `kyverno-reports-controller`, `kyverno`). The policy is
+  limited to the same namespaces, so it reads nothing it was not granted.
 
-Read verbs only, never a binding, never to a person or a group. Turn the switch off only when the Kyverno install
-values carry the same grants. The descriptor policy reads only the object it is given and needs no grant.
+Turn the switch off only when the Kyverno install values carry the same grants. The descriptor policy reads only the
+object it is given and needs no grant.
 
 ## Tests
 
-* `helm unittest blueprint-contract`: the rendered policies, the Kyverno grants and their switch, and the values schema.
-* `blueprint-contract/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against both policies as rendered. Descriptor:
-  a valid v2 and a valid legacy v1 descriptor are admitted; a planted violation of each rule is refused with its exact
-  message; a ConfigMap without the label, or with another label value, is not evaluated; non-JSON text is an
-  evaluation error. Registration: a v2-attested blueprint is admitted; no annotations, a missing or `false` `validated`, a missing or
-  other version (`v1`, `v2alpha1`) and the retired `cmp-` keys alone are refused with the exact message; an unlabelled
-  or wrongly labelled
-  `CompositionDefinition` is not evaluated. The script also checks that neither render reads from the cluster and that
-  `Deny` changes each policy's `validationActions` and `failurePolicy` and nothing else.
+* `helm unittest blueprint-contract`: the rendered policies, the Kyverno grants (cluster-wide and per namespace) and their switch, and the values schema.
+* `blueprint-contract/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against both policies as rendered, 73 cases.
+  Descriptor (35): a valid v2 and a valid legacy v1 descriptor are admitted; a planted violation of each rule is refused
+  with its exact message; a ConfigMap without the label, or with another label value, is not evaluated; plain text and
+  a JSON list fail the first rule; malformed text that looks like JSON is an evaluation error. Registration (38):
+  the CompositionDefinition `demo` with its descriptor served as a mocked ConfigMap beside decoys (a good descriptor named
+  for another CompositionDefinition, and a `demo-descriptor` in another namespace). A good descriptor is admitted; no
+  descriptor, one only in another namespace, an unlabelled one, one without `descriptor.json`, plain text and a JSON
+  list are refused with the exact message; every planted descriptor violation from the descriptor cases is refused
+  again with the same message; an unlabelled CompositionDefinition is not evaluated. The script also checks that the
+  rules are identical in both renders, that the descriptor policy reads nothing from the cluster and the registration
+  policy reads only the ConfigMaps of the object's own namespace, and that `Deny` changes each policy's
+  `validationActions` and `failurePolicy` and nothing else.
 
-Not proven by these tests: behaviour on a live cluster (the PolicyReport entries of a background scan, the dry-run
-answer a client receives, Kyverno's aggregation of the two ClusterRoles).
+Not proven by these tests: behaviour on a live cluster (a background scan with the ConfigMap lookup, the PolicyReport
+entries, the dry-run answer a client receives, Kyverno's aggregation of the ClusterRoles, the Roles and RoleBindings
+taking effect).

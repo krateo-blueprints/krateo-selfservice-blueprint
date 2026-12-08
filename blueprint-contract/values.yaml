@@ -10,14 +10,27 @@ descriptor:
   # The label that marks a ConfigMap as a blueprint descriptor. A ConfigMap without it is never evaluated.
   label: krateo.io/blueprint-descriptor
 
-# The registration policy: a CompositionDefinition that carries the blueprint-contract label must also carry the
-# annotations recording that its contract passed the pre-flight.
+# The registration policy: a CompositionDefinition that carries the label krateo.io/blueprint-contract=true must have a
+# descriptor, the ConfigMap <name>-descriptor in its own namespace (labelled with descriptor.label), and that
+# descriptor must pass the same rules as the descriptor policy.
 registration:
   validationActions:
     - Audit
 
+# The namespaces whose CompositionDefinitions the registration policy evaluates, and the only namespaces where Kyverno's
+# admission and reports controllers are granted ConfigMap read (a Role and a RoleBinding in each). Empty means every
+# namespace, and the grant is a ClusterRole: Kyverno can then read every ConfigMap in the cluster.
+descriptorNamespaces: []
+
+# The service accounts of Kyverno's controllers, bound only when descriptorNamespaces is set.
+kyverno:
+  namespace: kyverno
+  admissionController: kyverno-admission-controller
+  reportsController: kyverno-reports-controller
+
 # Render the grants the policies need on Kyverno's controllers, as ClusterRoles Kyverno aggregates into its own
-# (rbac.kyverno.io/aggregate-to-*): read access to CompositionDefinitions for the admission and reports controllers.
+# (rbac.kyverno.io/aggregate-to-*): read access to CompositionDefinitions (always) and to ConfigMaps (cluster-wide, or only in descriptorNamespaces) for the
+# admission and reports controllers.
 # Turn off when the Kyverno install values carry them.
 rbac:
   aggregateToKyverno: true

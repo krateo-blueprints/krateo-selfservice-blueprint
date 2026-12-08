@@ -73,8 +73,45 @@
         "aggregateToKyverno": {
           "type": "boolean",
           "title": "Aggregate read grants into Kyverno",
-          "description": "Render ClusterRoles Kyverno aggregates into its admission and reports controllers (get, list, watch CompositionDefinitions). Turn off when the Kyverno install values carry them.",
+          "description": "Render the grants Kyverno's admission and reports controllers need: read of CompositionDefinitions (ClusterRoles Kyverno aggregates) and of ConfigMaps (aggregated ClusterRoles, or Roles and RoleBindings in descriptorNamespaces). Turn off when the Kyverno install values carry them.",
           "default": true
+        }
+      }
+    },
+    "descriptorNamespaces": {
+      "type": "array",
+      "title": "Descriptor namespaces",
+      "description": "Namespaces whose CompositionDefinitions the registration policy evaluates and where Kyverno is granted ConfigMap read. Empty means every namespace (a cluster-wide ConfigMap read grant).",
+      "default": [],
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+        "maxLength": 63
+      }
+    },
+    "kyverno": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Kyverno controllers' service accounts (bound only when descriptorNamespaces is set).",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "default": "kyverno",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        },
+        "admissionController": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
+          "maxLength": 253,
+          "default": "kyverno-admission-controller"
+        },
+        "reportsController": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
+          "maxLength": 253,
+          "default": "kyverno-reports-controller"
         }
       }
     }

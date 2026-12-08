@@ -169,7 +169,8 @@
   "queue": "blueprint-contract: ticketing.routing.queue is required, so that no ticket lands unrouted.",
   "usage": "blueprint-contract: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity.",
   "health": "blueprint-contract: a health source of type endpoint needs an https:// endpoint.",
-  "attestation": "A blueprint must carry krateo.io/blueprint-contract-version=v2 and krateo.io/blueprint-contract-validated=true."
+  "missing": "blueprint-contract: the descriptor ConfigMap krateo-system/demo-descriptor does not exist.",
+  "unlabelled": "blueprint-contract: the descriptor ConfigMap krateo-system/demo-descriptor must carry the label krateo.io/blueprint-descriptor=true."
  },
  "cases": [
   {
@@ -510,55 +511,50 @@
   {
    "name": "descriptor.json is not JSON",
    "result": "error",
-   "raw": "{not json",
+   "raw": "{not json}",
    "errPrefix": "error: invalid character"
   },
   {
-   "name": "registration: attested v2",
+   "name": "descriptor.json is plain text",
+   "result": "fail",
+   "msg": "parse",
+   "raw": "not json at all"
+  },
+  {
+   "name": "registration: good CD, good v2 descriptor",
    "policy": "registration",
    "result": "pass",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/blueprint-contract-validated": "true"
-   }
+   "d": {}
   },
   {
-   "name": "registration: attested v2 with unrelated extra annotations",
+   "name": "registration: good CD, good legacy v1 descriptor",
    "policy": "registration",
    "result": "pass",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/blueprint-contract-validated": "true",
-    "example.com/x": "y"
+   "d": {
+    "base": "v1"
    }
   },
   {
-   "name": "registration: unlabelled is not evaluated",
+   "name": "registration: unlabelled CD is not evaluated",
    "policy": "registration",
    "result": "skip",
    "labels": {},
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/blueprint-contract-validated": "true"
-   }
+   "d": null
   },
   {
-   "name": "registration: an unrelated label is not evaluated",
+   "name": "registration: CD with another label is not evaluated",
    "policy": "registration",
    "result": "skip",
    "labels": {
     "app": "x"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/blueprint-contract-validated": "true"
-   }
+   "d": null
   },
   {
    "name": "registration: label value other than true is not evaluated",
@@ -567,128 +563,528 @@
    "labels": {
     "krateo.io/blueprint-contract": "false"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/blueprint-contract-validated": "true"
-   }
+   "d": null
   },
   {
-   "name": "registration: the retired legacy label is not evaluated",
+   "name": "registration: the retired cmp-service label is not evaluated",
    "policy": "registration",
    "result": "skip",
    "labels": {
     "krateo.io/cmp-service": "true"
    },
-   "annotations": null
+   "d": null
   },
   {
-   "name": "registration: unattested (no annotations)",
+   "name": "registration: no descriptor at all",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": null,
-   "msg": "attestation"
+   "d": null,
+   "msg": "missing"
   },
   {
-   "name": "registration: empty annotations",
+   "name": "registration: descriptor only exists in another namespace",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {},
-   "msg": "attestation"
+   "d": null,
+   "msg": "missing",
+   "elsewhere": {}
   },
   {
-   "name": "registration: version missing",
+   "name": "registration: descriptor not labelled",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-validated": "true"
+   "d": {
+    "label": false
    },
-   "msg": "attestation"
+   "msg": "unlabelled"
   },
   {
-   "name": "registration: wrong version v1",
+   "name": "registration: descriptor label value other than true",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v1",
-    "krateo.io/blueprint-contract-validated": "true"
+   "d": {
+    "label": "false"
    },
-   "msg": "attestation"
+   "msg": "unlabelled"
   },
   {
-   "name": "registration: wrong version v2alpha1",
+   "name": "registration: descriptor without descriptor.json",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2alpha1",
-    "krateo.io/blueprint-contract-validated": "true"
+   "d": {
+    "noKey": true
    },
-   "msg": "attestation"
+   "msg": "parse"
   },
   {
-   "name": "registration: validated missing",
+   "name": "registration: descriptor.json is plain text",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2"
+   "d": {
+    "raw": "not json at all"
    },
-   "msg": "attestation"
+   "msg": "parse"
   },
   {
-   "name": "registration: validated is false",
+   "name": "registration: descriptor.json is a JSON list",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/blueprint-contract-validated": "false"
+   "d": {
+    "raw": "[1,2]"
    },
-   "msg": "attestation"
+   "msg": "parse"
   },
   {
-   "name": "registration: validated is True (not the exact string true)",
+   "name": "registration: descriptor.json looks like JSON but is malformed (evaluation error)",
    "policy": "registration",
-   "result": "fail",
+   "result": "error",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/blueprint-contract-validated": "True"
+   "d": {
+    "raw": "{not json}"
    },
-   "msg": "attestation"
+   "errPrefix": "error: invalid character"
   },
   {
-   "name": "registration: the retired cmp- keys alone do not attest",
+   "name": "registration: shared rule: descriptor.json is empty object (no contract key)",
    "policy": "registration",
    "result": "fail",
+   "msg": "key",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-validated": "true"
+   "d": {
+    "raw": "{}"
+   }
+  },
+  {
+   "name": "registration: shared rule: both contract keys",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "key",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
    },
-   "msg": "attestation"
+   "d": {
+    "set": {
+     "serviceContract": {
+      "version": "v1",
+      "service": {
+       "name": "demo",
+       "displayName": "Demo"
+      },
+      "identity": {
+       "keycloak": {
+        "client": {
+         "clientId": "demo"
+        },
+        "groupsMapper": {
+         "claim": "groups"
+        }
+       }
+      },
+      "roleMapping": [
+       {
+        "cmpRole": "read-only",
+        "nativeRole": "reader"
+       },
+       {
+        "cmpRole": "provision",
+        "nativeRole": "member"
+       }
+      ],
+      "capabilities": [
+       {
+        "name": "view",
+        "aggregateTo": [
+         "read-only",
+         "operator"
+        ]
+       },
+       {
+        "name": "provision",
+        "aggregateTo": [
+         "operator",
+         "tenant-admin"
+        ]
+       }
+      ],
+      "sso": {
+       "type": "none"
+      },
+      "usage": {
+       "interval": "5m",
+       "metrics": [
+        {
+         "name": "demo.instances",
+         "unit": "{instance}",
+         "kind": "gauge"
+        },
+        {
+         "name": "demo.vcpu",
+         "unit": "{cpu}",
+         "kind": "capacity"
+        }
+       ]
+      },
+      "health": {
+       "interval": "1m",
+       "source": {
+        "type": "endpoint",
+        "endpoint": "https://demo.example.com/health"
+       }
+      },
+      "tagging": {
+       "mode": "native"
+      },
+      "ticketing": {
+       "category": "demo",
+       "routing": {
+        "queue": "demo-support"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: wrong version under blueprintContract",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "version",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.version": "v1"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: legacy key with version v2",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "version",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "base": "v1",
+    "set": {
+     "serviceContract.version": "v2"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: blueprintContract is not an object (version and sections both fail, first reported)",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "version",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract": "v2"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: missing section sso",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "sections",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "del": [
+     "blueprintContract.sso"
+    ]
+   }
+  },
+  {
+   "name": "registration: shared rule: legacy descriptor missing service section",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "sections",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "base": "v1",
+    "del": [
+     "serviceContract.service"
+    ]
+   }
+  },
+  {
+   "name": "registration: shared rule: v2 descriptor carrying the legacy section name only",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "sections",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.service": {}
+    },
+    "del": [
+     "blueprintContract.blueprint"
+    ]
+   }
+  },
+  {
+   "name": "registration: shared rule: empty roleMapping",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "roles",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.roleMapping": []
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: cmpRole names nothing known",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "roles",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.roleMapping.0.cmpRole": "superuser"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: roleMapping entry without nativeRole",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "roles",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "del": [
+     "blueprintContract.roleMapping.0.nativeRole"
+    ]
+   }
+  },
+  {
+   "name": "registration: shared rule: capabilities empty",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "caps",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.capabilities": [],
+     "blueprintContract.roleMapping.1.cmpRole": "operator"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: aggregateTo names an unknown role",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "caps",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.capabilities.0.aggregateTo": [
+      "read-only",
+      "god"
+     ]
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: aggregateTo is not a list",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "caps",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.capabilities.0.aggregateTo": "operator"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: ticketing without routing",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "queue",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "del": [
+     "blueprintContract.ticketing.routing"
+    ]
+   }
+  },
+  {
+   "name": "registration: shared rule: ticket queue empty",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "queue",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.ticketing.routing.queue": ""
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: ticket queue is a number",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "queue",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.ticketing.routing.queue": 7
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: no usage metrics",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "usage",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.usage.metrics": []
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: metric name with upper case",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "usage",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.usage.metrics.0.name": "Demo.Instances"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: metric name twice",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "usage",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.usage.metrics.1.name": "demo.instances"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: metric kind unknown",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "usage",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.usage.metrics.0.kind": "histogram"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: metric without unit",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "usage",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "del": [
+     "blueprintContract.usage.metrics.0.unit"
+    ]
+   }
+  },
+  {
+   "name": "registration: shared rule: health endpoint over http",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "health",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "set": {
+     "blueprintContract.health.source.endpoint": "http://demo.example.com/health"
+    }
+   }
+  },
+  {
+   "name": "registration: shared rule: health endpoint missing",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "health",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "d": {
+    "del": [
+     "blueprintContract.health.source.endpoint"
+    ]
+   }
   }
  ]
 }

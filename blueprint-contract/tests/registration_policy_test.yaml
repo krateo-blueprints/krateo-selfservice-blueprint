@@ -23,15 +23,44 @@ tests:
               operations: [CREATE, UPDATE]
               resources: [compositiondefinitions]
 
-  - it: matches the contract label only, through one condition
+  - it: evaluates only CompositionDefinitions carrying the contract label, in every namespace by default
     asserts:
       - lengthEqual: {path: spec.matchConditions, count: 1}
       - matchRegex:
           path: spec.matchConditions[0].expression
           pattern: "krateo.io/blueprint-contract.* == .true."
-      - notMatchRegex:
-          path: spec.matchConditions[0].expression
-          pattern: "cmp-service"
+
+  - it: descriptorNamespaces limits the policy to those namespaces
+    set:
+      descriptorNamespaces: [krateo-system, team-a]
+    asserts:
+      - lengthEqual: {path: spec.matchConditions, count: 2}
+      - equal:
+          path: spec.matchConditions[1].expression
+          value: object.metadata.namespace in ["krateo-system","team-a"]
+
+  - it: looks the descriptor up in the CompositionDefinition's own namespace, by name, with a list (a missing one is not an error)
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "candidates")].expression
+          pattern: "resource.List\\('v1', 'configmaps', object.metadata.namespace\\)"
+      - equal:
+          path: spec.variables[?(@.name == "descriptorName")].expression
+          value: "object.metadata.name + '-descriptor'"
+
+  - it: refuses a missing and an unlabelled descriptor before it applies the shared rules
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 11}
+      - matchRegex: {path: "spec.validations[0].messageExpression", pattern: "does not exist"}
+      - matchRegex: {path: "spec.validations[1].messageExpression", pattern: "must carry the label krateo.io/blueprint-descriptor=true"}
+
+  - it: applies the same rules as the descriptor policy (identical variables and validations after the lookup)
+    asserts:
+      - equal:
+          path: spec.validations[2]
+          value:
+            expression: variables.looksObject && variables.isMap
+            message: "blueprint-contract: descriptor.json must be present and be one JSON object."
 
   - it: Deny switches the action and fails closed, nothing else
     set:
@@ -45,3 +74,7 @@ tests:
       descriptor.validationActions: [Deny]
     asserts:
       - equal: {path: spec.validationActions, value: [Audit]}
+
+  - it: carries no attestation annotation key
+    asserts:
+      - notMatchRegex: {path: "spec.variables[0].expression", pattern: "contract-validated|contract-version"}

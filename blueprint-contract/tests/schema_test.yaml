@@ -48,3 +48,9 @@ tests:
       validationActions: [Audit]
     asserts:
       - failedTemplate: {}
+
+  - it: rejects a descriptor namespace that is not a namespace name
+    set:
+      descriptorNamespaces: ["Not A Namespace"]
+    asserts:
+      - failedTemplate: {}
