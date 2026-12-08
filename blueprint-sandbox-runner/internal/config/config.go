@@ -54,6 +54,12 @@ type Config struct {
 	// platform's verdict Job, not the runner, uses them to ask for the verdict.
 	Metering string
 	Declared string
+
+	// ContractVersion is v2 when the platform stamped the run namespace for the contract check (the blueprint's record has
+	// contract.version v2), empty otherwise. With v2 the runner reports a contract refusal as install:contract:<id> and
+	// asserts, after the install, that the chart rendered its descriptor. The verdict is not the runner's: the platform
+	// reads the namespace stamp itself.
+	ContractVersion string
 }
 
 // Load validates the environment returned by getenv.
@@ -136,6 +142,13 @@ func Load(getenv func(string) string) (Config, error) {
 	case "", "host":
 	default:
 		errs = append(errs, errors.New("METERING must be adapter or host"))
+	}
+	switch v := getenv("CONTRACT_VERSION"); v {
+	case "v2":
+		c.ContractVersion = v
+	case "":
+	default:
+		errs = append(errs, errors.New("CONTRACT_VERSION must be v2 or empty"))
 	}
 	if v := getenv("SANDBOX_DECLARED"); len(v) > 65536 {
 		errs = append(errs, errors.New("SANDBOX_DECLARED is over 64 KiB"))

@@ -62,7 +62,7 @@ tests:
           path: spec.variables[?(@.name == "verdictInput")].expression
           value: dyn(resource.Get("v1", "configmaps", "krateo-sandbox", "sandbox-stub-verdict"))
 
-  - it: writes last-test and tested-digest in ONE patch, and no other key
+  - it: writes last-test and tested-digest in ONE patch, and no other key, unless the run is stamped for the contract
     asserts:
       - lengthEqual:
           path: spec.mutations
@@ -70,6 +70,24 @@ tests:
       - matchRegex:
           path: spec.mutations[0].applyConfiguration.expression
           pattern: 'variables\.blueprint \+ "\.last-test": variables\.lastTest,\s+variables\.blueprint \+ "\.tested-digest": variables\.digest\s+\}'
+
+  - it: writes tested-contract in the same patch as last-test and tested-digest, only for a stamped run or to clear a stale value
+    asserts:
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'variables\.writeContract\s+\? Object\{\s+data: \{\s+variables\.blueprint \+ "\.last-test": variables\.lastTest,\s+variables\.blueprint \+ "\.tested-digest": variables\.digest,\s+variables\.blueprint \+ "\.tested-contract": variables\.testedContract'
+      - equal:
+          path: spec.variables[?(@.name == "writeContract")].expression
+          value: variables.contract == "v2" || variables.staleContract
+      - matchRegex:
+          path: spec.variables[?(@.name == "testedContract")].expression
+          pattern: 'variables\.contract == "v2" && variables\.passed'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contract")].expression
+          pattern: 'krateo\.io/contract-version'
+      - matchRegex:
+          path: spec.variables[?(@.name == "staleContract")].expression
+          pattern: 'tested-contract'
 
   - it: passes only for a Complete Job with the pass verdict, and writes nothing when the run does not match
     asserts:

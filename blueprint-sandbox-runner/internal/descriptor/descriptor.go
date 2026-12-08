@@ -132,3 +132,37 @@ func (w ConfigMapWriter) Write(ctx context.Context, namespace string, d Full) er
 	}
 	return nil
 }
+
+const (
+	// ContractLabel marks a ConfigMap as a blueprint descriptor (the blueprint-contract chart's descriptor.label, whose
+	// default is this key). The sandbox policy of that chart evaluates ConfigMaps that carry it with the value "true".
+	ContractLabel = "krateo.io/blueprint-descriptor"
+	// ContractSuffix follows the Helm release name in the name of the descriptor ConfigMap the blueprint chart renders:
+	// <release>-blueprint-descriptor.
+	ContractSuffix = "-blueprint-descriptor"
+)
+
+// ExpectedName is the name of the descriptor ConfigMap a blueprint chart renders for a Helm release. The runner installs
+// the blueprint as release <blueprint>, so a conforming chart renders <blueprint>-blueprint-descriptor.
+func ExpectedName(release string) string { return release + ContractSuffix }
+
+// Lister lists the ConfigMaps labelled as blueprint descriptors in a namespace, by name.
+type Lister interface {
+	Descriptors(ctx context.Context, namespace string) ([]string, error)
+}
+
+// ConfigMapLister lists through the API server, in the run namespace only.
+type ConfigMapLister struct{ Kube kubernetes.Interface }
+
+// Descriptors returns the names of the ConfigMaps of namespace labelled ContractLabel=true, sorted by the API server.
+func (l ConfigMapLister) Descriptors(ctx context.Context, namespace string) ([]string, error) {
+	list, err := l.Kube.CoreV1().ConfigMaps(namespace).List(ctx, metav1.ListOptions{LabelSelector: ContractLabel + "=true"})
+	if err != nil {
+		return nil, fmt.Errorf("list descriptors: %w", err)
+	}
+	names := make([]string, 0, len(list.Items))
+	for _, cm := range list.Items {
+		names = append(names, cm.Name)
+	}
+	return names, nil
+}

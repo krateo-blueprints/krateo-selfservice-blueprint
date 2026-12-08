@@ -126,7 +126,7 @@ REAL_DEADLINE = "2026-12-05T08:15:00Z"  # REAL_CREATED + startAfterSeconds 600 +
 REAL_CREATED = "2026-12-05T08:00:00Z"
 
 
-def real_objects(bp, rid, ns, labels, digest, metering="host", usage=""):
+def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contract=""):
     """What the run policy generates beyond the stub's, and instead of the stub's, with runner.mode real."""
     sa = "sandbox-runner-" + rid
     subject = [{"kind": "ServiceAccount", "name": sa, "namespace": SBX}]
@@ -152,7 +152,7 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage=""):
         {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": {"name": sa, "namespace": SBX, "labels": labels},
          "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "sandbox-runner"}, "subjects": subject},
     ]
-    env = [("RUN_ID", rid), ("RUN_NAMESPACE", ns), ("BLUEPRINT", bp), ("CHART_URL", "oci://x/" + bp), ("CHART_VERSION", "1.0.0"), ("CHART_DIGEST", digest)]
+    env = [("RUN_ID", rid), ("RUN_NAMESPACE", ns), ("BLUEPRINT", bp), ("CHART_URL", "oci://x/" + bp), ("CHART_VERSION", "1.0.0"), ("CHART_DIGEST", digest), ("CONTRACT_VERSION", contract)]
     env = [{"name": k, "value": v} for k, v in env]
     env += [{"name": "POD", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
             {"name": "POD_NAMESPACE", "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}}}]
@@ -188,15 +188,16 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage=""):
     return inns, access, job, vjob
 
 
-def generated(bp, uid, digest, requester, real=False, metering="host", usage=""):
+def generated(bp, uid, digest, requester, real=False, metering="host", usage="", contract=""):
     rid = "r" + uid.replace("-", "")[:12]
     ns = "bp-sbx-" + rid
     labels = {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}
     if real:
-        inns, access, job, vjob = real_objects(bp, rid, ns, labels, digest, metering, usage)
+        inns, access, job, vjob = real_objects(bp, rid, ns, labels, digest, metering, usage, contract)
     objs = [
         {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns,
-            "labels": dict(labels, **{"cleanup.kyverno.io/ttl": "2h", "pod-security.kubernetes.io/enforce": "baseline", "pod-security.kubernetes.io/warn": "restricted"}),
+            "labels": dict(labels, **{"cleanup.kyverno.io/ttl": "2h", "pod-security.kubernetes.io/enforce": "baseline", "pod-security.kubernetes.io/warn": "restricted"},
+                              **({"krateo.io/contract-version": "v2"} if contract == "v2" else {})),
             "annotations": {"krateo.io/blueprint": bp, "krateo.io/tenant-username": "sandbox-test", "krateo.io/chart-digest": digest, "krateo.io/requested-by": requester,
                                 **({"krateo.io/chart-metering": metering} if real else {})}}},
         {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "sandbox-quota", "namespace": ns}, "spec": {"hard": {
@@ -235,6 +236,7 @@ def build(c, d):
     ctx, extra, res = [], {}, None
     if p in ("request", "stamp", "run"):
         stamped = {"krateo.io/requested-by": "admin-a", "krateo.io/chart-digest": DIGEST, "krateo.io/chart-version": "1.0.0", "krateo.io/chart-url": "oci://x/" + bp}
+        stamped["krateo.io/chart-contract"] = c.get("contract", "")
         if c.get("real"):
             stamped.update({"krateo.io/chart-metering": c.get("metering", "host"), "krateo.io/chart-usage": c.get("usage", "")})
         ann = merged(stamped if p != "stamp" else {}, c.get("annotations"))
@@ -246,7 +248,10 @@ def build(c, d):
         if c.get("real"):
             res["metadata"]["creationTimestamp"] = REAL_CREATED
         if p != "run" and c.get("record", "valid") != "none":
-            ctx.append(cm("blueprint-record-" + bp, RECNS, record(c.get("record", "valid"), bp, c.get("record_extra"))))
+            rx = dict(c.get("record_extra") or {})
+            if c.get("contract") == "v2":
+                rx["contract.version"] = "v2"
+            ctx.append(cm("blueprint-record-" + bp, RECNS, record(c.get("record", "valid"), bp, rx)))
         for i in range(c.get("running", 0)):
             ctx.append(namespace("bp-sbx-r%012d" % i))
         ctx.append(namespace("tenant-alice"))  # a namespace that is not a run namespace is not counted
@@ -260,6 +265,15 @@ def build(c, d):
     elif p in ("teardown", "teardown-pods"):
         res = None
     return res, ctx, extra
+
+
+def contract_expect(c, bp, exp):
+    """tested-contract in the write-back patch: a stamped run writes v2 on a pass and the empty string on a failure; an
+    unstamped run writes nothing, except that it clears a value that is still set."""
+    stamped = c.get("contract") == "v2"
+    stale = bool(c.get("rollout_data", {}).get(bp + ".tested-contract"))
+    if stamped or stale:
+        exp["data"][bp + ".tested-contract"] = "v2" if stamped and c["last-test"].startswith("Passed") else ""
 
 
 def message_of(text):
@@ -299,14 +313,14 @@ for c in spec["cases"]:
         if "patched" in c:
             exp = copy.deepcopy(res)
             exp["metadata"]["labels"] = {"cleanup.kyverno.io/ttl": "2h"}
-            exp["metadata"]["annotations"] = c["patched"]
+            exp["metadata"]["annotations"] = dict({"krateo.io/chart-contract": c.get("contract", "")}, **c["patched"])
             dump(os.path.join(d, "patched.yaml"), exp)
             r["patchedResources"] = "patched.yaml"
         test["results"] = [r]
     elif p == "run":
         r = {"policy": "krateo-sandbox-run", "isGeneratingPolicy": True, "kind": kind, "resources": [rname], "result": result}
         if result == "pass":
-            rid, objs = generated(bp, c.get("uid", UID), c.get("digest", DIGEST), c.get("requester", "admin-a"), c.get("real", False), c.get("metering", "host"), c.get("usage", ""))
+            rid, objs = generated(bp, c.get("uid", UID), c.get("digest", DIGEST), c.get("requester", "admin-a"), c.get("real", False), c.get("metering", "host"), c.get("usage", ""), c.get("contract", ""))
             with open(os.path.join(d, "generated.yaml"), "w") as f:
                 f.write("\n---\n".join(json.dumps(o) for o in objs))
             r["generatedResource"] = "generated.yaml"
@@ -325,6 +339,8 @@ for c in spec["cases"]:
         ns_ok = c.get("namespace", "ok")
         if ns_ok != "missing":
             ns_labels = {"krateo.io/sandbox-run-id": rid if ns_ok != "other-run" else "rffffffffffff", "krateo.io/sandbox-blueprint": bp}
+            if c.get("contract") == "v2":
+                ns_labels["krateo.io/contract-version"] = "v2"
             ns_ann = {"krateo.io/blueprint": bp if ns_ok != "other-blueprint" else "api", "krateo.io/chart-digest": c.get("digest", DIGEST)}
             if c.get("digest") == "":
                 del ns_ann["krateo.io/chart-digest"]
@@ -332,6 +348,8 @@ for c in spec["cases"]:
         if c.get("verdict", "pass") != "none":
             ctx.append(cm("sandbox-stub-verdict", SBX, {"verdict": c.get("verdict", "pass")}))
         target = cm("blueprint-rollout", "krateo-system", {"web.stage": "platform", "api.stage": "all", "api.last-test": "Passed;rold;2026-01-01T00:00:00Z", "api.tested-digest": "sha256:old"})
+        target["data"].update(c.get("rollout_data", {}))
+        ctx.append(copy.deepcopy(target))
         dump(os.path.join(d, "job.yaml"), job)
         dump(os.path.join(d, "target.yaml"), target)
         exp = copy.deepcopy(target)
@@ -339,6 +357,7 @@ for c in spec["cases"]:
         if c.get("last-test"):
             exp["data"][bp + ".last-test"] = c["last-test"]
             exp["data"][bp + ".tested-digest"] = c.get("tested", DIGEST)
+            contract_expect(c, bp, exp)
         dump(os.path.join(d, "patched.yaml"), exp)
         test.update({"resources": ["job.yaml"], "targetResources": ["target.yaml"]})
         test["results"] = [{"policy": "krateo-sandbox-writeback", "isMutatingPolicy": True, "kind": "ConfigMap", "resources": ["blueprint-rollout"],
@@ -362,6 +381,8 @@ for c in spec["cases"]:
         ns_ok = c.get("namespace", "ok")
         if ns_ok != "missing":
             ns_labels = {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}
+            if c.get("contract") == "v2":
+                ns_labels["krateo.io/contract-version"] = "v2"
             ns_ann = {"krateo.io/blueprint": bp, "krateo.io/chart-digest": c.get("digest", DIGEST)}
             if c.get("metering", "host") != "absent":
                 ns_ann["krateo.io/chart-metering"] = c.get("metering", "host")
@@ -380,6 +401,7 @@ for c in spec["cases"]:
         if c.get("last-test"):
             exp["data"][bp + ".last-test"] = c["last-test"]
             exp["data"][bp + ".tested-digest"] = c.get("tested", DIGEST)
+            contract_expect(c, bp, exp)
         dump(os.path.join(d, "patched.yaml"), exp)
         test.update({"resources": ["job.yaml"], "targetResources": ["target.yaml"]})
         test["results"] = [{"policy": "krateo-sandbox-writeback", "isMutatingPolicy": True, "kind": "ConfigMap", "resources": ["blueprint-rollout"],

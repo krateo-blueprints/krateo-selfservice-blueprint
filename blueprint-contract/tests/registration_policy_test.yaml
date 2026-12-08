@@ -13,6 +13,12 @@ tests:
       - equal: {path: spec.evaluation.background.enabled, value: true}
       - equal: {path: spec.evaluation.admission.enabled, value: true}
 
+  - it: record.enabled=false renders no policy at all (nothing is left to check)
+    set:
+      record.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
   - it: matches CREATE and UPDATE of CompositionDefinitions only
     asserts:
       - equal:
@@ -39,14 +45,12 @@ tests:
           path: spec.matchConditions[1].expression
           value: object.metadata.namespace in ["krateo-system","team-a"]
 
-  - it: looks the descriptor up in the CompositionDefinition's own namespace, by name, with a list (a missing one is not an error)
+  - it: no longer looks for a descriptor ConfigMap (it cannot exist when the CompositionDefinition is registered)
     asserts:
-      - matchRegex:
-          path: spec.variables[?(@.name == "candidates")].expression
-          pattern: "resource.List\\('v1', 'configmaps', object.metadata.namespace\\)"
-      - equal:
-          path: spec.variables[?(@.name == "descriptorName")].expression
-          value: "object.metadata.name + '-blueprint-descriptor'"
+      - notExists: {path: 'spec.variables[?(@.name == "candidates")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "descriptorName")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "doc")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "raw")]'}
 
   - it: looks the blueprint record up in the record namespace, by prefix and name
     set:
@@ -60,22 +64,19 @@ tests:
           path: spec.variables[?(@.name == "recordName")].expression
           value: "'rec-' + object.metadata.name"
 
-  - it: refuses a missing or unlabelled descriptor, and a missing or mismatched record, then applies the shared rules
+  - it: reads nothing but the record namespace, and asks nothing about the contract (the proof is enforced at Approve)
     asserts:
-      - lengthEqual: {path: spec.validations, count: 13}
-      - matchRegex: {path: "spec.validations[0].messageExpression", pattern: "does not exist"}
-      - matchRegex: {path: "spec.validations[1].messageExpression", pattern: "must carry the label krateo.io/blueprint-descriptor=true"}
-      - matchRegex: {path: "spec.validations[2].messageExpression", pattern: "blueprint record .* does not exist"}
-      - matchRegex: {path: "spec.validations[3].messageExpression", pattern: "names chart "}
-      - matchRegex: {path: "spec.validations[4].messageExpression", pattern: "names chart version"}
+      - notExists: {path: 'spec.variables[?(@.name == "optedIn")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "approved")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "rollout")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "proven")]'}
 
-  - it: applies the same rules as the descriptor policy (the first shared rule follows the record checks)
+  - it: has the three record checks only, and no shared descriptor rule
     asserts:
-      - equal:
-          path: spec.validations[5]
-          value:
-            expression: variables.raw.trim() != '' && variables.isMap && variables.doc.size() > 0
-            message: "blueprint-contract: blueprintContract.yaml must be present and be one YAML mapping (the contract)."
+      - lengthEqual: {path: spec.validations, count: 3}
+      - matchRegex: {path: "spec.validations[0].messageExpression", pattern: "blueprint record .* does not exist"}
+      - matchRegex: {path: "spec.validations[1].messageExpression", pattern: "names chart "}
+      - matchRegex: {path: "spec.validations[2].messageExpression", pattern: "names chart version"}
 
   - it: Deny switches the action and fails closed, nothing else
     set:
@@ -90,11 +91,7 @@ tests:
     asserts:
       - equal: {path: spec.validationActions, value: [Audit]}
 
-  - it: carries no attestation annotation key
-    asserts:
-      - notMatchRegex: {path: "spec.variables[0].expression", pattern: "contract-validated|contract-version"}
-
-  - it: is scoped at the webhook to labelled CompositionDefinitions, in every namespace by default
+  - it: selects CompositionDefinitions by the exact label string the platform installer emits
     asserts:
       - equal:
           path: spec.matchConstraints.objectSelector
@@ -119,32 +116,3 @@ tests:
               - key: kubernetes.io/metadata.name
                 operator: In
                 values: [krateo-system, team-a]
-
-  - it: by default reads the record and checks it (missing, url, version)
-    asserts:
-      - matchRegex:
-          path: spec.variables[?(@.name == "records")].expression
-          pattern: "resource.List\\('v1', 'configmaps', 'krateo-blueprint-records'\\)"
-      - matchRegex:
-          path: spec.validations[2].messageExpression
-          pattern: "the blueprint record krateo-blueprint-records/"
-      - lengthEqual: {path: spec.validations, count: 13}
-
-  - it: record.enabled=false renders no record lookup and no record check, and keeps the descriptor checks
-    set:
-      record.enabled: false
-    asserts:
-      - notExists: {path: 'spec.variables[?(@.name == "recordName")]'}
-      - notExists: {path: 'spec.variables[?(@.name == "records")]'}
-      - notExists: {path: 'spec.variables[?(@.name == "record")]'}
-      - notExists: {path: 'spec.variables[?(@.name == "chartRef")]'}
-      - exists: {path: 'spec.variables[?(@.name == "candidates")]'}
-      - exists: {path: 'spec.variables[?(@.name == "doc")]'}
-      - lengthEqual: {path: spec.validations, count: 10}
-      - matchRegex:
-          path: spec.validations[0].messageExpression
-          pattern: "the descriptor ConfigMap"
-      - matchRegex:
-          path: spec.validations[1].messageExpression
-          pattern: "must carry the label"
-      - notExists: {path: 'spec.validations[?(@.expression == "variables.records.size() == 1")]'}

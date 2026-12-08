@@ -94,3 +94,12 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "job")].expression
           pattern: '"activeDeadlineSeconds": dyn\(900\)'
+
+  - it: puts the contract stamp on the run namespace only when the request says v2, and hands it to the real runner
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "contract")].expression
+          pattern: 'krateo\.io/chart-contract'
+      - matchRegex:
+          path: spec.variables[?(@.name == "namespace")].expression
+          pattern: 'variables\.contract == "v2"\s+\? dyn\(\{[^}]*"krateo\.io/contract-version": "v2"'

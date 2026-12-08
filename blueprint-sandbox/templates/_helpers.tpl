@@ -93,3 +93,11 @@ collector-egress-gateway:
       ports:
         - {protocol: TCP, port: {{ include "blueprint-sandbox.gatewayPort" . }}}
 {{- end }}
+{{- /* The labels every run namespace carries, as the entries of a CEL map literal (the contract stamp is added beside them for a stamped run). */}}
+{{- define "blueprint-sandbox.runNamespaceLabels" -}}
+"krateo.io/sandbox-run-id": variables.runId,
+"krateo.io/sandbox-blueprint": variables.blueprint,
+"cleanup.kyverno.io/ttl": {{ .Values.ttl | quote }},
+"pod-security.kubernetes.io/enforce": {{ .Values.podSecurity.enforce | quote }},
+"pod-security.kubernetes.io/warn": {{ .Values.podSecurity.warn | quote }}
+{{- end }}

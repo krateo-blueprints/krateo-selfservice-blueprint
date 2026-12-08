@@ -1,0 +1,76 @@
+suite: blueprint-contract sandbox policy
+templates:
+  - templates/sandbox-policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy that Denies and fails closed, by default
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - isAPIVersion: {of: policies.kyverno.io/v1}
+      - equal: {path: metadata.name, value: krateo-blueprint-descriptor-sandbox}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.failurePolicy, value: Fail}
+
+  - it: is on by default (sandbox.enforce) and renders nothing when switched off
+    set:
+      sandbox.enforce: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: is scoped at the webhook to labelled descriptors in namespaces that carry the contract stamp, and nowhere else
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              krateo.io/blueprint-descriptor: "true"
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchLabels:
+              krateo.io/contract-version: v2
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE]
+              resources: [configmaps]
+
+  - it: descriptorNamespaces does not narrow it (run namespaces are not in that list)
+    set:
+      descriptorNamespaces: [krateo-system]
+    asserts:
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchLabels:
+              krateo.io/contract-version: v2
+
+  - it: the descriptor action does not move it, and it is the same label key as the descriptor policy
+    set:
+      descriptor.validationActions: [Deny]
+      descriptor.label: example.com/descriptor
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              example.com/descriptor: "true"
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "'example.com/descriptor' in object.metadata.labels"
+
+  - it: has the same eight rules as the descriptor policy, each with its id
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 8}
+      - matchRegex: {path: "spec.validations[0].message", pattern: "^blueprint-contract\\[parse\\]: "}
+      - matchRegex: {path: "spec.validations[5].message", pattern: "^blueprint-contract\\[ticketing-queue\\]: "}
+      - matchRegex: {path: "spec.validations[7].message", pattern: "^blueprint-contract\\[health-https\\]: "}
+
+  - it: reads nothing from the cluster and scans nothing in the background
+    asserts:
+      - equal: {path: spec.evaluation.background.enabled, value: false}
+      - equal: {path: spec.evaluation.admission.enabled, value: true}
+      - notMatchRegex: {path: "spec.variables[0].expression", pattern: "resource\\.|apiCall|http\\."}

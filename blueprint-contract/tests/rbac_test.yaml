@@ -2,10 +2,13 @@ suite: blueprint-contract Kyverno grants
 templates:
   - templates/rbac.yaml
 tests:
-  - it: by default renders two aggregated ClusterRoles, for the admission and reports controllers
+  - it: by default renders two aggregated ClusterRoles, for the admission and reports controllers, and a read Role and RoleBinding in the record namespace
     asserts:
-      - hasDocuments: {count: 2}
+      - hasDocuments: {count: 4}
       - isKind: {of: ClusterRole}
+        documentIndex: 0
+      - isKind: {of: ClusterRole}
+        documentIndex: 1
       - equal:
           path: metadata.labels
           value:
@@ -17,32 +20,7 @@ tests:
             rbac.kyverno.io/aggregate-to-reports-controller: "true"
         documentIndex: 1
 
-  - it: grants read verbs on compositiondefinitions and, cluster-wide, on configmaps, in both
-    asserts:
-      - equal:
-          path: rules
-          value:
-            - apiGroups: [core.krateo.io]
-              resources: [compositiondefinitions]
-              verbs: [get, list, watch]
-            - apiGroups: [""]
-              resources: [configmaps]
-              verbs: [get, list, watch]
-        documentIndex: 0
-      - equal:
-          path: rules
-          value:
-            - apiGroups: [core.krateo.io]
-              resources: [compositiondefinitions]
-              verbs: [get, list, watch]
-            - apiGroups: [""]
-              resources: [configmaps]
-              verbs: [get, list, watch]
-        documentIndex: 1
-
-  - it: with descriptorNamespaces the ClusterRoles read compositiondefinitions only
-    set:
-      descriptorNamespaces: [krateo-system, team-a]
+  - it: grants read verbs on compositiondefinitions only in the ClusterRoles, and never on configmaps cluster-wide
     asserts:
       - equal:
           path: rules
@@ -59,92 +37,47 @@ tests:
               verbs: [get, list, watch]
         documentIndex: 1
 
-  - it: with descriptorNamespaces a read-only Role and a RoleBinding to the two Kyverno service accounts, in each of them and in the record namespace
+  - it: a read-only Role and a RoleBinding to the two Kyverno service accounts, in the record namespace
+    asserts:
+      - isKind: {of: Role}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
+        documentIndex: 2
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, list, watch]
+        documentIndex: 2
+      - isKind: {of: RoleBinding}
+        documentIndex: 3
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: kyverno-admission-controller
+              namespace: kyverno
+            - kind: ServiceAccount
+              name: kyverno-reports-controller
+              namespace: kyverno
+        documentIndex: 3
+
+  - it: descriptorNamespaces grants nothing (the registration policy reads no descriptor)
     set:
       descriptorNamespaces: [krateo-system, team-a]
-    asserts:
-      - hasDocuments: {count: 8}
-      - isKind: {of: Role}
-        documentIndex: 2
-      - equal: {path: metadata.namespace, value: krateo-system}
-        documentIndex: 2
-      - equal:
-          path: rules
-          value:
-            - apiGroups: [""]
-              resources: [configmaps]
-              verbs: [get, list, watch]
-        documentIndex: 2
-      - isKind: {of: RoleBinding}
-        documentIndex: 3
-      - equal: {path: metadata.namespace, value: krateo-system}
-        documentIndex: 3
-      - equal:
-          path: subjects
-          value:
-            - kind: ServiceAccount
-              name: kyverno-admission-controller
-              namespace: kyverno
-            - kind: ServiceAccount
-              name: kyverno-reports-controller
-              namespace: kyverno
-        documentIndex: 3
-      - isKind: {of: Role}
-        documentIndex: 4
-      - equal: {path: metadata.namespace, value: team-a}
-        documentIndex: 4
-      - equal:
-          path: rules
-          value:
-            - apiGroups: [""]
-              resources: [configmaps]
-              verbs: [get, list, watch]
-        documentIndex: 4
-      - isKind: {of: RoleBinding}
-        documentIndex: 5
-      - equal: {path: metadata.namespace, value: team-a}
-        documentIndex: 5
-      - equal:
-          path: subjects
-          value:
-            - kind: ServiceAccount
-              name: kyverno-admission-controller
-              namespace: kyverno
-            - kind: ServiceAccount
-              name: kyverno-reports-controller
-              namespace: kyverno
-        documentIndex: 5
-      - isKind: {of: Role}
-        documentIndex: 6
-      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
-        documentIndex: 6
-      - equal:
-          path: rules
-          value:
-            - apiGroups: [""]
-              resources: [configmaps]
-              verbs: [get, list, watch]
-        documentIndex: 6
-      - isKind: {of: RoleBinding}
-        documentIndex: 7
-      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
-        documentIndex: 7
-      - equal:
-          path: subjects
-          value:
-            - kind: ServiceAccount
-              name: kyverno-admission-controller
-              namespace: kyverno
-            - kind: ServiceAccount
-              name: kyverno-reports-controller
-              namespace: kyverno
-        documentIndex: 7
-
-  - it: the record namespace is not rendered twice when it is also a descriptor namespace
-    set:
-      descriptorNamespaces: [krateo-blueprint-records]
     asserts:
       - hasDocuments: {count: 4}
+
+  - it: the Role follows record.namespace and no other namespace is granted
+    set:
+      record.namespace: recs
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: metadata.namespace, value: recs}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: recs}
+        documentIndex: 3
 
   - it: renders nothing when the switch is off
     set:
@@ -152,26 +85,8 @@ tests:
     asserts:
       - hasDocuments: {count: 0}
 
-  - it: record.enabled=false with descriptorNamespaces grants no read on the record namespace
-    set:
-      record.enabled: false
-      descriptorNamespaces: [krateo-system, team-a]
-    asserts:
-      - hasDocuments: {count: 6}
-      - equal: {path: metadata.namespace, value: krateo-system}
-        documentIndex: 2
-      - equal: {path: metadata.namespace, value: team-a}
-        documentIndex: 4
-
-  - it: record.enabled=false keeps a record namespace that is also a descriptor namespace (it is then a descriptor namespace)
-    set:
-      record.enabled: false
-      descriptorNamespaces: [krateo-blueprint-records]
-    asserts:
-      - hasDocuments: {count: 4}
-
-  - it: record.enabled=false with no descriptorNamespaces renders the same two ClusterRoles
+  - it: record.enabled=false renders nothing (no registration policy, no grant)
     set:
       record.enabled: false
     asserts:
-      - hasDocuments: {count: 2}
+      - hasDocuments: {count: 0}

@@ -1,6 +1,7 @@
-# Two policies, each with its own action. Audit reports a violation (PolicyReport, and the dry-run answer the portal
-# reads) and blocks nothing. Deny blocks the write. Enforcing is a separate, approved change, made once the platform
-# shows no violation in the reports.
+# Three policies. The descriptor policy and the registration policy have an action each: Audit reports a violation
+# (PolicyReport, and the dry-run answer the portal reads) and blocks nothing; Deny blocks the write. Enforcing those two
+# is a separate, approved change, made once the platform shows no violation in the reports. The sandbox policy is always
+# Deny, and only inside a sandbox run namespace (sandbox below).
 
 # The descriptor policy: a ConfigMap whose data key `blueprintContract.yaml` holds a blueprint's contract stanza (YAML).
 descriptor:
@@ -10,40 +11,49 @@ descriptor:
   label: krateo.io/blueprint-descriptor
 
 # The blueprint record the registration policy binds a blueprint to: ConfigMap <prefix><blueprint name> in <namespace>, with
-# chart.url and chart.version (the blueprint rollout chart's recordPrefix and recordNamespace; keep them equal).
+# chart.url and chart.version (the blueprint rollout chart's recordPrefix and recordNamespace; keep
+# them equal).
 #
-# record.enabled: when false the registration policy does not read the record and skips the three record checks
-# (record missing, url, version); it still evaluates the descriptor, and the chart grants no read on the record
-# namespace. For a cluster whose blueprint records live in another cluster: there the CompositionDefinitions are
-# rendered only from approved records, at their approved version, so the binding is guaranteed where the records are
-# and this cluster has no record to read. Leave true wherever the records are local.
+# record.enabled: when false the registration policy is not rendered at all, and neither are the grants it needs. For a
+# cluster whose blueprint records live in another cluster: there the CompositionDefinitions are rendered only from
+# approved records, at their approved version, so the binding is guaranteed where the records are and this cluster has
+# no record to read. Leave true wherever the records are local.
 record:
   enabled: true
   namespace: krateo-blueprint-records
   prefix: blueprint-record-
 
+# The sandbox policy: the descriptor check again, in Deny, only in a run namespace of the blueprint sandbox that carries
+# the contract stamp (label krateo.io/contract-version=v2, put there by the sandbox for a blueprint whose record has
+# contract.version v2). This is where a blueprint's contract is proven, against the descriptor the chart really renders.
+# With enforce true the Audit descriptor policy leaves stamped namespaces to it. Set false to render neither the
+# policy nor that exclusion.
+sandbox:
+  enforce: true
+
 # The registration policy: a CompositionDefinition that carries the label krateo.io/blueprint-contract=true must have a
-# descriptor, the ConfigMap <name>-blueprint-descriptor in its own namespace (labelled with descriptor.label), that passes
-# the same rules as the descriptor policy, and a blueprint record naming the chart it installs.
+# blueprint record naming the chart it installs (chart.url and chart.version). It asks for nothing about the contract:
+# the proof is enforced when a version is approved (blueprint rollout rule 18). Rendered only when record.enabled is
+# true: with no record to read there is nothing left to check.
 registration:
   validationActions:
     - Audit
 
-# The namespaces whose CompositionDefinitions the registration policy evaluates, and the only namespaces where Kyverno's
-# admission and reports controllers are granted ConfigMap read (a Role and a RoleBinding in each; the record
-# namespace gets one too). Empty means every
-# namespace, and the grant is a ClusterRole: Kyverno can then read every ConfigMap in the cluster.
+# The namespaces whose descriptors the Audit descriptor policy evaluates and whose CompositionDefinitions the
+# registration policy evaluates. Empty means every namespace. It grants nothing: Kyverno's ConfigMap read is only in the
+# record namespace (rbac below).
 descriptorNamespaces: []
 
-# The service accounts of Kyverno's controllers, bound only when descriptorNamespaces is set.
+# The service accounts of Kyverno's controllers, bound in the record namespace.
 kyverno:
   namespace: kyverno
   admissionController: kyverno-admission-controller
   reportsController: kyverno-reports-controller
 
 # Render the grants the policies need on Kyverno's controllers, as ClusterRoles Kyverno aggregates into its own
-# (rbac.kyverno.io/aggregate-to-*): read access to CompositionDefinitions (always) and to ConfigMaps (cluster-wide, or only in descriptorNamespaces) for the
-# admission and reports controllers.
+# (rbac.kyverno.io/aggregate-to-*): read access to CompositionDefinitions, and a Role and RoleBinding for ConfigMaps in the
+# record namespace, for the admission and reports controllers. Rendered only when
+# record.enabled is true (the registration policy is the only reader).
 # Turn off when the Kyverno install values carry them.
 rbac:
   aggregateToKyverno: true

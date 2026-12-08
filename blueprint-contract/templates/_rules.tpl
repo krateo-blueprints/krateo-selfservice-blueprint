@@ -1,8 +1,14 @@
 {{- /*
-The descriptor rules, once. Rendered into BOTH policies (the descriptor policy and the registration policy), so a
-descriptor is judged by the same expressions wherever it is read. A policy that includes them defines the variable
-`raw` (the blueprintContract.yaml text, or '' when there is none) before the variables, and puts its own validations before
-the shared ones.
+The descriptor rules, once. Rendered into BOTH descriptor policies (the Audit policy for descriptors anywhere, and the
+sandbox policy that Denies in a stamped run namespace), so a descriptor is judged by the same expressions wherever it
+is read. A policy that includes them defines the variable `raw` (the blueprintContract.yaml text, or '' when there is
+none) before the variables.
+
+Every message names its rule by a stable id in square brackets, `blueprint-contract[<id>]: ...`. The sandbox runner
+reads the id out of a Kyverno denial and reports it as the reason install:contract:<id>, so an id is never reused or
+renamed; a new rule gets a new id. The ids, in order: parse, version-v2, sections-missing, rolemapping, capabilities,
+ticketing-queue, usage-metrics, health-https (docs/blueprint-contract.md, "Rule ids"). The runner's table of known ids is
+tested against this file.
 */}}
 {{- define "blueprint-contract.variables" }}
     # The descriptor is YAML (the blueprint contract stanza itself: version, blueprint, identity, ...). Text that is not
@@ -46,35 +52,35 @@ the shared ones.
 {{- end }}
 {{- define "blueprint-contract.validations" }}
     - expression: variables.raw.trim() != '' && variables.isMap && variables.doc.size() > 0
-      message: "blueprint-contract: blueprintContract.yaml must be present and be one YAML mapping (the contract)."
+      message: "blueprint-contract[parse]: blueprintContract.yaml must be present and be one YAML mapping (the contract)."
     - expression: >-
         !variables.one || variables.c.?version.orValue('') == 'v2'
-      message: "blueprint-contract: the contract version must be v2."
+      message: "blueprint-contract[version-v2]: the contract version must be v2."
     - expression: >-
         !variables.one || variables.sections.all(s, s in variables.c)
-      message: "blueprint-contract: every contract section must be present: version, blueprint, identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing."
+      message: "blueprint-contract[sections-missing]: every contract section must be present: version, blueprint, identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing."
     - expression: >-
         !variables.one || (variables.roleMapping.size() >= 1 && variables.roleMapping.all(e, type(e) == map &&
         'cmpRole' in e && type(e.cmpRole) == string && 'nativeRole' in e && type(e.nativeRole) == string && e.nativeRole != '' &&
         (e.cmpRole in variables.roles || e.cmpRole in variables.capNames)))
-      message: "blueprint-contract: roleMapping needs at least one entry, each with a nativeRole and a cmpRole that is a predefined role (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader) or a capability this descriptor declares."
+      message: "blueprint-contract[rolemapping]: roleMapping needs at least one entry, each with a nativeRole and a cmpRole that is a predefined role (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader) or a capability this descriptor declares."
     - expression: >-
         !variables.one || (variables.capabilities.size() >= 1 && variables.capabilities.all(x, type(x) == map &&
         (!('aggregateTo' in x) || (type(x.aggregateTo) == list && x.aggregateTo.all(r, r in variables.roles)))))
-      message: "blueprint-contract: capabilities needs at least one entry, and a capability's aggregateTo may name only the predefined roles (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader)."
+      message: "blueprint-contract[capabilities]: capabilities needs at least one entry, and a capability's aggregateTo may name only the predefined roles (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader)."
     - expression: >-
         !variables.one || (variables.ticketing.?routing.orValue({}).?queue.orValue('') != '' &&
         type(variables.ticketing.?routing.orValue({}).?queue.orValue('')) == string)
-      message: "blueprint-contract: ticketing.routing.queue is required, so that no ticket lands unrouted."
+      message: "blueprint-contract[ticketing-queue]: ticketing.routing.queue is required, so that no ticket lands unrouted."
     - expression: >-
         !variables.one || (variables.metrics.size() >= 1 && variables.metrics.all(m, type(m) == map &&
         'name' in m && type(m.name) == string && m.name.matches('^[a-z0-9]+([._][a-z0-9]+)*$') &&
         'unit' in m && type(m.unit) == string && m.unit != '' &&
         'kind' in m && m.kind in ['gauge', 'counter', 'capacity']) &&
         variables.metricNames.all(n, variables.metricNames.filter(x, x == n).size() == 1))
-      message: "blueprint-contract: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity."
+      message: "blueprint-contract[usage-metrics]: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity."
     - expression: >-
         !variables.one || !(variables.health.?source.orValue({}).?type.orValue('') == 'endpoint') ||
         variables.health.source.?endpoint.orValue('').startsWith('https://')
-      message: "blueprint-contract: a health source of type endpoint needs an https:// endpoint."
+      message: "blueprint-contract[health-https]: a health source of type endpoint needs an https:// endpoint."
 {{- end }}

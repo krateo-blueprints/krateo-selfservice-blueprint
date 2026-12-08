@@ -20,6 +20,7 @@ keys:
 | `<name>.tenants` | comma-separated tenant usernames (used at stage `selected`) |
 | `<name>.last-test` | `Passed;<runId>;<finishedAt>` or `Failed;...` |
 | `<name>.tested-digest` | the chart digest the sandbox test ran against (platform only) |
+| `<name>.tested-contract` | `v2` when a sandbox run that was stamped for the [blueprint contract](./blueprint-contract.md) passed, the empty string when such a run failed (platform only; absent for a blueprint that has not opted in) |
 
 Each blueprint also has a record ConfigMap `krateo-blueprint-records/blueprint-record-<name>` (the
 prefix is the `recordPrefix` value, the namespace the `recordNamespace` value). A test is pinned to the
@@ -75,11 +76,12 @@ alone, so an upgrade keeps the stages that approvers and the platform wrote.
    every listed tenant up on every write would let one removed tenant block every write to the
    ConfigMap, the background controller's test results included. The invariant is that nobody can
    *add* a tenant that does not exist.
-4. **`<name>.last-test` and `<name>.tested-digest` are written by the platform only.** Adding or changing
-   either needs `request.userInfo.username` to equal Kyverno's background controller blueprint
+4. **`<name>.last-test`, `<name>.tested-digest` and `<name>.tested-contract` are written by the platform only.** Adding or changing
+   any of them needs `request.userInfo.username` to equal Kyverno's background controller blueprint
    account, `system:serviceaccount:<namespace>:<name>` (defaults `kyverno` and
    `kyverno-background-controller`). Nobody else can write a test result, an administrator
-   included.
+   included. The key counts as naming a blueprint, like the other two, so a
+   `tested-contract` cannot be forged or changed by anyone but the platform either.
 5. **Stage and tenants need an approver.** Adding, changing or removing any `<name>.stage` or
    `<name>.tenants` key needs the requester to be in one of the `approverGroups` (default
    `["admins"]`). The background controller never changes those keys, so it holds no exemption
@@ -99,7 +101,7 @@ blueprint-rollout: <name>: the stage can be raised only after a second admin app
 blueprint-rollout: <name>: stage selected needs at least one tenant.
 blueprint-rollout: <name>: these tenants do not exist: <names>.
 blueprint-rollout: <name>: removing tenants from a rollout is not allowed: <names>. Withdrawing a blueprint is not supported yet.
-blueprint-rollout: <name>: last-test and tested-digest are written by the platform only.
+blueprint-rollout: <name>: last-test, tested-digest and tested-contract are written by the platform only.
 blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.
 ```
 
@@ -164,7 +166,7 @@ The rules, in the order a violation is reported (the first wins):
 15. `approved.by` is the requester.
 16. `approved.by` is not `chart.by`: the approver did not submit the version approved (a record with no `chart.by` cannot be approved). This is compared with the submitter of the *current* version, not with `registered.by`: otherwise the approver of version 1 could submit, validate and approve version 2 alone.
 17. `approved.version` equals `validated.version`, and `approved.digest` equals `validated.digest`, which equals `chart.digest`.
-18. The sandbox test passed for this digest: in the rollout ConfigMap, `<name>.last-test` starts with `Passed` and `<name>.tested-digest` equals `approved.digest`.
+18. The sandbox test passed for this digest: in the rollout ConfigMap, `<name>.last-test` starts with `Passed` and `<name>.tested-digest` equals `approved.digest`. **For a blueprint that opted in to the blueprint contract** (the record being written has `contract.version: "v2"`), the same approval also needs `<name>.tested-contract` equal to `v2`: the sandbox run that passed was stamped for the contract and the contract's policy denied nothing in it. The two checks are separate and report separate messages: a test that did not pass gets the first message below whatever the record says, and a pass without `tested-contract` v2, for an opted-in blueprint, gets the second. A blueprint without `contract.version` is checked exactly as before. `contract.version` is read from the record as it will be after the write, so setting it to `v2` in the same write as an approval needs the proof, and removing it in the same write is an approver's right under rule 26 and skips this check; opting in after the approval is not an approval, so nothing is checked then: the proof is collected by testing the same approved digest again (no re-approval is needed, the bytes are the same) or at the next version. Rule 18 applies only when an approval is being written.
 19. `chart.metering` and `approved.metering`, when present, are `adapter` or `host`. `chart.metering` has no other rule: it is treated exactly as `chart.version` and `chart.digest` (same writer, same immutability and re-approval model: after an approval, a change to it only moves the record to a new unapproved submission and leaves the approval as it was).
 20. `approved.metering` changes only together with an approval (it cannot be edited, or removed, on its own).
 21. An approval carries the submission's metering: `approved.metering` equals `chart.metering`, an absent value counting as `host` on both sides, as `approved.digest` equals `chart.digest` (rule 17). Billing follows what was approved, never a pending submission: a registrant who submits a new version with another `chart.metering` changes nothing that is billed until a second admin approves it.
@@ -201,6 +203,7 @@ blueprint-rollout: <name>: approved.by must be the username of the person approv
 blueprint-rollout: <name>: a version must be approved by a second admin, not the one who submitted it.
 blueprint-rollout: <name>: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.
 blueprint-rollout: <name>: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).
+blueprint-rollout: <name>: this blueprint has opted in to the blueprint contract (contract.version v2) and the sandbox test did not prove it for this digest (tested-contract v2 is required).
 blueprint-rollout: <name>: contract.version must be v2, or absent for a blueprint that has not opted in.
 blueprint-rollout: <name>: chart.metering must be adapter or host.
 blueprint-rollout: <name>: chart.usage must be a compact JSON array of 1 to 200 {"name","unit","kind"} objects (kind gauge, capacity or counter), sorted by name with no name twice.
@@ -455,7 +458,7 @@ Tests: `chart/tests/child_rollout_*_test.yaml` (helm-unittest with a faked clust
   message word for word, follows relocated values (including a custom record namespace), the record
   Namespace renders on and off, and the schema rejects unsafe values.
 - `blueprint-rollout/hack/kyverno-test.sh` (the Kyverno CLI v1.19.2, run in CI) renders the chart and
-  runs 264 cases, 100 for the rollout guard, 75 for the record guard and 89 for the image index guard (each rule allowed and refused, the exact messages, the writer and cluster-admin identities, namespace teardown, and requests outside the index), one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
+  runs 339 cases for the rollout guard, the record guard and the image index guard (each rule allowed and refused, the exact messages, the writer and cluster-admin identities, namespace teardown, and requests outside the index), one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The contract cases cover rule 18 for an opted-in blueprint with and without `tested-contract` v2 (including a test that did not pass, a `tested-contract` that is cleared, is not `v2`, belongs to another blueprint or is missing with no rollout ConfigMap to read, and a blueprint that has not opted in), and the platform-only rule for `tested-contract` (the platform writing and clearing it; an approver, a member and a same-named service account elsewhere refused; a forgery while raising a stage; an unchanged value; a create). The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
   lowering and the removal, DELETE with and without a rolled-out blueprint, adding and dropping
   tenants (including a listed tenant whose Namespace is gone), unknown stage values, the background controller writing a test result and an administrator doing the same, a
   record with the right resourceVersion in the guarded ConfigMap's namespace not satisfying rule 2, a

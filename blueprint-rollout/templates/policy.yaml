@@ -7,9 +7,12 @@ One Kyverno ValidatingPolicy on CREATE, UPDATE and DELETE of the one admin Confi
   <name>.tenants    comma-separated tenant usernames
   <name>.last-test  Passed;... or Failed;...
   <name>.tested-digest  the chart digest the sandbox test ran (ConfigMap {{ .Values.recordNamespace }}/{{ .Values.recordPrefix }}<name> is the blueprint's record)
+  <name>.tested-contract  v2 when the sandbox test of that digest also proved the blueprint contract (the record's
+                      contract.version is v2), "" after a failed run; read by the record guard (rule 18) and the
+                      contract registration policy
 
 The five rules, and the order in which a request's violation is reported:
-  4  last-test / tested-digest are added or changed only by the Kyverno background controller
+  4  last-test / tested-digest / tested-contract are added or changed only by the Kyverno background controller
   5  stage / tenants change only for a member of an approver group
   1  the stage is one of platform, selected, all; it never goes down and is never removed (DELETE of the
      ConfigMap counts as removing)
@@ -109,7 +112,7 @@ spec:
     - name: names
       expression: >-
         (variables.oldData.map(k, k) + variables.newData.map(k, k))
-        .filter(k, k.endsWith(".stage") || k.endsWith(".tenants") || k.endsWith(".last-test") || k.endsWith(".tested-digest"))
+        .filter(k, k.endsWith(".stage") || k.endsWith(".tenants") || k.endsWith(".last-test") || k.endsWith(".tested-digest") || k.endsWith(".tested-contract"))
         .map(k, k.substring(0, k.lastIndexOf(".")))
         .distinct()
     # One record per blueprint. Ranks: platform 0, selected 1, all 2, anything else -1.
@@ -141,6 +144,10 @@ spec:
         cel.bind(hasNV, (s + ".tested-digest") in variables.newData,
         cel.bind(oV, hasOV ? string(variables.oldData[s + ".tested-digest"]) : "",
         cel.bind(nV, hasNV ? string(variables.newData[s + ".tested-digest"]) : "",
+        cel.bind(hasOC, (s + ".tested-contract") in variables.oldData,
+        cel.bind(hasNC, (s + ".tested-contract") in variables.newData,
+        cel.bind(oC, hasOC ? string(variables.oldData[s + ".tested-contract"]) : "",
+        cel.bind(nC, hasNC ? string(variables.newData[s + ".tested-contract"]) : "",
         cel.bind(raising, hasN && nR > (hasO ? oR : 0),
         {
         "name": dyn(s),
@@ -156,6 +163,7 @@ spec:
         "tenChg": dyn(hasOT != hasNT || oTs != nTs),
         "ltChg": dyn(hasNL && (!hasOL || oL != nL)),
         "tdChg": dyn(hasNV && (!hasOV || oV != nV)),
+        "tcChg": dyn(hasNC && (!hasOC || oC != nC)),
         "raising": dyn(raising),
         "proven": dyn(!raising || (hasNL && nL.startsWith("Passed") && hasNV
           && cel.bind(rec, dyn(resource.Get("v1", "configmaps", {{ .Values.recordNamespace | quote }}, {{ .Values.recordPrefix | quote }} + s)),
@@ -165,12 +173,12 @@ spec:
         "missing": dyn(nS == "selected" ? nT.filter(t, !(oS == "selected" && t in oT) && !dyn(resource.List("v1", "namespaces", "", {"krateo.io/tenant-user": t}).items)
           .exists(n, has(n.metadata.labels) && "krateo.io/tenant-user" in n.metadata.labels
           && n.metadata.labels["krateo.io/tenant-user"] == t)) : [])
-        }))))))))))))))))))))))
+        }))))))))))))))))))))))))))
     - name: violations
       expression: >-
         (
-        variables.state.filter(r, !variables.isPlatform && (r.ltChg || r.tdChg))
-        .map(r, r.name + "\u0001" + "1" + "\u0001" + "blueprint-rollout: " + r.name + ": last-test and tested-digest are written by the platform only.")
+        variables.state.filter(r, !variables.isPlatform && (r.ltChg || r.tdChg || r.tcChg))
+        .map(r, r.name + "\u0001" + "1" + "\u0001" + "blueprint-rollout: " + r.name + ": last-test, tested-digest and tested-contract are written by the platform only.")
         + variables.state.filter(r, !variables.isApprover && (r.stageChg || r.tenChg))
         .map(r, r.name + "\u0001" + "2" + "\u0001" + "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.")
         + variables.state.filter(r, r.hasN && r.nR < 0)

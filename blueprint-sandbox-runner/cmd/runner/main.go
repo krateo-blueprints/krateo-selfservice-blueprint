@@ -63,6 +63,7 @@ func run() int {
 		Installer:  live.Installer(),
 		Ready:      checker,
 		Descriptor: descriptor.ConfigMapWriter{Kube: live.Kube},
+		Contract:   descriptor.ConfigMapLister{Kube: live.Kube},
 		Probe:      images.Anonymous(cfg.PlainHTTPRegistries),
 		Clock:      runner.SystemClock{},
 		Log:        log,

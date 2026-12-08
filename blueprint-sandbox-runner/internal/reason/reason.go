@@ -26,6 +26,20 @@ const (
 	HelmFailed         = "install:helm-failed"
 )
 
+// The tokens of the contract check (install:contract:<id>), reported only for a run whose namespace carries the contract
+// stamp. The ids are the stable ids of the blueprint-contract chart's rules (templates/_rules.tpl, each message carries
+// its id as blueprint-contract[<id>]); ContractRuleIDs is the runner's copy, tested against that file.
+const (
+	ContractDescriptorMissing = "install:contract:descriptor-missing"
+	ContractDescriptorCount   = "install:contract:descriptor-count"
+	ContractUnknown           = "install:contract:unknown"
+)
+
+// ContractRuleIDs are the ids the blueprint-contract chart gives its descriptor rules, in rule order.
+var ContractRuleIDs = []string{
+	"parse", "version-v2", "sections-missing", "rolemapping", "capabilities", "ticketing-queue", "usage-metrics", "health-https",
+}
+
 // The <why> of preflight:sandbox-values:<why>.
 const (
 	ValuesNotYAML  = "not-yaml"
@@ -59,6 +73,42 @@ func Mismatch(cause error) *Error           { return New(NameMismatch, cause) }
 func NotChart(cause error) *Error           { return New(NotAChart, cause) }
 func Helm(cause error) *Error               { return New(HelmFailed, cause) }
 func Values(why string, cause error) *Error { return New("preflight:sandbox-values:"+why, cause) }
+
+// Contract is install:contract:<id> for a known rule id, install:contract:unknown for any other.
+func Contract(id string) *Error {
+	for _, k := range ContractRuleIDs {
+		if k == id {
+			return New("install:contract:"+id, nil)
+		}
+	}
+	return New(ContractUnknown, nil)
+}
+
+var contractID = regexp.MustCompile(`blueprint-contract\[([a-z0-9-]+)\]`)
+
+// contractPolicy is the sandbox policy a contract refusal comes from; its name is in Kyverno's refusal even when the rule
+// message is not (an evaluation error, such as malformed YAML, carries no rule id).
+const contractPolicy = "krateo-blueprint-descriptor-sandbox"
+
+// ContractDenial reports whether err is the blueprint-contract chart's sandbox policy refusing a descriptor, and with
+// which token: install:contract:<id> for the first rule id the message names (when it is one the runner knows), else
+// install:contract:unknown. It returns nil for any other error.
+func ContractDenial(err error) *Error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	m := contractID.FindStringSubmatch(msg)
+	if m == nil {
+		if !strings.Contains(msg, contractPolicy) {
+			return nil
+		}
+		return New(ContractUnknown, err)
+	}
+	e := Contract(m[1])
+	e.Cause = err
+	return e
+}
 
 // ClusterScoped is preflight:cluster-scoped:<kind>/<name>.
 func ClusterScoped(kind, name string) *Error {

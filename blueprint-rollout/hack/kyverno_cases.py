@@ -48,7 +48,7 @@ MSG = {
     "empty": "blueprint-rollout: {name}: stage selected needs at least one tenant.",
     "missing": "blueprint-rollout: {name}: these tenants do not exist: {names}.",
     "dropped": "blueprint-rollout: {name}: removing tenants from a rollout is not allowed: {names}. Withdrawing a blueprint is not supported yet.",
-    "platform-only": "blueprint-rollout: {name}: last-test and tested-digest are written by the platform only.",
+    "platform-only": "blueprint-rollout: {name}: last-test, tested-digest and tested-contract are written by the platform only.",
     "approvers": "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.",
 }
 # The record guard's messages, likewise copied.
@@ -79,6 +79,7 @@ RMSG = {
     "app-metering-alone": "blueprint-rollout: {name}: approved.metering changes only together with an approval.",
     "app-metering-value": "blueprint-rollout: {name}: approved.metering must be adapter or host.",
     "contract-version": "blueprint-rollout: {name}: contract.version must be v2, or absent for a blueprint that has not opted in.",
+    "app-contract": "blueprint-rollout: {name}: this blueprint has opted in to the blueprint contract (contract.version v2) and the sandbox test did not prove it for this digest (tested-contract v2 is required).",
     "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }
 # The image index guard's messages, likewise copied.

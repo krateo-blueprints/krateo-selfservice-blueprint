@@ -2,30 +2,34 @@
 Blueprint contract registration check (docs/blueprint-contract.md, "Registration").
 
 One Kyverno ValidatingPolicy on CREATE and UPDATE of CompositionDefinitions (core.krateo.io), and in background scans.
-A blueprint is a CompositionDefinition labelled krateo.io/blueprint-contract=true. The policy reads two things itself,
-so there is no attestation to forge:
+A blueprint is a CompositionDefinition labelled krateo.io/blueprint-contract=true (exactly that string: the platform
+installer puts it there). The policy reads two things itself, so there is no attestation to forge:
 
-1. The blueprint's descriptor: ConfigMap <name>-blueprint-descriptor in the CompositionDefinition's own namespace,
-   labelled {{ .Values.descriptor.label }}=true, whose data key blueprintContract.yaml is the contract. The SAME rules as the
-   descriptor policy are applied to it (templates/_rules.tpl, rendered into both).
-2. Unless record.enabled is false, the blueprint's record, ConfigMap {{ .Values.record.prefix }}<name> in {{ .Values.record.namespace }} (written by the blueprint rollout
-   guard's portal flow): its chart.url and chart.version must equal the chart the CompositionDefinition installs
-   (spec.chart.url, joined with spec.chart.repo when the CompositionDefinition splits them, and spec.chart.version).
-   The contract names no chart, so the record is what ties a blueprint to a chart.
-   With record.enabled=false the record is not read and its three checks (missing, url, version) are not rendered;
-   the descriptor is still evaluated. Used where the records live elsewhere (see docs/blueprint-contract.md).
+1. The blueprint's record, ConfigMap {{ .Values.record.prefix }}<name> in {{ .Values.record.namespace }} (written by the blueprint rollout
+   guard's portal flow): it must exist, and its chart.url and chart.version must equal the chart the CompositionDefinition
+   installs (spec.chart.url, joined with spec.chart.repo when the CompositionDefinition splits them, and
+   spec.chart.version). The contract names no chart, so the record is what ties a blueprint to a chart.
 
-Both are found by listing the ConfigMaps of one namespace and filtering by name (resource.Get fails when the object is
-missing, resource.List does not, so a missing one gets a clear message). CompositionDefinitions without the label are
-not evaluated.
+The policy does NOT look for the blueprint's descriptor ConfigMap: that ConfigMap is rendered when the chart is installed,
+so it cannot exist when the CompositionDefinition is registered. The descriptor is checked where the chart is
+installed for the first time, the sandbox (templates/sandbox-policy.yaml), and again, in Audit, wherever it is written
+(templates/policy.yaml). It does not ask for the contract proof either: that is enforced once, when a version is approved
+(rule 18 of the blueprint rollout record guard), so an opt-in made after an approval never refuses a
+CompositionDefinition update.
+
+The record is found by listing the ConfigMaps of the record namespace and filtering by name (resource.Get fails when
+the object is missing, resource.List does not, so a missing record gets a clear message). CompositionDefinitions without the label are not evaluated.
 {{- if .Values.descriptorNamespaces }}
-Only CompositionDefinitions in {{ join ", " .Values.descriptorNamespaces }} are evaluated, the namespaces where Kyverno is
-granted ConfigMap read (see templates/rbac.yaml).
+Only CompositionDefinitions in {{ join ", " .Values.descriptorNamespaces }} are evaluated.
 {{- end }}
 
-Reads ConfigMaps, so Kyverno's admission and reports controllers need `get`, `list` and `watch` on configmaps and
-compositiondefinitions (templates/rbac.yaml).
+Rendered only when record.enabled is true: with no record to read, nothing is left to check, and the
+CompositionDefinitions of such a cluster come only from approved records.
+
+Reads ConfigMaps in the record namespace, and CompositionDefinitions, so Kyverno's admission and reports
+controllers need `get`, `list` and `watch` on them (templates/rbac.yaml).
 */}}
+{{- if .Values.record.enabled }}
 {{- $deny := has "Deny" .Values.registration.validationActions }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
@@ -34,9 +38,9 @@ metadata:
   annotations:
     policies.kyverno.io/title: Blueprint contract registration
     policies.kyverno.io/description: >-
-      A blueprint (a CompositionDefinition labelled krateo.io/blueprint-contract=true) must have a descriptor, the
-      ConfigMap <name>-blueprint-descriptor in its namespace labelled {{ .Values.descriptor.label }}=true, that passes
-      the blueprint contract rules, and a blueprint record for the chart it installs.
+      A blueprint (a CompositionDefinition labelled krateo.io/blueprint-contract=true) must have a blueprint record for
+      the chart it installs (chart.url and chart.version). The contract proof is not asked here; it is enforced when a
+      version is approved.
 spec:
   validationActions: {{ .Values.registration.validationActions | toJson }}
   failurePolicy: {{ ternary "Fail" "Ignore" $deny }}
@@ -75,21 +79,6 @@ spec:
       expression: object.metadata.namespace in {{ .Values.descriptorNamespaces | toJson }}
 {{- end }}
   variables:
-    - name: descriptorName
-      expression: object.metadata.name + '-blueprint-descriptor'
-    - name: candidates
-      expression: >-
-        dyn(resource.List('v1', 'configmaps', object.metadata.namespace)).items.filter(i, i.metadata.name == variables.descriptorName)
-    - name: labelled
-      expression: >-
-        variables.candidates.size() == 1 && has(variables.candidates[0].metadata.labels) &&
-        '{{ .Values.descriptor.label }}' in variables.candidates[0].metadata.labels &&
-        variables.candidates[0].metadata.labels['{{ .Values.descriptor.label }}'] == 'true'
-    - name: raw
-      expression: >-
-        variables.labelled && has(variables.candidates[0].data) && 'blueprintContract.yaml' in variables.candidates[0].data ?
-        variables.candidates[0].data['blueprintContract.yaml'] : ''
-{{- if .Values.record.enabled }}
     - name: recordName
       expression: "'{{ .Values.record.prefix }}' + object.metadata.name"
     - name: records
@@ -106,24 +95,16 @@ spec:
     - name: chartRef
       expression: >-
         object.?spec.chart.repo.orValue('') != '' ? variables.chartUrl + '/' + object.?spec.chart.repo.orValue('') : variables.chartUrl
-{{- end }}
-{{- include "blueprint-contract.variables" . }}
+    - name: version
+      expression: object.?spec.chart.version.orValue('')
   validations:
-    - expression: variables.candidates.size() == 1
-      messageExpression: >-
-        'blueprint-contract: the descriptor ConfigMap ' + object.metadata.namespace + '/' + variables.descriptorName + ' does not exist.'
-    - expression: variables.candidates.size() != 1 || variables.labelled
-      messageExpression: >-
-        'blueprint-contract: the descriptor ConfigMap ' + object.metadata.namespace + '/' + variables.descriptorName + ' must carry the label {{ .Values.descriptor.label }}=true.'
-{{- if .Values.record.enabled }}
     - expression: variables.records.size() == 1
       messageExpression: >-
         'blueprint-contract: the blueprint record {{ .Values.record.namespace }}/' + variables.recordName + ' does not exist.'
     - expression: variables.records.size() != 1 || variables.record[?'chart.url'].orValue('') == variables.chartRef
       messageExpression: >-
         'blueprint-contract: the record names chart ' + variables.record[?'chart.url'].orValue('(none)') + ', not the ' + variables.chartRef + ' this CompositionDefinition installs.'
-    - expression: variables.records.size() != 1 || variables.record[?'chart.version'].orValue('') == object.?spec.chart.version.orValue('')
+    - expression: variables.records.size() != 1 || variables.record[?'chart.version'].orValue('') == variables.version
       messageExpression: >-
-        'blueprint-contract: the record names chart version ' + variables.record[?'chart.version'].orValue('(none)') + ', not the ' + object.?spec.chart.version.orValue('(none)') + ' this CompositionDefinition installs.'
+        'blueprint-contract: the record names chart version ' + variables.record[?'chart.version'].orValue('(none)') + ', not the ' + variables.version + ' this CompositionDefinition installs.'
 {{- end }}
-{{- include "blueprint-contract.validations" . }}

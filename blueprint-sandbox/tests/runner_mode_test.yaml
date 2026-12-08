@@ -80,6 +80,9 @@ tests:
           pattern: 'dyn\(\{"name": "CHART_DIGEST", "value": variables.digest\}\)'
       - matchRegex:
           path: spec.variables[?(@.name == "job")].expression
+          pattern: 'dyn\(\{"name": "CONTRACT_VERSION", "value": variables.contract\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
           pattern: 'dyn\(\{"name": "SANDBOX_DEADLINE", "value": variables.deadline\}\)'
       - matchRegex:
           path: spec.variables[?(@.name == "job")].expression

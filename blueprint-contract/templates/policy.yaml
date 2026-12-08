@@ -4,19 +4,23 @@ Blueprint descriptor check (docs/blueprint-contract.md).
 One Kyverno ValidatingPolicy on CREATE and UPDATE of ConfigMaps labelled {{ .Values.descriptor.label }}=true. The ConfigMap
 data key `blueprintContract.yaml` holds the descriptor: the blueprint's contract stanza (YAML), as the blueprint chart
 publishes it. The policy checks what CEL can state exactly; the full contract schema stays with the validator that
-produces the document. The rules are in templates/_rules.tpl, shared with the registration policy.
+produces the document. The rules are in templates/_rules.tpl, shared with the sandbox policy
+(templates/sandbox-policy.yaml), which is the same check in Deny for the run namespaces of the blueprint sandbox. While
+sandbox.enforce is on, this policy leaves those namespaces (the ones carrying the label krateo.io/contract-version) to
+that policy, so a descriptor is not judged twice (NotIn v2 also matches a namespace without the label).
 
-Rules, one validation each (every validation is evaluated, so one write can report several):
-  parse    blueprintContract.yaml is present and is one YAML mapping
-  version  the contract version is v2
-  sections every section of the contract is present
-  roles    roleMapping has at least one entry; each has a nativeRole, and a cmpRole that is one of the six predefined
-           roles or the name of a capability the same descriptor declares
-  caps     capabilities has at least one entry; each aggregateTo names only predefined roles
-  queue    ticketing.routing.queue is set (a ticket must never land unrouted)
-  usage    usage.metrics has at least one entry; names are lowercase dotted or underscored words, unique; kind is
-           gauge, counter or capacity; unit is set
-  health   a health source of type endpoint names an https endpoint
+Rules, one validation each (every validation is evaluated, so one write can report several). Each has a stable id, the
+word in the first column, which its message carries as blueprint-contract[<id>] (docs/blueprint-contract.md, "Rule ids"):
+  parse               blueprintContract.yaml is present and is one YAML mapping
+  version-v2          the contract version is v2
+  sections-missing    every section of the contract is present
+  rolemapping         roleMapping has at least one entry; each has a nativeRole, and a cmpRole that is one of the six
+                      predefined roles or the name of a capability the same descriptor declares
+  capabilities        capabilities has at least one entry; each aggregateTo names only predefined roles
+  ticketing-queue     ticketing.routing.queue is set (a ticket must never land unrouted)
+  usage-metrics       usage.metrics has at least one entry; names are lowercase dotted or underscored words, unique; kind
+                      is gauge, counter or capacity; unit is set
+  health-https        a health source of type endpoint names an https endpoint
 
 YAML that does not parse is an evaluation error, not a rule failure; it is reported as an error result.
 Audit by default: nothing is blocked. Reads nothing from the cluster, so Kyverno's controllers need no extra grant
@@ -50,16 +54,24 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [configmaps]
-    # Scoped at the webhook: only labelled ConfigMaps (in descriptorNamespaces, when set) ever reach Kyverno.
+    # Scoped at the webhook: only labelled ConfigMaps (in descriptorNamespaces, when set) ever reach Kyverno. When the
+    # sandbox policy is on, a namespace that carries the contract stamp is left to it, so a descriptor is not judged twice.
     objectSelector:
       matchLabels:
         {{ .Values.descriptor.label }}: "true"
-{{- if .Values.descriptorNamespaces }}
+{{- if or .Values.descriptorNamespaces .Values.sandbox.enforce }}
     namespaceSelector:
       matchExpressions:
+{{- if .Values.sandbox.enforce }}
+        - key: krateo.io/contract-version
+          operator: NotIn
+          values: [v2]
+{{- end }}
+{{- if .Values.descriptorNamespaces }}
         - key: kubernetes.io/metadata.name
           operator: In
           values: {{ .Values.descriptorNamespaces | toJson }}
+{{- end }}
 {{- end }}
   matchConditions:
     - name: is-descriptor

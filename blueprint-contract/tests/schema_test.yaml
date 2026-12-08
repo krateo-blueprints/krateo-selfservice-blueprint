@@ -1,6 +1,7 @@
 suite: blueprint-contract values schema
 templates:
   - templates/policy.yaml
+  - templates/sandbox-policy.yaml
   - templates/registration-policy.yaml
 tests:
   - it: renders with the defaults
@@ -60,6 +61,34 @@ tests:
       record.enabled: false
     asserts:
       - hasDocuments: {count: 1}
+        template: templates/policy.yaml
+      - hasDocuments: {count: 0}
+        template: templates/registration-policy.yaml
+
+  - it: accepts sandbox.enforce as a boolean, and rejects anything else
+    set:
+      sandbox.enforce: false
+    asserts:
+      - hasDocuments: {count: 1}
+        template: templates/policy.yaml
+
+  - it: rejects sandbox.enforce that is not a boolean
+    set:
+      sandbox.enforce: "yes"
+    asserts:
+      - failedTemplate: {}
+
+  - it: keeps sandbox closed to unknown keys
+    set:
+      sandbox.mode: x
+    asserts:
+      - failedTemplate: {}
+
+  - it: has no rollout key, since the registration policy no longer reads the rollout ConfigMap
+    set:
+      rollout.namespace: krateo-system
+    asserts:
+      - failedTemplate: {}
 
   - it: rejects record.enabled that is not a boolean
     set:

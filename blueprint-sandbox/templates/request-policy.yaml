@@ -6,7 +6,8 @@ blueprint: <blueprint>. Two policies:
 
   krateo-sandbox-request-stamp   MutatingPolicy, CREATE: sets, from the platform and never from the requester,
                                  krateo.io/requested-by (the authenticated username) and the chart digest,
-                                 version and url of the blueprint record, and the Kyverno TTL label.
+                                 version and url of the blueprint record, its opt-in to the contract check
+                                 (krateo.io/chart-contract: v2, or empty), and the Kyverno TTL label.
   krateo-sandbox-request         ValidatingPolicy, CREATE and UPDATE: the checks below.
 
 Violations, in the order one is reported (the first wins):
@@ -78,6 +79,11 @@ spec:
     - name: url
       expression: >-
         "chart.url" in variables.recordData ? string(variables.recordData["chart.url"]) : ""
+    # The blueprint's opt-in to the contract check, from its record (contract.version): v2, or "" for a blueprint that has
+    # not opted in. The run policy turns it into the run namespace's contract stamp.
+    - name: contract
+      expression: >-
+        "contract.version" in variables.recordData && string(variables.recordData["contract.version"]) == "v2" ? "v2" : ""
 {{- if $real }}
     # How the blueprint is metered (absent means host) and what it declares, from its record: the real run reads both.
     - name: metering
@@ -98,7 +104,8 @@ spec:
                 "krateo.io/requested-by": request.userInfo.username,
                 "krateo.io/chart-digest": variables.digest,
                 "krateo.io/chart-version": variables.version,
-                "krateo.io/chart-url": variables.url
+                "krateo.io/chart-url": variables.url,
+                "krateo.io/chart-contract": variables.contract
 {{- if $real }},
                 "krateo.io/chart-metering": variables.metering,
                 "krateo.io/chart-usage": variables.usage
@@ -182,6 +189,9 @@ spec:
       expression: >-
         "chart.usage" in variables.recordData ? string(variables.recordData["chart.usage"]) : ""
 {{- end }}
+    - name: contract
+      expression: >-
+        "contract.version" in variables.recordData && string(variables.recordData["contract.version"]) == "v2" ? "v2" : ""
     - name: validated
       expression: >-
         variables.digest.matches("^sha256:[a-f0-9]{64}$") && variables.version != ""
@@ -200,16 +210,17 @@ spec:
         && string(variables.labels["cleanup.kyverno.io/ttl"]) == {{ .Values.ttl | quote }}
         && variables.annotations.map(k, k).filter(k, k.contains("krateo.io/")).sort()
 {{- if $real }}
-           == ["krateo.io/chart-digest", "krateo.io/chart-metering", "krateo.io/chart-url", "krateo.io/chart-usage", "krateo.io/chart-version", "krateo.io/requested-by"]
+           == ["krateo.io/chart-contract", "krateo.io/chart-digest", "krateo.io/chart-metering", "krateo.io/chart-url", "krateo.io/chart-usage", "krateo.io/chart-version", "krateo.io/requested-by"]
         && string(variables.annotations["krateo.io/chart-metering"]) == variables.metering
         && string(variables.annotations["krateo.io/chart-usage"]) == variables.usage
 {{- else }}
-           == ["krateo.io/chart-digest", "krateo.io/chart-url", "krateo.io/chart-version", "krateo.io/requested-by"]
+           == ["krateo.io/chart-contract", "krateo.io/chart-digest", "krateo.io/chart-url", "krateo.io/chart-version", "krateo.io/requested-by"]
 {{- end }}
         && string(variables.annotations["krateo.io/requested-by"]) == request.userInfo.username
         && string(variables.annotations["krateo.io/chart-digest"]) == variables.digest
         && string(variables.annotations["krateo.io/chart-version"]) == variables.version
         && string(variables.annotations["krateo.io/chart-url"]) == variables.url
+        && string(variables.annotations["krateo.io/chart-contract"]) == variables.contract
     - name: running
       expression: >-
         dyn(resource.List("v1", "namespaces", "").items).filter(n, n.metadata.name.startsWith({{ .Values.runNamespacePrefix | quote }})).size()

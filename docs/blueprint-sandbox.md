@@ -10,7 +10,8 @@ timestamp: 2026-12-05T00:00:00Z
 
 A blueprint is tested in a sandbox before a second admin can approve it (see
 [blueprint-rollout](./blueprint-rollout.md): rule 18 of the record guard needs `last-test` `Passed` and
-`tested-digest` equal to the approved digest). This chart, `blueprint-sandbox`, is the **first layer** of that
+`tested-digest` equal to the approved digest, and, for a blueprint that opted in to the blueprint contract, `tested-contract`
+`v2`). This chart, `blueprint-sandbox`, is the **first layer** of that
 test: the lifecycle of one run, in Kyverno policies and ConfigMaps only. There is no controller.
 
 **What is a stub.** The runner Job only sleeps, sets a reason on itself and exits, and the verdict is a ConfigMap
@@ -27,11 +28,11 @@ the Kyverno install. It is published as `oci://ghcr.io/krateo-blueprints/charts/
  approver (portal, own identity)
    | create ConfigMap krateo-sandbox/run-<blueprint>      data: blueprint: <blueprint>
    v
- krateo-sandbox-request-stamp   (MutatingPolicy)   stamps requested-by, chart digest/version/url from the record, the TTL label
+ krateo-sandbox-request-stamp   (MutatingPolicy)   stamps requested-by, chart digest/version/url from the record, the contract opt-in, the TTL label
  krateo-sandbox-request         (ValidatingPolicy) approver? shape? record validated? stamps genuine? room for one more run?
    v
  krateo-sandbox-run             (GeneratingPolicy, as Kyverno's background controller)
-   |-- Namespace bp-sbx-<runId>   stamps, Pod Security, TTL
+   |-- Namespace bp-sbx-<runId>   stamps (and the contract stamp, only for an opted-in blueprint), Pod Security, TTL
    |   |-- ResourceQuota, LimitRange, NetworkPolicy default-deny, RoleBinding -> ClusterRole krateo-sandbox-runner
    |   `-- real runner only: NetworkPolicies allow-dns, allow-same-namespace, collector-egress-gateway
    |-- real runner only: ServiceAccount sandbox-runner-<runId> and its RoleBinding, in krateo-sandbox
@@ -40,7 +41,7 @@ the Kyverno install. It is published as `oci://ghcr.io/krateo-blueprints/charts/
  real runner only: Job krateo-sandbox-verdict/sandbox-verdict-<runId> (the platform's verdict Job) waits for the runner Job,
    fetches the verdict from ClickHouse, writes ConfigMap krateo-sandbox-verdict/sandbox-verdict-<runId>; its end is the trigger
  krateo-sandbox-writeback       (MutatingPolicy, mutateExisting, as Kyverno's background controller)
-   `-- one patch: krateo-system/blueprint-rollout   <blueprint>.last-test and <blueprint>.tested-digest
+   `-- one patch: krateo-system/blueprint-rollout   <blueprint>.last-test, <blueprint>.tested-digest and, for a stamped run, <blueprint>.tested-contract
    v
  krateo-sandbox-teardown        (DeletingPolicy)  deletes the request once ITS result is written
    `-- synchronization deletes the run namespace and the Job;  krateo-sandbox-teardown-pods deletes the pods
@@ -146,7 +147,7 @@ controller may change a request); the rest are for CREATE:
 
 The stamp policy runs first and **overwrites** the stamps, so a requester who supplies
 `krateo.io/requested-by` or `krateo.io/chart-digest` gets the real values, not a refusal (the request is stamped with
-the authenticated user and the record's digest, version and url). Only a stamp key the platform does not set, such as
+the authenticated user and the record's digest, version, url and contract opt-in). Only a stamp key the platform does not set, such as
 `krateo.io/sandbox-run-id`, is refused.
 
 ## The run namespace, and who can stamp
@@ -155,7 +156,7 @@ The run policy generates, as Kyverno's background controller:
 
 | object | in | content |
 |---|---|---|
-| Namespace `<prefix><runId>` | cluster | label `krateo.io/sandbox-run-id`, label `krateo.io/sandbox-blueprint`, annotation `krateo.io/blueprint` (the record name), annotation `krateo.io/tenant-username` (`tenantUsername`), annotations `krateo.io/chart-digest` and `krateo.io/requested-by`, label `cleanup.kyverno.io/ttl`, Pod Security labels |
+| Namespace `<prefix><runId>` | cluster | label `krateo.io/sandbox-run-id`, label `krateo.io/sandbox-blueprint`, **the contract stamp** (label `krateo.io/contract-version: v2`, only when the blueprint's record has `contract.version: v2`, see [The contract stamp](#the-contract-stamp)), annotation `krateo.io/blueprint` (the record name), annotation `krateo.io/tenant-username` (`tenantUsername`), annotations `krateo.io/chart-digest` and `krateo.io/requested-by`, label `cleanup.kyverno.io/ttl`, Pod Security labels |
 | ResourceQuota `sandbox-quota`, LimitRange `sandbox-limits` | run namespace | `quota.hard`, `limitRange.*` |
 | NetworkPolicy `default-deny` | run namespace | ingress and egress for every pod |
 | RoleBinding `sandbox-runner` | run namespace | ClusterRole `krateo-sandbox-runner` to ServiceAccount `krateo-sandbox/sandbox-runner` (real mode: to `krateo-sandbox/sandbox-runner-<runId>`) |
@@ -165,8 +166,8 @@ The run policy generates, as Kyverno's background controller:
 
 Every stamped value is computed by the policy from the stamped request. The **namespace guard**
 (`krateo-sandbox-namespace`, a ValidatingPolicy on Namespaces) makes them unforgeable: a Namespace is protected when,
-before or after the request, its name starts with the run prefix, or it carries the label `krateo.io/sandbox-run-id`
-or `krateo.io/sandbox-blueprint`, or the annotation `krateo.io/blueprint` or `krateo.io/chart-digest`, or the annotation
+before or after the request, its name starts with the run prefix, or it carries the label `krateo.io/sandbox-run-id`,
+`krateo.io/sandbox-blueprint` or `krateo.io/contract-version`, or the annotation `krateo.io/blueprint` or `krateo.io/chart-digest`, or the annotation
 `krateo.io/tenant-username` equal to `tenantUsername`. Creating, changing or deleting a protected Namespace is refused
 to everyone except Kyverno's background controller and cleanup controller, with:
 
@@ -183,6 +184,22 @@ other Namespace is therefore never sent to Kyverno: while Kyverno is down, a ten
 deletes and every other Namespace write still succeed, and only the run namespaces and the stamps wait for Kyverno. A
 look-alike cannot dodge the scope: a `bp-sbx-` name, a stamp label or annotation added by the request, or one removed
 by it, each puts the write in scope.
+
+### The contract stamp: `krateo.io/contract-version`
+
+A blueprint opts in to the [blueprint contract](./blueprint-contract.md) by `contract.version: "v2"` on its record. The
+request-stamp policy copies that, and only that exact value, to the request as the annotation `krateo.io/chart-contract`
+(`v2`, or empty: every request carries the annotation, so the validating policy's check of the exact set of stamps is the
+same for all), and the validating policy requires it to be what the record says. The run policy then puts the label
+`krateo.io/contract-version: v2` on the run namespace **only** when the request says `v2`: a record without
+`contract.version` gets no label, and nothing else changes for it. The real runner also receives it as the env
+`CONTRACT_VERSION`.
+
+The label is what the `blueprint-contract` chart's sandbox policy selects on (it Denies a bad descriptor in a namespace
+that carries it) and what the write-back reads to record `tested-contract`. It is unforgeable like the other stamps: the
+namespace guard counts the label as making a Namespace protected, so nobody but Kyverno's background controller can put
+it on a namespace (a tenant, an approver or cluster-admin cannot opt a namespace in, or take a run out of the check), and
+the record cannot be edited into the request, because the request's stamps are the platform's.
 
 ### The chart digest of a run: `krateo.io/chart-digest`
 
@@ -204,16 +221,28 @@ annotation.
 ## The result
 
 `krateo-sandbox-writeback` is triggered by a status update of a runner Job that has reached Complete or Failed, and
-patches the one ConfigMap `config.namespace/config.name`, by name. One patch writes both keys, and no other:
+patches the one ConfigMap `config.namespace/config.name`, by name. One patch writes these keys, and no other:
 
 | key | value |
 |---|---|
 | `<blueprint>.last-test` | `Passed;<runId>;<finishedAt>`, `Passed (install-only);<runId>;<finishedAt>` (a host-metered blueprint, real runner only) or `Failed;<runId>;<finishedAt>;<reason>` |
 | `<blueprint>.tested-digest` | the `krateo.io/chart-digest` annotation of the run namespace |
+| `<blueprint>.tested-contract` | **only for a stamped run** (the run namespace carries `krateo.io/contract-version: v2`): `v2` when `last-test` is `Passed` or `Passed (install-only)`, and the empty string on any Failed result. See below |
 
 `finishedAt` is the Job's terminal condition time (RFC 3339, from the API server). It is written by Kyverno's
 background controller, the one account the rollout guard lets write these keys, so an approver, cluster-admin or the
-runner is refused (`last-test and tested-digest are written by the platform only`).
+runner is refused (`last-test, tested-digest and tested-contract are written by the platform only`).
+
+**`tested-contract`.** The patch writes it in the same write as `last-test` and `tested-digest`, from the run namespace's
+stamp, which the runner cannot touch. A stamped run that passed writes `v2`: the contract policy denied no descriptor and
+the runner found exactly one (see [the runner's contract steps](#the-contract-check)). A stamped run that failed for any
+reason writes the empty string (never a removal, so "failed" and "never tested" stay distinguishable), so a pass of an
+earlier digest cannot outlive a new test. The value means "proven for `tested-digest`": the record guard's rule 18 asks for
+`v2` next to a `tested-digest` equal to the approved digest, and a reader such as the portal must do the same. Nothing
+else refuses on the key. A failed re-test of an approved version clears it and changes neither the approval nor what is
+exposed. A run without the
+stamp does not write the key at all, except that it clears (writes the empty string over) a value that is still set, so a
+blueprint that was opted in, passed, and was then taken out of the check cannot keep an old pass for a new digest.
 
 What it reads, and who wrote it: the Job's conditions (the Job controller), the run namespace's stamps (the background
 controller, protected by the namespace guard), and the verdict. The only value the runner supplies is the reason token
@@ -267,6 +296,11 @@ The closed list of tokens after the fourth `;` of a Failed result, a constant fo
 - preflight:pull:digest-not-found
 - preflight:digest-moved
 - install:not-ready:<kind>/<name>
+# Set by the real runner for a stamped run only (the blueprint opted in to the contract): see "The contract check".
+- install:contract:<rule-id>            # the sandbox contract policy refused the descriptor the chart renders; <rule-id> is one of the ids of docs/blueprint-contract.md
+- install:contract:unknown              # refused by that policy, with a message that names no known rule id (for example malformed YAML)
+- install:contract:descriptor-missing   # the install succeeded and the chart rendered no ConfigMap <blueprint>-blueprint-descriptor labelled krateo.io/blueprint-descriptor=true
+- install:contract:descriptor-count     # the install succeeded and more than one ConfigMap in the run namespace carries that label
 # The telemetry verdict (real runner). <reason> is the handler's reason word, lowercase, `-` for `_`, distinct, sorted, at most 113 characters.
 - verdict:<reason>[,<reason>]
 ```
@@ -507,6 +541,27 @@ then records `runner-failed`). The runner builds every token through one functio
 outside `[a-z0-9:._/,-]` to `.`, cuts to 121 characters and makes the first character alphanumeric, and a property test
 checks that no input can produce a token the platform would call `reason-malformed`.
 
+### The contract check
+
+Only for a stamped run (`CONTRACT_VERSION=v2`; any other run behaves exactly as above). Two things change in step 4:
+
+* **A refusal by the contract policy.** The chart renders its descriptor ConfigMap (`<release>-blueprint-descriptor`,
+  labelled `krateo.io/blueprint-descriptor: "true"`), the `blueprint-contract` chart's sandbox policy
+  (`krateo-blueprint-descriptor-sandbox`, Deny, selecting the contract stamp) checks it with the rules of
+  [blueprint-contract](./blueprint-contract.md), and Kyverno refuses it. The refusal reaches the runner as the failure
+  of the server dry run or of `helm install` (the policy sees the dry run too). The runner reads the rule id out of the
+  message (every message is `blueprint-contract[<id>]: ...`) and reports `install:contract:<id>`. A message that names no id
+  the runner knows, or a refusal by that policy with no id in it, is `install:contract:unknown`; any other install failure
+  stays `install:helm-failed`. Only the first id in a message is reported. The runner's list of ids is tested against the
+  chart's rules, so a rule added there and not here fails a test instead of reporting `unknown`.
+* **The descriptor must exist.** The runner installs the blueprint as the Helm release named after the blueprint, so a
+  conforming chart renders `<blueprint>-blueprint-descriptor`. Right after a successful install, before readiness, the runner
+  lists the ConfigMaps of the run namespace labelled `krateo.io/blueprint-descriptor=true`: more than one is
+  `install:contract:descriptor-count`; none named `<blueprint>-blueprint-descriptor` is `install:contract:descriptor-missing`.
+  A policy cannot see what is absent, so this is the runner's job. The runner needs no new permission: its role already lists ConfigMaps of the run namespace.
+
+A stamped run that gets past both and then passes writes `tested-contract: v2` (see [The result](#the-result)).
+
 ### What ready means
 
 | kind | ready when |
@@ -603,7 +658,7 @@ sets it, see [Runner](#runner).
   layer bytes, a re-pushed tag, a missing tag, transient faults), fake discovery, fake clients and a fake clock; and the
   property test of the token builder.
 * `blueprint-sandbox/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against the policies as rendered, one case per
-  outcome, the denial messages compared byte for byte, the objects generated for a run and the patch the write-back
+  outcome (the contract stamp on the request and on the run namespace, the guard refusing a forged stamp, `tested-contract` in the write-back patch for a pass, a failure, an unstamped run and a stale value), the denial messages compared byte for byte, the objects generated for a run and the patch the write-back
   makes compared field by field. The CLI cannot express the `jobs/status` trigger, so for the CLI only one line of the
   write-back, `resources: [jobs/status]`, is rendered as `resources: [jobs]` (the script checks that it is the only
   difference); the trigger is proven live.
@@ -613,5 +668,5 @@ sets it, see [Runner](#runner).
   the real handler answers pending before the deadline, pass after it, fail with reason words for a run with no rows, and
   refuses a wrong password.
 * `blueprint-sandbox/hack/kind-l1.sh`: a disposable local kind cluster, Kyverno 3.9.2 and blueprint-rollout 0.2.89 from
-  the registry: RBAC, refusals, a concurrent second request, the stamps, forged stamps, forged reasons (refused for every identity but the runner on its own pod), the write-back admitted by the
+  the registry (the contract cases below use the rollout chart of this repository's revision): RBAC, refusals, a concurrent second request, the stamps, forged stamps, forged reasons (refused for every identity but the runner on its own pod), the write-back admitted by the
   rollout guard, failures, the deadline, teardown, the TTL on its own. It creates and deletes the cluster itself. CI runs it as the job `blueprint-sandbox-live` (it is not run on a developer machine).

@@ -7,6 +7,7 @@ server sends to Kyverno and the scope the policy decides on cannot drift apart.
 {{ .obj }} != null && has({{ .obj }}.metadata) && ({{ .obj }}.metadata.name.startsWith({{ .root.Values.runNamespacePrefix | quote }})
         || {{ .obj }}.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue()
         || {{ .obj }}.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
+        || {{ .obj }}.metadata.?labels[?"krateo.io/contract-version"].hasValue()
         || {{ .obj }}.metadata.?annotations[?"krateo.io/blueprint"].hasValue()
         || {{ .obj }}.metadata.?annotations[?"krateo.io/chart-digest"].hasValue()
         || {{ .obj }}.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == {{ .root.Values.tenantUsername | quote }})
@@ -15,10 +16,12 @@ server sends to Kyverno and the scope the policy decides on cannot drift apart.
 The namespace guard (docs/blueprint-sandbox.md, "Who can stamp").
 
 The gateway and the write-back trust the stamps of a run namespace: the label krateo.io/sandbox-run-id, the label
-krateo.io/sandbox-blueprint, and the annotations krateo.io/blueprint and krateo.io/tenant-username. This policy makes
-them unforgeable. A Namespace is PROTECTED when, before or after the request, any of these holds:
+krateo.io/sandbox-blueprint, the label krateo.io/contract-version (the contract stamp: the blueprint-contract chart's
+sandbox policy Denies in a namespace that carries it, and the write-back records tested-contract only for one), and the
+annotations krateo.io/blueprint and krateo.io/tenant-username. This policy makes them unforgeable. A Namespace is
+PROTECTED when, before or after the request, any of these holds:
   - its name starts with {{ .Values.runNamespacePrefix }}
-  - it carries the label krateo.io/sandbox-run-id or krateo.io/sandbox-blueprint
+  - it carries the label krateo.io/sandbox-run-id, krateo.io/sandbox-blueprint or krateo.io/contract-version
   - it carries the annotation krateo.io/blueprint or krateo.io/chart-digest
   - its annotation krateo.io/tenant-username is {{ .Values.tenantUsername }}
 Creating, changing or deleting a protected Namespace is refused to everyone except Kyverno's background controller
