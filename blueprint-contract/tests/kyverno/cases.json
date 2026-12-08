@@ -169,7 +169,7 @@
   "queue": "blueprint-contract: ticketing.routing.queue is required, so that no ticket lands unrouted.",
   "usage": "blueprint-contract: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity.",
   "health": "blueprint-contract: a health source of type endpoint needs an https:// endpoint.",
-  "attestation": "A blueprint must carry krateo.io/blueprint-contract-version=v2, krateo.io/cmp-contract-version=v2 and krateo.io/cmp-contract-validated=true (legacy v1 attestation accepted)."
+  "attestation": "A blueprint must carry krateo.io/blueprint-contract-version=v2 and krateo.io/blueprint-contract-validated=true."
  },
  "cases": [
   {
@@ -522,49 +522,20 @@
    },
    "annotations": {
     "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-version": "v2",
-    "krateo.io/cmp-contract-validated": "true"
+    "krateo.io/blueprint-contract-validated": "true"
    }
   },
   {
-   "name": "registration: attested legacy v1",
+   "name": "registration: attested v2 with unrelated extra annotations",
    "policy": "registration",
    "result": "pass",
    "labels": {
-    "krateo.io/cmp-service": "true"
-   },
-   "annotations": {
-    "krateo.io/service-contract-version": "v1",
-    "krateo.io/cmp-contract-version": "v1",
-    "krateo.io/cmp-contract-validated": "true"
-   }
-  },
-  {
-   "name": "registration: both labels, v2 attestation",
-   "policy": "registration",
-   "result": "pass",
-   "labels": {
-    "krateo.io/blueprint-contract": "true",
-    "krateo.io/cmp-service": "true"
+    "krateo.io/blueprint-contract": "true"
    },
    "annotations": {
     "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-version": "v2",
-    "krateo.io/cmp-contract-validated": "true"
-   }
-  },
-  {
-   "name": "registration: both labels, v1 attestation (either generation)",
-   "policy": "registration",
-   "result": "pass",
-   "labels": {
-    "krateo.io/blueprint-contract": "true",
-    "krateo.io/cmp-service": "true"
-   },
-   "annotations": {
-    "krateo.io/service-contract-version": "v1",
-    "krateo.io/cmp-contract-version": "v1",
-    "krateo.io/cmp-contract-validated": "true"
+    "krateo.io/blueprint-contract-validated": "true",
+    "example.com/x": "y"
    }
   },
   {
@@ -574,8 +545,7 @@
    "labels": {},
    "annotations": {
     "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-version": "v2",
-    "krateo.io/cmp-contract-validated": "true"
+    "krateo.io/blueprint-contract-validated": "true"
    }
   },
   {
@@ -587,8 +557,7 @@
    },
    "annotations": {
     "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-version": "v2",
-    "krateo.io/cmp-contract-validated": "true"
+    "krateo.io/blueprint-contract-validated": "true"
    }
   },
   {
@@ -600,9 +569,17 @@
    },
    "annotations": {
     "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-version": "v2",
-    "krateo.io/cmp-contract-validated": "true"
+    "krateo.io/blueprint-contract-validated": "true"
    }
+  },
+  {
+   "name": "registration: the retired legacy label is not evaluated",
+   "policy": "registration",
+   "result": "skip",
+   "labels": {
+    "krateo.io/cmp-service": "true"
+   },
+   "annotations": null
   },
   {
    "name": "registration: unattested (no annotations)",
@@ -615,53 +592,62 @@
    "msg": "attestation"
   },
   {
-   "name": "registration: legacy label, unattested",
+   "name": "registration: empty annotations",
    "policy": "registration",
    "result": "fail",
    "labels": {
-    "krateo.io/cmp-service": "true"
+    "krateo.io/blueprint-contract": "true"
    },
-   "annotations": null,
+   "annotations": {},
    "msg": "attestation"
   },
   {
-   "name": "registration: v2 label with only the v1 attestation",
+   "name": "registration: version missing",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
    "annotations": {
-    "krateo.io/service-contract-version": "v1",
-    "krateo.io/cmp-contract-version": "v1",
-    "krateo.io/cmp-contract-validated": "true"
+    "krateo.io/blueprint-contract-validated": "true"
    },
    "msg": "attestation"
   },
   {
-   "name": "registration: legacy label with only the v2 attestation",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/cmp-service": "true"
-   },
-   "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-version": "v2",
-    "krateo.io/cmp-contract-validated": "true"
-   },
-   "msg": "attestation"
-  },
-  {
-   "name": "registration: not validated",
+   "name": "registration: wrong version v1",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
    "annotations": {
-    "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-version": "v2"
+    "krateo.io/blueprint-contract-version": "v1",
+    "krateo.io/blueprint-contract-validated": "true"
+   },
+   "msg": "attestation"
+  },
+  {
+   "name": "registration: wrong version v2alpha1",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "annotations": {
+    "krateo.io/blueprint-contract-version": "v2alpha1",
+    "krateo.io/blueprint-contract-validated": "true"
+   },
+   "msg": "attestation"
+  },
+  {
+   "name": "registration: validated missing",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "annotations": {
+    "krateo.io/blueprint-contract-version": "v2"
    },
    "msg": "attestation"
   },
@@ -674,13 +660,12 @@
    },
    "annotations": {
     "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-version": "v2",
-    "krateo.io/cmp-contract-validated": "false"
+    "krateo.io/blueprint-contract-validated": "false"
    },
    "msg": "attestation"
   },
   {
-   "name": "registration: contract v2 but instance v1",
+   "name": "registration: validated is True (not the exact string true)",
    "policy": "registration",
    "result": "fail",
    "labels": {
@@ -688,21 +673,19 @@
    },
    "annotations": {
     "krateo.io/blueprint-contract-version": "v2",
-    "krateo.io/cmp-contract-version": "v1",
-    "krateo.io/cmp-contract-validated": "true"
+    "krateo.io/blueprint-contract-validated": "True"
    },
    "msg": "attestation"
   },
   {
-   "name": "registration: legacy version v1alpha1",
+   "name": "registration: the retired cmp- keys alone do not attest",
    "policy": "registration",
    "result": "fail",
    "labels": {
-    "krateo.io/cmp-service": "true"
+    "krateo.io/blueprint-contract": "true"
    },
    "annotations": {
-    "krateo.io/service-contract-version": "v1alpha1",
-    "krateo.io/cmp-contract-version": "v1",
+    "krateo.io/blueprint-contract-version": "v2",
     "krateo.io/cmp-contract-validated": "true"
    },
    "msg": "attestation"

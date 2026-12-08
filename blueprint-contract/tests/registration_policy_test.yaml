@@ -23,12 +23,15 @@ tests:
               operations: [CREATE, UPDATE]
               resources: [compositiondefinitions]
 
-  - it: matches the contract label and the legacy label through one condition
+  - it: matches the contract label only, through one condition
     asserts:
       - lengthEqual: {path: spec.matchConditions, count: 1}
       - matchRegex:
           path: spec.matchConditions[0].expression
-          pattern: "krateo.io/blueprint-contract.*krateo.io/cmp-service"
+          pattern: "krateo.io/blueprint-contract.* == .true."
+      - notMatchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "cmp-service"
 
   - it: Deny switches the action and fails closed, nothing else
     set:

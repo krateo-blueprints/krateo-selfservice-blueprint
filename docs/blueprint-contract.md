@@ -54,8 +54,8 @@ no more. A descriptor that passes here can still fail the full schema.
 
 ## Registration
 
-A blueprint is a `CompositionDefinition` labelled `krateo.io/blueprint-contract: "true"`. The step that registers it
-runs the contract pre-flight (the full schema check, which this chart does not repeat) and, on success, records it:
+A blueprint is a `CompositionDefinition` labelled `krateo.io/blueprint-contract: "true"`. It must carry the
+attestation that its contract passed the descriptor rules:
 
 ```yaml
 metadata:
@@ -63,25 +63,18 @@ metadata:
     krateo.io/blueprint-contract: "true"
   annotations:
     krateo.io/blueprint-contract-version: v2
-    krateo.io/cmp-contract-version: v2
-    krateo.io/cmp-contract-validated: "true"
+    krateo.io/blueprint-contract-validated: "true"
 ```
 
 `krateo-blueprint-contract-registration` checks these on CREATE and UPDATE of `compositiondefinitions` in
-`core.krateo.io`, and in background scans (so a blueprint registered before the policy is also reported). A
-`CompositionDefinition` with neither label is not evaluated.
+`core.krateo.io`, and in background scans (so a blueprint labelled before the policy is also reported). A
+`CompositionDefinition` without the label is not evaluated. Every annotation is tested with `in` before it is read, so
+an incomplete attestation yields the policy's message, never a CEL error. The only accepted generation is v2.
 
-**Migration window.** The policy matches the label above **and** the legacy label `krateo.io/cmp-service: "true"`
-(one selector cannot OR two labels, so the match is a condition), and accepts the attestation of either generation:
-v2 as above, or legacy v1 (`krateo.io/service-contract-version: v1`, `krateo.io/cmp-contract-version: v1`,
-`krateo.io/cmp-contract-validated: "true"`). One with both labels is matched once and passes if either generation is
-complete. Every annotation is tested with `in` before it is read, so an incomplete attestation yields the policy's
-message, never a CEL error. The legacy label, the legacy branch and v1 go when the window ends.
-
-The one refusal message (Kyverno prefixes it with `Policy krateo-blueprint-contract-registration failed:`):
+The refusal message (Kyverno prefixes it with `Policy krateo-blueprint-contract-registration failed:`):
 
 ```text
-A blueprint must carry krateo.io/blueprint-contract-version=v2, krateo.io/cmp-contract-version=v2 and krateo.io/cmp-contract-validated=true (legacy v1 attestation accepted).
+A blueprint must carry krateo.io/blueprint-contract-version=v2 and krateo.io/blueprint-contract-validated=true.
 ```
 
 ## Audit first (both policies)
@@ -121,9 +114,9 @@ values carry the same grants. The descriptor policy reads only the object it is 
 * `blueprint-contract/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against both policies as rendered. Descriptor:
   a valid v2 and a valid legacy v1 descriptor are admitted; a planted violation of each rule is refused with its exact
   message; a ConfigMap without the label, or with another label value, is not evaluated; non-JSON text is an
-  evaluation error. Registration: a v2-attested, a legacy-attested and a both-labels blueprint are admitted; an
-  unattested one, a v2 label with only the v1 attestation (and the reverse), a missing or false `validated`, a
-  contract/instance mismatch and a `v1alpha1` legacy version are refused with the exact message; an unlabelled
+  evaluation error. Registration: a v2-attested blueprint is admitted; no annotations, a missing or `false` `validated`, a missing or
+  other version (`v1`, `v2alpha1`) and the retired `cmp-` keys alone are refused with the exact message; an unlabelled
+  or wrongly labelled
   `CompositionDefinition` is not evaluated. The script also checks that neither render reads from the cluster and that
   `Deny` changes each policy's `validationActions` and `failurePolicy` and nothing else.
 
