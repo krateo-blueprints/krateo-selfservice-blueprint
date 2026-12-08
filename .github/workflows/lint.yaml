@@ -134,6 +134,11 @@ jobs:
         with:
           version: v3.19.0
 
+      # Gating. Packages every chart as the release does and refuses CI-only files (tests/, hack/) or a surviving
+      # CHART_VERSION/SOURCE_REF in the archive, so a chart without a .helmignore fails here, not at release.
+      - name: Packages carry no CI-only files or unstamped placeholder (hack/check-package-contents.sh)
+        run: bash hack/check-package-contents.sh
+
       - name: Stamp the CHART_VERSION placeholder for CI
         run: |
           find . -type f -name Chart.yaml -not -path '*/charts/*' -not -path './.git/*' \
