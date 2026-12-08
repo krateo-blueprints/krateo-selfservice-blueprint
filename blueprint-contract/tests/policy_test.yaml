@@ -1,4 +1,4 @@
-suite: blueprint-descriptor policy
+suite: blueprint-contract policy
 templates:
   - templates/policy.yaml
 tests:
@@ -27,14 +27,14 @@ tests:
 
   - it: Deny switches the action and fails closed, nothing else
     set:
-      validationActions: [Deny]
+      descriptor.validationActions: [Deny]
     asserts:
       - equal: {path: spec.validationActions, value: [Deny]}
       - equal: {path: spec.failurePolicy, value: Fail}
 
   - it: a custom label key is the one the policy matches
     set:
-      descriptorLabel: example.com/descriptor
+      descriptor.label: example.com/descriptor
     asserts:
       - matchRegex:
           path: spec.matchConditions[0].expression

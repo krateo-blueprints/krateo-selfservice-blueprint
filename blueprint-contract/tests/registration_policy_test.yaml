@@ -1,0 +1,44 @@
+suite: blueprint-contract registration policy
+templates:
+  - templates/registration-policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy in Audit by default, with background scans on
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - isAPIVersion: {of: policies.kyverno.io/v1}
+      - equal: {path: metadata.name, value: krateo-blueprint-contract-registration}
+      - equal: {path: spec.validationActions, value: [Audit]}
+      - equal: {path: spec.failurePolicy, value: Ignore}
+      - equal: {path: spec.evaluation.background.enabled, value: true}
+      - equal: {path: spec.evaluation.admission.enabled, value: true}
+
+  - it: matches CREATE and UPDATE of CompositionDefinitions only
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [core.krateo.io]
+              apiVersions: ["*"]
+              operations: [CREATE, UPDATE]
+              resources: [compositiondefinitions]
+
+  - it: matches the contract label and the legacy label through one condition
+    asserts:
+      - lengthEqual: {path: spec.matchConditions, count: 1}
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "krateo.io/blueprint-contract.*krateo.io/cmp-service"
+
+  - it: Deny switches the action and fails closed, nothing else
+    set:
+      registration.validationActions: [Deny]
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.failurePolicy, value: Fail}
+
+  - it: the descriptor action does not move the registration action
+    set:
+      descriptor.validationActions: [Deny]
+    asserts:
+      - equal: {path: spec.validationActions, value: [Audit]}

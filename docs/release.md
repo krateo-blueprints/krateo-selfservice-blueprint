@@ -53,7 +53,7 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `selfservice-status` | yes | `operators` |
 | `child-parent-sso` | yes | `operators` |
 | `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
-| `blueprint-descriptor`, `blueprint-rollout`, `blueprint-sandbox`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
+| `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
 A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added

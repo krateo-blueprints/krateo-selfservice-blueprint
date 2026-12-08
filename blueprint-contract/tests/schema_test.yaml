@@ -1,0 +1,50 @@
+suite: blueprint-contract values schema
+templates:
+  - templates/policy.yaml
+  - templates/registration-policy.yaml
+tests:
+  - it: renders with the defaults
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: rejects an unknown top-level value
+    set:
+      stages: [a]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an action that is neither Audit nor Deny
+    set:
+      descriptor.validationActions: [Warn]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects Audit and Deny together
+    set:
+      descriptor.validationActions: [Audit, Deny]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a label key that is not a label key
+    set:
+      descriptor.label: "not a label"
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a registration action that is neither Audit nor Deny
+    set:
+      registration.validationActions: [Warn]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown rbac value
+    set:
+      rbac.bind: true
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects the old top-level validationActions
+    set:
+      validationActions: [Audit]
+    asserts:
+      - failedTemplate: {}

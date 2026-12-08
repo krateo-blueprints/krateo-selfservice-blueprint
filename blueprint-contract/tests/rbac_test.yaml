@@ -1,0 +1,41 @@
+suite: blueprint-contract Kyverno grants
+templates:
+  - templates/rbac.yaml
+tests:
+  - it: renders two aggregated ClusterRoles by default, for the admission and reports controllers
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ClusterRole}
+      - equal:
+          path: metadata.labels
+          value:
+            rbac.kyverno.io/aggregate-to-admission-controller: "true"
+        documentIndex: 0
+      - equal:
+          path: metadata.labels
+          value:
+            rbac.kyverno.io/aggregate-to-reports-controller: "true"
+        documentIndex: 1
+
+  - it: grants read verbs on compositiondefinitions only, in both
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [core.krateo.io]
+              resources: [compositiondefinitions]
+              verbs: [get, list, watch]
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [core.krateo.io]
+              resources: [compositiondefinitions]
+              verbs: [get, list, watch]
+        documentIndex: 1
+
+  - it: renders nothing when the switch is off
+    set:
+      rbac.aggregateToKyverno: false
+    asserts:
+      - hasDocuments: {count: 0}

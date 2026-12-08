@@ -1,0 +1,78 @@
+{{- /*
+Blueprint contract registration check (docs/blueprint-contract.md, "Registration").
+
+One Kyverno ValidatingPolicy on CREATE and UPDATE of CompositionDefinitions (core.krateo.io). A blueprint is a
+CompositionDefinition labelled krateo.io/blueprint-contract=true. It may register only after its chart values, merged
+with the platform's descriptor for it, passed the contract pre-flight; the step that registers it records that as
+annotations, which this policy checks, at admission and in background scans:
+  krateo.io/blueprint-contract-version: v2
+  krateo.io/cmp-contract-version: v2
+  krateo.io/cmp-contract-validated: "true"
+
+Migration window (v1 -> v2). The policy matches BOTH labels, krateo.io/blueprint-contract=true (v2) and the legacy
+krateo.io/cmp-service=true (v1, read-only), and accepts the attestation of either generation (v2 above; legacy v1:
+krateo.io/service-contract-version=v1, krateo.io/cmp-contract-version=v1, krateo.io/cmp-contract-validated=true). One
+selector cannot OR two labels, so the match is a matchCondition. A CompositionDefinition with both labels is matched once
+and passes if either generation is complete. Every annotation is tested with `in` before it is read, so an incomplete
+attestation yields the message below, never a CEL no-such-key error. The legacy label and annotation branch go when the
+window ends. CompositionDefinitions with neither label are not evaluated.
+
+Reads nothing but the object. Kyverno's admission and reports controllers must be able to read CompositionDefinitions
+(rbac.aggregateToKyverno renders that grant, read verbs only).
+*/}}
+{{- $deny := has "Deny" .Values.registration.validationActions }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-blueprint-contract-registration
+  labels:
+    krateo.io/blueprint-contract: "true"
+  annotations:
+    policies.kyverno.io/title: Blueprint contract registration
+    policies.kyverno.io/description: >-
+      Blueprints (CompositionDefinitions labelled krateo.io/blueprint-contract=true, or, during the v1 migration
+      window only, the legacy label krateo.io/cmp-service=true) must declare blueprint-contract v2 (legacy:
+      service-contract v1) and the instance of the same generation, and carry the attestation that their contract
+      passed the pre-flight.
+spec:
+  validationActions: {{ .Values.registration.validationActions | toJson }}
+  failurePolicy: {{ ternary "Fail" "Ignore" $deny }}
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [core.krateo.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [compositiondefinitions]
+  matchConditions:
+    # One selector cannot OR two labels, so the label match is a condition.
+    - name: blueprint-contract-label-or-legacy-label
+      expression: >-
+        has(object.metadata.labels) && (
+        ('krateo.io/blueprint-contract' in object.metadata.labels && object.metadata.labels['krateo.io/blueprint-contract'] == 'true') ||
+        ('krateo.io/cmp-service' in object.metadata.labels && object.metadata.labels['krateo.io/cmp-service'] == 'true'))
+  variables:
+    - name: annotations
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: labels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: v2
+      expression: >-
+        'krateo.io/blueprint-contract' in variables.labels && variables.labels['krateo.io/blueprint-contract'] == 'true' &&
+        'krateo.io/blueprint-contract-version' in variables.annotations && variables.annotations['krateo.io/blueprint-contract-version'] == 'v2' &&
+        'krateo.io/cmp-contract-version' in variables.annotations && variables.annotations['krateo.io/cmp-contract-version'] == 'v2' &&
+        'krateo.io/cmp-contract-validated' in variables.annotations && variables.annotations['krateo.io/cmp-contract-validated'] == 'true'
+    # LEGACY (v1): remove at the end of the migration window.
+    - name: legacyV1
+      expression: >-
+        'krateo.io/cmp-service' in variables.labels && variables.labels['krateo.io/cmp-service'] == 'true' &&
+        'krateo.io/service-contract-version' in variables.annotations && variables.annotations['krateo.io/service-contract-version'] == 'v1' &&
+        'krateo.io/cmp-contract-version' in variables.annotations && variables.annotations['krateo.io/cmp-contract-version'] == 'v1' &&
+        'krateo.io/cmp-contract-validated' in variables.annotations && variables.annotations['krateo.io/cmp-contract-validated'] == 'true'
+  validations:
+    - expression: variables.v2 || variables.legacyV1
+      message: "A blueprint must carry krateo.io/blueprint-contract-version=v2, krateo.io/cmp-contract-version=v2 and krateo.io/cmp-contract-validated=true (legacy v1 attestation accepted)."

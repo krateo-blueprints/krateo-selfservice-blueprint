@@ -1,0 +1,30 @@
+{{- /*
+Kyverno's controllers (rbac.aggregateToKyverno): ClusterRoles Kyverno aggregates into its own, by label, so no service
+account name is bound and nothing is added to the Kyverno install values. The registration policy evaluates
+CompositionDefinitions, so the admission controller (at admission) and the reports controller (background scans) must
+read them. Read verbs only. Turn the switch off when the Kyverno install values carry the same grants. No grant is
+rendered to a person or a group, and none is bound.
+*/}}
+{{- if .Values.rbac.aggregateToKyverno }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-blueprint-contract-kyverno-admission
+  labels:
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+rules:
+  - apiGroups: [core.krateo.io]
+    resources: [compositiondefinitions]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-blueprint-contract-kyverno-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [core.krateo.io]
+    resources: [compositiondefinitions]
+    verbs: [get, list, watch]
+{{- end }}

@@ -1,0 +1,23 @@
+# Two policies, each with its own action. Audit reports a violation (PolicyReport, and the dry-run answer the portal
+# reads) and blocks nothing. Deny blocks the write. Enforcing is a separate, approved change, made once the platform
+# shows no violation in the reports.
+
+# The descriptor policy: a ConfigMap whose data key `descriptor.json` holds a blueprint's contract document (the
+# blueprint chart's values merged with the platform's own choices).
+descriptor:
+  validationActions:
+    - Audit
+  # The label that marks a ConfigMap as a blueprint descriptor. A ConfigMap without it is never evaluated.
+  label: krateo.io/blueprint-descriptor
+
+# The registration policy: a CompositionDefinition that carries the blueprint-contract label must also carry the
+# annotations recording that its contract passed the pre-flight.
+registration:
+  validationActions:
+    - Audit
+
+# Render the grants the policies need on Kyverno's controllers, as ClusterRoles Kyverno aggregates into its own
+# (rbac.kyverno.io/aggregate-to-*): read access to CompositionDefinitions for the admission and reports controllers.
+# Turn off when the Kyverno install values carry them.
+rbac:
+  aggregateToKyverno: true

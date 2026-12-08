@@ -1,7 +1,7 @@
 {{- /*
-Blueprint descriptor check (docs/blueprint-descriptor.md).
+Blueprint descriptor check (docs/blueprint-contract.md).
 
-One Kyverno ValidatingPolicy on CREATE and UPDATE of ConfigMaps labelled {{ .Values.descriptorLabel }}=true. The ConfigMap
+One Kyverno ValidatingPolicy on CREATE and UPDATE of ConfigMaps labelled {{ .Values.descriptor.label }}=true. The ConfigMap
 data key `descriptor.json` holds the descriptor: the blueprint contract document (JSON) of a blueprint, its chart values
 merged with the platform's own choices. The policy checks what CEL can state exactly; the full contract schema stays
 with the pre-flight that produces the document.
@@ -20,11 +20,11 @@ Rules, one validation each (every validation is evaluated, so one write can repo
   health   a health source of type endpoint names an https endpoint
 
 A JSON text that does not parse is an evaluation error, not a rule failure; it is reported as an error result.
-Audit by default: nothing is blocked. Reads nothing from the cluster, so Kyverno's controllers need no extra grant.
-No RBAC is created here.
+Audit by default: nothing is blocked. Reads nothing from the cluster, so Kyverno's controllers need no extra grant
+for this policy.
 */}}
 {{- $roles := "['org-admin', 'tenant-admin', 'operator', 'read-only', 'auditor', 'tenant-reader']" }}
-{{- $deny := has "Deny" .Values.validationActions }}
+{{- $deny := has "Deny" .Values.descriptor.validationActions }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -32,11 +32,11 @@ metadata:
   annotations:
     policies.kyverno.io/title: Blueprint descriptor
     policies.kyverno.io/description: >-
-      Checks a blueprint descriptor (a ConfigMap labelled {{ .Values.descriptorLabel }}=true whose descriptor.json
+      Checks a blueprint descriptor (a ConfigMap labelled {{ .Values.descriptor.label }}=true whose descriptor.json
       holds the blueprint contract): one contract key and version, every section, a role mapping onto known roles,
       aggregation only into the predefined roles, a ticket queue, and well-formed usage metrics.
 spec:
-  validationActions: {{ .Values.validationActions | toJson }}
+  validationActions: {{ .Values.descriptor.validationActions | toJson }}
   failurePolicy: {{ ternary "Fail" "Ignore" $deny }}
   evaluation:
     admission:
@@ -55,8 +55,8 @@ spec:
   matchConditions:
     - name: is-descriptor
       expression: >-
-        has(object.metadata.labels) && '{{ .Values.descriptorLabel }}' in object.metadata.labels &&
-        object.metadata.labels['{{ .Values.descriptorLabel }}'] == 'true'
+        has(object.metadata.labels) && '{{ .Values.descriptor.label }}' in object.metadata.labels &&
+        object.metadata.labels['{{ .Values.descriptor.label }}'] == 'true'
   variables:
     - name: raw
       expression: >-
@@ -108,36 +108,36 @@ spec:
         'ticketing' in variables.c && type(variables.c.ticketing) == map ? variables.c.ticketing : {}
   validations:
     - expression: variables.raw != '' && variables.isMap
-      message: "blueprint-descriptor: descriptor.json must be present and be one JSON object."
+      message: "blueprint-contract: descriptor.json must be present and be one JSON object."
     - expression: variables.one
-      message: "blueprint-descriptor: the descriptor must carry exactly one of blueprintContract (v2) or serviceContract (legacy v1)."
+      message: "blueprint-contract: the descriptor must carry exactly one of blueprintContract (v2) or serviceContract (legacy v1)."
     - expression: >-
         !variables.one || (variables.hasV2 ? variables.c.?version.orValue('') == 'v2' : variables.c.?version.orValue('') == 'v1')
-      message: "blueprint-descriptor: blueprintContract.version must be v2 (legacy serviceContract.version must be v1)."
+      message: "blueprint-contract: blueprintContract.version must be v2 (legacy serviceContract.version must be v1)."
     - expression: >-
         !variables.one || variables.sections.all(s, s in variables.c)
-      message: "blueprint-descriptor: every contract section must be present: version, blueprint (legacy: service), identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing."
+      message: "blueprint-contract: every contract section must be present: version, blueprint (legacy: service), identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing."
     - expression: >-
         !variables.one || (variables.roleMapping.size() >= 1 && variables.roleMapping.all(e, type(e) == map &&
         'cmpRole' in e && type(e.cmpRole) == string && 'nativeRole' in e && type(e.nativeRole) == string && e.nativeRole != '' &&
         (e.cmpRole in variables.roles || e.cmpRole in variables.capNames)))
-      message: "blueprint-descriptor: roleMapping needs at least one entry, each with a nativeRole and a cmpRole that is a predefined role (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader) or a capability this descriptor declares."
+      message: "blueprint-contract: roleMapping needs at least one entry, each with a nativeRole and a cmpRole that is a predefined role (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader) or a capability this descriptor declares."
     - expression: >-
         !variables.one || (variables.capabilities.size() >= 1 && variables.capabilities.all(x, type(x) == map &&
         (!('aggregateTo' in x) || (type(x.aggregateTo) == list && x.aggregateTo.all(r, r in variables.roles)))))
-      message: "blueprint-descriptor: capabilities needs at least one entry, and a capability's aggregateTo may name only the predefined roles (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader)."
+      message: "blueprint-contract: capabilities needs at least one entry, and a capability's aggregateTo may name only the predefined roles (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader)."
     - expression: >-
         !variables.one || (variables.ticketing.?routing.orValue({}).?queue.orValue('') != '' &&
         type(variables.ticketing.?routing.orValue({}).?queue.orValue('')) == string)
-      message: "blueprint-descriptor: ticketing.routing.queue is required, so that no ticket lands unrouted."
+      message: "blueprint-contract: ticketing.routing.queue is required, so that no ticket lands unrouted."
     - expression: >-
         !variables.one || (variables.metrics.size() >= 1 && variables.metrics.all(m, type(m) == map &&
         'name' in m && type(m.name) == string && m.name.matches('^[a-z0-9]+([._][a-z0-9]+)*$') &&
         'unit' in m && type(m.unit) == string && m.unit != '' &&
         'kind' in m && m.kind in ['gauge', 'counter', 'capacity']) &&
         variables.metricNames.all(n, variables.metricNames.filter(x, x == n).size() == 1))
-      message: "blueprint-descriptor: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity."
+      message: "blueprint-contract: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity."
     - expression: >-
         !variables.one || !(variables.health.?source.orValue({}).?type.orValue('') == 'endpoint') ||
         variables.health.source.?endpoint.orValue('').startsWith('https://')
-      message: "blueprint-descriptor: a health source of type endpoint needs an https:// endpoint."
+      message: "blueprint-contract: a health source of type endpoint needs an https:// endpoint."
