@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Blueprint sandbox, first layer (a request, a confined run, and a result only the platform can write)
-description: How a sandbox test of a blueprint is started, isolated and recorded with Kyverno policies alone: the request ConfigMap, the stamped run namespace, the runner Job, the write-back of last-test and tested-digest, teardown. The runner is a stub in this layer.
+description: How a sandbox test of a blueprint is started, isolated and recorded with Kyverno policies alone: the request ConfigMap, the stamped run namespace, the runner Job, the write-back of last-test and tested-digest, teardown. The runner is a stub by default; the real runner (`runner.mode: real`) is proven live on kind, see [Runner](#runner).
 tags: [sandbox, test, admission, kyverno, platform, guard, rbac]
 timestamp: 2026-12-05T00:00:00Z
 ---
@@ -13,10 +13,11 @@ A blueprint is tested in a sandbox before a second admin can approve it (see
 `tested-digest` equal to the approved digest). This chart, `blueprint-sandbox`, is the **first layer** of that
 test: the lifecycle of one run, in Kyverno policies and ConfigMaps only. There is no controller.
 
-**What is a stub.** The runner Job only sleeps, sets a reason on itself and exits, and the verdict is a ConfigMap
-holding `pass` or `fail`. The real runner (install the chart at its digest into the run namespace, telemetry, the
-verdict from the platform's data) replaces both. Everything around them, the request, the stamps, the confinement,
-the write-back, the teardown, is the real thing and is proven on a live cluster. See [What is a stub](#what-is-a-stub).
+**What is a stub.** With the default `runner.mode: stub` the runner Job only sleeps, sets a reason on itself and exits,
+and the verdict is a ConfigMap holding `pass` or `fail`. The real runner (install the chart at its digest into the run
+namespace, telemetry, the verdict from the platform's data) replaces both, and has been run live: see
+[What is a stub](#what-is-a-stub) for what that proof covers and what it does not. Everything around them, the request,
+the stamps, the confinement, the write-back, the teardown, is the real thing and is proven on a live cluster.
 
 The chart is a **platform singleton**, installed once on the parent, after `blueprint-rollout`, in the namespace of
 the Kyverno install. It is published as `oci://ghcr.io/krateo-blueprints/charts/blueprint-sandbox` (a private package).
@@ -300,11 +301,18 @@ Refusal: `blueprint-sandbox: a runner's reason is set by that runner on its own 
 
 `runner.mode` selects what the Job runs. `stub` (the default) is the first layer's script and changes nothing. `real`
 runs the runner image, `ghcr.io/krateo-blueprints/blueprint-sandbox-runner:<chart version>`. Switching a cluster to `real`
-is a deliberate step; this chart's tests prove the rendered Job, not a live run.
+is a deliberate step. It is proven live on kind (`hack/kind-l3.sh`, see [Tests](#tests)): the real runner image installs real
+charts served by digest and the result is written, for a pass, a failure and a preflight refusal, and the run is torn down.
 
 In `real` mode the run is confined (see [Isolation in real mode](#isolation-in-real-mode)) and its verdict is the
 platform's, from ClickHouse (see [The verdict Job](#the-verdict-job)): `sandbox-stub-verdict` is not read. What `real` does
-not yet change: nothing proves it on a live cluster, and the default stays `stub`.
+not change is the default, which stays `stub`: real mode refuses to render without cluster-specific values that have no default
+(the API server and egress-deny ranges, where ClickHouse is), and its verdict Job needs a login Secret that another chart
+provisions, so it cannot be the default of a chart installed with none. What the live proof does not cover: a telemetry adapter
+inside a blueprint reaching the per-run collector, and the collector's forward to a running telemetry gateway (neither is in
+the proof's cluster; the adapter-metered case plants the rows an adapter's data would have produced), a blueprint that needs
+a private image or ships a NetworkPolicy (refused by design), and a cluster that enforces NetworkPolicy (kind's CNI is not
+asserted to).
 
 ### The verdict Job
 
@@ -565,7 +573,7 @@ Three independent layers:
 
 | in this layer | replaced by, in the next |
 |---|---|
-| the runner Job's script (ConfigMap `sandbox-runner-stub`): sleeps, sets `krateo.io/sandbox-reason` on its own pod, exits; a blueprint named `*-fail` exits 1 with `install:helm-failed`, `*-badreason` exits 1 with a malformed reason, `*-hang` sleeps past the deadline | the runner image: pull at the chart digest, preflight, install into the run namespace, readiness, descriptor. It exists (`runner.mode: real`, see [Runner](#runner)); the stub stays the default until it is proven on a live cluster |
+| the runner Job's script (ConfigMap `sandbox-runner-stub`): sleeps, sets `krateo.io/sandbox-reason` on its own pod, exits; a blueprint named `*-fail` exits 1 with `install:helm-failed`, `*-badreason` exits 1 with a malformed reason, `*-hang` sleeps past the deadline | the runner image: pull at the chart digest, preflight, install into the run namespace, readiness, descriptor. It exists (`runner.mode: real`, see [Runner](#runner)) and is proven live on kind for install-only and adapter-metered runs, a never-Ready failure and a preflight refusal (`hack/kind-l3.sh`); the stub stays the default because real mode needs cluster-specific values |
 | the verdict: ConfigMap `sandbox-stub-verdict` (`verdict: pass` or `fail`, value `stubVerdict`), read by the variable **`verdictInput`** of the write-back policy | the platform's telemetry verdict of the run, written by the verdict Job. In `runner.mode: real` the variable reads ConfigMap `sandbox-verdict-<runId>` instead. **That variable, and only it, is the seam.** |
 | the default `default-deny` NetworkPolicy alone, and the shared `sandbox-runner` service account | in `runner.mode: real`: the allow rules (DNS, the run's own pods, the telemetry collector), the runner's own NetworkPolicy and a service account per run, see [Isolation in real mode](#isolation-in-real-mode) |
 
@@ -615,3 +623,18 @@ sets it, see [Runner](#runner).
 * `blueprint-sandbox/hack/kind-l1.sh`: a disposable local kind cluster, Kyverno 3.9.2 and blueprint-rollout 0.2.89 from
   the registry: RBAC, refusals, a concurrent second request, the stamps, forged stamps, forged reasons (refused for every identity but the runner on its own pod), the write-back admitted by the
   rollout guard, failures, the deadline, teardown, the TTL on its own. It creates and deletes the cluster itself. CI runs it as the job `blueprint-sandbox-live` (it is not run on a developer machine).
+* `blueprint-sandbox/hack/kind-l2.sh`: the verdict path of real mode on kind, with a stand-in runner image whose `/runner` ends at
+  once and the real `/verdict`: the narrow Kyverno grants, the verdict Job, the platform's ClickHouse fixture, the write-back.
+  CI job `blueprint-sandbox-verdict-live`.
+* `blueprint-sandbox/hack/kind-l3.sh`: the REAL runner, live. The runner image is built in CI from
+  `blueprint-sandbox-runner/Dockerfile` (loaded into kind, never pushed) and installs real test charts that a `registry:2` pod
+  serves by digest, with the per-run collector pulled by its pinned digest from ghcr.io, the ClickHouse fixture and the
+  verdict Job. Four runs go at once and each result is read from the rollout ConfigMap: a host-metered chart whose
+  Deployment becomes Ready (`Passed (install-only)`), an adapter-metered chart with its rows planted in ClickHouse
+  (`Passed`), a chart whose Deployment's image can never be pulled (`Failed;..;install:not-ready:deployment/<name>`) and a chart
+  with a ClusterRole (`Failed;..;preflight:cluster-scoped:clusterrole/<name>`, with nothing written to the run namespace).
+  Each `tested-digest` is the chart's digest; the descriptor shows the digest pulled, the tag resolving to it and the Deployment
+  ready; after every result the run namespace, the runner and verdict Jobs, the runner pod and everything the chart installed are
+  gone. CI job `real-runner-live` (workflow `blueprint-sandbox-runner-live`, on changes to `blueprint-sandbox/` or
+  `blueprint-sandbox-runner/`). The adapter-metered case proves the verdict Job's call and the write-back against the real
+  handler; what an adapter would send, and the collector's forward to the gateway, are not exercised.

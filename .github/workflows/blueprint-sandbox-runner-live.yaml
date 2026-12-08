@@ -47,7 +47,14 @@ jobs:
           [ "$(git -C observability-fixture rev-parse HEAD)" = "${FIXTURE_SHA}" ] || { echo "::error::the fixture is not at ${FIXTURE_SHA}"; exit 1; }
           docker build -t "${RUNNER_REPO}:0.0.0-ci" -f blueprint-sandbox-runner/Dockerfile blueprint-sandbox-runner
 
+      # Locate mode: no inputs, no credential, only the path of push.sh (charts PUBLISHING.md rule 14: every chart push goes through it).
+      - name: Locate the organisation's chart push script
+        id: chart-push
+        uses: krateo-platformops/.github/.github/actions/chart-push@459315be46c3bfbb95639cfd6c6063ee90d08dd5 # main 2026-12-05
+
       - name: Real runner live run (hack/kind-l3.sh)
+        env:
+          CHART_PUSH: ${{ steps.chart-push.outputs.path }}
         run: |
           set -euo pipefail
           export SCRATCH="$(mktemp -d)"

@@ -17,13 +17,13 @@
 # adapter-metered case plants the rows an adapter's data would have produced, exactly as hack/kind-l2.sh does.
 #
 #   usage (CI only): SCRATCH=<empty dir> RUNNER_REPO=<local image repository, tag 0.0.0-ci already built> FIXTURE_DIR=<fixture checkout dir> \
-#                    CLICKHOUSE_IMAGE=<image> bash hack/kind-l3.sh
+#                    CLICKHOUSE_IMAGE=<image> CHART_PUSH=<path of push.sh, the chart-push action's output> bash hack/kind-l3.sh
 #
 # One script holds the cluster's whole life. Every kubectl and helm call names --kubeconfig and --context. The ClickHouse login
 # is generated here, only its SHA-256 reaches the fixture, the password goes into the Secret the platform's observability chart
 # would provision and is never printed or written to a file.
 set -uo pipefail
-: "${SCRATCH:?}" "${RUNNER_REPO:?}" "${FIXTURE_DIR:?}" "${CLICKHOUSE_IMAGE:?}"
+: "${SCRATCH:?}" "${RUNNER_REPO:?}" "${FIXTURE_DIR:?}" "${CLICKHOUSE_IMAGE:?}" "${CHART_PUSH:?}"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 NAME=${NAME:-bpsbx-l3}
 REGISTRY_IMAGE=${REGISTRY_IMAGE:-registry:2.8.3}
@@ -96,8 +96,10 @@ YAML
   fi
   helm package "$d" -d "$S/pkg" >/dev/null
 }
-# push NAME: push the packaged chart to the in-cluster registry through the port-forward, print its manifest digest
-push() { helm push "$S/pkg/$1-1.0.0.tgz" oci://127.0.0.1:15000/charts --plain-http 2>&1 | sed -n 's/^Digest: //p'; }
+# push NAME: push the packaged chart to the in-cluster registry through the port-forward, print its manifest digest. Every chart
+# push goes through the organisation's push script (CHART_PUSH, from its chart-push action); helm falls back to plain HTTP by itself
+# when a registry answers HTTP to its TLS handshake, which the registry:2 pod does.
+push() { bash "$CHART_PUSH" "$S/pkg/$1-1.0.0.tgz" oci://127.0.0.1:15000/charts 2>&1 | sed -n 's/^Digest: //p'; }
 # record NAME DIGEST METERING USAGE: register and validate a record as admin-a (the portal's Register and Validate steps)
 record() {
   python3 - "$1" "$2" "$3" "$4" "oci://$REG_HOST/charts/$1" <<'PY' | A apply -f - >/dev/null
