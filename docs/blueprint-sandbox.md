@@ -388,12 +388,19 @@ the sandbox uses. Nothing of real mode is generated or rendered in `krateo-syste
    `blueprint`, `verdict` (`pass`, `fail` or `install-only`), `reason` (the failure words), `evaluatedAt`, `deadline`,
    and the TTL label. The full answer, metric names included, is not stored.
 
-**If the Secret is missing.** The Secret is mounted into every verdict pod, host-metered runs included (they read no credential,
-but the volume is still declared). With no Secret in `verdict.namespace` the pod is held in `ContainerCreating` (kubelet event
-`FailedMount`, `secret "<endpointSecret>" not found`; not `CreateContainerConfigError`) and never starts. Nothing is written until
-the verdict Job's own hard deadline (`activeDeadlineSeconds` plus `verdict.jobGraceSeconds`, 3000 seconds by default) ends it; the
-write-back then records `Failed;<runId>;<finishedAt>;verdict-unavailable`. A `Passed` is never written and no result ConfigMap
-exists. Proven live in `hack/kind-l3.sh` (with shortened deadlines). Provision the Secret before the first run.
+**If the Secret is missing.** Only an adapter-metered run needs the login, so only its verdict pod mounts the Secret; a host-metered
+run's verdict Job has no volume at all and passes install-only whether or not the Secret exists. The adapter-metered volume is
+`optional`: with no Secret in `verdict.namespace` the pod still starts, checks the mounted files first, logs
+`credential missing: <endpointSecret>/<verdict.namespace>` and exits 1 at once, without waiting for the runner. The verdict Job is Failed
+within seconds, and the write-back (the verdict Job's end with the runner not ended) records
+`Failed;<runId>;<finishedAt>;verdict-unavailable`. No reason token names the cause: the log does. A `Passed` is never written and no
+result ConfigMap exists. Provision the Secret before the first run. (Before this behaviour the volume was required: the pod sat in
+`ContainerCreating` with `FailedMount` and nothing was written until the Job's hard deadline.)
+
+The verdict Job's own hard deadline is derived, not the runner's: the longer of the observation window
+(`verdict.startAfterSeconds + observationSeconds + settleSeconds`) and the runner's budgets (two pulls, the collector, the install), plus
+`attempts x (callTimeoutSeconds + retrySeconds)` and `verdict.jobGraceSeconds`, never more than `activeDeadlineSeconds + jobGraceSeconds`
+(1425 seconds with the defaults, not 3000). It ends a verdict Job that is stuck for any other reason.
 
 **How it knows the blueprint is host-metered, and what it declares.** The request-stamp policy stamps, from the blueprint's
 record, `krateo.io/chart-metering` (`adapter`, or `host` when the record has none or anything else) and
@@ -404,7 +411,7 @@ entries, names `^[a-z0-9._-]{1,128}$`, units `^[A-Za-z0-9._/%{}-]{1,32}$`, kind 
 Job refuses anything else before a request is made, and an adapter-metered blueprint that declares nothing has no verdict.
 
 **Who can do what.** The account `sandbox-verdict` holds no Secret permission: the Secret `verdict.endpointSecret` is
-mounted (read-only, mode 0440) into its pod, which only the platform can create in `verdict.namespace`. Its two grants are
+mounted (read-only, mode 0440; adapter-metered runs only) into its pod, which only the platform can create in `verdict.namespace`. Its two grants are
 namespaced: `get` on Jobs in `krateo-sandbox`, and `create` on ConfigMaps in `verdict.namespace`. No tenant, approver or runner
 account has any binding there, and there is no `update` or `delete`, so nobody but that account can write a result. The
 runner's account, ClusterRole and NetworkPolicy reach nothing in `verdict.namespace`.
@@ -707,4 +714,10 @@ sets it, see [Runner](#runner).
   gone. CI job `real-runner-live` (workflow `blueprint-sandbox-runner-live`, on changes to `blueprint-sandbox/` or
   `blueprint-sandbox-runner/`). The adapter-metered case proves the verdict Job's call and the write-back against the real
   handler; what an adapter would send, and the collector's forward to the gateway, are not exercised. A last case deletes the
-  verdict endpoint Secret and shows the failure above (`verdict-unavailable`, never `Passed`), with the deadlines shortened.
+  verdict endpoint Secret and shows the behaviour above: an adapter-metered run fails within seconds (`verdict-unavailable`, the log names the
+  Secret, never `Passed`), a host-metered run passes install-only with no Secret volume, and both are torn down.
+  The same script installs blueprint-rollout and blueprint-contract from the working tree and runs three blueprints that opted in with
+  `contract.version: v2`, through the real runner and Kyverno's refusal: a descriptor with no ticketing queue
+  (`Failed;..;install:contract:ticketing-queue`, `tested-contract` empty), a conforming descriptor (`Passed (install-only)`,
+  `tested-contract: v2`, same write) and a chart that renders no descriptor (`install:contract:descriptor-missing`); a blueprint that
+  has not opted in has no `tested-contract`.

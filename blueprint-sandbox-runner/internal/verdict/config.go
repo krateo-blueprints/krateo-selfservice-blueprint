@@ -34,6 +34,8 @@ type Config struct {
 	Poll        time.Duration
 	ResultTTL   string
 	CredsDir    string
+	// EndpointSecret names the Secret mounted at CredsDir, for the message that says it is missing.
+	EndpointSecret string
 }
 
 // LoadConfig validates the environment returned by getenv.
@@ -77,6 +79,10 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Poll:            5 * time.Second,
 		ResultTTL:       req("RESULT_TTL"),
 		CredsDir:        getenv("CREDENTIALS_DIR"),
+		EndpointSecret:  getenv("ENDPOINT_SECRET"),
+	}
+	if c.EndpointSecret == "" {
+		c.EndpointSecret = "clickhouse-sandbox-endpoint"
 	}
 	if c.CredsDir == "" {
 		c.CredsDir = "/clickhouse"

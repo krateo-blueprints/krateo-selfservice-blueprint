@@ -23,7 +23,7 @@ type Deps struct {
 	HTTP  *http.Client
 	Log   *slog.Logger
 	Sleep func(context.Context, time.Duration) error
-	// Creds loads the login; called only when a telemetry verdict is needed.
+	// Creds loads the login; called once, first, and only for an adapter-metered run.
 	Creds func() (Creds, error)
 }
 
@@ -46,6 +46,18 @@ func Sleep(ctx context.Context, d time.Duration) error {
 //
 // An error (the Job exits 1) means no verdict could be obtained; the write-back records verdict-unavailable.
 func Run(ctx context.Context, d Deps, c Config) error {
+	// An adapter-metered run needs the login. Its Secret volume is optional so that an absent Secret does not hold the pod in
+	// ContainerCreating until the Job's deadline: the check is made first, the cause is logged and the Job fails at once.
+	var creds Creds
+	if !c.HostMetered {
+		var err error
+		if creds, err = d.Creds(); err != nil {
+			if errors.Is(err, ErrCredMissing) {
+				d.Log.Error("credential missing: "+c.EndpointSecret+"/"+c.ResultNamespace, "runId", c.RunID, "error", err.Error())
+			}
+			return fmt.Errorf("no verdict can be asked: %w", err)
+		}
+	}
 	state, err := waitRunner(ctx, d, c)
 	if err != nil {
 		return err
@@ -61,10 +73,6 @@ func Run(ctx context.Context, d Deps, c Config) error {
 	declared, err := ParseDeclared(c.Declared)
 	if err != nil {
 		return fmt.Errorf("no verdict can be asked: %w", err)
-	}
-	creds, err := d.Creds()
-	if err != nil {
-		return err
 	}
 	var last error
 	for i := 1; i <= c.Attempts; i++ {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,17 +26,20 @@ type Creds struct {
 
 func (c Creds) String() string { return "creds(" + c.Username + "@" + c.ServerURL + ")" }
 
+// ErrCredMissing is wrapped by LoadCreds when the mounted Secret, or one of its keys, is not there.
+var ErrCredMissing = errors.New("credential missing")
+
 // LoadCreds reads the three keys of Secret clickhouse-sandbox-endpoint from the directory the Secret is mounted at.
 func LoadCreds(dir string) (Creds, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return Creds{}, fmt.Errorf("endpoint secret directory: %w", errors.Unwrap(err))
+		return Creds{}, fmt.Errorf("endpoint secret directory: %w", missing(err))
 	}
 	defer root.Close()
 	read := func(k string) (string, error) {
 		b, err := root.ReadFile(k)
 		if err != nil {
-			return "", fmt.Errorf("endpoint secret key %s: %w", k, errors.Unwrap(err))
+			return "", fmt.Errorf("endpoint secret key %s: %w", k, missing(err))
 		}
 		return strings.TrimRight(string(b), "\r\n"), nil
 	}
@@ -57,6 +61,15 @@ func LoadCreds(dir string) (Creds, error) {
 		return Creds{}, errors.New("endpoint secret keys username and password must not be empty")
 	}
 	return c, nil
+}
+
+// missing unwraps the path error and, when the file or directory is absent, joins ErrCredMissing to it.
+func missing(err error) error {
+	u := errors.Unwrap(err)
+	if errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(ErrCredMissing, u)
+	}
+	return u
 }
 
 // answer is the handler's one JSON row.

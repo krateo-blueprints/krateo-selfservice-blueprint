@@ -1,6 +1,7 @@
 package verdict
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -406,4 +407,40 @@ func TestLoadCredsSecretMountSymlinkLayout(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "username")
 	require.NotContains(t, err.Error(), "outside-sentinel")
+}
+
+func TestAdapterWithoutTheSecretFailsAtOnceAndNamesIt(t *testing.T) {
+	var logs bytes.Buffer
+	d, kube := deps(t, "", job()) // the runner Job is still running: nothing waits for it
+	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	d.Creds = func() (Creds, error) { return LoadCreds(t.TempDir()) } // the Secret volume is optional and empty
+	d.Sleep = func(context.Context, time.Duration) error { t.Fatal("must not wait for the runner"); return nil }
+	cfg, _ := LoadConfig(env(nil))
+	err := Run(context.Background(), d, cfg)
+	require.Error(t, err)
+	require.ErrorIs(t, err, ErrCredMissing)
+	require.Contains(t, logs.String(), "credential missing: clickhouse-sandbox-endpoint/krateo-sandbox-verdict")
+	require.Nil(t, result(t, kube))
+}
+
+func TestMalformedCredentialsAlsoFailAtOnceWithoutTheMissingMessage(t *testing.T) {
+	var logs bytes.Buffer
+	d, _ := deps(t, "", job())
+	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	dir := t.TempDir()
+	for k, v := range map[string]string{"server-url": "ftp://x", "username": "u", "password": "p"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, k), []byte(v), 0o440))
+	}
+	d.Creds = func() (Creds, error) { return LoadCreds(dir) }
+	cfg, _ := LoadConfig(env(nil))
+	err := Run(context.Background(), d, cfg)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrCredMissing)
+	require.NotContains(t, logs.String(), "credential missing")
+}
+
+func TestEndpointSecretNameComesFromTheEnvironment(t *testing.T) {
+	c, err := LoadConfig(env(map[string]string{"ENDPOINT_SECRET": "other-secret"}))
+	require.NoError(t, err)
+	require.Equal(t, "other-secret", c.EndpointSecret)
 }

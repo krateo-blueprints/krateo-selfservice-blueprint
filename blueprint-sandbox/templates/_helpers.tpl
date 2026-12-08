@@ -101,3 +101,16 @@ collector-egress-gateway:
 "pod-security.kubernetes.io/enforce": {{ .Values.podSecurity.enforce | quote }},
 "pod-security.kubernetes.io/warn": {{ .Values.podSecurity.warn | quote }}
 {{- end }}
+
+{{/*
+The verdict Job's own hard deadline, in seconds. It must outlast the runner it waits for and the verdict calls, nothing more:
+the longer of the observation window (verdict.startAfterSeconds + observationSeconds + settleSeconds) and the runner's own
+budgets (two pulls, the collector, the install), plus every verdict call (attempts x (callTimeoutSeconds + retrySeconds)) and
+verdict.jobGraceSeconds. Never more than the runner's hard deadline plus the grace.
+*/}}
+{{- define "blueprint-sandbox.verdictDeadline" -}}
+{{- $window := add .Values.verdict.startAfterSeconds .Values.verdict.observationSeconds .Values.verdict.settleSeconds -}}
+{{- $budgets := add (mul 2 .Values.runner.pullTimeoutSeconds) .Values.runner.collectorTimeoutSeconds .Values.runner.installTimeoutSeconds -}}
+{{- $calls := mul .Values.verdict.attempts (add .Values.verdict.callTimeoutSeconds .Values.verdict.retrySeconds) -}}
+{{- min (add (max $window $budgets) $calls .Values.verdict.jobGraceSeconds) (add .Values.activeDeadlineSeconds .Values.verdict.jobGraceSeconds) -}}
+{{- end }}

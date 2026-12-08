@@ -287,7 +287,9 @@ spec:
 {{- if $real }}
     # The platform's verdict Job, in {{ .Values.verdict.namespace }}: it waits for this run's runner Job, then writes the verdict
     # ConfigMap, and the write-back fires on ITS end. Same image as the runner, command /verdict. The ClickHouse login is the
-    # Secret {{ .Values.verdict.endpointSecret }} mounted read-only; nothing of it is in the Job's env or in a policy.
+    # Secret {{ .Values.verdict.endpointSecret }} mounted read-only; nothing of it is in the Job's env or in a policy. Only an
+    # adapter-metered run gets the volume (a host-metered run reads no credential), and it is optional: with the Secret absent
+    # the pod starts, logs "credential missing: <secret>/<namespace>" and exits 1 at once, instead of waiting in ContainerCreating.
     - name: verdictJob
       expression: >-
         [
@@ -301,7 +303,7 @@ spec:
             }),
             "spec": dyn({
               "backoffLimit": dyn(0),
-              "activeDeadlineSeconds": dyn({{ add .Values.activeDeadlineSeconds .Values.verdict.jobGraceSeconds }}),
+              "activeDeadlineSeconds": dyn({{ include "blueprint-sandbox.verdictDeadline" . }}),
               "template": dyn({
                 "metadata": dyn({"labels": dyn({"krateo.io/sandbox-run-id": variables.runId, "krateo.io/sandbox-role": "verdict"})}),
                 "spec": dyn({
@@ -325,13 +327,14 @@ spec:
                       dyn({"name": "WAIT_TIMEOUT", "value": {{ .Values.activeDeadlineSeconds | toString | quote }}}),
                       dyn({"name": "CALL_TIMEOUT", "value": {{ .Values.verdict.callTimeoutSeconds | toString | quote }}}),
                       dyn({"name": "ATTEMPTS", "value": {{ .Values.verdict.attempts | toString | quote }}}),
-                      dyn({"name": "RETRY_SECONDS", "value": {{ .Values.verdict.retrySeconds | toString | quote }}})
+                      dyn({"name": "RETRY_SECONDS", "value": {{ .Values.verdict.retrySeconds | toString | quote }}}),
+                      dyn({"name": "ENDPOINT_SECRET", "value": {{ .Values.verdict.endpointSecret | quote }}})
                     ],
                     "resources": dyn({"requests": dyn({"cpu": "10m", "memory": "32Mi"}), "limits": dyn({"cpu": "200m", "memory": "128Mi"})}),
                     "securityContext": dyn({"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": dyn({"drop": ["ALL"]})}),
-                    "volumeMounts": [dyn({"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": true})]
+                    "volumeMounts": variables.metering == "adapter" ? [dyn({"name": "clickhouse", "mountPath": "/clickhouse", "readOnly": true})] : dyn([])
                   })],
-                  "volumes": [dyn({"name": "clickhouse", "secret": dyn({"secretName": {{ .Values.verdict.endpointSecret | quote }}, "defaultMode": dyn(288)})})]
+                  "volumes": variables.metering == "adapter" ? [dyn({"name": "clickhouse", "secret": dyn({"secretName": {{ .Values.verdict.endpointSecret | quote }}, "defaultMode": dyn(288), "optional": true})})] : dyn([])
                 })
               })
             })
