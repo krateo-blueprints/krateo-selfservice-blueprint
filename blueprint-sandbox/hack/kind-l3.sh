@@ -318,6 +318,7 @@ echo "      --- lpass runner log (informational) ---"; tail -n 25 "$S/runner-lpa
 
 step "10. Teardown: the run namespace, its Jobs and everything the chart installed are gone"
 gone() { ! k get ns "$1" >/dev/null 2>&1; }
+nopods() { [ "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$1" -o name 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; }
 nojobs() { [ "$(k get jobs -A -o name 2>/dev/null | grep -cF "$1")" = 0 ]; }
 for n in lclus lfail lpass ladapt; do
   r=${R[$n]}
@@ -325,7 +326,9 @@ for n in lclus lfail lpass ladapt; do
   expect "$(A -n krateo-sandbox get cm "run-$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: the request is deleted"
   waitFor 60 nojobs "$r"
   expect "$(k get jobs -A -o name 2>/dev/null | grep -cF "$r")" 0 "$n: no Job of run $r remains (runner and verdict)"
-  expect "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no runner pod of run $r remains"
+  # Kyverno deletes a generated Job without its pod: krateo-sandbox-teardown-pods removes it on its own schedule (a minute).
+  waitFor 120 nopods "$r"
+  expect "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no runner pod of run $r remains (removed by krateo-sandbox-teardown-pods)"
   expect "$(k get deploy,pods -A -l "app.kubernetes.io/instance=$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: nothing the chart installed remains in the cluster"
 done
 expect "$(k get ns -o name | grep -c 'bp-sbx-r')" 0 "no run namespace remains"
