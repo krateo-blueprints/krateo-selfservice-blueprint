@@ -41,6 +41,13 @@ jobs:
         with:
           install_only: true
 
+      # The release flow's Helm (release.yaml, blueprint-rollout-kind.yaml): helm 3 reaches the plain-HTTP registry pod with no flag
+      # (it falls back from a TLS handshake that gets HTTP back); helm 4, which the runner image carries, does not.
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
       - name: Build the real runner image (not pushed)
         run: |
           set -euo pipefail
