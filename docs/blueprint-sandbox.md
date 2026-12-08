@@ -347,6 +347,13 @@ the sandbox uses. Nothing of real mode is generated or rendered in `krateo-syste
    `blueprint`, `verdict` (`pass`, `fail` or `install-only`), `reason` (the failure words), `evaluatedAt`, `deadline`,
    and the TTL label. The full answer, metric names included, is not stored.
 
+**If the Secret is missing.** The Secret is mounted into every verdict pod, host-metered runs included (they read no credential,
+but the volume is still declared). With no Secret in `verdict.namespace` the pod is held in `ContainerCreating` (kubelet event
+`FailedMount`, `secret "<endpointSecret>" not found`; not `CreateContainerConfigError`) and never starts. Nothing is written until
+the verdict Job's own hard deadline (`activeDeadlineSeconds` plus `verdict.jobGraceSeconds`, 3000 seconds by default) ends it; the
+write-back then records `Failed;<runId>;<finishedAt>;verdict-unavailable`. A `Passed` is never written and no result ConfigMap
+exists. Proven live in `hack/kind-l3.sh` (with shortened deadlines). Provision the Secret before the first run.
+
 **How it knows the blueprint is host-metered, and what it declares.** The request-stamp policy stamps, from the blueprint's
 record, `krateo.io/chart-metering` (`adapter`, or `host` when the record has none or anything else) and
 `krateo.io/chart-usage` (the record's `chart.usage`, empty when absent). The validating policy requires both to be the
@@ -637,4 +644,5 @@ sets it, see [Runner](#runner).
   ready; after every result the run namespace, the runner and verdict Jobs, the runner pod and everything the chart installed are
   gone. CI job `real-runner-live` (workflow `blueprint-sandbox-runner-live`, on changes to `blueprint-sandbox/` or
   `blueprint-sandbox-runner/`). The adapter-metered case proves the verdict Job's call and the write-back against the real
-  handler; what an adapter would send, and the collector's forward to the gateway, are not exercised.
+  handler; what an adapter would send, and the collector's forward to the gateway, are not exercised. A last case deletes the
+  verdict endpoint Secret and shows the failure above (`verdict-unavailable`, never `Passed`), with the deadlines shortened.
