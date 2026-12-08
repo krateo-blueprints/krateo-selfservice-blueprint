@@ -118,8 +118,14 @@
     "record": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Where the blueprint records live (the blueprint rollout chart's recordNamespace and recordPrefix).",
+      "description": "Where the blueprint records live (the blueprint rollout chart's recordNamespace and recordPrefix), and whether the registration policy reads them.",
       "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "title": "Check the record",
+          "description": "When false the registration policy does not read the record and skips the record checks (record missing, url, version); the descriptor is still evaluated and no read on the record namespace is granted. For a cluster whose records live in another cluster."
+        },
         "namespace": {
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",

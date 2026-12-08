@@ -18,11 +18,19 @@ if grep -qE 'resource\.(Get|List)|apiCall|http\.' "$work/descriptor.yaml"; then 
   && grep -q "resource.List('v1', 'configmaps', object.metadata.namespace)" "$work/registration.yaml" \
   && grep -q "resource.List('v1', 'configmaps', 'krateo-blueprint-records')" "$work/registration.yaml" \
   || { echo "FAIL: the registration policy may read only the ConfigMaps of the object's own namespace and of the record namespace"; exit 1; }
+# With record.enabled=false the registration policy reads only the object's own namespace, and the three record checks
+# are gone; the descriptor rules are the same text.
+render --set record.enabled=false --show-only templates/registration-policy.yaml > "$work/registration-norecord.yaml"
+[ "$(grep -cE 'resource\.|apiCall|http\.' "$work/registration-norecord.yaml")" = 1 ] \
+  && grep -q "resource.List('v1', 'configmaps', object.metadata.namespace)" "$work/registration-norecord.yaml" \
+  && ! grep -q 'blueprint-record-' "$work/registration-norecord.yaml" \
+  || { echo "FAIL: with record.enabled=false the registration policy may read only the ConfigMaps of the object's own namespace"; exit 1; }
 # One source for the rules: every variable and validation after the lookup is identical in both policies.
 ruleVars(){ sed -n '/^    - name: doc$/,/^  validations:/p' "$1"; }
 ruleVals(){ sed -n "/must be present and be one YAML mapping/,\$p" "$1"; }
 for f in ruleVars ruleVals; do
   diff <($f "$work/descriptor.yaml") <($f "$work/registration.yaml") >/dev/null || { echo "FAIL: the descriptor rules ($f) differ between the two policies"; exit 1; }
+  diff <($f "$work/descriptor.yaml") <($f "$work/registration-norecord.yaml") >/dev/null || { echo "FAIL: the descriptor rules ($f) differ in the record.enabled=false render"; exit 1; }
 done
 # Deny changes validationActions and failurePolicy, per policy, and nothing else.
 render --set 'descriptor.validationActions={Deny}' --show-only templates/policy.yaml > "$work/descriptor-deny.yaml"
@@ -32,4 +40,4 @@ for p in descriptor registration; do
 done
 # Not `kyverno version | head -1` (SIGPIPE under pipefail): read all of it, print the first line.
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
-python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work/descriptor.yaml" "$work/registration.yaml" "$work/cases"
+python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work/descriptor.yaml" "$work/registration.yaml" "$work/cases" "$work/registration-norecord.yaml"

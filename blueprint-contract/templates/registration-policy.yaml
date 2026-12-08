@@ -8,10 +8,12 @@ so there is no attestation to forge:
 1. The blueprint's descriptor: ConfigMap <name>-blueprint-descriptor in the CompositionDefinition's own namespace,
    labelled {{ .Values.descriptor.label }}=true, whose data key blueprintContract.yaml is the contract. The SAME rules as the
    descriptor policy are applied to it (templates/_rules.tpl, rendered into both).
-2. The blueprint's record, ConfigMap {{ .Values.record.prefix }}<name> in {{ .Values.record.namespace }} (written by the blueprint rollout
+2. Unless record.enabled is false, the blueprint's record, ConfigMap {{ .Values.record.prefix }}<name> in {{ .Values.record.namespace }} (written by the blueprint rollout
    guard's portal flow): its chart.url and chart.version must equal the chart the CompositionDefinition installs
    (spec.chart.url, joined with spec.chart.repo when the CompositionDefinition splits them, and spec.chart.version).
    The contract names no chart, so the record is what ties a blueprint to a chart.
+   With record.enabled=false the record is not read and its three checks (missing, url, version) are not rendered;
+   the descriptor is still evaluated. Used where the records live elsewhere (see docs/blueprint-contract.md).
 
 Both are found by listing the ConfigMaps of one namespace and filtering by name (resource.Get fails when the object is
 missing, resource.List does not, so a missing one gets a clear message). CompositionDefinitions without the label are
@@ -87,6 +89,7 @@ spec:
       expression: >-
         variables.labelled && has(variables.candidates[0].data) && 'blueprintContract.yaml' in variables.candidates[0].data ?
         variables.candidates[0].data['blueprintContract.yaml'] : ''
+{{- if .Values.record.enabled }}
     - name: recordName
       expression: "'{{ .Values.record.prefix }}' + object.metadata.name"
     - name: records
@@ -103,6 +106,7 @@ spec:
     - name: chartRef
       expression: >-
         object.?spec.chart.repo.orValue('') != '' ? variables.chartUrl + '/' + object.?spec.chart.repo.orValue('') : variables.chartUrl
+{{- end }}
 {{- include "blueprint-contract.variables" . }}
   validations:
     - expression: variables.candidates.size() == 1
@@ -111,6 +115,7 @@ spec:
     - expression: variables.candidates.size() != 1 || variables.labelled
       messageExpression: >-
         'blueprint-contract: the descriptor ConfigMap ' + object.metadata.namespace + '/' + variables.descriptorName + ' must carry the label {{ .Values.descriptor.label }}=true.'
+{{- if .Values.record.enabled }}
     - expression: variables.records.size() == 1
       messageExpression: >-
         'blueprint-contract: the blueprint record {{ .Values.record.namespace }}/' + variables.recordName + ' does not exist.'
@@ -120,4 +125,5 @@ spec:
     - expression: variables.records.size() != 1 || variables.record[?'chart.version'].orValue('') == object.?spec.chart.version.orValue('')
       messageExpression: >-
         'blueprint-contract: the record names chart version ' + variables.record[?'chart.version'].orValue('(none)') + ', not the ' + object.?spec.chart.version.orValue('(none)') + ' this CompositionDefinition installs.'
+{{- end }}
 {{- include "blueprint-contract.validations" . }}

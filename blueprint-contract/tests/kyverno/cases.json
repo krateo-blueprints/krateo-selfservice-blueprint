@@ -1019,6 +1019,76 @@
      "health.source.endpoint"
     ]
    }
+  },
+  {
+   "name": "registration, record.enabled=false: good descriptor and no record is admitted",
+   "policy": "registration",
+   "result": "pass",
+   "recordDisabled": true,
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": null
+  },
+  {
+   "name": "registration, record.enabled=false: record naming another chart is not read",
+   "policy": "registration",
+   "result": "pass",
+   "recordDisabled": true,
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {
+    "url": "oci://ghcr.io/example/charts/other",
+    "version": "9.9.9"
+   }
+  },
+  {
+   "name": "registration, record.enabled=false: bad descriptor is still refused",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "version",
+   "recordDisabled": true,
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": null,
+   "d": {
+    "set": {
+     "version": "v1"
+    }
+   }
+  },
+  {
+   "name": "registration, record.enabled=false: missing descriptor is still refused",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "missing",
+   "recordDisabled": true,
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": null,
+   "d": null
+  },
+  {
+   "name": "registration, record.enabled=false: unlabelled CD is not evaluated",
+   "policy": "registration",
+   "result": "skip",
+   "recordDisabled": true,
+   "labels": {},
+   "d": null,
+   "rec": null
+  },
+  {
+   "name": "registration, record.enabled=true (control): no record is still refused",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "norecord",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": null
   }
  ]
 }

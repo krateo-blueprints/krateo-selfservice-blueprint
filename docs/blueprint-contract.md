@@ -85,6 +85,16 @@ Both ConfigMaps are found by listing the ConfigMaps of one namespace and filteri
 object is missing, a list does not, so a missing one gets a message above). `descriptorNamespaces` limits the policy to
 the listed namespaces; empty means every namespace.
 
+### Where the records live: `record.enabled`
+
+`record.enabled` (default `true`) decides whether the registration policy reads the record at all. With `false` it
+skips the record lookup and the three record checks (record missing, `chart.url`, `chart.version`), still evaluates the
+descriptor with the same rules, and the chart grants no read on the record namespace. Use it in a cluster whose
+records live in another cluster: there the `CompositionDefinition`s are rendered only from approved records, at their
+approved version, so the binding between a blueprint and its chart is guaranteed where the records are, and this
+cluster has no record to read. Leave it `true` wherever the records are local. The two policies' shared rules render
+identically in both modes.
+
 **What the record check does not prove.** It ties the CompositionDefinition to the chart URL and version the record
 holds. It does not compare the descriptor with the chart: the contract has no field that names a chart, so a descriptor
 that passes can still belong to another one. The record's `chart.digest` is not compared either (a CompositionDefinition
@@ -143,7 +153,7 @@ Kyverno's admission controller (at admission) and its reports controller (backgr
 * `configmaps` (`get`, `list`, `watch`), with `descriptorNamespaces` empty: the same two ClusterRoles carry it too.
   **This widens Kyverno to a cluster-wide ConfigMap read.**
 * `configmaps`, with `descriptorNamespaces` set: no cluster-wide grant. A Role and a RoleBinding in each listed
-  namespace, and in the record namespace, bind the two Kyverno service accounts (`kyverno.admissionController`, `kyverno.reportsController`, in
+  namespace, and, unless `record.enabled` is `false`, in the record namespace, bind the two Kyverno service accounts (`kyverno.admissionController`, `kyverno.reportsController`, in
   `kyverno.namespace`; defaults `kyverno-admission-controller`, `kyverno-reports-controller`, `kyverno`). The policy is
   limited to the same namespaces, so it reads nothing it was not granted. The record namespace must exist when the chart is installed (the blueprint rollout chart creates it).
 
@@ -153,17 +163,20 @@ object it is given and needs no grant.
 ## Tests
 
 * `helm unittest blueprint-contract`: the rendered policies and their webhook selectors (with and without `descriptorNamespaces`), the Kyverno grants (cluster-wide and per namespace) and their switch, and the values schema.
-* `blueprint-contract/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against both policies as rendered, 74 cases.
+* `blueprint-contract/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against both policies as rendered, 80 cases.
   Descriptor (33): a valid descriptor, as block YAML and as flow YAML, is admitted; a planted violation of each rule is
   refused with its exact message; a ConfigMap without the label, or with another label value, is out of scope (excluded by the selector); empty
   text, plain text and a YAML list fail the first rule; a descriptor wrapped under a `blueprintContract` key (a values
-  document) fails the version rule; malformed YAML is an evaluation error. Registration (41): the CompositionDefinition
+  document) fails the version rule; malformed YAML is an evaluation error. Registration (47): the CompositionDefinition
   `demo`, with its descriptor and record served as mocked ConfigMaps beside decoys (another blueprint's, and same-named
   ones in another namespace). A good CompositionDefinition with a good descriptor and a matching record is admitted
   (also with `spec.chart` split into url and repo); no descriptor, one only in another namespace, an unlabelled one,
   no `blueprintContract.yaml`, plain text, a YAML list, no record, a record only in another namespace, a record naming
   another chart url or another version are refused with the exact message; malformed YAML is an error; every planted
   descriptor violation is refused again with the same message; an unlabelled CompositionDefinition is out of scope (the CLI reports it as excluded by the selector).
+  With `record.enabled=false` (against that render): a good descriptor with no record, or with a record naming another
+  chart, is admitted; a bad descriptor and a missing descriptor are still refused with their exact messages; an
+  unlabelled CompositionDefinition is out of scope; and a control with the default render shows a missing record is still refused.
   The script also checks that the rules are identical in both renders, that the descriptor policy reads nothing from the
   cluster and the registration policy reads only the two namespaces above, and that `Deny` changes each policy's
   `validationActions` and `failurePolicy` and nothing else.
