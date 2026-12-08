@@ -1,4 +1,17 @@
 {{- /*
+The CEL predicate "this Namespace is PROTECTED" for the object held in the variable `obj` (object or oldObject). ONE
+definition feeds the variables protectedNew and protectedOld and the webhook match condition below, so the scope the API
+server sends to Kyverno and the scope the policy decides on cannot drift apart.
+*/}}
+{{- define "blueprint-sandbox.protected" -}}
+{{ .obj }} != null && has({{ .obj }}.metadata) && ({{ .obj }}.metadata.name.startsWith({{ .root.Values.runNamespacePrefix | quote }})
+        || {{ .obj }}.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue()
+        || {{ .obj }}.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
+        || {{ .obj }}.metadata.?annotations[?"krateo.io/blueprint"].hasValue()
+        || {{ .obj }}.metadata.?annotations[?"krateo.io/chart-digest"].hasValue()
+        || {{ .obj }}.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == {{ .root.Values.tenantUsername | quote }})
+{{- end }}
+{{- /*
 The namespace guard (docs/blueprint-sandbox.md, "Who can stamp").
 
 The gateway and the write-back trust the stamps of a run namespace: the label krateo.io/sandbox-run-id, the label
@@ -12,7 +25,8 @@ Creating, changing or deleting a protected Namespace is refused to everyone exce
 (which generates and stamps it) and Kyverno's cleanup controller (the TTL). Any other Namespace is not evaluated
 further: this policy never touches tenant namespaces or their onboarding (krateo.io/tenant-username on a tenant
 namespace is another username).
-Fail closed: failurePolicy Fail.
+Fail closed: failurePolicy Fail, for the protected Namespaces only. The webhook's match condition (spec.matchConditions) is
+the protected predicate, so if Kyverno is down, writes to any other Namespace still go through.
 */}}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
@@ -41,26 +55,26 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE, DELETE]
         resources: [namespaces]
+  # The scope, enforced by the API server. Kyverno copies these conditions into the webhook configuration it generates
+  # for this policy, so a Namespace write outside the scope is never sent to Kyverno and failurePolicy Fail cannot refuse
+  # it when Kyverno is down. A namespace selector cannot express the name prefix, so the condition is the protected
+  # predicate itself, on the new object or on the old one: every Namespace the validations below can refuse is in scope,
+  # every other one is allowed by them anyway.
+  matchConditions:
+    - name: protected-namespace
+      expression: >-
+        ({{ include "blueprint-sandbox.protected" (dict "root" . "obj" "object") }})
+        || ({{ include "blueprint-sandbox.protected" (dict "root" . "obj" "oldObject") }})
   variables:
     - name: isPlatform
       expression: >-
         request.userInfo.username in [{{ include "blueprint-sandbox.bgUser" . | quote }}, {{ include "blueprint-sandbox.cleanupUser" . | quote }}]
     - name: protectedNew
       expression: >-
-        object != null && has(object.metadata) && (object.metadata.name.startsWith({{ .Values.runNamespacePrefix | quote }})
-        || object.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue()
-        || object.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
-        || object.metadata.?annotations[?"krateo.io/blueprint"].hasValue()
-        || object.metadata.?annotations[?"krateo.io/chart-digest"].hasValue()
-        || object.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == {{ .Values.tenantUsername | quote }})
+        {{ include "blueprint-sandbox.protected" (dict "root" . "obj" "object") }}
     - name: protectedOld
       expression: >-
-        oldObject != null && has(oldObject.metadata) && (oldObject.metadata.name.startsWith({{ .Values.runNamespacePrefix | quote }})
-        || oldObject.metadata.?labels[?"krateo.io/sandbox-run-id"].hasValue()
-        || oldObject.metadata.?labels[?"krateo.io/sandbox-blueprint"].hasValue()
-        || oldObject.metadata.?annotations[?"krateo.io/blueprint"].hasValue()
-        || oldObject.metadata.?annotations[?"krateo.io/chart-digest"].hasValue()
-        || oldObject.metadata.?annotations[?"krateo.io/tenant-username"].orValue("") == {{ .Values.tenantUsername | quote }})
+        {{ include "blueprint-sandbox.protected" (dict "root" . "obj" "oldObject") }}
     # The digest of the chart a run installs is fixed at creation: once a namespace has one, nobody (the platform included)
     # changes or removes it; the namespace is deleted instead.
     - name: digestFixed

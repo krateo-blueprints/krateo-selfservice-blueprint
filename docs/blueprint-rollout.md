@@ -40,6 +40,16 @@ once on the parent. It renders one Kyverno `ValidatingPolicy`, `krateo-blueprint
 name, and by namespace through a match condition) and nothing else. Any other ConfigMap is never
 evaluated.
 
+The scope is also enforced by the API server. Kyverno copies the policy's `namespaceSelector` and
+`matchConditions` into the webhook configuration it generates (a webhook rule cannot carry `resourceNames`,
+so the name is a match condition). A write to any other ConfigMap, or to a ConfigMap of the same name in
+another namespace, is never sent to Kyverno, so `failurePolicy: Fail` applies to the guarded ConfigMap
+only: while Kyverno is down, every other ConfigMap write still succeeds.
+
+The chart also creates the guarded ConfigMap, empty (`createConfig`, kept on uninstall). The guard admits
+that create, because an object with no blueprint key has nothing to check. Helm leaves keys it did not render
+alone, so an upgrade keeps the stages that approvers and the platform wrote.
+
 ## The rules
 
 1. **The stage is valid and only moves forward.** Every `<name>.stage` in the new object must be
@@ -341,6 +351,7 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `config.namespace`, `config.name` | `krateo-system`, `blueprint-rollout` | the guarded ConfigMap |
 | `recordPrefix` | `blueprint-record-` | the per-blueprint record ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `recordNamespace` | `krateo-blueprint-records` | the namespace the record ConfigMaps live in; the policy reads records there only |
+| `createConfig` | `true` | render the guarded ConfigMap itself, empty and kept on uninstall (the portal reads it by name); set `false` when a hand-made ConfigMap of that name already exists (Helm refuses to adopt it; or have its owner delete it first), or the installer creates it |
 | `createRecordNamespace` | `true` | render the `recordNamespace` Namespace (kept on uninstall); set `false` when the installer pre-creates it |
 | `settingsName` | `blueprint-rollout-settings` | name of the read-only ConfigMap the portal reads: key `approverGroups`, a JSON array rendered from `approverGroups`, so the policies and the portal share one source |
 | `settingsNamespace` | `krateo-system` | the namespace the settings ConfigMap renders in. Never `recordNamespace`: approvers can patch every ConfigMap there, so the chart refuses to render the settings in it |

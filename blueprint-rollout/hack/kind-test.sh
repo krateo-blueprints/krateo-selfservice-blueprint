@@ -36,8 +36,8 @@ K -n kyverno get deploy -o wide | sed -n 1,5p
 ns=krateo-blueprint-records
 writer="system:serviceaccount:krateo-system:cmp-usage-collector-index-writer"
 K create namespace krateo-system
-# The rollout ConfigMap the record guard reads at approval time (rule 18); no test result in it.
-K -n krateo-system create configmap blueprint-rollout --from-literal=placeholder=x
+# The rollout ConfigMap the record guard reads at approval time (rule 18) is created, empty, by the chart itself
+# (templates/config.yaml): no test result in it.
 # Setup as cluster-admin, BEFORE the guards exist: the blueprint record for "web" (approved digest A) and a
 # record that has no approval yet ("raw"). The writer's RBAC is not the chart's job (docs), so grant it here.
 K create namespace "$ns"

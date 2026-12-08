@@ -177,6 +177,13 @@ blueprint-sandbox: sandbox namespaces and their run stamps are set by the platfo
 Cluster-admin included. A tenant namespace carries another `krateo.io/tenant-username` and is not evaluated further,
 so tenant onboarding is untouched.
 
+The guard fails closed, for protected Namespaces only. Its `matchConditions` is the protected test itself, on the new
+object or the old one, and Kyverno copies match conditions into the webhook configuration it generates. A write to any
+other Namespace is therefore never sent to Kyverno: while Kyverno is down, a tenant namespace, the trial reaper's
+deletes and every other Namespace write still succeed, and only the run namespaces and the stamps wait for Kyverno. A
+look-alike cannot dodge the scope: a `bp-sbx-` name, a stamp label or annotation added by the request, or one removed
+by it, each puts the write in scope.
+
 ### The chart digest of a run: `krateo.io/chart-digest`
 
 The run namespace carries `krateo.io/chart-digest: sha256:<64 hex>`: the digest of the chart the run installs. Whoever

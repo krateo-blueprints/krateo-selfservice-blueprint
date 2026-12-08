@@ -48,6 +48,31 @@ jobs:
           export SCRATCH="$(mktemp -d)"
           bash blueprint-sandbox/hack/kind-l1.sh
 
+  # The blast radius of the two fail-closed guards, live (blueprint-rollout/hack/kind-scope.sh): Kyverno 3.9.2 on a disposable
+  # kind cluster that the script creates, checks and deletes itself. It dumps the generated webhook configurations, scales
+  # Kyverno's admission controller to 0 and asserts that out-of-scope writes succeed and in-scope writes are refused (with a
+  # planted control), that the forgery cases are still refused, that a label-scoped policy's objectSelector and
+  # namespaceSelector reach the webhook, and that a written key of the guarded ConfigMap survives helm upgrade.
+  policy-scope-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Guard scope and outage live run (blueprint-rollout/hack/kind-scope.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash blueprint-rollout/hack/kind-scope.sh
+
   # The verdict path of real mode, live (blueprint-sandbox/hack/kind-l2.sh): the narrow Kyverno grants, the verdict Job in its
   # own namespace, the platform's ClickHouse fixture (pinned by commit, as in blueprint-sandbox-runner.yaml) in the cluster, and
   # the Passed, Failed (with a reason) and Passed (install-only) results. The runner image is a CI-built stand-in that is never
@@ -187,7 +212,8 @@ jobs:
           set -euo pipefail
           helm lint --strict blueprint-rollout
           helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 9 ]
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 10 ]
+          [ "$(grep -cx 'kind: ConfigMap' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           if grep -qE '^kind: ClusterRole(Binding)?$' "$RUNNER_TEMP/blueprint-rollout.yaml"; then echo "::error::blueprint-rollout must not render a ClusterRole or ClusterRoleBinding"; exit 1; fi
