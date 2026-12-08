@@ -279,8 +279,8 @@ childKrateo:
     # Bumped 0.3.738 -> 0.3.754 to match the GKE demo parent, and to clear the 0.3.751 floor of
     # childKrateo.blueprintRollout (docs/blueprint-rollout.md): at 0.3.738 the shipped defaults refused to
     # render with that switch on. 94 components at 0.3.754 against 93: agentiko-mcp-server 0.3.1 is added
-    # (tier platform, feature agentGateway, requires coreAgents), so it reaches a child only when both are
-    # on; none removed. 36 pins move version only: the portal pages, portal, portal-agents and
+    # (tier platform, feature agentGateway, requires coreAgents, private registry), so it renders only in a child
+    # that enables agents (agentGateway and coreAgents), which also needs the private pull credential; none removed. 36 pins move version only: the portal pages, portal, portal-agents and
     # public-pages 1.8.245 -> 1.8.270, frontend, frontend-crd and builder-gate 1.8.137 -> 1.8.172, authn
     # and authn-crd 0.59.0 -> 0.61.0, incident-provider and its crd 0.14.0 -> 0.17.4, alert-provider and
     # its crd 0.2.89 -> 0.2.91, krateo-observability 0.1.69 -> 0.1.75, snowplow and its crd 1.12.87 ->
