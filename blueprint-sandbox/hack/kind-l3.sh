@@ -180,9 +180,10 @@ h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2
 for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do
   k -n kyverno rollout status "deployment/$d" --timeout=180s >/dev/null 2>&1 && pass "$d is rolled out" || { fail "$d did not roll out"; exit 1; }
 done
+k create ns krateo-system >/dev/null 2>&1   # the rollout chart installs into it and does not create it
 h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout (working tree)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
-k create ns krateo-system >/dev/null 2>&1; k -n krateo-system get cm blueprint-rollout >/dev/null 2>&1 || k -n krateo-system create cm blueprint-rollout >/dev/null
+k -n krateo-system get cm blueprint-rollout >/dev/null 2>&1 || k -n krateo-system create cm blueprint-rollout >/dev/null
 
 step "1. The test charts, served by digest from a registry:2 pod ($REG_HOST)"
 k create ns $RNS >/dev/null
