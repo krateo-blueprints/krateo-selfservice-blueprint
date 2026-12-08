@@ -72,3 +72,57 @@ tests:
       - equal:
           path: spec.validations[0].message
           value: "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
+
+  - it: scopes the webhook to protected Namespaces by one match condition on the new and the old object
+    set:
+      runNamespacePrefix: sbx-
+      tenantUsername: sbx-user
+    asserts:
+      - equal:
+          path: spec.matchConditions[0].name
+          value: protected-namespace
+      - lengthEqual:
+          path: spec.matchConditions
+          count: 1
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '^\(object != null && has\(object\.metadata\) && \(object\.metadata\.name\.startsWith\("sbx-"\)'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '\|\| \(oldObject != null && has\(oldObject\.metadata\) && \(oldObject\.metadata\.name\.startsWith\("sbx-"\)'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: 'oldObject\.metadata\.\?annotations\[\?"krateo\.io/tenant-username"\]\.orValue\(""\) == "sbx-user"\)\)$'
+
+  - it: puts every stamp, on the new and on the old object, in the webhook scope so a look-alike cannot dodge it
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?labels\[\?"krateo\.io/sandbox-run-id"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?labels\[\?"krateo\.io/sandbox-blueprint"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?annotations\[\?"krateo\.io/blueprint"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?annotations\[\?"krateo\.io/chart-digest"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])object\.metadata\.\?annotations\[\?"krateo\.io/tenant-username"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?labels\[\?"krateo\.io/sandbox-run-id"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?labels\[\?"krateo\.io/sandbox-blueprint"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?annotations\[\?"krateo\.io/blueprint"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?annotations\[\?"krateo\.io/chart-digest"\]'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '(^|[ (])oldObject\.metadata\.\?annotations\[\?"krateo\.io/tenant-username"\]'

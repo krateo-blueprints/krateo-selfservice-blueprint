@@ -351,7 +351,7 @@
    "p": "namespace",
    "user": "approver",
    "ns": "team-a",
-   "result": "pass"
+   "result": "skip"
   },
   {
    "name": "ns-allow-tenant-namespace-other-username",
@@ -364,7 +364,7 @@
    "annotations": {
     "krateo.io/tenant-username": "alice"
    },
-   "result": "pass"
+   "result": "skip"
   },
   {
    "name": "ns-allow-admin-tenant-namespace-other-username",
@@ -374,7 +374,7 @@
    "annotations": {
     "krateo.io/tenant-username": "alice"
    },
-   "result": "pass"
+   "result": "skip"
   },
   {
    "name": "ns-allow-admin-delete-ordinary-namespace",
@@ -382,7 +382,7 @@
    "user": "approver",
    "op": "DELETE",
    "ns": "team-a",
-   "result": "pass"
+   "result": "skip"
   },
   {
    "name": "ns-deny-admin-create-by-prefix",

@@ -52,7 +52,7 @@ metadata:
 spec:
   validationActions: [Deny]
   # Fail is deliberate: if Kyverno's admission webhook is unavailable, every write to the guarded ConfigMap
-  # is rejected rather than let through. The blast radius is this one ConfigMap; the remedy is restoring
+  # is rejected rather than let through. The blast radius is this one ConfigMap (the webhook itself is scoped to it, see matchConstraints); the remedy is restoring
   # Kyverno, not changing this policy.
   failurePolicy: Fail
   evaluation:
@@ -65,6 +65,13 @@ spec:
       # The policy uses Kyverno's resource library, which a native VAP cannot run.
       enabled: false
   matchConstraints:
+    # The scope is enforced by the API server, not only inside Kyverno: Kyverno copies the namespaceSelector and the
+    # match conditions into the webhook configuration it generates, and a webhook rule cannot carry resourceNames. So a
+    # ConfigMap of this name in another namespace, or any other ConfigMap, is never sent to Kyverno and failurePolicy
+    # Fail cannot refuse it while Kyverno is down.
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $c.namespace | quote }}
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
@@ -75,6 +82,9 @@ spec:
     - name: guarded-namespace
       expression: >-
         request.namespace == {{ $c.namespace | quote }}
+    - name: guarded-name
+      expression: >-
+        request.name == {{ $c.name | quote }}
   variables:
     - name: previous
       expression: "oldObject"
