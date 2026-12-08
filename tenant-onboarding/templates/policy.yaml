@@ -28,7 +28,6 @@ trigger. And both Apply calls render nothing when the namespace exists and its
 krateo.io/tenant-username annotation names someone else.
 */}}
 {{- include "tenant-onboarding.guard" . }}
-{{- if .Values.enabled }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -208,4 +207,3 @@ spec:
   generate:
     - expression: 'generator.Apply("", variables.owned ? variables.namespace : [])'
     - expression: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
-{{- end }}

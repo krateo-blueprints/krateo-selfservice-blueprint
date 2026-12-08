@@ -35,7 +35,7 @@ What the e2e simulates, and what it cannot:
   (`tenant-onboarding/hack/migrate-e2e/legacy-policy.yaml`), not an export. Pre-check P2 reads the live one so a
   difference is settled before anything is changed.
 - **The installer.** Step 6 on the platform is an installer roll (`features.tenantOnboarding: true` and the
-  chart's `enabled: true`). The e2e runs the same chart with `helm upgrade --install`, which is what the
+  chart at its defaults). The e2e runs the same chart with `helm upgrade --install`, which is what the
   roll's composition controller does. The refusal guard is a Helm `lookup`, so it only bites on a real install,
   and the e2e proves it that way.
 
@@ -276,16 +276,16 @@ done
 **Stop point:** none of the four deletes touches a namespace, but from now until step 6 completes the
 tenants have no composition Role (the access gap). Go straight on to step 6.
 
-## Step 6: enable the tenant-onboarding chart
+## Step 6: install the tenant-onboarding chart
 
-On the platform this is the installer roll: `features.tenantOnboarding: true` plus
-`componentValues.tenant-onboarding.enabled: true` (both default off, on purpose). The chart refuses to render while
-the legacy policy exists, so it cannot land before step 2.
+On the platform this is the installer roll: `features.tenantOnboarding: true` (default off, on purpose). That flag is
+the only switch: the chart's `enabled` value is true at its defaults, and setting it to false fails the render. The
+chart refuses to render while the legacy policy exists, so it cannot land before step 2.
 
 <!-- not-run -->
 ```text
-Installer CR: features.tenantOnboarding=true, componentValues for tenant-onboarding: enabled=true.
-The installer owner runs the roll. The e2e runs the block below instead: the same chart, the same value.
+Installer CR: features.tenantOnboarding=true.
+The installer owner runs the roll. The e2e runs the block below instead: the same chart at its defaults.
 ```
 
 The chart's `generateExisting` regenerates the four objects of every tenant whose namespace carries
@@ -297,7 +297,7 @@ has not aggregated yet, wait 30 seconds and repeat; the command is idempotent.
 # CHART_REF: oci://ghcr.io/krateo-blueprints/charts/tenant-onboarding (with CHART_VERSION set to the pinned
 # version, 0.2.65 or later), or a local chart directory.
 helm --kubeconfig "$KC" upgrade --install tenant-onboarding "$CHART_REF" ${CHART_VERSION:+--version "$CHART_VERSION"} \
-  --namespace krateo-system --set enabled=true --wait --timeout 3m
+  --namespace krateo-system --wait --timeout 3m
 ```
 
 **Verify:**

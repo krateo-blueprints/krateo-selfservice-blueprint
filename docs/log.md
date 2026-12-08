@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-08 — user-layouts and tenant-onboarding render their objects at defaults
+
+- Both charts defaulted to `enabled: false` and then rendered nothing and exited 0. The installer installs a chart only when its
+  feature flag is on and never sets `enabled`, and its CI gate refuses a render with no objects, so neither chart could be pinned at
+  a new version. `enabled` now defaults to true (6 objects for user-layouts, 3 for tenant-onboarding), and `enabled: false` fails
+  the render with a template `fail` that says to disable the feature instead. The key stays, so existing values remain valid.
+- Turning either chart on is now only the installer's feature flag. tenant-onboarding still refuses to install while the legacy
+  ClusterPolicy exists; the migration e2e still proves that, now at the chart's defaults.
+
 ## 2026-12-08 — child installer 0.3.754, shipped default clears the blueprint-rollout floor
 
 - The child installer moves 0.3.738 -> 0.3.754 (the version the demo parent runs). The blueprint-rollout switch needs a child

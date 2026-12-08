@@ -5,6 +5,11 @@ tests:
   - it: the chart defaults pass and render nothing
     asserts:
       - hasDocuments: {count: 0}
+  - it: enabled false fails, and says to disable the feature instead of installing nothing
+    set: {enabled: false}
+    asserts:
+      - failedTemplate: {errorPattern: "enabled is false, so user-layouts would install nothing"}
+      - failedTemplate: {errorPattern: "disable the feature that installs it"}
   - it: a removed namespace fails, naming it
     set: {namespace: null}
     asserts:
