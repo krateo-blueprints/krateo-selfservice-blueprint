@@ -102,8 +102,16 @@ Each policy is scoped at the webhook, not only in CEL, so Kyverno is called for 
 registration policy on `krateo.io/blueprint-contract: "true"`. When `descriptorNamespaces` is set, both also carry a
 `namespaceSelector` on `kubernetes.io/metadata.name In <descriptorNamespaces>`. Without the selectors a Deny policy
 would be fail-closed on every ConfigMap write in the cluster. A ConfigMap without the label is not a descriptor, so the
-selector weakens nothing; the CEL conditions stay as a second guard. That Kyverno carries the selectors into its
-webhook configuration is verified elsewhere, not by this chart's tests.
+selector weakens nothing; the CEL conditions stay as a second guard. Measured, not assumed: the live
+job `policy-scope-live` (`blueprint-rollout/hack/kind-scope.sh`, Kyverno v1.19.2 on kind, run https://github.com/krateo-blueprints/krateo-selfservice-blueprint/actions/runs/48099103187) read the
+webhook configuration Kyverno generated for a probe `ValidatingPolicy` with both selectors and found the `objectSelector`
+(`krateo.io/blueprint-descriptor: "true"`) and the `namespaceSelector` copied into the webhook. With the admission
+controller down and the webhook configuration still in place, a labelled ConfigMap in the selected namespace was refused,
+while an unlabelled ConfigMap in it, and a labelled one in a non-selected namespace, were admitted. In v1.19.2 the
+webhook controller (`pkg/controllers/webhook/validating.go`) copies the selectors from `matchConstraints` and carries
+only the match conditions that validate; a condition that fails validation is silently dropped, which is why the
+generated configuration, not the policy, is the evidence. That run exercised a probe policy, not these two policies
+themselves; this chart's offline tests show that the selectors render and that the CLI excludes out-of-scope objects.
 
 ## Audit first (both policies)
 
