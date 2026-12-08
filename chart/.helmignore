@@ -1,4 +1,4 @@
-# Helm defaults, plus ci/ (render values for the release image gate; not part of the package)
+# Helm defaults, plus ci/ (render values for the release image gate) and tests/ and hack/ (CI-only): none is part of the package
 .DS_Store
 .git/
 .gitignore
@@ -16,3 +16,5 @@
 .vscode/
 ci/
 .helmignore
+tests/
+hack/
