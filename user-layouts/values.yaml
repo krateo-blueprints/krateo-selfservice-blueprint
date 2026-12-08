@@ -1,6 +1,8 @@
-# Off by default, like the other platform policies: turn it on when the dashboard that reads
-# and writes the layouts is rolled out.
-enabled: false
+# Always true. The chart renders its objects at its defaults, and `enabled: false` FAILS the render
+# (a chart that installs nothing and reports success is how a pinned version goes unproven). The key
+# stays so a values file that sets it keeps validating. To turn per-person layouts off, do not
+# install the chart: disable the feature that installs it.
+enabled: true
 
 # The namespace that holds every person's layout ConfigMap. The chart creates it (the policy does
 # not) and annotates it helm.sh/resource-policy: keep, so an uninstall never deletes people's layouts.

@@ -4,7 +4,6 @@ NO delete verb anywhere: the policy never deletes (synchronize off), and without
 misconfiguration cannot make Kyverno delete a tenant either. The Role's own rules are granted
 too: RBAC escalation prevention lets a subject create a Role only with permissions it holds.
 */}}
-{{- if .Values.enabled }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -44,5 +43,4 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, list, watch]
-{{- end }}
 {{- end }}

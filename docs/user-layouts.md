@@ -16,7 +16,9 @@ sign-ins and chart upgrades, and that no policy or uninstall can delete.
 ## How
 
 The `user-layouts` chart (`oci://ghcr.io/krateo-blueprints/charts/user-layouts`) is a **platform
-singleton**. It is off by default (`enabled: false`) and renders:
+singleton**. The chart has no off switch of its own: it renders the objects below at its defaults, and
+`enabled: false` fails the render (the key is kept so existing values stay valid). To turn layouts off, do not
+install the chart: disable the feature that installs it. It renders:
 
 - Namespace `krateo-user-layouts` (the `namespace` value), annotated `helm.sh/resource-policy: keep`,
   so `helm uninstall` never deletes anyone's layout. The chart creates it, not the policy.
@@ -106,7 +108,7 @@ that a changed Role or binding is applied on the next trigger or background scan
 
 ## Tests
 
-- `helm unittest user-layouts`: the render, the default-off switch, the namespace keep annotation,
+- `helm unittest user-layouts`: the render at defaults, `enabled: false` failing, the namespace keep annotation,
   the Role and RoleBinding shapes, no ClusterRole bound to a person.
 - `user-layouts/hack/kyverno-test.sh` runs the Kyverno CLI (v1.19.2) against the rendered policy:
   the five vectors above, and a differential negative suite (a control beside a non-human Secret, a

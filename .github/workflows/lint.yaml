@@ -160,11 +160,16 @@ jobs:
           helm unittest child-parent-sso
           helm unittest trial-reaper
 
+      # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
+      # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
+      - name: selfservice-status filter tests
+        run: bash selfservice-status/tests/filters.sh
       # Authoritative. The child installer values the chart renders, against the values.schema.json of the installer
       # chart version it pins (childKrateo.installer.version), pulled anonymously from ghcr.io. The installer closes
       # every object it declares, so a key it refuses or no longer declares fails here instead of at install time.
       - name: child installer values satisfy the pinned installer schema
         run: bash hack/check-child-installer-schema.sh
+
 
       # Authoritative. tenant-onboarding's GeneratingPolicy, as rendered, against the kyverno CLI of
       # the Kyverno the platform runs (who is onboarded, what is generated, the ownership guard).

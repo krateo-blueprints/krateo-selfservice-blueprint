@@ -9,6 +9,9 @@
 {{- fail (printf "%s is required (the chart's values.yaml sets it; an override must not remove it)" $k) }}
 {{- end }}
 {{- end }}
+{{- if not .Values.enabled }}
+{{- fail "enabled is false, so user-layouts would install nothing and report success. To turn per-person dashboard layouts off, do not install the chart: disable the feature that installs it, instead of setting enabled to false" }}
+{{- end }}
 {{- if not .Values.namespace }}
 {{- fail "namespace is required: the namespace that holds every person's layout ConfigMap" }}
 {{- end }}

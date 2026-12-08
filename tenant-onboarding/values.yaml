@@ -1,7 +1,11 @@
-# Off by default. Turn it on only as step 7 of the handover in docs/tenant-onboarding.md: while
-# the legacy ClusterPolicy tenant-namespace-on-login exists, the two would race for the same
-# tenants, and this chart refuses to render (see refuseWhileLegacyPolicyExists).
-enabled: false
+# Always true. The chart renders its objects at its defaults, and `enabled: false` FAILS the render
+# (a chart that installs nothing and reports success is how a pinned version goes unproven). The key
+# stays so a values file that sets it keeps validating. To turn tenant onboarding off, do not
+# install the chart: disable features.tenantOnboarding.
+#
+# What keeps this from racing the legacy ClusterPolicy tenant-namespace-on-login for the same
+# tenants is refuseWhileLegacyPolicyExists below: installing while that policy exists fails.
+enabled: true
 
 # Refuse to render while ClusterPolicy tenant-namespace-on-login exists (a `lookup`, so it
 # only bites on a real install, never in `helm template`). Belt and braces: the runbook order

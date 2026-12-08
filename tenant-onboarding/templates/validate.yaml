@@ -10,6 +10,9 @@
 {{- fail (printf "%s is required (the chart's values.yaml sets it; an override must not remove it)" $k) }}
 {{- end }}
 {{- end }}
+{{- if not .Values.enabled }}
+{{- fail "enabled is false, so tenant-onboarding would install nothing and report success. To turn tenant onboarding off, do not install the chart: disable features.tenantOnboarding, instead of setting enabled to false" }}
+{{- end }}
 {{- if not (hasKey (.Values.role | default dict) "rules") }}
 {{- fail "role.rules is required: the Role every tenant namespace gets (the schema asks for at least one rule)" }}
 {{- end }}

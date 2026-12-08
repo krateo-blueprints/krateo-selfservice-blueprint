@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-08 — user-layouts and tenant-onboarding render their objects at defaults
+
+- Both charts defaulted to `enabled: false` and then rendered nothing and exited 0. The installer installs a chart only when its
+  feature flag is on and never sets `enabled`, and its CI gate refuses a render with no objects, so neither chart could be pinned at
+  a new version. `enabled` now defaults to true (6 objects for user-layouts, 3 for tenant-onboarding), and `enabled: false` fails
+  the render with a template `fail` that says to disable the feature instead. The key stays, so existing values remain valid.
+- Turning either chart on is now only the installer's feature flag. tenant-onboarding still refuses to install while the legacy
+  ClusterPolicy exists; the migration e2e still proves that, now at the chart's defaults.
+
 ## 2026-12-08 — child installer 0.3.754, shipped default clears the blueprint-rollout floor
 
 - The child installer moves 0.3.738 -> 0.3.754 (the version the demo parent runs). The blueprint-rollout switch needs a child
@@ -114,6 +123,24 @@ Curated history; release notes live in GitHub Releases.
   persist, mechanism not established), gives the vcluster hostPath checks as dated measurements
   (an etcd-datastore child not measured), and records the tenant label as confirmed on 13 tenant
   namespaces of the live platform.
+
+## 2026-11-28 — the `health` entry declares an exact schema
+
+An untyped `statusDataTemplate` entry is typed `string` (since core-provider 2.12.0), so the composition failed with `health in body must be of type string` (live proof on earlier PR 139). docs/child-readiness.md now shows the entry with
+`schema: {type: object, properties: {ready: boolean, reason: string, message: string}}`, so the apiserver
+rejects a mistyped `ready` at write time, which `preserveUnknownFields: true` would not. The projected
+values (`{}` or `{ready: false, reason, message}`) are checked against it in `tests/filters.sh`.
+
+## 2026-11-28 — the status RESTAction reports the child portal's pods
+
+`Ready` on a `SelfserviceKrateo` came from the vcluster's control plane, about 6 minutes before the
+child portal served (issue [#5](https://github.com/krateo-blueprints/krateo-selfservice-blueprint/issues/5)). `selfservice-status` gains
+two stages (the Vcluster found by composition id, then its synced pods) that say whether the child's
+frontend, authn and snowplow pods are all Ready, and docs/child-readiness.md carries the `health`
+statusDataTemplate entry the installer declares to hold the composition at `Creating` until they are.
+Nothing changes until that entry is declared. The entry reports live health on every resync, with no latch, so a child that goes NotReady after it was Ready is visible on the parent.
+
+The reads are granted as a Role and RoleBinding in the composition's namespace (core-provider 2.13.138 and later), not cluster-wide: every path takes its namespace from the composition's extras, and a test fails on a cluster-scoped path or a namespace taken from a stage.
 
 ## 2026-11-28 — etcd surge report sorted
 
