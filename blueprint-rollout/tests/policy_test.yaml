@@ -41,6 +41,29 @@ tests:
           value:
             - name: guarded-namespace
               expression: request.namespace == "krateo-system"
+            - name: guarded-name
+              expression: request.name == "blueprint-rollout"
+
+  - it: scopes the webhook itself to the one namespace, so an outage cannot block other ConfigMap writes
+    asserts:
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchLabels:
+              kubernetes.io/metadata.name: krateo-system
+
+  - it: follows a relocated ConfigMap in the namespace selector and the match conditions
+    set:
+      config.namespace: platform
+      config.name: rollout
+    asserts:
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchLabels
+          value:
+            kubernetes.io/metadata.name: platform
+      - equal:
+          path: spec.matchConditions[1].expression
+          value: request.name == "rollout"
 
   - it: reads the old state through the single `previous` variable the CLI suite replaces
     asserts:

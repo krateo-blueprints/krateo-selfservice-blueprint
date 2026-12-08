@@ -35,6 +35,12 @@
       "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
       "maxLength": 63
     },
+    "createConfig": {
+      "type": "boolean",
+      "title": "Create the guarded ConfigMap",
+      "description": "Render the empty guarded ConfigMap config.namespace/config.name, kept on uninstall. Turn off when it already exists and Helm does not own it.",
+      "default": true
+    },
     "createRecordNamespace": {
       "type": "boolean",
       "title": "Create the record namespace",
