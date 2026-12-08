@@ -227,7 +227,7 @@ patches the one ConfigMap `config.namespace/config.name`, by name. One patch wri
 |---|---|
 | `<blueprint>.last-test` | `Passed;<runId>;<finishedAt>`, `Passed (install-only);<runId>;<finishedAt>` (a host-metered blueprint, real runner only) or `Failed;<runId>;<finishedAt>;<reason>` |
 | `<blueprint>.tested-digest` | the `krateo.io/chart-digest` annotation of the run namespace |
-| `<blueprint>.tested-contract` | **only for a stamped run** (the run namespace carries `krateo.io/contract-version: v2`): `v2` when `last-test` is `Passed` or `Passed (install-only)`, and the empty string on any Failed result. See below |
+| `<blueprint>.tested-contract` | **only for a stamped run** (the run namespace carries `krateo.io/contract-version: v2`): `v2` when `last-test` is `Passed` or `Passed (install-only)`, and the empty string on any Failed result; for an unstamped run the key is **removed** when present. See below |
 
 `finishedAt` is the Job's terminal condition time (RFC 3339, from the API server). It is written by Kyverno's
 background controller, the one account the rollout guard lets write these keys, so an approver, cluster-admin or the
@@ -236,13 +236,20 @@ runner is refused (`last-test, tested-digest and tested-contract are written by 
 **`tested-contract`.** The patch writes it in the same write as `last-test` and `tested-digest`, from the run namespace's
 stamp, which the runner cannot touch. A stamped run that passed writes `v2`: the contract policy denied no descriptor and
 the runner found exactly one (see [the runner's contract steps](#the-contract-check)). A stamped run that failed for any
-reason writes the empty string (never a removal, so "failed" and "never tested" stay distinguishable), so a pass of an
-earlier digest cannot outlive a new test. The value means "proven for `tested-digest`": the record guard's rule 18 asks for
+reason writes the empty string, and the reason is in `last-test`, written by the same run, so `""` always means "the
+latest run was stamped and failed". The value means "proven for `tested-digest`": the record guard's rule 18 asks for
 `v2` next to a `tested-digest` equal to the approved digest, and a reader such as the portal must do the same. Nothing
 else refuses on the key. A failed re-test of an approved version clears it and changes neither the approval nor what is
 exposed. A run without the
-stamp does not write the key at all, except that it clears (writes the empty string over) a value that is still set, so a
-blueprint that was opted in, passed, and was then taken out of the check cannot keep an old pass for a new digest.
+stamp, pass or fail, **removes** the key (a second mutation of the write-back, a JSON patch `remove`, issued only when the key
+is present, so it is idempotent: with the key absent nothing is removed and nothing errors). So an old `v2` or `""` never
+outlives a later unstamped run, and an old `v2` cannot stand for a new digest.
+
+| value | meaning |
+|---|---|
+| absent | the latest run was not contract-stamped, or the blueprint was never tested |
+| `""` | the latest run was stamped and failed (reason in `last-test`) |
+| `v2` | proven for `tested-digest` |
 
 What it reads, and who wrote it: the Job's conditions (the Job controller), the run namespace's stamps (the background
 controller, protected by the namespace guard), and the verdict. The only value the runner supplies is the reason token
@@ -658,7 +665,7 @@ sets it, see [Runner](#runner).
   layer bytes, a re-pushed tag, a missing tag, transient faults), fake discovery, fake clients and a fake clock; and the
   property test of the token builder.
 * `blueprint-sandbox/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against the policies as rendered, one case per
-  outcome (the contract stamp on the request and on the run namespace, the guard refusing a forged stamp, `tested-contract` in the write-back patch for a pass, a failure, an unstamped run and a stale value), the denial messages compared byte for byte, the objects generated for a run and the patch the write-back
+  outcome (the contract stamp on the request and on the run namespace, the guard refusing a forged stamp, `tested-contract` in the write-back patch for a pass, a failure, an unstamped run, and the four transitions of the key: stamped pass and fail, and an unstamped run removing `v2` or `""` or finding the key absent), the denial messages compared byte for byte, the objects generated for a run and the patch the write-back
   makes compared field by field. The CLI cannot express the `jobs/status` trigger, so for the CLI only one line of the
   write-back, `resources: [jobs/status]`, is rendered as `resources: [jobs]` (the script checks that it is the only
   difference); the trigger is proven live.

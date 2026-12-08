@@ -269,11 +269,12 @@ def build(c, d):
 
 def contract_expect(c, bp, exp):
     """tested-contract in the write-back patch: a stamped run writes v2 on a pass and the empty string on a failure; an
-    unstamped run writes nothing, except that it clears a value that is still set."""
-    stamped = c.get("contract") == "v2"
-    stale = bool(c.get("rollout_data", {}).get(bp + ".tested-contract"))
-    if stamped or stale:
-        exp["data"][bp + ".tested-contract"] = "v2" if stamped and c["last-test"].startswith("Passed") else ""
+    unstamped run removes the key when it is there (a real deletion) and changes nothing when it is not."""
+    key = bp + ".tested-contract"
+    if c.get("contract") == "v2":
+        exp["data"][key] = "v2" if c["last-test"].startswith("Passed") else ""
+    else:
+        exp["data"].pop(key, None)
 
 
 def message_of(text):

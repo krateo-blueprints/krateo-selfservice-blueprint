@@ -12,9 +12,10 @@ made by Kyverno's background controller, the only identity the rollout guard let
   tested-digest  the krateo.io/chart-digest annotation of the run namespace
   tested-contract  v2 when the run namespace carries the contract stamp and the result is Passed or Passed (install-only):
                  the blueprint-contract chart's sandbox policy Denied no descriptor and the runner found exactly one.
-                 "" on every other result of a stamped run, so a pass of an earlier digest cannot outlive a new test.
-                 A run without the stamp does not write the key, except to clear one that is set (a blueprint that
-                 left the contract check must not keep an old pass).
+                 "" on every other result of a stamped run (the reason is in last-test, written by the same run).
+                 A run without the stamp REMOVES the key when it is there (a real deletion, a second mutation), pass or
+                 fail, and does nothing when it is absent. So "" always means the latest run was stamped and failed,
+                 and an old v2 never stands for a new digest.
 
 What it reads, and who wrote it: the Job's conditions (the Job controller), the run namespace's stamps (the
 background controller, protected by krateo-sandbox-namespace), and the verdict. The only value the runner supplies
@@ -129,15 +130,15 @@ spec:
     - name: contract
       expression: >-
         variables.runMatches && variables.runNamespace.?metadata.labels[?"krateo.io/contract-version"].orValue("") == "v2" ? "v2" : ""
-    # The rollout ConfigMap as it is now: the first result of a run wins (real mode), and a tested-contract that is still
-    # set is cleared by a run without the stamp.
+    # The rollout ConfigMap as it is now: the first result of a run wins (real mode), and a tested-contract key that is
+    # present is removed by a run without the stamp.
     - name: rollout
       expression: >-
         dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }}))
-    - name: staleContract
+    - name: contractKeyPresent
       expression: >-
         variables.rollout != null && has(variables.rollout.data)
-        && variables.rollout.data[?variables.blueprint + ".tested-contract"].orValue("") != ""
+        && (variables.blueprint + ".tested-contract") in variables.rollout.data
 {{- if $real }}
     # The runner Job of this run, and how it ended.
     - name: runnerJob
@@ -244,20 +245,20 @@ spec:
       expression: >-
         variables.runMatches && variables.digest != "" && variables.finishedAt != ""
 {{- end }}
-    # tested-contract: v2 for a stamped run that passed, "" for any other result of a stamped run. Written for a stamped
-    # run, and for an unstamped one only to clear a value that is still set.
-    - name: writeContract
-      expression: >-
-        variables.contract == "v2" || variables.staleContract
+    # tested-contract: v2 for a stamped run that passed, "" for any other result of a stamped run. A run without the
+    # stamp removes the key, but only when it is present (a JSON patch remove of an absent key is an error).
     - name: testedContract
       expression: >-
         variables.contract == "v2" && variables.passed ? "v2" : ""
+    - name: removeContract
+      expression: >-
+        variables.write && variables.contract != "v2" && variables.contractKeyPresent
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:
         expression: >-
           variables.write
-          ? (variables.writeContract
+          ? (variables.contract == "v2"
             ? Object{
                 data: {
                   variables.blueprint + ".last-test": variables.lastTest,
@@ -272,3 +273,9 @@ spec:
                 }
               })
           : Object{}
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.removeContract
+          ? [JSONPatch{op: "remove", path: "/data/" + variables.blueprint + ".tested-contract"}]
+          : []

@@ -49,12 +49,12 @@ was approved.
 
 `<name>.tested-contract` in the rollout ConfigMap means "the contract is proven **for `<name>.tested-digest`**". It is
 written only by the platform, in the same patch as `last-test` and `tested-digest`, and only for a run that carried the
-stamp (or, in an unstamped run, to clear a value that is still there):
+stamp; a run without the stamp removes the key if it is there (a real deletion, nothing when it is already absent):
 
 | value | meaning |
 |---|---|
-| absent | the blueprint was never tested with a contract stamp |
-| `""` (the empty string, never a removal) | the last stamped run failed, for any reason; also written by an unstamped run over a value that was still set (the blueprint was taken out of the check), so an old `v2` cannot stand for a new digest |
+| absent | the latest run was not contract-stamped, or the blueprint was never tested |
+| `""` (the empty string) | the latest run was stamped and failed, for any reason; the reason is in `last-test`, written by the same run |
 | `v2` | the last stamped run passed (`Passed` or `Passed (install-only)`), for `tested-digest` |
 
 The key is not tied to a digest by itself, so a reader (the portal) must treat it as proven only when `tested-digest`
@@ -65,7 +65,7 @@ equals the digest it is asking about, normally the approved digest. Rule 18 does
 policy refuses anything for it: the exposed version, and every update of its `CompositionDefinition`, stay as they were.
 The proof can be collected either by running the sandbox test again on the same approved digest, which writes
 `tested-contract: v2` for that digest with no new approval (the bytes are the same), or at the next version's test and
-approval. A failed re-test of an approved version writes `Failed` and clears `tested-contract`, and does not touch the
+approval. A failed re-test of an approved version writes `Failed` and sets `tested-contract` to `""`, and does not touch the
 current approval or what is exposed: rule 18 applies only when an approval is being written.
 
 ## Descriptor
