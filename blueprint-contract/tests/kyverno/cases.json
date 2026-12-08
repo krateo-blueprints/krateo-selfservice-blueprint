@@ -1,211 +1,132 @@
 {
  "bases": {
   "v2": {
-   "blueprintContract": {
-    "version": "v2",
-    "blueprint": {
-     "name": "demo",
-     "displayName": "Demo"
-    },
-    "identity": {
-     "keycloak": {
-      "client": {
-       "clientId": "demo"
-      },
-      "groupsMapper": {
-       "claim": "groups"
-      }
-     }
-    },
-    "roleMapping": [
-     {
-      "cmpRole": "read-only",
-      "nativeRole": "reader"
+   "version": "v2",
+   "blueprint": {
+    "name": "demo",
+    "displayName": "Demo"
+   },
+   "identity": {
+    "keycloak": {
+     "client": {
+      "clientId": "demo"
      },
-     {
-      "cmpRole": "provision",
-      "nativeRole": "member"
-     }
-    ],
-    "capabilities": [
-     {
-      "name": "view",
-      "aggregateTo": [
-       "read-only",
-       "operator"
-      ]
-     },
-     {
-      "name": "provision",
-      "aggregateTo": [
-       "operator",
-       "tenant-admin"
-      ]
-     }
-    ],
-    "sso": {
-     "type": "none"
-    },
-    "usage": {
-     "interval": "5m",
-     "metrics": [
-      {
-       "name": "demo.instances",
-       "unit": "{instance}",
-       "kind": "gauge"
-      },
-      {
-       "name": "demo.vcpu",
-       "unit": "{cpu}",
-       "kind": "capacity"
-      }
-     ]
-    },
-    "health": {
-     "interval": "1m",
-     "source": {
-      "type": "endpoint",
-      "endpoint": "https://demo.example.com/health"
-     }
-    },
-    "tagging": {
-     "mode": "native"
-    },
-    "ticketing": {
-     "category": "demo",
-     "routing": {
-      "queue": "demo-support"
+     "groupsMapper": {
+      "claim": "groups"
      }
     }
-   }
-  },
-  "v1": {
-   "serviceContract": {
-    "version": "v1",
-    "service": {
-     "name": "demo",
-     "displayName": "Demo"
+   },
+   "roleMapping": [
+    {
+     "cmpRole": "read-only",
+     "nativeRole": "reader"
     },
-    "identity": {
-     "keycloak": {
-      "client": {
-       "clientId": "demo"
-      },
-      "groupsMapper": {
-       "claim": "groups"
-      }
-     }
-    },
-    "roleMapping": [
-     {
-      "cmpRole": "read-only",
-      "nativeRole": "reader"
-     },
-     {
-      "cmpRole": "provision",
-      "nativeRole": "member"
-     }
-    ],
-    "capabilities": [
-     {
-      "name": "view",
-      "aggregateTo": [
-       "read-only",
-       "operator"
-      ]
-     },
-     {
-      "name": "provision",
-      "aggregateTo": [
-       "operator",
-       "tenant-admin"
-      ]
-     }
-    ],
-    "sso": {
-     "type": "none"
-    },
-    "usage": {
-     "interval": "5m",
-     "metrics": [
-      {
-       "name": "demo.instances",
-       "unit": "{instance}",
-       "kind": "gauge"
-      },
-      {
-       "name": "demo.vcpu",
-       "unit": "{cpu}",
-       "kind": "capacity"
-      }
+    {
+     "cmpRole": "provision",
+     "nativeRole": "member"
+    }
+   ],
+   "capabilities": [
+    {
+     "name": "view",
+     "aggregateTo": [
+      "read-only",
+      "operator"
      ]
     },
-    "health": {
-     "interval": "1m",
-     "source": {
-      "type": "endpoint",
-      "endpoint": "https://demo.example.com/health"
+    {
+     "name": "provision",
+     "aggregateTo": [
+      "operator",
+      "tenant-admin"
+     ]
+    }
+   ],
+   "sso": {
+    "type": "none"
+   },
+   "usage": {
+    "interval": "5m",
+    "metrics": [
+     {
+      "name": "demo.instances",
+      "unit": "{instance}",
+      "kind": "gauge"
+     },
+     {
+      "name": "demo.vcpu",
+      "unit": "{cpu}",
+      "kind": "capacity"
      }
-    },
-    "tagging": {
-     "mode": "native"
-    },
-    "ticketing": {
-     "category": "demo",
-     "routing": {
-      "queue": "demo-support"
-     }
+    ]
+   },
+   "health": {
+    "interval": "1m",
+    "source": {
+     "type": "endpoint",
+     "endpoint": "https://demo.example.com/health"
+    }
+   },
+   "tagging": {
+    "mode": "native"
+   },
+   "ticketing": {
+    "category": "demo",
+    "routing": {
+     "queue": "demo-support"
     }
    }
   }
  },
  "messages": {
-  "parse": "blueprint-contract: descriptor.json must be present and be one JSON object.",
-  "key": "blueprint-contract: the descriptor must carry exactly one of blueprintContract (v2) or serviceContract (legacy v1).",
-  "version": "blueprint-contract: blueprintContract.version must be v2 (legacy serviceContract.version must be v1).",
-  "sections": "blueprint-contract: every contract section must be present: version, blueprint (legacy: service), identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing.",
+  "parse": "blueprint-contract: blueprintContract.yaml must be present and be one YAML mapping (the contract).",
+  "version": "blueprint-contract: the contract version must be v2.",
+  "sections": "blueprint-contract: every contract section must be present: version, blueprint, identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing.",
   "roles": "blueprint-contract: roleMapping needs at least one entry, each with a nativeRole and a cmpRole that is a predefined role (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader) or a capability this descriptor declares.",
   "caps": "blueprint-contract: capabilities needs at least one entry, and a capability's aggregateTo may name only the predefined roles (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader).",
   "queue": "blueprint-contract: ticketing.routing.queue is required, so that no ticket lands unrouted.",
   "usage": "blueprint-contract: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity.",
   "health": "blueprint-contract: a health source of type endpoint needs an https:// endpoint.",
-  "missing": "blueprint-contract: the descriptor ConfigMap krateo-system/demo-descriptor does not exist.",
-  "unlabelled": "blueprint-contract: the descriptor ConfigMap krateo-system/demo-descriptor must carry the label krateo.io/blueprint-descriptor=true."
+  "missing": "blueprint-contract: the descriptor ConfigMap krateo-system/demo-blueprint-descriptor does not exist.",
+  "unlabelled": "blueprint-contract: the descriptor ConfigMap krateo-system/demo-blueprint-descriptor must carry the label krateo.io/blueprint-descriptor=true.",
+  "norecord": "blueprint-contract: the blueprint record krateo-blueprint-records/blueprint-record-demo does not exist.",
+  "url": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/other, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs.",
+  "version-rec": "blueprint-contract: the record names chart version 0.9.0, not the 1.0.0 this CompositionDefinition installs."
  },
  "cases": [
   {
-   "name": "valid v2 descriptor",
+   "name": "valid v2 descriptor (block YAML)",
    "result": "pass"
   },
   {
-   "name": "valid legacy v1 descriptor",
+   "name": "valid descriptor written as flow YAML",
    "result": "pass",
-   "base": "v1"
+   "raw": "{\"version\": \"v2\", \"blueprint\": {\"name\": \"demo\", \"displayName\": \"Demo\"}, \"identity\": {\"keycloak\": {\"client\": {\"clientId\": \"demo\"}, \"groupsMapper\": {\"claim\": \"groups\"}}}, \"roleMapping\": [{\"cmpRole\": \"read-only\", \"nativeRole\": \"reader\"}, {\"cmpRole\": \"provision\", \"nativeRole\": \"member\"}], \"capabilities\": [{\"name\": \"view\", \"aggregateTo\": [\"read-only\", \"operator\"]}, {\"name\": \"provision\", \"aggregateTo\": [\"operator\", \"tenant-admin\"]}], \"sso\": {\"type\": \"none\"}, \"usage\": {\"interval\": \"5m\", \"metrics\": [{\"name\": \"demo.instances\", \"unit\": \"{instance}\", \"kind\": \"gauge\"}, {\"name\": \"demo.vcpu\", \"unit\": \"{cpu}\", \"kind\": \"capacity\"}]}, \"health\": {\"interval\": \"1m\", \"source\": {\"type\": \"endpoint\", \"endpoint\": \"https://demo.example.com/health\"}}, \"tagging\": {\"mode\": \"native\"}, \"ticketing\": {\"category\": \"demo\", \"routing\": {\"queue\": \"demo-support\"}}}"
   },
   {
    "name": "not a descriptor: no label is never evaluated",
    "result": "skip",
    "label": false,
-   "raw": "not json at all"
+   "raw": "not yaml at all: ["
   },
   {
    "name": "not a descriptor: label value other than true",
    "result": "skip",
    "label": "false",
-   "raw": "not json at all"
+   "raw": "not yaml at all: ["
   },
   {
    "name": "capability name as cmpRole is accepted",
    "result": "pass",
    "set": {
-    "blueprintContract.roleMapping.0.cmpRole": "view"
+    "roleMapping.0.cmpRole": "view"
    }
   },
   {
    "name": "health source adapter needs no endpoint",
    "result": "pass",
    "set": {
-    "blueprintContract.health.source": {
+    "health.source": {
      "type": "adapter"
     }
    }
@@ -214,7 +135,7 @@
    "name": "a counter metric with an underscore name",
    "result": "pass",
    "set": {
-    "blueprintContract.usage.metrics.0": {
+    "usage.metrics.0": {
      "name": "demo_requests.total",
      "unit": "1",
      "kind": "counter"
@@ -222,31 +143,37 @@
    }
   },
   {
-   "name": "descriptor.json missing",
+   "name": "blueprintContract.yaml missing",
    "result": "fail",
    "msg": "parse",
    "noKey": true
   },
   {
-   "name": "descriptor.json is a JSON list",
+   "name": "empty text",
    "result": "fail",
    "msg": "parse",
-   "raw": "[1,2]"
+   "raw": ""
   },
   {
-   "name": "descriptor.json is empty object (no contract key)",
+   "name": "plain text",
    "result": "fail",
-   "msg": "key",
-   "raw": "{}"
+   "msg": "parse",
+   "raw": "just some text"
   },
   {
-   "name": "both contract keys",
+   "name": "a YAML list",
    "result": "fail",
-   "msg": "key",
-   "set": {
-    "serviceContract": {
-     "version": "v1",
-     "service": {
+   "msg": "parse",
+   "raw": "- a\n- b\n"
+  },
+  {
+   "name": "the contract wrapped under a blueprintContract key (a values document)",
+   "result": "fail",
+   "msg": "version",
+   "doc": {
+    "blueprintContract": {
+     "version": "v2",
+     "blueprint": {
       "name": "demo",
       "displayName": "Demo"
      },
@@ -324,56 +251,35 @@
    }
   },
   {
-   "name": "wrong version under blueprintContract",
+   "name": "version v1",
    "result": "fail",
    "msg": "version",
    "set": {
-    "blueprintContract.version": "v1"
+    "version": "v1"
    }
   },
   {
-   "name": "legacy key with version v2",
+   "name": "version missing",
    "result": "fail",
    "msg": "version",
-   "base": "v1",
-   "set": {
-    "serviceContract.version": "v2"
-   }
-  },
-  {
-   "name": "blueprintContract is not an object (version and sections both fail, first reported)",
-   "result": "fail",
-   "msg": "version",
-   "set": {
-    "blueprintContract": "v2"
-   }
+   "del": [
+    "version"
+   ]
   },
   {
    "name": "missing section sso",
    "result": "fail",
    "msg": "sections",
    "del": [
-    "blueprintContract.sso"
+    "sso"
    ]
   },
   {
-   "name": "legacy descriptor missing service section",
+   "name": "missing section blueprint",
    "result": "fail",
    "msg": "sections",
-   "base": "v1",
    "del": [
-    "serviceContract.service"
-   ]
-  },
-  {
-   "name": "v2 descriptor carrying the legacy section name only",
-   "result": "fail",
-   "msg": "sections",
-   "set": {
-    "blueprintContract.service": {}
-   },
-   "del": [
-    "blueprintContract.blueprint"
+    "blueprint"
    ]
   },
   {
@@ -381,7 +287,7 @@
    "result": "fail",
    "msg": "roles",
    "set": {
-    "blueprintContract.roleMapping": []
+    "roleMapping": []
    }
   },
   {
@@ -389,7 +295,7 @@
    "result": "fail",
    "msg": "roles",
    "set": {
-    "blueprintContract.roleMapping.0.cmpRole": "superuser"
+    "roleMapping.0.cmpRole": "superuser"
    }
   },
   {
@@ -397,7 +303,7 @@
    "result": "fail",
    "msg": "roles",
    "del": [
-    "blueprintContract.roleMapping.0.nativeRole"
+    "roleMapping.0.nativeRole"
    ]
   },
   {
@@ -405,8 +311,8 @@
    "result": "fail",
    "msg": "caps",
    "set": {
-    "blueprintContract.capabilities": [],
-    "blueprintContract.roleMapping.1.cmpRole": "operator"
+    "capabilities": [],
+    "roleMapping.1.cmpRole": "operator"
    }
   },
   {
@@ -414,7 +320,7 @@
    "result": "fail",
    "msg": "caps",
    "set": {
-    "blueprintContract.capabilities.0.aggregateTo": [
+    "capabilities.0.aggregateTo": [
      "read-only",
      "god"
     ]
@@ -425,7 +331,7 @@
    "result": "fail",
    "msg": "caps",
    "set": {
-    "blueprintContract.capabilities.0.aggregateTo": "operator"
+    "capabilities.0.aggregateTo": "operator"
    }
   },
   {
@@ -433,7 +339,7 @@
    "result": "fail",
    "msg": "queue",
    "del": [
-    "blueprintContract.ticketing.routing"
+    "ticketing.routing"
    ]
   },
   {
@@ -441,7 +347,7 @@
    "result": "fail",
    "msg": "queue",
    "set": {
-    "blueprintContract.ticketing.routing.queue": ""
+    "ticketing.routing.queue": ""
    }
   },
   {
@@ -449,7 +355,7 @@
    "result": "fail",
    "msg": "queue",
    "set": {
-    "blueprintContract.ticketing.routing.queue": 7
+    "ticketing.routing.queue": 7
    }
   },
   {
@@ -457,7 +363,7 @@
    "result": "fail",
    "msg": "usage",
    "set": {
-    "blueprintContract.usage.metrics": []
+    "usage.metrics": []
    }
   },
   {
@@ -465,7 +371,7 @@
    "result": "fail",
    "msg": "usage",
    "set": {
-    "blueprintContract.usage.metrics.0.name": "Demo.Instances"
+    "usage.metrics.0.name": "Demo.Instances"
    }
   },
   {
@@ -473,7 +379,7 @@
    "result": "fail",
    "msg": "usage",
    "set": {
-    "blueprintContract.usage.metrics.1.name": "demo.instances"
+    "usage.metrics.1.name": "demo.instances"
    }
   },
   {
@@ -481,7 +387,7 @@
    "result": "fail",
    "msg": "usage",
    "set": {
-    "blueprintContract.usage.metrics.0.kind": "histogram"
+    "usage.metrics.0.kind": "histogram"
    }
   },
   {
@@ -489,7 +395,7 @@
    "result": "fail",
    "msg": "usage",
    "del": [
-    "blueprintContract.usage.metrics.0.unit"
+    "usage.metrics.0.unit"
    ]
   },
   {
@@ -497,7 +403,7 @@
    "result": "fail",
    "msg": "health",
    "set": {
-    "blueprintContract.health.source.endpoint": "http://demo.example.com/health"
+    "health.source.endpoint": "http://demo.example.com/health"
    }
   },
   {
@@ -505,39 +411,33 @@
    "result": "fail",
    "msg": "health",
    "del": [
-    "blueprintContract.health.source.endpoint"
+    "health.source.endpoint"
    ]
   },
   {
-   "name": "descriptor.json is not JSON",
+   "name": "malformed YAML is an evaluation error",
    "result": "error",
-   "raw": "{not json}",
-   "errPrefix": "error: invalid character"
+   "errPrefix": "error: error converting YAML to JSON",
+   "raw": "version: [v2\n"
   },
   {
-   "name": "descriptor.json is plain text",
-   "result": "fail",
-   "msg": "parse",
-   "raw": "not json at all"
+   "name": "registration: good CD, good descriptor, matching record",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   }
   },
   {
-   "name": "registration: good CD, good v2 descriptor",
+   "name": "registration: chart split into url and repo, record has the joined url",
    "policy": "registration",
    "result": "pass",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "d": {}
-  },
-  {
-   "name": "registration: good CD, good legacy v1 descriptor",
-   "policy": "registration",
-   "result": "pass",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "base": "v1"
+   "chart": {
+    "url": "oci://ghcr.io/example/charts/",
+    "repo": "demo"
    }
   },
   {
@@ -545,7 +445,8 @@
    "policy": "registration",
    "result": "skip",
    "labels": {},
-   "d": null
+   "d": null,
+   "rec": null
   },
   {
    "name": "registration: CD with another label is not evaluated",
@@ -554,7 +455,8 @@
    "labels": {
     "app": "x"
    },
-   "d": null
+   "d": null,
+   "rec": null
   },
   {
    "name": "registration: label value other than true is not evaluated",
@@ -563,7 +465,8 @@
    "labels": {
     "krateo.io/blueprint-contract": "false"
    },
-   "d": null
+   "d": null,
+   "rec": null
   },
   {
    "name": "registration: the retired cmp-service label is not evaluated",
@@ -572,7 +475,8 @@
    "labels": {
     "krateo.io/cmp-service": "true"
    },
-   "d": null
+   "d": null,
+   "rec": null
   },
   {
    "name": "registration: no descriptor at all",
@@ -581,8 +485,8 @@
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "d": null,
-   "msg": "missing"
+   "msg": "missing",
+   "d": null
   },
   {
    "name": "registration: descriptor only exists in another namespace",
@@ -591,8 +495,8 @@
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "d": null,
    "msg": "missing",
+   "d": null,
    "elsewhere": {}
   },
   {
@@ -602,10 +506,10 @@
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
+   "msg": "unlabelled",
    "d": {
     "label": false
-   },
-   "msg": "unlabelled"
+   }
   },
   {
    "name": "registration: descriptor label value other than true",
@@ -614,84 +518,147 @@
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
+   "msg": "unlabelled",
    "d": {
     "label": "false"
-   },
-   "msg": "unlabelled"
+   }
   },
   {
-   "name": "registration: descriptor without descriptor.json",
+   "name": "registration: descriptor without blueprintContract.yaml",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
+   "msg": "parse",
    "d": {
     "noKey": true
-   },
-   "msg": "parse"
+   }
   },
   {
-   "name": "registration: descriptor.json is plain text",
+   "name": "registration: descriptor text is plain text",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
+   "msg": "parse",
    "d": {
-    "raw": "not json at all"
-   },
-   "msg": "parse"
+    "raw": "just some text"
+   }
   },
   {
-   "name": "registration: descriptor.json is a JSON list",
+   "name": "registration: descriptor is a YAML list",
    "policy": "registration",
    "result": "fail",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
+   "msg": "parse",
    "d": {
-    "raw": "[1,2]"
-   },
-   "msg": "parse"
+    "raw": "- a\n- b\n"
+   }
   },
   {
-   "name": "registration: descriptor.json looks like JSON but is malformed (evaluation error)",
+   "name": "registration: descriptor is malformed YAML (evaluation error)",
    "policy": "registration",
    "result": "error",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
    "d": {
-    "raw": "{not json}"
+    "raw": "version: [v2\n"
    },
-   "errPrefix": "error: invalid character"
+   "errPrefix": "error: error converting YAML to JSON"
   },
   {
-   "name": "registration: shared rule: descriptor.json is empty object (no contract key)",
+   "name": "registration: no blueprint record",
    "policy": "registration",
    "result": "fail",
-   "msg": "key",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "d": {
-    "raw": "{}"
+   "msg": "norecord",
+   "rec": null
+  },
+  {
+   "name": "registration: record only exists in another namespace",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "norecord",
+   "rec": null
+  },
+  {
+   "name": "registration: record names another chart url",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "url",
+   "rec": {
+    "url": "oci://ghcr.io/example/charts/other"
    }
   },
   {
-   "name": "registration: shared rule: both contract keys",
+   "name": "registration: record chart version differs",
    "policy": "registration",
    "result": "fail",
-   "msg": "key",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "version-rec",
+   "rec": {
+    "version": "0.9.0"
+   }
+  },
+  {
+   "name": "registration: CD installs another version than the record (CD side)",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "version-rec",
+   "chart": {
+    "version": "1.0.0"
+   },
+   "rec": {
+    "version": "0.9.0"
+   }
+  },
+  {
+   "name": "registration: split url/repo CD against a record that names the unjoined url",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "url",
+   "chart": {
+    "url": "oci://ghcr.io/example/charts/",
+    "repo": "demo"
+   },
+   "rec": {
+    "url": "oci://ghcr.io/example/charts/other"
+   }
+  },
+  {
+   "name": "registration: shared rule: the contract wrapped under a blueprintContract key (a values document)",
+   "policy": "registration",
+   "result": "fail",
+   "msg": "version",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
    "d": {
-    "set": {
-     "serviceContract": {
-      "version": "v1",
-      "service": {
+    "doc": {
+     "blueprintContract": {
+      "version": "v2",
+      "blueprint": {
        "name": "demo",
        "displayName": "Demo"
       },
@@ -770,7 +737,7 @@
    }
   },
   {
-   "name": "registration: shared rule: wrong version under blueprintContract",
+   "name": "registration: shared rule: version v1",
    "policy": "registration",
    "result": "fail",
    "msg": "version",
@@ -779,12 +746,12 @@
    },
    "d": {
     "set": {
-     "blueprintContract.version": "v1"
+     "version": "v1"
     }
    }
   },
   {
-   "name": "registration: shared rule: legacy key with version v2",
+   "name": "registration: shared rule: version missing",
    "policy": "registration",
    "result": "fail",
    "msg": "version",
@@ -792,24 +759,9 @@
     "krateo.io/blueprint-contract": "true"
    },
    "d": {
-    "base": "v1",
-    "set": {
-     "serviceContract.version": "v2"
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: blueprintContract is not an object (version and sections both fail, first reported)",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "version",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "blueprintContract": "v2"
-    }
+    "del": [
+     "version"
+    ]
    }
   },
   {
@@ -822,12 +774,12 @@
    },
    "d": {
     "del": [
-     "blueprintContract.sso"
+     "sso"
     ]
    }
   },
   {
-   "name": "registration: shared rule: legacy descriptor missing service section",
+   "name": "registration: shared rule: missing section blueprint",
    "policy": "registration",
    "result": "fail",
    "msg": "sections",
@@ -835,26 +787,8 @@
     "krateo.io/blueprint-contract": "true"
    },
    "d": {
-    "base": "v1",
     "del": [
-     "serviceContract.service"
-    ]
-   }
-  },
-  {
-   "name": "registration: shared rule: v2 descriptor carrying the legacy section name only",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "sections",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "blueprintContract.service": {}
-    },
-    "del": [
-     "blueprintContract.blueprint"
+     "blueprint"
     ]
    }
   },
@@ -868,7 +802,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.roleMapping": []
+     "roleMapping": []
     }
    }
   },
@@ -882,7 +816,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.roleMapping.0.cmpRole": "superuser"
+     "roleMapping.0.cmpRole": "superuser"
     }
    }
   },
@@ -896,7 +830,7 @@
    },
    "d": {
     "del": [
-     "blueprintContract.roleMapping.0.nativeRole"
+     "roleMapping.0.nativeRole"
     ]
    }
   },
@@ -910,8 +844,8 @@
    },
    "d": {
     "set": {
-     "blueprintContract.capabilities": [],
-     "blueprintContract.roleMapping.1.cmpRole": "operator"
+     "capabilities": [],
+     "roleMapping.1.cmpRole": "operator"
     }
    }
   },
@@ -925,7 +859,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.capabilities.0.aggregateTo": [
+     "capabilities.0.aggregateTo": [
       "read-only",
       "god"
      ]
@@ -942,7 +876,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.capabilities.0.aggregateTo": "operator"
+     "capabilities.0.aggregateTo": "operator"
     }
    }
   },
@@ -956,7 +890,7 @@
    },
    "d": {
     "del": [
-     "blueprintContract.ticketing.routing"
+     "ticketing.routing"
     ]
    }
   },
@@ -970,7 +904,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.ticketing.routing.queue": ""
+     "ticketing.routing.queue": ""
     }
    }
   },
@@ -984,7 +918,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.ticketing.routing.queue": 7
+     "ticketing.routing.queue": 7
     }
    }
   },
@@ -998,7 +932,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.usage.metrics": []
+     "usage.metrics": []
     }
    }
   },
@@ -1012,7 +946,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.usage.metrics.0.name": "Demo.Instances"
+     "usage.metrics.0.name": "Demo.Instances"
     }
    }
   },
@@ -1026,7 +960,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.usage.metrics.1.name": "demo.instances"
+     "usage.metrics.1.name": "demo.instances"
     }
    }
   },
@@ -1040,7 +974,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.usage.metrics.0.kind": "histogram"
+     "usage.metrics.0.kind": "histogram"
     }
    }
   },
@@ -1054,7 +988,7 @@
    },
    "d": {
     "del": [
-     "blueprintContract.usage.metrics.0.unit"
+     "usage.metrics.0.unit"
     ]
    }
   },
@@ -1068,7 +1002,7 @@
    },
    "d": {
     "set": {
-     "blueprintContract.health.source.endpoint": "http://demo.example.com/health"
+     "health.source.endpoint": "http://demo.example.com/health"
     }
    }
   },
@@ -1082,7 +1016,7 @@
    },
    "d": {
     "del": [
-     "blueprintContract.health.source.endpoint"
+     "health.source.endpoint"
     ]
    }
   }

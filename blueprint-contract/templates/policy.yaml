@@ -2,15 +2,14 @@
 Blueprint descriptor check (docs/blueprint-contract.md).
 
 One Kyverno ValidatingPolicy on CREATE and UPDATE of ConfigMaps labelled {{ .Values.descriptor.label }}=true. The ConfigMap
-data key `descriptor.json` holds the descriptor: the blueprint contract document (JSON) of a blueprint, its chart values
-merged with the platform's own choices. The policy checks what CEL can state exactly; the full contract schema stays
-with the pre-flight that produces the document.
+data key `blueprintContract.yaml` holds the descriptor: the blueprint's contract stanza (YAML), as the blueprint chart
+publishes it. The policy checks what CEL can state exactly; the full contract schema stays with the validator that
+produces the document. The rules are in templates/_rules.tpl, shared with the registration policy.
 
 Rules, one validation each (every validation is evaluated, so one write can report several):
-  parse    descriptor.json is present and is one JSON object
-  key      exactly one contract key: blueprintContract (v2) or serviceContract (legacy v1, read-only, deprecated)
-  version  the version inside the key matches the key (v2 / v1)
-  sections every section of the contract is present (v2: blueprint; legacy v1: service)
+  parse    blueprintContract.yaml is present and is one YAML mapping
+  version  the contract version is v2
+  sections every section of the contract is present
   roles    roleMapping has at least one entry; each has a nativeRole, and a cmpRole that is one of the six predefined
            roles or the name of a capability the same descriptor declares
   caps     capabilities has at least one entry; each aggregateTo names only predefined roles
@@ -19,7 +18,7 @@ Rules, one validation each (every validation is evaluated, so one write can repo
            gauge, counter or capacity; unit is set
   health   a health source of type endpoint names an https endpoint
 
-A JSON text that does not parse is an evaluation error, not a rule failure; it is reported as an error result.
+YAML that does not parse is an evaluation error, not a rule failure; it is reported as an error result.
 Audit by default: nothing is blocked. Reads nothing from the cluster, so Kyverno's controllers need no extra grant
 for this policy.
 */}}
@@ -31,8 +30,8 @@ metadata:
   annotations:
     policies.kyverno.io/title: Blueprint descriptor
     policies.kyverno.io/description: >-
-      Checks a blueprint descriptor (a ConfigMap labelled {{ .Values.descriptor.label }}=true whose descriptor.json
-      holds the blueprint contract): one contract key and version, every section, a role mapping onto known roles,
+      Checks a blueprint descriptor (a ConfigMap labelled {{ .Values.descriptor.label }}=true whose blueprintContract.yaml
+      holds the blueprint contract): the contract version, every section, a role mapping onto known roles,
       aggregation only into the predefined roles, a ticket queue, and well-formed usage metrics.
 spec:
   validationActions: {{ .Values.descriptor.validationActions | toJson }}
@@ -59,7 +58,7 @@ spec:
   variables:
     - name: raw
       expression: >-
-        has(object.data) && 'descriptor.json' in object.data ? object.data['descriptor.json'] : ''
+        has(object.data) && 'blueprintContract.yaml' in object.data ? object.data['blueprintContract.yaml'] : ''
 {{- include "blueprint-contract.variables" . }}
   validations:
 {{- include "blueprint-contract.validations" . }}

@@ -1,37 +1,26 @@
 {{- /*
 The descriptor rules, once. Rendered into BOTH policies (the descriptor policy and the registration policy), so a
 descriptor is judged by the same expressions wherever it is read. A policy that includes them defines the variable
-`raw` (the descriptor.json text, or '' when there is none) before the variables, and puts its own validations before
+`raw` (the blueprintContract.yaml text, or '' when there is none) before the variables, and puts its own validations before
 the shared ones.
 */}}
 {{- define "blueprint-contract.variables" }}
-    # Text that does not look like a JSON object is never parsed (it fails the first rule). Text that looks like one but
-    # is malformed is an evaluation error, which CEL cannot catch.
-    - name: looksObject
-      expression: variables.raw.trim().startsWith('{') && variables.raw.trim().endsWith('}')
+    # The descriptor is YAML (the blueprint contract stanza itself: version, blueprint, identity, ...). Text that is not
+    # empty but is malformed YAML is an evaluation error, which CEL cannot catch.
     - name: doc
       expression: >-
-        variables.looksObject ? json.unmarshal(variables.raw) : {}
+        variables.raw.trim() != '' ? yaml.parse(variables.raw) : {}
     - name: isMap
       expression: type(variables.doc) == map
-    - name: hasV2
-      expression: variables.isMap && 'blueprintContract' in variables.doc
-    - name: hasV1
-      expression: variables.isMap && 'serviceContract' in variables.doc
+    # A parsed, non-empty mapping: the other rules apply only to one.
     - name: one
-      expression: variables.hasV2 != variables.hasV1
-    # The one contract stanza, or {} when there is not exactly one or it is not an object.
+      expression: variables.isMap && variables.doc.size() > 0
     - name: c
-      expression: >-
-        variables.one && type(variables.hasV2 ? variables.doc['blueprintContract'] : variables.doc['serviceContract']) == map ?
-        (variables.hasV2 ? variables.doc['blueprintContract'] : variables.doc['serviceContract']) : {}
+      expression: "variables.one ? variables.doc : {}"
     - name: roles
       expression: "['org-admin', 'tenant-admin', 'operator', 'read-only', 'auditor', 'tenant-reader']"
     - name: sections
-      expression: >-
-        variables.hasV2 ?
-        ['version', 'blueprint', 'identity', 'roleMapping', 'capabilities', 'sso', 'usage', 'health', 'tagging', 'ticketing'] :
-        ['version', 'service', 'identity', 'roleMapping', 'capabilities', 'sso', 'usage', 'health', 'tagging', 'ticketing']
+      expression: "['version', 'blueprint', 'identity', 'roleMapping', 'capabilities', 'sso', 'usage', 'health', 'tagging', 'ticketing']"
     - name: roleMapping
       expression: >-
         'roleMapping' in variables.c && type(variables.c.roleMapping) == list ? variables.c.roleMapping : []
@@ -56,16 +45,14 @@ the shared ones.
         'ticketing' in variables.c && type(variables.c.ticketing) == map ? variables.c.ticketing : {}
 {{- end }}
 {{- define "blueprint-contract.validations" }}
-    - expression: variables.looksObject && variables.isMap
-      message: "blueprint-contract: descriptor.json must be present and be one JSON object."
-    - expression: variables.one
-      message: "blueprint-contract: the descriptor must carry exactly one of blueprintContract (v2) or serviceContract (legacy v1)."
+    - expression: variables.raw.trim() != '' && variables.isMap && variables.doc.size() > 0
+      message: "blueprint-contract: blueprintContract.yaml must be present and be one YAML mapping (the contract)."
     - expression: >-
-        !variables.one || (variables.hasV2 ? variables.c.?version.orValue('') == 'v2' : variables.c.?version.orValue('') == 'v1')
-      message: "blueprint-contract: blueprintContract.version must be v2 (legacy serviceContract.version must be v1)."
+        !variables.one || variables.c.?version.orValue('') == 'v2'
+      message: "blueprint-contract: the contract version must be v2."
     - expression: >-
         !variables.one || variables.sections.all(s, s in variables.c)
-      message: "blueprint-contract: every contract section must be present: version, blueprint (legacy: service), identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing."
+      message: "blueprint-contract: every contract section must be present: version, blueprint, identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing."
     - expression: >-
         !variables.one || (variables.roleMapping.size() >= 1 && variables.roleMapping.all(e, type(e) == map &&
         'cmpRole' in e && type(e.cmpRole) == string && 'nativeRole' in e && type(e.nativeRole) == string && e.nativeRole != '' &&

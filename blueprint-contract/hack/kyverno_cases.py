@@ -3,16 +3,18 @@
 
 usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <registration-policy.yaml> <workdir>
 
-One kyverno test directory per case. A case starts from a valid descriptor (base "v2" or "v1" in cases.json),
-applies its edits (`set`: dotted path -> value, `del`: dotted paths; a number in a path indexes a list), and says
-whether the policy must admit ("pass"), refuse ("fail") or not evaluate it ("skip"). A refusal names the exact message: the CLI's own result
-check compares only pass or fail, so the message is read from the MESSAGE column of
+One kyverno test directory per case. A descriptor case starts from a valid descriptor (base "v2" in cases.json, written as block
+YAML), applies its edits (`set`: dotted path -> value, `del`: dotted paths; a number in a path indexes a list), and says
+whether the policy must admit ("pass"), refuse ("fail") or not evaluate it ("skip"). A refusal names the exact message:
+the CLI's own result check compares only pass or fail, so the message is read from the MESSAGE column of
 `kyverno test --detailed-results` and compared byte for byte with the one in cases.json `messages`.
-`result: error` is an evaluation error (the JSON text does not parse; `errPrefix` starts its message).
-A case with `"policy": "registration"` is the CompositionDefinition `demo` with `labels`; its descriptor is case key `d` (the same
-fields as a descriptor case, or null for none), served to the policy as a mocked ConfigMap demo-descriptor in the same
-namespace, beside decoys that must not be found.
-`raw` replaces descriptor.json with a literal string; `noKey` leaves the key out; `label` overrides the label value.
+`result: error` is an evaluation error (malformed YAML; `errPrefix` starts its message). `raw` replaces the descriptor
+text, `doc` the document; `noKey` leaves the data key out; `label` overrides the label value.
+
+A case with `"policy": "registration"` is the CompositionDefinition `demo` (with `labels` and `chart`), served to the policy
+with mocked context: its descriptor `d` (the fields of a descriptor case; null for none) as ConfigMap
+demo-blueprint-descriptor in the same namespace, and its record `rec` ({url, version}; null for none) as ConfigMap
+blueprint-record-demo in the record namespace, beside decoys that must not be found.
 """
 import copy, json, os, re, subprocess, sys
 
@@ -34,43 +36,82 @@ def edit(doc, path, value=None, delete=False):
         cur[last] = value
 
 
-def yaml_scalar(s):
-    return json.dumps(s)  # JSON strings are valid YAML double-quoted scalars
+def yaml_block(v, ind=0):
+    """The document as block YAML (what a chart's toYaml writes): strings are JSON-quoted, which is valid YAML."""
+    pad = " " * ind
+    if isinstance(v, dict):
+        out = []
+        for k, x in v.items():
+            if isinstance(x, (dict, list)) and x:
+                out.append("%s%s:\n%s" % (pad, k, yaml_block(x, ind + 2)))
+            else:
+                out.append("%s%s: %s" % (pad, k, json.dumps(x)))
+        return "\n".join(out)
+    if isinstance(v, list):
+        out = []
+        for x in v:
+            if isinstance(x, (dict, list)) and x:
+                inner = yaml_block(x, ind + 2).lstrip(" ")
+                out.append("%s- %s" % (pad, inner))
+            else:
+                out.append("%s- %s" % (pad, json.dumps(x)))
+        return "\n".join(out)
+    return pad + json.dumps(v)
+
+
+DESC_LABEL = "krateo.io/blueprint-descriptor"
+KEY = "blueprintContract.yaml"
+RECNS = "krateo-blueprint-records"
+CDCHART = {"url": "oci://ghcr.io/example/charts/demo", "version": "1.0.0"}
+
+
+def descriptor_cm(dc, name, ns):
+    """The ConfigMap a descriptor case (or the registration case's `d`) describes."""
+    doc = copy.deepcopy(spec["bases"]["v2"])
+    if "doc" in dc:
+        doc = dc["doc"]
+    for p, v in dc.get("set", {}).items():
+        edit(doc, p, v)
+    for p in dc.get("del", []):
+        edit(doc, p, delete=True)
+    raw = dc["raw"] if "raw" in dc else yaml_block(doc) + "\n"
+    out = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": ns}}
+    if dc.get("label") is not False:
+        out["metadata"]["labels"] = {DESC_LABEL: dc.get("label", "true")}
+    if not dc.get("noKey"):
+        out["data"] = {KEY: raw}
+    return out
+
+
+def record_cm(name, ns, url, version):
+    return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": ns},
+            "data": {"chart.url": url, "chart.version": version, "chart.digest": "sha256:" + "a" * 64}}
 
 
 for i, c in enumerate(spec["cases"]):
     d = os.path.join(work, "c%02d" % i)
     os.makedirs(d)
     reg = c.get("policy") == "registration"
-    DESC_LABEL = "krateo.io/blueprint-descriptor"
-
-    def descriptor_cm(dc, name, ns):
-        """The ConfigMap a descriptor case (or the registration case's `d`) describes."""
-        doc = copy.deepcopy(spec["bases"][dc.get("base", "v2")])
-        for p, v in dc.get("set", {}).items():
-            edit(doc, p, v)
-        for p in dc.get("del", []):
-            edit(doc, p, delete=True)
-        raw = dc["raw"] if "raw" in dc else json.dumps(doc, separators=(",", ":"))
-        labels = {} if dc.get("label") is False else {DESC_LABEL: dc.get("label", "true")}
-        out = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": ns}}
-        if labels:
-            out["metadata"]["labels"] = labels
-        if not dc.get("noKey"):
-            out["data"] = {"descriptor.json": raw}
-        return out
-
     if reg:
-        # The CompositionDefinition demo in krateo-system; its descriptor is ConfigMap demo-descriptor in the same
-        # namespace (case key `d`, absent when null). Decoys: a good descriptor named for another CompositionDefinition
-        # and a demo-descriptor in another namespace, which must never be found for this one.
-        res = {"apiVersion": "core.krateo.io/v1alpha1", "kind": "CompositionDefinition", "metadata": {"name": "demo", "namespace": "krateo-system"},
-               "spec": {"chart": {"url": "oci://example.com/demo", "version": "1.0.0"}}}
+        # The CompositionDefinition demo in krateo-system. Its descriptor is ConfigMap demo-blueprint-descriptor in the same
+        # namespace (case key `d`, absent when null) and its record is blueprint-record-demo in the record namespace
+        # (case key `rec`, {url, version}; absent when null; default: the chart the CompositionDefinition installs).
+        # Decoys that must never be found for it: another blueprint's descriptor and record, and same-named ones in
+        # another namespace.
+        chart = dict(CDCHART, **c.get("chart", {}))
+        res = {"apiVersion": "core.krateo.io/v1alpha1", "kind": "CompositionDefinition",
+               "metadata": {"name": "demo", "namespace": "krateo-system"}, "spec": {"chart": chart}}
         if c.get("labels"):
             res["metadata"]["labels"] = c["labels"]
-        resources = [descriptor_cm({}, "other-descriptor", "krateo-system"), descriptor_cm(c.get("elsewhere", {"raw": "x"}), "demo-descriptor", "other")]
-        if c.get("d") is not None:
-            resources.append(descriptor_cm(c["d"], "demo-descriptor", "krateo-system"))
+        resources = [descriptor_cm({}, "other-blueprint-descriptor", "krateo-system"),
+                     descriptor_cm(c.get("elsewhere", {"raw": "x"}), "demo-blueprint-descriptor", "other"),
+                     record_cm("blueprint-record-other", RECNS, "oci://ghcr.io/example/charts/demo", "1.0.0"),
+                     record_cm("blueprint-record-demo", "other", "oci://ghcr.io/example/charts/demo", "1.0.0")]
+        if c.get("d", {}) is not None:
+            resources.append(descriptor_cm(c.get("d", {}), "demo-blueprint-descriptor", "krateo-system"))
+        rec = c.get("rec", {})
+        if rec is not None:
+            resources.append(record_cm("blueprint-record-demo", RECNS, rec.get("url", CDCHART["url"]), rec.get("version", CDCHART["version"])))
         open(os.path.join(d, "context.yaml"), "w").write(json.dumps({
             "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"},
             "spec": {"resources": resources}}))

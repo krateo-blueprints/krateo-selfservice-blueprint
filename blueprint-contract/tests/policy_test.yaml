@@ -48,4 +48,4 @@ tests:
 
   - it: has one validation per rule
     asserts:
-      - lengthEqual: {path: spec.validations, count: 9}
+      - lengthEqual: {path: spec.validations, count: 8}

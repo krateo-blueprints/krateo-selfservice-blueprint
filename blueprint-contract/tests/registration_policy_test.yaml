@@ -46,21 +46,36 @@ tests:
           pattern: "resource.List\\('v1', 'configmaps', object.metadata.namespace\\)"
       - equal:
           path: spec.variables[?(@.name == "descriptorName")].expression
-          value: "object.metadata.name + '-descriptor'"
+          value: "object.metadata.name + '-blueprint-descriptor'"
 
-  - it: refuses a missing and an unlabelled descriptor before it applies the shared rules
+  - it: looks the blueprint record up in the record namespace, by prefix and name
+    set:
+      record.namespace: team-records
+      record.prefix: rec-
     asserts:
-      - lengthEqual: {path: spec.validations, count: 11}
+      - matchRegex:
+          path: spec.variables[?(@.name == "records")].expression
+          pattern: "resource.List\\('v1', 'configmaps', 'team-records'\\)"
+      - equal:
+          path: spec.variables[?(@.name == "recordName")].expression
+          value: "'rec-' + object.metadata.name"
+
+  - it: refuses a missing or unlabelled descriptor, and a missing or mismatched record, then applies the shared rules
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 13}
       - matchRegex: {path: "spec.validations[0].messageExpression", pattern: "does not exist"}
       - matchRegex: {path: "spec.validations[1].messageExpression", pattern: "must carry the label krateo.io/blueprint-descriptor=true"}
+      - matchRegex: {path: "spec.validations[2].messageExpression", pattern: "blueprint record .* does not exist"}
+      - matchRegex: {path: "spec.validations[3].messageExpression", pattern: "names chart "}
+      - matchRegex: {path: "spec.validations[4].messageExpression", pattern: "names chart version"}
 
-  - it: applies the same rules as the descriptor policy (identical variables and validations after the lookup)
+  - it: applies the same rules as the descriptor policy (the first shared rule follows the record checks)
     asserts:
       - equal:
-          path: spec.validations[2]
+          path: spec.validations[5]
           value:
-            expression: variables.looksObject && variables.isMap
-            message: "blueprint-contract: descriptor.json must be present and be one JSON object."
+            expression: variables.raw.trim() != '' && variables.isMap && variables.doc.size() > 0
+            message: "blueprint-contract: blueprintContract.yaml must be present and be one YAML mapping (the contract)."
 
   - it: Deny switches the action and fails closed, nothing else
     set:

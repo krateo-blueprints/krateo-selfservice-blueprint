@@ -59,11 +59,11 @@ tests:
               verbs: [get, list, watch]
         documentIndex: 1
 
-  - it: with descriptorNamespaces a read-only Role and a RoleBinding to the two Kyverno service accounts, per namespace
+  - it: with descriptorNamespaces a read-only Role and a RoleBinding to the two Kyverno service accounts, in each of them and in the record namespace
     set:
       descriptorNamespaces: [krateo-system, team-a]
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 8}
       - isKind: {of: Role}
         documentIndex: 2
       - equal: {path: metadata.namespace, value: krateo-system}
@@ -77,6 +77,8 @@ tests:
         documentIndex: 2
       - isKind: {of: RoleBinding}
         documentIndex: 3
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 3
       - equal:
           path: subjects
           value:
@@ -87,8 +89,62 @@ tests:
               name: kyverno-reports-controller
               namespace: kyverno
         documentIndex: 3
+      - isKind: {of: Role}
+        documentIndex: 4
       - equal: {path: metadata.namespace, value: team-a}
         documentIndex: 4
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, list, watch]
+        documentIndex: 4
+      - isKind: {of: RoleBinding}
+        documentIndex: 5
+      - equal: {path: metadata.namespace, value: team-a}
+        documentIndex: 5
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: kyverno-admission-controller
+              namespace: kyverno
+            - kind: ServiceAccount
+              name: kyverno-reports-controller
+              namespace: kyverno
+        documentIndex: 5
+      - isKind: {of: Role}
+        documentIndex: 6
+      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
+        documentIndex: 6
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, list, watch]
+        documentIndex: 6
+      - isKind: {of: RoleBinding}
+        documentIndex: 7
+      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
+        documentIndex: 7
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: kyverno-admission-controller
+              namespace: kyverno
+            - kind: ServiceAccount
+              name: kyverno-reports-controller
+              namespace: kyverno
+        documentIndex: 7
+
+  - it: the record namespace is not rendered twice when it is also a descriptor namespace
+    set:
+      descriptorNamespaces: [krateo-blueprint-records]
+    asserts:
+      - hasDocuments: {count: 4}
 
   - it: renders nothing when the switch is off
     set:

@@ -11,13 +11,16 @@ sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 render(){ helm template blueprint-contract "$work/chart" "$@"; }
 render --show-only templates/policy.yaml > "$work/descriptor.yaml"
 render --show-only templates/registration-policy.yaml > "$work/registration.yaml"
-# The descriptor policy reads the object only. The registration policy reads exactly one thing from the cluster: the
-# ConfigMaps of the CompositionDefinition's own namespace.
+# The descriptor policy reads the object only. The registration policy reads exactly two things from the cluster: the
+# ConfigMaps of the CompositionDefinition's own namespace and of the record namespace.
 if grep -qE 'resource\.(Get|List)|apiCall|http\.' "$work/descriptor.yaml"; then echo "FAIL: the descriptor policy must not read from the cluster"; exit 1; fi
-[ "$(grep -cE 'resource\.|apiCall|http\.' "$work/registration.yaml")" = 1 ] && grep -q "resource.List('v1', 'configmaps', object.metadata.namespace)" "$work/registration.yaml" || { echo "FAIL: the registration policy may read only the ConfigMaps of the object's own namespace"; exit 1; }
+[ "$(grep -cE 'resource\.|apiCall|http\.' "$work/registration.yaml")" = 2 ] \
+  && grep -q "resource.List('v1', 'configmaps', object.metadata.namespace)" "$work/registration.yaml" \
+  && grep -q "resource.List('v1', 'configmaps', 'krateo-blueprint-records')" "$work/registration.yaml" \
+  || { echo "FAIL: the registration policy may read only the ConfigMaps of the object's own namespace and of the record namespace"; exit 1; }
 # One source for the rules: every variable and validation after the lookup is identical in both policies.
-ruleVars(){ sed -n '/^    - name: looksObject/,/^  validations:/p' "$1"; }
-ruleVals(){ sed -n '/^    - expression: variables.looksObject/,$p' "$1"; }
+ruleVars(){ sed -n '/^    - name: doc$/,/^  validations:/p' "$1"; }
+ruleVals(){ sed -n "/must be present and be one YAML mapping/,\$p" "$1"; }
 for f in ruleVars ruleVals; do
   diff <($f "$work/descriptor.yaml") <($f "$work/registration.yaml") >/dev/null || { echo "FAIL: the descriptor rules ($f) differ between the two policies"; exit 1; }
 done

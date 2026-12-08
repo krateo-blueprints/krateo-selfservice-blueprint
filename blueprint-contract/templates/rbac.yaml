@@ -7,7 +7,8 @@ No grant is rendered to a person or a group.
 1. CompositionDefinitions: two ClusterRoles Kyverno aggregates into its own by label (no service account named).
 2. ConfigMaps, descriptorNamespaces empty: the same, for configmaps. THIS WIDENS KYVERNO TO A CLUSTER-WIDE CONFIGMAP READ
    (Kyverno's default roles already read some ConfigMaps; this is all of them).
-3. ConfigMaps, descriptorNamespaces set: a Role and a RoleBinding in each listed namespace instead, bound to the two
+3. ConfigMaps, descriptorNamespaces set: a Role and a RoleBinding in each listed namespace, and in the record
+   namespace (the registration policy reads the blueprint record there), instead, bound to the two
    named Kyverno service accounts (kyverno.*). Read in those namespaces only.
 */}}
 {{- if .Values.rbac.aggregateToKyverno }}
@@ -43,7 +44,8 @@ rules:
     resources: [configmaps]
     verbs: [get, list, watch]
 {{- end }}
-{{- range .Values.descriptorNamespaces }}
+{{- if .Values.descriptorNamespaces }}
+{{- range (concat .Values.descriptorNamespaces (list .Values.record.namespace) | uniq) }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -71,5 +73,6 @@ subjects:
   - kind: ServiceAccount
     name: {{ $.Values.kyverno.reportsController }}
     namespace: {{ $.Values.kyverno.namespace }}
+{{- end }}
 {{- end }}
 {{- end }}

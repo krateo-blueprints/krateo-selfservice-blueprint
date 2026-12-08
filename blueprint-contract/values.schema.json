@@ -114,6 +114,27 @@
           "default": "kyverno-reports-controller"
         }
       }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where the blueprint records live (the blueprint rollout chart's recordNamespace and recordPrefix).",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63,
+          "default": "krateo-blueprint-records",
+          "title": "Record namespace"
+        },
+        "prefix": {
+          "type": "string",
+          "default": "blueprint-record-",
+          "pattern": "^[a-z0-9]([-.a-z0-9]*)?$",
+          "maxLength": 100,
+          "title": "Record prefix"
+        }
+      }
     }
   }
 }
