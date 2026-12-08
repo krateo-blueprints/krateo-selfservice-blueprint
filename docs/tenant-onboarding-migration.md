@@ -211,21 +211,41 @@ identity keys on every existing `<user>-clientconfig`. With no policy live, the 
 
 <!-- e2e: verify-identity-keys -->
 ```bash
-# Every session Secret of a legacy tenant carries the keys the new policy reads. Fails, naming the Secret, if not.
+# Classifies every legacy tenant namespace from the metadata of its session Secret (no Secret data is read), the way
+# eligible_tenants selects (the groups annotation includes `tenants`), and from what authn's backfill can stamp:
+#   OK          in the tenant group, keys human|<u>|<u>
+#   MISSING     in the tenant group, provable (certificate annotations and a human strategy), keys not stamped: FAIL
+#   MISMATCH    in the tenant group, stamped human, but username-label or username differs from the legacy tenant-user: FAIL
+#   UNPROVABLE  in the tenant group, or groups unknown, with no certificate annotations or strategy `unknown`: not a failure
+#   SKIP        stamped, not in the tenant group: not a failure
 bad=0
 for u in $(kubectl --kubeconfig "$KC" get namespaces -l krateo.io/tenant=true \
     -o jsonpath='{range .items[*]}{.metadata.labels.krateo\.io/tenant-user}{"\n"}{end}'); do
-  s=$(kubectl --kubeconfig "$KC" -n krateo-system get secrets "$u-clientconfig" \
-    -o jsonpath='{.metadata.labels.authn\.krateo\.io/principal}|{.metadata.labels.authn\.krateo\.io/username-label}|{.metadata.annotations.authn\.krateo\.io/username}' 2>/dev/null || true)
-  case "$s" in human\|"$u"\|"$u") ;; *) echo "MISSING identity keys on $u-clientconfig (got '$s')"; bad=1;; esac
+  g=$(kubectl --kubeconfig "$KC" -n krateo-system get secrets "$u-clientconfig" \
+    -o jsonpath='{.metadata.annotations.authn\.krateo\.io/groups}' 2>/dev/null || true)
+  m=$(kubectl --kubeconfig "$KC" -n krateo-system get secrets "$u-clientconfig" \
+    -o jsonpath='{.metadata.labels.authn\.krateo\.io/principal}|{.metadata.labels.authn\.krateo\.io/username-label}|{.metadata.annotations.authn\.krateo\.io/username}|{.metadata.annotations.authn\.krateo\.io/strategy}|{.metadata.annotations.authn\.krateo\.io/certificate-not-before}|{.metadata.annotations.authn\.krateo\.io/certificate-not-after}' 2>/dev/null || true)
+  IFS='|' read -r principal label name strategy nb na <<EOF
+$m
+EOF
+  if [ -n "$g" ] && ! printf '%s\n' "$g" | grep -qxF tenants; then
+    echo "SKIP $u: not a human tenant, stays orphaned"; continue
+  fi
+  if [ -n "$g" ] && [ "$principal" = human ] && [ "$label" = "$u" ] && [ "$name" = "$u" ]; then continue; fi
+  if [ -n "$g" ] && [ "$principal" = human ]; then
+    echo "MISMATCH $u: stamped username-label '$label' differs from the legacy tenant-user '$u' (username '$name'); stop, the backfill never overwrites, decide explicitly"; bad=1; continue
+  fi
+  case "$strategy" in oidc|ldap|oauth|basic) provable=1;; *) provable=0;; esac
+  if [ -n "$g" ] && [ "$provable" = 1 ] && [ -n "$nb" ] && [ -n "$na" ]; then
+    echo "MISSING identity keys on $u-clientconfig (got '$principal|$label|$name')"; bad=1; continue
+  fi
+  echo "UNPROVABLE $u: authn cannot prove this identity; it stays an orphaned legacy tenant (namespace, data and access unchanged) until an admin claims it"
 done
-[ "$bad" = 0 ] && echo "identity keys present on every legacy tenant's session Secret"
+[ "$bad" = 0 ] && echo "identity keys present on every provable human legacy tenant's session Secret"
 exit $bad
 ```
 
-**Stop point:** a legacy tenant whose Secret lacks the keys, or whose `principal` is not `human`, will not
-be regenerated. Settle it (log in again, or decide with the owner) before step 4. **Roll back:** authn's own
-rollback. Do not touch the policy.
+**Stop point:** the block prints one class per tenant. `MISSING` (provable, in the `tenants` group, keys not stamped: the authn roll did not happen or did not run) and `MISMATCH` (stamped, but the label authn took from the certificate differs from the legacy `krateo.io/tenant-user`: stop, the backfill never overwrites, decide explicitly) fail the block and are a stop point. `UNPROVABLE` (in the group, or its groups unknown, with no certificate annotations, or strategy `unknown`) and `SKIP` (not in the tenant group) are not failures: those tenants stay orphaned legacy tenants, with namespace, data, access and their four legacy objects unchanged, because steps 4 and 5 act only on what `eligible_tenants` selects. **Roll back:** authn's own rollback. Do not touch the policy.
 
 ## Step 4: annotate each legacy human tenant namespace
 
