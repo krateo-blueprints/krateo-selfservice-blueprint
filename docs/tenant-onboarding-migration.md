@@ -211,10 +211,19 @@ identity keys on every existing `<user>-clientconfig`. With no policy live, the 
 
 <!-- e2e: verify-identity-keys -->
 ```bash
-# Every session Secret of a legacy tenant carries the keys the new policy reads. Fails, naming the Secret, if not.
+# Every session Secret of a human legacy tenant carries the keys the new policy reads. Fails, naming the Secret, if not.
+# A tenant namespace is classified like eligible_tenants does: its Secret's groups annotation includes `tenants`.
+# A Secret that authn HAS stamped (it has a groups annotation) without that group belongs to a non-human login (a
+# service account or system identity that the legacy policy also onboarded): SKIP, it stays orphaned and is not a
+# failure. A Secret with no groups annotation at all is not stamped yet, so it cannot be classified and fails.
 bad=0
 for u in $(kubectl --kubeconfig "$KC" get namespaces -l krateo.io/tenant=true \
     -o jsonpath='{range .items[*]}{.metadata.labels.krateo\.io/tenant-user}{"\n"}{end}'); do
+  g=$(kubectl --kubeconfig "$KC" -n krateo-system get secrets "$u-clientconfig" \
+    -o jsonpath='{.metadata.annotations.authn\.krateo\.io/groups}' 2>/dev/null || true)
+  if [ -n "$g" ] && ! printf '%s\n' "$g" | grep -qxF tenants; then
+    echo "SKIP $u: not a human tenant, stays orphaned"; continue
+  fi
   s=$(kubectl --kubeconfig "$KC" -n krateo-system get secrets "$u-clientconfig" \
     -o jsonpath='{.metadata.labels.authn\.krateo\.io/principal}|{.metadata.labels.authn\.krateo\.io/username-label}|{.metadata.annotations.authn\.krateo\.io/username}' 2>/dev/null || true)
   case "$s" in human\|"$u"\|"$u") ;; *) echo "MISSING identity keys on $u-clientconfig (got '$s')"; bad=1;; esac
@@ -223,8 +232,8 @@ done
 exit $bad
 ```
 
-**Stop point:** a legacy tenant whose Secret lacks the keys, or whose `principal` is not `human`, will not
-be regenerated. Settle it (log in again, or decide with the owner) before step 4. **Roll back:** authn's own
+**Stop point:** a human legacy tenant (in the `tenants` group) whose Secret lacks the keys, or whose `principal`
+is not `human`, will not be regenerated. Non-human tenants print `SKIP` and are not a stop point. Settle it (log in again, or decide with the owner) before step 4. **Roll back:** authn's own
 rollback. Do not touch the policy.
 
 ## Step 4: annotate each legacy human tenant namespace

@@ -113,7 +113,7 @@ missing there fails a test.
 | `health-https` | health | `blueprint-contract[health-https]: a health source of type endpoint needs an https:// endpoint.` |
 
 A descriptor that breaks several rules is refused with all their messages; the runner reports the first id in the
-message. Malformed YAML is an evaluation error with no id: in the sandbox it becomes `install:contract:unknown`.
+message. Malformed YAML is an evaluation error with no id: in the sandbox it becomes `install:contract:unknown`: the contract was refused for a reason the platform could not classify. A platform operator can read the reason in the test run's log.
 
 v1 carriers (`<name>-service-descriptor`, label `krateo.io/service-descriptor`, key `serviceContract.yaml`) are not evaluated: this chart neither admits nor refuses them, so a v1 blueprint stays readable during the migration window.
 
