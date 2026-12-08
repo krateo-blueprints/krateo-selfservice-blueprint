@@ -84,15 +84,9 @@ tests:
     asserts:
       - failedTemplate: {}
 
-  - it: rejects a rollout namespace that is not a namespace name
+  - it: has no rollout key, since the registration policy no longer reads the rollout ConfigMap
     set:
-      rollout.namespace: "Not A Namespace"
-    asserts:
-      - failedTemplate: {}
-
-  - it: keeps rollout closed to unknown keys
-    set:
-      rollout.prefix: x
+      rollout.namespace: krateo-system
     asserts:
       - failedTemplate: {}
 

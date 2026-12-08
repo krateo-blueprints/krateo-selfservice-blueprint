@@ -11,7 +11,7 @@ descriptor:
   label: krateo.io/blueprint-descriptor
 
 # The blueprint record the registration policy binds a blueprint to: ConfigMap <prefix><blueprint name> in <namespace>, with
-# chart.url, chart.version and contract.version (the blueprint rollout chart's recordPrefix and recordNamespace; keep
+# chart.url and chart.version (the blueprint rollout chart's recordPrefix and recordNamespace; keep
 # them equal).
 #
 # record.enabled: when false the registration policy is not rendered at all, and neither are the grants it needs. For a
@@ -32,25 +32,19 @@ sandbox:
   enforce: true
 
 # The registration policy: a CompositionDefinition that carries the label krateo.io/blueprint-contract=true must have a
-# blueprint record naming the chart it installs and, when the record has opted in to the contract (contract.version
-# v2), the record must be approved for that version and the rollout ConfigMap must show tested-contract v2 for the approved
-# digest. Rendered only when record.enabled is true: with no record to read there is nothing left to check.
+# blueprint record naming the chart it installs (chart.url and chart.version). It asks for nothing about the contract:
+# the proof is enforced when a version is approved (blueprint rollout rule 18). Rendered only when record.enabled is
+# true: with no record to read there is nothing left to check.
 registration:
   validationActions:
     - Audit
 
-# The blueprint rollout ConfigMap the registration policy reads tested-contract and tested-digest from (the blueprint
-# rollout chart's config.namespace and config.name; keep them equal).
-rollout:
-  namespace: krateo-system
-  name: blueprint-rollout
-
 # The namespaces whose descriptors the Audit descriptor policy evaluates and whose CompositionDefinitions the
 # registration policy evaluates. Empty means every namespace. It grants nothing: Kyverno's ConfigMap read is only in the
-# record namespace and the rollout namespace (rbac below).
+# record namespace (rbac below).
 descriptorNamespaces: []
 
-# The service accounts of Kyverno's controllers, bound in the record and rollout namespaces.
+# The service accounts of Kyverno's controllers, bound in the record namespace.
 kyverno:
   namespace: kyverno
   admissionController: kyverno-admission-controller
@@ -58,7 +52,7 @@ kyverno:
 
 # Render the grants the policies need on Kyverno's controllers, as ClusterRoles Kyverno aggregates into its own
 # (rbac.kyverno.io/aggregate-to-*): read access to CompositionDefinitions, and a Role and RoleBinding for ConfigMaps in the
-# record namespace and the rollout namespace, for the admission and reports controllers. Rendered only when
+# record namespace, for the admission and reports controllers. Rendered only when
 # record.enabled is true (the registration policy is the only reader).
 # Turn off when the Kyverno install values carry them.
 rbac:

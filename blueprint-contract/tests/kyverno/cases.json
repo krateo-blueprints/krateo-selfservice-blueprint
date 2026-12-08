@@ -90,8 +90,6 @@
   "norecord": "blueprint-contract: the blueprint record krateo-blueprint-records/blueprint-record-demo does not exist.",
   "url": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/other, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs.",
   "version-rec": "blueprint-contract: the record names chart version 0.9.0, not the 1.0.0 this CompositionDefinition installs.",
-  "notapproved": "blueprint-contract: the blueprint record krateo-blueprint-records/blueprint-record-demo has opted in to the contract (contract.version v2) and must be approved for version 1.0.0 before it is registered.",
-  "unproven": "blueprint-contract: the sandbox test did not prove the contract for the approved version of demo: krateo-system/blueprint-rollout must hold demo.tested-contract v2 and a demo.tested-digest equal to the approved digest.",
   "version-cd": "blueprint-contract: the record names chart version 1.0.0, not the 2.0.0 this CompositionDefinition installs.",
   "url-split": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs."
  },
@@ -594,7 +592,18 @@
    }
   },
   {
-   "name": "registration: opted in, approved for the installed version, contract proven for the approved digest",
+   "name": "registration: opted in, no approval: nothing about the contract is asked here (the proof is enforced at Approve)",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {
+    "contract": "v2"
+   }
+  },
+  {
+   "name": "registration: opted in after approval, never tested with the contract: the CompositionDefinition is still admitted",
    "policy": "registration",
    "result": "pass",
    "labels": {
@@ -606,196 +615,40 @@
      "version": "1.0.0",
      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
-   },
-   "rollout": {
-    "tested-contract": "v2",
-    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
    }
   },
   {
-   "name": "registration: opted in, no approval",
+   "name": "registration: opted in, approved for another version than the one installed: still admitted",
    "policy": "registration",
-   "result": "fail",
+   "result": "pass",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "msg": "notapproved",
-   "rec": {
-    "contract": "v2"
-   },
-   "rollout": {
-    "tested-contract": "v2",
-    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-   }
-  },
-  {
-   "name": "registration: opted in, approved for another version than the one installed",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "notapproved",
    "rec": {
     "contract": "v2",
     "approved": {
      "version": "0.9.0",
      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
-   },
-   "rollout": {
-    "tested-contract": "v2",
-    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
    }
   },
   {
-   "name": "registration: opted in, approved digest is not the record's chart digest",
+   "name": "registration: opted in, approved digest is not the record's chart digest: still admitted",
    "policy": "registration",
-   "result": "fail",
+   "result": "pass",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "msg": "notapproved",
    "rec": {
     "contract": "v2",
     "approved": {
      "version": "1.0.0",
      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
-   },
-   "rollout": {
-    "tested-contract": "v2",
-    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
    }
   },
   {
-   "name": "registration: opted in, approved, no tested-contract in the rollout ConfigMap",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "unproven",
-   "rec": {
-    "contract": "v2",
-    "approved": {
-     "version": "1.0.0",
-     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   },
-   "rollout": {
-    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-   }
-  },
-  {
-   "name": "registration: opted in, approved, tested-contract is empty (a failed run cleared it)",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "unproven",
-   "rec": {
-    "contract": "v2",
-    "approved": {
-     "version": "1.0.0",
-     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   },
-   "rollout": {
-    "tested-contract": "",
-    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-   }
-  },
-  {
-   "name": "registration: opted in, approved, tested-contract is not v2",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "unproven",
-   "rec": {
-    "contract": "v2",
-    "approved": {
-     "version": "1.0.0",
-     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   },
-   "rollout": {
-    "tested-contract": "v1",
-    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-   }
-  },
-  {
-   "name": "registration: opted in, approved, tested-digest is another digest",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "unproven",
-   "rec": {
-    "contract": "v2",
-    "approved": {
-     "version": "1.0.0",
-     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   },
-   "rollout": {
-    "tested-contract": "v2",
-    "tested-digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-   }
-  },
-  {
-   "name": "registration: opted in, approved, only another blueprint is proven",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "unproven",
-   "rec": {
-    "contract": "v2",
-    "approved": {
-     "version": "1.0.0",
-     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   },
-   "rollout": {
-    "other.tested-contract": "v2",
-    "other.tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-   }
-  },
-  {
-   "name": "registration: opted in, approved, the rollout ConfigMap does not exist",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "rec": {
-    "contract": "v2",
-    "approved": {
-     "version": "1.0.0",
-     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
-   },
-   "rollout": null,
-   "msg": "unproven"
-  },
-  {
-   "name": "registration: not opted in: no approval and no proof are asked for",
-   "policy": "registration",
-   "result": "pass",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "rec": {},
-   "rollout": null
-  },
-  {
-   "name": "registration: contract.version other than v2 is not an opt-in",
+   "name": "registration: contract.version other than v2: admitted",
    "policy": "registration",
    "result": "pass",
    "labels": {
@@ -803,20 +656,32 @@
    },
    "rec": {
     "contract": "v1"
-   },
-   "rollout": null
+   }
   },
   {
-   "name": "registration: not opted in, a proof in the rollout ConfigMap changes nothing",
+   "name": "registration: not opted in: admitted",
    "policy": "registration",
    "result": "pass",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "rec": {},
-   "rollout": {
-    "tested-contract": "v2",
-    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   "rec": {}
+  },
+  {
+   "name": "registration: opted in, record names another chart version: still refused by the record check",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "version-rec",
+   "rec": {
+    "contract": "v2",
+    "version": "0.9.0",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
    }
   }
  ]

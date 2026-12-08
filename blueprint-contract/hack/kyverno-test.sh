@@ -12,16 +12,16 @@ render(){ helm template blueprint-contract "$work/chart" "$@"; }
 render --show-only templates/policy.yaml > "$work/descriptor.yaml"
 render --show-only templates/sandbox-policy.yaml > "$work/sandbox.yaml"
 render --show-only templates/registration-policy.yaml > "$work/registration.yaml"
-# The two descriptor policies read the object only. The registration policy reads exactly two things from the cluster:
-# the ConfigMaps of the record namespace (a list) and the rollout ConfigMap (a get), and never a descriptor.
+# The two descriptor policies read the object only. The registration policy reads exactly one thing from the cluster:
+# the ConfigMaps of the record namespace (a list), and never a descriptor or the rollout ConfigMap.
 for p in descriptor sandbox; do
   if grep -qE 'resource\.(Get|List)|apiCall|http\.' "$work/$p.yaml"; then echo "FAIL: the $p policy must not read from the cluster"; exit 1; fi
 done
-[ "$(grep -cE 'resource\.|apiCall|http\.' "$work/registration.yaml")" = 2 ] \
+[ "$(grep -cE 'resource\.|apiCall|http\.' "$work/registration.yaml")" = 1 ] \
   && grep -q "resource.List('v1', 'configmaps', 'krateo-blueprint-records')" "$work/registration.yaml" \
-  && grep -q "resource.Get('v1', 'configmaps', 'krateo-system', 'blueprint-rollout')" "$work/registration.yaml" \
+  && ! grep -qE 'blueprint-rollout|tested-contract' "$work/registration.yaml" \
   && ! grep -q 'blueprint-descriptor' "$work/registration.yaml" \
-  || { echo "FAIL: the registration policy may read only the ConfigMaps of the record namespace and the rollout ConfigMap, and no descriptor"; exit 1; }
+  || { echo "FAIL: the registration policy may read only the ConfigMaps of the record namespace, and no descriptor or rollout ConfigMap"; exit 1; }
 # With record.enabled=false the registration policy is not rendered at all.
 if render --set record.enabled=false --show-only templates/registration-policy.yaml 2>/dev/null | grep -q 'kind: ValidatingPolicy'; then
   echo "FAIL: with record.enabled=false the registration policy must not be rendered"; exit 1; fi

@@ -1,13 +1,13 @@
 {{- /*
 Kyverno's controllers (rbac.aggregateToKyverno). Only the registration policy needs a grant: it evaluates
-CompositionDefinitions and reads the blueprint record and the rollout ConfigMap, so the admission controller (at
+CompositionDefinitions and reads the blueprint record, so the admission controller (at
 admission) and the reports controller (background scans) must read them. The two descriptor policies read only the
 object they are given. Read verbs only. Turn the switch off when the Kyverno install values carry the same grants.
 No grant is rendered to a person or a group. With record.enabled false the registration policy is not rendered and
 nothing here is.
 
 1. CompositionDefinitions: two ClusterRoles Kyverno aggregates into its own by label (no service account named).
-2. ConfigMaps: a Role and a RoleBinding in the record namespace and in the rollout namespace, bound to the two named
+2. ConfigMaps: a Role and a RoleBinding in the record namespace, bound to the two named
    Kyverno service accounts (kyverno.*). Read in those namespaces only; nothing cluster-wide.
 */}}
 {{- if and .Values.rbac.aggregateToKyverno .Values.record.enabled }}
@@ -32,7 +32,7 @@ rules:
   - apiGroups: [core.krateo.io]
     resources: [compositiondefinitions]
     verbs: [get, list, watch]
-{{- range (list .Values.record.namespace .Values.rollout.namespace | uniq) }}
+{{- range (list .Values.record.namespace) }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

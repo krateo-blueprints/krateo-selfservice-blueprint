@@ -236,8 +236,11 @@ runner is refused (`last-test, tested-digest and tested-contract are written by 
 **`tested-contract`.** The patch writes it in the same write as `last-test` and `tested-digest`, from the run namespace's
 stamp, which the runner cannot touch. A stamped run that passed writes `v2`: the contract policy denied no descriptor and
 the runner found exactly one (see [the runner's contract steps](#the-contract-check)). A stamped run that failed for any
-reason writes the empty string, so a pass of an earlier digest cannot outlive a new test: the record guard's rule 18 and
-the contract registration policy both ask for `v2` next to the `tested-digest` of the approved digest. A run without the
+reason writes the empty string (never a removal, so "failed" and "never tested" stay distinguishable), so a pass of an
+earlier digest cannot outlive a new test. The value means "proven for `tested-digest`": the record guard's rule 18 asks for
+`v2` next to a `tested-digest` equal to the approved digest, and a reader such as the portal must do the same. Nothing
+else refuses on the key. A failed re-test of an approved version clears it and changes neither the approval nor what is
+exposed. A run without the
 stamp does not write the key at all, except that it clears (writes the empty string over) a value that is still set, so a
 blueprint that was opted in, passed, and was then taken out of the check cannot keep an old pass for a new digest.
 

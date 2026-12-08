@@ -20,10 +20,9 @@ given, which the test's `values.namespaceSelector` does.
 
 A case with `"policy": "registration"` is the CompositionDefinition `demo` (with `labels` and `chart`), served to the policy
 with mocked context: its record `rec` ({url, version, contract, approved: {version, digest}}; null for none) as ConfigMap
-blueprint-record-demo in the record namespace, and the rollout ConfigMap `rollout` (the keys demo.tested-contract and
-demo.tested-digest, written here without the `demo.` prefix; a key starting `other.` is kept as is; absent or null: the
-ConfigMap does not exist) as krateo-system/blueprint-rollout, beside decoys that must not be found. The registration policy
-looks for no descriptor ConfigMap, so none is served.
+blueprint-record-demo in the record namespace, beside decoys that must not be found. The registration policy looks for no
+descriptor ConfigMap and reads no rollout ConfigMap and asks nothing of `contract` or `approved` (the proof is enforced at
+Approve), so none is served; the cases that set them show they change nothing.
 """
 import copy, json, os, re, subprocess, sys
 
@@ -101,13 +100,7 @@ def record_cm(name, ns, url, version, contract=None, approved=None):
     return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": ns}, "data": data}
 
 
-def rollout_cm(ns, keys):
-    data = {(k if k.startswith("other.") else "demo." + k): v for k, v in keys.items()}
-    return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "blueprint-rollout", "namespace": ns}, "data": data}
-
-
 NS = {"plain": {}, "stamped": {"krateo.io/contract-version": "v2"}, "stamped-other": {"krateo.io/contract-version": "v1"}}
-PROVEN = {"tested-contract": "v2", "tested-digest": "sha256:" + "a" * 64}
 
 # (case, policy kind, policy file, policy name, namespace kind) for every run.
 runs = []
@@ -129,10 +122,9 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
     values = None
     if reg:
         # The CompositionDefinition demo in krateo-system. Its record is blueprint-record-demo in the record namespace
-        # (case key `rec`, absent when null; default: the chart the CompositionDefinition installs) and the rollout
-        # ConfigMap is krateo-system/blueprint-rollout (case key `rollout`). Decoys that must never be found for it:
-        # another blueprint's record, a same-named record and a same-named, fully proven rollout ConfigMap in another
-        # namespace, and a descriptor ConfigMap (which the policy no longer looks for).
+        # (case key `rec`, absent when null; default: the chart the CompositionDefinition installs). Decoys that must
+        # never be found for it: another blueprint's record, a same-named record in another namespace, and a descriptor
+        # ConfigMap (which the policy no longer looks for).
         chart = dict(CDCHART, **c.get("chart", {}))
         res = {"apiVersion": "core.krateo.io/v1alpha1", "kind": "CompositionDefinition",
                "metadata": {"name": "demo", "namespace": "krateo-system"}, "spec": {"chart": chart}}
@@ -142,15 +134,12 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
                      record_cm("blueprint-record-other", RECNS, "oci://ghcr.io/example/charts/demo", "1.0.0", "v2",
                                {"version": "1.0.0", "digest": "sha256:" + "a" * 64}),
                      record_cm("blueprint-record-demo", "other", "oci://ghcr.io/example/charts/demo", "1.0.0", "v2",
-                               {"version": "1.0.0", "digest": "sha256:" + "a" * 64}),
-                     rollout_cm("other", PROVEN)]
+                               {"version": "1.0.0", "digest": "sha256:" + "a" * 64})]
         rec = c.get("rec", {})
         if rec is not None:
             ap = rec.get("approved")
             resources.append(record_cm("blueprint-record-demo", RECNS, rec.get("url", CDCHART["url"]), rec.get("version", CDCHART["version"]),
                                        rec.get("contract"), ap))
-        if c.get("rollout") is not None:
-            resources.append(rollout_cm("krateo-system", c["rollout"]))
         open(os.path.join(d, "context.yaml"), "w").write(json.dumps({
             "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"},
             "spec": {"resources": resources}}))

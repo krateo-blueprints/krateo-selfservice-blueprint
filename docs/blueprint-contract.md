@@ -19,8 +19,7 @@ chart, `blueprint-contract`, is a **platform singleton**, installed once on the 
   namespaces of the [blueprint sandbox](./blueprint-sandbox.md) that carry the contract stamp. This is where the contract is
   **proven**, against the descriptor the chart really renders ([Proven in the sandbox](#proven-in-the-sandbox)).
 * `krateo-blueprint-contract-registration` checks that a registered blueprint, a `CompositionDefinition`, has a
-  record naming the chart it installs and, when the blueprint opted in, that the sandbox proved the contract for the
-  approved version ([Registration](#registration)).
+  record naming the chart it installs ([Registration](#registration)). It asks nothing about the contract.
 
 They complement, and do not replace, the guards in [blueprint-rollout](./blueprint-rollout.md): those decide who may
 move a blueprint's record and stage; these decide whether the contract itself is well formed.
@@ -38,12 +37,36 @@ below applies to it.
    `krateo-blueprint-descriptor-sandbox` Denies it if it breaks a rule. The runner turns the refusal into the reason
    `install:contract:<rule id>`. After a successful install it also checks that exactly one descriptor exists.
 3. When the run ends, the platform writes `<name>.tested-contract` next to `last-test` and `tested-digest` in the rollout
-   ConfigMap: `v2` for a stamped run that passed, the empty string for one that failed.
-4. Approving the record needs `tested-contract` `v2` (rule 18 of the record guard), and registering the
-   `CompositionDefinition` needs the approved version with `tested-contract` `v2` for the approved digest.
+   ConfigMap (see [the key](#the-tested-contract-key)).
+4. **Approve is the only place the proof is enforced.** Approving the record of an opted-in blueprint needs
+   `tested-contract` `v2` (rule 18 of the record guard). Nothing else refuses on it: the registration policy does not read
+   the key.
 
 Nothing outside the sandbox needs to read the descriptor again: the proof is what the sandbox recorded for the digest that
 was approved.
+
+### The `tested-contract` key
+
+`<name>.tested-contract` in the rollout ConfigMap means "the contract is proven **for `<name>.tested-digest`**". It is
+written only by the platform, in the same patch as `last-test` and `tested-digest`, and only for a run that carried the
+stamp (or, in an unstamped run, to clear a value that is still there):
+
+| value | meaning |
+|---|---|
+| absent | the blueprint was never tested with a contract stamp |
+| `""` (the empty string, never a removal) | the last stamped run failed, for any reason; also written by an unstamped run over a value that was still set (the blueprint was taken out of the check), so an old `v2` cannot stand for a new digest |
+| `v2` | the last stamped run passed (`Passed` or `Passed (install-only)`), for `tested-digest` |
+
+The key is not tied to a digest by itself, so a reader (the portal) must treat it as proven only when `tested-digest`
+equals the digest it is asking about, normally the approved digest. Rule 18 does exactly that, because it already requires
+`tested-digest` to equal `approved.digest`.
+
+**Opting in after an approval.** Setting `contract.version` on an approved record needs no re-approval (rule 26), and no
+policy refuses anything for it: the exposed version, and every update of its `CompositionDefinition`, stay as they were.
+The proof can be collected either by running the sandbox test again on the same approved digest, which writes
+`tested-contract: v2` for that digest with no new approval (the bytes are the same), or at the next version's test and
+approval. A failed re-test of an approved version writes `Failed` and clears `tested-contract`, and does not touch the
+current approval or what is exposed: rule 18 applies only when an approval is being written.
 
 ## Descriptor
 
@@ -126,37 +149,25 @@ A blueprint is a `CompositionDefinition` labelled `krateo.io/blueprint-contract:
 without the label is not evaluated. `krateo-blueprint-contract-registration` reads the record itself, on CREATE and
 UPDATE of `compositiondefinitions` in `core.krateo.io` and in background scans, so there is no attestation to write or
 forge. It no longer reads or checks the descriptor: the descriptor is proven in the sandbox (above), where the chart is
-actually rendered.
+actually rendered, and the proof is enforced at Approve, not here.
 
-1. **The record**: ConfigMap `<record.prefix><name>` in `record.namespace` (defaults `blueprint-record-` and
+The policy checks one thing, the **record**: ConfigMap `<record.prefix><name>` in `record.namespace` (defaults `blueprint-record-` and
    `krateo-blueprint-records`, the [blueprint-rollout](./blueprint-rollout.md) record). The record's `chart.url` and
    `chart.version` must equal the chart the CompositionDefinition installs: `spec.chart.url` (joined with
    `spec.chart.repo` when the CompositionDefinition splits them, a trailing `/` ignored) and `spec.chart.version`. The
    contract names no chart, so the record is what ties a blueprint to one.
-2. **The opt-in**: when the record has `contract.version: "v2"`, the record must be approved for the version the
-   CompositionDefinition installs (`approved.digest` set and equal to `chart.digest`, and `approved.version` equal to that
-   version), and the rollout ConfigMap (`rollout.namespace`/`rollout.name`, defaults `krateo-system` and
-   `blueprint-rollout`) must hold `<name>.tested-contract` `v2` and a `<name>.tested-digest` equal to the approved digest.
-   The rollout ConfigMap is read only for an opted-in record. A record without the key is checked for item 1 only.
 
-The refusals (each is one message; the first three apply to every blueprint, the last two to an opted-in one):
+Only the record is checked; the opt-in plays no part here. The refusals, each one message:
 
 ```text
 blueprint-contract: the blueprint record <record namespace>/<prefix><name> does not exist.
 blueprint-contract: the record names chart <record chart.url>, not the <installed chart> this CompositionDefinition installs.
 blueprint-contract: the record names chart version <record chart.version>, not the <installed version> this CompositionDefinition installs.
-blueprint-contract: the blueprint record <record namespace>/<prefix><name> has opted in to the contract (contract.version v2) and must be approved for version <installed version> before it is registered.
-blueprint-contract: the sandbox test did not prove the contract for the approved version of <name>: <rollout namespace>/<rollout name> must hold <name>.tested-contract v2 and a <name>.tested-digest equal to the approved digest.
 ```
 
 The record is found by listing the ConfigMaps of one namespace and filtering by name (a plain get fails when the object
-is missing, a list does not, so a missing one gets a message above). A missing rollout ConfigMap gives the last message,
-not an evaluation error. `descriptorNamespaces` limits the policy to the listed namespaces; empty means every namespace.
-
-**Opting in after an approval.** Rule 26 lets an approver set `contract.version` on an approved record without a
-re-approval, and rule 18 only looks at an approval being written. The registration policy is therefore the check that holds
-in that case: the `CompositionDefinition` of a blueprint that opted in after it was approved, and was not tested with the
-stamp, is refused (reported, in Audit) until a new test passes, which writes `tested-contract`.
+is missing, a list does not, so a missing one gets a message above). `descriptorNamespaces` limits the policy to the
+listed namespaces; empty means every namespace.
 
 ### Where the records live: `record.enabled`
 
@@ -170,8 +181,8 @@ wherever the records are local.
 
 **What the record check does not prove.** It ties the CompositionDefinition to the chart URL and version the record
 holds. It does not compare the descriptor with the chart, and it does not look at the descriptor at all: that is the
-sandbox's proof, tied to the digest by `tested-digest`. The record's `chart.digest` is compared only for an opted-in
-blueprint, against the approved digest (a CompositionDefinition names no digest).
+sandbox's proof, tied to the digest by `tested-digest`. The record's `chart.digest` is not compared either (a
+CompositionDefinition names no digest).
 
 **When an edit is noticed.** At the next write of the `CompositionDefinition`, or at the next background scan of
 Kyverno's reports controller, whichever comes first; never at the moment a descriptor or a record changes. The scan
@@ -221,20 +232,19 @@ The chart is a private package, installed in the namespace of the Kyverno instal
 
 ### What Kyverno must be allowed to do (RBAC)
 
-The registration policy evaluates `CompositionDefinition` objects and reads the record ConfigMap, and, for an opted-in
-blueprint, the rollout ConfigMap, so Kyverno's admission controller (at admission) and its reports controller (background
-scans) must read both. `rbac.aggregateToKyverno` (default `true`, and only with `record.enabled`) renders the grants, read
+The registration policy evaluates `CompositionDefinition` objects and reads the record ConfigMap, so Kyverno's admission
+controller (at admission) and its reports controller (background scans) must read both. `rbac.aggregateToKyverno` (default `true`, and only with `record.enabled`) renders the grants, read
 verbs only, never to a person or a group:
 
 * `compositiondefinitions.core.krateo.io` (`get`, `list`, `watch`): two ClusterRoles carrying
   `rbac.kyverno.io/aggregate-to-admission-controller` and `rbac.kyverno.io/aggregate-to-reports-controller`, so no
   service account is named and nothing is added to the Kyverno install values.
 * `configmaps` (`get`, `list`, `watch`): a Role and a RoleBinding named `krateo-blueprint-contract-registration` in the
-  record namespace and in the rollout namespace, binding the two Kyverno service accounts (`kyverno.admissionController`,
+  record namespace, binding the two Kyverno service accounts (`kyverno.admissionController`,
   `kyverno.reportsController`, in `kyverno.namespace`; defaults `kyverno-admission-controller`,
   `kyverno-reports-controller`, `kyverno`). There is **no cluster-wide ConfigMap grant** any more (the descriptor is no
   longer read), and `descriptorNamespaces` grants nothing. The record namespace must exist when the chart is installed (the
-  blueprint rollout chart creates it), and so must the rollout namespace.
+  blueprint rollout chart creates it).
 
 Turn the switch off only when the Kyverno install values carry the same grants. The descriptor policy and the sandbox
 policy read only the object they are given and need no grant.
@@ -244,21 +254,20 @@ policy read only the object they are given and need no grant.
 * `helm unittest blueprint-contract`: the three rendered policies and their webhook selectors (with and without
   `descriptorNamespaces` and `sandbox.enforce`), the registration policy and its switch `record.enabled`, the Kyverno
   grants and their switch, and the values schema.
-* `blueprint-contract/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against the policies as rendered, 96 runs of 63 cases.
+* `blueprint-contract/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against the policies as rendered, 90 runs of 57 cases.
   Every descriptor case runs twice with the same expected message: against the Audit policy in an ordinary namespace, and
   against the sandbox policy in a stamped one, so the two are shown to judge alike (a valid descriptor, as block YAML and as
   flow YAML, is admitted; a planted violation of each rule is refused with its exact message and id; malformed YAML is an
   evaluation error). Scope cases run against one policy: the sandbox policy denies in a stamped namespace and is out of scope
   in an unstamped one or one stamped with another value; the Audit policy is out of scope in a stamped namespace and still
   checks one stamped with another value. Registration: a matching record is admitted (also with `spec.chart` split into url
-  and repo); no record, a record in another namespace, another chart url or version are refused with the exact message; an
-  opted-in record is refused until it is approved for the installed version (approval missing, for another digest or for
-  another version) and until the rollout ConfigMap shows `tested-contract` `v2` for the approved digest (missing, empty,
-  another value, another digest, another blueprint's key, no rollout ConfigMap); a record in another namespace than the record namespace does not count; a record
-  without `contract.version`, or with a value other than `v2`, is checked for the record alone; an unlabelled
+  and repo); no record, a record in another namespace, another chart url or version are refused with the exact message; the
+  opt-in changes nothing (an opted-in record with no approval, an approval for another version or digest, or a record
+  without `contract.version` or with a value other than `v2`, is admitted when the record matches, and an opted-in record
+  naming another version is still refused by the record check); an unlabelled
   CompositionDefinition is out of scope. The script also checks that the rules are identical in the Audit and sandbox
   renders, that the descriptor and sandbox policies read nothing from the cluster and the registration policy reads only
-  the record namespace (a list) and the rollout ConfigMap (a get), that it contains no descriptor lookup, that
+  the record namespace (a list), never the rollout ConfigMap, that it contains no descriptor lookup, that
   `record.enabled=false` renders no registration policy and `sandbox.enforce=false` no sandbox policy, and that `Deny`
   changes each policy's `validationActions` and `failurePolicy` and nothing else.
 * The rule ids are tested from the other side in `blueprint-sandbox-runner` (`go test ./internal/reason`): the runner's list
@@ -269,7 +278,7 @@ policy read only the object they are given and need no grant.
 ## What is and is not proven
 
 Proven by these tests: the rendered policies and their scope; that the sandbox policy Denies with a stamp and does not
-without one; that the Audit and sandbox policies judge a descriptor identically; every registration outcome above; the
+without one; that the Audit and sandbox policies judge a descriptor identically; every registration outcome above (including that the opt-in is not asked for); the
 runner mapping of a refusal message to `install:contract:<id>`, the descriptor count and name checks (with fakes), and the
 `tested-contract` write-back and rule 18 (Kyverno CLI and, with the stub runner, a live kind run).
 

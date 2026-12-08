@@ -189,7 +189,7 @@ jobs:
       # Authoritative. blueprint-contract: strict lint (the chart version is a placeholder until release, so it is
       # substituted in a copy), and a render that yields exactly three ValidatingPolicies (the descriptor and registration
       # policies in Audit, the sandbox policy in Deny), the two aggregated read ClusterRoles for Kyverno, and the Role and
-      # RoleBinding for ConfigMap reads in each of the record and rollout namespaces, never a ClusterRoleBinding.
+      # RoleBinding for ConfigMap reads in the record namespace, never a ClusterRoleBinding.
       - name: blueprint-contract helm lint --strict and render
         run: |
           set -euo pipefail
@@ -198,11 +198,11 @@ jobs:
           sed -i 's/CHART_VERSION/0.0.0-ci/' "$RUNNER_TEMP/blueprint-contract/Chart.yaml"
           helm lint --strict "$RUNNER_TEMP/blueprint-contract"
           helm template blueprint-contract "$RUNNER_TEMP/blueprint-contract" > "$RUNNER_TEMP/blueprint-contract.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-contract.yaml")" = 9 ]
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-contract.yaml")" = 7 ]
           [ "$(grep -cx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-contract.yaml")" = 3 ]
           [ "$(grep -cx 'kind: ClusterRole' "$RUNNER_TEMP/blueprint-contract.yaml")" = 2 ]
-          [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-contract.yaml")" = 2 ]
-          [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-contract.yaml")" = 2 ]
+          [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-contract.yaml")" = 1 ]
+          [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-contract.yaml")" = 1 ]
           [ "$(grep -cx '  validationActions: \["Audit"\]' "$RUNNER_TEMP/blueprint-contract.yaml")" = 2 ]
           [ "$(grep -cx '  validationActions: \[Deny\]' "$RUNNER_TEMP/blueprint-contract.yaml")" = 1 ]
           if grep -qE '^kind: ClusterRoleBinding$' "$RUNNER_TEMP/blueprint-contract.yaml"; then echo "::error::blueprint-contract must not bind a ClusterRole"; exit 1; fi

@@ -2,9 +2,9 @@ suite: blueprint-contract Kyverno grants
 templates:
   - templates/rbac.yaml
 tests:
-  - it: by default renders two aggregated ClusterRoles, for the admission and reports controllers, and a read Role and RoleBinding in each of the record and rollout namespaces
+  - it: by default renders two aggregated ClusterRoles, for the admission and reports controllers, and a read Role and RoleBinding in the record namespace
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 4}
       - isKind: {of: ClusterRole}
         documentIndex: 0
       - isKind: {of: ClusterRole}
@@ -37,7 +37,7 @@ tests:
               verbs: [get, list, watch]
         documentIndex: 1
 
-  - it: a read-only Role and a RoleBinding to the two Kyverno service accounts, in the record namespace then the rollout namespace
+  - it: a read-only Role and a RoleBinding to the two Kyverno service accounts, in the record namespace
     asserts:
       - isKind: {of: Role}
         documentIndex: 2
@@ -62,37 +62,22 @@ tests:
               name: kyverno-reports-controller
               namespace: kyverno
         documentIndex: 3
-      - isKind: {of: Role}
-        documentIndex: 4
-      - equal: {path: metadata.namespace, value: krateo-system}
-        documentIndex: 4
-      - isKind: {of: RoleBinding}
-        documentIndex: 5
-      - equal: {path: metadata.namespace, value: krateo-system}
-        documentIndex: 5
 
   - it: descriptorNamespaces grants nothing (the registration policy reads no descriptor)
     set:
       descriptorNamespaces: [krateo-system, team-a]
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 4}
 
-  - it: the namespaces follow record.namespace and rollout.namespace, once each
+  - it: the Role follows record.namespace and no other namespace is granted
     set:
       record.namespace: recs
-      rollout.namespace: ops
-    asserts:
-      - hasDocuments: {count: 6}
-      - equal: {path: metadata.namespace, value: recs}
-        documentIndex: 2
-      - equal: {path: metadata.namespace, value: ops}
-        documentIndex: 4
-
-  - it: a record namespace that is also the rollout namespace is rendered once
-    set:
-      rollout.namespace: krateo-blueprint-records
     asserts:
       - hasDocuments: {count: 4}
+      - equal: {path: metadata.namespace, value: recs}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: recs}
+        documentIndex: 3
 
   - it: renders nothing when the switch is off
     set:

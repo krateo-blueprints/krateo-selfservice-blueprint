@@ -73,7 +73,7 @@
         "aggregateToKyverno": {
           "type": "boolean",
           "title": "Aggregate read grants into Kyverno",
-          "description": "Render the grants Kyverno's admission and reports controllers need for the registration policy: read of CompositionDefinitions (ClusterRoles Kyverno aggregates) and of ConfigMaps in the record and rollout namespaces (Roles and RoleBindings). Nothing is rendered when record.enabled is false. Turn off when the Kyverno install values carry them.",
+          "description": "Render the grants Kyverno's admission and reports controllers need for the registration policy: read of CompositionDefinitions (ClusterRoles Kyverno aggregates) and of ConfigMaps in the record namespace (a Role and a RoleBinding). Nothing is rendered when record.enabled is false. Turn off when the Kyverno install values carry them.",
           "default": true
         }
       }
@@ -93,7 +93,7 @@
     "kyverno": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Kyverno controllers' service accounts (bound in the record and rollout namespaces).",
+      "description": "Kyverno controllers' service accounts (bound in the record namespace).",
       "properties": {
         "namespace": {
           "type": "string",
@@ -152,27 +152,6 @@
           "default": true,
           "title": "Enforce the contract in the sandbox",
           "description": "Render the Deny policy for stamped run namespaces, and make the Audit descriptor policy leave those namespaces to it. Turn off to render neither."
-        }
-      }
-    },
-    "rollout": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "The blueprint rollout ConfigMap the registration policy reads tested-contract and tested-digest from (the blueprint rollout chart's config.namespace and config.name).",
-      "properties": {
-        "namespace": {
-          "type": "string",
-          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
-          "maxLength": 63,
-          "default": "krateo-system",
-          "title": "Rollout namespace"
-        },
-        "name": {
-          "type": "string",
-          "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
-          "maxLength": 253,
-          "default": "blueprint-rollout",
-          "title": "Rollout ConfigMap"
         }
       }
     }

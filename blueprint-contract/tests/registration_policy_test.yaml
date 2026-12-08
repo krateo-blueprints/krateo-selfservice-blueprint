@@ -64,56 +64,19 @@ tests:
           path: spec.variables[?(@.name == "recordName")].expression
           value: "'rec-' + object.metadata.name"
 
-  - it: reads the rollout ConfigMap only for an opted-in record, from the configured namespace and name
-    set:
-      rollout.namespace: ops
-      rollout.name: rollout-cm
+  - it: reads nothing but the record namespace, and asks nothing about the contract (the proof is enforced at Approve)
     asserts:
-      - equal:
-          path: spec.variables[?(@.name == "rollout")].expression
-          value: "variables.optedIn ? dyn(resource.Get('v1', 'configmaps', 'ops', 'rollout-cm')) : null"
+      - notExists: {path: 'spec.variables[?(@.name == "optedIn")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "approved")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "rollout")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "proven")]'}
 
-  - it: opted in means the record says contract.version v2
+  - it: has the three record checks only, and no shared descriptor rule
     asserts:
-      - equal:
-          path: spec.variables[?(@.name == "optedIn")].expression
-          value: "variables.record[?'contract.version'].orValue('') == 'v2'"
-
-  - it: has five checks, record first then the opt-in ones, and no shared descriptor rule
-    asserts:
-      - lengthEqual: {path: spec.validations, count: 5}
+      - lengthEqual: {path: spec.validations, count: 3}
       - matchRegex: {path: "spec.validations[0].messageExpression", pattern: "blueprint record .* does not exist"}
       - matchRegex: {path: "spec.validations[1].messageExpression", pattern: "names chart "}
       - matchRegex: {path: "spec.validations[2].messageExpression", pattern: "names chart version"}
-      - matchRegex: {path: "spec.validations[3].messageExpression", pattern: "has opted in to the contract .* must be approved for version"}
-      - matchRegex: {path: "spec.validations[4].messageExpression", pattern: "the sandbox test did not prove the contract"}
-
-  - it: the opt-in checks are skipped without a record or without the opt-in, and the proof is judged only for an approved record
-    asserts:
-      - equal:
-          path: spec.validations[3].expression
-          value: "variables.records.size() != 1 || !variables.optedIn || variables.approved"
-      - equal:
-          path: spec.validations[4].expression
-          value: "variables.records.size() != 1 || !variables.optedIn || !variables.approved || variables.proven"
-
-  - it: approved means the record's approved.version is the installed version and approved.digest is its chart.digest
-    asserts:
-      - matchRegex:
-          path: spec.variables[?(@.name == "approved")].expression
-          pattern: "approved.version.*== variables.version"
-      - matchRegex:
-          path: spec.variables[?(@.name == "approved")].expression
-          pattern: "approved.digest.*== variables.record\\[\\?'chart.digest'\\]"
-
-  - it: proven means tested-contract v2 and a tested-digest equal to the approved digest, read from the rollout ConfigMap
-    asserts:
-      - matchRegex:
-          path: spec.variables[?(@.name == "proven")].expression
-          pattern: "\\.tested-contract'\\]\\.orValue\\(''\\) == 'v2'"
-      - matchRegex:
-          path: spec.variables[?(@.name == "proven")].expression
-          pattern: "\\.tested-digest'\\]\\.orValue\\(''\\) == variables.record\\[\\?'approved.digest'\\]"
 
   - it: Deny switches the action and fails closed, nothing else
     set:
