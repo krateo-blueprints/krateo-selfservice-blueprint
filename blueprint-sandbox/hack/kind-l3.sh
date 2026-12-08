@@ -357,10 +357,13 @@ R[lnosec]=$RID; Z=$RID
 waitFor 150 k -n $VNS get job "sandbox-verdict-$Z" && pass "the verdict Job sandbox-verdict-$Z was generated" || fail "no verdict Job"
 # the pods of this run's verdict Job only (the verdict pods of the four earlier runs are still there, Completed)
 vstate() { k -n $VNS get pod -l "job-name=sandbox-verdict-$Z" -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null; }
-vstuck() { [ "$(vstate)" = CreateContainerConfigError ]; }
+vstuck() { [ "$(vstate)" = ContainerCreating ]; }
 waitFor 60 vstuck
-expect "$(vstate)" CreateContainerConfigError "the verdict pod is stuck in CreateContainerConfigError: its Secret volume source cannot be mounted"
-echo "      pod message: $(k -n $VNS get pod -l "job-name=sandbox-verdict-$Z" -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.message}' 2>&1 | cut -c1-200)"
+# A Secret VOLUME that does not exist keeps the container in ContainerCreating (FailedMount events); CreateContainerConfigError is
+# what a missing secretKeyRef env var gives, which this Job does not use.
+expect "$(vstate)" ContainerCreating "the verdict pod never starts: it is held in ContainerCreating"
+waitFor 60 filled k -n $VNS get events --field-selector reason=FailedMount -o name
+contains "$(k -n $VNS get events --field-selector reason=FailedMount -o jsonpath='{.items[*].message}' 2>&1)" 'secret "clickhouse-sandbox-endpoint" not found' "  the kubelet reports FailedMount: secret clickhouse-sandbox-endpoint not found"
 expect "$(k -n $VNS get pod -l "job-name=sandbox-verdict-$Z" -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" Pending "  and it stays Pending"
 T0=$(date +%s)
 waitFor 300 filled lt lnosec; L=$(lt lnosec); T1=$(date +%s)
