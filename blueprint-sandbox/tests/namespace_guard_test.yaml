@@ -37,6 +37,15 @@ tests:
           path: spec.validations[1].message
           value: "blueprint-sandbox: the chart digest of a run namespace is fixed when it is created."
 
+  - it: protects the contract stamp label, so only the platform can opt a namespace in or out of the contract check
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedNew")].expression
+          pattern: 'krateo.io/contract-version'
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedOld")].expression
+          pattern: 'krateo.io/contract-version'
+
   - it: lets only Kyverno's background and cleanup controllers through
     set:
       backgroundController.namespace: kv

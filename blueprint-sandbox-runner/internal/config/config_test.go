@@ -117,3 +117,25 @@ func TestLoadMeteringAndDeclared(t *testing.T) {
 		t.Error("an oversize declared must be refused")
 	}
 }
+
+func TestContractVersion(t *testing.T) {
+	c, err := load(goodEnv())
+	if err != nil || c.ContractVersion != "" {
+		t.Fatalf("absent: %q %v", c.ContractVersion, err)
+	}
+	env := goodEnv()
+	env["CONTRACT_VERSION"] = ""
+	if c, err = load(env); err != nil || c.ContractVersion != "" {
+		t.Fatalf("empty: %q %v", c.ContractVersion, err)
+	}
+	env["CONTRACT_VERSION"] = "v2"
+	if c, err = load(env); err != nil || c.ContractVersion != "v2" {
+		t.Fatalf("v2: %q %v", c.ContractVersion, err)
+	}
+	for _, bad := range []string{"v1", "V2", "true", "v2 "} {
+		env["CONTRACT_VERSION"] = bad
+		if _, err = load(env); err == nil || !strings.Contains(err.Error(), "CONTRACT_VERSION must be v2 or empty") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The first layer, live, on a disposable local kind cluster: Kyverno chart 3.9.2, blueprint-rollout 0.2.89 from the
-# registry (its two guards), and this chart from the working tree, with the stub runner.
+# The first layer, live, on a disposable local kind cluster: Kyverno chart 3.9.2, blueprint-rollout and this chart, both
+# from the working tree (the rollout guards carry rule 18's contract check and the platform-only tested-contract key),
+# with the stub runner.
 #
 #   usage: SCRATCH=<empty dir for the kubeconfig> ~/krateo/heavy.sh bash hack/kind-l1.sh
 #
@@ -48,6 +49,7 @@ trap cleanup EXIT
 command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null || { echo "need kind, helm and kubectl"; exit 2; }
 S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
 cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
+cp -R "$HERE/../blueprint-rollout" "$S/rollout"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/rollout/Chart.yaml"
 RID_OF() { A -n krateo-sandbox get cm "run-$1" -o jsonpath='{.metadata.uid}' 2>/dev/null | tr -d - | cut -c1-12 | sed 's/^/r/'; }
 sbx() { h upgrade --install blueprint-sandbox "$S/chart" -n kyverno --wait "$@" > "$S/sbx.log" 2>&1 || { tail -5 "$S/sbx.log"; return 1; }; }
 # record NAME: register and validate a blueprint record as admin-a (what the portal's Register and Validate steps write)
@@ -60,6 +62,7 @@ data: {registered.by: admin-a, registered.at: "2026-12-05T08:00:00Z", chart.url:
 YAML
   A -n krateo-blueprint-records patch cm "blueprint-record-$1" --type merge -p '{"data":{"validated.version":"1.0.0","validated.digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","validated.by":"admin-a","validated.at":"2026-12-05T08:01:00Z"}}' >/dev/null
 }
+rolloutHas() { k -n krateo-system get cm blueprint-rollout -o json | python3 -c "import json,sys;print('yes' if sys.argv[1] in json.load(sys.stdin).get('data',{}) else 'no')" "$1"; }
 lastcol() { rollout "$1" | cut -d';' -f2; }
 rollout() { k -n krateo-system get cm blueprint-rollout --show-managed-fields -o json | python3 -c "import json,sys;print(json.load(sys.stdin).get('data',{}).get(sys.argv[1],''))" "$1"; }
 runs_left() { k get ns -o name | grep -c '^namespace/bp-sbx-' ; }
@@ -96,8 +99,8 @@ kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2 (app $(k -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://'))" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
 kyverno_ready || exit 1
-h upgrade --install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-rollout --version 0.2.89 -n kyverno --wait > "$S/rollout.log" 2>&1 \
-  && pass "blueprint-rollout 0.2.89 from the registry" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
+h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait > "$S/rollout.log" 2>&1 \
+  && pass "blueprint-rollout (working tree)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
 k create ns krateo-system >/dev/null 2>&1; k -n krateo-system create cm blueprint-rollout >/dev/null
 sbx --set ttl=3h --set runner.sleepSeconds=6 --set teardownSchedule="*/1 * * * *" && pass "blueprint-sandbox (working tree) installed" || { fail "sandbox install"; exit 1; }
 # A policy is in force when its webhook refuses what it must, not when its object exists: wait for the first planted refusal
@@ -246,7 +249,7 @@ LT=$(rollout web.last-test)
 case "$LT" in "Passed;$RID;20"*Z) pass "web.last-test = $LT";; *) fail "web.last-test = '$LT'";; esac
 expect "$(rollout web.tested-digest)" sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "web.tested-digest is the digest stamped on the run namespace"
 expect "$(rollout other.stage)" platform "another blueprint's key survived the write"
-o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;2026-12-05T00:00:00Z"}}' 2>&1); contains "$o" "blueprint-rollout: web: last-test and tested-digest are written by the platform only." "an approver cannot write last-test (the guard refuses)"
+o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;2026-12-05T00:00:00Z"}}' 2>&1); contains "$o" "blueprint-rollout: web: last-test, tested-digest and tested-contract are written by the platform only." "an approver cannot write last-test (the guard refuses)"
 o=$(k -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.tested-digest":"sha256:evil"}}' 2>&1); contains "$o" "written by the platform only" "cluster-admin cannot write tested-digest"
 o=$(k --as=system:serviceaccount:krateo-sandbox:sandbox-runner -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Passed;forged;x"}}' 2>&1); contains "$o" "forbidden" "the runner service account cannot write the rollout ConfigMap"
 expect "$(rollout web.last-test)" "$LT" "last-test is unchanged after the forgeries"
@@ -302,6 +305,55 @@ case "$(rollout vfail.last-test)" in "Failed;"*";verdict:fail") pass "vfail.last
 waitFor 150 eq 0 runs_left && pass "both runs were torn down" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"
 
 LTF2=$(rollout web-fail.last-test); case "$LTF2" in "Failed;"*";install:helm-failed") pass "web-fail.last-test is unchanged after the forgery attempts";; *) fail "web-fail.last-test = '$LTF2'";; esac
+
+step "8b. The contract stamp, tested-contract, and rule 18 (a blueprint that opted in with contract.version v2)"
+sbx --set ttl=3h --set runner.sleepSeconds=6 --set stubVerdict=pass --set teardownSchedule="*/1 * * * *" && pass "upgraded: stub verdict pass again" || fail "upgrade"
+for b in cweb cplain cweb-fail; do record "$b"; done
+for b in cweb cweb-fail; do A -n krateo-blueprint-records patch cm "blueprint-record-$b" --type merge -p '{"data":{"contract.version":"v2"}}' >/dev/null && pass "blueprint-record-$b opted in (contract.version v2)"; done
+for b in cweb cplain cweb-fail; do A -n krateo-sandbox create cm "run-$b" --from-literal=blueprint=$b >/dev/null; done
+RC=$(RID_OF cweb); RP2=$(RID_OF cplain); RF=$(RID_OF cweb-fail)
+waitFor 60 k get ns "bp-sbx-$RC" && waitFor 60 k get ns "bp-sbx-$RP2" && waitFor 60 k get ns "bp-sbx-$RF" && pass "three run namespaces generated" || fail "run namespaces missing"
+expect "$(k -n krateo-sandbox get cm run-cweb -o jsonpath='{.metadata.annotations.krateo\.io/chart-contract}')" v2 "the request of the opted-in blueprint carries krateo.io/chart-contract v2 (stamped from its record)"
+expect "$(k -n krateo-sandbox get cm run-cplain -o jsonpath='{.metadata.annotations.krateo\.io/chart-contract}')" "" "the request of a blueprint that has not opted in carries it empty"
+expect "$(k get ns "bp-sbx-$RC" -o jsonpath='{.metadata.labels.krateo\.io/contract-version}')" v2 "the opted-in run namespace carries the contract stamp, label krateo.io/contract-version=v2"
+expect "$(k get ns "bp-sbx-$RF" -o jsonpath='{.metadata.labels.krateo\.io/contract-version}')" v2 "so does the other opted-in blueprint's"
+expect "$(k get ns "bp-sbx-$RP2" -o json | python3 -c 'import json,sys;print("krateo.io/contract-version" in json.load(sys.stdin)["metadata"].get("labels",{}))')" False "a run namespace of a blueprint that has not opted in carries no stamp"
+# The stamp is unforgeable like the others.
+k create ns team-b >/dev/null 2>&1
+o=$(k label ns team-b krateo.io/contract-version=v2 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot stamp another namespace with the contract stamp"
+o=$(k label ns "bp-sbx-$RP2" krateo.io/contract-version=v2 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot opt a run namespace in"
+o=$(k label ns "bp-sbx-$RC" krateo.io/contract-version- 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot take a run out of the check"
+o=$(k label ns "bp-sbx-$RC" krateo.io/contract-version=v3 --overwrite 2>&1); contains "$o" "set by the platform only" "nor change its value"
+o=$(printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: lookalike2, labels: {krateo.io/contract-version: v2}}\n' | k create -f - 2>&1); contains "$o" "set by the platform only" "nor create a namespace that carries it"
+o=$(A label ns team-b krateo.io/contract-version=v2 2>&1); contains "$o" "forbidden" "an approver cannot touch a namespace at all (RBAC)"
+k delete ns team-b >/dev/null 2>&1
+for b in cweb cplain cweb-fail; do waitFor 90 filled rollout $b.last-test; done
+case "$(rollout cweb.last-test)" in "Passed;$RC;20"*Z) pass "cweb.last-test = $(rollout cweb.last-test)";; *) fail "cweb.last-test = '$(rollout cweb.last-test)'";; esac
+expect "$(rollout cweb.tested-contract)" v2 "a stamped run that passed writes cweb.tested-contract v2, in the same patch as last-test"
+case "$(rollout cplain.last-test)" in "Passed;$RP2;20"*Z) pass "cplain.last-test = $(rollout cplain.last-test)";; *) fail "cplain.last-test = '$(rollout cplain.last-test)'";; esac
+expect "$(rolloutHas cplain.tested-contract)" no "a run without the stamp writes no tested-contract (nothing changes for a blueprint that has not opted in)"
+case "$(rollout cweb-fail.last-test)" in "Failed;"*";install:helm-failed") pass "cweb-fail.last-test = $(rollout cweb-fail.last-test)";; *) fail "cweb-fail.last-test = '$(rollout cweb-fail.last-test)'";; esac
+expect "$(rolloutHas cweb-fail.tested-contract)/$(rollout cweb-fail.tested-contract)" "yes/" "a stamped run that failed writes tested-contract as the empty string"
+# Only the platform writes the key.
+o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"cplain.tested-contract":"v2"}}' 2>&1); contains "$o" "blueprint-rollout: cplain: last-test, tested-digest and tested-contract are written by the platform only." "an approver cannot write tested-contract"
+o=$(k -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"cweb-fail.tested-contract":"v2"}}' 2>&1); contains "$o" "written by the platform only" "cluster-admin cannot forge a pass over a cleared tested-contract"
+o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"cweb.tested-contract":""}}' 2>&1); contains "$o" "written by the platform only" "an approver cannot clear it either"
+expect "$(rollout cweb.tested-contract)" v2 "tested-contract is unchanged after the forgeries"
+# Rule 18 of the record guard: an approval for an opted-in blueprint also needs tested-contract v2.
+APPC='{"data":{"approved.by":"admin-b","approved.at":"2026-12-05T09:00:00Z","approved.version":"1.0.0","approved.digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+o=$(B -n krateo-blueprint-records patch cm blueprint-record-cweb-fail --type merge -p "$APPC" 2>&1); contains "$o" "the sandbox test has not passed for this digest" "rule 18: an opted-in blueprint whose test failed is told the test did not pass (the first message)"
+A -n krateo-blueprint-records patch cm blueprint-record-cplain --type merge -p '{"data":{"contract.version":"v2"}}' >/dev/null && pass "cplain opts in after its run (an approver may set contract.version at any time)"
+o=$(B -n krateo-blueprint-records patch cm blueprint-record-cplain --type merge -p "$APPC" 2>&1); contains "$o" "blueprint-rollout: cplain: this blueprint has opted in to the blueprint contract (contract.version v2) and the sandbox test did not prove it for this digest (tested-contract v2 is required)." "rule 18: Passed and the right digest are not enough for an opted-in blueprint without tested-contract v2"
+o=$(B -n krateo-blueprint-records patch cm blueprint-record-cweb --type merge -p "$APPC" 2>&1); contains "$o" "patched" "rule 18: the opted-in blueprint with a stamped pass and tested-contract v2 is approved"
+# A new test that fails must clear the old proof. cweb is approved, so a new run of it is allowed once the first is torn down.
+waitFor 150 eq 0 runs_left && pass "the first contract runs were torn down" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"
+sbx --set ttl=3h --set runner.sleepSeconds=6 --set stubVerdict=fail --set teardownSchedule="*/1 * * * *" && pass "upgraded: stub verdict fail"
+A -n krateo-sandbox create cm run-cweb --from-literal=blueprint=cweb >/dev/null
+RC2=$(RID_OF cweb); [ -n "$RC2" ] && [ "$RC2" != "$RC" ] && pass "a second run of cweb ($RC2)" || fail "no second run of cweb"
+waitFor 90 eq "$RC2" lastcol cweb.last-test && pass "its result replaced the first (last-test names $RC2)" || fail "the second result was not written"
+case "$(rollout cweb.last-test)" in "Failed;$RC2;"*";verdict:fail") pass "cweb.last-test = $(rollout cweb.last-test)";; *) fail "cweb.last-test = '$(rollout cweb.last-test)'";; esac
+expect "$(rolloutHas cweb.tested-contract)/$(rollout cweb.tested-contract)" "yes/" "the failed run cleared tested-contract: an earlier pass cannot outlive a new test"
+waitFor 150 eq 0 runs_left && pass "the contract runs were torn down" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"
 step "9. The TTL alone removes a run whose teardown never fires"
 sbx --set ttl=2m --set runner.sleepSeconds=6 --set stubVerdict=pass --set teardownSchedule="0 0 1 1 *" && pass "upgraded: TTL 2m, teardown schedule disabled"
 A -n krateo-sandbox create cm run-ttlbp --from-literal=blueprint=ttlbp >/dev/null

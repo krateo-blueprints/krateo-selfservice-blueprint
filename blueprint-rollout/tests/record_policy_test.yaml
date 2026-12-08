@@ -48,6 +48,27 @@ tests:
           path: spec.variables[?(@.name == "tested")].expression
           pattern: 'tested-digest'
 
+  - it: rule 18 also needs tested-contract v2, read from the same ConfigMap, only for a record that has opted in
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractTested")].expression
+          pattern: 'variables\.new\["contract\.version"\] != "v2" \? true'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractTested")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "krateo-system", "blueprint-rollout"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractTested")].expression
+          pattern: '"\.tested-contract"\) in cfg\.data && string\(cfg\.data\[variables\.name \+ "\.tested-contract"\]\) == "v2"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'variables\.tested && !variables\.contractTested'
+
+  - it: the contract refusal is rule 18's second message, reported only after the sandbox test itself is satisfied
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '"18\\u0001blueprint-rollout: " \+ variables\.name \+ ": this blueprint has opted in to the blueprint contract \(contract\.version v2\) and the sandbox test did not prove it for this digest \(tested-contract v2 is required\)\."'
+
   - it: has no reserved name by default
     asserts:
       - matchRegex:
@@ -106,6 +127,9 @@ tests:
           value: has(request.userInfo.groups) && ["ops"].exists(g, g in request.userInfo.groups)
       - matchRegex:
           path: spec.variables[?(@.name == "tested")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "platform-config", "rollout"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractTested")].expression
           pattern: 'resource\.Get\("v1", "configmaps", "platform-config", "rollout"\)'
 
   - it: creates no RBAC and only the policy from this template

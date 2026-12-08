@@ -3,12 +3,18 @@ The write-back (docs/blueprint-sandbox.md, "The result").
 
 A MutatingPolicy with mutateExisting. Trigger: a status update of a runner Job in {{ .Values.sandboxNamespace }} that carries the run
 labels and has reached Complete or Failed. Target: the ONE ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} (pinned by name).
-One patch writes both keys, <blueprint>.last-test and <blueprint>.tested-digest, and no other key. The write is
+One patch writes <blueprint>.last-test and <blueprint>.tested-digest, and, for a run whose namespace carries the
+contract stamp (label krateo.io/contract-version=v2), <blueprint>.tested-contract, and no other key. The write is
 made by Kyverno's background controller, the only identity the rollout guard lets write them.
 
   last-test      Passed;<runId>;<finishedAt>
                  Failed;<runId>;<finishedAt>;<reason>      (reason: docs/blueprint-sandbox.md, "Failed reasons")
   tested-digest  the krateo.io/chart-digest annotation of the run namespace
+  tested-contract  v2 when the run namespace carries the contract stamp and the result is Passed or Passed (install-only):
+                 the blueprint-contract chart's sandbox policy Denied no descriptor and the runner found exactly one.
+                 "" on every other result of a stamped run, so a pass of an earlier digest cannot outlive a new test.
+                 A run without the stamp does not write the key, except to clear one that is set (a blueprint that
+                 left the contract check must not keep an old pass).
 
 What it reads, and who wrote it: the Job's conditions (the Job controller), the run namespace's stamps (the
 background controller, protected by krateo-sandbox-namespace), and the verdict. The only value the runner supplies
@@ -46,7 +52,8 @@ metadata:
   annotations:
     policies.kyverno.io/title: Sandbox write-back
     policies.kyverno.io/description: >-
-      When a runner Job ends, writes the blueprint's last-test and tested-digest to the rollout ConfigMap.
+      When a runner Job ends, writes the blueprint's last-test and tested-digest (and tested-contract, for a run
+      under the contract check) to the rollout ConfigMap.
 spec:
   evaluation:
     mutateExisting:
@@ -118,6 +125,19 @@ spec:
     - name: finishedAt
       expression: >-
         size(variables.ended) > 0 ? string(variables.ended[0].?lastTransitionTime.orValue("")) : ""
+    # The contract stamp of the run namespace (v2, or ""), set by the run policy and protected by the namespace guard.
+    - name: contract
+      expression: >-
+        variables.runMatches && variables.runNamespace.?metadata.labels[?"krateo.io/contract-version"].orValue("") == "v2" ? "v2" : ""
+    # The rollout ConfigMap as it is now: the first result of a run wins (real mode), and a tested-contract that is still
+    # set is cleared by a run without the stamp.
+    - name: rollout
+      expression: >-
+        dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }}))
+    - name: staleContract
+      expression: >-
+        variables.rollout != null && has(variables.rollout.data)
+        && variables.rollout.data[?variables.blueprint + ".tested-contract"].orValue("") != ""
 {{- if $real }}
     # The runner Job of this run, and how it ended.
     - name: runnerJob
@@ -181,9 +201,6 @@ spec:
         ? (variables.metering == "host" ? "Passed (install-only);" : "Passed;") + variables.runId + ";" + variables.finishedAt
         : "Failed;" + variables.runId + ";" + variables.finishedAt + ";" + variables.reason
     # The first result of a run wins.
-    - name: rollout
-      expression: >-
-        dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }}))
     - name: alreadyWritten
       expression: >-
         variables.rollout != null && has(variables.rollout.data)
@@ -227,15 +244,31 @@ spec:
       expression: >-
         variables.runMatches && variables.digest != "" && variables.finishedAt != ""
 {{- end }}
+    # tested-contract: v2 for a stamped run that passed, "" for any other result of a stamped run. Written for a stamped
+    # run, and for an unstamped one only to clear a value that is still set.
+    - name: writeContract
+      expression: >-
+        variables.contract == "v2" || variables.staleContract
+    - name: testedContract
+      expression: >-
+        variables.contract == "v2" && variables.passed ? "v2" : ""
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:
         expression: >-
           variables.write
-          ? Object{
-              data: {
-                variables.blueprint + ".last-test": variables.lastTest,
-                variables.blueprint + ".tested-digest": variables.digest
+          ? (variables.writeContract
+            ? Object{
+                data: {
+                  variables.blueprint + ".last-test": variables.lastTest,
+                  variables.blueprint + ".tested-digest": variables.digest,
+                  variables.blueprint + ".tested-contract": variables.testedContract
+                }
               }
-            }
+            : Object{
+                data: {
+                  variables.blueprint + ".last-test": variables.lastTest,
+                  variables.blueprint + ".tested-digest": variables.digest
+                }
+              })
           : Object{}

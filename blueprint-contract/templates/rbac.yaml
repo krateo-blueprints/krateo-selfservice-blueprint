@@ -1,20 +1,16 @@
 {{- /*
-Kyverno's controllers (rbac.aggregateToKyverno). The registration policy evaluates CompositionDefinitions and reads the
-descriptor ConfigMap of each, so the admission controller (at admission) and the reports controller (background
-scans) must read both. Read verbs only. Turn the switch off when the Kyverno install values carry the same grants.
-No grant is rendered to a person or a group.
+Kyverno's controllers (rbac.aggregateToKyverno). Only the registration policy needs a grant: it evaluates
+CompositionDefinitions and reads the blueprint record and the rollout ConfigMap, so the admission controller (at
+admission) and the reports controller (background scans) must read them. The two descriptor policies read only the
+object they are given. Read verbs only. Turn the switch off when the Kyverno install values carry the same grants.
+No grant is rendered to a person or a group. With record.enabled false the registration policy is not rendered and
+nothing here is.
 
 1. CompositionDefinitions: two ClusterRoles Kyverno aggregates into its own by label (no service account named).
-2. ConfigMaps, descriptorNamespaces empty: the same, for configmaps. THIS WIDENS KYVERNO TO A CLUSTER-WIDE CONFIGMAP READ
-   (Kyverno's default roles already read some ConfigMaps; this is all of them).
-3. ConfigMaps, descriptorNamespaces set: a Role and a RoleBinding in each listed namespace, and (record.enabled)
-   in the record namespace (the registration policy reads the blueprint record there), instead, bound to the two
-   named Kyverno service accounts (kyverno.*). Read in those namespaces only.
+2. ConfigMaps: a Role and a RoleBinding in the record namespace and in the rollout namespace, bound to the two named
+   Kyverno service accounts (kyverno.*). Read in those namespaces only; nothing cluster-wide.
 */}}
-{{- if .Values.rbac.aggregateToKyverno }}
-{{- $cluster := not .Values.descriptorNamespaces }}
-{{- /* The record namespace is read only when the registration policy reads records (record.enabled). */ -}}
-{{- $nss := ternary (concat .Values.descriptorNamespaces (list .Values.record.namespace) | uniq) .Values.descriptorNamespaces .Values.record.enabled }}
+{{- if and .Values.rbac.aggregateToKyverno .Values.record.enabled }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -25,11 +21,6 @@ rules:
   - apiGroups: [core.krateo.io]
     resources: [compositiondefinitions]
     verbs: [get, list, watch]
-{{- if $cluster }}
-  - apiGroups: [""]
-    resources: [configmaps]
-    verbs: [get, list, watch]
-{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -41,18 +32,12 @@ rules:
   - apiGroups: [core.krateo.io]
     resources: [compositiondefinitions]
     verbs: [get, list, watch]
-{{- if $cluster }}
-  - apiGroups: [""]
-    resources: [configmaps]
-    verbs: [get, list, watch]
-{{- end }}
-{{- if .Values.descriptorNamespaces }}
-{{- range $nss }}
+{{- range (list .Values.record.namespace .Values.rollout.namespace | uniq) }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: krateo-blueprint-contract-descriptors
+  name: krateo-blueprint-contract-registration
   namespace: {{ . }}
 rules:
   - apiGroups: [""]
@@ -62,12 +47,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: krateo-blueprint-contract-descriptors
+  name: krateo-blueprint-contract-registration
   namespace: {{ . }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: krateo-blueprint-contract-descriptors
+  name: krateo-blueprint-contract-registration
 subjects:
   - kind: ServiceAccount
     name: {{ $.Values.kyverno.admissionController }}
@@ -75,6 +60,5 @@ subjects:
   - kind: ServiceAccount
     name: {{ $.Values.kyverno.reportsController }}
     namespace: {{ $.Values.kyverno.namespace }}
-{{- end }}
 {{- end }}
 {{- end }}

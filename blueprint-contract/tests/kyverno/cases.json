@@ -79,19 +79,21 @@
   }
  },
  "messages": {
-  "parse": "blueprint-contract: blueprintContract.yaml must be present and be one YAML mapping (the contract).",
-  "version": "blueprint-contract: the contract version must be v2.",
-  "sections": "blueprint-contract: every contract section must be present: version, blueprint, identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing.",
-  "roles": "blueprint-contract: roleMapping needs at least one entry, each with a nativeRole and a cmpRole that is a predefined role (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader) or a capability this descriptor declares.",
-  "caps": "blueprint-contract: capabilities needs at least one entry, and a capability's aggregateTo may name only the predefined roles (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader).",
-  "queue": "blueprint-contract: ticketing.routing.queue is required, so that no ticket lands unrouted.",
-  "usage": "blueprint-contract: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity.",
-  "health": "blueprint-contract: a health source of type endpoint needs an https:// endpoint.",
-  "missing": "blueprint-contract: the descriptor ConfigMap krateo-system/demo-blueprint-descriptor does not exist.",
-  "unlabelled": "blueprint-contract: the descriptor ConfigMap krateo-system/demo-blueprint-descriptor must carry the label krateo.io/blueprint-descriptor=true.",
+  "parse": "blueprint-contract[parse]: blueprintContract.yaml must be present and be one YAML mapping (the contract).",
+  "version": "blueprint-contract[version-v2]: the contract version must be v2.",
+  "sections": "blueprint-contract[sections-missing]: every contract section must be present: version, blueprint, identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing.",
+  "roles": "blueprint-contract[rolemapping]: roleMapping needs at least one entry, each with a nativeRole and a cmpRole that is a predefined role (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader) or a capability this descriptor declares.",
+  "caps": "blueprint-contract[capabilities]: capabilities needs at least one entry, and a capability's aggregateTo may name only the predefined roles (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader).",
+  "queue": "blueprint-contract[ticketing-queue]: ticketing.routing.queue is required, so that no ticket lands unrouted.",
+  "usage": "blueprint-contract[usage-metrics]: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity.",
+  "health": "blueprint-contract[health-https]: a health source of type endpoint needs an https:// endpoint.",
   "norecord": "blueprint-contract: the blueprint record krateo-blueprint-records/blueprint-record-demo does not exist.",
   "url": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/other, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs.",
-  "version-rec": "blueprint-contract: the record names chart version 0.9.0, not the 1.0.0 this CompositionDefinition installs."
+  "version-rec": "blueprint-contract: the record names chart version 0.9.0, not the 1.0.0 this CompositionDefinition installs.",
+  "notapproved": "blueprint-contract: the blueprint record krateo-blueprint-records/blueprint-record-demo has opted in to the contract (contract.version v2) and must be approved for version 1.0.0 before it is registered.",
+  "unproven": "blueprint-contract: the sandbox test did not prove the contract for the approved version of demo: krateo-system/blueprint-rollout must hold demo.tested-contract v2 and a demo.tested-digest equal to the approved digest.",
+  "version-cd": "blueprint-contract: the record names chart version 1.0.0, not the 2.0.0 this CompositionDefinition installs.",
+  "url-split": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs."
  },
  "cases": [
   {
@@ -421,7 +423,44 @@
    "raw": "version: [v2\n"
   },
   {
-   "name": "registration: good CD, good descriptor, matching record",
+   "name": "scope: the Audit policy leaves a stamped run namespace to the sandbox policy",
+   "only": "descriptor",
+   "ns": "stamped",
+   "result": "skip",
+   "set": {
+    "version": "v1"
+   }
+  },
+  {
+   "name": "scope: the sandbox policy does not evaluate a namespace without the stamp",
+   "only": "sandbox",
+   "ns": "plain",
+   "result": "skip",
+   "set": {
+    "version": "v1"
+   }
+  },
+  {
+   "name": "scope: the sandbox policy does not evaluate a namespace that carries another stamp value",
+   "only": "sandbox",
+   "ns": "stamped-other",
+   "result": "skip",
+   "set": {
+    "version": "v1"
+   }
+  },
+  {
+   "name": "scope: the Audit policy still evaluates a namespace with another stamp value",
+   "only": "descriptor",
+   "ns": "stamped-other",
+   "result": "fail",
+   "msg": "version",
+   "set": {
+    "version": "v1"
+   }
+  },
+  {
+   "name": "registration: good CD, matching record, no opt-in",
    "policy": "registration",
    "result": "pass",
    "labels": {
@@ -445,7 +484,6 @@
    "policy": "registration",
    "result": "skip",
    "labels": {},
-   "d": null,
    "rec": null
   },
   {
@@ -455,7 +493,6 @@
    "labels": {
     "app": "x"
    },
-   "d": null,
    "rec": null
   },
   {
@@ -465,7 +502,6 @@
    "labels": {
     "krateo.io/blueprint-contract": "false"
    },
-   "d": null,
    "rec": null
   },
   {
@@ -475,101 +511,15 @@
    "labels": {
     "krateo.io/cmp-service": "true"
    },
-   "d": null,
    "rec": null
   },
   {
-   "name": "registration: no descriptor at all",
+   "name": "registration: no descriptor ConfigMap is looked for: a matching record is enough",
    "policy": "registration",
-   "result": "fail",
+   "result": "pass",
    "labels": {
     "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "missing",
-   "d": null
-  },
-  {
-   "name": "registration: descriptor only exists in another namespace",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "missing",
-   "d": null,
-   "elsewhere": {}
-  },
-  {
-   "name": "registration: descriptor not labelled",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "unlabelled",
-   "d": {
-    "label": false
    }
-  },
-  {
-   "name": "registration: descriptor label value other than true",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "unlabelled",
-   "d": {
-    "label": "false"
-   }
-  },
-  {
-   "name": "registration: descriptor without blueprintContract.yaml",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "parse",
-   "d": {
-    "noKey": true
-   }
-  },
-  {
-   "name": "registration: descriptor text is plain text",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "parse",
-   "d": {
-    "raw": "just some text"
-   }
-  },
-  {
-   "name": "registration: descriptor is a YAML list",
-   "policy": "registration",
-   "result": "fail",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "msg": "parse",
-   "d": {
-    "raw": "- a\n- b\n"
-   }
-  },
-  {
-   "name": "registration: descriptor is malformed YAML (evaluation error)",
-   "policy": "registration",
-   "result": "error",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "raw": "version: [v2\n"
-   },
-   "errPrefix": "error: error converting YAML to JSON"
   },
   {
    "name": "registration: no blueprint record",
@@ -622,12 +572,9 @@
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "msg": "version-rec",
+   "msg": "version-cd",
    "chart": {
-    "version": "1.0.0"
-   },
-   "rec": {
-    "version": "0.9.0"
+    "version": "2.0.0"
    }
   },
   {
@@ -637,458 +584,240 @@
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "msg": "url",
+   "msg": "url-split",
    "chart": {
     "url": "oci://ghcr.io/example/charts/",
     "repo": "demo"
    },
    "rec": {
-    "url": "oci://ghcr.io/example/charts/other"
+    "url": "oci://ghcr.io/example/charts/"
    }
   },
   {
-   "name": "registration: shared rule: the contract wrapped under a blueprintContract key (a values document)",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "version",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "doc": {
-     "blueprintContract": {
-      "version": "v2",
-      "blueprint": {
-       "name": "demo",
-       "displayName": "Demo"
-      },
-      "identity": {
-       "keycloak": {
-        "client": {
-         "clientId": "demo"
-        },
-        "groupsMapper": {
-         "claim": "groups"
-        }
-       }
-      },
-      "roleMapping": [
-       {
-        "cmpRole": "read-only",
-        "nativeRole": "reader"
-       },
-       {
-        "cmpRole": "provision",
-        "nativeRole": "member"
-       }
-      ],
-      "capabilities": [
-       {
-        "name": "view",
-        "aggregateTo": [
-         "read-only",
-         "operator"
-        ]
-       },
-       {
-        "name": "provision",
-        "aggregateTo": [
-         "operator",
-         "tenant-admin"
-        ]
-       }
-      ],
-      "sso": {
-       "type": "none"
-      },
-      "usage": {
-       "interval": "5m",
-       "metrics": [
-        {
-         "name": "demo.instances",
-         "unit": "{instance}",
-         "kind": "gauge"
-        },
-        {
-         "name": "demo.vcpu",
-         "unit": "{cpu}",
-         "kind": "capacity"
-        }
-       ]
-      },
-      "health": {
-       "interval": "1m",
-       "source": {
-        "type": "endpoint",
-        "endpoint": "https://demo.example.com/health"
-       }
-      },
-      "tagging": {
-       "mode": "native"
-      },
-      "ticketing": {
-       "category": "demo",
-       "routing": {
-        "queue": "demo-support"
-       }
-      }
-     }
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: version v1",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "version",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "version": "v1"
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: version missing",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "version",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "del": [
-     "version"
-    ]
-   }
-  },
-  {
-   "name": "registration: shared rule: missing section sso",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "sections",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "del": [
-     "sso"
-    ]
-   }
-  },
-  {
-   "name": "registration: shared rule: missing section blueprint",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "sections",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "del": [
-     "blueprint"
-    ]
-   }
-  },
-  {
-   "name": "registration: shared rule: empty roleMapping",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "roles",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "roleMapping": []
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: cmpRole names nothing known",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "roles",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "roleMapping.0.cmpRole": "superuser"
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: roleMapping entry without nativeRole",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "roles",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "del": [
-     "roleMapping.0.nativeRole"
-    ]
-   }
-  },
-  {
-   "name": "registration: shared rule: capabilities empty",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "caps",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "capabilities": [],
-     "roleMapping.1.cmpRole": "operator"
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: aggregateTo names an unknown role",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "caps",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "capabilities.0.aggregateTo": [
-      "read-only",
-      "god"
-     ]
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: aggregateTo is not a list",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "caps",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "capabilities.0.aggregateTo": "operator"
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: ticketing without routing",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "queue",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "del": [
-     "ticketing.routing"
-    ]
-   }
-  },
-  {
-   "name": "registration: shared rule: ticket queue empty",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "queue",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "ticketing.routing.queue": ""
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: ticket queue is a number",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "queue",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "ticketing.routing.queue": 7
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: no usage metrics",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "usage",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "usage.metrics": []
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: metric name with upper case",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "usage",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "usage.metrics.0.name": "Demo.Instances"
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: metric name twice",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "usage",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "usage.metrics.1.name": "demo.instances"
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: metric kind unknown",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "usage",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "usage.metrics.0.kind": "histogram"
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: metric without unit",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "usage",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "del": [
-     "usage.metrics.0.unit"
-    ]
-   }
-  },
-  {
-   "name": "registration: shared rule: health endpoint over http",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "health",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "set": {
-     "health.source.endpoint": "http://demo.example.com/health"
-    }
-   }
-  },
-  {
-   "name": "registration: shared rule: health endpoint missing",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "health",
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "d": {
-    "del": [
-     "health.source.endpoint"
-    ]
-   }
-  },
-  {
-   "name": "registration, record.enabled=false: good descriptor and no record is admitted",
+   "name": "registration: opted in, approved for the installed version, contract proven for the approved digest",
    "policy": "registration",
    "result": "pass",
-   "recordDisabled": true,
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "rec": null
-  },
-  {
-   "name": "registration, record.enabled=false: record naming another chart is not read",
-   "policy": "registration",
-   "result": "pass",
-   "recordDisabled": true,
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
    "rec": {
-    "url": "oci://ghcr.io/example/charts/other",
-    "version": "9.9.9"
-   }
-  },
-  {
-   "name": "registration, record.enabled=false: bad descriptor is still refused",
-   "policy": "registration",
-   "result": "fail",
-   "msg": "version",
-   "recordDisabled": true,
-   "labels": {
-    "krateo.io/blueprint-contract": "true"
-   },
-   "rec": null,
-   "d": {
-    "set": {
-     "version": "v1"
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
+   },
+   "rollout": {
+    "tested-contract": "v2",
+    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
    }
   },
   {
-   "name": "registration, record.enabled=false: missing descriptor is still refused",
+   "name": "registration: opted in, no approval",
    "policy": "registration",
    "result": "fail",
-   "msg": "missing",
-   "recordDisabled": true,
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "rec": null,
-   "d": null
+   "msg": "notapproved",
+   "rec": {
+    "contract": "v2"
+   },
+   "rollout": {
+    "tested-contract": "v2",
+    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
   },
   {
-   "name": "registration, record.enabled=false: unlabelled CD is not evaluated",
-   "policy": "registration",
-   "result": "skip",
-   "recordDisabled": true,
-   "labels": {},
-   "d": null,
-   "rec": null
-  },
-  {
-   "name": "registration, record.enabled=true (control): no record is still refused",
+   "name": "registration: opted in, approved for another version than the one installed",
    "policy": "registration",
    "result": "fail",
-   "msg": "norecord",
    "labels": {
     "krateo.io/blueprint-contract": "true"
    },
-   "rec": null
+   "msg": "notapproved",
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "0.9.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "rollout": {
+    "tested-contract": "v2",
+    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "registration: opted in, approved digest is not the record's chart digest",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "notapproved",
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   },
+   "rollout": {
+    "tested-contract": "v2",
+    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "registration: opted in, approved, no tested-contract in the rollout ConfigMap",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "unproven",
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "rollout": {
+    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "registration: opted in, approved, tested-contract is empty (a failed run cleared it)",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "unproven",
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "rollout": {
+    "tested-contract": "",
+    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "registration: opted in, approved, tested-contract is not v2",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "unproven",
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "rollout": {
+    "tested-contract": "v1",
+    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "registration: opted in, approved, tested-digest is another digest",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "unproven",
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "rollout": {
+    "tested-contract": "v2",
+    "tested-digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   }
+  },
+  {
+   "name": "registration: opted in, approved, only another blueprint is proven",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "unproven",
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "rollout": {
+    "other.tested-contract": "v2",
+    "other.tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "registration: opted in, approved, the rollout ConfigMap does not exist",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "rollout": null,
+   "msg": "unproven"
+  },
+  {
+   "name": "registration: not opted in: no approval and no proof are asked for",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {},
+   "rollout": null
+  },
+  {
+   "name": "registration: contract.version other than v2 is not an opt-in",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {
+    "contract": "v1"
+   },
+   "rollout": null
+  },
+  {
+   "name": "registration: not opted in, a proof in the rollout ConfigMap changes nothing",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {},
+   "rollout": {
+    "tested-contract": "v2",
+    "tested-digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
   }
  ]
 }

@@ -1,0 +1,69 @@
+{{- /*
+Blueprint descriptor check, in Deny, inside the sandbox (docs/blueprint-contract.md, "Proven in the sandbox").
+
+The same check as krateo-blueprint-descriptor (templates/policy.yaml), rendered from the same rules (templates/_rules.tpl),
+with two differences: the action is always Deny, and it applies only in a run namespace of the blueprint sandbox that
+carries the contract stamp, the label krateo.io/contract-version=v2. The sandbox's run policy puts that label on the run
+namespace of a blueprint whose record has contract.version v2, and its namespace guard keeps the label platform-only, so
+a blueprint cannot opt itself in or out of the check. Everywhere else the descriptor policy stays in Audit (and leaves
+stamped namespaces to this policy).
+
+What it does: when the sandbox runner installs the blueprint chart into a stamped run namespace, the chart renders its
+descriptor ConfigMap (<release>-blueprint-descriptor, labelled {{ .Values.descriptor.label }}=true). A descriptor that
+breaks a rule is refused by this policy, the install fails, and the runner reports install:contract:<rule id> (the id is
+in the refusal message, blueprint-contract[<id>]). The chart that renders no descriptor is caught by the runner, not
+here (a policy cannot see what is absent).
+
+Reads nothing from the cluster, so Kyverno's controllers need no extra grant. failurePolicy Fail is scoped by the webhook
+to labelled ConfigMaps in stamped namespaces only: if Kyverno is down, a descriptor in a run namespace is refused and
+nothing else is affected. Background scans are off: a run namespace lives for the length of a test.
+Rendered only when sandbox.enforce is true.
+*/}}
+{{- if .Values.sandbox.enforce }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-blueprint-descriptor-sandbox
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Blueprint descriptor (sandbox)
+    policies.kyverno.io/description: >-
+      Denies a blueprint descriptor (a ConfigMap labelled {{ .Values.descriptor.label }}=true) that breaks the blueprint
+      contract rules, in the run namespaces of the blueprint sandbox that carry the label krateo.io/contract-version=v2.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    objectSelector:
+      matchLabels:
+        {{ .Values.descriptor.label }}: "true"
+    namespaceSelector:
+      matchLabels:
+        krateo.io/contract-version: v2
+  matchConditions:
+    - name: is-descriptor
+      expression: >-
+        has(object.metadata.labels) && '{{ .Values.descriptor.label }}' in object.metadata.labels &&
+        object.metadata.labels['{{ .Values.descriptor.label }}'] == 'true'
+  variables:
+    - name: raw
+      expression: >-
+        has(object.data) && 'blueprintContract.yaml' in object.data ? object.data['blueprintContract.yaml'] : ''
+{{- include "blueprint-contract.variables" . }}
+  validations:
+{{- include "blueprint-contract.validations" . }}
+{{- end }}

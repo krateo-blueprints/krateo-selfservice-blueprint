@@ -6,6 +6,10 @@ background controller (the only identity that can stamp, see krateo-sandbox-name
 
   Namespace {{ .Values.runNamespacePrefix }}<runId>   label  krateo.io/sandbox-run-id        the run id
                                                       label  krateo.io/sandbox-blueprint      the blueprint
+                                                      label  krateo.io/contract-version       v2, only when the blueprint's record
+                                                             has contract.version v2 (the contract stamp: the
+                                                             blueprint-contract chart's sandbox policy Denies a
+                                                             bad descriptor in a namespace that carries it)
                                                       annot  krateo.io/blueprint              the blueprint (record name)
                                                       annot  krateo.io/tenant-username        {{ .Values.tenantUsername }}
                                                       annot  krateo.io/chart-digest, krateo.io/requested-by
@@ -83,6 +87,11 @@ spec:
         {{ $pfx | quote }} + variables.runId
     - name: digest
       expression: string(object.metadata.annotations["krateo.io/chart-digest"])
+    # The contract stamp: v2 when the request carries krateo.io/chart-contract v2 (stamped from the record's
+    # contract.version by krateo-sandbox-request-stamp), else "". Any other value is no stamp.
+    - name: contract
+      expression: >-
+        object.metadata.?annotations[?"krateo.io/chart-contract"].orValue("") == "v2" ? "v2" : ""
     - name: requestedBy
       expression: string(object.metadata.annotations["krateo.io/requested-by"])
 {{- if eq .Values.runner.mode "real" }}
@@ -115,13 +124,14 @@ spec:
             "kind": dyn("Namespace"),
             "metadata": dyn({
               "name": dyn(variables.ns),
-              "labels": dyn({
-                "krateo.io/sandbox-run-id": variables.runId,
-                "krateo.io/sandbox-blueprint": variables.blueprint,
-                "cleanup.kyverno.io/ttl": {{ .Values.ttl | quote }},
-                "pod-security.kubernetes.io/enforce": {{ .Values.podSecurity.enforce | quote }},
-                "pod-security.kubernetes.io/warn": {{ .Values.podSecurity.warn | quote }}
-              }),
+              "labels": variables.contract == "v2"
+                ? dyn({
+{{ include "blueprint-sandbox.runNamespaceLabels" . | indent 18 }},
+                  "krateo.io/contract-version": "v2"
+                })
+                : dyn({
+{{ include "blueprint-sandbox.runNamespaceLabels" . | indent 18 }}
+                }),
               "annotations": dyn({
                 "krateo.io/blueprint": variables.blueprint,
                 "krateo.io/tenant-username": {{ .Values.tenantUsername | quote }},
@@ -231,6 +241,7 @@ spec:
                       dyn({"name": "CHART_URL", "value": variables.chartUrl}),
                       dyn({"name": "CHART_VERSION", "value": variables.chartVersion}),
                       dyn({"name": "CHART_DIGEST", "value": variables.digest}),
+                      dyn({"name": "CONTRACT_VERSION", "value": variables.contract}),
                       dyn({"name": "POD", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.name"})})}),
                       dyn({"name": "POD_NAMESPACE", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.namespace"})})}),
                       dyn({"name": "COLLECTOR_CHART", "value": {{ .Values.collector.chart | quote }}}),

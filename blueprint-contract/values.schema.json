@@ -44,7 +44,7 @@
     "registration": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The registration policy.",
+      "description": "The registration policy (rendered only when record.enabled is true).",
       "properties": {
         "validationActions": {
           "type": "array",
@@ -73,7 +73,7 @@
         "aggregateToKyverno": {
           "type": "boolean",
           "title": "Aggregate read grants into Kyverno",
-          "description": "Render the grants Kyverno's admission and reports controllers need: read of CompositionDefinitions (ClusterRoles Kyverno aggregates) and of ConfigMaps (aggregated ClusterRoles, or Roles and RoleBindings in descriptorNamespaces). Turn off when the Kyverno install values carry them.",
+          "description": "Render the grants Kyverno's admission and reports controllers need for the registration policy: read of CompositionDefinitions (ClusterRoles Kyverno aggregates) and of ConfigMaps in the record and rollout namespaces (Roles and RoleBindings). Nothing is rendered when record.enabled is false. Turn off when the Kyverno install values carry them.",
           "default": true
         }
       }
@@ -81,7 +81,7 @@
     "descriptorNamespaces": {
       "type": "array",
       "title": "Descriptor namespaces",
-      "description": "Namespaces whose CompositionDefinitions the registration policy evaluates and where Kyverno is granted ConfigMap read. Empty means every namespace (a cluster-wide ConfigMap read grant).",
+      "description": "Namespaces whose descriptors the Audit descriptor policy evaluates and whose CompositionDefinitions the registration policy evaluates. Empty means every namespace. It grants nothing.",
       "default": [],
       "uniqueItems": true,
       "items": {
@@ -93,7 +93,7 @@
     "kyverno": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Kyverno controllers' service accounts (bound only when descriptorNamespaces is set).",
+      "description": "Kyverno controllers' service accounts (bound in the record and rollout namespaces).",
       "properties": {
         "namespace": {
           "type": "string",
@@ -118,13 +118,13 @@
     "record": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Where the blueprint records live (the blueprint rollout chart's recordNamespace and recordPrefix), and whether the registration policy reads them.",
+      "description": "Where the blueprint records live (the blueprint rollout chart's recordNamespace and recordPrefix), and whether the registration policy exists.",
       "properties": {
         "enabled": {
           "type": "boolean",
           "default": true,
-          "title": "Check the record",
-          "description": "When false the registration policy does not read the record and skips the record checks (record missing, url, version); the descriptor is still evaluated and no read on the record namespace is granted. For a cluster whose records live in another cluster."
+          "title": "Render the registration policy",
+          "description": "When false the registration policy and the grants it needs are not rendered. For a cluster whose records live in another cluster, where CompositionDefinitions are rendered only from approved records."
         },
         "namespace": {
           "type": "string",
@@ -139,6 +139,40 @@
           "pattern": "^[a-z0-9]([-.a-z0-9]*)?$",
           "maxLength": 100,
           "title": "Record prefix"
+        }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The sandbox policy: the descriptor check in Deny, only in a run namespace of the blueprint sandbox that carries the contract stamp (label krateo.io/contract-version=v2).",
+      "properties": {
+        "enforce": {
+          "type": "boolean",
+          "default": true,
+          "title": "Enforce the contract in the sandbox",
+          "description": "Render the Deny policy for stamped run namespaces, and make the Audit descriptor policy leave those namespaces to it. Turn off to render neither."
+        }
+      }
+    },
+    "rollout": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The blueprint rollout ConfigMap the registration policy reads tested-contract and tested-digest from (the blueprint rollout chart's config.namespace and config.name).",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63,
+          "default": "krateo-system",
+          "title": "Rollout namespace"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
+          "maxLength": 253,
+          "default": "blueprint-rollout",
+          "title": "Rollout ConfigMap"
         }
       }
     }

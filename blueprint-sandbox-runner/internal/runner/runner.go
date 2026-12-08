@@ -64,9 +64,11 @@ type Env struct {
 	Installer  helmx.Installer
 	Ready      Ready
 	Descriptor descriptor.Writer
-	Probe      images.Prober
-	Clock      Clock
-	Log        *slog.Logger
+	// Contract lists the blueprint's own descriptor ConfigMaps in the run namespace. Used only when Cfg.ContractVersion is v2.
+	Contract descriptor.Lister
+	Probe    images.Prober
+	Clock    Clock
+	Log      *slog.Logger
 }
 
 // Run executes steps 1 to 7.
@@ -267,14 +269,17 @@ func (e *Env) installBlueprint(ctx context.Context, bp *prepared) (*installed, e
 	}
 	req := helmx.InstallRequest{Chart: c, Release: cfg.Blueprint, Namespace: cfg.RunNamespace, Values: bp.values.User, Timeout: cfg.InstallTimeout}
 	if err := e.Installer.DryRun(ictx, req); err != nil {
-		return nil, reason.Helm(fmt.Errorf("server dry run: %w", err))
+		return nil, e.installFailure(fmt.Errorf("server dry run: %w", err))
 	}
 	if c, err = chart.Load(bp.archive); err != nil { // the dry run processed the chart's dependencies in place
 		return nil, err
 	}
 	req.Chart = c
 	if err := e.Installer.Install(ictx, req); err != nil {
-		return nil, reason.Helm(fmt.Errorf("install: %w", err))
+		return nil, e.installFailure(fmt.Errorf("install: %w", err))
+	}
+	if err := e.checkContract(ictx); err != nil {
+		return nil, err
 	}
 	statuses, err := e.waitReady(ictx, bp.refs)
 	if err != nil {
@@ -292,6 +297,50 @@ func (e *Env) installBlueprint(ctx context.Context, bp *prepared) (*installed, e
 		}
 	}
 	return out, nil
+}
+
+// installFailure is the reason of a refused install: install:contract:<id> when the run is under the contract check and the
+// sandbox policy of the blueprint-contract chart refused the descriptor, install:helm-failed otherwise.
+func (e *Env) installFailure(err error) *reason.Error {
+	if e.Cfg.ContractVersion != "" {
+		if r := reason.ContractDenial(err); r != nil {
+			return r
+		}
+	}
+	return reason.Helm(err)
+}
+
+// checkContract asserts, for a run under the contract check, that the installed chart rendered its descriptor: exactly
+// one ConfigMap labelled krateo.io/blueprint-descriptor=true in the run namespace, and that the one named
+// <release>-blueprint-descriptor (the release is the blueprint's name). More than one labelled ConfigMap is
+// install:contract:descriptor-count, none by that name is install:contract:descriptor-missing. A chart that renders a
+// descriptor the sandbox policy refuses never gets here: the install itself fails (installFailure).
+func (e *Env) checkContract(ctx context.Context) error {
+	if e.Cfg.ContractVersion == "" {
+		return nil
+	}
+	if e.Contract == nil {
+		return errors.New("contract check requested and no descriptor lister configured")
+	}
+	names, err := e.Contract.Descriptors(ctx, e.Cfg.RunNamespace)
+	if err != nil {
+		return err
+	}
+	want := descriptor.ExpectedName(e.Cfg.Blueprint)
+	found := false
+	for _, n := range names {
+		if n == want {
+			found = true
+		}
+	}
+	switch {
+	case len(names) > 1:
+		return reason.New(reason.ContractDescriptorCount, fmt.Errorf("%d descriptor ConfigMaps in %s: %v", len(names), e.Cfg.RunNamespace, names))
+	case !found:
+		return reason.New(reason.ContractDescriptorMissing, fmt.Errorf("no ConfigMap %s labelled %s=true in %s (found %v)", want, descriptor.ContractLabel, e.Cfg.RunNamespace, names))
+	}
+	e.Log.Info("contract descriptor found", "configmap", want)
+	return nil
 }
 
 type installed struct {

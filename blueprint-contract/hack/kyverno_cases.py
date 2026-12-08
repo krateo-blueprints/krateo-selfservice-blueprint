@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds and runs the kyverno CLI cases for the blueprint-contract policy.
+"""Builds and runs the kyverno CLI cases for the blueprint-contract policies.
 
-usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <registration-policy.yaml> <workdir> [<registration-policy-record-disabled.yaml>]
+usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <sandbox-policy.yaml> <registration-policy.yaml> <workdir>
 
 One kyverno test directory per case. A descriptor case starts from a valid descriptor (base "v2" in cases.json, written as block
 YAML), applies its edits (`set`: dotted path -> value, `del`: dotted paths; a number in a path indexes a list), and says
@@ -11,16 +11,23 @@ the CLI's own result check compares only pass or fail, so the message is read fr
 `result: error` is an evaluation error (malformed YAML; `errPrefix` starts its message). `raw` replaces the descriptor
 text, `doc` the document; `noKey` leaves the data key out; `label` overrides the label value.
 
+A descriptor case runs twice, with the same expectation: against the descriptor policy (Audit) in an ordinary namespace,
+and against the sandbox policy (Deny) in a run namespace that carries the contract stamp (the label
+krateo.io/contract-version=v2), so the two policies are proven to judge a descriptor alike. A case with `only` runs against
+that policy alone, in the namespace its `ns` names: `plain` (no stamp), `stamped` (krateo.io/contract-version=v2) or
+`stamped-other` (the label with another value). The CLI evaluates a namespaceSelector only against namespace labels it is
+given, which the test's `values.namespaceSelector` does.
+
 A case with `"policy": "registration"` is the CompositionDefinition `demo` (with `labels` and `chart`), served to the policy
-with mocked context: its descriptor `d` (the fields of a descriptor case; null for none) as ConfigMap
-demo-blueprint-descriptor in the same namespace, and its record `rec` ({url, version}; null for none) as ConfigMap
-blueprint-record-demo in the record namespace, beside decoys that must not be found. `"recordDisabled": true` runs the case
-against the registration policy rendered with record.enabled=false (the fifth argument).
+with mocked context: its record `rec` ({url, version, contract, approved: {version, digest}}; null for none) as ConfigMap
+blueprint-record-demo in the record namespace, and the rollout ConfigMap `rollout` (the keys demo.tested-contract and
+demo.tested-digest, written here without the `demo.` prefix; a key starting `other.` is kept as is; absent or null: the
+ConfigMap does not exist) as krateo-system/blueprint-rollout, beside decoys that must not be found. The registration policy
+looks for no descriptor ConfigMap, so none is served.
 """
 import copy, json, os, re, subprocess, sys
 
-cases_file, policy_descriptor, policy_registration, work = sys.argv[1:5]
-policy_registration_norecord = sys.argv[5] if len(sys.argv) > 5 else None
+cases_file, policy_descriptor, policy_sandbox, policy_registration, work = sys.argv[1:6]
 spec = json.load(open(cases_file))
 os.makedirs(work)
 failures = []
@@ -85,50 +92,84 @@ def descriptor_cm(dc, name, ns):
     return out
 
 
-def record_cm(name, ns, url, version):
-    return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": ns},
-            "data": {"chart.url": url, "chart.version": version, "chart.digest": "sha256:" + "a" * 64}}
+def record_cm(name, ns, url, version, contract=None, approved=None):
+    data = {"chart.url": url, "chart.version": version, "chart.digest": "sha256:" + "a" * 64}
+    if contract is not None:
+        data["contract.version"] = contract
+    if approved:
+        data.update({"approved.version": approved["version"], "approved.digest": approved["digest"]})
+    return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": ns}, "data": data}
 
 
-for i, c in enumerate(spec["cases"]):
+def rollout_cm(ns, keys):
+    data = {(k if k.startswith("other.") else "demo." + k): v for k, v in keys.items()}
+    return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "blueprint-rollout", "namespace": ns}, "data": data}
+
+
+NS = {"plain": {}, "stamped": {"krateo.io/contract-version": "v2"}, "stamped-other": {"krateo.io/contract-version": "v1"}}
+PROVEN = {"tested-contract": "v2", "tested-digest": "sha256:" + "a" * 64}
+
+# (case, policy kind, policy file, policy name, namespace kind) for every run.
+runs = []
+for c in spec["cases"]:
+    if c.get("policy") == "registration":
+        runs.append((c, "registration", policy_registration, "krateo-blueprint-contract-registration", None))
+    elif c.get("only") == "descriptor":
+        runs.append((c, "descriptor", policy_descriptor, "krateo-blueprint-descriptor", c["ns"]))
+    elif c.get("only") == "sandbox":
+        runs.append((c, "sandbox", policy_sandbox, "krateo-blueprint-descriptor-sandbox", c["ns"]))
+    else:
+        runs.append((c, "descriptor", policy_descriptor, "krateo-blueprint-descriptor", "plain"))
+        runs.append((c, "sandbox", policy_sandbox, "krateo-blueprint-descriptor-sandbox", "stamped"))
+
+for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
     d = os.path.join(work, "c%02d" % i)
     os.makedirs(d)
-    reg = c.get("policy") == "registration"
+    reg = kind_of == "registration"
+    values = None
     if reg:
-        # The CompositionDefinition demo in krateo-system. Its descriptor is ConfigMap demo-blueprint-descriptor in the same
-        # namespace (case key `d`, absent when null) and its record is blueprint-record-demo in the record namespace
-        # (case key `rec`, {url, version}; absent when null; default: the chart the CompositionDefinition installs).
-        # Decoys that must never be found for it: another blueprint's descriptor and record, and same-named ones in
-        # another namespace.
+        # The CompositionDefinition demo in krateo-system. Its record is blueprint-record-demo in the record namespace
+        # (case key `rec`, absent when null; default: the chart the CompositionDefinition installs) and the rollout
+        # ConfigMap is krateo-system/blueprint-rollout (case key `rollout`). Decoys that must never be found for it:
+        # another blueprint's record, a same-named record and a same-named, fully proven rollout ConfigMap in another
+        # namespace, and a descriptor ConfigMap (which the policy no longer looks for).
         chart = dict(CDCHART, **c.get("chart", {}))
         res = {"apiVersion": "core.krateo.io/v1alpha1", "kind": "CompositionDefinition",
                "metadata": {"name": "demo", "namespace": "krateo-system"}, "spec": {"chart": chart}}
         if c.get("labels"):
             res["metadata"]["labels"] = c["labels"]
-        resources = [descriptor_cm({}, "other-blueprint-descriptor", "krateo-system"),
-                     descriptor_cm(c.get("elsewhere", {"raw": "x"}), "demo-blueprint-descriptor", "other"),
-                     record_cm("blueprint-record-other", RECNS, "oci://ghcr.io/example/charts/demo", "1.0.0"),
-                     record_cm("blueprint-record-demo", "other", "oci://ghcr.io/example/charts/demo", "1.0.0")]
-        if c.get("d", {}) is not None:
-            resources.append(descriptor_cm(c.get("d", {}), "demo-blueprint-descriptor", "krateo-system"))
+        resources = [descriptor_cm({"raw": "x"}, "demo-blueprint-descriptor", "krateo-system"),
+                     record_cm("blueprint-record-other", RECNS, "oci://ghcr.io/example/charts/demo", "1.0.0", "v2",
+                               {"version": "1.0.0", "digest": "sha256:" + "a" * 64}),
+                     record_cm("blueprint-record-demo", "other", "oci://ghcr.io/example/charts/demo", "1.0.0", "v2",
+                               {"version": "1.0.0", "digest": "sha256:" + "a" * 64}),
+                     rollout_cm("other", PROVEN)]
         rec = c.get("rec", {})
         if rec is not None:
-            resources.append(record_cm("blueprint-record-demo", RECNS, rec.get("url", CDCHART["url"]), rec.get("version", CDCHART["version"])))
+            ap = rec.get("approved")
+            resources.append(record_cm("blueprint-record-demo", RECNS, rec.get("url", CDCHART["url"]), rec.get("version", CDCHART["version"]),
+                                       rec.get("contract"), ap))
+        if c.get("rollout") is not None:
+            resources.append(rollout_cm("krateo-system", c["rollout"]))
         open(os.path.join(d, "context.yaml"), "w").write(json.dumps({
             "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"},
             "spec": {"resources": resources}}))
-        kind, polname, pol, rname = "CompositionDefinition", "krateo-blueprint-contract-registration", (policy_registration_norecord if c.get("recordDisabled") else policy_registration), "demo"
+        kind, rname = "CompositionDefinition", "demo"
     else:
-        res = descriptor_cm(c, "descriptor-test", "krateo-system")
-        kind, polname, pol, rname = "ConfigMap", "krateo-blueprint-descriptor", policy_descriptor, "descriptor-test"
+        nsname = {"plain": "krateo-system"}.get(nsk, "bp-sbx-r0123456789ab")
+        res = descriptor_cm(c, "descriptor-test", nsname)
+        kind, rname = "ConfigMap", "descriptor-test"
+        labels = dict(NS[nsk], **{"kubernetes.io/metadata.name": nsname})
+        values = {"namespaceSelector": [{"name": nsname, "labels": labels}]}
     open(os.path.join(d, "resource.yaml"), "w").write(json.dumps(res))
     open(os.path.join(d, "policy.yaml"), "w").write(open(pol).read())
     want = c["result"]
-    open(os.path.join(d, "kyverno-test.yaml"), "w").write(json.dumps({
+    test = {
         "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Test", "metadata": {"name": c["name"]},
         "policies": ["policy.yaml"], "resources": ["resource.yaml"], **({"context": "context.yaml"} if reg else {}),
-        "results": [{"policy": polname, "isValidatingPolicy": True, "kind": kind,
-                     "resources": [rname], "result": want}]}))
+        **({"values": values} if values else {}),
+        "results": [{"policy": polname, "isValidatingPolicy": True, "kind": kind, "resources": [rname], "result": want}]}
+    open(os.path.join(d, "kyverno-test.yaml"), "w").write(json.dumps(test))
     out = subprocess.run(["kyverno", "test", d, "--detailed-results", "--remove-color"], capture_output=True, text=True)
     text = out.stdout + out.stderr
     problems = []
@@ -147,11 +188,12 @@ for i, c in enumerate(spec["cases"]):
         problems.append("an object outside the policy's selectors was evaluated: %r" % message)
     elif want == "pass" and message != "success":
         problems.append("an admitted case did not report success: %r" % message)
-    print("%s %-52s %s%s" % ("FAIL" if problems else "ok  ", c["name"], {"pass": "allow", "skip": "skip ", "fail": "deny ", "error": "error"}[want],
+    label = c["name"] if kind_of == "registration" or "only" in c else "%s [%s]" % (c["name"], kind_of)
+    print("%s %-62s %s%s" % ("FAIL" if problems else "ok  ", label, {"pass": "allow", "skip": "skip ", "fail": "deny ", "error": "error"}[want],
                              ("" if "msg" not in c else "  " + c["msg"])))
     for p in problems:
         print("   " + p)
     if problems:
-        failures.append(c["name"])
-print("\n%d cases, %d failed" % (len(spec["cases"]), len(failures)))
+        failures.append(label)
+print("\n%d runs of %d cases, %d failed" % (len(runs), len(spec["cases"]), len(failures)))
 sys.exit(1 if failures else 0)

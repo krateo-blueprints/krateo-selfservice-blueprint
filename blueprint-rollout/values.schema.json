@@ -111,7 +111,7 @@
     "backgroundController": {
       "type": "object",
       "title": "Kyverno background controller",
-      "description": "The service account that alone may write last-test and tested-digest.",
+      "description": "The service account that alone may write last-test, tested-digest and tested-contract.",
       "additionalProperties": false,
       "required": ["namespace", "name"],
       "properties": {

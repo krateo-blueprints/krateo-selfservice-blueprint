@@ -73,7 +73,12 @@ Rules, in the order a violation is reported (the first wins):
       approved.usage as it was until a new approval, as for approved.metering
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
   18  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
-      <name>.last-test Passed and <name>.tested-digest = approved.digest
+      <name>.last-test Passed and <name>.tested-digest = approved.digest. When the record has opted in
+      (contract.version v2), the approval also needs <name>.tested-contract = v2 in that ConfigMap: the sandbox
+      test of that digest ran with the contract enforced. Two messages, same rule number: the second is
+      reported only when the first test is satisfied, so a blueprint with no passing test is told that first. A
+      record that has not opted in is asked nothing more. contract.version is read from the new record, so an approver
+      who opts a record in on the same write as an approval is held to it.
 
 `previous` is the object before the request, as its own variable so the kyverno CLI suite can supply a
 different old state (the CLI sets oldObject equal to the object on UPDATE); see hack/kyverno-test.sh.
@@ -260,6 +265,15 @@ spec:
         && (variables.name + ".last-test") in cfg.data && string(cfg.data[variables.name + ".last-test"]).startsWith("Passed")
         && (variables.name + ".tested-digest") in cfg.data
         && string(cfg.data[variables.name + ".tested-digest"]) == variables.new["approved.digest"])
+    # The contract proof, read from the same ConfigMap only when an approval is being written for a record that has
+    # opted in (contract.version v2): tested-contract v2, written by the platform when the sandbox test of the digest
+    # passed with the contract enforced, and cleared by any failed run.
+    - name: contractTested
+      expression: >-
+        !variables.appChanged || variables.appMissing || variables.new["contract.version"] != "v2" ? true
+        : cel.bind(cfg, dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }})),
+        cfg != null && has(cfg.data)
+        && (variables.name + ".tested-contract") in cfg.data && string(cfg.data[variables.name + ".tested-contract"]) == "v2")
     - name: violations
       expression: >-
         (
@@ -317,6 +331,8 @@ spec:
         ? ["17\u0001blueprint-rollout: " + variables.name + ": the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.tested
         ? ["18\u0001blueprint-rollout: " + variables.name + ": the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required)."] : [])
+        + (variables.appChanged && !variables.appMissing && variables.tested && !variables.contractTested
+        ? ["18\u0001blueprint-rollout: " + variables.name + ": this blueprint has opted in to the blueprint contract (contract.version v2) and the sandbox test did not prove it for this digest (tested-contract v2 is required)."] : [])
         + (variables.contractBad
         ? ["26\u0001blueprint-rollout: " + variables.name + ": contract.version must be v2, or absent for a blueprint that has not opted in."] : [])
         ).sort()

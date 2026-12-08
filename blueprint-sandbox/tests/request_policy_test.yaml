@@ -129,3 +129,26 @@ tests:
             - expression: size(variables.violations) == 0
               messageExpression: variables.violations[0]
         documentIndex: 1
+
+  - it: stamps the contract opt-in from the record, only for the exact value v2, and requires it unchanged on the request
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "contract")].expression
+          pattern: "contract\\.version"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "contract")].expression
+          pattern: '== "v2"'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'krateo.io/chart-contract'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[?(@.name == "contract")].expression
+          pattern: '== "v2"'
+        documentIndex: 1
+      - matchRegex:
+          path: spec.variables[?(@.name == "stamped")].expression
+          pattern: 'variables\.annotations\["krateo\.io/chart-contract"\]\) == variables\.contract'
+        documentIndex: 1
