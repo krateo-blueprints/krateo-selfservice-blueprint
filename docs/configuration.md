@@ -259,7 +259,8 @@ A child can forward its metrics to the parent's telemetry gateway (the Service `
 `krateo-system`, chart `otel-collector-gateway`). It is platform-owned: a resource that sets
 `childKrateo.telemetryGateway` is refused at admission. It is off unless the blueprint release's
 `childKrateo.telemetryGateway.enabled` is true, or the platform turns it on with the key below. Off, the
-render is unchanged. On, three things render:
+render is unchanged. Needs an installer release whose schema declares `opentelemetry-collector.config.krateoGateway` for the
+collector: that key is on the installer's main branch but in no release through 0.3.759, which refuse it, so keep it off until one ships. On, three things render:
 
 - the child's own CoreDNS gets a server block, in the ConfigMap `kube-system/coredns-custom` seeded through
   the vcluster init manifests, that forwards `krateo-otel-gateway.krateo-system.svc.cluster.local` to the

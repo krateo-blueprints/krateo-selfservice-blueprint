@@ -172,3 +172,39 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "usageOk")].expression
           pattern: 'variables\.usageNames\[i - 1\] < n'
+
+  - it: guards contract.version with one rule, 26, on CREATE and when the value changes, and with no other rule
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractBad")].expression
+          pattern: '"contract\.version" in variables\.newData'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractBad")].expression
+          pattern: 'variables\.isCreate \|\| variables\.old\["contract\.version"\] != variables\.new\["contract\.version"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractBad")].expression
+          pattern: 'variables\.new\["contract\.version"\] != "v2"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '26\\u0001blueprint-rollout: " \+ variables\.name \+ ": contract\.version must be v2, or absent for a blueprint that has not opted in\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "new")].expression
+          pattern: '"contract\.version": "contract\.version" in variables\.newData'
+
+  - it: does not make contract.version part of a submission, a validation or an approval
+    asserts:
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "verChanged")].expression
+          pattern: 'contract'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "subChanged")].expression
+          pattern: 'contract'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "regChanged")].expression
+          pattern: 'contract'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "appChanged")].expression
+          pattern: 'contract'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "appAny")].expression
+          pattern: 'contract'

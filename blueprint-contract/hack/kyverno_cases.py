@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds and runs the kyverno CLI cases for the blueprint-contract policy.
 
-usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <registration-policy.yaml> <workdir>
+usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <registration-policy.yaml> <workdir> [<registration-policy-record-disabled.yaml>]
 
 One kyverno test directory per case. A descriptor case starts from a valid descriptor (base "v2" in cases.json, written as block
 YAML), applies its edits (`set`: dotted path -> value, `del`: dotted paths; a number in a path indexes a list), and says
@@ -14,11 +14,13 @@ text, `doc` the document; `noKey` leaves the data key out; `label` overrides the
 A case with `"policy": "registration"` is the CompositionDefinition `demo` (with `labels` and `chart`), served to the policy
 with mocked context: its descriptor `d` (the fields of a descriptor case; null for none) as ConfigMap
 demo-blueprint-descriptor in the same namespace, and its record `rec` ({url, version}; null for none) as ConfigMap
-blueprint-record-demo in the record namespace, beside decoys that must not be found.
+blueprint-record-demo in the record namespace, beside decoys that must not be found. `"recordDisabled": true` runs the case
+against the registration policy rendered with record.enabled=false (the fifth argument).
 """
 import copy, json, os, re, subprocess, sys
 
 cases_file, policy_descriptor, policy_registration, work = sys.argv[1:5]
+policy_registration_norecord = sys.argv[5] if len(sys.argv) > 5 else None
 spec = json.load(open(cases_file))
 os.makedirs(work)
 failures = []
@@ -115,7 +117,7 @@ for i, c in enumerate(spec["cases"]):
         open(os.path.join(d, "context.yaml"), "w").write(json.dumps({
             "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"},
             "spec": {"resources": resources}}))
-        kind, polname, pol, rname = "CompositionDefinition", "krateo-blueprint-contract-registration", policy_registration, "demo"
+        kind, polname, pol, rname = "CompositionDefinition", "krateo-blueprint-contract-registration", (policy_registration_norecord if c.get("recordDisabled") else policy_registration), "demo"
     else:
         res = descriptor_cm(c, "descriptor-test", "krateo-system")
         kind, polname, pol, rname = "ConfigMap", "krateo-blueprint-descriptor", policy_descriptor, "descriptor-test"

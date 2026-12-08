@@ -143,6 +143,7 @@ All values are strings.
 | `approved.by`, `approved.at`, `approved.version`, `approved.digest` | an approver other than `chart.by` (Approve), all four together, `approved.by` equal to the requester | UPDATE only, after a validated version passed the sandbox test | yes, only by a new approval; never removed, never partially |
 | `approved.metering` | the approver, with `approved.*`, equal to the `chart.metering` of the version approved (absent means `host` on both sides) | UPDATE, at approval | only by a new approval (rules 20, 21). It is the mode billing follows |
 | `approved.usage` | the approver, with `approved.*`, equal to the `chart.usage` of the version approved (absent means none, and absent on both sides is equal) | UPDATE, at approval | only by a new approval (rules 24, 25). It is the declaration the sandbox verdict was judged against |
+| `contract.version` | the portal at Register (record create), optionally; an approver may change it later with a record PATCH | CREATE, or any later UPDATE | yes: set to `v2`, or remove the key. It is the blueprint's opt-in to the blueprint contract check (see `docs/blueprint-contract.md`): absent means not opted in. Rule 26 |
 
 The rules, in the order a violation is reported (the first wins):
 
@@ -172,6 +173,8 @@ The rules, in the order a violation is reported (the first wins):
 24. `approved.usage` changes only together with an approval (it cannot be edited, or removed, on its own).
 25. An approval carries the submission's usage: `approved.usage` equals `chart.usage` (both absent is equal), as `approved.metering` equals `chart.metering` (rule 21). A later change to `chart.usage` is a new submission (rules 8 to 10) that leaves `approved.usage` as it was until a new approval, exactly as for metering.
 
+26. `contract.version`, when present, is the string `v2`; there are exactly two legal states, absent (not opted in) and `v2`. Any other value, including an empty one, is refused. The check runs on CREATE and when the value changes, so a record is never blocked for an unrelated edit, and removing the key is always allowed. The key takes no part in any other rule: it is not part of a submission (rules 8 to 10), it is not one of the `approved.*` keys, and rule 14 (approvers) is not consulted for it, so changing it neither counts as an approval nor invalidates one: on an approved record an approver may set it to `v2` or remove it, `approved.*` stays as it was and no re-approval is needed. No rule refuses a post-approval change to an unrelated key, so no carve-out was needed. Who may change it is the approver RBAC (`patch` on records), not the policy.
+
 Approving does not touch the rollout ConfigMap, and the test is pinned to the digest, so the test stays valid
 after the approval write. Submitting a newer chart version later changes `chart.version`, `chart.digest`, `chart.by` and `chart.at`
 only: the approval, and the child catalog entries built from it, stay as they were until the new version is
@@ -198,6 +201,7 @@ blueprint-rollout: <name>: approved.by must be the username of the person approv
 blueprint-rollout: <name>: a version must be approved by a second admin, not the one who submitted it.
 blueprint-rollout: <name>: the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest.
 blueprint-rollout: <name>: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).
+blueprint-rollout: <name>: contract.version must be v2, or absent for a blueprint that has not opted in.
 blueprint-rollout: <name>: chart.metering must be adapter or host.
 blueprint-rollout: <name>: chart.usage must be a compact JSON array of 1 to 200 {"name","unit","kind"} objects (kind gauge, capacity or counter), sorted by name with no name twice.
 blueprint-rollout: <name>: approved.usage must be a compact JSON array of 1 to 200 {"name","unit","kind"} objects (kind gauge, capacity or counter), sorted by name with no name twice.
@@ -433,7 +437,7 @@ its CompositionDefinition. The child installer stamps `helm.sh/resource-policy: 
 CompositionDefinition of an appended `registerOnly` entry (installer #1342, first in installer `0.3.751`),
 and Helm reads `keep` from the live object, so it must be stamped by a render before any entry could go.
 Hence the floor of `0.3.751` for the child installer. The chart's default pin (`childKrateo.installer.version`,
-`0.3.738`) is below it: raise it before turning the switch on. A kept CompositionDefinition whose entry is
+`0.3.754`) is above it, and a unit test renders the shipped default with the switch on so a stale default fails CI. A kept CompositionDefinition whose entry is
 gone keeps its instances but nothing rebuilds it.
 
 **When a change reaches a child.** Changing the rollout ConfigMap does not change the SelfserviceKrateo, so

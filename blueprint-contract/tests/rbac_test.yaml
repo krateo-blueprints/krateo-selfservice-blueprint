@@ -151,3 +151,27 @@ tests:
       rbac.aggregateToKyverno: false
     asserts:
       - hasDocuments: {count: 0}
+
+  - it: record.enabled=false with descriptorNamespaces grants no read on the record namespace
+    set:
+      record.enabled: false
+      descriptorNamespaces: [krateo-system, team-a]
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: team-a}
+        documentIndex: 4
+
+  - it: record.enabled=false keeps a record namespace that is also a descriptor namespace (it is then a descriptor namespace)
+    set:
+      record.enabled: false
+      descriptorNamespaces: [krateo-blueprint-records]
+    asserts:
+      - hasDocuments: {count: 4}
+
+  - it: record.enabled=false with no descriptorNamespaces renders the same two ClusterRoles
+    set:
+      record.enabled: false
+    asserts:
+      - hasDocuments: {count: 2}

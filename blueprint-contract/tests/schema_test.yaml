@@ -54,3 +54,21 @@ tests:
       descriptorNamespaces: ["Not A Namespace"]
     asserts:
       - failedTemplate: {}
+
+  - it: accepts record.enabled as a boolean
+    set:
+      record.enabled: false
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: rejects record.enabled that is not a boolean
+    set:
+      record.enabled: "no"
+    asserts:
+      - failedTemplate: {}
+
+  - it: keeps record closed to unknown keys
+    set:
+      record.disabled: true
+    asserts:
+      - failedTemplate: {}
