@@ -1,0 +1,10 @@
+# What the policy does with a violation. Audit reports it (PolicyReport, and the dry-run answer the portal reads) and
+# blocks nothing. Deny blocks the write. Enforcing is a separate, approved change, made once the platform shows no
+# violation in the reports.
+validationActions:
+  - Audit
+
+# The label that marks a ConfigMap as a blueprint descriptor. A ConfigMap without it is never evaluated. The
+# descriptor itself is the JSON document in the ConfigMap data key `descriptor.json`: the blueprint chart's values
+# merged with the platform's own choices (the same document the pre-flight checks).
+descriptorLabel: krateo.io/blueprint-descriptor

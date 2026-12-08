@@ -34,7 +34,7 @@ and no version is written anywhere else.
    `oci://ghcr.io/krateo-blueprints/charts/<name>:<tag>` (a published version is never replaced with
    different contents), the charts are resolved anonymously, and the indexed ones are pulled back from
    GHCR and published to the Marketplace index with the same bytes (rules 1 and 8), once per channel.
-4. **packages-are-our-charts.** The packages release-oci built are exactly the fourteen charts below at
+4. **packages-are-our-charts.** The packages release-oci built are exactly the fifteen charts below at
    the tag's version.
 5. **release-assets.** The stamped CompositionDefinition (`chart/compositiondefinition.yaml`) is
    attached to this repository's release as `compositiondefinition.yaml`, after the charts are
@@ -53,7 +53,7 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `selfservice-status` | yes | `operators` |
 | `child-parent-sso` | yes | `operators` |
 | `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
-| `blueprint-rollout`, `blueprint-sandbox`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
+| `blueprint-descriptor`, `blueprint-rollout`, `blueprint-sandbox`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
 A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added

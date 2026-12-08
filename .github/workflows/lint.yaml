@@ -126,6 +126,7 @@ jobs:
           helm unittest tenant-access
           helm unittest tenant-admission
           helm unittest tenant-capacity
+          helm unittest blueprint-descriptor
           helm unittest blueprint-rollout
           helm unittest blueprint-sandbox
           helm unittest tenant-onboarding
@@ -154,6 +155,26 @@ jobs:
           set -euo pipefail
           # The checksum-verified CLI the step above extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash user-layouts/hack/kyverno-test.sh
+      # Authoritative. blueprint-descriptor: strict lint (the chart version is a placeholder until release, so it is
+      # substituted in a copy), and a render that yields exactly one ValidatingPolicy, in Audit, and no RBAC.
+      - name: blueprint-descriptor helm lint --strict and render
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/blueprint-descriptor"
+          cp -R blueprint-descriptor "$RUNNER_TEMP/blueprint-descriptor"
+          sed -i 's/CHART_VERSION/0.0.0-ci/' "$RUNNER_TEMP/blueprint-descriptor/Chart.yaml"
+          helm lint --strict "$RUNNER_TEMP/blueprint-descriptor"
+          helm template blueprint-descriptor "$RUNNER_TEMP/blueprint-descriptor" > "$RUNNER_TEMP/blueprint-descriptor.yaml"
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-descriptor.yaml")" = 1 ]
+          [ "$(grep -cx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-descriptor.yaml")" = 1 ]
+          grep -qx '  validationActions: \["Audit"\]' "$RUNNER_TEMP/blueprint-descriptor.yaml"
+      # Authoritative. blueprint-descriptor's ValidatingPolicy, as rendered, against the same kyverno CLI: a valid
+      # descriptor is admitted, a planted violation of each rule is refused with its exact message.
+      - name: blueprint-descriptor kyverno test
+        run: |
+          set -euo pipefail
+          # The checksum-verified CLI the tenant-onboarding step extracted.
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-descriptor/hack/kyverno-test.sh
       # Authoritative. blueprint-rollout: strict lint, and a plain render that yields exactly the
       # three ValidatingPolicies, the settings ConfigMap, the record Namespace and the approver RBAC (2 Roles and 2
       # RoleBindings for the one default group, none in a namespace the chart does not create), and never a ClusterRole or ClusterRoleBinding. RBAC for Kyverno's
