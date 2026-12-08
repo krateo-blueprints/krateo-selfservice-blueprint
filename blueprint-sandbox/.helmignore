@@ -1,0 +1,5 @@
+# Test suites and the kyverno CLI runner: CI-only, not part of the published chart.
+tests/
+hack/
+# Render values for the release image gate; not part of the package.
+ci/

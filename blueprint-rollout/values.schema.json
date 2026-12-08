@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller at install time. Platform-owned, never per composition.",
+      "additionalProperties": true
+    },
+    "config": {
+      "type": "object",
+      "title": "Guarded ConfigMap",
+      "description": "The admin-owned ConfigMap the policy guards. It must be in a namespace tenants cannot write.",
+      "additionalProperties": false,
+      "required": ["namespace", "name"],
+      "properties": {
+        "namespace": {"type": "string", "title": "Namespace", "default": "krateo-system", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+        "name": {"type": "string", "title": "Name", "default": "blueprint-rollout", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 253}
+      }
+    },
+    "recordPrefix": {
+      "type": "string",
+      "title": "Blueprint record prefix",
+      "description": "Prefix of the per-blueprint record ConfigMap name (<prefix><name>), in recordNamespace.",
+      "default": "blueprint-record-",
+      "pattern": "^[a-z0-9]([-.a-z0-9]*)?$",
+      "maxLength": 100
+    },
+    "recordNamespace": {
+      "type": "string",
+      "title": "Blueprint record namespace",
+      "description": "The namespace holding the per-blueprint record ConfigMaps, separate from the guarded ConfigMap's namespace.",
+      "default": "krateo-blueprint-records",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 63
+    },
+    "createConfig": {
+      "type": "boolean",
+      "title": "Create the guarded ConfigMap",
+      "description": "Render the empty guarded ConfigMap config.namespace/config.name, kept on uninstall. Turn off when it already exists and Helm does not own it.",
+      "default": true
+    },
+    "createRecordNamespace": {
+      "type": "boolean",
+      "title": "Create the record namespace",
+      "description": "Render the Namespace named by recordNamespace. Turn off when it already exists.",
+      "default": true
+    },
+    "reservedNames": {
+      "type": "array",
+      "title": "Reserved blueprint names",
+      "description": "Names a blueprint record cannot take (the platform's own component names).",
+      "default": [],
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+    },
+    "settingsName": {
+      "type": "string",
+      "title": "Settings ConfigMap name",
+      "description": "Name of the read-only ConfigMap in settingsNamespace holding approverGroups for the portal.",
+      "default": "blueprint-rollout-settings",
+      "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$",
+      "maxLength": 253
+    },
+    "settingsNamespace": {
+      "type": "string",
+      "title": "Settings ConfigMap namespace",
+      "description": "The namespace the settings ConfigMap renders in. It must not be recordNamespace: approvers can patch every ConfigMap there.",
+      "default": "krateo-system",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 63
+    },
+    "approverRbac": {
+      "type": "object",
+      "title": "Approver RBAC",
+      "description": "Roles and RoleBindings (no ClusterRole) for each approver group, so the portal's Approve step works for non-admins.",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {"type": "boolean", "title": "Render the approver RBAC", "default": true}
+      }
+    },
+    "approverGroups": {
+      "type": "array",
+      "title": "Approver groups",
+      "description": "Groups whose members may change a blueprint's stage or tenants and approve a blueprint version.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
+    },
+    "imageIndex": {
+      "type": "object",
+      "title": "Blueprint image index",
+      "description": "The per-blueprint image index ConfigMaps (<prefix><name> in recordNamespace) and who may write them.",
+      "additionalProperties": false,
+      "required": ["prefix", "writers"],
+      "properties": {
+        "prefix": {"type": "string", "title": "Image index prefix", "default": "blueprint-images-", "pattern": "^[a-z0-9]([-.a-z0-9]*)?$", "maxLength": 100},
+        "writers": {
+          "type": "array",
+          "title": "Image index writers",
+          "description": "Full usernames that alone may create or update an image index.",
+          "default": ["system:serviceaccount:krateo-system:cmp-usage-collector-index-writer"],
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
+        }
+      }
+    },
+    "backgroundController": {
+      "type": "object",
+      "title": "Kyverno background controller",
+      "description": "The service account that alone may write last-test, tested-digest and tested-contract.",
+      "additionalProperties": false,
+      "required": ["namespace", "name"],
+      "properties": {
+        "namespace": {"type": "string", "default": "kyverno", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+        "name": {"type": "string", "default": "kyverno-background-controller", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 253}
+      }
+    }
+  }
+}

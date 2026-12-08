@@ -1,0 +1,202 @@
+{{- /*
+Blueprint rollout (docs/blueprint-rollout.md).
+
+One Kyverno ValidatingPolicy on CREATE, UPDATE and DELETE of the one admin ConfigMap
+{{ .Values.config.namespace }}/{{ .Values.config.name }}. Flat string keys per blueprint <name>:
+  <name>.stage      platform | selected | all (rank 0, 1, 2)
+  <name>.tenants    comma-separated tenant usernames
+  <name>.last-test  Passed;... or Failed;...
+  <name>.tested-digest  the chart digest the sandbox test ran (ConfigMap {{ .Values.recordNamespace }}/{{ .Values.recordPrefix }}<name> is the blueprint's record)
+  <name>.tested-contract  v2 when the sandbox test of that digest also proved the blueprint contract (the record's
+                      contract.version is v2), "" after a failed run; read by the record guard (rule 18) and the
+                      contract registration policy
+
+The five rules, and the order in which a request's violation is reported:
+  4  last-test / tested-digest / tested-contract are added or changed only by the Kyverno background controller
+  5  stage / tenants change only for a member of an approver group
+  1  the stage is one of platform, selected, all; it never goes down and is never removed (DELETE of the
+     ConfigMap counts as removing)
+  2  raising the stage needs a Passed last-test and a tested-digest equal to the record's approved.digest
+  3  at stage selected: at least one tenant, every tenant ADDED by this request exists (all of them when the stage enters selected), no tenant is dropped
+     (a tenant already listed is not re-checked: its Namespace may since have been removed, for example by
+     the trial reaper, and that must not block unrelated writes)
+Authorisation (4, 5) is checked before the content rules (1, 2, 3), so a requester who may not touch
+a key is never given advice about it and never learns which tenants exist (rule 3 lists namespaces).
+Across several blueprints in one request the first violating blueprint in sorted order is reported,
+and within it the first rule in the order above.
+
+How it evaluates: `state` holds one record per blueprint named by a key in the old or the new object;
+`violations` is the sorted list of "<name>\u0001<rule order>\u0001<message>" strings, so the first
+element is the first blueprint, then the first rule. The validation passes when the list is empty.
+
+`previous` is the object before the request. It is its own variable so the kyverno CLI suite can
+supply a different old state (the CLI sets oldObject equal to the object on UPDATE); see
+hack/kyverno-test.sh. The policy reads it nowhere else.
+
+Fail closed: failurePolicy Fail and validationActions Deny. If Kyverno is unreachable the API server
+refuses the write; if the record Get or the namespace List errors, the write is refused too.
+RBAC is not part of this chart: Kyverno's admission controller must be able to get ConfigMaps in
+{{ .Values.recordNamespace }} (the record namespace) and list Namespaces (see docs/blueprint-rollout.md).
+*/}}
+{{- $c := .Values.config }}
+{{- $bg := .Values.backgroundController }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-blueprint-rollout
+  labels:
+    # The decision matters only at admission; a report per allowed write would add nothing.
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Blueprint rollout
+    policies.kyverno.io/description: >-
+      Guards the ConfigMap {{ $c.namespace }}/{{ $c.name }}: a blueprint's rollout stage only moves
+      forward, only after a passing test of its current record, and only by a rollout approver.
+spec:
+  validationActions: [Deny]
+  # Fail is deliberate: if Kyverno's admission webhook is unavailable, every write to the guarded ConfigMap
+  # is rejected rather than let through. The blast radius is this one ConfigMap (the webhook itself is scoped to it, see matchConstraints); the remedy is restoring
+  # Kyverno, not changing this policy.
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      # The policy uses Kyverno's resource library, which a native VAP cannot run.
+      enabled: false
+  matchConstraints:
+    # The scope is enforced by the API server, not only inside Kyverno: Kyverno copies the namespaceSelector and the
+    # match conditions into the webhook configuration it generates, and a webhook rule cannot carry resourceNames. So a
+    # ConfigMap of this name in another namespace, or any other ConfigMap, is never sent to Kyverno and failurePolicy
+    # Fail cannot refuse it while Kyverno is down.
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $c.namespace | quote }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+        resourceNames: [{{ $c.name | quote }}]
+  matchConditions:
+    - name: guarded-namespace
+      expression: >-
+        request.namespace == {{ $c.namespace | quote }}
+    - name: guarded-name
+      expression: >-
+        request.name == {{ $c.name | quote }}
+  variables:
+    - name: previous
+      expression: "oldObject"
+    - name: oldData
+      expression: >-
+        variables.previous != null && has(variables.previous.data)
+        ? dyn(variables.previous.data) : dyn({})
+    - name: newData
+      expression: >-
+        object != null && has(object.data) ? dyn(object.data) : dyn({})
+    - name: isDelete
+      expression: >-
+        request.operation == "DELETE"
+    - name: isPlatform
+      expression: >-
+        request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" $bg.namespace $bg.name | quote }}
+    - name: isApprover
+      expression: >-
+        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups)
+    # Every blueprint named by a key of the old or the new object, once each (the order comes from the final
+    # sort in `violations`; distinct only saves repeated record reads).
+    - name: names
+      expression: >-
+        (variables.oldData.map(k, k) + variables.newData.map(k, k))
+        .filter(k, k.endsWith(".stage") || k.endsWith(".tenants") || k.endsWith(".last-test") || k.endsWith(".tested-digest") || k.endsWith(".tested-contract"))
+        .map(k, k.substring(0, k.lastIndexOf(".")))
+        .distinct()
+    # One record per blueprint. Ranks: platform 0, selected 1, all 2, anything else -1.
+    # proven is true when no raise is asked for, else when last-test starts with Passed and tested-digest
+    # equals the record's approved.digest (a missing record, or one with no approval, never matches; the
+    # digest, not the record's resourceVersion, because approving is itself a record write).
+    # removed and missing are empty unless the resulting stage is selected; missing holds only the
+    # tenants ADDED by this request (in the new list and not already listed while the stage was selected).
+    - name: state
+      expression: >-
+        variables.names.map(s,
+        cel.bind(hasO, (s + ".stage") in variables.oldData,
+        cel.bind(hasN, (s + ".stage") in variables.newData,
+        cel.bind(oS, hasO ? string(variables.oldData[s + ".stage"]) : "",
+        cel.bind(nS, hasN ? string(variables.newData[s + ".stage"]) : "",
+        cel.bind(oR, oS == "platform" ? 0 : oS == "selected" ? 1 : oS == "all" ? 2 : -1,
+        cel.bind(nR, nS == "platform" ? 0 : nS == "selected" ? 1 : nS == "all" ? 2 : -1,
+        cel.bind(hasOT, (s + ".tenants") in variables.oldData,
+        cel.bind(hasNT, (s + ".tenants") in variables.newData,
+        cel.bind(oTs, hasOT ? string(variables.oldData[s + ".tenants"]) : "",
+        cel.bind(nTs, hasNT ? string(variables.newData[s + ".tenants"]) : "",
+        cel.bind(oT, oTs.split(",").map(t, t.trim()).filter(t, t != ""),
+        cel.bind(nT, nTs.split(",").map(t, t.trim()).filter(t, t != ""),
+        cel.bind(hasOL, (s + ".last-test") in variables.oldData,
+        cel.bind(hasNL, (s + ".last-test") in variables.newData,
+        cel.bind(oL, hasOL ? string(variables.oldData[s + ".last-test"]) : "",
+        cel.bind(nL, hasNL ? string(variables.newData[s + ".last-test"]) : "",
+        cel.bind(hasOV, (s + ".tested-digest") in variables.oldData,
+        cel.bind(hasNV, (s + ".tested-digest") in variables.newData,
+        cel.bind(oV, hasOV ? string(variables.oldData[s + ".tested-digest"]) : "",
+        cel.bind(nV, hasNV ? string(variables.newData[s + ".tested-digest"]) : "",
+        cel.bind(hasOC, (s + ".tested-contract") in variables.oldData,
+        cel.bind(hasNC, (s + ".tested-contract") in variables.newData,
+        cel.bind(oC, hasOC ? string(variables.oldData[s + ".tested-contract"]) : "",
+        cel.bind(nC, hasNC ? string(variables.newData[s + ".tested-contract"]) : "",
+        cel.bind(raising, hasN && nR > (hasO ? oR : 0),
+        {
+        "name": dyn(s),
+        "hasO": dyn(hasO),
+        "hasN": dyn(hasN),
+        "oS": dyn(oS),
+        "nS": dyn(nS),
+        "oR": dyn(oR),
+        "nR": dyn(nR),
+        "oT": dyn(oT),
+        "nT": dyn(nT),
+        "stageChg": dyn(hasO != hasN || oS != nS),
+        "tenChg": dyn(hasOT != hasNT || oTs != nTs),
+        "ltChg": dyn(hasNL && (!hasOL || oL != nL)),
+        "tdChg": dyn(hasNV && (!hasOV || oV != nV)),
+        "tcChg": dyn(hasNC && (!hasOC || oC != nC)),
+        "raising": dyn(raising),
+        "proven": dyn(!raising || (hasNL && nL.startsWith("Passed") && hasNV
+          && cel.bind(rec, dyn(resource.Get("v1", "configmaps", {{ .Values.recordNamespace | quote }}, {{ .Values.recordPrefix | quote }} + s)),
+          rec != null && has(rec.data) && "approved.digest" in rec.data
+          && string(rec.data["approved.digest"]) != "" && string(rec.data["approved.digest"]) == nV))),
+        "removed": dyn(nS == "selected" ? oT.filter(t, !(t in nT)) : []),
+        "missing": dyn(nS == "selected" ? nT.filter(t, !(oS == "selected" && t in oT) && !dyn(resource.List("v1", "namespaces", "", {"krateo.io/tenant-user": t}).items)
+          .exists(n, has(n.metadata.labels) && "krateo.io/tenant-user" in n.metadata.labels
+          && n.metadata.labels["krateo.io/tenant-user"] == t)) : [])
+        }))))))))))))))))))))))))))
+    - name: violations
+      expression: >-
+        (
+        variables.state.filter(r, !variables.isPlatform && (r.ltChg || r.tdChg || r.tcChg))
+        .map(r, r.name + "\u0001" + "1" + "\u0001" + "blueprint-rollout: " + r.name + ": last-test, tested-digest and tested-contract are written by the platform only.")
+        + variables.state.filter(r, !variables.isApprover && (r.stageChg || r.tenChg))
+        .map(r, r.name + "\u0001" + "2" + "\u0001" + "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.")
+        + variables.state.filter(r, r.hasN && r.nR < 0)
+        .map(r, r.name + "\u0001" + "3" + "\u0001" + "blueprint-rollout: " + r.name + ": unknown stage " + r.nS + "; use platform, selected or all.")
+        + variables.state.filter(r, r.hasO && !r.hasN && (!variables.isDelete || r.oR > 0))
+        .map(r, r.name + "\u0001" + "4" + "\u0001" + "blueprint-rollout: " + r.name + ": removing the stage is not allowed. Withdrawing a blueprint is not supported yet.")
+        + variables.state.filter(r, r.hasO && r.hasN && r.nR < r.oR)
+        .map(r, r.name + "\u0001" + "4" + "\u0001" + "blueprint-rollout: " + r.name + ": lowering the stage from " + r.oS + " to " + r.nS + " is not allowed. Withdrawing a blueprint is not supported yet.")
+        + variables.state.filter(r, r.raising && !r.proven)
+        .map(r, r.name + "\u0001" + "5" + "\u0001" + "blueprint-rollout: " + r.name + ": the stage can be raised only after a second admin approved a version that passed the sandbox test (last-test Passed and tested-digest equal to the approved digest).")
+        + variables.state.filter(r, r.nS == "selected" && r.nT.size() == 0)
+        .map(r, r.name + "\u0001" + "6" + "\u0001" + "blueprint-rollout: " + r.name + ": stage selected needs at least one tenant.")
+        + variables.state.filter(r, r.missing.size() > 0)
+        .map(r, r.name + "\u0001" + "7" + "\u0001" + "blueprint-rollout: " + r.name + ": these tenants do not exist: " + r.missing.join(", ") + ".")
+        + variables.state.filter(r, r.removed.size() > 0)
+        .map(r, r.name + "\u0001" + "8" + "\u0001" + "blueprint-rollout: " + r.name + ": removing tenants from a rollout is not allowed: " + r.removed.join(", ") + ". Withdrawing a blueprint is not supported yet.")
+        ).sort()
+  validations:
+    - expression: "size(variables.violations) == 0"
+      messageExpression: >-
+        variables.violations[0].split("\u0001")[2]

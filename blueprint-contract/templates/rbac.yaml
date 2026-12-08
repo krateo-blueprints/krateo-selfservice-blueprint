@@ -1,0 +1,64 @@
+{{- /*
+Kyverno's controllers (rbac.aggregateToKyverno). Only the registration policy needs a grant: it evaluates
+CompositionDefinitions and reads the blueprint record, so the admission controller (at
+admission) and the reports controller (background scans) must read them. The two descriptor policies read only the
+object they are given. Read verbs only. Turn the switch off when the Kyverno install values carry the same grants.
+No grant is rendered to a person or a group. With record.enabled false the registration policy is not rendered and
+nothing here is.
+
+1. CompositionDefinitions: two ClusterRoles Kyverno aggregates into its own by label (no service account named).
+2. ConfigMaps: a Role and a RoleBinding in the record namespace, bound to the two named
+   Kyverno service accounts (kyverno.*). Read in those namespaces only; nothing cluster-wide.
+*/}}
+{{- if and .Values.rbac.aggregateToKyverno .Values.record.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-blueprint-contract-kyverno-admission
+  labels:
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+rules:
+  - apiGroups: [core.krateo.io]
+    resources: [compositiondefinitions]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-blueprint-contract-kyverno-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [core.krateo.io]
+    resources: [compositiondefinitions]
+    verbs: [get, list, watch]
+{{- range (list .Values.record.namespace) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-blueprint-contract-registration
+  namespace: {{ . }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-blueprint-contract-registration
+  namespace: {{ . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-blueprint-contract-registration
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Values.kyverno.admissionController }}
+    namespace: {{ $.Values.kyverno.namespace }}
+  - kind: ServiceAccount
+    name: {{ $.Values.kyverno.reportsController }}
+    namespace: {{ $.Values.kyverno.namespace }}
+{{- end }}
+{{- end }}

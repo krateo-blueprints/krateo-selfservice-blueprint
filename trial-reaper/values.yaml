@@ -19,6 +19,36 @@ tenantNamespacePrefix: tenant-
 # and the tenants' <user>-clientconfig session Secrets (the user is read from the namespace).
 creditNamespace: krateo-system
 
+# USD LLM credit state. OFF by default. When on, every pass reads each tenant owner's LLM spend from the
+# usage ledger (showback >= 0.4.0: metric llm_cost_usd, source gateway, written from the gateway's access log,
+# tenant = the owner) with ONE GET /v1/usage/sum per tenant, and writes <creditNamespace>/llm-credit-state; the
+# selfservice chart turns a suspended entry into `suspended` on the tenant's gateway key and the gateway answers 402.
+# The reaper never touches a key Secret for credits. The owner is the tenant namespace's label krateo.io/tenant-user.
+# Spend before the ledger existed is not counted. Boundaries are whole 5-minute ledger windows.
+#   trial     trialUsd, LIFETIME, counted from the signup instant (the namespace's creationTimestamp)
+#   standard  standardMonthlyUsd per window between two ANNIVERSARIES of the signup instant (same day of
+#             month and time of day, clamped to the month's last day), UTC. An upgrade from trial starts a
+#             fresh window at the upgrade instant (rounded up to the next 5 minutes): trial spend is not carried.
+# An admin can override ONE owner's allowance with the ConfigMap <creditNamespace>/tenant-credit-allowances,
+# data <owner>: "<usd>" (the owner = the namespace label krateo.io/tenant-user). It replaces the plan's amount, the
+# window stays the plan's; an unparsable or negative value is ignored with a warning (docs/llm-credits.md).
+# Spend that cannot be read (any non-200, a unit other than USD, no token) changes nothing: nobody is suspended
+# or restored, reaper_spend_read_errors_total{code} is counted and an Event is raised.
+# showback must list this chart's ServiceAccount (trial-reaper, in the release namespace) under auth.readers
+# with the metric: system:serviceaccount:<release namespace>:trial-reaper -> [llm_cost_usd]. The reaper sends a
+# projected token with audience `showback`.
+credits:
+  enabled: false
+  trialUsd: 7.5
+  standardMonthlyUsd: 40
+  # /metrics (reaper_spend_read_errors_total{code}) listens here while credits are on.
+  metricsPort: 9102
+  showback:
+    url: http://showback.krateo-system.svc:8080
+    metric: llm_cost_usd
+    source: gateway
+    timeoutSeconds: 20
+
 resources:
   requests:
     cpu: 10m

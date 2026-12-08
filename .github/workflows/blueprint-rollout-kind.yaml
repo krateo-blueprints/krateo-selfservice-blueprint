@@ -1,0 +1,30 @@
+name: blueprint-rollout-kind
+
+# Live test of the blueprint-rollout image index guard on a throw-away kind cluster with the real Kyverno
+# the chart targets (Kyverno 3.9.2 = v1.19.2). The cluster lives and dies inside the script
+# (blueprint-rollout/hack/kind-test.sh); the runner is discarded anyway.
+on:
+  pull_request:
+    paths:
+      - "blueprint-rollout/**"
+      - ".github/workflows/blueprint-rollout-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Image index guard on kind with Kyverno v1.19.2
+        run: bash blueprint-rollout/hack/kind-test.sh

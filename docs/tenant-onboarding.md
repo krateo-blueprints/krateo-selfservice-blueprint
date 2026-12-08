@@ -26,7 +26,9 @@ Tenant namespaces used to come from a hand-applied Kyverno ClusterPolicy,
 ## How
 
 The `tenant-onboarding` chart (`oci://ghcr.io/krateo-blueprints/charts/tenant-onboarding`) is a
-**platform singleton**. It is off by default (`enabled: false`) and renders:
+**platform singleton**. Whether it is installed is decided only by the installer's
+`features.tenantOnboarding`. The chart has no off switch of its own: it renders the objects below at its defaults,
+and `enabled: false` fails the render (the key is kept so existing values stay valid). It renders:
 
 - GeneratingPolicy `krateo-tenant-onboarding` (`policies.kyverno.io/v1`);
 - ClusterRole `krateo-tenant-onboarding:kyverno-background`, aggregated into Kyverno's
@@ -183,7 +185,8 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
 
 ## Handover from `tenant-namespace-on-login`
 
-The order matters. Each step is verified before the next one starts.
+The commands, verification and stop points are in the runbook [tenant-onboarding-migration](./tenant-onboarding-migration.md),
+whose command blocks a CI job executes on kind. The order matters. Each step is verified before the next one starts.
 
 1. **Inventory**, read only: classify every session Secret and tenant namespace.
 2. **Orphan.** Add `generate.orphanDownstreamOnPolicyDelete: true` to all five legacy rules. In
@@ -194,7 +197,7 @@ The order matters. Each step is verified before the next one starts.
    exists: its UPDATEs would fire it.
 5. **Annotate each legacy human tenant namespace** with `krateo.io/tenant-username`.
 6. **Delete the four namespaced objects** of each eligible human tenant. Never delete the namespace.
-7. **Enable this chart.** `generateExisting` regenerates those objects as managed ones.
+7. **Install this chart** (turn on `features.tenantOnboarding`). `generateExisting` regenerates those objects as managed ones.
 8. **Drop `delete` on namespaces from every Kyverno role** (non-aggregated roles only; the
    aggregated `kyverno:background-controller` follows). Onboarding, restoring a deleted object and
    deleting this policy all work without it.
@@ -207,7 +210,7 @@ re-applying it re-manages its own objects.
 
 ## Tests
 
-- `helm unittest tenant-onboarding`: the render, the default-off switch, the legacy-policy guard
+- `helm unittest tenant-onboarding`: the render at defaults, `enabled: false` failing, the legacy-policy guard
   and the RBAC (no delete).
 - `tenant-onboarding/hack/kyverno-test.sh` runs the kyverno CLI (v1.19.2) against the rendered
   policy. The username-label values are plumbing's pinned `Bounded` vectors. It covers:

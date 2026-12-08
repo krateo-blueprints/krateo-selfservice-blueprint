@@ -11,6 +11,45 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-08 — user-layouts and tenant-onboarding render their objects at defaults
+
+- Both charts defaulted to `enabled: false` and then rendered nothing and exited 0. The installer installs a chart only when its
+  feature flag is on and never sets `enabled`, and its CI gate refuses a render with no objects, so neither chart could be pinned at
+  a new version. `enabled` now defaults to true (6 objects for user-layouts, 3 for tenant-onboarding), and `enabled: false` fails
+  the render with a template `fail` that says to disable the feature instead. The key stays, so existing values remain valid.
+- Turning either chart on is now only the installer's feature flag. tenant-onboarding still refuses to install while the legacy
+  ClusterPolicy exists; the migration e2e still proves that, now at the chart's defaults.
+
+## 2026-12-08 — child installer 0.3.754, shipped default clears the blueprint-rollout floor
+
+- The child installer moves 0.3.738 -> 0.3.754 (the version the demo parent runs). The blueprint-rollout switch needs a child
+  installer of 0.3.751 or later and refused to render with the shipped 0.3.738; every rollout test overrode the version, so none
+  noticed. A new test renders the switch on with the shipped default. 94 components against 93 (agentiko-mcp-server added,
+  feature-gated); 36 pins move version only.
+- A new CI step checks the child installer values the chart renders (default, agents, ingress, no SSO federation, rollout)
+  against the pinned installer's values.schema.json: no violations at 0.3.754, and the same check at 0.3.734 fails on
+  `defaultAlerts.containerLogs`, so it does detect a refused key.
+- It also showed that `childKrateo.telemetryGateway.enabled` cannot work with any released installer yet (the key it sets
+  is declared only on the installer's main branch). The switch stays off by default and is documented as such.
+
+## 2026-12-06 — tenant-onboarding: the hand-over from tenant-namespace-on-login is proven on kind in CI
+
+- New runbook `docs/tenant-onboarding-migration.md`. A workflow runs its command blocks on kind with Kyverno chart 3.9.2, with data in the
+  tenants, and a planted control that deletes the legacy policy without the orphan flag and must lose the namespaces.
+- The chart itself is unchanged: it deliberately never adopts an existing namespace, so a legacy tenant needs its
+  `krateo.io/tenant-username` annotation before its four objects are regenerated (step 4 of the runbook).
+
+## 2026-12-05 — blueprint-rollout: approverRbac.pageNamespace removed (breaking)
+
+- The approver RBAC no longer renders a Role and RoleBindings in `approverRbac.pageNamespace`. That namespace is not
+  created by this chart or by any other on a real cluster, so a first install of 0.2.94 failed. A chart grants RBAC
+  only in namespaces it creates or the platform guarantees; page read access (widgets, RESTActions) belongs to the page
+  chart that owns the page namespace.
+- Breaking value removal: `approverRbac.pageNamespace` is gone from `values.yaml` and the closed schema, so a values file
+  that still sets it now fails validation. Delete the key.
+- Rendered RBAC is now 2 Roles and 2 RoleBindings per approver group (record namespace, `krateo-system`). A whole-chart
+  test and the kind test assert that nothing renders outside the record, settings and rollout namespaces.
+
 ## 2026-12-01 — instanceName has no default
 
 - `instanceName` is removed from `values.yaml`. Its default `""` violated the schema's own pattern, so the
@@ -84,6 +123,24 @@ Curated history; release notes live in GitHub Releases.
   persist, mechanism not established), gives the vcluster hostPath checks as dated measurements
   (an etcd-datastore child not measured), and records the tenant label as confirmed on 13 tenant
   namespaces of the live platform.
+
+## 2026-11-28 — the `health` entry declares an exact schema
+
+An untyped `statusDataTemplate` entry is typed `string` (since core-provider 2.12.0), so the composition failed with `health in body must be of type string` (live proof on earlier PR 139). docs/child-readiness.md now shows the entry with
+`schema: {type: object, properties: {ready: boolean, reason: string, message: string}}`, so the apiserver
+rejects a mistyped `ready` at write time, which `preserveUnknownFields: true` would not. The projected
+values (`{}` or `{ready: false, reason, message}`) are checked against it in `tests/filters.sh`.
+
+## 2026-11-28 — the status RESTAction reports the child portal's pods
+
+`Ready` on a `SelfserviceKrateo` came from the vcluster's control plane, about 6 minutes before the
+child portal served (issue [#5](https://github.com/krateo-blueprints/krateo-selfservice-blueprint/issues/5)). `selfservice-status` gains
+two stages (the Vcluster found by composition id, then its synced pods) that say whether the child's
+frontend, authn and snowplow pods are all Ready, and docs/child-readiness.md carries the `health`
+statusDataTemplate entry the installer declares to hold the composition at `Creating` until they are.
+Nothing changes until that entry is declared. The entry reports live health on every resync, with no latch, so a child that goes NotReady after it was Ready is visible on the parent.
+
+The reads are granted as a Role and RoleBinding in the composition's namespace (core-provider 2.13.138 and later), not cluster-wide: every path takes its namespace from the composition's extras, and a test fails on a cluster-scoped path or a namespace taken from a stage.
 
 ## 2026-11-28 — etcd surge report sorted
 
@@ -191,6 +248,15 @@ parent Keycloak and is admin of the child through a `ClusterRoleBinding` of
 `child:<owner>.<instance>:member` to `cluster-admin`, inside the child only, shipped by
 `child-parent-sso` with the OIDCConfig. Parent SSO off: unchanged, same errors, byte-identical
 render. See [configuration](./configuration.md#tenants-with-parent-sso).
+
+## 2026-12-02 — blueprint rollout
+
+New platform singleton `blueprint-rollout`. A Kyverno ValidatingPolicy guards the admin ConfigMap
+`krateo-system/blueprint-rollout`, which records for each blueprint how far it is rolled out (`platform`,
+`selected` tenants, `all`). The stage only moves forward, only after a passing test of the blueprint's
+current record, and only by a rollout approver; the test keys are written by Kyverno's background
+controller alone. Withdrawing a blueprint is deliberately refused for now. See
+[blueprint-rollout](./blueprint-rollout.md).
 
 ## 2026-11-07 — parent SSO (gate 1)
 

@@ -1,0 +1,688 @@
+{
+ "bases": {
+  "v2": {
+   "version": "v2",
+   "blueprint": {
+    "name": "demo",
+    "displayName": "Demo"
+   },
+   "identity": {
+    "keycloak": {
+     "client": {
+      "clientId": "demo"
+     },
+     "groupsMapper": {
+      "claim": "groups"
+     }
+    }
+   },
+   "roleMapping": [
+    {
+     "cmpRole": "read-only",
+     "nativeRole": "reader"
+    },
+    {
+     "cmpRole": "provision",
+     "nativeRole": "member"
+    }
+   ],
+   "capabilities": [
+    {
+     "name": "view",
+     "aggregateTo": [
+      "read-only",
+      "operator"
+     ]
+    },
+    {
+     "name": "provision",
+     "aggregateTo": [
+      "operator",
+      "tenant-admin"
+     ]
+    }
+   ],
+   "sso": {
+    "type": "none"
+   },
+   "usage": {
+    "interval": "5m",
+    "metrics": [
+     {
+      "name": "demo.instances",
+      "unit": "{instance}",
+      "kind": "gauge"
+     },
+     {
+      "name": "demo.vcpu",
+      "unit": "{cpu}",
+      "kind": "capacity"
+     }
+    ]
+   },
+   "health": {
+    "interval": "1m",
+    "source": {
+     "type": "endpoint",
+     "endpoint": "https://demo.example.com/health"
+    }
+   },
+   "tagging": {
+    "mode": "native"
+   },
+   "ticketing": {
+    "category": "demo",
+    "routing": {
+     "queue": "demo-support"
+    }
+   }
+  }
+ },
+ "messages": {
+  "parse": "blueprint-contract[parse]: blueprintContract.yaml must be present and be one YAML mapping (the contract).",
+  "version": "blueprint-contract[version-v2]: the contract version must be v2.",
+  "sections": "blueprint-contract[sections-missing]: every contract section must be present: version, blueprint, identity, roleMapping, capabilities, sso, usage, health, tagging, ticketing.",
+  "roles": "blueprint-contract[rolemapping]: roleMapping needs at least one entry, each with a nativeRole and a cmpRole that is a predefined role (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader) or a capability this descriptor declares.",
+  "caps": "blueprint-contract[capabilities]: capabilities needs at least one entry, and a capability's aggregateTo may name only the predefined roles (org-admin, tenant-admin, operator, read-only, auditor, tenant-reader).",
+  "queue": "blueprint-contract[ticketing-queue]: ticketing.routing.queue is required, so that no ticket lands unrouted.",
+  "usage": "blueprint-contract[usage-metrics]: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity.",
+  "health": "blueprint-contract[health-https]: a health source of type endpoint needs an https:// endpoint.",
+  "norecord": "blueprint-contract: the blueprint record krateo-blueprint-records/blueprint-record-demo does not exist.",
+  "url": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/other, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs.",
+  "version-rec": "blueprint-contract: the record names chart version 0.9.0, not the 1.0.0 this CompositionDefinition installs.",
+  "version-cd": "blueprint-contract: the record names chart version 1.0.0, not the 2.0.0 this CompositionDefinition installs.",
+  "url-split": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs."
+ },
+ "cases": [
+  {
+   "name": "valid v2 descriptor (block YAML)",
+   "result": "pass"
+  },
+  {
+   "name": "valid descriptor written as flow YAML",
+   "result": "pass",
+   "raw": "{\"version\": \"v2\", \"blueprint\": {\"name\": \"demo\", \"displayName\": \"Demo\"}, \"identity\": {\"keycloak\": {\"client\": {\"clientId\": \"demo\"}, \"groupsMapper\": {\"claim\": \"groups\"}}}, \"roleMapping\": [{\"cmpRole\": \"read-only\", \"nativeRole\": \"reader\"}, {\"cmpRole\": \"provision\", \"nativeRole\": \"member\"}], \"capabilities\": [{\"name\": \"view\", \"aggregateTo\": [\"read-only\", \"operator\"]}, {\"name\": \"provision\", \"aggregateTo\": [\"operator\", \"tenant-admin\"]}], \"sso\": {\"type\": \"none\"}, \"usage\": {\"interval\": \"5m\", \"metrics\": [{\"name\": \"demo.instances\", \"unit\": \"{instance}\", \"kind\": \"gauge\"}, {\"name\": \"demo.vcpu\", \"unit\": \"{cpu}\", \"kind\": \"capacity\"}]}, \"health\": {\"interval\": \"1m\", \"source\": {\"type\": \"endpoint\", \"endpoint\": \"https://demo.example.com/health\"}}, \"tagging\": {\"mode\": \"native\"}, \"ticketing\": {\"category\": \"demo\", \"routing\": {\"queue\": \"demo-support\"}}}"
+  },
+  {
+   "name": "not a descriptor: no label is never evaluated",
+   "result": "skip",
+   "label": false,
+   "raw": "not yaml at all: ["
+  },
+  {
+   "name": "not a descriptor: label value other than true",
+   "result": "skip",
+   "label": "false",
+   "raw": "not yaml at all: ["
+  },
+  {
+   "name": "capability name as cmpRole is accepted",
+   "result": "pass",
+   "set": {
+    "roleMapping.0.cmpRole": "view"
+   }
+  },
+  {
+   "name": "health source adapter needs no endpoint",
+   "result": "pass",
+   "set": {
+    "health.source": {
+     "type": "adapter"
+    }
+   }
+  },
+  {
+   "name": "a counter metric with an underscore name",
+   "result": "pass",
+   "set": {
+    "usage.metrics.0": {
+     "name": "demo_requests.total",
+     "unit": "1",
+     "kind": "counter"
+    }
+   }
+  },
+  {
+   "name": "blueprintContract.yaml missing",
+   "result": "fail",
+   "msg": "parse",
+   "noKey": true
+  },
+  {
+   "name": "empty text",
+   "result": "fail",
+   "msg": "parse",
+   "raw": ""
+  },
+  {
+   "name": "plain text",
+   "result": "fail",
+   "msg": "parse",
+   "raw": "just some text"
+  },
+  {
+   "name": "a YAML list",
+   "result": "fail",
+   "msg": "parse",
+   "raw": "- a\n- b\n"
+  },
+  {
+   "name": "the contract wrapped under a blueprintContract key (a values document)",
+   "result": "fail",
+   "msg": "version",
+   "doc": {
+    "blueprintContract": {
+     "version": "v2",
+     "blueprint": {
+      "name": "demo",
+      "displayName": "Demo"
+     },
+     "identity": {
+      "keycloak": {
+       "client": {
+        "clientId": "demo"
+       },
+       "groupsMapper": {
+        "claim": "groups"
+       }
+      }
+     },
+     "roleMapping": [
+      {
+       "cmpRole": "read-only",
+       "nativeRole": "reader"
+      },
+      {
+       "cmpRole": "provision",
+       "nativeRole": "member"
+      }
+     ],
+     "capabilities": [
+      {
+       "name": "view",
+       "aggregateTo": [
+        "read-only",
+        "operator"
+       ]
+      },
+      {
+       "name": "provision",
+       "aggregateTo": [
+        "operator",
+        "tenant-admin"
+       ]
+      }
+     ],
+     "sso": {
+      "type": "none"
+     },
+     "usage": {
+      "interval": "5m",
+      "metrics": [
+       {
+        "name": "demo.instances",
+        "unit": "{instance}",
+        "kind": "gauge"
+       },
+       {
+        "name": "demo.vcpu",
+        "unit": "{cpu}",
+        "kind": "capacity"
+       }
+      ]
+     },
+     "health": {
+      "interval": "1m",
+      "source": {
+       "type": "endpoint",
+       "endpoint": "https://demo.example.com/health"
+      }
+     },
+     "tagging": {
+      "mode": "native"
+     },
+     "ticketing": {
+      "category": "demo",
+      "routing": {
+       "queue": "demo-support"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "version v1",
+   "result": "fail",
+   "msg": "version",
+   "set": {
+    "version": "v1"
+   }
+  },
+  {
+   "name": "version missing",
+   "result": "fail",
+   "msg": "version",
+   "del": [
+    "version"
+   ]
+  },
+  {
+   "name": "missing section sso",
+   "result": "fail",
+   "msg": "sections",
+   "del": [
+    "sso"
+   ]
+  },
+  {
+   "name": "missing section blueprint",
+   "result": "fail",
+   "msg": "sections",
+   "del": [
+    "blueprint"
+   ]
+  },
+  {
+   "name": "empty roleMapping",
+   "result": "fail",
+   "msg": "roles",
+   "set": {
+    "roleMapping": []
+   }
+  },
+  {
+   "name": "cmpRole names nothing known",
+   "result": "fail",
+   "msg": "roles",
+   "set": {
+    "roleMapping.0.cmpRole": "superuser"
+   }
+  },
+  {
+   "name": "roleMapping entry without nativeRole",
+   "result": "fail",
+   "msg": "roles",
+   "del": [
+    "roleMapping.0.nativeRole"
+   ]
+  },
+  {
+   "name": "capabilities empty",
+   "result": "fail",
+   "msg": "caps",
+   "set": {
+    "capabilities": [],
+    "roleMapping.1.cmpRole": "operator"
+   }
+  },
+  {
+   "name": "aggregateTo names an unknown role",
+   "result": "fail",
+   "msg": "caps",
+   "set": {
+    "capabilities.0.aggregateTo": [
+     "read-only",
+     "god"
+    ]
+   }
+  },
+  {
+   "name": "aggregateTo is not a list",
+   "result": "fail",
+   "msg": "caps",
+   "set": {
+    "capabilities.0.aggregateTo": "operator"
+   }
+  },
+  {
+   "name": "ticketing without routing",
+   "result": "fail",
+   "msg": "queue",
+   "del": [
+    "ticketing.routing"
+   ]
+  },
+  {
+   "name": "ticket queue empty",
+   "result": "fail",
+   "msg": "queue",
+   "set": {
+    "ticketing.routing.queue": ""
+   }
+  },
+  {
+   "name": "ticket queue is a number",
+   "result": "fail",
+   "msg": "queue",
+   "set": {
+    "ticketing.routing.queue": 7
+   }
+  },
+  {
+   "name": "no usage metrics",
+   "result": "fail",
+   "msg": "usage",
+   "set": {
+    "usage.metrics": []
+   }
+  },
+  {
+   "name": "metric name with upper case",
+   "result": "fail",
+   "msg": "usage",
+   "set": {
+    "usage.metrics.0.name": "Demo.Instances"
+   }
+  },
+  {
+   "name": "metric name twice",
+   "result": "fail",
+   "msg": "usage",
+   "set": {
+    "usage.metrics.1.name": "demo.instances"
+   }
+  },
+  {
+   "name": "metric kind unknown",
+   "result": "fail",
+   "msg": "usage",
+   "set": {
+    "usage.metrics.0.kind": "histogram"
+   }
+  },
+  {
+   "name": "metric without unit",
+   "result": "fail",
+   "msg": "usage",
+   "del": [
+    "usage.metrics.0.unit"
+   ]
+  },
+  {
+   "name": "health endpoint over http",
+   "result": "fail",
+   "msg": "health",
+   "set": {
+    "health.source.endpoint": "http://demo.example.com/health"
+   }
+  },
+  {
+   "name": "health endpoint missing",
+   "result": "fail",
+   "msg": "health",
+   "del": [
+    "health.source.endpoint"
+   ]
+  },
+  {
+   "name": "malformed YAML is an evaluation error",
+   "result": "error",
+   "errPrefix": "error: error converting YAML to JSON",
+   "raw": "version: [v2\n"
+  },
+  {
+   "name": "scope: the Audit policy leaves a stamped run namespace to the sandbox policy",
+   "only": "descriptor",
+   "ns": "stamped",
+   "result": "skip",
+   "set": {
+    "version": "v1"
+   }
+  },
+  {
+   "name": "scope: the sandbox policy does not evaluate a namespace without the stamp",
+   "only": "sandbox",
+   "ns": "plain",
+   "result": "skip",
+   "set": {
+    "version": "v1"
+   }
+  },
+  {
+   "name": "scope: the sandbox policy does not evaluate a namespace that carries another stamp value",
+   "only": "sandbox",
+   "ns": "stamped-other",
+   "result": "skip",
+   "set": {
+    "version": "v1"
+   }
+  },
+  {
+   "name": "scope: the Audit policy still evaluates a namespace with another stamp value",
+   "only": "descriptor",
+   "ns": "stamped-other",
+   "result": "fail",
+   "msg": "version",
+   "set": {
+    "version": "v1"
+   }
+  },
+  {
+   "name": "registration: good CD, matching record, no opt-in",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   }
+  },
+  {
+   "name": "registration: chart split into url and repo, record has the joined url",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "chart": {
+    "url": "oci://ghcr.io/example/charts/",
+    "repo": "demo"
+   }
+  },
+  {
+   "name": "registration: unlabelled CD is not evaluated",
+   "policy": "registration",
+   "result": "skip",
+   "labels": {},
+   "rec": null
+  },
+  {
+   "name": "registration: CD with another label is not evaluated",
+   "policy": "registration",
+   "result": "skip",
+   "labels": {
+    "app": "x"
+   },
+   "rec": null
+  },
+  {
+   "name": "registration: label value other than true is not evaluated",
+   "policy": "registration",
+   "result": "skip",
+   "labels": {
+    "krateo.io/blueprint-contract": "false"
+   },
+   "rec": null
+  },
+  {
+   "name": "registration: the retired cmp-service label is not evaluated",
+   "policy": "registration",
+   "result": "skip",
+   "labels": {
+    "krateo.io/cmp-service": "true"
+   },
+   "rec": null
+  },
+  {
+   "name": "registration: no descriptor ConfigMap is looked for: a matching record is enough",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   }
+  },
+  {
+   "name": "registration: no blueprint record",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "norecord",
+   "rec": null
+  },
+  {
+   "name": "registration: record only exists in another namespace",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "norecord",
+   "rec": null
+  },
+  {
+   "name": "registration: record names another chart url",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "url",
+   "rec": {
+    "url": "oci://ghcr.io/example/charts/other"
+   }
+  },
+  {
+   "name": "registration: record chart version differs",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "version-rec",
+   "rec": {
+    "version": "0.9.0"
+   }
+  },
+  {
+   "name": "registration: CD installs another version than the record (CD side)",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "version-cd",
+   "chart": {
+    "version": "2.0.0"
+   }
+  },
+  {
+   "name": "registration: split url/repo CD against a record that names the unjoined url",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "url-split",
+   "chart": {
+    "url": "oci://ghcr.io/example/charts/",
+    "repo": "demo"
+   },
+   "rec": {
+    "url": "oci://ghcr.io/example/charts/"
+   }
+  },
+  {
+   "name": "registration: opted in, no approval: nothing about the contract is asked here (the proof is enforced at Approve)",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {
+    "contract": "v2"
+   }
+  },
+  {
+   "name": "registration: opted in after approval, never tested with the contract: the CompositionDefinition is still admitted",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   }
+  },
+  {
+   "name": "registration: opted in, approved for another version than the one installed: still admitted",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "0.9.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   }
+  },
+  {
+   "name": "registration: opted in, approved digest is not the record's chart digest: still admitted",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {
+    "contract": "v2",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   }
+  },
+  {
+   "name": "registration: contract.version other than v2: admitted",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {
+    "contract": "v1"
+   }
+  },
+  {
+   "name": "registration: not opted in: admitted",
+   "policy": "registration",
+   "result": "pass",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "rec": {}
+  },
+  {
+   "name": "registration: opted in, record names another chart version: still refused by the record check",
+   "policy": "registration",
+   "result": "fail",
+   "labels": {
+    "krateo.io/blueprint-contract": "true"
+   },
+   "msg": "version-rec",
+   "rec": {
+    "contract": "v2",
+    "version": "0.9.0",
+    "approved": {
+     "version": "1.0.0",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   }
+  }
+ ]
+}

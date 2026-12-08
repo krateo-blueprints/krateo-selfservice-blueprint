@@ -1,0 +1,20 @@
+{{- /*
+The guarded ConfigMap itself, {{ .Values.config.namespace }}/{{ .Values.config.name }} (docs/blueprint-rollout.md). The
+portal reads it by name and the child catalog render fails without it, so the chart that guards it also creates it,
+empty: no blueprint has a stage until an approver writes one.
+helm.sh/resource-policy: keep, so `helm uninstall` never deletes the stages (the guard would refuse that DELETE for any
+blueprint above `platform` anyway). Helm does not touch keys it did not render, so an upgrade keeps what approvers
+and the platform wrote. The guard admits this create: no key means no blueprint, so no rule applies.
+Off (createConfig: false) when the ConfigMap already exists and Helm does not own it, or the installer creates it.
+*/}}
+{{- if .Values.createConfig }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.config.name }}
+  namespace: {{ .Values.config.namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-rollout
+{{- end }}

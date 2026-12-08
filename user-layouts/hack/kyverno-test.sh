@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the kyverno CLI suites against the policy AS RENDERED by this chart (enabled=true), with
+# Runs the kyverno CLI suites against the policy AS RENDERED by this chart (at its defaults), with
 # the kyverno CLI on PATH (CI pins v1.19.2).
 #
 #   tests/kyverno             five people (plain, dotted, UPPERCASE, non-ASCII, an admin): the exact
@@ -13,7 +13,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$here" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-helm template user-layouts "$work/chart" --set enabled=true --show-only templates/policy.yaml > "$work/policy.yaml"
+helm template user-layouts "$work/chart" --show-only templates/policy.yaml > "$work/policy.yaml"
 # Not `kyverno version | head -1` (SIGPIPE under pipefail): read all of it, print the first line.
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
 suite(){ cp -R "$here/tests/$1" "$work/$1"; cp "$work/policy.yaml" "$work/$1/policy.yaml"; kyverno test "$work/$1" --detailed-results; }

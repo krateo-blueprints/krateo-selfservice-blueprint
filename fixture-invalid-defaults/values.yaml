@@ -1,0 +1,5 @@
+# Deliberately invalid against values.schema.json, in two ways:
+#   1. the required key `message` is missing;
+#   2. `replicas` is 0, below the schema's minimum of 1.
+# The template still renders with --skip-schema-validation, so the failure is the schema.
+replicas: 0

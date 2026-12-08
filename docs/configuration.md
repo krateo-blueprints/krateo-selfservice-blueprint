@@ -218,12 +218,16 @@ Moving an existing tenant to parent SSO: remove `childAdmin.password` from its S
 
 ## Daily LLM budget alert
 
-When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders an alert-provider `Alert` named `llm-budget-<instanceName>` in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own budget alert. It sums, over one day, the USD cost the parent LLM gateway logs for each of the tenant's calls (`agw.ai.usage.cost.total` on access-log lines carrying `tenant="<instanceName>"`). It fires above the limit. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders two alert-provider `Alert`s in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own alerts. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+
+- `llm-budget-<instanceName>` sums, over one day, `LogAttributes['cost_usd']` of the agentgateway OTLP access log (ClickHouse `otel_logs`, `ServiceName = 'krateo-agent-gateway'`, `ScopeName = 'agentgateway.access'`) for the tenant's owner. It fires at or above the limit. It is a one-day notification per plan, a different signal from the credit cap's enforcement.
+- `llm-unpriced-<instanceName>` fires on the first LLM call of the owner in the day whose `cost_usd` is missing or `0`. The gateway sets no `cost_usd` for a call it could not price (for example a model missing from its cost catalog), and an absent or `0` cost means unpriced, never free. Such a call adds nothing to the budget sum, and the credit cap reads the showback ledger, so neither would show the gap.
+
+Both alerts count only rows whose `LogAttributes['owner']` equals the tenant user, the value of the tenant namespace's `krateo.io/tenant-user` label (the owner the gateway key and the usage ledger use, so the budget agrees with them), and that are real LLM completions (the row carries `gen_ai.usage.input_tokens`). The owner is read from that namespace label at render time, never from a CR value; a namespace without the label is refused at render time, because an alert filtering on an empty owner would never fire. Several instances of one owner share that owner's spend. Each Alert describes itself in `spec.description`.
 
 | ConfigMap key | Meaning |
 |---|---|
 | `llm-budget-daily-usd-<plan>` | the daily limit in USD for tenants on `<plan>` (e.g. `llm-budget-daily-usd-trial`), greater than 0. No key for any plan means no budget alerts. |
-| `llm-gateway-service` | the gateway's log `ServiceName` the alert filters on (default `krateo-gateway`) |
 
 The plan is resolved exactly as for the gateway key's credit bucket (`selfservice-krateo.plan`), so the alert always matches the bucket the tenant is metered against. **It fails closed.** Once any `llm-budget-daily-usd-*` key exists, a tenant whose plan has no key is refused at render time rather than left without an alert. On a platform the plan is admin-set (see [the trial lifecycle](trial-lifecycle.md)), so this catches a `tenant-plans` entry naming a plan that has no limit. Limits are platform configuration and belong only in that ConfigMap, never in this chart or its values.
 
@@ -255,7 +259,8 @@ A child can forward its metrics to the parent's telemetry gateway (the Service `
 `krateo-system`, chart `otel-collector-gateway`). It is platform-owned: a resource that sets
 `childKrateo.telemetryGateway` is refused at admission. It is off unless the blueprint release's
 `childKrateo.telemetryGateway.enabled` is true, or the platform turns it on with the key below. Off, the
-render is unchanged. On, three things render:
+render is unchanged. Needs an installer release whose schema declares `opentelemetry-collector.config.krateoGateway` for the
+collector: that key is on the installer's main branch but in no release through 0.3.759, which refuse it, so keep it off until one ships. On, three things render:
 
 - the child's own CoreDNS gets a server block, in the ConfigMap `kube-system/coredns-custom` seeded through
   the vcluster init manifests, that forwards `krateo-otel-gateway.krateo-system.svc.cluster.local` to the
@@ -282,6 +287,19 @@ The keys are read from the ConfigMap `krateo-system/selfservice-platform`, as th
 |---|---|
 | `telemetry-gateway` | `"true"` turns it on for every child; `"false"` turns it off. Absent keeps the chart value (default off). Any other value fails the render. |
 | `telemetry-gateway-dns-ip` | The IPv4 address of the host cluster's DNS service, where the child's CoreDNS forwards the gateway's name. Required when the gateway is on: the render fails when it is missing or not an IPv4 address. Read it with `kubectl get svc -n kube-system kube-dns -o jsonpath='{.spec.clusterIP}'`. With NodeLocal DNSCache (GKE) the kube-dns address is answered by a host-network cache on the node, without DNAT; the `/32` rule matches that address, so the kube-dns ClusterIP is still the value. It is never looked up by the chart. |
+
+## Blueprints from the rollout (`childKrateo.blueprintRollout.*`)
+
+Platform-owned (a resource that sets it is refused), off by default. On, each child's catalog gets the
+blueprints the admin exposed through the blueprint-rollout chart, resolved per tenant by the
+`krateo.io/tenant-user` label of the tenant's namespace. Needs a child installer of `0.3.751` or later, and a
+live render fails if the rollout ConfigMap is missing. See [blueprint rollout](blueprint-rollout.md#the-consumer-exposed-blueprints-in-a-tenants-child-catalog).
+
+| Value | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | read the rollout and append the entries |
+| `configNamespace`, `configName` | `krateo-system`, `blueprint-rollout` | the rollout ConfigMap |
+| `recordNamespace`, `recordPrefix` | `krateo-blueprint-records`, `blueprint-record-` | where the records are |
 
 ## Injected values
 

@@ -36,7 +36,6 @@ objects (trigger delete, a trigger that stops matching, stale cleanup, policy de
 synchronize. orphanDownstreamOnPolicyDelete is on as well.
 */}}
 {{- include "user-layouts.validate" . }}
-{{- if .Values.enabled }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -114,4 +113,3 @@ spec:
         ]
   generate:
     - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.layout)'
-{{- end }}

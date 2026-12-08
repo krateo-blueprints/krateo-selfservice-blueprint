@@ -1,0 +1,42 @@
+# The hand-applied Kyverno grants the legacy policy needs, reconstructed (not exported) as the
+# platform carried them before tenant-onboarding: aggregated into the background and admission
+# controllers, with delete verbs (the legacy policy's synchronize deletes through them).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:tenant-isolation:background-controller
+  labels:
+    app.kubernetes.io/component: background-controller
+    app.kubernetes.io/instance: kyverno
+    app.kubernetes.io/part-of: kyverno
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, resourcequotas, limitranges]
+    verbs: [create, update, get, list, watch, delete, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create, update, get, list, watch, delete, patch]
+  # RBAC escalation prevention: creating the tenant Role needs what it grants.
+  - apiGroups: [composition.krateo.io]
+    resources: ["*"]
+    verbs: [create, get, list, watch, delete, update, patch]
+  - apiGroups: [templates.krateo.io]
+    resources: ["*"]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:tenant-isolation:admission-controller
+  labels:
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, resourcequotas, limitranges, secrets, configmaps]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch]

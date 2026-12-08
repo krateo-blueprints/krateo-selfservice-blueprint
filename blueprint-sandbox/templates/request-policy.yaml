@@ -1,0 +1,247 @@
+{{- /*
+The request (docs/blueprint-sandbox.md, "The request").
+
+A run starts when a rollout approver creates ConfigMap run-<blueprint> in {{ .Values.sandboxNamespace }} with ONE data key,
+blueprint: <blueprint>. Two policies:
+
+  krateo-sandbox-request-stamp   MutatingPolicy, CREATE: sets, from the platform and never from the requester,
+                                 krateo.io/requested-by (the authenticated username) and the chart digest,
+                                 version and url of the blueprint record, its opt-in to the contract check
+                                 (krateo.io/chart-contract: v2, or empty), and the Kyverno TTL label.
+  krateo-sandbox-request         ValidatingPolicy, CREATE and UPDATE: the checks below.
+
+Violations, in the order one is reported (the first wins):
+  0  UPDATE: only the Kyverno background controller changes a request
+  1  the requester is in approverGroups
+  2  data holds the key blueprint and nothing else
+  3  the name is run-<blueprint> and <blueprint> is a valid blueprint name
+  4  the record {{ .Values.recordNamespace }}/{{ .Values.recordPrefix }}<blueprint> exists
+  5  the record's current version is validated (validated.digest = chart.digest, validated.version = chart.version)
+  6  the labels and annotations are exactly the platform's stamps (nothing under krateo.io/ or cleanup.kyverno.io/ else)
+  7  fewer than maxRuns run namespaces exist
+
+The name run-<blueprint> is the lock: a second request for the same blueprint is AlreadyExists, atomically.
+Fail closed: failurePolicy Fail.
+*/}}
+{{- $sbx := .Values.sandboxNamespace }}
+{{- $real := eq .Values.runner.mode "real" }}
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: krateo-sandbox-request-stamp
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Sandbox request stamp
+    policies.kyverno.io/description: >-
+      Stamps a sandbox test request with who asked and the digest of the blueprint record, taken from the
+      platform and never from the requester.
+spec:
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $sbx | quote }}
+  matchConditions:
+    - name: is-run-request
+      expression: object.metadata.name.startsWith("run-")
+  variables:
+    - name: blueprint
+      expression: >-
+        has(object.data) && "blueprint" in object.data ? string(object.data["blueprint"]) : ""
+    # null when the name is not a blueprint name (nothing to read) or the record does not exist.
+    - name: record
+      expression: >-
+        variables.blueprint.matches({{ include "blueprint-sandbox.namePattern" . | quote }})
+        ? dyn(resource.Get("v1", "configmaps", {{ .Values.recordNamespace | quote }}, {{ .Values.recordPrefix | quote }} + variables.blueprint))
+        : null
+    - name: recordData
+      expression: >-
+        variables.record != null && has(variables.record.data) ? dyn(variables.record.data) : dyn({})
+    - name: digest
+      expression: >-
+        "chart.digest" in variables.recordData ? string(variables.recordData["chart.digest"]) : ""
+    - name: version
+      expression: >-
+        "chart.version" in variables.recordData ? string(variables.recordData["chart.version"]) : ""
+    - name: url
+      expression: >-
+        "chart.url" in variables.recordData ? string(variables.recordData["chart.url"]) : ""
+    # The blueprint's opt-in to the contract check, from its record (contract.version): v2, or "" for a blueprint that has
+    # not opted in. The run policy turns it into the run namespace's contract stamp.
+    - name: contract
+      expression: >-
+        "contract.version" in variables.recordData && string(variables.recordData["contract.version"]) == "v2" ? "v2" : ""
+{{- if $real }}
+    # How the blueprint is metered (absent means host) and what it declares, from its record: the real run reads both.
+    - name: metering
+      expression: >-
+        "chart.metering" in variables.recordData && string(variables.recordData["chart.metering"]) == "adapter" ? "adapter" : "host"
+    - name: usage
+      expression: >-
+        "chart.usage" in variables.recordData ? string(variables.recordData["chart.usage"]) : ""
+{{- end }}
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              labels: {"cleanup.kyverno.io/ttl": {{ .Values.ttl | quote }}},
+              annotations: {
+                "krateo.io/requested-by": request.userInfo.username,
+                "krateo.io/chart-digest": variables.digest,
+                "krateo.io/chart-version": variables.version,
+                "krateo.io/chart-url": variables.url,
+                "krateo.io/chart-contract": variables.contract
+{{- if $real }},
+                "krateo.io/chart-metering": variables.metering,
+                "krateo.io/chart-usage": variables.usage
+{{- end }}
+              }
+            }
+          }
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-sandbox-request
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Sandbox request
+    policies.kyverno.io/description: >-
+      Only a rollout approver may start a sandbox test, of a blueprint whose current record version is
+      validated, one at a time per blueprint.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $sbx | quote }}
+  matchConditions:
+    - name: is-run-request
+      expression: object.metadata.name.startsWith("run-")
+  variables:
+    - name: isUpdate
+      expression: request.operation == "UPDATE"
+    - name: isPlatform
+      expression: >-
+        request.userInfo.username == {{ include "blueprint-sandbox.bgUser" . | quote }}
+    - name: isApprover
+      expression: >-
+        has(request.userInfo.groups) && {{ .Values.approverGroups | toJson }}.exists(g, g in request.userInfo.groups)
+    - name: blueprint
+      expression: >-
+        has(object.data) && "blueprint" in object.data ? string(object.data["blueprint"]) : ""
+    - name: validName
+      expression: >-
+        variables.blueprint.matches({{ include "blueprint-sandbox.namePattern" . | quote }}) && size(variables.blueprint) <= 50
+    - name: record
+      expression: >-
+        variables.validName
+        ? dyn(resource.Get("v1", "configmaps", {{ .Values.recordNamespace | quote }}, {{ .Values.recordPrefix | quote }} + variables.blueprint))
+        : null
+    - name: recordData
+      expression: >-
+        variables.record != null && has(variables.record.data) ? dyn(variables.record.data) : dyn({})
+    # The record's values by key, "" when absent.
+    - name: digest
+      expression: >-
+        "chart.digest" in variables.recordData ? string(variables.recordData["chart.digest"]) : ""
+    - name: version
+      expression: >-
+        "chart.version" in variables.recordData ? string(variables.recordData["chart.version"]) : ""
+    - name: url
+      expression: >-
+        "chart.url" in variables.recordData ? string(variables.recordData["chart.url"]) : ""
+{{- if $real }}
+    - name: metering
+      expression: >-
+        "chart.metering" in variables.recordData && string(variables.recordData["chart.metering"]) == "adapter" ? "adapter" : "host"
+    - name: usage
+      expression: >-
+        "chart.usage" in variables.recordData ? string(variables.recordData["chart.usage"]) : ""
+{{- end }}
+    - name: contract
+      expression: >-
+        "contract.version" in variables.recordData && string(variables.recordData["contract.version"]) == "v2" ? "v2" : ""
+    - name: validated
+      expression: >-
+        variables.digest.matches("^sha256:[a-f0-9]{64}$") && variables.version != ""
+        && "validated.digest" in variables.recordData && string(variables.recordData["validated.digest"]) == variables.digest
+        && "validated.version" in variables.recordData && string(variables.recordData["validated.version"]) == variables.version
+    - name: labels
+      expression: >-
+        has(object.metadata.labels) ? dyn(object.metadata.labels) : dyn({})
+    - name: annotations
+      expression: >-
+        has(object.metadata.annotations) ? dyn(object.metadata.annotations) : dyn({})
+    # Nothing under krateo.io/ or cleanup.kyverno.io/ except the stamps, and the stamps are what the platform derives.
+    - name: stamped
+      expression: >-
+        variables.labels.map(k, k).filter(k, k.contains("krateo.io/") || k.contains("cleanup.kyverno.io/")).sort() == ["cleanup.kyverno.io/ttl"]
+        && string(variables.labels["cleanup.kyverno.io/ttl"]) == {{ .Values.ttl | quote }}
+        && variables.annotations.map(k, k).filter(k, k.contains("krateo.io/")).sort()
+{{- if $real }}
+           == ["krateo.io/chart-contract", "krateo.io/chart-digest", "krateo.io/chart-metering", "krateo.io/chart-url", "krateo.io/chart-usage", "krateo.io/chart-version", "krateo.io/requested-by"]
+        && string(variables.annotations["krateo.io/chart-metering"]) == variables.metering
+        && string(variables.annotations["krateo.io/chart-usage"]) == variables.usage
+{{- else }}
+           == ["krateo.io/chart-contract", "krateo.io/chart-digest", "krateo.io/chart-url", "krateo.io/chart-version", "krateo.io/requested-by"]
+{{- end }}
+        && string(variables.annotations["krateo.io/requested-by"]) == request.userInfo.username
+        && string(variables.annotations["krateo.io/chart-digest"]) == variables.digest
+        && string(variables.annotations["krateo.io/chart-version"]) == variables.version
+        && string(variables.annotations["krateo.io/chart-url"]) == variables.url
+        && string(variables.annotations["krateo.io/chart-contract"]) == variables.contract
+    - name: running
+      expression: >-
+        dyn(resource.List("v1", "namespaces", "").items).filter(n, n.metadata.name.startsWith({{ .Values.runNamespacePrefix | quote }})).size()
+    - name: violations
+      expression: >-
+        (variables.isUpdate
+          ? (variables.isPlatform ? [] : ["blueprint-sandbox: a test request cannot be changed."])
+          : (!variables.isApprover ? ["blueprint-sandbox: only rollout approvers can start a sandbox test."] : [])
+            + (!(has(object.data) && object.data.size() == 1 && "blueprint" in object.data)
+               ? ["blueprint-sandbox: a test request carries the data key blueprint and nothing else."] : [])
+            + (!variables.validName || object.metadata.name != "run-" + variables.blueprint
+               ? ["blueprint-sandbox: a test request is named run-<blueprint>, and <blueprint> is a valid blueprint name."] : [])
+            + (variables.validName && variables.record == null
+               ? ["blueprint-sandbox: " + variables.blueprint + ": no blueprint record exists; register the blueprint first."] : [])
+            + (variables.record != null && !variables.validated
+               ? ["blueprint-sandbox: " + variables.blueprint + ": the record's current version is not validated; validate it before testing."] : [])
+            + (!variables.stamped
+               ? ["blueprint-sandbox: the labels and annotations of a test request are set by the platform."] : [])
+            + (variables.running >= {{ .Values.maxRuns }}
+               ? ["blueprint-sandbox: too many sandbox tests are running ({{ .Values.maxRuns }}); try again when one has finished."] : []))
+  validations:
+    - expression: "size(variables.violations) == 0"
+      messageExpression: >-
+        variables.violations[0]

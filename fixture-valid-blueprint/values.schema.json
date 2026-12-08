@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["message"],
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the platform at install time."
+    },
+    "replicas": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How many replicas the fixture would run."
+    },
+    "message": {
+      "type": "string",
+      "description": "Text written into the ConfigMap."
+    }
+  }
+}

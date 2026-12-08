@@ -1,0 +1,38 @@
+{{- /*
+THE STUB RUNNER (first layer only). The script the runner Job runs, and the verdict the write-back reads. The real
+runner (install at the chart digest, telemetry, verdict) replaces both; docs/blueprint-sandbox.md, "What is a stub".
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sandbox-runner-stub
+  namespace: {{ .Values.sandboxNamespace }}
+data:
+  run.sh: |
+    #!/bin/sh
+    # Stub: sleep, set the reason annotation on this pod, exit 0 or 1.
+    sleep "$SLEEP"
+    code=0; reason=""
+    case "$BLUEPRINT" in
+      *-hang) sleep 86400 ;;
+      *-badreason) reason='x;y'; code=1 ;;
+      *-fail) reason='install:helm-failed'; code=1 ;;
+    esac
+    if [ -n "$reason" ]; then
+      sa=/var/run/secrets/kubernetes.io/serviceaccount
+      curl -sS --fail --cacert "$sa/ca.crt" -H "Authorization: Bearer $(cat "$sa/token")" \
+        -X PATCH -H 'Content-Type: application/merge-patch+json' \
+        -d "{\"metadata\":{\"annotations\":{\"krateo.io/sandbox-reason\":\"$reason\"}}}" \
+        "https://kubernetes.default.svc/api/v1/namespaces/$NS/pods/$POD" > /tmp/patched.json || exit 2
+      echo "annotated $NS/$POD: $(grep -o '"krateo.io/sandbox-reason": *"[^"]*"' /tmp/patched.json)"
+    fi
+    exit "$code"
+---
+{{- /* The one input the write-back's verdict seam reads. Platform-owned: approvers can create ConfigMaps here but not replace this one. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sandbox-stub-verdict
+  namespace: {{ .Values.sandboxNamespace }}
+data:
+  verdict: {{ .Values.stubVerdict | quote }}

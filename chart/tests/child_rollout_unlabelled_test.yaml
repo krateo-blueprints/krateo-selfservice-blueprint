@@ -1,0 +1,61 @@
+# No krateo.io/tenant-user label: not selected, even when the list names the namespace; no fallback to the name.
+suite: unlabelled namespace
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.installer.version: "0.3.751"
+  childKrateo.blueprintRollout.enabled: true
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: kube-system}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: blueprint-rollout, namespace: krateo-system}
+      data:
+        "api.stage": "selected"
+        "api.tenants": "tenant-acme"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: blueprint-record-api, namespace: krateo-blueprint-records}
+      data:
+        "chart.url": "oci://ghcr.io/example/charts/api"
+        "chart.version": "1.0.0"
+        "chart.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "registered.by": "admin"
+        "registered.at": "2026-12-01T10:00:00Z"
+        "validated.version": "1.0.0"
+        "validated.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        "validated.by": "admin"
+        "validated.at": "2026-12-01T11:00:00Z"
+        "approved.by": "second-admin"
+        "approved.at": "2026-12-02T10:00:00Z"
+        "approved.version": "1.0.0"
+        "approved.digest": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+tests:
+  - it: unlabelled namespace is not selected, namespace name in the list or not
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "name: api"

@@ -1,0 +1,67 @@
+# The one ConfigMap the policy guards. The policy matches this object and nothing else.
+# Flat string keys per blueprint <name>:
+#   <name>.stage      platform | selected | all
+#   <name>.tenants    comma-separated tenant usernames
+#   <name>.last-test  Passed;<runId>;<finishedAt>  or  Failed;...   (written by the platform only)
+#   <name>.tested-digest  the chart digest the sandbox test ran (platform only)
+config:
+  namespace: krateo-system
+  name: blueprint-rollout
+
+# Render the guarded ConfigMap above, empty and kept on uninstall (the portal reads it by name, so it must exist).
+# A cluster that already has a hand-made ConfigMap of this name must set this to false, or have its owner delete the
+# ConfigMap first: Helm refuses to adopt an object it did not create. Also off when the installer creates it.
+createConfig: true
+
+# The blueprint record read for each blueprint: ConfigMap <prefix><name> in recordNamespace. A stage can be
+# raised only after a passing test of that record's current resourceVersion.
+recordPrefix: blueprint-record-
+
+# The namespace the records live in. It is not config.namespace: Kubernetes cannot restrict `create` by name,
+# so records beside the guarded ConfigMap would need admins to hold create on every ConfigMap there.
+recordNamespace: krateo-blueprint-records
+
+# Render the recordNamespace Namespace (kept on uninstall). Turn off when the installer pre-creates it.
+createRecordNamespace: true
+
+# Names a blueprint record may NOT take (CREATE of <recordPrefix><name> is refused): the platform installer
+# supplies the names of its own components here, so a blueprint cannot shadow one.
+reservedNames: []
+
+# A read-only ConfigMap the portal reads (key approverGroups, a JSON array), rendered from approverGroups below so
+# the policies and the portal share one source. It lives in settingsNamespace, NOT in recordNamespace: approvers
+# hold `patch` on every ConfigMap in recordNamespace (RBAC has no name prefix match), so anything else there would
+# be theirs to edit, including the list of approver groups. The chart refuses settingsNamespace == recordNamespace.
+settingsName: blueprint-rollout-settings
+settingsNamespace: krateo-system
+
+# Groups whose members may change a blueprint's stage or tenants, and approve a blueprint version (any group in the list is enough).
+approverGroups:
+  - admins
+
+# The service account Kyverno's background controller runs as. It alone may write the
+# <name>.last-test and <name>.tested-digest keys. The username checked is
+# system:serviceaccount:<namespace>:<name>.
+backgroundController:
+  namespace: kyverno
+  name: kyverno-background-controller
+
+# The blueprint image index guard (templates/image-index-policy.yaml). The index is the per-blueprint ConfigMap
+# <prefix><name> in recordNamespace that maps each approved chart digest to the image digests it carries, so billing
+# can attribute host pods to a blueprint. See docs/blueprint-rollout.md, "The image index" for the data shape.
+imageIndex:
+  prefix: blueprint-images-
+  # The identities that alone may create or update an index (full usernames, system:serviceaccount:<ns>:<name>).
+  # Nobody else, cluster-admin included. Set this to the usage collector's service account.
+  writers:
+    - system:serviceaccount:krateo-system:cmp-usage-collector-index-writer
+
+# Roles and RoleBindings (never a ClusterRole) that let each group in approverGroups use the portal's Approve step.
+# For EACH group, a RoleBinding to these Roles:
+#   recordNamespace      configmaps get, patch (unnamed: record names vary; the record guard decides every write)
+#   config.namespace     configmaps get, only config.name (and settingsName when settingsNamespace is the same)
+#   settingsNamespace    configmaps get, only settingsName (a separate Role when it differs from config.namespace)
+# Only namespaces this chart creates or the platform guarantees get RBAC; page read access belongs to the page chart.
+# Turn off when the platform grants these itself.
+approverRbac:
+  enabled: true

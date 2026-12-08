@@ -1,0 +1,21 @@
+apiVersion: v2
+# Blueprint sandbox, first layer: the lifecycle of one sandbox test run, in Kyverno policies only. A request
+# ConfigMap starts a run, the run gets a stamped and confined namespace and a runner Job, and the Job's end is
+# written to the blueprint rollout ConfigMap by the Kyverno background controller. The runner here is a stub; the
+# real install and the verdict come later. A PLATFORM singleton, installed once on the parent, after blueprint-rollout.
+# See docs/blueprint-sandbox.md. Released by this repo's release workflow.
+name: blueprint-sandbox
+description: "Kyverno policies that run a blueprint's sandbox test: a request ConfigMap starts a run, the run gets its own stamped, confined namespace, and the result is written to the blueprint rollout ConfigMap by the platform only."
+type: application
+# The image the real runner mode runs, declared for the release image gate (checked for existence and for literal presence in the render).
+annotations:
+  krateo.io/images: |-
+    ghcr.io/krateo-blueprints/blueprint-sandbox-runner:CHART_VERSION
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfblueprint
+  - sandbox
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfblueprint-blueprint

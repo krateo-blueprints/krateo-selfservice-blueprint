@@ -1,0 +1,59 @@
+suite: blueprint-rollout whole chart
+# No templates list: every template of the chart is rendered.
+tests:
+  - it: renders no ClusterRole and no ClusterRoleBinding (a tenant must never get one)
+    asserts:
+      - notEqual: {path: kind, value: ClusterRole}
+      - notEqual: {path: kind, value: ClusterRoleBinding}
+
+  - it: renders no ClusterRole with several groups and a split settings namespace
+    set:
+      approverGroups: [ops, "platform:approvers"]
+      settingsNamespace: platform-settings
+    asserts:
+      - notEqual: {path: kind, value: ClusterRole}
+      - notEqual: {path: kind, value: ClusterRoleBinding}
+
+  - it: renders no ConfigMap in the record namespace (approvers can patch every ConfigMap there)
+    asserts:
+      - documentSelector: {path: kind, value: ConfigMap, matchMany: true}
+        notEqual: {path: metadata.namespace, value: krateo-blueprint-records}
+
+  - it: renders no ConfigMap in a relocated record namespace either
+    set:
+      recordNamespace: my-records
+    asserts:
+      - documentSelector: {path: kind, value: ConfigMap, matchMany: true}
+        notEqual: {path: metadata.namespace, value: my-records}
+
+  # A chart grants RBAC (and renders anything) only in namespaces it creates or the platform guarantees: its record
+  # namespace, the settings namespace and the rollout ConfigMap's namespace (krateo-system). Cluster-scoped objects
+  # carry no namespace.
+  - it: renders no namespaced object outside the record, settings and rollout namespaces
+    asserts:
+      - documentSelector: {path: kind, value: Role, matchMany: true}
+        matchRegex: {path: metadata.namespace, pattern: '^(krateo-blueprint-records|krateo-system)$'}
+      - documentSelector: {path: kind, value: RoleBinding, matchMany: true}
+        matchRegex: {path: metadata.namespace, pattern: '^(krateo-blueprint-records|krateo-system)$'}
+      - documentSelector: {path: kind, value: ConfigMap, matchMany: true}
+        matchRegex: {path: metadata.namespace, pattern: '^krateo-system$'}
+      - documentSelector: {path: kind, value: Namespace, matchMany: true}
+        equal: {path: metadata.name, value: krateo-blueprint-records}
+      - documentSelector: {path: kind, value: ValidatingPolicy, matchMany: true}
+        isNull: {path: metadata.namespace}
+
+  - it: renders no object outside the relocated record, settings and rollout namespaces
+    set:
+      recordNamespace: my-records
+      settingsNamespace: platform-settings
+    asserts:
+      - documentSelector: {path: kind, value: Role, matchMany: true}
+        matchRegex: {path: metadata.namespace, pattern: '^(my-records|platform-settings|krateo-system)$'}
+      - documentSelector: {path: kind, value: RoleBinding, matchMany: true}
+        matchRegex: {path: metadata.namespace, pattern: '^(my-records|platform-settings|krateo-system)$'}
+      - documentSelector: {path: kind, value: ConfigMap, matchMany: true}
+        matchRegex: {path: metadata.namespace, pattern: '^(platform-settings|krateo-system)$'}
+      - documentSelector: {path: kind, value: Namespace, matchMany: true}
+        equal: {path: metadata.name, value: my-records}
+      - documentSelector: {path: kind, value: ValidatingPolicy, matchMany: true}
+        isNull: {path: metadata.namespace}

@@ -1,0 +1,45 @@
+# The shipped child installer pin must clear the blueprint-rollout floor. Every other rollout suite
+# overrides childKrateo.installer.version, so none of them would notice a stale default; this one does not.
+suite: child blueprints from the rollout with the shipped installer pin
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.blueprintRollout.enabled: true
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: kube-system}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: acme.user}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: blueprint-rollout, namespace: krateo-system}
+      data:
+        "web.stage": "all"
+
+tests:
+  - it: renders with blueprintRollout on and no installer version override
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - isKind:
+          of: Vcluster
+      - exists:
+          path: spec.experimental.deploy.vcluster.helm[0].chart.version

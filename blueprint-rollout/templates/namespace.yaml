@@ -1,0 +1,19 @@
+{{- /*
+The namespace the blueprint record ConfigMaps live in (docs/blueprint-rollout.md). Separate from the
+guarded ConfigMap's namespace because Kubernetes cannot restrict `create` by name. Kept on uninstall
+(helm.sh/resource-policy: keep) so removing the chart never deletes a record. Off when the installer
+creates it.
+*/}}
+{{- if .Values.createRecordNamespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.recordNamespace }}
+  annotations:
+    # keep: this namespace holds blueprint RECORDS (data). Without it, `helm uninstall` would delete the
+    # namespace and every record in it. Helm reads keep from the LIVE object, so it must be on the very
+    # first render that creates the namespace.
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-rollout
+{{- end }}

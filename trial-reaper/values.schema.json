@@ -40,6 +40,53 @@
       "type": "string",
       "pattern": "^[^=]+=[^=]*$",
       "description": "key=value label marking tenant namespaces."
+    },
+    "credits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "USD LLM credit state (see values.yaml).",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "trialUsd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Lifetime USD allowance of a trial tenant."
+        },
+        "standardMonthlyUsd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "USD allowance of a standard tenant per anniversary window."
+        },
+        "showback": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^https?://"
+            },
+            "metric": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+$"
+            },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "source": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+$"
+            }
+          }
+        },
+        "metricsPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
     }
   }
 }

@@ -1,0 +1,103 @@
+{{- /* The name of a blueprint: DNS-1123, at most 50 characters (the trigger name run-<name> is a label value). */}}
+{{- define "blueprint-sandbox.namePattern" -}}^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+{{- end }}
+{{- /* The username the apiserver records for Kyverno's background controller. */}}
+{{- define "blueprint-sandbox.bgUser" -}}
+{{ printf "system:serviceaccount:%s:%s" .Values.backgroundController.namespace .Values.backgroundController.name }}
+{{- end }}
+{{- define "blueprint-sandbox.cleanupUser" -}}
+{{ printf "system:serviceaccount:%s:%s" .Values.cleanupController.namespace .Values.cleanupController.name }}
+{{- end }}
+{{- /* The real runner's image: the repository and THIS chart's version, never a hand-written tag. The image is built by the same release, with the release tag as its tag. */}}
+{{- define "blueprint-sandbox.runnerImage" -}}
+{{- if eq .Values.runner.mode "real" -}}
+{{ printf "%s:%s" .Values.runner.imageRepository .Chart.Version }}
+{{- else -}}
+{{ .Values.runner.image }}
+{{- end -}}
+{{- end }}
+{{- /*
+A value as a CEL literal with every node wrapped in dyn(), the form the generating policy's expressions use for objects
+whose fields have different types (a map or list with mixed value types does not type-check without it).
+*/}}
+{{- define "blueprint-sandbox.cel" -}}
+{{- if kindIs "map" . -}}
+dyn({ {{- $first := true -}}{{- range $k, $v := . -}}{{- if not $first }}, {{ end -}}{{ $k | quote }}: {{ include "blueprint-sandbox.cel" $v }}{{- $first = false -}}{{- end -}} })
+{{- else if kindIs "slice" . -}}
+dyn([ {{- $first := true -}}{{- range . -}}{{- if not $first }}, {{ end -}}{{ include "blueprint-sandbox.cel" . }}{{- $first = false -}}{{- end -}} ])
+{{- else if kindIs "string" . -}}
+dyn({{ . | quote }})
+{{- else -}}
+dyn({{ . }})
+{{- end -}}
+{{- end }}
+{{- /* The pods of the per-run collector the runner installs: the release name is the runner's CollectorRelease. */}}
+{{- define "blueprint-sandbox.collectorPodLabels" -}}
+app.kubernetes.io/name: opentelemetry-collector
+app.kubernetes.io/instance: sandbox-collector
+{{- end }}
+{{- /* The port of collector.gatewayEndpoint (host:port). */}}
+{{- define "blueprint-sandbox.gatewayPort" -}}
+{{ regexFind "[0-9]+$" .Values.collector.gatewayEndpoint | int }}
+{{- end }}
+{{- /* One egress peer per CIDR. */}}
+{{- define "blueprint-sandbox.cidrPeers" -}}
+{{- range $i, $c := . -}}{{- if $i }}{{ "\n" }}{{ end -}}- ipBlock:{{ "\n" }}    cidr: {{ $c | quote }}{{- end -}}
+{{- end }}
+{{- /* DNS egress rule: the cluster DNS pods, and each CIDR in networkPolicy.dnsCIDRs (a node-local DNS cache answers on the node, not in a pod). */}}
+{{- define "blueprint-sandbox.dnsEgress" -}}
+to:
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.networkPolicy.dnsNamespace | quote }}
+    podSelector:
+      matchLabels: {{ .Values.networkPolicy.dnsPodLabels | toJson }}
+{{- if .Values.networkPolicy.dnsCIDRs }}
+{{- include "blueprint-sandbox.cidrPeers" .Values.networkPolicy.dnsCIDRs | nindent 2 }}
+{{- end }}
+ports:
+  - {protocol: UDP, port: 53}
+  - {protocol: TCP, port: 53}
+{{- end }}
+{{- /*
+The NetworkPolicy specs of a run namespace, on top of default-deny (real runner only). A map of name to spec.
+*/}}
+{{- define "blueprint-sandbox.runNetworkPolicies" -}}
+allow-dns:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - {{ include "blueprint-sandbox.dnsEgress" . | nindent 6 | trim }}
+allow-same-namespace:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+collector-egress-gateway:
+  podSelector:
+    matchLabels:
+      {{- include "blueprint-sandbox.collectorPodLabels" . | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.collector.gatewayNamespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: krateo-otel-gateway
+      ports:
+        - {protocol: TCP, port: {{ include "blueprint-sandbox.gatewayPort" . }}}
+{{- end }}
+{{- /* The labels every run namespace carries, as the entries of a CEL map literal (the contract stamp is added beside them for a stamped run). */}}
+{{- define "blueprint-sandbox.runNamespaceLabels" -}}
+"krateo.io/sandbox-run-id": variables.runId,
+"krateo.io/sandbox-blueprint": variables.blueprint,
+"cleanup.kyverno.io/ttl": {{ .Values.ttl | quote }},
+"pod-security.kubernetes.io/enforce": {{ .Values.podSecurity.enforce | quote }},
+"pod-security.kubernetes.io/warn": {{ .Values.podSecurity.warn | quote }}
+{{- end }}

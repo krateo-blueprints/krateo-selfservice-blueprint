@@ -10,7 +10,7 @@
     },
     "enabled": {
       "type": "boolean",
-      "description": "Render the policy and its Kyverno grants. Off until the handover in docs/tenant-onboarding.md."
+      "description": "Must stay true: false fails the render (to turn the chart off, do not install it: disable features.tenantOnboarding). Kept so a values file that sets it stays valid."
     },
     "refuseWhileLegacyPolicyExists": {
       "type": "boolean",

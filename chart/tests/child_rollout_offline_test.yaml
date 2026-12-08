@@ -1,0 +1,20 @@
+# No cluster (helm template, the CI render): every lookup is empty, nothing fails, nothing is appended.
+suite: rollout on, no cluster
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.installer.version: "0.3.751"
+  childKrateo.blueprintRollout.enabled: true
+tests:
+  - it: offline render keeps the fixed list
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "    chart: krateo-auth-basic\\nfeatures:"

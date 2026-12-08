@@ -1,0 +1,126 @@
+suite: blueprint-contract policy
+templates:
+  - templates/policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy in Audit by default
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - isAPIVersion: {of: policies.kyverno.io/v1}
+      - equal: {path: metadata.name, value: krateo-blueprint-descriptor}
+      - equal: {path: spec.validationActions, value: [Audit]}
+      - equal: {path: spec.failurePolicy, value: Ignore}
+
+  - it: matches CREATE and UPDATE of ConfigMaps only, and only those carrying the descriptor label
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE]
+              resources: [configmaps]
+      - lengthEqual: {path: spec.matchConditions, count: 1}
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "'krateo.io/blueprint-descriptor' in object.metadata.labels"
+
+  - it: Deny switches the action and fails closed, nothing else
+    set:
+      descriptor.validationActions: [Deny]
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.failurePolicy, value: Fail}
+
+  - it: a custom label key is the one the policy matches
+    set:
+      descriptor.label: example.com/descriptor
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "'example.com/descriptor' in object.metadata.labels"
+
+  - it: evaluates at admission and in background scans, with no generated admission policy
+    asserts:
+      - equal: {path: spec.evaluation.admission.enabled, value: true}
+      - equal: {path: spec.evaluation.background.enabled, value: true}
+      - equal: {path: spec.autogen.validatingAdmissionPolicy.enabled, value: false}
+
+  - it: has one validation per rule
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 8}
+
+  - it: is scoped at the webhook to labelled ConfigMaps, leaving the namespaces that carry the contract stamp to the sandbox policy
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              krateo.io/blueprint-descriptor: "true"
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchExpressions:
+              - key: krateo.io/contract-version
+                operator: NotIn
+                values: [v2]
+
+  - it: descriptorNamespaces also scopes the webhook by namespace, and the stamp exclusion stays
+    set:
+      descriptorNamespaces: [krateo-system, team-a]
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              krateo.io/blueprint-descriptor: "true"
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchExpressions:
+              - key: krateo.io/contract-version
+                operator: NotIn
+                values: [v2]
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [krateo-system, team-a]
+
+  - it: with sandbox.enforce off there is no stamp exclusion, so a stamped namespace is still checked here
+    set:
+      sandbox.enforce: false
+    asserts:
+      - notExists: {path: spec.matchConstraints.namespaceSelector}
+
+  - it: with sandbox.enforce off and descriptorNamespaces, only the namespace list is selected
+    set:
+      sandbox.enforce: false
+      descriptorNamespaces: [team-a]
+    asserts:
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [team-a]
+
+  - it: every message names its rule by a stable id
+    asserts:
+      - matchRegex: {path: "spec.validations[0].message", pattern: "^blueprint-contract\\[parse\\]: "}
+      - matchRegex: {path: "spec.validations[1].message", pattern: "^blueprint-contract\\[version-v2\\]: "}
+      - matchRegex: {path: "spec.validations[2].message", pattern: "^blueprint-contract\\[sections-missing\\]: "}
+      - matchRegex: {path: "spec.validations[3].message", pattern: "^blueprint-contract\\[rolemapping\\]: "}
+      - matchRegex: {path: "spec.validations[4].message", pattern: "^blueprint-contract\\[capabilities\\]: "}
+      - matchRegex: {path: "spec.validations[5].message", pattern: "^blueprint-contract\\[ticketing-queue\\]: "}
+      - matchRegex: {path: "spec.validations[6].message", pattern: "^blueprint-contract\\[usage-metrics\\]: "}
+      - matchRegex: {path: "spec.validations[7].message", pattern: "^blueprint-contract\\[health-https\\]: "}
+
+  - it: a custom descriptor label is the webhook's object selector
+    set:
+      descriptor.label: example.com/descriptor
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              example.com/descriptor: "true"

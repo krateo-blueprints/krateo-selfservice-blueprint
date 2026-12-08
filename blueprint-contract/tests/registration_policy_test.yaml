@@ -1,0 +1,118 @@
+suite: blueprint-contract registration policy
+templates:
+  - templates/registration-policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy in Audit by default, with background scans on
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - isAPIVersion: {of: policies.kyverno.io/v1}
+      - equal: {path: metadata.name, value: krateo-blueprint-contract-registration}
+      - equal: {path: spec.validationActions, value: [Audit]}
+      - equal: {path: spec.failurePolicy, value: Ignore}
+      - equal: {path: spec.evaluation.background.enabled, value: true}
+      - equal: {path: spec.evaluation.admission.enabled, value: true}
+
+  - it: record.enabled=false renders no policy at all (nothing is left to check)
+    set:
+      record.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: matches CREATE and UPDATE of CompositionDefinitions only
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [core.krateo.io]
+              apiVersions: ["*"]
+              operations: [CREATE, UPDATE]
+              resources: [compositiondefinitions]
+
+  - it: evaluates only CompositionDefinitions carrying the contract label, in every namespace by default
+    asserts:
+      - lengthEqual: {path: spec.matchConditions, count: 1}
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "krateo.io/blueprint-contract.* == .true."
+
+  - it: descriptorNamespaces limits the policy to those namespaces
+    set:
+      descriptorNamespaces: [krateo-system, team-a]
+    asserts:
+      - lengthEqual: {path: spec.matchConditions, count: 2}
+      - equal:
+          path: spec.matchConditions[1].expression
+          value: object.metadata.namespace in ["krateo-system","team-a"]
+
+  - it: no longer looks for a descriptor ConfigMap (it cannot exist when the CompositionDefinition is registered)
+    asserts:
+      - notExists: {path: 'spec.variables[?(@.name == "candidates")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "descriptorName")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "doc")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "raw")]'}
+
+  - it: looks the blueprint record up in the record namespace, by prefix and name
+    set:
+      record.namespace: team-records
+      record.prefix: rec-
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "records")].expression
+          pattern: "resource.List\\('v1', 'configmaps', 'team-records'\\)"
+      - equal:
+          path: spec.variables[?(@.name == "recordName")].expression
+          value: "'rec-' + object.metadata.name"
+
+  - it: reads nothing but the record namespace, and asks nothing about the contract (the proof is enforced at Approve)
+    asserts:
+      - notExists: {path: 'spec.variables[?(@.name == "optedIn")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "approved")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "rollout")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "proven")]'}
+
+  - it: has the three record checks only, and no shared descriptor rule
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 3}
+      - matchRegex: {path: "spec.validations[0].messageExpression", pattern: "blueprint record .* does not exist"}
+      - matchRegex: {path: "spec.validations[1].messageExpression", pattern: "names chart "}
+      - matchRegex: {path: "spec.validations[2].messageExpression", pattern: "names chart version"}
+
+  - it: Deny switches the action and fails closed, nothing else
+    set:
+      registration.validationActions: [Deny]
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.failurePolicy, value: Fail}
+
+  - it: the descriptor action does not move the registration action
+    set:
+      descriptor.validationActions: [Deny]
+    asserts:
+      - equal: {path: spec.validationActions, value: [Audit]}
+
+  - it: selects CompositionDefinitions by the exact label string the platform installer emits
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              krateo.io/blueprint-contract: "true"
+      - notExists: {path: spec.matchConstraints.namespaceSelector}
+
+  - it: descriptorNamespaces also scopes the webhook by namespace
+    set:
+      descriptorNamespaces: [krateo-system, team-a]
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              krateo.io/blueprint-contract: "true"
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [krateo-system, team-a]

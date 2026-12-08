@@ -9,6 +9,8 @@ data:
 {{ .Files.Get "files/trial-reaper.sh" | indent 4 }}
   trial-teardown.sh: |
 {{ .Files.Get "files/trial-teardown.sh" | indent 4 }}
+  llm-credit.py: |
+{{ .Files.Get "files/llm-credit.py" | indent 4 }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -64,6 +66,10 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "create", "patch"]
+  # Credit state transitions and unreadable-spend warnings (credits.enabled).
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -92,7 +98,7 @@ spec:
     metadata:
       labels: { app: trial-reaper }
       annotations:
-        checksum/scripts: {{ printf "%s%s" (.Files.Get "files/trial-reaper.sh") (.Files.Get "files/trial-teardown.sh") | sha256sum }}
+        checksum/scripts: {{ printf "%s%s%s" (.Files.Get "files/trial-reaper.sh") (.Files.Get "files/trial-teardown.sh") (.Files.Get "files/llm-credit.py") | sha256sum }}
     spec:
       serviceAccountName: trial-reaper
       securityContext:
@@ -110,6 +116,23 @@ spec:
             - { name: TENANT_NS_PREFIX, value: {{ .Values.tenantNamespacePrefix | quote }} }
             - { name: TENANT_LABEL, value: {{ .Values.tenantLabel | quote }} }
             - { name: CREDIT_NS, value: {{ .Values.creditNamespace | quote }} }
+            {{- with .Values.credits }}
+            - { name: CREDITS_ENABLED, value: {{ .enabled | quote }} }
+            {{- if .enabled }}
+            - { name: CREDIT_TRIAL_USD, value: {{ .trialUsd | quote }} }
+            - { name: CREDIT_STANDARD_MONTHLY_USD, value: {{ .standardMonthlyUsd | quote }} }
+            - { name: SHOWBACK_URL, value: {{ .showback.url | quote }} }
+            - { name: SHOWBACK_METRIC, value: {{ .showback.metric | quote }} }
+            - { name: SHOWBACK_SOURCE, value: {{ .showback.source | quote }} }
+            - { name: SHOWBACK_TOKEN_FILE, value: /var/run/secrets/showback/token }
+            - { name: METRICS_PORT, value: {{ .metricsPort | quote }} }
+            - { name: SHOWBACK_TIMEOUT, value: {{ .showback.timeoutSeconds | quote }} }
+            {{- end }}
+            {{- end }}
+          {{- if .Values.credits.enabled }}
+          ports:
+            - { name: metrics, containerPort: {{ .Values.credits.metricsPort }} }
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
@@ -119,8 +142,22 @@ spec:
           volumeMounts:
             - { name: scripts, mountPath: /scripts }
             - { name: tmp, mountPath: /tmp }
+            {{- if .Values.credits.enabled }}
+            - { name: showback-token, mountPath: /var/run/secrets/showback, readOnly: true }
+            {{- end }}
       volumes:
         - name: scripts
           configMap: { name: trial-reaper-scripts, defaultMode: 0555 }
         - name: tmp
           emptyDir: {}
+        {{- if .Values.credits.enabled }}
+        # showback authenticates reads with a TokenReview: a short-lived token whose audience is `showback`,
+        # refreshed by the kubelet. The ServiceAccount must be listed in showback's auth.readers (docs/llm-credits.md).
+        - name: showback-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: showback
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}

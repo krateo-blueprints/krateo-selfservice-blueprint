@@ -1,0 +1,96 @@
+# The USD credit suspension of the gateway key (selfservice-krateo.creditSuspension): the key's
+# metadata JSON carries "suspended" (and, for a monthly limit, "suspended_until") while the
+# trial-reaper's krateo-system/llm-credit-state says the tenant is suspended, and nothing otherwise.
+# Fail open on purpose (missing ConfigMap / entry = active): the reaper fails closed upstream.
+suite: the gateway key carries the credit suspension from llm-credit-state
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.test/v1
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: llm-credit-state, namespace: krateo-system}
+      data:
+        tenant-acme: '{"plan":"trial","state":"suspended","reason":"trial_exhausted","spentUsd":7.6,"allowanceUsd":7.5}'
+        tenant-globex: '{"plan":"standard","state":"suspended","reason":"monthly_limit","suspendedUntil":"2026-12-12T09:30:00Z"}'
+        tenant-ok: '{"plan":"standard","state":"active","spentUsd":3,"allowanceUsd":40}'
+        tenant-garbled: 'not json'
+        tenant-noreason: '{"plan":"trial","state":"suspended"}'
+        tenant-trialuntil: '{"state":"suspended","reason":"trial_exhausted","suspendedUntil":"2026-12-12T09:30:00Z"}'
+tests:
+  - it: a trial over its allowance is suspended with trial_exhausted and no end
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.acme, pattern: '"suspended":"trial_exhausted"'}
+      - matchRegex: {path: stringData.acme, pattern: '"tenant":"acme"'}
+      - notMatchRegex: {path: stringData.acme, pattern: 'suspended_until'}
+
+  - it: a standard tenant over its monthly allowance is suspended until the window ends
+    release: {name: globex, namespace: tenant-globex}
+    set: {instanceName: globex}
+    documentSelector: {path: metadata.name, value: globex-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.globex, pattern: '"suspended":"monthly_limit"'}
+      - matchRegex: {path: stringData.globex, pattern: '"suspended_until":"2026-12-12T09:30:00Z"'}
+
+  - it: an active tenant carries no suspension field
+    release: {name: ok, namespace: tenant-ok}
+    set: {instanceName: ok}
+    documentSelector: {path: metadata.name, value: ok-llm-client-key}
+    asserts:
+      - notMatchRegex: {path: stringData.ok, pattern: 'suspended'}
+      - matchRegex: {path: stringData.ok, pattern: '"tenant":"ok"'}
+
+  - it: a tenant with no entry is active (fail open, the reaper fails closed upstream)
+    release: {name: none, namespace: tenant-none}
+    set: {instanceName: none}
+    documentSelector: {path: metadata.name, value: none-llm-client-key}
+    asserts:
+      - notMatchRegex: {path: stringData.none, pattern: 'suspended'}
+
+  - it: an unparsable entry is ignored rather than failing the render
+    release: {name: garbled, namespace: tenant-garbled}
+    set: {instanceName: garbled}
+    documentSelector: {path: metadata.name, value: garbled-llm-client-key}
+    asserts:
+      - notMatchRegex: {path: stringData.garbled, pattern: 'suspended'}
+
+  - it: a suspended entry without a known reason is active, never an invented or empty reason
+    release: {name: noreason, namespace: tenant-noreason}
+    set: {instanceName: noreason}
+    documentSelector: {path: metadata.name, value: noreason-llm-client-key}
+    asserts:
+      - notMatchRegex: {path: stringData.noreason, pattern: 'suspended'}
+
+  - it: suspended_until appears only with monthly_limit
+    release: {name: trialuntil, namespace: tenant-trialuntil}
+    set: {instanceName: trialuntil}
+    documentSelector: {path: metadata.name, value: trialuntil-llm-client-key}
+    asserts:
+      - matchRegex: {path: stringData.trialuntil, pattern: '"suspended":"trial_exhausted"'}
+      - notMatchRegex: {path: stringData.trialuntil, pattern: 'suspended_until'}

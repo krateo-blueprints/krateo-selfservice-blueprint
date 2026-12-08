@@ -1,0 +1,52 @@
+suite: blueprint-sandbox reason guard
+templates:
+  - templates/reason-guard.yaml
+tests:
+  - it: renders one ValidatingPolicy on pods of the sandbox namespace, failing closed
+    set:
+      sandboxNamespace: sbx
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ValidatingPolicy
+      - equal:
+          path: metadata.name
+          value: krateo-sandbox-reason
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE]
+              resources: [pods]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchLabels
+          value:
+            kubernetes.io/metadata.name: sbx
+
+  - it: derives no rule for Jobs or other pod controllers
+    asserts:
+      - equal:
+          path: spec.autogen.podControllers.controllers
+          value: []
+
+  - it: lets only the runner service account, on the pod its token was issued to, change the reason
+    set:
+      sandboxNamespace: sbx
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "ownPod")].expression
+          value: 'request.userInfo.username == "system:serviceaccount:sbx:sandbox-runner" && request.userInfo.?extra[?"authentication.kubernetes.io/pod-name"].orValue([]) == [object.metadata.name]'
+      - equal:
+          path: spec.validations[0].expression
+          value: variables.newReason == variables.oldReason || variables.ownPod
+      - equal:
+          path: spec.validations[0].message
+          value: "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."

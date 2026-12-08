@@ -178,7 +178,7 @@ vcluster:
 #   - PLATFORM-OWNED, refused at admission (x-kubernetes-validations in the schema):
 #     releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes,
 #     ssoFederation.{chart,identityChart,keystoneImage}, agents.registryPull.{repo,username},
-#     agents.kagentSettle.image, telemetryGateway. They are properties of the blueprint release: change them here.
+#     agents.kagentSettle.image, telemetryGateway, blueprintRollout. They are properties of the blueprint release: change them here.
 #   - PER-DEPLOYMENT: ingress.*, agents.{llmGatewayUrl,clientKey,keySecretName,
 #     parentBrokerNamespace,plan}, agents.registryPull.{secretName,secretNamespace,secretKey}.
 #     Honoured from the CR only by a standalone install; on a platform the selfservice-platform
@@ -275,7 +275,20 @@ childKrateo:
     # 0.2.81: bumped 0.3.734 -> 0.3.738 (frontend, snowplow and the portal pages move; alerts-page,
     # audit-page and reviews-page gain `pool: pages`; krateo-observability 0.1.66 -> 0.1.69). 0.3.738 declares
     # componentValues.krateo-observability.defaultAlerts.containerLogs, which 0.3.734 refuses.
-    version: "0.3.738"
+    #
+    # Bumped 0.3.738 -> 0.3.754 to match the GKE demo parent, and to clear the 0.3.751 floor of
+    # childKrateo.blueprintRollout (docs/blueprint-rollout.md): at 0.3.738 the shipped defaults refused to
+    # render with that switch on. 94 components at 0.3.754 against 93: agentiko-mcp-server 0.3.1 is added
+    # (tier platform, feature agentGateway, requires coreAgents, private registry), so it renders only in a child
+    # that enables agents (agentGateway and coreAgents), which also needs the private pull credential; none removed. 36 pins move version only: the portal pages, portal, portal-agents and
+    # public-pages 1.8.245 -> 1.8.270, frontend, frontend-crd and builder-gate 1.8.137 -> 1.8.172, authn
+    # and authn-crd 0.59.0 -> 0.61.0, incident-provider and its crd 0.14.0 -> 0.17.4, alert-provider and
+    # its crd 0.2.89 -> 0.2.91, krateo-observability 0.1.69 -> 0.1.75, snowplow and its crd 1.12.87 ->
+    # 1.12.90, identity-lifecycle and its crd 0.6.0 -> 0.6.3, kagent 0.1.24 -> 0.1.27, keycloak and
+    # keycloak-operator 0.4.1 -> 0.4.2, krateo-keycloak-realm 0.7.1 -> 0.7.2. Every key this chart sets in the
+    # child installer values is accepted by the 0.3.754 values.schema.json (checked in CI by
+    # hack/check-child-installer-schema.sh). Rolling this on a parent upgrades every existing child's installer.
+    version: "0.3.754"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
   # The child-sso-federation chart bakes the federation componentValues onto the Openstack CR at
   # creation, so the registered catalog version and the instantiated version must match:
@@ -408,8 +421,24 @@ childKrateo:
   # and the child CoreDNS's egress to the host DNS address (UDP and TCP 53). The gateway attributes
   # the data to the tenant by the host namespace's krateo.io/tenant-username annotation
   # (tenant-onboarding writes it).
+  # KNOWN LIMIT, found by checking the rendered child values against the installer's schema (hack/check-child-installer-schema.sh):
+  # with this on, the values carry componentValues.otel-collector-daemonset.opentelemetry-collector.config.krateoGateway, a key the
+  # installer's schema declares only on its main branch. No released installer through 0.3.759 declares it, and each of those refuses
+  # the key, so leave this off until an installer release does. The check cannot render this shape (it needs a lookup).
   telemetryGateway:
     enabled: false
+  # Blueprints an admin exposed through the blueprint-rollout chart (docs/blueprint-rollout.md): when
+  # enabled, the child's component list gets one registerOnly catalog entry per blueprint whose stage
+  # makes it visible to this tenant and whose onboarding record is consistent. Off by default, so the
+  # list is the fixed one. Platform-owned: a CR that sets it is refused. Turning it on needs a child
+  # installer >= 0.3.751 (the render fails otherwise) and the rollout ConfigMap on the parent (a live
+  # render fails without it). The names below match the blueprint-rollout chart's values.
+  blueprintRollout:
+    enabled: false
+    configNamespace: krateo-system
+    configName: blueprint-rollout
+    recordNamespace: krateo-blueprint-records
+    recordPrefix: blueprint-record-
   # What the tenant sees as nodes. `fake` (default): vcluster OSS fake nodes, only the node
   # name is real; addresses, labels, capacity and OS info are generated. `real`: copies of the
   # host nodes (vcluster.sync.fromHost.nodes above), which expose real external IPs,
@@ -555,9 +584,15 @@ tenantIsolation:
   # list allows every port. Change it together with tenantIsolationDefaults in _helpers.tpl.
   internetEgressTCPPorts:
     - 443
+  # name is one gateway name or a list. The gateway's proxy pods are selected by the label
+  # gateway.networking.k8s.io/gateway-name; the default lists the current and the
+  # replacement gateway names, so one release works before, during and after the migration.
   parentGateway:
     namespace: krateo-system
-    name: krateo-gateway
+    name:
+      - krateo-gateway
+      - krateo-agent-gateway
+      - krateo-agent-gateway-platform
   # With an edge (childKrateo.ingress.domain), the tenant Gateway's proxy runs in the child's
   # host namespace and needs the agentgateway controller's xDS endpoint.
   edgeControlPlane:

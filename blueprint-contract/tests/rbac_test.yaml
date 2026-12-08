@@ -1,0 +1,92 @@
+suite: blueprint-contract Kyverno grants
+templates:
+  - templates/rbac.yaml
+tests:
+  - it: by default renders two aggregated ClusterRoles, for the admission and reports controllers, and a read Role and RoleBinding in the record namespace
+    asserts:
+      - hasDocuments: {count: 4}
+      - isKind: {of: ClusterRole}
+        documentIndex: 0
+      - isKind: {of: ClusterRole}
+        documentIndex: 1
+      - equal:
+          path: metadata.labels
+          value:
+            rbac.kyverno.io/aggregate-to-admission-controller: "true"
+        documentIndex: 0
+      - equal:
+          path: metadata.labels
+          value:
+            rbac.kyverno.io/aggregate-to-reports-controller: "true"
+        documentIndex: 1
+
+  - it: grants read verbs on compositiondefinitions only in the ClusterRoles, and never on configmaps cluster-wide
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [core.krateo.io]
+              resources: [compositiondefinitions]
+              verbs: [get, list, watch]
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [core.krateo.io]
+              resources: [compositiondefinitions]
+              verbs: [get, list, watch]
+        documentIndex: 1
+
+  - it: a read-only Role and a RoleBinding to the two Kyverno service accounts, in the record namespace
+    asserts:
+      - isKind: {of: Role}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
+        documentIndex: 2
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, list, watch]
+        documentIndex: 2
+      - isKind: {of: RoleBinding}
+        documentIndex: 3
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: kyverno-admission-controller
+              namespace: kyverno
+            - kind: ServiceAccount
+              name: kyverno-reports-controller
+              namespace: kyverno
+        documentIndex: 3
+
+  - it: descriptorNamespaces grants nothing (the registration policy reads no descriptor)
+    set:
+      descriptorNamespaces: [krateo-system, team-a]
+    asserts:
+      - hasDocuments: {count: 4}
+
+  - it: the Role follows record.namespace and no other namespace is granted
+    set:
+      record.namespace: recs
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: metadata.namespace, value: recs}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: recs}
+        documentIndex: 3
+
+  - it: renders nothing when the switch is off
+    set:
+      rbac.aggregateToKyverno: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: record.enabled=false renders nothing (no registration policy, no grant)
+    set:
+      record.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}

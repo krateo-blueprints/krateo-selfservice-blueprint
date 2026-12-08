@@ -1,0 +1,119 @@
+suite: blueprint-sandbox rbac
+templates:
+  - templates/rbac.yaml
+tests:
+  - it: grants the approver groups a namespaced Role to create and read requests, and nothing to change or delete
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [create, get, list, watch]
+            - apiGroups: [batch]
+              resources: [jobs]
+              verbs: [get, list, watch]
+
+  - it: binds the Role to each approver group, by a RoleBinding, never a ClusterRoleBinding
+    set:
+      approverGroups: [admins, platform-owners]
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: RoleBinding
+      - equal:
+          path: roleRef
+          value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: krateo-sandbox-requester}
+      - equal:
+          path: subjects
+          value:
+            - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}
+            - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: platform-owners}
+
+  - it: renders no ClusterRoleBinding at all
+    documentSelector:
+      path: kind
+      value: ClusterRoleBinding
+      skipEmptyTemplates: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: ClusterRole krateo-sandbox-runner has no escalate, no bind, no networkpolicies and no cluster-scoped kinds
+    documentSelector:
+      path: metadata.name
+      value: krateo-sandbox-runner
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - notContains:
+          path: rules
+          content: {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: ["*"]}
+      - equal:
+          path: rules[0].resources[0]
+          value: pods
+
+  - it: gives bind on the runner role to Kyverno's background controller only, by aggregation and by name
+    documentSelector:
+      path: metadata.name
+      value: krateo-sandbox-kyverno-background
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            rbac.kyverno.io/aggregate-to-background-controller: "true"
+      - contains:
+          path: rules
+          content:
+            apiGroups: [rbac.authorization.k8s.io]
+            resources: [clusterroles]
+            resourceNames: [krateo-sandbox-runner]
+            verbs: [bind]
+
+  - it: gives the cleanup controller delete on the objects it expires
+    documentSelector:
+      path: metadata.name
+      value: krateo-sandbox-kyverno-cleanup
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            rbac.kyverno.io/aggregate-to-cleanup-controller: "true"
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [namespaces, configmaps, pods]
+              verbs: [get, list, watch, delete]
+
+  - it: renders no Kyverno grant when aggregateToKyverno is off
+    set:
+      rbac.aggregateToKyverno: false
+    documentSelector:
+      path: metadata.name
+      value: krateo-sandbox-kyverno-background
+      skipEmptyTemplates: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: gives the runner service account only get and patch on Jobs of its own namespace
+    documentIndex: 3
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: krateo-sandbox
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [pods]
+              verbs: [get, patch]

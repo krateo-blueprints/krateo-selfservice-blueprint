@@ -90,7 +90,7 @@ renders the Vcluster as before:
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.738
+                  version: 0.3.754
                 release:
                   name: installer
                   namespace: krateo-system
@@ -772,8 +772,13 @@ renders the tenant isolation policy as before:
                 matchLabels:
                   kubernetes.io/metadata.name: krateo-system
               podSelector:
-                matchLabels:
-                  gateway.networking.k8s.io/gateway-name: krateo-gateway
+                matchExpressions:
+                  - key: gateway.networking.k8s.io/gateway-name
+                    operator: In
+                    values:
+                      - krateo-gateway
+                      - krateo-agent-gateway
+                      - krateo-agent-gateway-platform
         - ports:
             - port: 9978
               protocol: TCP

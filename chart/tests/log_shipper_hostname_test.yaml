@@ -4,7 +4,7 @@
 # "<owner>/<child>" (39 at most: core-provider refuses a composition name over 44, and its Helm release name,
 # which the shipper chart limits to 48, is the name plus "-" and 8 characters). Expected values were computed
 # with an independent implementation (python hashlib), not by the chart. The host-name rule's real vectors
-# are pinned in hack/charts/host-name-test.
+# are pinned in test/charts/host-name-test.
 suite: log shipper derived names
 chart:
   version: 0.0.0

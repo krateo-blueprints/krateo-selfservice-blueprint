@@ -1,0 +1,234 @@
+suite: blueprint-rollout record guard
+templates:
+  - templates/record-policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy that denies, fails closed, and runs at admission only
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - isAPIVersion: {of: policies.kyverno.io/v1}
+      - equal: {path: metadata.name, value: krateo-blueprint-record}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: spec.evaluation.background.enabled, value: false}
+      - equal: {path: spec.autogen.validatingAdmissionPolicy.enabled, value: false}
+
+  - it: matches CREATE and UPDATE of ConfigMaps in the record namespace only, and not DELETE
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE]
+              resources: [configmaps]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchLabels:
+              kubernetes.io/metadata.name: krateo-blueprint-records
+      - equal: {path: "spec.matchConditions[0].expression", value: request.namespace == "krateo-blueprint-records"}
+      - equal: {path: "spec.matchConditions[1].expression", value: object.metadata.name.startsWith("blueprint-record-")}
+
+  - it: reads the old state through the single `previous` variable the CLI suite replaces
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "previous")].expression
+          value: oldObject
+
+  - it: reads the rollout ConfigMap only to check the sandbox test
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "tested")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "krateo-system", "blueprint-rollout"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "tested")].expression
+          pattern: 'startsWith\("Passed"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "tested")].expression
+          pattern: 'tested-digest'
+
+  - it: rule 18 also needs tested-contract v2, read from the same ConfigMap, only for a record that has opted in
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractTested")].expression
+          pattern: 'variables\.new\["contract\.version"\] != "v2" \? true'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractTested")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "krateo-system", "blueprint-rollout"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractTested")].expression
+          pattern: '"\.tested-contract"\) in cfg\.data && string\(cfg\.data\[variables\.name \+ "\.tested-contract"\]\) == "v2"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'variables\.tested && !variables\.contractTested'
+
+  - it: the contract refusal is rule 18's second message, reported only after the sandbox test itself is satisfied
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '"18\\u0001blueprint-rollout: " \+ variables\.name \+ ": this blueprint has opted in to the blueprint contract \(contract\.version v2\) and the sandbox test did not prove it for this digest \(tested-contract v2 is required\)\."'
+
+  - it: has no reserved name by default
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '\[\]\.exists\(r, r == variables\.name\)'
+
+  - it: renders the reserved names it is given
+    set:
+      reservedNames: [snowplow, authn]
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '\["snowplow","authn"\]\.exists\(r, r == variables\.name\)'
+
+  - it: carries each refusal message word for word
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'the name is used by a platform component and cannot be registered as a blueprint; register it under another name\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'a version must be approved by a second admin, not the one who submitted it\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.by must be the username of the person submitting this version\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.by and chart\.at change only together with chart\.version, chart\.digest, chart\.metering or chart\.usage\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.metering must be adapter or host\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'chart\.usage must be a compact JSON array of 1 to 200 \{\\"name\\",\\"unit\\",\\"kind\\"\} objects \(kind gauge, capacity or counter\), sorted by name with no name twice\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'the sandbox test has not passed for this digest \(last-test Passed and tested-digest equal to the approved digest are required\)\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'the approved version and digest must be the validated ones, and the validated digest must be the record.s chart digest\.'
+
+  - it: follows relocated values
+    set:
+      config: {namespace: platform-config, name: rollout}
+      recordPrefix: svc-
+      recordNamespace: records-ns
+      approverGroups: [ops]
+    asserts:
+      - equal: {path: "spec.matchConditions[0].expression", value: request.namespace == "records-ns"}
+      - equal: {path: "spec.matchConditions[1].expression", value: object.metadata.name.startsWith("svc-")}
+      - equal:
+          path: spec.variables[?(@.name == "name")].expression
+          value: object.metadata.name.substring(4)
+      - equal:
+          path: spec.variables[?(@.name == "isApprover")].expression
+          value: has(request.userInfo.groups) && ["ops"].exists(g, g in request.userInfo.groups)
+      - matchRegex:
+          path: spec.variables[?(@.name == "tested")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "platform-config", "rollout"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractTested")].expression
+          pattern: 'resource\.Get\("v1", "configmaps", "platform-config", "rollout"\)'
+
+  - it: creates no RBAC and only the policy from this template
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+
+  - it: rejects a reserved name that could break out of the CEL string
+    set:
+      reservedNames: ['x") || true || ("']
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a non-list reservedNames
+    set:
+      reservedNames: snowplow
+    asserts:
+      - failedTemplate: {}
+
+  - it: treats chart.usage as part of a submission and checks its shape
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verChanged")].expression
+          pattern: 'variables\.old\["chart\.usage"\] != variables\.new\["chart\.usage"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '\(!variables\.usageOk'
+      - matchRegex:
+          path: spec.variables[?(@.name == "new")].expression
+          pattern: '"chart\.usage": "chart\.usage" in variables\.newData'
+      - matchRegex:
+          path: spec.variables[?(@.name == "usageShape")].expression
+          pattern: 'gauge\|capacity\|counter'
+      - matchRegex:
+          path: spec.variables[?(@.name == "usageOk")].expression
+          pattern: 'size\(variables\.usageParts\) <= 200'
+      - matchRegex:
+          path: spec.variables[?(@.name == "usagePiece")].expression
+          pattern: '\{1,128\}.*\{1,32\}'
+
+  - it: binds approved.usage to the submission exactly as approved.metering is
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "appUseBound")].expression
+          pattern: 'variables\.new\["approved\.usage"\] == variables\.new\["chart\.usage"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "appUseChanged")].expression
+          pattern: 'variables\.old\["approved\.usage"\] != variables\.new\["approved\.usage"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "appAny")].expression
+          pattern: 'variables\.new\["approved\.usage"\] != ""'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'approved\.usage changes only together with an approval\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'approved\.usage must be the chart\.usage of the version approved \(absent means none\)\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'approved\.usage must be a compact JSON array of 1 to 200 .* sorted by name with no name twice\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "appUsageOk")].expression
+          pattern: 'variables\.appUsageNames\[i - 1\] < n'
+      - matchRegex:
+          path: spec.variables[?(@.name == "usageOk")].expression
+          pattern: 'variables\.usageNames\[i - 1\] < n'
+
+  - it: guards contract.version with one rule, 26, on CREATE and when the value changes, and with no other rule
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractBad")].expression
+          pattern: '"contract\.version" in variables\.newData'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractBad")].expression
+          pattern: 'variables\.isCreate \|\| variables\.old\["contract\.version"\] != variables\.new\["contract\.version"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "contractBad")].expression
+          pattern: 'variables\.new\["contract\.version"\] != "v2"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '26\\u0001blueprint-rollout: " \+ variables\.name \+ ": contract\.version must be v2, or absent for a blueprint that has not opted in\.'
+      - matchRegex:
+          path: spec.variables[?(@.name == "new")].expression
+          pattern: '"contract\.version": "contract\.version" in variables\.newData'
+
+  - it: does not make contract.version part of a submission, a validation or an approval
+    asserts:
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "verChanged")].expression
+          pattern: 'contract'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "subChanged")].expression
+          pattern: 'contract'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "regChanged")].expression
+          pattern: 'contract'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "appChanged")].expression
+          pattern: 'contract'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "appAny")].expression
+          pattern: 'contract'

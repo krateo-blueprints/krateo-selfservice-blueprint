@@ -3,7 +3,6 @@ The namespace every layout ConfigMap lives in. Created here, not by the policy, 
 uninstall (helm.sh/resource-policy: keep) so removing the chart never deletes anyone's layout.
 */}}
 {{- include "user-layouts.validate" . }}
-{{- if .Values.enabled }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -12,4 +11,3 @@ metadata:
     helm.sh/resource-policy: keep
   labels:
     app.kubernetes.io/part-of: krateo-user-layouts
-{{- end }}
