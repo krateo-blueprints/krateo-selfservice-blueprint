@@ -50,6 +50,17 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [configmaps]
+    # Scoped at the webhook: only labelled ConfigMaps (in descriptorNamespaces, when set) ever reach Kyverno.
+    objectSelector:
+      matchLabels:
+        {{ .Values.descriptor.label }}: "true"
+{{- if .Values.descriptorNamespaces }}
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ .Values.descriptorNamespaces | toJson }}
+{{- end }}
   matchConditions:
     - name: is-descriptor
       expression: >-

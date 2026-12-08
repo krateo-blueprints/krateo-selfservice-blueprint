@@ -52,6 +52,17 @@ spec:
         apiVersions: ["*"]
         operations: [CREATE, UPDATE]
         resources: [compositiondefinitions]
+    # Scoped at the webhook: only labelled CompositionDefinitions (in descriptorNamespaces, when set) reach Kyverno.
+    objectSelector:
+      matchLabels:
+        krateo.io/blueprint-contract: "true"
+{{- if .Values.descriptorNamespaces }}
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ .Values.descriptorNamespaces | toJson }}
+{{- end }}
   matchConditions:
     - name: blueprint-contract-label
       expression: >-

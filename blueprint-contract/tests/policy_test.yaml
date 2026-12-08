@@ -49,3 +49,39 @@ tests:
   - it: has one validation per rule
     asserts:
       - lengthEqual: {path: spec.validations, count: 8}
+
+  - it: is scoped at the webhook to labelled ConfigMaps, in every namespace by default
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              krateo.io/blueprint-descriptor: "true"
+      - notExists: {path: spec.matchConstraints.namespaceSelector}
+
+  - it: descriptorNamespaces also scopes the webhook by namespace
+    set:
+      descriptorNamespaces: [krateo-system, team-a]
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              krateo.io/blueprint-descriptor: "true"
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [krateo-system, team-a]
+
+  - it: a custom descriptor label is the webhook's object selector
+    set:
+      descriptor.label: example.com/descriptor
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              example.com/descriptor: "true"

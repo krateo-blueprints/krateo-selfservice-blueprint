@@ -5,7 +5,7 @@ usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <registration-poli
 
 One kyverno test directory per case. A descriptor case starts from a valid descriptor (base "v2" in cases.json, written as block
 YAML), applies its edits (`set`: dotted path -> value, `del`: dotted paths; a number in a path indexes a list), and says
-whether the policy must admit ("pass"), refuse ("fail") or not evaluate it ("skip"). A refusal names the exact message:
+whether the policy must admit ("pass"), refuse ("fail") or leave it out of scope ("skip": the CLI reports Excluded, the webhook selectors). A refusal names the exact message:
 the CLI's own result check compares only pass or fail, so the message is read from the MESSAGE column of
 `kyverno test --detailed-results` and compared byte for byte with the one in cases.json `messages`.
 `result: error` is an evaluation error (malformed YAML; `errPrefix` starts its message). `raw` replaces the descriptor
@@ -141,8 +141,8 @@ for i, c in enumerate(spec["cases"]):
             problems.append("message\n   want: %r\n   got:  %r" % (expected, message))
     elif want == "error" and not (message or "").startswith(c["errPrefix"]):
         problems.append("expected an evaluation error starting %r, got %r" % (c["errPrefix"], message))
-    elif want == "skip" and message != "skip":
-        problems.append("a ConfigMap that is not a descriptor was evaluated: %r" % message)
+    elif want == "skip" and message != "Excluded":
+        problems.append("an object outside the policy's selectors was evaluated: %r" % message)
     elif want == "pass" and message != "success":
         problems.append("an admitted case did not report success: %r" % message)
     print("%s %-52s %s%s" % ("FAIL" if problems else "ok  ", c["name"], {"pass": "allow", "skip": "skip ", "fail": "deny ", "error": "error"}[want],

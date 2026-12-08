@@ -95,6 +95,16 @@ Kyverno's reports controller, whichever comes first; never at the moment a descr
 interval is the reports controller's `backgroundScanInterval` in the Kyverno install (its default is one hour, not
 verified here), and the chart does not set it.
 
+## Webhook scope (both policies)
+
+Each policy is scoped at the webhook, not only in CEL, so Kyverno is called for nothing else: the descriptor policy has
+`matchConstraints.objectSelector` on `krateo.io/blueprint-descriptor: "true"` (the `descriptor.label` value), the
+registration policy on `krateo.io/blueprint-contract: "true"`. When `descriptorNamespaces` is set, both also carry a
+`namespaceSelector` on `kubernetes.io/metadata.name In <descriptorNamespaces>`. Without the selectors a Deny policy
+would be fail-closed on every ConfigMap write in the cluster. A ConfigMap without the label is not a descriptor, so the
+selector weakens nothing; the CEL conditions stay as a second guard. That Kyverno carries the selectors into its
+webhook configuration is verified elsewhere, not by this chart's tests.
+
 ## Audit first (both policies)
 
 `descriptor.validationActions` and `registration.validationActions` each default to `[Audit]`: a violation is recorded in a PolicyReport (the policy also evaluates stored
@@ -134,10 +144,10 @@ object it is given and needs no grant.
 
 ## Tests
 
-* `helm unittest blueprint-contract`: the rendered policies, the Kyverno grants (cluster-wide and per namespace) and their switch, and the values schema.
+* `helm unittest blueprint-contract`: the rendered policies and their webhook selectors (with and without `descriptorNamespaces`), the Kyverno grants (cluster-wide and per namespace) and their switch, and the values schema.
 * `blueprint-contract/hack/kyverno-test.sh`: the Kyverno CLI (v1.19.2) against both policies as rendered, 74 cases.
   Descriptor (33): a valid descriptor, as block YAML and as flow YAML, is admitted; a planted violation of each rule is
-  refused with its exact message; a ConfigMap without the label, or with another label value, is not evaluated; empty
+  refused with its exact message; a ConfigMap without the label, or with another label value, is out of scope (excluded by the selector); empty
   text, plain text and a YAML list fail the first rule; a descriptor wrapped under a `blueprintContract` key (a values
   document) fails the version rule; malformed YAML is an evaluation error. Registration (41): the CompositionDefinition
   `demo`, with its descriptor and record served as mocked ConfigMaps beside decoys (another blueprint's, and same-named
@@ -145,7 +155,7 @@ object it is given and needs no grant.
   (also with `spec.chart` split into url and repo); no descriptor, one only in another namespace, an unlabelled one,
   no `blueprintContract.yaml`, plain text, a YAML list, no record, a record only in another namespace, a record naming
   another chart url or another version are refused with the exact message; malformed YAML is an error; every planted
-  descriptor violation is refused again with the same message; an unlabelled CompositionDefinition is not evaluated.
+  descriptor violation is refused again with the same message; an unlabelled CompositionDefinition is out of scope (the CLI reports it as excluded by the selector).
   The script also checks that the rules are identical in both renders, that the descriptor policy reads nothing from the
   cluster and the registration policy reads only the two namespaces above, and that `Deny` changes each policy's
   `validationActions` and `failurePolicy` and nothing else.

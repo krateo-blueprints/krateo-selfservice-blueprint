@@ -93,3 +93,29 @@ tests:
   - it: carries no attestation annotation key
     asserts:
       - notMatchRegex: {path: "spec.variables[0].expression", pattern: "contract-validated|contract-version"}
+
+  - it: is scoped at the webhook to labelled CompositionDefinitions, in every namespace by default
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              krateo.io/blueprint-contract: "true"
+      - notExists: {path: spec.matchConstraints.namespaceSelector}
+
+  - it: descriptorNamespaces also scopes the webhook by namespace
+    set:
+      descriptorNamespaces: [krateo-system, team-a]
+    asserts:
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchLabels:
+              krateo.io/blueprint-contract: "true"
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [krateo-system, team-a]
