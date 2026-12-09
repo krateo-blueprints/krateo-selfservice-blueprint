@@ -11,6 +11,14 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-09 — child-readiness live test waits for converging state
+
+- The kind test asserted "every synced pod has a Ready condition" once, right after the three pods
+  appeared; a freshly synced pod may not have reported its conditions yet, so the check raced. It now
+  polls until every synced pod carries a Ready condition (any status), then asserts as before. The
+  one-shot check that the portal stage returns one HTTPRoute, made right after the "not ready" poll,
+  had the same shape and now polls first too. Checks on stable state are unchanged.
+
 ## 2026-12-09 — tenants read the pods of their own namespace
 
 - `tenant-access` adds `pods` (core group, get/list/watch) to its capability. The portal evaluates
