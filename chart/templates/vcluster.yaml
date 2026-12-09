@@ -122,6 +122,45 @@ GONE under vcluster's syncer.
 {{-   end -}}
 {{-   $modelRouteYaml = printf "%s\n  builder-gate:\n    instances: %s" $modelRouteYaml ($bgInstances | toJson) -}}
 {{- end -}}
+{{/* Service desk (childKrateo.serviceDesk, docs/service-desk.md). OFF by default: both fragments stay
+     empty and the child installer values are byte-identical to a render without it. On, the child
+     installer gets features.serviceDesk, one zendesk-organisations entry (name = the instance,
+     namespace = <namespacePrefix><instance>, rotation by External Secrets Operator in the child) and
+     the service-desk page's reader groups. The token Secret is only NAMED here: this chart creates
+     no Secret and holds no token. A portal form submits [] and "" for what the tenant left blank, so
+     a blank list falls back to the default groups and a blank client id is refused only when the
+     rotation needs it. */}}
+{{- $sd := $ck.serviceDesk | default dict -}}
+{{- $serviceDeskFeature := "" -}}
+{{- $serviceDeskValues := "" -}}
+{{- if $sd.enabled -}}
+{{-   $sdp := $sd.platform | default dict -}}
+{{-   $sdName := required "instanceName is required for childKrateo.serviceDesk" $.Values.instanceName -}}
+{{-   $sdNs := printf "%s%s" ($sdp.namespacePrefix | default "zendesk-") $sdName -}}
+{{-   if or (gt (len $sdNs) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $sdName)) -}}
+{{-     fail (printf "childKrateo.serviceDesk: instanceName %q must be a DNS label and %q at most 63 characters, it names the organisation and its namespace in the child" $sdName $sdNs) -}}
+{{-   end -}}
+{{-   $sdRotate := ne (toString $sd.tokenRotation) "false" -}}
+{{-   $sdClient := $sd.oauthClientId | default "" -}}
+{{-   if and $sdRotate (not $sdClient) -}}
+{{-     fail "childKrateo.serviceDesk.oauthClientId is required while the service desk is on and tokenRotation is true: it names the public OAuth client the support contact's token was authorized with, and a refresh must use that same client. Set it, or set tokenRotation to false and rotate the token yourself." -}}
+{{-   end -}}
+{{-   $sdGroups := $sd.requesterGroups | default list -}}
+{{-   if not $sdGroups -}}
+{{-     $sdGroups = list "admins" -}}
+{{-     if $parentSSO -}}{{- $sdGroups = append $sdGroups $parentSSO.group -}}{{- end -}}
+{{-   end -}}
+{{-   $sdSecret := $sdp.tokenSecret | default dict -}}
+{{-   $sdBase := $sdp.baseUrl | default "https://krateo.zendesk.com" -}}
+{{-   $serviceDeskFeature = "\n  serviceDesk: true" -}}
+{{-   $sdKog := printf "\n  zendesk-kog:\n    zendesk:\n      baseUrl: %s" ($sdBase | toJson) -}}
+{{-   if gt (int ($sdp.queueFieldId | default 0)) 0 -}}
+{{-     $sdKog = printf "%s\n    restDefinitions:\n      request:\n        queue:\n          fieldId: %d" $sdKog (int $sdp.queueFieldId) -}}
+{{-   end -}}
+{{-   $sdOrg := printf "\n  zendesk-organisations:\n    zendesk:\n      baseUrl: %s\n    organisations:\n    - name: %s\n      namespace: %s\n      createNamespace: true\n      tokenSecretRef:\n        name: %s\n        key: %s\n      requesterGroups: %s\n      tokenRotation: %v" ($sdBase | toJson) $sdName $sdNs ($sdSecret.name | default "zendesk-request-token") ($sdSecret.key | default "token") ($sdGroups | toJson) $sdRotate -}}
+{{-   if $sdRotate -}}{{- $sdOrg = printf "%s\n      oauthClientId: %s" $sdOrg ($sdClient | toJson) -}}{{- end -}}
+{{-   $serviceDeskValues = printf "%s%s%s" $sdKog $sdOrg (printf "\n  service-desk-page:\n    readerGroups: %s" ($sdGroups | toJson)) -}}
+{{- end -}}
 {{/* Child installer helm values. Mirrors the k3k-validated 0.2.310+ contract:
      self-bootstrap on a bare cluster, registerOnly catalog components, slim
      profile, frontend port fix. */}}
@@ -199,7 +238,7 @@ features:
   specialistAgents: %v
   # The two Configurations builder publishing needs. A tenant supplies the token: Secret
   # git-provider-credentials, keys token and username, set inside their child.
-  githubProviderKogConfig: true
+  githubProviderKogConfig: true%s
 vertexAI:
   enabled: %v
 exposure:
@@ -242,7 +281,7 @@ componentValues:
   # child's helm install outright ("additional properties 'tenant' not allowed").
   frontend:
     service:
-      port: 80%s
+      port: 80%s%s
   # NOTE: the child installer must be >= 0.3.25 for this to take effect — that is the
   # release where .Values.components began honouring registerOnly and tier for a PINNED
   # component (before it, only version was read and this block was silently ignored).%s%s
@@ -250,10 +289,10 @@ componentValues:
   $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   $rolloutComponents
-  $ck.features.portal $coreAgents $ck.features.specialistAgents
+  $ck.features.portal $coreAgents $ck.features.specialistAgents $serviceDeskFeature
   $ck.vertexAI.enabled $exposureType
   $telemetryGatewayValues
-  $frontendConfig $modelRouteYaml $registryAuthYaml -}}
+  $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing
      SSO hosts / issuer to derive, so the child stays substrate-only (installer only).

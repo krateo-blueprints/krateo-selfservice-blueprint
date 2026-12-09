@@ -42,6 +42,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [llm-credits](./llm-credits.md): USD LLM credits: the trial-reaper computes each tenant's spend against its plan allowance, writes llm-credit-state, and the gateway key carries the suspension (HTTP 402).
 - [log-shipper](./log-shipper.md): the per-tenant log shipper: each child's pod logs into its own
   ClickHouse, with one stock otel-collector DaemonSet per child in a shared namespace; off by default
+- [service-desk](./service-desk.md): support requests from a child portal to Krateo's Zendesk as the tenant's own support contact: what `childKrateo.serviceDesk` renders, the token Secret contract; off by default
 - [tenant-capacity](./tenant-capacity.md): the `tenant-capacity` platform chart, which refuses a
   new `SelfserviceKrateo` once the platform runs the admin-configured maximum (`max-children`).
 - [blueprint-contract](./blueprint-contract.md): the `blueprint-contract` platform chart, two Kyverno ValidatingPolicies: a descriptor check (contract

@@ -142,6 +142,7 @@ SAMPLES = {
     "childKrateo.nodes": {"mode": "real"},
     "childKrateo.telemetryGateway": {"enabled": True},
     "childKrateo.blueprintRollout": {"enabled": True},
+    "childKrateo.serviceDesk.platform": {"baseUrl": "https://zendesk.invalid"},
     "childKrateo.ssoFederation.chart": {"version": "9.9.9"},
     "childKrateo.ssoFederation.identityChart": {"repo": "https://charts.invalid"},
     "childKrateo.ssoFederation.keystoneImage": "tenant-keystone:1",
@@ -199,6 +200,8 @@ tenant["childKrateo"] = {
     "vertexAI": {"enabled": False},
     "agents": {"enabled": True, "kagentSettle": {"enabled": False}},
     "ssoFederation": {"enabled": True, "demoUser": "probe"},
+    "serviceDesk": {"enabled": True, "oauthClientId": "probe-client", "tokenRotation": True,
+                    "requesterGroups": ["probe"]},
 }
 json.dump(cr("accept-tenant", tenant), open(os.path.join(work, "accept-tenant.json"), "w"))
 cases.append({"kind": "accept", "file": "accept-tenant.json", "field": "tenant-choosable fields only"})

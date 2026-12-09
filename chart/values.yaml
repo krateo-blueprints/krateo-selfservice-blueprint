@@ -447,6 +447,34 @@ childKrateo:
     configName: blueprint-rollout
     recordNamespace: krateo-blueprint-records
     recordPrefix: blueprint-record-
+  # Service desk: support requests from the child's portal to Krateo's Zendesk, filed as the
+  # tenant's own support contact (docs/service-desk.md). OFF by default, and then nothing it adds
+  # renders. On, the child installer gets features.serviceDesk, the service-desk page and one
+  # organisation named after the instance, in the child namespace <namespacePrefix><instanceName>.
+  # The chart creates no token and no Secret: the support contact's end-user token is placed once in
+  # the Secret platform.tokenSecret, and External Secrets Operator rotates it inside the child.
+  #
+  # TENANT-CHOOSABLE: enabled, oauthClientId, tokenRotation, requesterGroups.
+  # PLATFORM-OWNED, refused at admission when a CR sets it: platform.*.
+  serviceDesk:
+    enabled: false
+    # The public OAuth client the support contact's token was authorized with (one per customer).
+    # Required when enabled and tokenRotation is true.
+    oauthClientId: ""
+    tokenRotation: true
+    # Empty = the child's built-in `admins` group, plus the parent-SSO group when parent SSO is on.
+    requesterGroups: []
+    platform:
+      baseUrl: https://krateo.zendesk.com
+      # Id of the "Krateo queue" custom field; its option tag openstack-support routes to the
+      # OpenStack support group. 0 = send no queue. Leave 0 until the child installer accepts
+      # componentValues.zendesk-kog.restDefinitions.request.queue (installer 0.3.761 does not):
+      # a key the installer's schema does not declare fails the child's render.
+      queueFieldId: 0
+      namespacePrefix: zendesk-
+      tokenSecret:
+        name: zendesk-request-token
+        key: token
   # What the tenant sees as nodes. `fake` (default): vcluster OSS fake nodes, only the node
   # name is real; addresses, labels, capacity and OS info are generated. `real`: copies of the
   # host nodes (vcluster.sync.fromHost.nodes above), which expose real external IPs,
