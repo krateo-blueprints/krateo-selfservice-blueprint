@@ -73,7 +73,7 @@ import json,sys
 for it in json.load(sys.stdin).get('items',[]):
     for w in it.get('webhooks',[]):
         r=json.dumps(w.get('rules'))
-        if 'services' in r: print('     ', it['metadata']['name'], w['name'], r[:500])
+        if 'services' in r: print('     ', it['metadata']['name'], w['name'], r[:300], 'matchConditions=', json.dumps(w.get('matchConditions'))[:1500], 'failurePolicy=', w.get('failurePolicy'))
 " 2>&1 | head -8
 }
 
