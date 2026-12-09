@@ -63,10 +63,18 @@ setip() {
 mklb() { k create ns "$2" >/dev/null 2>&1; k -n "$2" create svc loadbalancer "$1" --tcp=443:443 >/dev/null; }
 policy_ready() { [ "$(k get generatingpolicy krateo-sandbox-runner-egress -o jsonpath='{.status.conditionStatus.ready}')" = true ]; }
 dump() {
-  echo "      --- background controller, lines about the egress policy ---"
-  k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=4000 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'runner-egress' | tail -12 | cut -c1-600 | sed 's/^/      /'
-  echo "      --- update requests ---"
-  k -n kyverno get updaterequests 2>&1 | tail -8 | sed 's/^/      /'
+  echo "      --- background controller, lines about generating policies (last 25) ---"
+  k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=6000 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'gpol|runner-egress|generat' | tail -25 | cut -c1-700 | sed 's/^/      /'
+  echo "      --- admission controller, lines about the egress policy (last 15) ---"
+  k -n kyverno logs -l app.kubernetes.io/component=admission-controller --tail=6000 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'runner-egress|gpol|updaterequest' | tail -15 | cut -c1-700 | sed 's/^/      /'
+  echo "      --- the policy's webhook rules ---"
+  k get validatingwebhookconfiguration,mutatingwebhookconfiguration -o json 2>&1 | python3 -c "
+import json,sys
+for it in json.load(sys.stdin).get('items',[]):
+    for w in it.get('webhooks',[]):
+        r=json.dumps(w.get('rules'))
+        if 'services' in r: print('     ', it['metadata']['name'], w['name'], r[:500])
+" 2>&1 | head -8
 }
 
 policy_probe() {
