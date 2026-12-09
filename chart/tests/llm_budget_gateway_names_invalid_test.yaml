@@ -1,0 +1,37 @@
+# An invalid gateway service name is refused at render time.
+suite: An invalid gateway service name is refused at render time.
+templates:
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        llm-budget-daily-usd-trial: "11"
+        llm-gateway-service-names: "gw-a,x' OR 1=1 --"
+tests:
+  - it: a name that is not a lowercase DNS-ish token fails the render (no SQL injection)
+    asserts:
+      - failedTemplate:
+          errorPattern: "must match"

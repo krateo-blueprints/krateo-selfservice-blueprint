@@ -1,0 +1,38 @@
+# Standalone install, invalid custom name.
+suite: Standalone install, invalid custom name.
+templates:
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.parentBrokerNamespace: broker
+  childKrateo.agents.budgetAlert.gatewayServiceNames: ["a'b"]
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: broker}
+      data:
+        llm-budget-daily-usd-trial: "11"
+tests:
+  - it: a quoted name is refused by the schema before it renders
+    asserts:
+      - failedTemplate:
+          errorPattern: "does not match pattern"

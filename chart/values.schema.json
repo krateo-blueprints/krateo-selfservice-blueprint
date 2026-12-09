@@ -294,6 +294,21 @@
               "title": "Enable child Autopilot",
               "description": "Deploy the coreAgents fleet in the child and route its LLM traffic through the parent broker. Requires llmGatewayUrl (or the parent's selfservice-platform ConfigMap). Default false."
             },
+            "budgetAlert": {
+              "type": "object",
+              "title": "LLM budget alert",
+              "description": "Settings of the per-tenant LLM budget and unpriced alerts. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key llm-gateway-service-names, else the default, applies.",
+              "additionalProperties": false,
+              "properties": {
+                "gatewayServiceNames": {
+                  "type": "array",
+                  "title": "Gateway service names",
+                  "description": "Gateway service names (ClickHouse otel_logs ServiceName) the alerts select, so a tenant's cost counts whichever gateway door it came through. Each must match ^[a-z0-9-]{1,63}$. An empty list means the default.",
+                  "default": ["krateo-agent-gateway", "krateo-agent-gateway-platform"],
+                  "items": {"type": "string", "pattern": "^[a-z0-9-]{1,63}$"}
+                }
+              }
+            },
             "llmGatewayUrl": {
               "type": "string",
               "title": "Parent broker URL",
