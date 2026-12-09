@@ -129,6 +129,9 @@ jobs:
       - name: Release asset publisher survives the release-notes race (hack/test-publish-release-assets.sh)
         run: bash hack/test-publish-release-assets.sh
 
+      - name: Edge-exposure live check passes and fails where it should (hack/test-live-check-child-exposure.sh)
+        run: bash hack/test-live-check-child-exposure.sh
+
       - name: Install Helm
         uses: azure/setup-helm@v4
         with:
@@ -283,8 +286,8 @@ jobs:
           # run), the runner's own NetworkPolicy is there, and the verdict Job's account is: 19 - 1 - 1 + 1, then + Namespace
           # (the verdict namespace), ServiceAccount, 2 Roles and 2 RoleBindings for its account, 2 Roles and 2 RoleBindings that give Kyverno
           # Jobs in exactly two namespaces, and 4 NetworkPolicies: 24 + 8.
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 32 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 32"; exit 1; }
-          for kind in NetworkPolicy:5 ServiceAccount:1 RoleBinding:5 Role:6 ClusterRole:3 GeneratingPolicy:1 Namespace:2; do
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 38 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 38"; exit 1; }
+          for kind in NetworkPolicy:5 ServiceAccount:1 RoleBinding:6 Role:7 ClusterRole:4 GeneratingPolicy:2 Namespace:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = "${kind##*:}" ] || { echo "::error::blueprint-sandbox in real mode renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
           # Real mode needs the API server's and the denied ranges: no default has an address, so it refuses without them.
@@ -312,8 +315,13 @@ jobs:
           np = [d for d in docs if re.search(r"^kind: NetworkPolicy$", d, re.M) and re.search(r"^  name: sandbox-runner$", d, re.M)]
           assert len(np) == 1 and "  ingress:" not in np[0], "the runner NetworkPolicy must exist once and have no ingress rule"
           ips = set(re.findall(r"\b\d+\.\d+\.\d+\.\d+(?:/\d+)?", np[0]))
-          want = {"192.0.2.53/32", "192.0.2.1/32", "0.0.0.0/0", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
+          # The TCP 443 rule (0.0.0.0/0 and its deny list) is the egress policy's, not this NetworkPolicy's: the deny list is in the
+          # ConfigMap that policy reads.
+          want = {"192.0.2.53/32", "192.0.2.1/32"}
           assert ips == want, "unexpected addresses in the runner NetworkPolicy: %s" % sorted(ips ^ want)
+          cm = [d for d in docs if re.search(r"^kind: ConfigMap$", d, re.M) and re.search(r"^  name: sandbox-runner-egress-deny$", d, re.M)]
+          assert len(cm) == 1, "ConfigMap sandbox-runner-egress-deny not found once"
+          assert set(re.findall(r"\b\d+\.\d+\.\d+\.\d+/\d+", cm[0])) == {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}, "the egress deny list is not the values' CIDRs"
           print("real-mode RBAC and NetworkPolicy checks passed")
           PY
           pkg="$(mktemp -d)"

@@ -125,7 +125,7 @@ to get a deterministic HTTPS surface at `<instanceName>.<domain>` with a per-ten
 certificate — the blueprint renders the Gateway/HTTPRoutes/Certificate and pins the
 frontend `config.json` to those hostnames automatically ([configuration](./configuration.md)).
 With an empty `domain`, the child's browser-facing Services are exposed as
-`LoadBalancer` and you use the auto-computed LB IP.
+`LoadBalancer` and you use the auto-computed LB IP. With a domain, the edge is the only public entry.
 
 ## Self-serve OpenStack
 

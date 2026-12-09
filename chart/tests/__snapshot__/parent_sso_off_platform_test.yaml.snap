@@ -147,7 +147,7 @@ renders the Vcluster as before:
                   vertexAI:
                     enabled: false
                   exposure:
-                    type: LoadBalancer
+                    type: Gateway
                   componentValues:
                     # Child mode (see the components entry above). The installer's schema prunes an undeclared
                     # key silently, so the keys here must all be declared there.

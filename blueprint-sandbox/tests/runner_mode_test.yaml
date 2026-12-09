@@ -172,6 +172,7 @@ tests:
     template: templates/run-policy.yaml
     set:
       runner.mode: real
+      networkPolicy.denyLoadBalancerAddresses: false
     asserts:
       - lengthEqual:
           path: spec.matchConditions

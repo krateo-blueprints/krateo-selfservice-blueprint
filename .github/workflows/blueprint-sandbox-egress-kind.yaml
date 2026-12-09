@@ -1,0 +1,30 @@
+name: blueprint-sandbox-egress-kind
+
+# Live test of the runner's TCP 443 deny list (LoadBalancer addresses) on a throw-away kind cluster with the Kyverno the chart
+# targets (chart 3.9.2). The cluster lives and dies inside the script (blueprint-sandbox/hack/kind-egress.sh).
+on:
+  pull_request:
+    paths:
+      - "blueprint-sandbox/**"
+      - "blueprint-rollout/**"
+      - ".github/workflows/blueprint-sandbox-egress-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  blueprint-sandbox-egress-kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Runner deny list on kind with Kyverno chart 3.9.2
+        run: SCRATCH="$(mktemp -d)" bash blueprint-sandbox/hack/kind-egress.sh
