@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Live RBAC test of the tenant-access capability on a throw-away kind cluster that this script creates and
+# deletes (trap). It renders the real chart and asks the API server (SubjectAccessReview, through
+# `kubectl auth can-i --as`) what a tenant user may do.
+#
+# Stand-ins, said plainly: the tenant reader aggregating role and the per-namespace RoleBinding are normally
+# produced by krateo-capability-roles (aggregation role + a Kyverno GeneratingPolicy). Neither is installed
+# here; this script creates the same two objects by hand (an aggregating ClusterRole selecting the
+# rbac.krateo.io/aggregate-to-tenant-reader label, and one namespaced RoleBinding per tenant namespace for
+# User:<tenant>). What is real: the chart's ClusterRole and the API server's RBAC evaluation.
+#
+# Needs kind, kubectl, helm. Env: KIND_NODE_IMAGE (optional).
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+cluster="tenant-access-e2e-$$"
+work="$(mktemp -d)"; kc="$work/kubeconfig"
+trap 'kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
+fail() { echo "FAIL: $*"; exit 1; }
+check() { # name got want
+  if [ "$2" = "$3" ]; then echo "ok   $1"; else fail "$1: got '$2', want '$3'"; fi
+}
+
+kind create cluster --name "$cluster" --kubeconfig "$kc" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 120s >/dev/null
+
+# the chart, stamped like CI does
+cp -R "$here" "$work/chart"; rm -rf "$work/chart/hack"
+sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"; rm -f "$work/chart/Chart.yaml.bak"
+helm template tenant-access "$work/chart" > "$work/capability.yaml"
+grep -q '^kind: ClusterRoleBinding' "$work/capability.yaml" && fail "the chart renders a ClusterRoleBinding"
+K apply -f "$work/capability.yaml" >/dev/null
+
+# stand-ins for krateo-capability-roles
+K apply -f - >/dev/null <<'Y'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: krateo-role-tenant-reader}
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels: {rbac.krateo.io/aggregate-to-tenant-reader: "true"}
+rules: []
+Y
+for t in tenant-a tenant-b; do
+  K create namespace "$t" >/dev/null
+  K -n "$t" create rolebinding krateo-tenant-reader --clusterrole krateo-role-tenant-reader --user "$t" >/dev/null
+  K -n "$t" run probe --image=registry.k8s.io/pause:3.9 --restart=Never >/dev/null
+done
+
+# the aggregation controller needs a moment to fold the rules in
+for _ in $(seq 1 30); do
+  [ "$(K get clusterrole krateo-role-tenant-reader -o json | jq '[.rules[]? | select(.resources? and (.resources|index("pods")))] | length')" != 0 ] && break
+  sleep 1
+done
+
+# note: `can-i get pods/log` means a pod NAMED log; subresources need --subresource
+can() { K auth can-i "$@" 2>&1 || true; }
+check "tenant A lists pods in its own namespace"           "$(can list pods -n tenant-a --as tenant-a)" yes
+check "tenant A gets a pod in its own namespace"           "$(can get pods -n tenant-a --as tenant-a)" yes
+check "tenant A cannot list pods in tenant B's namespace"  "$(can list pods -n tenant-b --as tenant-a)" no
+check "tenant A cannot list pods cluster-wide"             "$(can list pods -A --as tenant-a)" no
+check "tenant A cannot read secrets in its namespace"      "$(can get secrets -n tenant-a --as tenant-a)" no
+check "tenant A cannot list secrets in tenant B"           "$(can list secrets -n tenant-b --as tenant-a)" no
+check "tenant A cannot read pod logs"                      "$(can get pods --subresource=log -n tenant-a --as tenant-a)" no
+check "tenant A cannot exec into pods"                     "$(can create pods --subresource=exec -n tenant-a --as tenant-a)" no
+check "tenant A cannot delete pods"                        "$(can delete pods -n tenant-a --as tenant-a)" no
+check "tenant B lists pods in its own namespace"           "$(can list pods -n tenant-b --as tenant-b)" yes
+check "tenant B cannot list pods in tenant A's namespace"  "$(can list pods -n tenant-a --as tenant-b)" no
+
+# the real list call, as the tenant, returns the pod
+check "tenant A's list call returns its pod" "$(K get pods -n tenant-a --as tenant-a -o name)" "pod/probe"
+# no cluster-scoped binding exists for a tenant
+check "no ClusterRoleBinding names a tenant" \
+  "$(K get clusterrolebindings -o json | jq '[.items[] | select([.subjects[]? | .name] | any(. == "tenant-a" or . == "tenant-b"))] | length')" 0
+echo "all checks passed"

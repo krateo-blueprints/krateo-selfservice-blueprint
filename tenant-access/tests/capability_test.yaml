@@ -24,12 +24,12 @@ tests:
     asserts:
       - lengthEqual:
           path: rules
-          count: 6
+          count: 7
       - equal:
           path: rules[0].verbs
           value: [get, list, watch]
       - equal:
-          path: rules[5].verbs
+          path: rules[6].verbs
           value: [get, list, watch]
 
   - it: covers exactly the kinds a SelfserviceKrateo composition manages, and no Secrets
@@ -37,6 +37,9 @@ tests:
       - contains:
           path: rules
           content: {apiGroups: [""], resources: [services], verbs: [get, list, watch]}
+      - contains:
+          path: rules
+          content: {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
       - contains:
           path: rules
           content: {apiGroups: [cert-manager.io], resources: [certificates], verbs: [get, list, watch]}
@@ -58,12 +61,49 @@ tests:
       - isKind:
           of: ClusterRole
       - equal:
-          path: rules[5]
+          path: rules[6]
           value: {apiGroups: [audit.krateo.io], resources: [auditrecords], verbs: [get, list, watch]}
       - notExists:
           path: aggregationRule
       - hasDocuments:
           count: 1
+
+  - it: lets a tenant read pods and nothing beyond them, through the unbound role only
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ClusterRole
+      - notExists:
+          path: aggregationRule
+      # exactly one rule names pods, with the plain resource: no pods/log, pods/exec or pods/*
+      - equal:
+          path: rules[1]
+          value: {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+      - notContains:
+          path: rules
+          content: {apiGroups: [""], resources: [pods/log], verbs: [get, list, watch]}
+      - notContains:
+          path: rules
+          content: {apiGroups: [""], resources: [pods/exec], verbs: [get, list, watch]}
+
+  - it: no rendered rule grants Secrets or a write verb
+    asserts:
+      - notContains:
+          path: rules
+          content: {apiGroups: [""], resources: [secrets], verbs: [get, list, watch]}
+      - notContains:
+          path: rules
+          content: {apiGroups: [""], resources: [pods], verbs: [get, list, watch, create]}
+
+  - it: renders no ClusterRoleBinding, RoleBinding or Role, so a tenant can never receive a cluster-scoped grant from this chart
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ClusterRole
+      - notExists:
+          path: subjects
 
   - it: rejects a Secrets grant at the schema
     set:
