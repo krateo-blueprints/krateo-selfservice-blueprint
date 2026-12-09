@@ -391,15 +391,16 @@ jobs:
             echo "::error::the packaged fixture-invalid-defaults contains ci/ or .helmignore"; exit 1
           fi
 
-      # Authoritative. The three contract-fixture charts are what the sandbox's live test and a demo verification install:
-      # a conforming blueprint, one whose descriptor breaks the contract (no ticketing queue), one that never becomes Ready.
-      # Each must lint strictly; the descriptor of the first two must carry exactly the difference that is their point, and
-      # the third must ship no descriptor and a probe that cannot succeed. The release image gate needs every image to
+      # Authoritative. The four contract-fixture charts are what the sandbox's live test and a demo verification install:
+      # a conforming blueprint, one whose descriptor breaks the contract (no ticketing queue), one that never becomes Ready,
+      # and an adapter-metered one that sends its declared metrics. Each must lint strictly; the descriptor of the first two
+      # must carry exactly the difference that is their point, the third must ship no descriptor and a probe that cannot
+      # succeed, and the fourth must declare its usage metric and ship the emitter that sends it. The release image gate needs every image to
       # resolve, so the third fails by its probe, never by an image that does not exist.
-      - name: contract fixture charts (conforming, bad contract, not ready)
+      - name: contract fixture charts (conforming, bad contract, not ready, metered)
         run: |
           set -euo pipefail
-          for c in contract-fixture-conforming contract-fixture-bad-contract contract-fixture-not-ready; do
+          for c in contract-fixture-conforming contract-fixture-bad-contract contract-fixture-not-ready contract-fixture-metered; do
             helm lint --strict "$c"
             helm template rel "$c" > "$RUNNER_TEMP/$c.yaml"
             grep -q '^kind: Deployment' "$RUNNER_TEMP/$c.yaml" || { echo "::error::$c renders no Deployment"; exit 1; }
@@ -414,6 +415,19 @@ jobs:
             echo "::error::the not-ready fixture renders a descriptor"; exit 1
           fi
           grep -q 'readinessProbe' "$RUNNER_TEMP/contract-fixture-not-ready.yaml" || { echo "::error::the not-ready fixture lost its failing probe"; exit 1; }
+          # The metered fixture: a conforming descriptor that declares the usage metric, and the emitter that sends exactly that
+          # metric (as krateo.usage.<name>, with its unit and kind) and the health row, to the per-run collector, from an image
+          # pinned by digest. The sandbox-values.yaml the sandbox installs it with must carry the same collector address.
+          m="$RUNNER_TEMP/contract-fixture-metered.yaml"
+          grep -q 'name: rel-blueprint-descriptor' "$m"
+          grep -q 'routing: {queue: demo-support}' "$m" || { echo "::error::the metered fixture lost its ticketing queue"; exit 1; }
+          grep -q 'metrics: \[{name: instances.count, unit: "{instance}", kind: gauge}\]' "$m" || { echo "::error::the metered fixture does not declare its usage metric"; exit 1; }
+          grep -q '"name":"krateo.usage.instances.count","unit":"{instance}","gauge"' "$m" || { echo "::error::the metered fixture's emitter does not send the declared metric"; exit 1; }
+          grep -q '"krateo.usage.kind","value":{"stringValue":"gauge"}' "$m" || { echo "::error::the emitter's usage datapoint lost its kind"; exit 1; }
+          grep -q '"name":"krateo.service.health.status","unit":"1"' "$m" || { echo "::error::the emitter sends no health row"; exit 1; }
+          grep -q 'endpoint: "sandbox-collector:4317"' "$m" || { echo "::error::the emitter does not send to the per-run collector"; exit 1; }
+          grep -Eq 'image: "ghcr.io/[a-z0-9./-]+@sha256:[0-9a-f]{64}"' "$m" || { echo "::error::the emitter image is not pinned by digest"; exit 1; }
+          grep -q '^collectorEndpoint: sandbox-collector:4317$' contract-fixture-metered/sandbox-values.yaml || { echo "::error::sandbox-values.yaml lost the collector address"; exit 1; }
 
       - name: helm template + lint every chart (informational)
         run: |
