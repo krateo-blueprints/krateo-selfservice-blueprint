@@ -101,7 +101,7 @@ tests:
           path: spec.evaluation.skipBackgroundRequests
           value: false
 
-  - it: triggers on Service create, update (status too) and delete, and on the ConfigMap, and not on the NetworkPolicy it generates
+  - it: generates from ONE trigger, the anchor ConfigMap, and from no Service
     template: templates/runner-egress-policy.yaml
     documentIndex: 1
     asserts:
@@ -110,24 +110,88 @@ tests:
           value:
             - apiGroups: [""]
               apiVersions: [v1]
-              operations: [CREATE, UPDATE, DELETE]
-              resources: [services, services/status]
-            - apiGroups: [""]
-              apiVersions: [v1]
               operations: [CREATE, UPDATE]
               resources: [configmaps]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value:
+            matchLabels:
+              kubernetes.io/metadata.name: krateo-sandbox
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: object.?metadata.name.orValue("") == "sandbox-runner-egress-deny"
+
+  - it: moves every LoadBalancer Service event, status and delete included, onto the anchor with a MutatingPolicy that mutates existing objects
+    template: templates/runner-egress-policy.yaml
+    documentIndex: 2
+    asserts:
+      - isKind:
+          of: MutatingPolicy
+      - equal:
+          path: metadata.name
+          value: krateo-sandbox-runner-egress-trigger
+      - equal:
+          path: spec.evaluation.mutateExisting.enabled
+          value: true
+      - equal:
+          path: spec.evaluation.skipBackgroundRequests
+          value: false
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE, DELETE]
+              resources: [services, services/status]
       - matchRegex:
           path: spec.matchConditions[0].expression
-          pattern: 'o\.\?spec\.type\.orValue\(""\) == "LoadBalancer"'
+          pattern: '\[object, oldObject\]\.filter\(o, o != null\)\.exists\(o, o\.\?spec\.type\.orValue\(""\) == "LoadBalancer"\)'
+
+  - it: targets only the anchor ConfigMap, by name, in the sandbox namespace
+    template: templates/runner-egress-policy.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: spec.targetMatchConstraints
+          value:
+            resourceRules:
+              - apiGroups: [""]
+                apiVersions: [v1]
+                operations: [CREATE, UPDATE]
+                resources: [configmaps]
+                resourceNames: [sandbox-runner-egress-deny]
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: krateo-sandbox
+
+  - it: sets the annotation from the content, the sorted comma-joined IPv4 addresses of every LoadBalancer, never a counter or a clock
+    template: templates/runner-egress-policy.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: spec.mutations[0].patchType
+          value: JSONPatch
       - matchRegex:
-          path: spec.matchConditions[0].expression
-          pattern: '\[object, oldObject\]\.filter\(o, o != null\)\.exists\(o,'
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: 'jsonpatch\.escapeKey\("krateo\.io/lb-addresses"\).*value: variables\.addresses'
+      - matchRegex:
+          path: spec.variables[?(@.name == "addresses")].expression
+          pattern: 'resource\.List\("v1", "services", ""\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "addresses")].expression
+          pattern: '!ip\.contains\(":"\)\)\s+\.sort\(\)\s+\.distinct\(\)\s+\.join\(","\)'
       - notMatchRegex:
-          path: spec.matchConditions[0].expression
-          pattern: '\.kind'
-      - matchRegex:
-          path: spec.matchConditions[0].expression
-          pattern: 'o\.\?metadata\.name\.orValue\(""\) == "sandbox-runner-egress-deny"'
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: 'timestamp|now|counter|duration'
+
+  - it: has the annotation on the anchor from the start, so the patch only replaces it
+    template: templates/runner-egress-policy.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            krateo.io/lb-addresses: ""
 
   - it: lists every Service of the cluster, keeps IPv4 ingress IPs of LoadBalancers as /32, sorted and unique
     template: templates/runner-egress-policy.yaml
@@ -180,9 +244,9 @@ tests:
               - {key: krateo.io/sandbox-run-id, operator: Exists}
 
   # ---- RBAC
-  - it: grants the background controller the NetworkPolicy in the sandbox namespace only, by a Role
+  - it: grants the background controller the NetworkPolicy in the sandbox namespace only, by a Role, and a write on the anchor ConfigMap by name
     template: templates/runner-egress-policy.yaml
-    documentIndex: 2
+    documentIndex: 3
     asserts:
       - isKind:
           of: Role
@@ -198,10 +262,14 @@ tests:
             - apiGroups: [""]
               resources: [configmaps]
               verbs: [get, list, watch]
+            - apiGroups: [""]
+              resources: [configmaps]
+              resourceNames: [sandbox-runner-egress-deny]
+              verbs: [update, patch]
 
   - it: binds that Role to the background controller account
     template: templates/runner-egress-policy.yaml
-    documentIndex: 3
+    documentIndex: 4
     set:
       backgroundController: {namespace: kyverno, name: kyverno-background-controller}
     asserts:
@@ -214,7 +282,7 @@ tests:
 
   - it: aggregates a read of Services, cluster-wide and read-only, to the background controller
     template: templates/runner-egress-policy.yaml
-    documentIndex: 4
+    documentIndex: 5
     asserts:
       - isKind:
           of: ClusterRole
@@ -263,10 +331,16 @@ tests:
       - matchRegex:
           path: spec.matchConditions[4].expression
           pattern: '\.all\(c, c in t\.ipBlock\.except\)'
+      - matchRegex:
+          path: spec.matchConditions[4].expression
+          pattern: 'resource\.List\("v1", "services", ""\)'
+      - matchRegex:
+          path: spec.matchConditions[4].expression
+          pattern: '\.all\(ip, \(ip \+ "/32"\) in t\.ipBlock\.except\)'
 
   - it: follows sandboxNamespace
     template: templates/runner-egress-policy.yaml
-    documentIndex: 2
+    documentIndex: 3
     set:
       sandboxNamespace: other-sbx
     asserts:

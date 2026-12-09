@@ -278,7 +278,7 @@ jobs:
           # run), the runner's own NetworkPolicy is there, and the verdict Job's account is: 19 - 1 - 1 + 1, then + Namespace
           # (the verdict namespace), ServiceAccount, 2 Roles and 2 RoleBindings for its account, 2 Roles and 2 RoleBindings that give Kyverno
           # Jobs in exactly two namespaces, and 4 NetworkPolicies: 24 + 8.
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 37 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 37"; exit 1; }
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 38 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 38"; exit 1; }
           for kind in NetworkPolicy:5 ServiceAccount:1 RoleBinding:6 Role:7 ClusterRole:4 GeneratingPolicy:2 Namespace:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = "${kind##*:}" ] || { echo "::error::blueprint-sandbox in real mode renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done

@@ -5,10 +5,10 @@
 #
 #   usage: SCRATCH=<empty dir for the kubeconfig> ~/krateo/heavy.sh bash hack/kind-egress.sh
 #
-# Proven: the policy generates NetworkPolicy sandbox-runner-egress (the static CIDRs, then every LoadBalancer ingress IP as a /32,
+# Proven: the trigger policy (MutatingPolicy, mutateExisting) moves every Service event onto the anchor ConfigMap and the generating policy generates NetworkPolicy sandbox-runner-egress (the static CIDRs, then every LoadBalancer ingress IP as a /32,
 # sorted); a Service created, a second address, a hostname-only ingress (not listed), a type change to ClusterIP and a delete
 # all move the list; a deleted NetworkPolicy is rebuilt at the next event; a change of values reaches it; krateo-sandbox-run
-# refuses a request while the NetworkPolicy is missing and starts it once it is back. A planted control deletes the policy and
+# refuses a request while the NetworkPolicy is missing or lacks a live address and starts it once it is right. A planted control deletes the policy and
 # shows that the same assertion then fails. NOT provable here: that a packet to a listed address is dropped. kind's default CNI
 # (kindnet) enforces no NetworkPolicy; the rule is checked as an object, not as traffic.
 #
@@ -61,6 +61,8 @@ setip() {
   k -n "$ns" patch svc "$n" --subresource=status --type merge -p "{\"status\":{\"loadBalancer\":{\"ingress\":[${ing%,}]}}}" >/dev/null
 }
 mklb() { k create ns "$2" >/dev/null 2>&1; k -n "$2" create svc loadbalancer "$1" --tcp=443:443 >/dev/null; }
+ann() { k -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/lb-addresses}' 2>/dev/null; }
+trigger_ready() { [ "$(k get mutatingpolicy krateo-sandbox-runner-egress-trigger -o jsonpath='{.status.conditionStatus.ready}')" = true ]; }
 policy_ready() { [ "$(k get generatingpolicy krateo-sandbox-runner-egress -o jsonpath='{.status.conditionStatus.ready}')" = true ]; }
 dump() {
   echo "      --- background controller, lines about generating policies (last 25) ---"
@@ -109,12 +111,14 @@ h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait > "$S/rollo
 k -n krateo-system get cm blueprint-rollout >/dev/null 2>&1 || k -n krateo-system create cm blueprint-rollout >/dev/null
 sbx && pass "blueprint-sandbox (working tree) installed in real mode, denyLoadBalancerAddresses on" || { fail "sandbox install"; exit 1; }
 waitFor 60 policy_ready && pass "the egress policy is ready" || { fail "the egress policy is not ready"; dump; }
+waitFor 60 trigger_ready && pass "the trigger policy (MutatingPolicy, mutateExisting) is ready" || { fail "the trigger policy is not ready"; dump; }
 
 step "1. The first copy: the static list only, built from the objects that existed when the policy became ready"
 waitFor 60 k -n $SBX get networkpolicy $NP && pass "NetworkPolicy $NP was generated" || { fail "NetworkPolicy $NP was not generated"; dump; exit 1; }
 waitFor 30 excepts_is "$STATIC" && pass "its except list is the static CIDRs, in order, and nothing else" || { fail "except list: $(excepts | tr '\n' ' ')"; dump; }
 expect "$(k -n $SBX get networkpolicy $NP -o jsonpath='{.spec.egress[0].to[0].ipBlock.cidr} {.spec.egress[0].ports[0].port} {.spec.policyTypes[*]}')" "0.0.0.0/0 443 Egress" "it is the 0.0.0.0/0 block on TCP 443, egress only"
 expect "$(k -n $SBX get networkpolicy sandbox-runner -o json | python3 -c "import json,sys;d=json.load(sys.stdin);print(sum(1 for r in d['spec']['egress'] for t in r.get('to',[]) if t.get('ipBlock',{}).get('cidr')=='0.0.0.0/0'))")" 0 "NetworkPolicy sandbox-runner holds no 0.0.0.0/0 block any more (the chart does not render the 443 rule)"
+expect "$(ann)" "" "the anchor ConfigMap's annotation krateo.io/lb-addresses starts empty"
 UID1=$(k -n $SBX get networkpolicy $NP -o jsonpath='{.metadata.uid}')
 
 step "2. A LoadBalancer Service: its address appears as a /32; a second Service, a second address, a hostname-only ingress"
@@ -127,6 +131,7 @@ k -n tenant-b patch svc web-host --subresource=status --type merge -p '{"status"
 mklb web-c tenant-c; setip web-c tenant-c 203.0.113.99   # a Service created last, to give the policy a later event to settle on
 waitFor 60 has_addr 203.0.113.99/32 || fail "third Service's address did not appear"
 excepts_is "$STATIC 203.0.113.10/32 203.0.113.20/32 203.0.113.30/32 203.0.113.99/32" && pass "the list is the static CIDRs, then the four addresses, sorted; the hostname-only Service adds nothing" || fail "list: $(excepts | tr '\n' ' ')"
+expect "$(ann)" "203.0.113.10,203.0.113.20,203.0.113.30,203.0.113.99" "the trigger policy wrote the same addresses, sorted and comma-joined, on the anchor ConfigMap (a content value, not a counter)"
 expect "$(k -n $SBX get networkpolicy $NP -o jsonpath='{.metadata.uid}')" "$UID1" "the NetworkPolicy was updated in place (same UID)"
 k create ns tenant-d >/dev/null 2>&1; k -n tenant-d create svc clusterip web-d --tcp=443:443 >/dev/null; sleep 6
 no_addr 203.0.113.50/32 && pass "a ClusterIP Service adds nothing"
@@ -178,24 +183,40 @@ runs() { k get ns -o name | grep -c '^namespace/bp-sbx-r'; }
 record gated
 # A request is refused by the stamp policy until the sandbox namespace guard is in force; retry the create until it is accepted.
 mkreq() { for _ in $(seq 1 30); do A -n $SBX create cm "run-$1" --from-literal=blueprint="$1" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
-k delete generatingpolicy krateo-sandbox-runner-egress >/dev/null && k -n $SBX delete networkpolicy $NP >/dev/null && pass "the egress policy and the NetworkPolicy are deleted (the deny list is now missing)"
+stop_policies() { k delete generatingpolicy krateo-sandbox-runner-egress >/dev/null && k delete mutatingpolicy krateo-sandbox-runner-egress-trigger >/dev/null; }
+stop_policies && k -n $SBX delete networkpolicy $NP >/dev/null && pass "the egress policy, the trigger policy and the NetworkPolicy are deleted (the deny list is now missing)"
 mkreq gated && pass "a request for gated is created"
 sleep 30
 expect "$(runs)" 0 "no run namespace after 30 s: the run policy refused to start without the deny list"
 expect "$(k -n $SBX get jobs -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "and no runner Job exists"
 A -n $SBX delete cm run-gated >/dev/null 2>&1 || k -n $SBX delete cm run-gated >/dev/null
 
-step "7. Planted control: with the policy absent, an address that is set is NOT listed, and the same assertion fails"
+step "7. Planted control: with the policies absent, an address that is set is NOT listed, and the same assertion fails"
 mklb web-ctl tenant-ctl; setip web-ctl tenant-ctl 203.0.113.77
 sleep 20
 if has_addr 203.0.113.77/32; then fail "control: 203.0.113.77/32 is listed although the policy is deleted (the assertion cannot tell)"
 else pass "control: 203.0.113.77/32 is absent with the policy deleted, so 'has_addr' fails here and passes in steps 2 to 5 only because the policy ran"; fi
 
 step "8. The policy comes back (helm upgrade): the first copy includes every address that appeared meanwhile, and the gate lets a run start"
-sbx && pass "helm upgrade recreated the policy" || fail "upgrade"
-waitFor 60 policy_ready && pass "the egress policy is ready again" || fail "the egress policy is not ready"
+sbx && pass "helm upgrade recreated the policies" || fail "upgrade"
+waitFor 60 policy_ready && waitFor 60 trigger_ready && pass "both policies are ready again" || fail "the policies are not ready"
 waitFor 60 has_addr 203.0.113.77/32 && has_addr 203.0.113.99/32 && pass "the new NetworkPolicy lists the addresses set while the policy was away" || { fail "list: $(excepts | tr '\n' ' ')"; dump; }
 excepts_is "$STATIC 203.0.113.77/32 203.0.113.99/32" && pass "and nothing else" || fail "list: $(excepts | tr '\n' ' ')"
 record started
 mkreq started && pass "a request for started is created"
 waitFor 60 bash -c "kubectl --kubeconfig $KC --context $CTX get ns -o name | grep -q '^namespace/bp-sbx-r'" && pass "a run namespace exists: with the deny list in place the run policy starts the run" || { fail "no run namespace with the deny list in place"; dump; }
+
+step "9. A STALE NetworkPolicy: it exists and has the static CIDRs, but lacks a live address; the gate holds the run back until it has it"
+stop_policies && pass "both policies are deleted again, the NetworkPolicy stays"
+mklb web-stale tenant-stale; setip web-stale tenant-stale 203.0.113.88
+sleep 15
+no_addr 203.0.113.88/32 && pass "the NetworkPolicy does not list 203.0.113.88/32 (nothing updates it)" || fail "203.0.113.88/32 listed with the policies deleted"
+before=$(runs)
+record stale; mkreq stale && pass "a request for stale is created"
+sleep 30
+expect "$(runs)" "$before" "no run namespace was added: the gate refused to start a run on a NetworkPolicy that lacks a live address"
+A -n $SBX delete cm run-stale >/dev/null 2>&1 || k -n $SBX delete cm run-stale >/dev/null
+sbx && pass "helm upgrade recreated the policies" || fail "upgrade"
+waitFor 60 has_addr 203.0.113.88/32 && pass "the rebuilt NetworkPolicy lists 203.0.113.88/32" || { fail "list: $(excepts | tr '\n' ' ')"; dump; }
+record stale2; mkreq stale2 && pass "a request for stale2 is created"
+waitFor 60 bash -c "[ \$(kubectl --kubeconfig $KC --context $CTX get ns -o name | grep -c '^namespace/bp-sbx-r') -gt $before ]" && pass "a run namespace was added: with the live address in place the gate lets the run start" || { fail "no run namespace after the rebuild"; dump; }

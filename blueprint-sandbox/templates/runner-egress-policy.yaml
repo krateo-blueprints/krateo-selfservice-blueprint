@@ -12,32 +12,33 @@ addresses must be in the SAME 0.0.0.0/0 block as the allow: the generated object
 
 The rest of the runner's egress (DNS, API server, allowCIDRs) stays in NetworkPolicy sandbox-runner (runner-networkpolicy.yaml).
 
-What it reads and what triggers it. The static list reaches the policy through a ConfigMap this chart renders in
-{{ .Values.sandboxNamespace }}, so that a change of values is an event the policy sees (and the policy's own text does not
-depend on values). The policy runs on:
-  - a LoadBalancer Service (any namespace) created, updated (status included) or deleted, also when it stops being a
-    LoadBalancer (the old object is checked too);
-  - that ConfigMap created or updated (an install, an upgrade);
-  - the existing objects when the policy becomes ready (generateExisting), which is what builds the first copy.
-Each time it lists every Service of the cluster and rebuilds the whole set, so there is no incremental state to drift.
-synchronize is off on purpose: the trigger is a Service, and with synchronize on, deleting the Service that last triggered the
-policy would delete the generated NetworkPolicy; with it off the policy applies server-side in place (same object).
+Two policies and one anchor. A generated object is bound to the trigger that first generated it: only that trigger's events
+update it (measured on Kyverno 1.19.2: a second Service's events ran and changed nothing). With Services as triggers one
+object could never carry all their addresses. So the generating policy has ONE trigger, the ConfigMap
+{{ .Values.sandboxNamespace }}/sandbox-runner-egress-deny, and a second policy moves every Service event onto it:
 
-The generated NetworkPolicy is not a trigger: in a live run a hand edit and a deletion of it started no generation (it is an
-object the policy generated itself). A deleted or edited copy is rebuilt at the next Service event or values change, and
-meanwhile krateo-sandbox-run refuses to start a run on a missing or stale one (below); a deleted copy leaves the runner with no
-TCP 443 egress at all.
+  Service created, updated (status included) or deleted, or stops being a LoadBalancer
+    -> MutatingPolicy krateo-sandbox-runner-egress-trigger (mutateExisting) sets annotation krateo.io/lb-addresses on the
+       ConfigMap to the sorted, comma-joined LoadBalancer IPs of the whole cluster (content, not a counter or a clock: an
+       event that changes no address changes nothing, so there is no update storm)
+    -> an UPDATE of the ConfigMap
+    -> GeneratingPolicy krateo-sandbox-runner-egress rebuilds the whole NetworkPolicy: the static CIDRs from the ConfigMap's
+       data, the addresses from a fresh list of every Service, so there is no incremental state to drift.
+
+The ConfigMap also carries networkPolicy.egressDenyCIDRs, so a change of values is an event of the same trigger, and
+generateExisting builds the first copy when the policy becomes ready. synchronize is off: the object is applied server-side in place
+(same UID). The generated NetworkPolicy is not a trigger: in a live run a hand edit and a deletion of it started no generation.
 
 Not covered: a LoadBalancer that publishes a hostname instead of an IP (status.loadBalancer.ingress[].hostname) cannot be put
 in an ipBlock; IPv6 ingress is skipped (the block is 0.0.0.0/0). The bounded window: from the moment an address appears in a
-Service's status to the moment the policy has applied (the background controller's queue, normally seconds), a runner can reach
-that address on TCP 443. Nothing the runner holds is more than a tenant's own public endpoint, which is reachable from the
-internet anyway, and a run that starts in the window ends with the run.
+Service's status to the moment both policies have run (two hops of the background controller's queue, normally seconds), a
+runner that is already running can reach that address on TCP 443. A run that has not started is held back (below).
 
 Fail closed. Rules add up, so with the generated policy missing the runner has NO TCP 443 egress, never more. What could be
-wrong is a STALE generated policy (after a values change). krateo-sandbox-run therefore refuses to start a run unless
-sandbox-runner-egress exists and its 0.0.0.0/0 block excepts every CIDR of the ConfigMap (run-policy.yaml, condition
-runner-egress-deny-list-is-generated): no run namespace and no Job until then; the request is made again.
+wrong is a STALE generated policy. krateo-sandbox-run therefore starts no run (no run namespace, no Job; the request is made
+again) unless sandbox-runner-egress exists and its 0.0.0.0/0 block excepts (a) every CIDR of the ConfigMap's data and (b) every
+LoadBalancer IP the cluster has at that moment, read from the Services themselves, not from the annotation (run-policy.yaml,
+condition runner-egress-deny-list-is-generated). A missed or late mutation therefore cannot let a new run start on a stale list.
 */}}
 {{- if include "blueprint-sandbox.denyLB" . }}
 {{- $sbx := .Values.sandboxNamespace }}
@@ -50,6 +51,9 @@ metadata:
   namespace: {{ $sbx }}
   labels:
     app.kubernetes.io/part-of: krateo-blueprint-sandbox
+  annotations:
+    # Set by krateo-sandbox-runner-egress-trigger; present so the patch only has to replace it.
+    krateo.io/lb-addresses: ""
 data:
   # One CIDR per line: networkPolicy.egressDenyCIDRs.
   egressDenyCIDRs: |
@@ -78,24 +82,15 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
-        operations: [CREATE, UPDATE, DELETE]
-        # services/status: a cloud controller (and a test) sets the ingress address through the status subresource, which
-        # `services` alone does not match.
-        resources: [services, services/status]
-      - apiGroups: [""]
-        apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $sbx | quote }}
   matchConditions:
-    # The object, or on a delete or a change of type the old one, is a LoadBalancer Service or the ConfigMap above.
-    # Everything else the rules above select is dropped here. No test on `kind`: an object that
-    # comes from a list (generateExisting) carries none, and an absent oldObject can be an empty object (hence the optional selects,
-    # and not has(), a variant with has() was observed to start no run for real Service events).
-    - name: is-trigger
+    - name: is-anchor
       expression: >-
-        [object, oldObject].filter(o, o != null).exists(o,
-        o.?spec.type.orValue("") == "LoadBalancer"
-        || (o.?metadata.namespace.orValue("") == {{ $sbx | quote }} && o.?metadata.name.orValue("") == {{ $anchor | quote }}))
+        object.?metadata.name.orValue("") == {{ $anchor | quote }}
   variables:
     - name: static
       expression: >-
@@ -131,8 +126,63 @@ spec:
   generate:
     - expression: 'generator.Apply({{ $sbx | quote }}, variables.networkPolicy)'
 ---
-# Kyverno's background controller reads every Service of the cluster (addresses only matter; a Service holds no secret) and
-# writes the one NetworkPolicy and reads the one ConfigMap here. Namespaced, like the verdict grants.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: krateo-sandbox-runner-egress-trigger
+  annotations:
+    policies.kyverno.io/title: Sandbox runner egress trigger
+    policies.kyverno.io/description: >-
+      On every LoadBalancer Service event, sets annotation krateo.io/lb-addresses on ConfigMap {{ $anchor }} to the cluster's
+      LoadBalancer addresses, which is the one trigger of the generating policy.
+spec:
+  failurePolicy: Ignore
+  evaluation:
+    mutateExisting:
+      enabled: true
+    skipBackgroundRequests: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        # services/status: the address is set through the status subresource, which `services` alone does not match.
+        resources: [services, services/status]
+  matchConditions:
+    # The object, or on a delete or a change of type the old one, is a LoadBalancer Service. Optional selects: an absent
+    # oldObject can be an empty object, and has() was observed to drop real Service events.
+    - name: is-load-balancer
+      expression: >-
+        [object, oldObject].filter(o, o != null).exists(o, o.?spec.type.orValue("") == "LoadBalancer")
+  variables:
+    - name: addresses
+      expression: >-
+        dyn(resource.List("v1", "services", "")).items
+        .filter(s, s.?spec.type.orValue("") == "LoadBalancer")
+        .map(s, s.?status.loadBalancer.ingress.orValue([]).map(i, string(i.?ip.orValue(""))))
+        .flatten()
+        .filter(ip, ip != "" && !ip.contains(":"))
+        .sort()
+        .distinct()
+        .join(",")
+  targetMatchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+        resourceNames: [{{ $anchor | quote }}]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $sbx | quote }}
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("krateo.io/lb-addresses"), value: variables.addresses}]
+---
+# Kyverno's background controller reads every Service of the cluster (addresses only matter; a Service holds no secret),
+# writes the one NetworkPolicy and patches the one ConfigMap here. Namespaced, like the verdict grants.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -145,6 +195,11 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get, list, watch]
+  # The one write of the mutating policy: the anchor ConfigMap, by name.
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $anchor | quote }}]
+    verbs: [update, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

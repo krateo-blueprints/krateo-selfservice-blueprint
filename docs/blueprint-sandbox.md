@@ -480,29 +480,34 @@ plain-HTTP registry).
 deny list cannot name the public LoadBalancer addresses a cluster assigns dynamically (one set per tenant, plus the platform's
 own gateway), so a test could reach a tenant's public endpoint on TCP 443. A NetworkPolicy `except` narrows only the `ipBlock`
 it sits in and rules add up, so the addresses have to be in the same `0.0.0.0/0` block as the allow. The chart therefore does
-not render the 443 rule in `sandbox-runner`; the GeneratingPolicy `krateo-sandbox-runner-egress` generates it as its own
+not render the 443 rule in `sandbox-runner`; the GeneratingPolicy `krateo-sandbox-runner-egress` (fed by the MutatingPolicy below) generates it as its own
 NetworkPolicy, `sandbox-runner-egress` (same pod selector, egress only): TCP 443 to `0.0.0.0/0` except `egressDenyCIDRs`, then
 every IPv4 `status.loadBalancer.ingress[].ip` of every Service of type LoadBalancer in the cluster as a `/32`, sorted and
 without duplicates. DNS, the API server and `allowCIDRs` stay in `sandbox-runner`; moving them was not needed, and two
 NetworkPolicies that select the same pods are the union of their rules.
 
-* *What triggers it.* A LoadBalancer Service created, updated (status included) or deleted, in any namespace (also one that stops being a
-  LoadBalancer); the ConfigMap `sandbox-runner-egress-deny` in the sandbox namespace, which carries `egressDenyCIDRs` so that a
-  change of values is an event; and the objects that exist when the policy becomes ready (`generateExisting`). A Service's
-  status (where the address is set) is matched as `services/status`. The generated NetworkPolicy is not a trigger (in a live run, a hand
-  edit and a deletion of it started no generation): a deleted or edited copy is rebuilt at the next Service event or values
-  change, and until then the gate below refuses runs on a missing or stale copy. Every run of the policy lists all Services and rebuilds the whole set, so nothing is incremental.
-  `synchronize` is off: the trigger is a Service, and with it on, deleting the Service that last triggered the policy would
-  delete the NetworkPolicy; with it off the policy applies server-side to the same object.
-* *What it grants.* The background controller gets a namespaced Role for NetworkPolicies and ConfigMaps in the sandbox namespace,
-  and (with `rbac.aggregateToKyverno`) a read of Services cluster-wide.
+* *What triggers it.* A generated object is bound to the trigger that first generated it: only that trigger's events update it
+  (measured on Kyverno 1.19.2: a second Service's events ran and changed nothing), so Services cannot be the generating policy's
+  triggers. It has one, the ConfigMap `sandbox-runner-egress-deny` in the sandbox namespace, which carries `egressDenyCIDRs` (a
+  change of values is an update of it) and is where `generateExisting` builds the first copy. A second policy, the
+  MutatingPolicy `krateo-sandbox-runner-egress-trigger` (`mutateExisting`), moves every Service event onto that ConfigMap: a
+  LoadBalancer Service created, updated (its status, where the address is set, is matched as `services/status`), deleted, or
+  changed to another type sets the annotation `krateo.io/lb-addresses` on it to the cluster's sorted, comma-joined LoadBalancer
+  IPs. The value is the content, not a counter or a clock, so an event that changes no address changes nothing. Each update of the ConfigMap rebuilds the
+  whole NetworkPolicy from a fresh list of every Service, so nothing is incremental. `synchronize` is off: the NetworkPolicy is
+  applied server-side to the same object. It is not itself a trigger: a deleted or edited copy is rebuilt at the next Service
+  event or values change, and until then the gate below refuses runs on it.
+* *What it grants.* The background controller gets a namespaced Role for NetworkPolicies and ConfigMaps in the sandbox namespace
+  (writes to ConfigMaps only on `sandbox-runner-egress-deny`, by name), and (with `rbac.aggregateToKyverno`) a read of Services
+  cluster-wide.
 * *Fail closed.* Rules add up, so with the generated NetworkPolicy missing the runner has no TCP 443 egress at all, never more.
-  What could be wrong is a stale one after a values change: `krateo-sandbox-run` starts no run (no run namespace, no Job)
-  unless `sandbox-runner-egress` exists and its `0.0.0.0/0` block excepts every CIDR of the ConfigMap. The request is then made
-  again; there is no sleep or retry in the flow.
-* *Bounded window.* From the moment an address appears in a Service's status to the moment the policy has applied (the background
-  controller's queue, normally seconds), a run can reach that address on TCP 443. After it, not. A run that is already going
-  is covered by the update as soon as it lands, because the NetworkPolicy is the runner's own, shared by every run.
+  What could be wrong is a stale one. `krateo-sandbox-run` starts no run (no run namespace, no Job; the request is made again)
+  unless `sandbox-runner-egress` exists and its `0.0.0.0/0` block excepts every CIDR of the ConfigMap's data and every
+  LoadBalancer IP the Services have at that moment (read from the Services, not from the annotation, so a late or missed
+  mutation cannot let a run start on a stale list). There is no sleep or retry in the flow.
+* *Bounded window.* From the moment an address appears in a Service's status to the moment both policies have run (two hops of the background
+  controller's queue, normally seconds), a run that is already going can reach that address on TCP 443; a run that has not
+  started is held back by the gate. The NetworkPolicy is the runner's own, shared by every run, so the update covers the runs that are going as soon as it lands.
 * *Only IPs.* A LoadBalancer that publishes a `hostname` (some clouds do) cannot be put in an `ipBlock`: only IP ingress is
   covered, and IPv6 ingress is skipped because the block is IPv4. Cluster-internal ranges stay in `egressDenyCIDRs`.
 * *Off.* `denyLoadBalancerAddresses: false` renders the static 443 rule in `sandbox-runner` as before, and none of the above. A

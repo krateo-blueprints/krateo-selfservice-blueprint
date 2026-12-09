@@ -427,7 +427,7 @@ waitFor 60 k -n krateo-sandbox get networkpolicy sandbox-runner && pass "the run
 expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.policyTypes[*]}')" "Ingress Egress" "it covers ingress and egress"
 expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.podSelector.matchExpressions[0].key}/{.spec.podSelector.matchExpressions[0].operator}')" "krateo.io/sandbox-run-id/Exists" "it selects every runner pod by the run-id label"
 expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.ingress}')" "" "it has no ingress rule"
-expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.egress[*].to[*].ipBlock.cidr}')" "192.0.2.1/32" "its own rules hold no internet rule (the TCP 443 rule is the egress policy's)"
+expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner -o jsonpath='{.spec.egress[*].to[*].ipBlock.cidr}')" "192.0.2.53/32 192.0.2.1/32" "its own rules hold no internet rule (DNS and API server addresses only) (the TCP 443 rule is the egress policy's)"
 waitFor 60 k -n krateo-sandbox get networkpolicy sandbox-runner-egress && pass "the egress policy generated sandbox-runner-egress" || fail "sandbox-runner-egress missing"
 expect "$(k -n krateo-sandbox get networkpolicy sandbox-runner-egress -o jsonpath='{.spec.egress[0].to[0].ipBlock.cidr} {.spec.egress[0].to[0].ipBlock.except[*]} {.spec.egress[0].ports[0].port}')" "0.0.0.0/0 10.0.0.0/8 169.254.0.0/16 443" "its internet rule is TCP 443 minus the denied ranges"
 expect "$(k -n krateo-sandbox get serviceaccount sandbox-runner -o name 2>/dev/null)" "" "the shared runner service account no longer exists"
