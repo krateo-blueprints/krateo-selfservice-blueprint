@@ -294,6 +294,21 @@
               "title": "Enable child Autopilot",
               "description": "Deploy the coreAgents fleet in the child and route its LLM traffic through the parent broker. Requires llmGatewayUrl (or the parent's selfservice-platform ConfigMap). Default false."
             },
+            "budgetAlert": {
+              "type": "object",
+              "title": "LLM budget alert",
+              "description": "Settings of the per-tenant LLM budget and unpriced alerts. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key llm-gateway-service-names, else the default, applies.",
+              "additionalProperties": false,
+              "properties": {
+                "gatewayServiceNames": {
+                  "type": "array",
+                  "title": "Gateway service names",
+                  "description": "Gateway service names (ClickHouse otel_logs ServiceName) the alerts select, so a tenant's cost counts whichever gateway door it came through. Each must match ^[a-z0-9-]{1,63}$. An empty list means the default.",
+                  "default": ["krateo-agent-gateway", "krateo-agent-gateway-platform"],
+                  "items": {"type": "string", "pattern": "^[a-z0-9-]{1,63}$"}
+                }
+              }
+            },
             "llmGatewayUrl": {
               "type": "string",
               "title": "Parent broker URL",
@@ -451,6 +466,87 @@
             }
           }
         },
+        "serviceDesk": {
+          "type": "object",
+          "additionalProperties": false,
+          "title": "Service desk",
+          "description": "Support requests from the child's portal to Krateo's Zendesk, filed as the tenant's own support contact (an end-user token, never an admin or client credential). Off by default, and then nothing it adds renders. On, the child installer gets features.serviceDesk, one organisation (named after the instance, in the namespace zendesk-<instanceName>) and the service-desk page. The chart creates no token and no Secret: the support contact's token is placed once in the Secret zendesk-<instanceName>/zendesk-request-token (key token) and rotated in the child by External Secrets Operator (docs/service-desk.md). Tenant-choosable: enabled, oauthClientId, tokenRotation, requesterGroups. platform (the Zendesk instance URL, the queue field, the Secret name) is platform-owned: a CR that sets it is refused at admission.",
+          "x-kubernetes-validations": [
+            {
+              "rule": "!has(self.platform)",
+              "message": "childKrateo.serviceDesk.platform is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+            }
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "title": "Enable the service desk",
+              "description": "Default false. On, oauthClientId is required unless tokenRotation is false."
+            },
+            "oauthClientId": {
+              "type": "string",
+              "default": "",
+              "pattern": "^[A-Za-z0-9._-]*$",
+              "maxLength": 128,
+              "title": "OAuth client id",
+              "description": "Identifier (not a secret) of the public OAuth client the support contact's token was authorized with: one client per customer, and a refresh must use the same one. Empty while the desk is off."
+            },
+            "tokenRotation": {
+              "type": "boolean",
+              "default": true,
+              "title": "Rotate the token",
+              "description": "Rotate the support contact's token in the child with External Secrets Operator (default true). Zendesk tokens expire (as soon as 30 minutes), so false leaves a desk that stops working until someone re-authorizes."
+            },
+            "requesterGroups": {
+              "type": "array",
+              "default": [],
+              "title": "Groups that use the desk",
+              "description": "Child groups that see the Service desk page and may raise requests in the organisation's namespace. Empty (a portal form submits []) means the child's built-in admins group, plus the instance's parent-SSO group when parent SSO is on.",
+              "items": {
+                "type": "string",
+                "maxLength": 253,
+                "pattern": "^[^\\s,]+$"
+              }
+            },
+            "platform": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Platform-owned, set by the blueprint release (chart values). A CR that sets it is refused at admission.",
+              "properties": {
+                "baseUrl": {
+                  "type": "string",
+                  "pattern": "^https://[^/?#]+$",
+                  "description": "The Zendesk instance, https, no path."
+                },
+                "queueFieldId": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Numeric id of the Krateo queue custom field; 0 (default) sends none. Needs a child installer that accepts componentValues.zendesk-kog.restDefinitions.request.queue."
+                },
+                "namespacePrefix": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?-$",
+                  "description": "The organisation's namespace in the child is this prefix followed by the instance name."
+                },
+                "tokenSecret": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                    },
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[-._a-zA-Z0-9]+$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "nodes": {
           "type": "object",
           "additionalProperties": false,
@@ -474,7 +570,11 @@
           "properties": {
             "type": {
               "type": "string",
-              "description": "NodePort or LoadBalancer."
+              "description": "NodePort or LoadBalancer. Used when the child has no tenant edge (ingress.domain empty)."
+            },
+            "edgeType": {
+              "type": "string",
+              "description": "Installer exposure type used when the child has a tenant edge (ingress.domain set). Gateway keeps the browser-facing Services ClusterIP."
             }
           }
         },
@@ -694,19 +794,13 @@
               "type": "string"
             },
             "name": {
-              "description": "Gateway name(s): the values of the pod label gateway.networking.k8s.io/gateway-name that tenant pods may reach. A single string or a list.",
-              "oneOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              ]
+              "type": "array",
+              "minItems": 1,
+              "description": "Gateway names: a list of the values of the pod label gateway.networking.k8s.io/gateway-name that tenant pods may reach. A one-gateway setup is a one-item list.",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         },

@@ -9,6 +9,12 @@ the runner: every pod that carries the run-id label (the Job's pods, whatever th
            plain-HTTP registry). Nothing else: not the cloud metadata server, not ClickHouse, not Kyverno, not a pod or a
            Service of the cluster.
 
+With networkPolicy.denyLoadBalancerAddresses (the default) the TCP 443 rule is NOT rendered here: it is the NetworkPolicy
+sandbox-runner-egress, which the policy in runner-egress-policy.yaml generates (the same except list plus every LoadBalancer
+address). The two policies select the same pods and NetworkPolicy rules add up, so the rules here and the generated one are
+the whole runner's egress. The except list narrows only the ipBlock it sits in, which is why the generated policy has to own
+the whole 0.0.0.0/0 block.
+
 The CIDRs have no default. apiServerCIDRs and egressDenyCIDRs are required: without them the runner either cannot work or can
 reach the cluster's own ranges, so the chart refuses to render.
 */}}
@@ -33,6 +39,7 @@ spec:
 {{- range .Values.networkPolicy.apiServerPorts }}
         - {protocol: TCP, port: {{ . }}}
 {{- end }}
+{{- if not (include "blueprint-sandbox.denyLB" .) }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -42,6 +49,7 @@ spec:
 {{- end }}
       ports:
         - {protocol: TCP, port: 443}
+{{- end }}
 {{- if .Values.networkPolicy.allowCIDRs }}
     - to:
 {{- include "blueprint-sandbox.cidrPeers" .Values.networkPolicy.allowCIDRs | nindent 8 }}

@@ -5,7 +5,7 @@
      holds no rights there, cannot edit or delete them.
 
      Source: the agentgateway access log exported over OTLP, in ClickHouse otel_logs
-     (ServiceName 'krateo-agent-gateway', ScopeName 'agentgateway.access'). The rows are grouped by
+     (ServiceName in the gateway service names below, ScopeName 'agentgateway.access'). The rows are grouped by
      LogAttributes['owner'], the tenant USER, the value of the tenant namespace's label
      krateo.io/tenant-user. That is the same owner the gateway key carries and the usage ledger and
      showback record cost under, so the budget agrees with them. The owner is read by
@@ -29,6 +29,14 @@
      llm-budget-daily-usd-trial). No key for the tenant's plan => no alert. The plan comes from
      selfservice-krateo.plan, the same resolution that sets the gateway key's credit bucket, so
      the alert always matches the bucket the tenant is metered against.
+
+     The gateway service names are a list, because a tenant's cost counts whichever gateway door it
+     came through (internal calls are logged as 'krateo-agent-gateway', public API-key calls as
+     'krateo-agent-gateway-platform'). On a platform the list is the platform key
+     llm-gateway-service-names (comma-separated), else the default pair: tenants author the CR and
+     must not be able to narrow their own budget alert. A standalone install reads
+     childKrateo.agents.budgetAlert.gatewayServiceNames; an empty list means the default. Every
+     name must match ^[a-z0-9-]{1,63}$, so nothing can break out of the quoted SQL string.
 
      Needs alert-provider >= 0.2.51 (value + aggregation on log alerts). */}}
 {{- $agents := .Values.childKrateo.agents | default dict -}}
@@ -78,7 +86,22 @@
 {{-     if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$" $owner) -}}
 {{-       fail (printf "namespace %s label krateo.io/tenant-user must be a plain label value for the LLM budget alert, got %q" .Release.Namespace $owner) -}}
 {{-     end -}}
-{{-     $rows := printf "ServiceName = 'krateo-agent-gateway' AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = '%s' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')" $owner }}
+{{-     $names := list -}}
+{{-     if include "selfservice-krateo.onPlatform" . -}}
+{{-       $names = compact (splitList "," (include "selfservice-krateo.platformKey" (list $ $platform "llm-gateway-service-names"))) -}}
+{{-     else -}}
+{{-       $names = (($agents.budgetAlert | default dict).gatewayServiceNames | default list) -}}
+{{-     end -}}
+{{-     if not $names -}}{{- $names = list "krateo-agent-gateway" "krateo-agent-gateway-platform" -}}{{- end -}}
+{{-     $quoted := list -}}
+{{-     range $names -}}
+{{-       $n := toString . | trim -}}
+{{-       if not (regexMatch "^[a-z0-9-]{1,63}$" $n) -}}
+{{-         fail (printf "LLM budget alert gateway service name %q must match ^[a-z0-9-]{1,63}$" $n) -}}
+{{-       end -}}
+{{-       $quoted = append $quoted (printf "'%s'" $n) -}}
+{{-     end -}}
+{{-     $rows := printf "ServiceName IN (%s) AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = '%s' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')" (join ", " $quoted) $owner }}
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
 metadata:

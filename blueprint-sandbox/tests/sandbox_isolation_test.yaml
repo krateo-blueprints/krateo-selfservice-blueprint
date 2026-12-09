@@ -57,6 +57,8 @@ tests:
 
   - it: lets the runner reach DNS, the API server and port 443 outside the denied ranges, and nothing else
     template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.denyLoadBalancerAddresses: false
     asserts:
       - equal:
           path: spec.egress
@@ -87,6 +89,7 @@ tests:
   - it: takes the DNS addresses, the API server ports and an extra destination from values, with no default
     template: templates/runner-networkpolicy.yaml
     set:
+      networkPolicy.denyLoadBalancerAddresses: false
       networkPolicy.dnsCIDRs: [192.0.2.53/32]
       networkPolicy.apiServerPorts: [6443]
       networkPolicy.allowCIDRs: [198.51.100.7/32]
@@ -112,6 +115,8 @@ tests:
 
   - it: has no address of its own, with only the required values given
     template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.denyLoadBalancerAddresses: false
     asserts:
       - lengthEqual:
           path: spec.egress[0].to

@@ -1,0 +1,3 @@
+# The values the sandbox installs this chart with: the per-run collector, at the address a telemetry adapter uses
+# (the sandbox does not inject it).
+collectorEndpoint: sandbox-collector:4317

@@ -365,6 +365,14 @@ childKrateo:
     # tenant-plans[<namespace>] and tenant-onboarding default-llm-plan, else trial
     # (docs/trial-lifecycle.md).
     plan: trial
+    # Gateway service names (ClickHouse otel_logs ServiceName) the per-tenant LLM budget and unpriced
+    # alerts select, so a tenant's cost counts whichever gateway door it came through. Each name must match
+    # ^[a-z0-9-]{1,63}$. An empty list means the default pair. Read ONLY by a standalone install: on a
+    # platform the key llm-gateway-service-names of selfservice-platform applies (tenants author this CR).
+    budgetAlert:
+      gatewayServiceNames:
+        - krateo-agent-gateway
+        - krateo-agent-gateway-platform
     # The authoring-agent gates the child's builder-gate chart installs, one per entry (each needs
     # `name` and a non-empty `builders` list). Rendered into the child installer's
     # componentValues.builder-gate.instances, and only when agents.enabled. builder-gate 1.8.132
@@ -439,6 +447,34 @@ childKrateo:
     configName: blueprint-rollout
     recordNamespace: krateo-blueprint-records
     recordPrefix: blueprint-record-
+  # Service desk: support requests from the child's portal to Krateo's Zendesk, filed as the
+  # tenant's own support contact (docs/service-desk.md). OFF by default, and then nothing it adds
+  # renders. On, the child installer gets features.serviceDesk, the service-desk page and one
+  # organisation named after the instance, in the child namespace <namespacePrefix><instanceName>.
+  # The chart creates no token and no Secret: the support contact's end-user token is placed once in
+  # the Secret platform.tokenSecret, and External Secrets Operator rotates it inside the child.
+  #
+  # TENANT-CHOOSABLE: enabled, oauthClientId, tokenRotation, requesterGroups.
+  # PLATFORM-OWNED, refused at admission when a CR sets it: platform.*.
+  serviceDesk:
+    enabled: false
+    # The public OAuth client the support contact's token was authorized with (one per customer).
+    # Required when enabled and tokenRotation is true.
+    oauthClientId: ""
+    tokenRotation: true
+    # Empty = the child's built-in `admins` group, plus the parent-SSO group when parent SSO is on.
+    requesterGroups: []
+    platform:
+      baseUrl: https://krateo.zendesk.com
+      # Id of the "Krateo queue" custom field; its option tag openstack-support routes to the
+      # OpenStack support group. 0 = send no queue. Leave 0 until the child installer accepts
+      # componentValues.zendesk-kog.restDefinitions.request.queue (installer 0.3.761 does not):
+      # a key the installer's schema does not declare fails the child's render.
+      queueFieldId: 0
+      namespacePrefix: zendesk-
+      tokenSecret:
+        name: zendesk-request-token
+        key: token
   # What the tenant sees as nodes. `fake` (default): vcluster OSS fake nodes, only the node
   # name is real; addresses, labels, capacity and OS info are generated. `real`: copies of the
   # host nodes (vcluster.sync.fromHost.nodes above), which expose real external IPs,
@@ -448,7 +484,11 @@ childKrateo:
   nodes:
     mode: fake
   exposure:
+    # Without a tenant edge (ingress.domain empty): a public Service per browser-facing component.
     type: LoadBalancer
+    # With a tenant edge: the edge is the only public entry, so the installer keeps the child's
+    # browser-facing Services ClusterIP. Gateway is the installer's no-public-Service type.
+    edgeType: Gateway
   # Per-tenant external ingress. When ingress.domain is set, the child
   # frontend config.json backend URLs are PINNED to per-tenant HTTPS hostnames
   # via the installer's componentValues.frontend.config override, and the
@@ -509,12 +549,18 @@ childKrateo:
       name: cloudnative-pg
       repo: https://cloudnative-pg.github.io/charts
       version: "0.24.0"
-    # External Secrets Operator — mints/reads the Keycloak admin + authn client
-    # secrets the federation bootstrap Jobs consume. 0.19.2 pinned (0.19.x line).
+    # External Secrets Operator: mints/reads the Keycloak admin + authn client secrets, and rotates the
+    # service desk's Zendesk token. The SAME chart, source and version as the `external-secrets` component
+    # the child installer pins (checked in CI by hack/check-child-installer-schema.sh): with the service
+    # desk on, the child installer installs that component as the release `external-secrets` in
+    # krateo-system, which is THIS release, so the two must install the same thing or each re-apply
+    # (vcluster re-runs its init-helm entries when the spec changes; the installer's controller upgrades on
+    # its own schedule) swaps ESO between two versions. No values are passed, as the installer passes none:
+    # installCRDs is true by default in this chart. Move this and the child installer pin together.
     eso:
       name: external-secrets
-      repo: https://charts.external-secrets.io
-      version: "0.19.2"
+      repo: oci://ghcr.io/external-secrets/charts
+      version: "2.14.0"
     # Keycloak Operator (k8s.keycloak.org/v2alpha1), watching krateo-system.
     #
     # INSTALL-METHOD DECISION (DESIGN-A "note your choice"): upstream ships NO
@@ -580,8 +626,8 @@ tenantIsolation:
   # list allows every port. Change it together with tenantIsolationDefaults in _helpers.tpl.
   internetEgressTCPPorts:
     - 443
-  # name is one gateway name or a list. The gateway's proxy pods are selected by the label
-  # gateway.networking.k8s.io/gateway-name; the default lists the current and the
+  # name is a list of gateway names (a one-gateway setup is a one-item list). The gateway's proxy
+  # pods are selected by the label gateway.networking.k8s.io/gateway-name; the default lists the current and the
   # replacement gateway names, so one release works before, during and after the migration.
   parentGateway:
     namespace: krateo-system

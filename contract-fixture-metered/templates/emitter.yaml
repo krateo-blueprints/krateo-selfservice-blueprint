@@ -1,0 +1,35 @@
+# The emitter's configuration and the metrics it sends. Helm renders the data point times at install, so they fall inside
+# the run's observation window; the receiver reads the file from its start, so a restarted pod sends them again.
+# Metrics (OTLP JSON, one request per line):
+#   krateo.usage.<name>            gauge, datapoint attribute krateo.usage.kind=gauge: the declared usage metric
+#   krateo.service.health.status   gauge, value 1, krateo.health.component=_service, krateo.health.status=OK
+# The run id and the blueprint are not set here: the per-run collector stamps the run id, the platform's gateway the blueprint.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-emitter
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  config.yaml: |
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+    receivers:
+      otlp_json_file:
+        include: [/etc/emitter/metrics.json]
+        start_at: beginning
+    exporters:
+      otlp:
+        endpoint: {{ .Values.collectorEndpoint | quote }}
+        tls:
+          insecure: true
+    service:
+      extensions: [health_check]
+      pipelines:
+        metrics:
+          receivers: [otlp_json_file]
+          exporters: [otlp]
+  {{- $t := printf "%s000000000" (now | unixEpoch) }}
+  metrics.json: |
+    {"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"sandbox-adapter"}},{"key":"krateo.usage.interval","value":{"stringValue":"60"}}]},"scopeMetrics":[{"scope":{"name":{{ .Release.Name | toJson }}},"metrics":[{"name":{{ printf "krateo.usage.%s" .Values.usage.name | toJson }},"unit":{{ .Values.usage.unit | toJson }},"gauge":{"dataPoints":[{"attributes":[{"key":"krateo.usage.kind","value":{"stringValue":"gauge"}},{"key":"krateo.resource.id","value":{"stringValue":"r1"}}],"timeUnixNano":"{{ $t }}","asInt":"{{ .Values.usage.value }}"}]}},{"name":"krateo.service.health.status","unit":"1","gauge":{"dataPoints":[{"attributes":[{"key":"krateo.health.component","value":{"stringValue":"_service"}},{"key":"krateo.health.status","value":{"stringValue":"OK"}}],"timeUnixNano":"{{ $t }}","asInt":"1"}]}}]}]}]}

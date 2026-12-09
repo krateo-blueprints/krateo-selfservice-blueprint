@@ -96,7 +96,8 @@ shared host nodes).
 | `childKrateo.features.coreAgents` | `false` | slim profile — the AI agent fleet does not fit a 4-CPU tenant quota. |
 | `childKrateo.features.specialistAgents` | `false` | same. |
 | `childKrateo.vertexAI.enabled` | `false` | no Vertex in the child. |
-| `childKrateo.exposure.type` | `LoadBalancer` | how the child's browser-facing components are exposed. Only `NodePort` and `LoadBalancer` are valid (installer 0.2.310 rejects `ClusterIP`); on a cloud host vcluster syncs the child Service to the host preserving `type=LoadBalancer`. |
+| `childKrateo.exposure.type` | `LoadBalancer` | how the child's browser-facing components are exposed when the child has no tenant edge (`ingress.domain` empty). `NodePort` or `LoadBalancer`; on a cloud host vcluster syncs the child Service to the host preserving `type=LoadBalancer`. |
+| `childKrateo.exposure.edgeType` | `Gateway` | the installer exposure type used when the child has a tenant edge (`ingress.domain` set). `Gateway` keeps the child's authn, frontend, snowplow and sse-proxy Services `ClusterIP`, so the tenant edge is the only public entry (see [Edge-only exposure](#edge-only-exposure)). |
 
 ## Per-tenant ingress (`childKrateo.ingress.*`)
 
@@ -134,7 +135,7 @@ is active.
 | key | default | effect |
 |---|---|---|
 | `childKrateo.operators.cnpg.name` / `.repo` / `.version` | `cloudnative-pg` / `https://cloudnative-pg.github.io/charts` / `0.24.0` | CloudNativePG — provisions the Keycloak Postgres. |
-| `childKrateo.operators.eso.name` / `.repo` / `.version` | `external-secrets` / `https://charts.external-secrets.io` / `0.19.2` | External Secrets Operator — mints/reads the Keycloak admin + authn client secrets. |
+| `childKrateo.operators.eso.name` / `.repo` / `.version` | `external-secrets` / `oci://ghcr.io/external-secrets/charts` / `2.14.0` | External Secrets Operator — mints/reads the Keycloak admin + authn client secrets and rotates the service desk's Zendesk token. Must equal the child installer's `external-secrets` pin (CI checks it): both install the release `external-secrets` in `krateo-system`. |
 | `childKrateo.operators.keycloak.name` / `.repo` / `.version` | `keycloak-operator` / `oci://ghcr.io/krateo-blueprints/charts` / `26.6.3` | a thin krateo OCI wrapper around the upstream Keycloak Operator (upstream ships no official Helm chart, and its CRDs are too large to inline into the Vcluster CR). |
 | `childKrateo.operators.keycloak.watchNamespaces` | `krateo-system` | the operator's `WATCH_NAMESPACES`. |
 
@@ -146,6 +147,7 @@ Some settings belong to the platform, not to a tenant: the domain, the certifica
 |---|---|
 | `ingress-domain`, `cluster-issuer`, `gateway-class` | `childKrateo.ingress.domain`, `.clusterIssuer`, `.gatewayClassName` |
 | `llm-gateway-url` | `childKrateo.agents.llmGatewayUrl` |
+| `llm-gateway-service-names` | the gateway service names the budget alerts select, comma-separated (default `krateo-agent-gateway,krateo-agent-gateway-platform`). Each must match `^[a-z0-9-]{1,63}$`. |
 | `agents-enabled` | `childKrateo.agents.enabled` (`"true"` / `"false"`) |
 | `sso-federation` | `childKrateo.ssoFederation.enabled` (`"true"` / `"false"`) |
 | `registry-pull-secret` | `childKrateo.agents.registryPull.secretName` |
@@ -220,7 +222,7 @@ Moving an existing tenant to parent SSO: remove `childAdmin.password` from its S
 
 When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders two alert-provider `Alert`s in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own alerts. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
 
-- `llm-budget-<instanceName>` sums, over one day, `LogAttributes['cost_usd']` of the agentgateway OTLP access log (ClickHouse `otel_logs`, `ServiceName = 'krateo-agent-gateway'`, `ScopeName = 'agentgateway.access'`) for the tenant's owner. It fires at or above the limit. It is a one-day notification per plan, a different signal from the credit cap's enforcement.
+- `llm-budget-<instanceName>` sums, over one day, `LogAttributes['cost_usd']` of the agentgateway OTLP access log (ClickHouse `otel_logs`, `ServiceName IN ('krateo-agent-gateway', 'krateo-agent-gateway-platform')`, `ScopeName = 'agentgateway.access'`) for the tenant's owner. It fires at or above the limit. The two service names are the gateway doors (internal calls and public API-key calls), so a tenant's cost counts whichever one it came through. On a platform the list is the `llm-gateway-service-names` key below, never the CR; a standalone install sets `childKrateo.agents.budgetAlert.gatewayServiceNames` (an empty list means the default). The same list applies to `llm-unpriced-<instanceName>`. There was no earlier single-name value to keep working. It is a one-day notification per plan, a different signal from the credit cap's enforcement.
 - `llm-unpriced-<instanceName>` fires on the first LLM call of the owner in the day whose `cost_usd` is missing or `0`. The gateway sets no `cost_usd` for a call it could not price (for example a model missing from its cost catalog), and an absent or `0` cost means unpriced, never free. Such a call adds nothing to the budget sum, and the credit cap reads the showback ledger, so neither would show the gap.
 
 Both alerts count only rows whose `LogAttributes['owner']` equals the tenant user, the value of the tenant namespace's `krateo.io/tenant-user` label (the owner the gateway key and the usage ledger use, so the budget agrees with them), and that are real LLM completions (the row carries `gen_ai.usage.input_tokens`). The owner is read from that namespace label at render time, never from a CR value; a namespace without the label is refused at render time, because an alert filtering on an empty owner would never fire. Several instances of one owner share that owner's spend. Each Alert describes itself in `spec.description`.
@@ -313,3 +315,18 @@ Two renders of this chart must be byte-identical (no `randAlphaNum`/`uuidv4`/`no
 reaching a manifest), no Helm hooks may render (the CDC ServiceAccount cannot get/delete
 hook Jobs), and no `kind: Job` may render (the zero-Job design). All three are enforced
 in `.github/workflows/lint.yaml`.
+
+## Edge-only exposure
+
+When `childKrateo.ingress.domain` is set, the per-tenant Gateway is the only public entry to a child. The blueprint then passes
+the installer `exposure.type: Gateway` (`childKrateo.exposure.edgeType`) instead of `LoadBalancer`: the installer leaves the
+child's authn, frontend, snowplow and sse-proxy Services `ClusterIP`, so vcluster syncs no `LoadBalancer` Service to the host
+and no extra public address is allocated. The frontend `config.json` URLs are the pinned edge hosts, and with no `gatewayRef`
+the installer emits no HTTPRoutes of its own. With an empty `ingress.domain` there is no edge, so `exposure.type` applies
+unchanged.
+
+Live check after a roll: `CHILD_EXPOSURE_KUBECONFIG=<file> hack/live-check-child-exposure.sh tenant-<owner> --domain <domain> --raw-ips <file>`
+asserts that the only `LoadBalancer` Service is the edge's, the four synced Services are `ClusterIP`, the edge hosts answer 200, and the
+addresses recorded before the roll (one per line) no longer answer. `--expect legacy` is the planted control: it passes on a child that
+still exposes its own `LoadBalancer`s and fails on an edge-only one. `hack/test-live-check-child-exposure.sh` proves both against
+stub Services in CI.

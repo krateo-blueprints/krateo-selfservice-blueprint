@@ -69,14 +69,12 @@ renders the Vcluster as before:
                 timeout: 10m
               - chart:
                   name: external-secrets
-                  repo: https://charts.external-secrets.io
-                  version: 0.19.2
+                  repo: oci://ghcr.io/external-secrets/charts
+                  version: 2.14.0
                 release:
                   name: external-secrets
                   namespace: krateo-system
                 timeout: 10m
-                values: |
-                  installCRDs: true
               - chart:
                   name: keycloak-operator
                   repo: oci://ghcr.io/krateo-blueprints/charts
@@ -148,7 +146,7 @@ renders the Vcluster as before:
                   vertexAI:
                     enabled: false
                   exposure:
-                    type: LoadBalancer
+                    type: Gateway
                   componentValues:
                     # Child mode (see the components entry above). The installer's schema prunes an undeclared
                     # key silently, so the keys here must all be declared there.

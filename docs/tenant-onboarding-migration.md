@@ -339,6 +339,15 @@ a few minutes mean the policy skipped the tenant: check the annotation (step 4),
 Kyverno background controller log. **Roll back:** never re-apply the legacy policy. Disabling the chart
 deletes nothing (synchronize is off, objects are orphaned), and re-enabling re-manages them.
 
+## The quota is raised
+
+The migration changes the size of `tenant-quota`. The legacy policy generated `requests.cpu` 14, `requests.memory` 24Gi, `pods` 100,
+`persistentvolumeclaims` 10. The chart generates `requests.cpu` 16, `requests.memory` 24Gi, `pods` 120, `persistentvolumeclaims` 10
+(`resourceQuota.hard`; see [Base quota size](./tenant-onboarding.md#base-quota-size)). Because step 5 deletes the old quota and step 6
+regenerates it, every migrated tenant ends at the chart's size, and a tenant still on the legacy policy keeps the old one. The e2e reads
+the chart's size from its values, asserts the regenerated quota equals it, and asserts a tenant left on the legacy policy still has the
+legacy size, so the raise is proven.
+
 ## Access gap
 
 Each eligible tenant has no composition Role, RoleBinding, LimitRange or ResourceQuota from the delete in

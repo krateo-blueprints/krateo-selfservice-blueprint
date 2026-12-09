@@ -181,9 +181,9 @@ tests:
               - protocol: TCP
                 port: 9978
 
-  - it: a single gateway name is still accepted
+  - it: a one-item gateway list selects that one gateway
     set:
-      tenantIsolation.parentGateway.name: only-gw
+      tenantIsolation.parentGateway.name: [only-gw]
     asserts:
       - contains:
           path: spec.egress

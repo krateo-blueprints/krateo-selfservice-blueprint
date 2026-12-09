@@ -35,13 +35,15 @@ manages in the tenant namespace:
 
 | API group | Resources |
 |---|---|
-| core | services, pods |
+| core | services, pods, events |
 | cert-manager.io | certificates |
 | gateway.networking.k8s.io | gateways, httproutes |
 | networking.k8s.io | networkpolicies |
 | observability.krateo.io | alerts |
 | audit.krateo.io | auditrecords |
 
+- **events** are the core `events` only (not `events.k8s.io`), so a tenant can see why a
+  pod or route of its composition is not ready.
 - **vclusters** (`composition.krateo.io`) are already readable through the onboarding
   Role.
 - **Secrets are never granted.** A tenant namespace holds the TLS private key, the

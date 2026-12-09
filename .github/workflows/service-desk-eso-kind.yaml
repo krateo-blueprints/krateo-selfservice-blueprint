@@ -1,0 +1,43 @@
+name: service-desk-eso-kind
+
+# hack/kind-service-desk-eso.sh: turning the service desk on in an SSO-federated child, live on a disposable
+# kind cluster that the script creates and deletes itself. The child already gets External Secrets Operator from
+# this chart (an init-helm release `external-secrets`); the desk makes the child installer install its own
+# `external-secrets` component under the same release name. The script installs both as the chart and the pinned
+# installer define them and asserts the outcome: the in-place upgrade, the served CRD versions, and the token
+# rotation (a Webhook generator and an ExternalSecret against an in-cluster mock of the Zendesk token endpoint,
+# before and after the upgrade). The script's header says exactly what is real and what is a stand-in.
+# A separate workflow rather than a lint job, for the reason child-readiness-kind gives: it needs the network and
+# several images, and must not be able to hold a release.
+on:
+  pull_request:
+    paths:
+      - "chart/**"
+      - "hack/kind-service-desk-eso.sh"
+      - "docs/service-desk.md"
+      - ".github/workflows/service-desk-eso-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Service desk and External Secrets Operator, live (hack/kind-service-desk-eso.sh)
+        run: bash hack/kind-service-desk-eso.sh

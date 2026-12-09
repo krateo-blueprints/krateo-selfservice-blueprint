@@ -20,6 +20,41 @@ Curated history; release notes live in GitHub Releases.
   gains a fifth host, `agent.<tenant>.<domain>`, an alias Service plus HTTPRoute to the child's synced gateway pods on 8080,
   covered by the existing wildcard certificate. The gateway's proxy Service is ClusterIP (no extra LoadBalancer) and guardrails are off, as its LLM route is. Agents off renders none of it. See [child-agent-gateway](./child-agent-gateway.md).
 
+## 2026-12-09 — no schema construct a structural CRD cannot enforce
+
+- `tenantIsolation.parentGateway.name` was `oneOf` a string or a list of strings. The CRD generated from `values.schema.json` is
+  structural and cannot express two shapes for one field, so the generator degraded the field to preserve-unknown and the
+  CompositionDefinition reported `SchemaFullyEnforced=False`. It is now one shape: a list of non-empty strings, at least one item
+  (`values.yaml` already used a list). The network policy template only ranges over the list; a bare string is refused by the schema.
+  Rendered output for the default values and the CI values is byte-identical before and after.
+- `hack/check-platform-chart-schemas.py` gained a rule for every chart, `chart/` included: no `oneOf`/`anyOf` whose branches have
+  different `type`s and no array-valued `type`. A same-type `oneOf` (enum variants) passes. The self-test plants each violation and
+  a clean case, in the lint workflow. The existing `not` guards (forbidden verbs, `*`, `secrets`, `:latest`) stay: they constrain
+  values without a type, which a structural CRD can carry.
+
+## 2026-12-09 — platform charts accept an empty composition spec
+
+- `tenant-capacity` and `selfservice-status` declared a root `required` in `values.schema.json`. A chart installed as a platform
+  component gets `global` injected and its composition CR can be empty, and the generated CRD took the `required` literally, so the
+  empty CR was invalid even though `values.yaml` had a default. The root `required` is gone; `platformConfig` and
+  `vclusterCompositionVersion` now carry a schema `default` equal to their `values.yaml` value, so the CRD defaults them.
+  `hack/check-platform-chart-schemas.py` keeps it that way for every top-level chart except `chart/` and the fixtures (no root
+  `required`; a closed root declares `global`), with a planted-control self-test, in the lint workflow.
+
+## 2026-12-09 — tenant quota raised to 120 pods and 16 CPU
+
+- `tenant-onboarding` now generates `tenant-quota` with `pods` 120 (was 100) and `requests.cpu` 16 (was 14); `requests.memory`
+  stays 24Gi. A child with the agent fleet used 94 pods and 12795m; the child agent gateway adds 9 pods and 510m, and a roll
+  needs one more pod of 1000m, which the old quota refused. Uniform for all tenants. Tenants still on the legacy policy keep the
+  old quota until the hand-over regenerates it. See [tenant-onboarding](./tenant-onboarding.md#base-quota-size).
+
+## 2026-12-09 — the tenant edge is the only public entry to a child
+
+- With `childKrateo.ingress.domain` set, the child installer now gets `exposure.type: Gateway` (`childKrateo.exposure.edgeType`),
+  so a child's authn, frontend, snowplow and sse-proxy Services stay `ClusterIP` instead of each being synced to the host as
+  a public `LoadBalancer` reachable over plain HTTP, bypassing the edge. Without an edge, `exposure.type` is unchanged. See
+  [Edge-only exposure](./configuration.md#edge-only-exposure).
+
 ## 2026-12-09 — tenant-capacity ships its platform-key contract
 
 - `tenant-capacity/files/platform-keys.yaml` declares the one key the chart reads from `krateo-system/selfservice-platform`
@@ -51,6 +86,12 @@ Curated history; release notes live in GitHub Releases.
   polls until every synced pod carries a Ready condition (any status), then asserts as before. The
   one-shot check that the portal stage returns one HTTPRoute, made right after the "not ready" poll,
   had the same shape and now polls first too. Checks on stable state are unchanged.
+
+## 2026-12-09 — tenants read the core events of their own namespace
+
+- `tenant-access` adds `events` (core group only, not `events.k8s.io`; get/list/watch) to its capability, so a
+  tenant can see why a pod or route of its composition is not ready. Same mechanism: a namespaced RoleBinding
+  per tenant namespace, no ClusterRoleBinding.
 
 ## 2026-12-09 — tenants read the pods of their own namespace
 

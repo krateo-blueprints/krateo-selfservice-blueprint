@@ -47,8 +47,8 @@ limitRange:
 resourceQuota:
   hard:
     persistentvolumeclaims: "10"
-    pods: "100"
-    requests.cpu: "14"
+    pods: "120"
+    requests.cpu: "16"
     requests.memory: 24Gi
   # A child on etcd runs its control plane as a Deployment that vcluster rolls with maxSurge 1 and
   # maxUnavailable 0, so an upgrade needs a second control-plane pod beside the old one. With this on,

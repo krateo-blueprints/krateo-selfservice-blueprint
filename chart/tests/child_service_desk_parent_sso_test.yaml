@@ -1,0 +1,52 @@
+# Service desk with parent SSO on: the child's admin signs in as a member of the instance's
+# parent-SSO group, so that group joins the default requester groups (the built-in admins group
+# stays: it is the break-glass account's).
+suite: child service desk with parent SSO
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: krateo-dev-public
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: adds the instance's parent-SSO group to the default groups
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[3].values
+          pattern: 'requesterGroups: \["admins","child:acme.dev:member"\]\n'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[3].values
+          pattern: 'service-desk-page:\n    readerGroups: \["admins","child:acme.dev:member"\]\n'

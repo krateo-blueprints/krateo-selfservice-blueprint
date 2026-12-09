@@ -1,0 +1,33 @@
+# The child's External Secrets Operator is the one the child installer installs for the service desk
+# (same chart, source and version, no values), so a re-apply by either writer changes nothing. The
+# equality with the pinned installer is checked in CI by hack/check-child-installer-schema.sh; this pins
+# the shape of the entry.
+suite: child ESO entry
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.domain: example.test
+  childKrateo.ingress.clusterIssuer: issuer
+tests:
+  - it: installs ESO from the installer's source as the release external-secrets in krateo-system, with no values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: "spec.experimental.deploy.vcluster.helm[1].chart", value: {name: external-secrets, repo: "oci://ghcr.io/external-secrets/charts", version: "2.14.0"}}
+      - equal: {path: "spec.experimental.deploy.vcluster.helm[1].release", value: {name: external-secrets, namespace: krateo-system}}
+      - notExists: {path: "spec.experimental.deploy.vcluster.helm[1].values"}
+
+  - it: installs no ESO without SSO federation
+    set:
+      childKrateo.ssoFederation.enabled: false
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].chart.name
+          pattern: external-secrets
+      - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 1}

@@ -115,8 +115,9 @@ the pinned child installer, and the policies chart at the version that installer
 
 ## The Service type of the other four components
 
-Under `exposure.type: LoadBalancer` the child's authn, snowplow, sse and frontend Services are exposed by the installer as
-well. That is pre-existing, separate from this change, and not touched here.
+With the tenant edge on, the chart sets the child's `exposure.type` to `Gateway`, so authn, snowplow, sse and the frontend stay
+ClusterIP and the edge is the only public entry. Without the edge, `exposure.type` is the configured public type, and then the
+gateway's `parameters.service` overlay is what keeps its Service from being a LoadBalancer.
 
 ## Checks
 

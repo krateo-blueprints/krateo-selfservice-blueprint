@@ -10,11 +10,14 @@
 #   ladapt  adapter-metered chart declaring instances.count          -> Passed;<run>;<t>   (the adapter's rows are PLANTED in ClickHouse)
 #   lfail   a Deployment whose image can never be pulled             -> Failed;..;install:not-ready:deployment/lfail
 #   lclus   a chart that renders a ClusterRole                       -> Failed;..;preflight:cluster-scoped:clusterrole/lclus-role
+#   contract-fixture-metered  the repository's adapter-metered fixture -> Passed;<run>;<t>   (its own emitter sends the metrics: NOTHING is planted)
 # and, after every result, the teardown: the run namespace, its Jobs and everything the chart installed are gone.
 #
-# Not proven here: a real telemetry adapter reaching the per-run collector and the collector's forward to a running telemetry
-# gateway. Neither is in the cluster (the gateway chart is not installed and the test charts ship no adapter), so the
-# adapter-metered case plants the rows an adapter's data would have produced, exactly as hack/kind-l2.sh does.
+# The ladapt case plants the rows an adapter's data would have produced, exactly as hack/kind-l2.sh does. The
+# contract-fixture-metered case does not: the fixture's emitter sends its metrics over OTLP to the per-run collector, which
+# forwards them to a STAND-IN gateway (an OpenTelemetry Collector named krateo-otel-gateway in krateo-system, writing to the
+# ClickHouse fixture), and the verdict is read from what arrived. Not proven here: the platform's own gateway chart (the
+# stand-in stamps the blueprint statically where the gateway reads it from the namespace) and its checks.
 #
 #   usage (CI only): SCRATCH=<empty dir> RUNNER_REPO=<local image repository, tag 0.0.0-ci already built> FIXTURE_DIR=<fixture checkout dir> \
 #                    CLICKHOUSE_IMAGE=<image> CHART_PUSH=<path of push.sh, the chart-push action's output> bash hack/kind-l3.sh
@@ -28,6 +31,8 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 NAME=${NAME:-bpsbx-l3}
 REGISTRY_IMAGE=${REGISTRY_IMAGE:-registry:2.8.3}
 PAUSE_IMAGE=${PAUSE_IMAGE:-registry.k8s.io/pause:3.10}
+# The stand-in gateway's image: the OpenTelemetry Collector, contrib distribution, the very image the metered fixture runs.
+GATEWAY_IMAGE=${GATEWAY_IMAGE:-$(sed -n 's/^image: //p' "$(cd "$(dirname "$0")/.." && pwd)/../contract-fixture-metered/values.yaml")}
 RUNNER_IMAGE="$RUNNER_REPO:0.0.0-ci"
 KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
 VNS=krateo-sandbox-verdict
@@ -70,6 +75,7 @@ lt() { rollout "$1.last-test"; }
 
 # mkchart NAME KIND: a test chart whose Chart.yaml name is NAME. KIND ok (a Deployment that becomes Ready), badimage (a
 # Deployment whose image is never pullable) or clusterrole (a Deployment and a ClusterRole).
+# The contract fixtures are charts of this repository (contract-fixture-*), packaged by fixturechart below.
 mkchart() {
   local d="$S/charts/$1"; mkdir -p "$d/templates"
   printf 'apiVersion: v2\nname: %s\nversion: 1.0.0\ntype: application\n' "$1" > "$d/Chart.yaml"
@@ -90,31 +96,6 @@ spec:
       containers:
         - {name: main, image: {{ .Values.image | quote }}}
 YAML
-  case "$2" in contract-ok|contract-noqueue)
-    # The blueprint's descriptor, as the blueprint-contract chart's rules read it: a ConfigMap <release>-blueprint-descriptor
-    # labelled krateo.io/blueprint-descriptor, data key blueprintContract.yaml. contract-noqueue has no ticketing queue.
-    local queue='routing: {queue: demo-support}'; [ "$2" = contract-ok ] || queue='routing: {}'
-    cat > "$d/templates/descriptor.yaml" <<YAML
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ .Release.Name }}-blueprint-descriptor
-  labels: {krateo.io/blueprint-descriptor: "true", app.kubernetes.io/instance: {{ .Release.Name }}}
-data:
-  blueprintContract.yaml: |
-    version: v2
-    blueprint: {name: $1, displayName: $1}
-    identity: {keycloak: {client: {clientId: $1}, groupsMapper: {claim: groups}}}
-    roleMapping: [{cmpRole: read-only, nativeRole: reader}, {cmpRole: provision, nativeRole: member}]
-    capabilities: [{name: view, aggregateTo: [read-only, operator]}, {name: provision, aggregateTo: [operator, tenant-admin]}]
-    sso: {type: none}
-    usage: {interval: 5m, metrics: [{name: demo.instances, unit: "{instance}", kind: gauge}]}
-    health: {interval: 1m, source: {type: endpoint, endpoint: "https://demo.example.com/health"}}
-    tagging: {mode: native}
-    ticketing: {category: demo, $queue}
-YAML
-    ;;
-  esac
   if [ "$2" = clusterrole ]; then
     cat > "$d/templates/clusterrole.yaml" <<'YAML'
 apiVersion: rbac.authorization.k8s.io/v1
@@ -123,6 +104,12 @@ metadata: {name: {{ .Release.Name }}-role, labels: {app.kubernetes.io/instance: 
 rules: [{apiGroups: [""], resources: [configmaps], verbs: [get]}]
 YAML
   fi
+  helm package "$d" -d "$S/pkg" >/dev/null
+}
+# fixturechart NAME: package the repository's chart NAME (a contract-fixture-* chart) as version 1.0.0, the version every record here names.
+fixturechart() {
+  local d="$S/charts/$1"; rm -rf "$d"; mkdir -p "$S/charts"
+  cp -R "$HERE/../$1" "$d" && sed -i.bak 's/CHART_VERSION/1.0.0/' "$d/Chart.yaml" && rm -f "$d/Chart.yaml.bak" || return 1
   helm package "$d" -d "$S/pkg" >/dev/null
 }
 # push NAME: push the packaged chart to the in-cluster registry through the port-forward, print its manifest digest. Every chart
@@ -223,14 +210,15 @@ YAML
 k -n $RNS rollout status deploy/registry --timeout=180s >/dev/null 2>&1 && pass "the registry is rolled out" || { fail "registry"; exit 1; }
 k -n $RNS port-forward svc/registry 15000:5000 > "$S/pf.log" 2>&1 & PF=$!
 waitFor 30 curl -sf http://127.0.0.1:15000/v2/ && pass "the registry answers through the port-forward" || { cat "$S/pf.log"; fail "registry port-forward"; exit 1; }
-mkchart lpass ok; mkchart ladapt ok; mkchart lfail badimage; mkchart lclus clusterrole
-D_lpass=$(push lpass); D_ladapt=$(push ladapt); D_lfail=$(push lfail); D_lclus=$(push lclus)
+mkchart lpass ok; mkchart ladapt ok; mkchart lfail badimage; mkchart lclus clusterrole; fixturechart contract-fixture-metered
+D_lpass=$(push lpass); D_ladapt=$(push ladapt); D_lfail=$(push lfail); D_lclus=$(push lclus); D_meter=$(push contract-fixture-metered)
 helm version --short
 for n in lpass ladapt lfail lclus; do
   v=D_$n; [[ "${!v}" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "$n is in the registry at ${!v}" || { fail "push of $n gave '${!v}'"; exit 1; }
 done
 # each chart has its own digest (Chart.yaml name differs), so a result can only name the one that was run
-[ "$(printf '%s\n' "$D_lpass" "$D_ladapt" "$D_lfail" "$D_lclus" | sort -u | wc -l | tr -d ' ')" = 4 ] && pass "the four digests differ" || fail "two charts share a digest"
+[[ "$D_meter" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "contract-fixture-metered is in the registry at $D_meter" || { fail "push of contract-fixture-metered gave '$D_meter'"; exit 1; }
+[ "$(printf '%s\n' "$D_lpass" "$D_ladapt" "$D_lfail" "$D_lclus" "$D_meter" | sort -u | wc -l | tr -d ' ')" = 5 ] && pass "the five digests differ" || fail "two charts share a digest"
 REG_POD_IP=$(k -n $RNS get pod -l app=registry -o jsonpath='{.items[0].status.podIP}'); REG_SVC_IP=$(k -n $RNS get svc registry -o jsonpath='{.spec.clusterIP}')
 echo "      registry pod $REG_POD_IP, service $REG_SVC_IP"
 
@@ -239,6 +227,22 @@ k create ns clickhouse-fixture >/dev/null
 k -n clickhouse-fixture create cm fixture-users --from-file=sandbox-reader.yaml="$FIXTURE_DIR/users.d/sandbox-reader.yaml" >/dev/null
 k -n clickhouse-fixture create cm fixture-config --from-file=sandbox-verdict.yaml="$FIXTURE_DIR/config.d/sandbox-verdict.yaml" >/dev/null
 PW="$(openssl rand -hex 16)"; echo "::add-mask::${PW}"
+# The fixture's HTTP interface serves only /sandbox-verdict (its http_handlers carry no default rule), so the gateway
+# inserts over the native port. The stand-in gateway's ClickHouse login: INSERT and SELECT on the three metric tables, nothing else. Only its SHA-256 reaches ClickHouse.
+GWPW="$(openssl rand -hex 16)"; echo "::add-mask::${GWPW}"
+cat > "$S/gateway-writer.yaml" <<'YAML'
+users:
+  gateway-writer:
+    grants:
+    - query: GRANT SELECT ON default.otel_metrics_gauge, SELECT ON default.otel_metrics_sum, SELECT ON default.otel_metrics_histogram, INSERT ON default.otel_metrics_gauge, INSERT ON default.otel_metrics_sum, INSERT ON default.otel_metrics_histogram
+    networks:
+      ip: '::/0'
+    password_sha256_hex:
+      '@from_env': CLICKHOUSE_USER_GATEWAY_WRITER_SHA256
+    profile: default
+    quota: default
+YAML
+k -n clickhouse-fixture create cm fixture-users-writer --from-file=gateway-writer.yaml="$S/gateway-writer.yaml" >/dev/null
 cat <<YAML | k apply -f - >/dev/null
 apiVersion: apps/v1
 kind: Deployment
@@ -254,22 +258,80 @@ spec:
           image: $CLICKHOUSE_IMAGE
           env:
             - {name: CLICKHOUSE_USER_SANDBOX_READER_SHA256, value: "$(printf %s "$PW" | sha256sum | cut -d' ' -f1)"}
+            - {name: CLICKHOUSE_USER_GATEWAY_WRITER_SHA256, value: "$(printf %s "$GWPW" | sha256sum | cut -d' ' -f1)"}
             - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
-          ports: [{containerPort: 8123}]
+          ports: [{containerPort: 8123}, {containerPort: 9000}]
           volumeMounts:
             - {name: users, mountPath: /etc/clickhouse-server/users.d/sandbox-reader.yaml, subPath: sandbox-reader.yaml, readOnly: true}
+            - {name: users-writer, mountPath: /etc/clickhouse-server/users.d/gateway-writer.yaml, subPath: gateway-writer.yaml, readOnly: true}
             - {name: config, mountPath: /etc/clickhouse-server/config.d/sandbox-verdict.yaml, subPath: sandbox-verdict.yaml, readOnly: true}
       volumes:
         - {name: users, configMap: {name: fixture-users}}
+        - {name: users-writer, configMap: {name: fixture-users-writer}}
         - {name: config, configMap: {name: fixture-config}}
 ---
 apiVersion: v1
 kind: Service
 metadata: {name: clickhouse-fixture, namespace: clickhouse-fixture}
-spec: {selector: {app: clickhouse-fixture}, ports: [{port: 8123, targetPort: 8123}]}
+spec: {selector: {app: clickhouse-fixture}, ports: [{name: http, port: 8123, targetPort: 8123}, {name: native, port: 9000, targetPort: 9000}]}
 YAML
 waitFor 120 k -n clickhouse-fixture exec deploy/clickhouse-fixture -- clickhouse-client --query 'SELECT 1' && pass "ClickHouse answers" || { fail "ClickHouse did not answer"; k -n clickhouse-fixture logs deploy/clickhouse-fixture --tail=30 2>&1 | cut -c1-300; exit 1; }
 k -n clickhouse-fixture exec -i deploy/clickhouse-fixture -- clickhouse-client --multiquery < "$FIXTURE_DIR/ddl.sql" && pass "the fixture's DDL is applied" || { fail "ddl"; exit 1; }
+
+step "2b. A stand-in telemetry gateway: krateo-otel-gateway in krateo-system, OTLP/gRPC in, the ClickHouse fixture out"
+# The per-run collector forwards plaintext OTLP/gRPC to krateo-otel-gateway.krateo-system.svc:4317. This is an OpenTelemetry
+# Collector (the image the metered fixture's emitter runs) that stamps krateo.blueprint, which the platform's gateway reads from
+# the run namespace, and inserts into the fixture's tables as gateway-writer. Its pods carry the label the runs' NetworkPolicy names.
+k -n krateo-system create secret generic gateway-standin --from-literal=password="$GWPW" >/dev/null
+cat <<YAML | k apply -f - >/dev/null
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: gateway-standin, namespace: krateo-system}
+data:
+  config.yaml: |
+    receivers:
+      otlp: {protocols: {grpc: {endpoint: "0.0.0.0:4317"}}}
+    processors:
+      resource/blueprint:
+        attributes: [{key: krateo.blueprint, value: contract-fixture-metered, action: upsert}]
+    exporters:
+      clickhouse:
+        endpoint: tcp://clickhouse-fixture.clickhouse-fixture.svc:9000
+        database: default
+        username: gateway-writer
+        password: \${env:CH_PASSWORD}
+        create_schema: false
+        async_insert: false
+      debug: {verbosity: basic}
+    service:
+      pipelines:
+        metrics: {receivers: [otlp], processors: [resource/blueprint], exporters: [clickhouse, debug]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: krateo-otel-gateway, namespace: krateo-system}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gateway-standin}}
+  template:
+    metadata: {labels: {app: gateway-standin, app.kubernetes.io/component: krateo-otel-gateway}}
+    spec:
+      containers:
+        - name: gateway
+          image: $GATEWAY_IMAGE
+          args: ["--config=/etc/gateway/config.yaml"]
+          env: [{name: CH_PASSWORD, valueFrom: {secretKeyRef: {name: gateway-standin, key: password}}}]
+          ports: [{containerPort: 4317}]
+          volumeMounts: [{name: config, mountPath: /etc/gateway, readOnly: true}]
+      volumes: [{name: config, configMap: {name: gateway-standin}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: krateo-otel-gateway, namespace: krateo-system}
+spec: {selector: {app: gateway-standin}, ports: [{name: otlp-grpc, port: 4317, targetPort: 4317}]}
+YAML
+k -n krateo-system rollout status deploy/krateo-otel-gateway --timeout=240s >/dev/null 2>&1 \
+  && pass "the stand-in gateway is rolled out" || { fail "the stand-in gateway did not roll out"; k -n krateo-system logs deploy/krateo-otel-gateway --tail=30 2>&1 | cut -c1-300; exit 1; }
 
 step "3. blueprint-sandbox (working tree) in real mode with the real runner; the endpoint Secret is provisioned AFTER it"
 API=$(k get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}'); DNS=$(k -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
@@ -277,7 +339,7 @@ echo "      API server $API, DNS $DNS"
 h upgrade --install blueprint-sandbox "$S/chart" -n kyverno --wait \
   --set runner.mode=real --set runner.imageRepository="$RUNNER_REPO" --set "runner.plainHttpRegistries={$REG_HOST}" \
   --set ttl=3h --set activeDeadlineSeconds=900 \
-  --set verdict.attempts=5 --set verdict.startAfterSeconds=10 --set verdict.observationSeconds=60 --set verdict.settleSeconds=0 \
+  --set verdict.attempts=5 --set verdict.startAfterSeconds=10 --set verdict.observationSeconds=120 --set verdict.settleSeconds=0 \
   --set "networkPolicy.apiServerCIDRs={$API/32}" --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16}' \
   --set "networkPolicy.dnsCIDRs={$DNS/32}" --set "networkPolicy.allowCIDRs={$REG_POD_IP/32,$REG_SVC_IP/32}" \
   --set verdict.clickhouse.namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=clickhouse-fixture \
@@ -306,8 +368,11 @@ waitFor 60 ready && pass "the run policy is ready" || fail "the run policy is no
 step "4. Four runs at once: records, requests, and what the runner leaves behind while it holds"
 USAGE='[{"name":"instances.count","unit":"count","kind":"gauge"}]'
 record lpass "$D_lpass" "" ""; record ladapt "$D_ladapt" adapter "$USAGE"; record lfail "$D_lfail" "" ""; record lclus "$D_lclus" "" ""
+# The fixture declares its metering the way a registered blueprint does: its record carries chart.metering=adapter and chart.usage.
+METER_USAGE='[{"name":"instances.count","unit":"{instance}","kind":"gauge"}]'
+record contract-fixture-metered "$D_meter" adapter "$METER_USAGE"
 declare -A R
-for n in lpass ladapt lfail lclus; do
+for n in lpass ladapt lfail lclus contract-fixture-metered; do
   run_flow "$n" && { R[$n]=$RID; pass "request for $n created, run $RID"; } || { fail "request for $n"; exit 1; }
 done
 plant "${R[ladapt]}" ladapt && pass "rows planted for ${R[ladapt]} (an adapter's data, standing in for it)" || fail "plant"
@@ -322,7 +387,7 @@ poll() {
     sleep 3
   done
 }
-poll lpass ladapt lfail lclus & POLLER=$!
+poll lpass ladapt lfail lclus contract-fixture-metered & POLLER=$!
 NS_lclus="bp-sbx-${R[lclus]}"
 
 step "5. Preflight refusal: a chart with a ClusterRole"
@@ -351,15 +416,25 @@ case "$L" in "Passed;${R[ladapt]};20"*Z) pass "ladapt.last-test = $L";; *) fail 
 expect "$(rollout ladapt.tested-digest)" "$D_ladapt" "ladapt.tested-digest is the chart digest"
 expect "$(k -n $VNS get cm "sandbox-verdict-${R[ladapt]}" -o jsonpath='{.data.verdict}' 2>/dev/null)" pass "the result ConfigMap says pass"
 
+step "8b. Passed with nothing planted: the fixture's own emitter, the per-run collector, the stand-in gateway, ClickHouse, the verdict"
+M=contract-fixture-metered; MR=${R[$M]}
+waitFor 300 filled lt $M; L=$(lt $M)
+case "$L" in "Passed;$MR;20"*Z) pass "$M.last-test = $L (a full Passed, not install-only)";; *) fail "$M.last-test = '$L'"; diag $M "$MR"; k -n krateo-system logs deploy/krateo-otel-gateway --tail=200 2>&1 | grep -E 'failed|error|rror' | sed 's/{"resource": {[^}]*}, //' | cut -c1-900 | sort -u | head -6 | sed 's/^/      gateway: /'; k -n clickhouse-fixture logs deploy/clickhouse-fixture --tail=400 2>&1 | grep -iE 'gateway-writer|exception|denied' | cut -c1-500 | tail -6 | sed 's/^/      clickhouse: /';; esac
+expect "$(rollout $M.tested-digest)" "$D_meter" "$M.tested-digest is the chart digest"
+expect "$(k -n $VNS get cm "sandbox-verdict-$MR" -o jsonpath='{.data.verdict}' 2>/dev/null)" pass "$M: the result ConfigMap says pass"
+CHQ() { k -n clickhouse-fixture exec deploy/clickhouse-fixture -- clickhouse-client --query "$1" 2>/dev/null; }
+expect "$(CHQ "SELECT count() > 0 FROM default.otel_metrics_gauge WHERE ResourceAttributes['krateo.sandbox.run_id'] = '$MR' AND ResourceAttributes['krateo.blueprint'] = '$M' AND ServiceName = 'sandbox-adapter' AND MetricName = 'krateo.usage.instances.count' AND MetricUnit = '{instance}' AND Attributes['krateo.usage.kind'] = 'gauge'")" 1 "$M: the usage row reached ClickHouse through the collector and the gateway, stamped with the run id"
+expect "$(CHQ "SELECT count() > 0 FROM default.otel_metrics_gauge WHERE ResourceAttributes['krateo.sandbox.run_id'] = '$MR' AND MetricName = 'krateo.service.health.status' AND Value = 1 AND Attributes['krateo.health.status'] = 'OK'")" 1 "$M: the health row reached ClickHouse"
+
 step "9. What the real runner did, from its own descriptor and log"
-for n in lpass ladapt lfail; do
+for n in lpass ladapt lfail contract-fixture-metered; do
   if [ -s "$S/desc-$n.json" ]; then
     expect "$(python3 -c '
 import json,sys
 d=json.load(open(sys.argv[1]))
 print(d["chart"]["pulledManifestDigest"]==d["chart"]["digest"], d["chart"]["tagResolvedTo"]==d["chart"]["digest"], d["collector"]["digest"].startswith("sha256:"),
       any(w["kind"]=="Deployment" and w["name"]==sys.argv[2] for w in d["workloads"]), d["metering"])' "$S/desc-$n.json" "$n")" \
-      "True True True True $([ "$n" = ladapt ] && echo adapter || echo host)" "$n: the runner pulled the digest it was given, the tag still resolves to it, the Deployment was ready, metering as recorded" || true
+      "True True True True $([ "$n" = ladapt ] || [ "$n" = contract-fixture-metered ] && echo adapter || echo host)" "$n: the runner pulled the digest it was given, the tag still resolves to it, the Deployment was ready, metering as recorded" || true
   elif [ "$n" = lfail ]; then
     echo "      (lfail never became ready: it has no descriptor, by design)"
   else fail "$n: no descriptor was captured"; fi
@@ -371,7 +446,7 @@ step "10. Teardown: the run namespace, its Jobs and everything the chart install
 gone() { ! k get ns "$1" >/dev/null 2>&1; }
 nopods() { [ "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$1" -o name 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; }
 nojobs() { [ "$(k get jobs -A -o name 2>/dev/null | grep -cF "$1")" = 0 ]; }
-for n in lclus lfail lpass ladapt; do
+for n in lclus lfail lpass ladapt contract-fixture-metered; do
   r=${R[$n]}
   waitFor 150 gone "bp-sbx-$r" && pass "$n: the run namespace bp-sbx-$r is gone" || { fail "$n: the run namespace bp-sbx-$r still exists"; k get ns "bp-sbx-$r" -o jsonpath='{.status.phase}'; echo; }
   expect "$(A -n krateo-sandbox get cm "run-$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: the request is deleted"
@@ -442,8 +517,8 @@ h upgrade --install blueprint-contract "$S/contract" -n kyverno --set record.ena
 cready() { [ "$(k get validatingpolicy krateo-blueprint-descriptor-sandbox -o jsonpath='{.status.conditionStatus.ready}')" = true ]; }
 waitFor 60 cready && pass "the sandbox contract policy is ready" || fail "the sandbox contract policy is not ready"; sleep 20
 declare -A DG
-mkchart cgood contract-ok; mkchart cbad contract-noqueue; mkchart cnone ok
-for n in cgood cbad cnone; do
+fixturechart contract-fixture-conforming; fixturechart contract-fixture-bad-contract; mkchart cnone ok
+for n in contract-fixture-conforming contract-fixture-bad-contract cnone; do
   D=$(push "$n"); [[ "$D" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "$n is in the registry" || { fail "push of $n gave '$D'"; exit 1; }
   record "$n" "$D" "" ""
   A -n krateo-blueprint-records patch cm "blueprint-record-$n" --type merge -p '{"data":{"contract.version":"v2"}}' >/dev/null && pass "blueprint-record-$n opted in (contract.version v2)"
@@ -452,19 +527,19 @@ for n in cgood cbad cnone; do
   expect "$(k get ns "bp-sbx-$RID" -o jsonpath='{.metadata.labels.krateo\.io/contract-version}' 2>/dev/null)" v2 "$n: the run namespace carries the contract stamp"
 done
 
-poll cgood cbad cnone & POLLER2=$!
+poll contract-fixture-conforming contract-fixture-bad-contract cnone & POLLER2=$!
 
 step "13a. A descriptor that breaks a rule: Kyverno refuses it, the real runner reports install:contract:<rule id>"
-waitFor 300 filled lt cbad; L=$(lt cbad)
-case "$L" in "Failed;${R[cbad]};20"*"Z;install:contract:ticketing-queue") pass "cbad.last-test = $L";; *) fail "cbad.last-test = '$L'"; diag cbad "${R[cbad]}";; esac
-expect "$(rolloutHas cbad.tested-contract)/$(rollout cbad.tested-contract)" "yes/" "cbad.tested-contract is written, empty: a stamped run that failed proves nothing"
-contains "$(cat "$S/runner-cbad.log" 2>/dev/null)" "blueprint-contract[ticketing-queue]" "the runner's log carries the policy's refusal"
+waitFor 300 filled lt contract-fixture-bad-contract; L=$(lt contract-fixture-bad-contract)
+case "$L" in "Failed;${R[contract-fixture-bad-contract]};20"*"Z;install:contract:ticketing-queue") pass "contract-fixture-bad-contract.last-test = $L";; *) fail "contract-fixture-bad-contract.last-test = '$L'"; diag contract-fixture-bad-contract "${R[contract-fixture-bad-contract]}";; esac
+expect "$(rolloutHas contract-fixture-bad-contract.tested-contract)/$(rollout contract-fixture-bad-contract.tested-contract)" "yes/" "contract-fixture-bad-contract.tested-contract is written, empty: a stamped run that failed proves nothing"
+contains "$(cat "$S/runner-contract-fixture-bad-contract.log" 2>/dev/null)" "blueprint-contract[ticketing-queue]" "the runner's log carries the policy's refusal"
 
 step "13b. A conforming descriptor: Passed (install-only) and tested-contract v2 in the same write"
-waitFor 300 filled lt cgood; L=$(lt cgood)
-case "$L" in "Passed (install-only);${R[cgood]};20"*Z) pass "cgood.last-test = $L";; *) fail "cgood.last-test = '$L'"; diag cgood "${R[cgood]}";; esac
-expect "$(rollout cgood.tested-digest)" "${DG[cgood]}" "cgood.tested-digest is the chart digest"
-expect "$(rollout cgood.tested-contract)" v2 "cgood.tested-contract = v2"
+waitFor 300 filled lt contract-fixture-conforming; L=$(lt contract-fixture-conforming)
+case "$L" in "Passed (install-only);${R[contract-fixture-conforming]};20"*Z) pass "contract-fixture-conforming.last-test = $L";; *) fail "contract-fixture-conforming.last-test = '$L'"; diag contract-fixture-conforming "${R[contract-fixture-conforming]}";; esac
+expect "$(rollout contract-fixture-conforming.tested-digest)" "${DG[contract-fixture-conforming]}" "contract-fixture-conforming.tested-digest is the chart digest"
+expect "$(rollout contract-fixture-conforming.tested-contract)" v2 "contract-fixture-conforming.tested-contract = v2"
 
 step "13c. An opted-in blueprint that renders no descriptor"
 waitFor 300 filled lt cnone; L=$(lt cnone)
@@ -473,7 +548,7 @@ expect "$(rolloutHas cnone.tested-contract)/$(rollout cnone.tested-contract)" "y
 expect "$(rolloutHas lpass.tested-contract)" no "a blueprint that has not opted in (lpass, an earlier run) has no tested-contract at all"
 
 step "13d. Teardown of the three contract runs"
-for n in cbad cgood cnone; do
+for n in contract-fixture-bad-contract contract-fixture-conforming cnone; do
   r=${R[$n]}
   waitFor 150 gone "bp-sbx-$r" && pass "$n: the run namespace bp-sbx-$r is gone" || fail "$n: the run namespace bp-sbx-$r still exists"
   waitFor 60 nojobs "$r"

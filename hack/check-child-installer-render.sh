@@ -61,7 +61,9 @@ agents, edge = sys.argv[2] == "true", sys.argv[3] == "true"
 inst = [yaml.safe_load(d["data"]["installer.yaml"]) for d in docs if d.get("kind") == "ConfigMap" and "installer.yaml" in (d.get("data") or {})]
 assert len(inst) == 1 and inst[0]["kind"] == "Installer", "no Installer CR in the bootstrap render"
 spec = inst[0]["spec"]
-assert spec["exposure"]["type"] == "LoadBalancer", f"exposure.type is {spec['exposure']['type']}"
+# With the tenant edge the child's components stay ClusterIP (exposure.type Gateway); without it a public Service.
+want = "Gateway" if sys.argv[3] == "true" else "LoadBalancer"
+assert spec["exposure"]["type"] == want, f"exposure.type is {spec['exposure']['type']}, want {want}"
 cv = spec["componentValues"]
 ap = cv.get("agentgateway-policies", {})
 assert spec["features"]["agentGateway"] is agents, f"features.agentGateway is {spec['features']['agentGateway']}"
