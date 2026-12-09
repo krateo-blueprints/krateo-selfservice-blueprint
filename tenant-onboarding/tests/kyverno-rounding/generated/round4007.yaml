@@ -88,6 +88,6 @@ metadata:
 spec:
   hard:
     persistentvolumeclaims: '10'
-    pods: '101'
-    requests.cpu: 18007m
+    pods: '121'
+    requests.cpu: 20007m
     requests.memory: '26038239232'

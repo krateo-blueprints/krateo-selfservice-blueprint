@@ -20,6 +20,13 @@ Curated history; release notes live in GitHub Releases.
   `hack/check-platform-chart-schemas.py` keeps it that way for every top-level chart except `chart/` and the fixtures (no root
   `required`; a closed root declares `global`), with a planted-control self-test, in the lint workflow.
 
+## 2026-12-09 — tenant quota raised to 120 pods and 16 CPU
+
+- `tenant-onboarding` now generates `tenant-quota` with `pods` 120 (was 100) and `requests.cpu` 16 (was 14); `requests.memory`
+  stays 24Gi. A child with the agent fleet used 94 pods and 12795m; the child agent gateway adds 9 pods and 510m, and a roll
+  needs one more pod of 1000m, which the old quota refused. Uniform for all tenants. Tenants still on the legacy policy keep the
+  old quota until the hand-over regenerates it. See [tenant-onboarding](./tenant-onboarding.md#base-quota-size).
+
 ## 2026-12-09 — the tenant edge is the only public entry to a child
 
 - With `childKrateo.ingress.domain` set, the child installer now gets `exposure.type: Gateway` (`childKrateo.exposure.edgeType`),

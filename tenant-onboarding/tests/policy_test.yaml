@@ -116,11 +116,11 @@ tests:
   - it: renders the quota from values
     set:
       enabled: true
-      resourceQuota.hard.pods: "120"
+      resourceQuota.hard.pods: "150"
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"pods": variables.etcdChildren == 0 \? "120" : string\(int\("120"\) \+ variables.etcdChildren\)'
+          pattern: '"pods": variables.etcdChildren == 0 \? "150" : string\(int\("150"\) \+ variables.etcdChildren\)'
 
   - it: grows requests.cpu, requests.memory and pods per etcd child, and nothing else
     set:
@@ -128,7 +128,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"requests.cpu": variables.etcdChildren == 0 \? "14" : string\(int\(quantity\("14"\).asApproximateFloat\(\) \* 1000.0 \+ 0.5\) \+ variables.etcdSurgeCpu\) \+ "m"'
+          pattern: '"requests.cpu": variables.etcdChildren == 0 \? "16" : string\(int\(quantity\("16"\).asApproximateFloat\(\) \* 1000.0 \+ 0.5\) \+ variables.etcdSurgeCpu\) \+ "m"'
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
           pattern: '"requests.memory": variables.etcdChildren == 0 \? "24Gi" : string\(int\(quantity\("24Gi"\).asApproximateFloat\(\)\) \+ variables.etcdSurgeMemory\)'
@@ -195,6 +195,15 @@ tests:
           path: spec.variables[?(@.name == "etcdSurgeMemory")].expression
           pattern: 'quantity\("1Gi"\)'
 
+  - it: defaults grant 120 pods, 16 CPU and 24Gi of memory for a child agent fleet
+    set:
+      enabled: true
+      resourceQuota.etcdSurge.enabled: false
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"pods": "120", "requests.cpu": "16", "requests.memory": "24Gi"'
+
   - it: with etcdSurge.enabled false the quota is the plain values and no etcd variable is rendered
     set:
       enabled: true
@@ -202,7 +211,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
-          pattern: '"hard": \{"persistentvolumeclaims": "10", "pods": "100", "requests.cpu": "14", "requests.memory": "24Gi"\}'
+          pattern: '"hard": \{"persistentvolumeclaims": "10", "pods": "120", "requests.cpu": "16", "requests.memory": "24Gi"\}'
       - notMatchRegex:
           path: spec.variables[?(@.name == "inNamespace")].expression
           pattern: 'etcd'
