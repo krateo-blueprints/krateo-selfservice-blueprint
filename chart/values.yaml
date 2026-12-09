@@ -448,7 +448,11 @@ childKrateo:
   nodes:
     mode: fake
   exposure:
+    # Without a tenant edge (ingress.domain empty): a public Service per browser-facing component.
     type: LoadBalancer
+    # With a tenant edge: the edge is the only public entry, so the installer keeps the child's
+    # browser-facing Services ClusterIP. Gateway is the installer's no-public-Service type.
+    edgeType: Gateway
   # Per-tenant external ingress. When ingress.domain is set, the child
   # frontend config.json backend URLs are PINNED to per-tenant HTTPS hostnames
   # via the installer's componentValues.frontend.config override, and the

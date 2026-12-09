@@ -474,7 +474,11 @@
           "properties": {
             "type": {
               "type": "string",
-              "description": "NodePort or LoadBalancer."
+              "description": "NodePort or LoadBalancer. Used when the child has no tenant edge (ingress.domain empty)."
+            },
+            "edgeType": {
+              "type": "string",
+              "description": "Installer exposure type used when the child has a tenant edge (ingress.domain set). Gateway keeps the browser-facing Services ClusterIP."
             }
           }
         },

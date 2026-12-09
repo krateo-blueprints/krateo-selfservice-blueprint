@@ -58,6 +58,12 @@ GONE under vcluster's syncer.
      componentValues.frontend.config override (installer >= 0.2.327 lets explicit config
      keys win over auto-computed LB-IP URLs). Empty domain -> empty block. */}}
 {{- $frontendConfig := "" -}}
+{{/* Exposure follows the tenant edge. With an edge (ingress.domain set) the host-side Gateway is the
+     only public entry, so the child's authn, frontend, snowplow and sse-proxy stay ClusterIP
+     (installer exposure.type=Gateway; with no gatewayRef it emits no routes, and the frontend URLs
+     are the pinned edge hosts below). Without an edge the configured type (a public Service) stays. */}}
+{{- $exposureType := $ck.exposure.type -}}
+{{- if $ck.ingress.domain -}}{{- $exposureType = $ck.exposure.edgeType | default "Gateway" -}}{{- end -}}
 {{- with $ck.ingress.domain -}}
 {{- $h := printf "%s.%s" (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
 {{- $frontendConfig = printf "\n    config:\n      AUTHN_API_BASE_URL: https://authn.%s\n      SNOWPLOW_API_BASE_URL: https://snowplow.%s\n      EVENTS_API_BASE_URL: https://sse.%s\n      EVENTS_PUSH_API_BASE_URL: https://sse.%s" $h $h $h $h -}}
@@ -245,7 +251,7 @@ componentValues:
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   $rolloutComponents
   $ck.features.portal $coreAgents $ck.features.specialistAgents
-  $ck.vertexAI.enabled $ck.exposure.type
+  $ck.vertexAI.enabled $exposureType
   $telemetryGatewayValues
   $frontendConfig $modelRouteYaml $registryAuthYaml -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
