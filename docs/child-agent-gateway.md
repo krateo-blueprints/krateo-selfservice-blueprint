@@ -1,5 +1,5 @@
 ---
-type: Design
+type: Decision
 title: The child's own agent gateway
 description: Why the Autopilot rail in a child portal got a 404, and the design that fixes it - each child with agents runs its own agent gateway, and the tenant edge exposes it on agent.<tenant>.<domain>.
 tags: [agents, autopilot, gateway, tenant-edge, child]
@@ -14,9 +14,11 @@ In a child portal the Autopilot rail posted to `https://<tenant>.<domain>/autopi
 `AUTOPILOT_API_BASE_URL` was the frontend default, `/autopilot`, and nothing in the child serves that path: the request
 reached the portal's web server. agentiko itself ran fine in the child.
 
-On the parent platform the rail works through the agent gateway: the installer component `agentgateway-policies`
+The installer's designed path for the rail is the agent gateway: the installer component `agentgateway-policies`
 (feature `agentGateway`, with `agentgateway-controller`) validates the user's token, applies its limits and forwards to
-agentiko, and the installer writes the frontend's `AUTOPILOT_API_BASE_URL` from that component's `configKeys`. A child
+agentiko, and the installer writes the frontend's `AUTOPILOT_API_BASE_URL` from that component's `configKeys`. A parent
+without `features.ingress` runs it that way. (`features.ingress` and `features.agentGateway` are mutually exclusive in the
+installer, so a parent that runs the ingress feature has no agent gateway and does not offer the rail this way.) A child
 had no such gateway.
 
 ## Design
@@ -65,12 +67,19 @@ in-child. Model calls leave through the existing egress to the parent broker, un
 
 The gateway adds its controller, the policies chart's workloads and one proxy pod to the child, counted against the tenant's pod and CPU quota. Only children with agents pay for it.
 
+### Whether the rail shows
+
+The installer sets the frontend config `AUTOPILOT_AVAILABLE: "false"` only when `features.coreAgents` is off
+(`templates/compositions.yaml:355-361` in installer 0.3.754); it is not derived from `features.agentGateway`. With agents
+on it leaves the key unset, and the frontend's runtime reachability probe decides whether the rail is usable, so a child
+with agents gets the rail enabled once the gateway answers. The chart sets nothing for it.
+
 ## Agents off
 
 Nothing is rendered: `features.agentGateway` is `false`, there is no `agentgateway-policies` value, no
 `AUTOPILOT_API_BASE_URL`, and the edge has no `agent` route or Service. The child runs no agentiko, and the frontend
-keeps its default `/autopilot`, so the rail, if the portal shows it at all, still points at a path nothing serves.
-Hiding the rail without agents is a frontend question and is not changed here.
+keeps its default `/autopilot`. Because `coreAgents` is off, the installer sets `AUTOPILOT_AVAILABLE: "false"`, so the
+rail is shown disabled rather than as a dead click.
 
 ## Installer constraints checked
 
