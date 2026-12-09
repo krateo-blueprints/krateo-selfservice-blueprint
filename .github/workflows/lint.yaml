@@ -347,6 +347,14 @@ jobs:
       - name: closed schemas declare global (install-shaped render)
         run: hack/schema-global-check.sh
 
+      # Authoritative. A platform-component chart's composition spec can be empty and `global` is injected, so its
+      # values.schema.json must have no root `required` (defaults live on the properties) and, if closed, declare
+      # `global`. chart/ and the fixtures are exempt. The self-test plants one violation of each rule and a clean chart.
+      - name: platform chart schemas accept an empty spec (hack/check-platform-chart-schemas.py)
+        run: |
+          python3 hack/check-platform-chart-schemas.py --self-test
+          python3 hack/check-platform-chart-schemas.py
+
       # Authoritative. The keys the chart can read from krateo-system/selfservice-platform
       # (chart/files/platform-keys.yaml, enforced by the platformKey helper) are exactly those
       # docs/configuration.md documents. A platform installer reads that file as the contract.
