@@ -28,10 +28,21 @@ A child with agents runs the same thing, in the child, and the tenant edge expos
 | Piece | What it does |
 | --- | --- |
 | `features.agentGateway: true` in the child installer values | Installs `agentgateway-controller` and `agentgateway-policies` in the child, with the Gateway `krateo-agent-gateway` (A2A listener on 8080). On exactly when the fleet is: the chart's effective `agents.enabled` (the same value that drives `features.coreAgents`). |
-| `componentValues.agentgateway-policies.llm.enabled: false` | Model calls go to the parent's broker through `model-configs`' `modelRoute`, never through this gateway, so it renders no LLM route or backend of its own. `modelRoute.enabled: true` and its URL are already set explicitly by the chart, and an explicit value wins over the installer's pairing. |
+| `componentValues.agentgateway-policies.llm.enabled: false` | Model calls go to the parent's broker through `model-configs`' `modelRoute`, never through this gateway, so it renders no LLM route or backend of its own. With the LLM route off the installer fills `modelRoute.enabled=false`, but only if absent: `inst.fillPath` (`templates/_helpers.tpl:280-298`) sets a key only when `hasKey` is false, and the fill (`templates/compositions.yaml:656-657`, installer 0.3.754) runs after the componentValues merge (`compositions.yaml:569`). The chart's explicit `modelRoute.enabled: true` and `url` therefore win; a unit test pins them. |
 | `componentValues.agentgateway-policies.cors.allowOrigins: [https://<tenant>.<domain>]` | The rail is a cross-origin browser call (portal origin to the agent host). The installer forces CORS on and leaves the origin at the chart default `*`; with the tenant edge on, the child admits only its own portal origin. |
 | `componentValues.frontend.config.AUTOPILOT_API_BASE_URL: https://agent.<tenant>.<domain>` | The rail posts to the child's gateway. An explicit frontend config key wins over the installer's auto-computed URL (the same mechanism that pins the authn, snowplow and sse URLs). |
 | HTTPRoute `<tenant>-agent` + alias Service `<tenant>-agent` in `templates/ingress.yaml` | The tenant edge routes `agent.<tenant>.<domain>` to the gateway's synced proxy pods on 8080, like the other edge hosts. The alias Service selects `gateway.networking.k8s.io/gateway-name=krateo-agent-gateway` plus `vcluster.loft.sh/managed-by=<this child>`, so it matches only this tenant's pods. |
+
+### Why an alias Service, not the synced one
+
+The gateway controller creates its own Service `krateo-agent-gateway` on 8080 inside the child, and vcluster syncs it to the
+tenant namespace as `<svc>-x-<ns>-x-<release>`. The route does not point at it, for the same reason the other four edge hosts
+(apex portal, authn, snowplow, sse) do not: every one of them goes through a `<tenant>-<component>` alias Service in
+`chart/templates/ingress.yaml` that selects the synced pods by label plus `vcluster.loft.sh/managed-by`. The synced name is
+`krateo-agent-gateway-x-krateo-system-x-<release>`, and vcluster hash-truncates a host name over 63 characters
+(`docs/log-shipper.md`, "the same 63-character rule"), so a template cannot compute it for a long tenant name. The alias name
+is fixed and short. `ingress.yaml` itself notes the synced Service as a possible cleaner backend and leaves it unconfirmed, and
+no chart-supported way to reference a synced Service by its child name exists. The alias keeps one pattern for all five hosts.
 
 ### Host name
 
@@ -105,10 +116,11 @@ On a child with agents and the tenant edge, signed in as the tenant:
 1. The child's installer has the components `agentgateway-controller` and `agentgateway-policies` Ready and a Gateway
    `krateo-agent-gateway` Programmed in `krateo-system`.
 2. On the host, `<tenant>-agent` has endpoints: the synced proxy pod carries
-   `gateway.networking.k8s.io/gateway-name=krateo-agent-gateway` (the label selector is the assumption to confirm) and
-   listens on 8080.
-3. `agent.<owner>.<domain>` resolves and answers over HTTPS with the tenant certificate; an unauthenticated request is
-   refused by the gateway (401/403), not by a 404.
+   `gateway.networking.k8s.io/gateway-name=krateo-agent-gateway` and listens on 8080 (both confirmed by the gateway
+   chart's owner).
+3. `agent.<owner>.<domain>` resolves and answers over HTTPS with the tenant certificate. The gateway owner confirmed the
+   expected answers with the chart defaults, which need no JWKS setting: a request with no token returns 403, a request with
+   a bad token returns 401, and neither is a 404.
 4. The child frontend's `config.json` carries `AUTOPILOT_API_BASE_URL: https://agent.<owner>.<domain>`.
 5. From the portal, the rail's first message reaches agentiko and answers; the browser shows no CORS error.
 6. With agents off on another child, none of the above exists.

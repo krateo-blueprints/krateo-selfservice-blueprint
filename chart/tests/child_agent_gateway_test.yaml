@@ -59,6 +59,23 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n    cors:\n      allowOrigins:\n      - https://acme.cmp.example.test'
 
+  # The installer fills modelRoute.enabled=false when llm.enabled is false, but fill-if-absent (installer
+  # templates/_helpers.tpl inst.fillPath), so the explicit value below must survive in what the chart renders.
+  - it: agents on - model-configs keeps its explicit modelRoute (enabled true, the parent broker) beside llm.enabled false
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  model-configs:\n    agentgateway:\n      modelRoute:\n        enabled: true\n        url: https://llm.example.test/v1\n'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n'
+
   - it: agents on - the edge routes agent.<tenant>.<domain> to the gateway proxy pods on 8080
     set:
       childKrateo.agents.enabled: true
