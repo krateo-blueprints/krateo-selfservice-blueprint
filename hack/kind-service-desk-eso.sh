@@ -25,8 +25,15 @@
 # tokens in it are placeholders); and the mock's URL (the chart insists on https, so the rendered
 # generator's URL is rewritten to the in-cluster http mock).
 #
+# Phases: A an existing child (the ESO children ran before the blueprint's entry matched the installer's,
+# 0.19.2), B the blueprint's entry applied over it, C the installer's component upgrading the same release
+# (its manifests must not differ from B's), D the blueprint's entry applied again (no change, no oscillation).
+# The rotation runs after every phase.
+#
 # Needs kind, kubectl, helm, jq, curl, python3 with PyYAML. Env: KIND_NODE_IMAGE (optional).
 set -euo pipefail
+# The ESO release an existing child was created with, before the blueprint installed the installer's ESO.
+legacy_ver=0.19.2; legacy_repo=https://charts.external-secrets.io
 here="$(cd "$(dirname "$0")/.." && pwd)"
 cluster="sd-eso-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
@@ -216,42 +223,78 @@ Y
   K -n mock rollout restart deploy/zendesk-mock >/dev/null; K -n mock rollout status deploy/zendesk-mock --timeout=120s >/dev/null
 }
 
-# --- 5. phase A: what a federated child has today (the chart's own ESO) --------------------------
-echo "--- phase A: the chart's init-helm ESO ($eso_ver) alone"
+# --- 5. the release helpers ---------------------------------------------------------------------------
+rel_chart() { helm -n "$eso_ns" list -o json | jq -r '[.[] | select(.name=="'"$eso_rel"'") | .chart] | join(",")'; }
+manifest() { helm -n "$eso_ns" get manifest "$eso_rel" > "$1"; }
+served() { echo "     served: externalsecrets $(crd_versions externalsecrets.external-secrets.io), secretstores $(crd_versions secretstores.external-secrets.io), webhooks $(crd_versions webhooks.generators.external-secrets.io), passwords $(crd_versions passwords.generators.external-secrets.io)"; }
+# Every ESO apiVersion that anything a federated child installs uses, from an audit of the child installer's
+# pinned charts, child-sso-federation and child-sso-identity: ExternalSecret and SecretStore at
+# external-secrets.io/v1, Webhook and Password at generators.external-secrets.io/v1alpha1.
+serves() { case ",$(crd_versions "$1")," in *,"$2",*) ok "$3 is served at $2";; *) fail "$3 is not served at $2 (served: $(crd_versions "$1"))";; esac; }
+ready() { for d in external-secrets external-secrets-webhook external-secrets-cert-controller; do K -n "$eso_ns" rollout status "deploy/$d" --timeout=180s >/dev/null || fail "deploy/$d is not ready"; done; ok "controller, webhook and cert-controller are ready"; }
+# What vcluster does with the chart's entry: helm upgrade --install, with the entry's chart, source and values.
 vals=(); [ -n "$eso_vals" ] && { printf '%s' "$eso_vals" > "$work/eso-values.yaml"; vals=(-f "$work/eso-values.yaml"); }
-helm upgrade --install "$eso_rel" "$eso_name" --repo "$eso_repo" --version "$eso_ver" -n "$eso_ns" --create-namespace "${vals[@]}" --wait --timeout 5m >/dev/null
-check "[A] one release, at the chart's ESO version" "$(helm -n "$eso_ns" list -o json | jq -r '[.[] | select(.name=="'"$eso_rel"'") | .chart] | join(",")')" "external-secrets-$eso_ver"
-echo "     served versions: webhooks.generators $(crd_versions webhooks.generators.external-secrets.io), externalsecrets $(crd_versions externalsecrets.external-secrets.io)"
+if [[ "$eso_repo" == oci://* ]]; then bchart="${eso_repo%/}/$eso_name"; else bchart="$eso_name --repo $eso_repo"; fi
+# shellcheck disable=SC2086
+blueprint_entry() { helm upgrade --install "$eso_rel" $bchart --version "$eso_ver" -n "$eso_ns" --create-namespace "${vals[@]}" --wait --timeout 5m >/dev/null; }
+# What the composition controller does for the installer's component: the release exists, so it upgrades it with the
+# pinned chart and the composition's values (the installer sets none; the engine injects `global`).
+printf 'global:\n  compositionName: external-secrets\n  compositionNamespace: %s\n  krateoNamespace: %s\n' "$eso_ns" "$eso_ns" > "$work/cdc-values.yaml"
+if [[ "$ieso_repo" == oci://* ]]; then ichart="${ieso_repo%/}/$ieso_chart"; else ichart="$ieso_chart --repo $ieso_repo"; fi
+# shellcheck disable=SC2086
+installer_upgrade() { helm upgrade "$eso_rel" $ichart --version "$ieso_ver" -n "$eso_ns" -f "$work/cdc-values.yaml" --wait --timeout 5m >/dev/null; }
+
+# --- 6. the blueprint's ESO is the installer's ------------------------------------------------------------
+check "the chart's init-helm ESO is the installer's chart" "$eso_name" "$ieso_chart"
+check "from the same source" "$eso_repo" "$ieso_repo"
+check "at the same version" "$eso_ver" "$ieso_ver"
+check "and passes no values, as the installer does" "$eso_vals" ""
+
+# --- 7. phase A: a child created before this change (ESO ${legacy_ver}), with the desk's rotation -----------
+echo "--- phase A: an existing child, ESO $legacy_ver from $legacy_repo"
+helm upgrade --install "$eso_rel" external-secrets --repo "$legacy_repo" --version "$legacy_ver" -n "$eso_ns" --create-namespace \
+  --set installCRDs=true --wait --timeout 5m >/dev/null
+check "[A] one release, at the old version" "$(rel_chart)" "external-secrets-$legacy_ver"
 rotation A
 
-# --- 6. phase B: the installer's component upgrades the same release -------------------------------
-echo "--- phase B: the installer's external-secrets ($ieso_ver) over the same release"
+# --- 8. phase B: the blueprint's init-helm entry is applied (a child updated through the blueprint) ----------
+echo "--- phase B: the blueprint's entry over the existing child"
+blueprint_entry || fail "[B] the blueprint's entry could not upgrade the existing child's ESO"
+check "[B] one release, now at the blueprint's version" "$(rel_chart)" "external-secrets-$eso_ver"
+ready
+served
+serves externalsecrets.external-secrets.io v1 ExternalSecret
+serves secretstores.external-secrets.io v1 SecretStore
+serves webhooks.generators.external-secrets.io v1alpha1 Webhook
+serves passwords.generators.external-secrets.io v1alpha1 Password
+rotation B
+manifest "$work/m-b.yaml"
+
+# --- 9. phase C: the installer's component then upgrades the same release: nothing changes --------------------
+echo "--- phase C: the installer's external-secrets ($ieso_ver) over the same release"
 # What the controller would hit if it called Install: refused before anything is changed.
-if [[ "$ieso_repo" == oci://* ]]; then ichart="${ieso_repo%/}/$ieso_chart"; else ichart="$ieso_chart --repo $ieso_repo"; fi
 # shellcheck disable=SC2086
 if helm install "$eso_rel" $ichart --version "$ieso_ver" -n "$eso_ns" >"$work/plain.out" 2>&1; then
   fail "a plain install under the existing release name was accepted"
 fi
 grep -q "cannot re-use a name that is still in use" "$work/plain.out" || fail "a plain install failed for another reason: $(tail -2 "$work/plain.out")"
 ok "a plain install under the same release name is refused with 'cannot re-use a name' (so the controller's GetRelease-then-Upgrade path is the one that matters)"
-# shellcheck disable=SC2086
-helm upgrade "$eso_rel" $ichart --version "$ieso_ver" -n "$eso_ns" --wait --timeout 5m >/dev/null || fail "the installer's ESO could not upgrade the chart's release in place"
-check "[B] still one release, now at the installer's version" "$(helm -n "$eso_ns" list -o json | jq -r '[.[] | select(.name=="'"$eso_rel"'") | .chart] | join(",")')" "external-secrets-$ieso_ver"
-for d in external-secrets external-secrets-webhook external-secrets-cert-controller; do
-  K -n "$eso_ns" rollout status "deploy/$d" --timeout=180s >/dev/null || fail "[B] deploy/$d is not ready after the upgrade"
-done
-ok "[B] controller, webhook and cert-controller are ready"
-echo "     served versions: webhooks.generators $(crd_versions webhooks.generators.external-secrets.io), externalsecrets $(crd_versions externalsecrets.external-secrets.io)"
-[ -n "$(crd_versions webhooks.generators.external-secrets.io)" ] || fail "[B] the Webhook generator CRD is not served"
-case ",$(crd_versions externalsecrets.external-secrets.io)," in *,v1,*) ok "[B] externalsecrets v1 is served";; *) fail "[B] externalsecrets v1 is not served";; esac
-rotation B
+rev_b="$(helm -n "$eso_ns" history "$eso_rel" -o json | jq 'length')"
+installer_upgrade || fail "[C] the installer's ESO could not upgrade the release"
+manifest "$work/m-c.yaml"
+diff -u "$work/m-b.yaml" "$work/m-c.yaml" >"$work/m-bc.diff" || { head -40 "$work/m-bc.diff"; fail "[C] the installer's upgrade changed the release's manifests"; }
+ok "[C] the installer's upgrade renders exactly the manifests the blueprint's entry did (helm revisions $rev_b to $(helm -n "$eso_ns" history "$eso_rel" -o json | jq 'length'), no content change)"
+check "[C] still one release at the same version" "$(rel_chart)" "external-secrets-$eso_ver"
+ready
+rotation C
 
-# --- 7. phase C: the chart's init-helm entry applied again over the installer's release -------------
-# vcluster re-runs its init-helm entries; this records what that does to a release the installer took over.
-echo "--- phase C: the chart's init-helm entry applied again over the installer's release"
-if helm upgrade --install "$eso_rel" "$eso_name" --repo "$eso_repo" --version "$eso_ver" -n "$eso_ns" "${vals[@]}" --wait --timeout 5m >/dev/null 2>"$work/c.err"; then
-  echo "MEASURED [C] the re-applied init-helm entry now leaves the release at: $(helm -n "$eso_ns" list -o json | jq -r '[.[] | select(.name=="'"$eso_rel"'") | .chart] | join(",")')"
-else
-  echo "MEASURED [C] the re-applied init-helm entry FAILED: $(tail -2 "$work/c.err" | tr '\n' ' ')"
-fi
+# --- 10. phase D: the blueprint's entry is applied again over the installer's release: no oscillation -------
+echo "--- phase D: the blueprint's entry again over the installer's release"
+blueprint_entry || fail "[D] the re-applied blueprint entry failed"
+manifest "$work/m-d.yaml"
+diff -u "$work/m-c.yaml" "$work/m-d.yaml" >"$work/m-cd.diff" || { head -40 "$work/m-cd.diff"; fail "[D] re-applying the blueprint's entry changed the release's manifests"; }
+check "[D] the release stays at the installer's version" "$(rel_chart)" "external-secrets-$ieso_ver"
+ok "[D] a re-apply is a no-op in content"
+ready
+rotation D
 echo "all checks passed"

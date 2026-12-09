@@ -500,7 +500,6 @@ stringData:
         (dict
           "chart" (dict "name" $eso.name "repo" $eso.repo "version" $eso.version)
           "release" (dict "name" "external-secrets" "namespace" $childNs)
-          "values" "installCRDs: true\n"
           "timeout" "10m")
         (dict
           "chart" (dict "name" $kc.name "repo" $kc.repo "version" $kc.version)

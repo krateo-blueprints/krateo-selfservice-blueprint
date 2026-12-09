@@ -33,3 +33,4 @@ render rollout --set childKrateo.blueprintRollout.enabled=true
 render service-desk --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only
 
 python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$schema" "$tmp"/*.yaml
+python3 -I "$(dirname "$0")/check-child-eso-pin.py" "$tmp/installer/installer" chart/values.yaml
