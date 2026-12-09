@@ -278,7 +278,12 @@ for u in zz-a zz-b; do
   expect "$(k get namespaces "tenant-$u" -o jsonpath='{.metadata.labels.krateo\.io/tenant}/{.metadata.labels.krateo\.io/tenant-user}')" "true/$u" "tenant-$u keeps its legacy labels"
   expect "$(k -n "tenant-$u" get rolebindings.rbac.authorization.k8s.io tenant-composition-rolebinding -o jsonpath='{.subjects[0].kind}:{.subjects[0].name}')" "User:$u" "tenant-$u binding is for User:$u"
 done
-expect "$(k -n tenant-zz-a get resourcequotas tenant-quota -o jsonpath='{.spec.hard.requests\.cpu}/{.spec.hard.requests\.memory}/{.spec.hard.pods}/{.spec.hard.persistentvolumeclaims}')" "14/24Gi/100/10" "regenerated quota is the chart's (same size as the legacy one)"
+quota() { k -n "$1" get resourcequotas tenant-quota -o jsonpath='{.spec.hard.requests\.cpu}/{.spec.hard.requests\.memory}/{.spec.hard.pods}/{.spec.hard.persistentvolumeclaims}'; }
+# The chart's size is read from the chart's own values, not written here. tenant-zz-sa is still on the legacy policy, so its quota is the legacy size.
+chart_quota="$(helm show values "$WORK/chart" | python3 -c 'import sys,yaml; h=yaml.safe_load(sys.stdin)["resourceQuota"]["hard"]; print("/".join(str(h[k]) for k in ("requests.cpu","requests.memory","pods","persistentvolumeclaims")))')"
+expect "$(quota tenant-zz-a)" "$chart_quota" "regenerated quota is the chart's values ($chart_quota)"
+expect "$(quota tenant-zz-sa)" "14/24Gi/100/10" "control: a tenant still on the legacy policy keeps the legacy quota"
+[ "$(quota tenant-zz-a)" != "$(quota tenant-zz-sa)" ] && pass "the migration RAISED the quota: legacy $(quota tenant-zz-sa) -> chart $(quota tenant-zz-a)" || fail "the regenerated quota is not different from the legacy one"
 expect "$(k -n tenant-zz-a get limitranges tenant-default-requests -o jsonpath='{.spec.limits[0].defaultRequest.cpu}/{.spec.limits[0].defaultRequest.memory}')" "50m/64Mi" "regenerated LimitRange default request"
 echo "   INFO Role rules, legacy -> chart: $(jq '.rules|length' < <(k -n tenant-zz-a get roles.rbac.authorization.k8s.io tenant-composition-role -o json)) rules now (the chart adds the service-desk rules)"
 
