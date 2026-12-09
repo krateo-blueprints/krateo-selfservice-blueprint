@@ -96,7 +96,8 @@ shared host nodes).
 | `childKrateo.features.coreAgents` | `false` | slim profile — the AI agent fleet does not fit a 4-CPU tenant quota. |
 | `childKrateo.features.specialistAgents` | `false` | same. |
 | `childKrateo.vertexAI.enabled` | `false` | no Vertex in the child. |
-| `childKrateo.exposure.type` | `LoadBalancer` | how the child's browser-facing components are exposed. Only `NodePort` and `LoadBalancer` are valid (installer 0.2.310 rejects `ClusterIP`); on a cloud host vcluster syncs the child Service to the host preserving `type=LoadBalancer`. |
+| `childKrateo.exposure.type` | `LoadBalancer` | how the child's browser-facing components are exposed when the child has no tenant edge (`ingress.domain` empty). `NodePort` or `LoadBalancer`; on a cloud host vcluster syncs the child Service to the host preserving `type=LoadBalancer`. |
+| `childKrateo.exposure.edgeType` | `Gateway` | the installer exposure type used when the child has a tenant edge (`ingress.domain` set). `Gateway` keeps the child's authn, frontend, snowplow and sse-proxy Services `ClusterIP`, so the tenant edge is the only public entry (see [Edge-only exposure](#edge-only-exposure)). |
 
 ## Per-tenant ingress (`childKrateo.ingress.*`)
 
@@ -313,3 +314,18 @@ Two renders of this chart must be byte-identical (no `randAlphaNum`/`uuidv4`/`no
 reaching a manifest), no Helm hooks may render (the CDC ServiceAccount cannot get/delete
 hook Jobs), and no `kind: Job` may render (the zero-Job design). All three are enforced
 in `.github/workflows/lint.yaml`.
+
+## Edge-only exposure
+
+When `childKrateo.ingress.domain` is set, the per-tenant Gateway is the only public entry to a child. The blueprint then passes
+the installer `exposure.type: Gateway` (`childKrateo.exposure.edgeType`) instead of `LoadBalancer`: the installer leaves the
+child's authn, frontend, snowplow and sse-proxy Services `ClusterIP`, so vcluster syncs no `LoadBalancer` Service to the host
+and no extra public address is allocated. The frontend `config.json` URLs are the pinned edge hosts, and with no `gatewayRef`
+the installer emits no HTTPRoutes of its own. With an empty `ingress.domain` there is no edge, so `exposure.type` applies
+unchanged.
+
+Live check after a roll: `CHILD_EXPOSURE_KUBECONFIG=<file> hack/live-check-child-exposure.sh tenant-<owner> --domain <domain> --raw-ips <file>`
+asserts that the only `LoadBalancer` Service is the edge's, the four synced Services are `ClusterIP`, the edge hosts answer 200, and the
+addresses recorded before the roll (one per line) no longer answer. `--expect legacy` is the planted control: it passes on a child that
+still exposes its own `LoadBalancer`s and fails on an edge-only one. `hack/test-live-check-child-exposure.sh` proves both against
+stub Services in CI.

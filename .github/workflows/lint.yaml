@@ -129,6 +129,9 @@ jobs:
       - name: Release asset publisher survives the release-notes race (hack/test-publish-release-assets.sh)
         run: bash hack/test-publish-release-assets.sh
 
+      - name: Edge-exposure live check passes and fails where it should (hack/test-live-check-child-exposure.sh)
+        run: bash hack/test-live-check-child-exposure.sh
+
       - name: Install Helm
         uses: azure/setup-helm@v4
         with:

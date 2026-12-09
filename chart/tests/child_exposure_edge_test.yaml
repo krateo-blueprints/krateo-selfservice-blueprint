@@ -1,0 +1,26 @@
+suite: the child's exposure follows the tenant edge
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: with an edge the installer gets the no-public-Service type
+    set:
+      childKrateo.ingress.domain: cmp.example.test
+      childKrateo.ingress.clusterIssuer: issuer
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^exposure:\n  type: Gateway$"
+  - it: without an edge the configured public type is unchanged
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^exposure:\n  type: LoadBalancer$"

@@ -11,6 +11,13 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-09 — the tenant edge is the only public entry to a child
+
+- With `childKrateo.ingress.domain` set, the child installer now gets `exposure.type: Gateway` (`childKrateo.exposure.edgeType`),
+  so a child's authn, frontend, snowplow and sse-proxy Services stay `ClusterIP` instead of each being synced to the host as
+  a public `LoadBalancer` reachable over plain HTTP, bypassing the edge. Without an edge, `exposure.type` is unchanged. See
+  [Edge-only exposure](./configuration.md#edge-only-exposure).
+
 ## 2026-12-09 — tenant-capacity ships its platform-key contract
 
 - `tenant-capacity/files/platform-keys.yaml` declares the one key the chart reads from `krateo-system/selfservice-platform`
