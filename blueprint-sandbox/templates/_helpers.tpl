@@ -114,3 +114,7 @@ verdict.jobGraceSeconds. Never more than the runner's hard deadline plus the gra
 {{- $calls := mul .Values.verdict.attempts (add .Values.verdict.callTimeoutSeconds .Values.verdict.retrySeconds) -}}
 {{- min (add (max $window $budgets) $calls .Values.verdict.jobGraceSeconds) (add .Values.activeDeadlineSeconds .Values.verdict.jobGraceSeconds) -}}
 {{- end }}
+{{- /* "true" when the runner's TCP 443 rule is owned by the egress policy (real mode and networkPolicy.denyLoadBalancerAddresses), else "". */}}
+{{- define "blueprint-sandbox.denyLB" -}}
+{{- if and (eq .Values.runner.mode "real") .Values.networkPolicy.denyLoadBalancerAddresses -}}true{{- end -}}
+{{- end }}

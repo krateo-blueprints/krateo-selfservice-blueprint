@@ -145,6 +145,10 @@ verdict:
 #                   cloud metadata server) and the cluster's pod, service and node ranges. The runner may reach every
 #                   other address on TCP 443 (anonymous registries), and nothing else.
 #   allowCIDRs      extra destinations the runner may reach on any TCP port, e.g. a plain-HTTP registry of a test.
+#   denyLoadBalancerAddresses  (real mode, default true) keep the runner's TCP 443 rule current with the cluster: a Kyverno
+#                   policy generates NetworkPolicy sandbox-runner-egress, which is egressDenyCIDRs plus every IPv4
+#                   status.loadBalancer.ingress[].ip of every LoadBalancer Service of the cluster as a /32, and the chart
+#                   no longer renders the 443 rule in NetworkPolicy sandbox-runner. false: the static rule only.
 # In real mode the chart refuses to render with apiServerCIDRs or egressDenyCIDRs empty.
 networkPolicy:
   dnsNamespace: kube-system
@@ -155,6 +159,7 @@ networkPolicy:
   apiServerPorts: [443, 6443]
   egressDenyCIDRs: []
   allowCIDRs: []
+  denyLoadBalancerAddresses: true
 
 # What the stub verdict says: pass or fail. The write-back reads it from ConfigMap sandbox-stub-verdict, the one
 # place the telemetry verdict replaces.

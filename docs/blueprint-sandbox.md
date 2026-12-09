@@ -73,7 +73,7 @@ Install it after `blueprint-rollout`, with the same `approverGroups`, `recordNam
 | `podSecurity.enforce`, `.warn` | `baseline`, `restricted` | Pod Security labels of every run namespace |
 | `quota.hard`, `limitRange.*` | pods 20, 4 CPU, 8Gi, no load balancers or node ports, ... | the run's budget |
 | `runner.*`, `stubVerdict` | a curl image, 5 s; `pass` | the stub (see below) |
-| `networkPolicy.*`, `collector.gatewayNamespace` | no addresses; `kube-system`, `k8s-app: kube-dns`; `krateo-system` | real mode: the NetworkPolicies, see [Isolation in real mode](#isolation-in-real-mode). `apiServerCIDRs` and `egressDenyCIDRs` are required in real mode |
+| `networkPolicy.*`, `collector.gatewayNamespace` | no addresses; `kube-system`, `k8s-app: kube-dns`; `krateo-system` | real mode: the NetworkPolicies, see [Isolation in real mode](#isolation-in-real-mode). `apiServerCIDRs` and `egressDenyCIDRs` are required in real mode; `denyLoadBalancerAddresses` (default true) adds the cluster's LoadBalancer addresses to the runner's deny list |
 | `runnerRules` | namespaced kinds, no `escalate`, no `bind`, no `networkpolicies` | the rules of ClusterRole `krateo-sandbox-runner` |
 
 ### What Kyverno must be allowed to do (RBAC)
@@ -476,6 +476,43 @@ label: no ingress; egress to DNS (as above), to `networkPolicy.apiServerCIDRs` o
 in the cluster, the cloud metadata server included; `networkPolicy.allowCIDRs` adds destinations on any TCP port (a test's
 plain-HTTP registry).
 
+**The LoadBalancer addresses of the cluster** (`networkPolicy.denyLoadBalancerAddresses`, default true in real mode). A static
+deny list cannot name the public LoadBalancer addresses a cluster assigns dynamically (one set per tenant, plus the platform's
+own gateway), so a test could reach a tenant's public endpoint on TCP 443. A NetworkPolicy `except` narrows only the `ipBlock`
+it sits in and rules add up, so the addresses have to be in the same `0.0.0.0/0` block as the allow. The chart therefore does
+not render the 443 rule in `sandbox-runner`; the GeneratingPolicy `krateo-sandbox-runner-egress` (fed by the MutatingPolicy below) generates it as its own
+NetworkPolicy, `sandbox-runner-egress` (same pod selector, egress only): TCP 443 to `0.0.0.0/0` except `egressDenyCIDRs`, then
+every IPv4 `status.loadBalancer.ingress[].ip` of every Service of type LoadBalancer in the cluster as a `/32`, sorted and
+without duplicates. DNS, the API server and `allowCIDRs` stay in `sandbox-runner`; moving them was not needed, and two
+NetworkPolicies that select the same pods are the union of their rules.
+
+* *What triggers it.* A generated object is bound to the trigger that first generated it: only that trigger's events update it
+  (measured on Kyverno 1.19.2: a second Service's events ran and changed nothing), so Services cannot be the generating policy's
+  triggers. It has one, the ConfigMap `sandbox-runner-egress-deny` in the sandbox namespace, which carries `egressDenyCIDRs` (a
+  change of values is an update of it) and is where `generateExisting` builds the first copy. A second policy, the
+  MutatingPolicy `krateo-sandbox-runner-egress-trigger` (`mutateExisting`), moves every Service event onto that ConfigMap: a
+  LoadBalancer Service created, updated (its status, where the address is set, is matched as `services/status`), deleted, or
+  changed to another type sets the annotation `krateo.io/lb-addresses` on it to the cluster's sorted, comma-joined LoadBalancer
+  IPs. The value is the content, not a counter or a clock, so an event that changes no address changes nothing. Each update of the ConfigMap rebuilds the
+  whole NetworkPolicy from a fresh list of every Service, so nothing is incremental. `synchronize` is off: the NetworkPolicy is
+  applied server-side to the same object. It is not itself a trigger: a deleted or edited copy is rebuilt at the next Service
+  event or values change, and until then the gate below refuses runs on it.
+* *What it grants.* The background controller gets a namespaced Role for NetworkPolicies and ConfigMaps in the sandbox namespace
+  (writes to ConfigMaps only on `sandbox-runner-egress-deny`, by name), and (with `rbac.aggregateToKyverno`) a read of Services
+  cluster-wide.
+* *Fail closed.* Rules add up, so with the generated NetworkPolicy missing the runner has no TCP 443 egress at all, never more.
+  What could be wrong is a stale one. `krateo-sandbox-run` starts no run (no run namespace, no Job; the request is made again)
+  unless `sandbox-runner-egress` exists and its `0.0.0.0/0` block excepts every CIDR of the ConfigMap's data and every
+  LoadBalancer IP the Services have at that moment (read from the Services, not from the annotation, so a late or missed
+  mutation cannot let a run start on a stale list). There is no sleep or retry in the flow.
+* *Bounded window.* From the moment an address appears in a Service's status to the moment both policies have run (two hops of the background
+  controller's queue, normally seconds), a run that is already going can reach that address on TCP 443; a run that has not
+  started is held back by the gate. The NetworkPolicy is the runner's own, shared by every run, so the update covers the runs that are going as soon as it lands.
+* *Only IPs.* A LoadBalancer that publishes a `hostname` (some clouds do) cannot be put in an `ipBlock`: only IP ingress is
+  covered, and IPv6 ingress is skipped because the block is IPv4. Cluster-internal ranges stay in `egressDenyCIDRs`.
+* *Off.* `denyLoadBalancerAddresses: false` renders the static 443 rule in `sandbox-runner` as before, and none of the above. A
+  `sandbox-runner-egress` the policy generated earlier is not deleted by the chart; delete it by hand.
+
 A cluster whose DNS is answered by a node-local cache (GKE with NodeLocal DNSCache, for one) must set `networkPolicy.dnsCIDRs` to the DNS service address and the cache's link-local address, or no pod of a run resolves a name.
 
 Every address is a value and none has a default, because the right ranges are the cluster's. `apiServerCIDRs` and
@@ -702,6 +739,11 @@ sets it, see [Runner](#runner).
 * `blueprint-sandbox/hack/kind-l2.sh`: the verdict path of real mode on kind, with a stand-in runner image whose `/runner` ends at
   once and the real `/verdict`: the narrow Kyverno grants, the verdict Job, the platform's ClickHouse fixture, the write-back.
   CI job `blueprint-sandbox-verdict-live`.
+* `blueprint-sandbox/hack/kind-egress.sh`: the runner's deny list on kind (Kyverno 3.9.2, blueprint-rollout, this chart in real
+  mode, no runner image): the generated NetworkPolicy, a LoadBalancer Service whose status is set through the status
+  subresource, a second address, a hostname-only ingress, a type change, a delete, a deletion of the
+  NetworkPolicy, a change of values, the run gate, and a planted control (policy deleted, address absent). It proves the object,
+  not the traffic: kind's default CNI enforces no NetworkPolicy. CI job `blueprint-sandbox-egress-kind`.
 * `blueprint-sandbox/hack/kind-l3.sh`: the REAL runner, live. The runner image is built in CI from
   `blueprint-sandbox-runner/Dockerfile` (loaded into kind, never pushed) and installs real test charts that a `registry:2` pod
   serves by digest, with the per-run collector pulled by its pinned digest from ghcr.io, the ClickHouse fixture and the

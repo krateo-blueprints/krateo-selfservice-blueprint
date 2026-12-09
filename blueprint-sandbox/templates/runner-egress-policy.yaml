@@ -1,0 +1,231 @@
+{{- /*
+The runner's TCP 443 rule, kept current with the cluster's LoadBalancer addresses (real mode, networkPolicy.denyLoadBalancerAddresses).
+
+Why a policy. The runner may reach every address on TCP 443 except networkPolicy.egressDenyCIDRs (anonymous registries and
+nothing of the cluster). The cluster's own public LoadBalancer addresses are assigned dynamically, one set per tenant, so no
+static list covers them. A NetworkPolicy `except` narrows only the ipBlock it sits in and rules add up, so the dynamic
+addresses must be in the SAME 0.0.0.0/0 block as the allow: the generated object is the whole TCP 443 rule.
+
+  NetworkPolicy {{ .Values.sandboxNamespace }}/sandbox-runner-egress   egress TCP 443 to 0.0.0.0/0 except
+      networkPolicy.egressDenyCIDRs (from the ConfigMap below), then every IPv4 status.loadBalancer.ingress[].ip of every
+      Service of type LoadBalancer in the cluster as <ip>/32, sorted, so unchanged input is no update.
+
+The rest of the runner's egress (DNS, API server, allowCIDRs) stays in NetworkPolicy sandbox-runner (runner-networkpolicy.yaml).
+
+Two policies and one anchor. A generated object is bound to the trigger that first generated it: only that trigger's events
+update it (measured on Kyverno 1.19.2: a second Service's events ran and changed nothing). With Services as triggers one
+object could never carry all their addresses. So the generating policy has ONE trigger, the ConfigMap
+{{ .Values.sandboxNamespace }}/sandbox-runner-egress-deny, and a second policy moves every Service event onto it:
+
+  Service created, updated (status included) or deleted, or stops being a LoadBalancer
+    -> MutatingPolicy krateo-sandbox-runner-egress-trigger (mutateExisting) sets annotation krateo.io/lb-addresses on the
+       ConfigMap to the sorted, comma-joined LoadBalancer IPs of the whole cluster (content, not a counter or a clock: an
+       event that changes no address changes nothing, so there is no update storm)
+    -> an UPDATE of the ConfigMap
+    -> GeneratingPolicy krateo-sandbox-runner-egress rebuilds the whole NetworkPolicy: the static CIDRs from the ConfigMap's
+       data, the addresses from a fresh list of every Service, so there is no incremental state to drift.
+
+The ConfigMap also carries networkPolicy.egressDenyCIDRs, so a change of values is an event of the same trigger, and
+generateExisting builds the first copy when the policy becomes ready. synchronize is off: the object is applied server-side in place
+(same UID). The generated NetworkPolicy is not a trigger: in a live run a hand edit and a deletion of it started no generation.
+
+Not covered: a LoadBalancer that publishes a hostname instead of an IP (status.loadBalancer.ingress[].hostname) cannot be put
+in an ipBlock; IPv6 ingress is skipped (the block is 0.0.0.0/0). The bounded window: from the moment an address appears in a
+Service's status to the moment both policies have run (two hops of the background controller's queue, normally seconds), a
+runner that is already running can reach that address on TCP 443. A run that has not started is held back (below).
+
+Fail closed. Rules add up, so with the generated policy missing the runner has NO TCP 443 egress, never more. What could be
+wrong is a STALE generated policy. krateo-sandbox-run therefore starts no run (no run namespace, no Job; the request is made
+again) unless sandbox-runner-egress exists and its 0.0.0.0/0 block excepts (a) every CIDR of the ConfigMap's data and (b) every
+LoadBalancer IP the cluster has at that moment, read from the Services themselves, not from the annotation (run-policy.yaml,
+condition runner-egress-deny-list-is-generated). A missed or late mutation therefore cannot let a new run start on a stale list.
+*/}}
+{{- if include "blueprint-sandbox.denyLB" . }}
+{{- $sbx := .Values.sandboxNamespace }}
+{{- $np := "sandbox-runner-egress" }}
+{{- $anchor := "sandbox-runner-egress-deny" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $anchor }}
+  namespace: {{ $sbx }}
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-sandbox
+  annotations:
+    # Set by krateo-sandbox-runner-egress-trigger; present so the patch only has to replace it.
+    krateo.io/lb-addresses: ""
+data:
+  # One CIDR per line: networkPolicy.egressDenyCIDRs.
+  egressDenyCIDRs: |
+{{- range .Values.networkPolicy.egressDenyCIDRs }}
+    {{ . }}
+{{- end }}
+---
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: krateo-sandbox-runner-egress
+  annotations:
+    policies.kyverno.io/title: Sandbox runner egress deny list
+    policies.kyverno.io/description: >-
+      Generates NetworkPolicy {{ $np }}: the runner's TCP 443 rule, except the static deny CIDRs and every LoadBalancer
+      address of the cluster.
+spec:
+  useServerSideApply: true
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $sbx | quote }}
+  matchConditions:
+    - name: is-anchor
+      expression: >-
+        object.?metadata.name.orValue("") == {{ $anchor | quote }}
+  variables:
+    - name: static
+      expression: >-
+        string(dyn(resource.Get("v1", "configmaps", {{ $sbx | quote }}, {{ $anchor | quote }})).data["egressDenyCIDRs"]).split("\n").filter(c, c != "")
+    # Every ingress IP of every LoadBalancer Service, IPv4 only, /32, sorted and without duplicates.
+    - name: addresses
+      expression: >-
+        dyn(resource.List("v1", "services", "")).items
+        .filter(s, s.?spec.type.orValue("") == "LoadBalancer")
+        .map(s, s.?status.loadBalancer.ingress.orValue([]).map(i, string(i.?ip.orValue(""))))
+        .flatten()
+        .filter(ip, ip != "" && !ip.contains(":"))
+        .map(ip, ip + "/32")
+        .sort()
+        .distinct()
+    - name: networkPolicy
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("networking.k8s.io/v1"),
+            "kind": dyn("NetworkPolicy"),
+            "metadata": dyn({"name": dyn({{ $np | quote }}), "namespace": dyn({{ $sbx | quote }}), "labels": dyn({"app.kubernetes.io/part-of": "krateo-blueprint-sandbox"})}),
+            "spec": dyn({
+              "podSelector": dyn({"matchExpressions": dyn([dyn({"key": "krateo.io/sandbox-run-id", "operator": "Exists"})])}),
+              "policyTypes": dyn(["Egress"]),
+              "egress": dyn([dyn({
+                "to": dyn([dyn({"ipBlock": dyn({"cidr": "0.0.0.0/0", "except": dyn(variables.static + variables.addresses)})})]),
+                "ports": dyn([dyn({"protocol": "TCP", "port": dyn(443)})])
+              })])
+            })
+          }
+        ]
+  generate:
+    - expression: 'generator.Apply({{ $sbx | quote }}, variables.networkPolicy)'
+---
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: krateo-sandbox-runner-egress-trigger
+  annotations:
+    policies.kyverno.io/title: Sandbox runner egress trigger
+    policies.kyverno.io/description: >-
+      On every LoadBalancer Service event, sets annotation krateo.io/lb-addresses on ConfigMap {{ $anchor }} to the cluster's
+      LoadBalancer addresses, which is the one trigger of the generating policy.
+spec:
+  failurePolicy: Ignore
+  evaluation:
+    mutateExisting:
+      enabled: true
+    skipBackgroundRequests: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        # services/status: the address is set through the status subresource, which `services` alone does not match.
+        resources: [services, services/status]
+  matchConditions:
+    # The object, or on a delete or a change of type the old one, is a LoadBalancer Service. Optional selects: an absent
+    # oldObject can be an empty object, and has() was observed to drop real Service events.
+    - name: is-load-balancer
+      expression: >-
+        [object, oldObject].filter(o, o != null).exists(o, o.?spec.type.orValue("") == "LoadBalancer")
+  variables:
+    - name: addresses
+      expression: >-
+        dyn(resource.List("v1", "services", "")).items
+        .filter(s, s.?spec.type.orValue("") == "LoadBalancer")
+        .map(s, s.?status.loadBalancer.ingress.orValue([]).map(i, string(i.?ip.orValue(""))))
+        .flatten()
+        .filter(ip, ip != "" && !ip.contains(":"))
+        .sort()
+        .distinct()
+        .join(",")
+  targetMatchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+        resourceNames: [{{ $anchor | quote }}]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $sbx | quote }}
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("krateo.io/lb-addresses"), value: variables.addresses}]
+---
+# Kyverno's background controller reads every Service of the cluster (addresses only matter; a Service holds no secret),
+# writes the one NetworkPolicy and patches the one ConfigMap here. Namespaced, like the verdict grants.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-sandbox-runner-egress
+  namespace: {{ $sbx }}
+rules:
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+  # The one write of the mutating policy: the anchor ConfigMap, by name.
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $anchor | quote }}]
+    verbs: [update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-sandbox-runner-egress
+  namespace: {{ $sbx }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-sandbox-runner-egress
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.backgroundController.name }}
+    namespace: {{ .Values.backgroundController.namespace }}
+{{- if .Values.rbac.aggregateToKyverno }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-sandbox-runner-egress-kyverno-background
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  # Cluster-wide read of Services, for resource.List over every LoadBalancer.
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, watch]
+{{- end }}
+{{- end }}
