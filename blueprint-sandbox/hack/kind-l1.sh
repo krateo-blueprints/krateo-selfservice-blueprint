@@ -103,7 +103,10 @@ k create ns krateo-system >/dev/null 2>&1   # the rollout chart installs into it
 h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout (working tree)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
 k -n krateo-system get cm blueprint-rollout >/dev/null 2>&1 || k -n krateo-system create cm blueprint-rollout >/dev/null
-sbx --set ttl=3h --set runner.sleepSeconds=6 --set teardownSchedule="*/1 * * * *" && pass "blueprint-sandbox (working tree) installed" || { fail "sandbox install"; exit 1; }
+# Teardown is OFF for steps 1-6 and ON again at step 7: teardown deletes a request, and with it the run namespace, as soon as the
+# result is written, on a clock the script does not control. A run namespace that is already terminating is not validated by the
+# API server on DELETE (see step 4), so steps 3-6 would otherwise race the teardown clock.
+sbx --set ttl=3h --set runner.sleepSeconds=6 --set teardownSchedule="0 0 1 1 *" && pass "blueprint-sandbox (working tree) installed, teardown schedule off until step 7" || { fail "sandbox install"; exit 1; }
 # A policy is in force when its webhook refuses what it must, not when its object exists: wait for the first planted refusal
 # of each guard (bounded), and FAIL by name if it never comes. This is the same refusal the later steps assert.
 served() {   # served "<what>" "<expected text>" cmd...
@@ -238,7 +241,21 @@ o=$(k annotate ns team-a krateo.io/tenant-username=alice 2>&1); contains "$o" "a
 o=$(k label ns "$NS" krateo.io/sandbox-run-id=rforged --overwrite 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot change the run id of a run namespace"
 o=$(k label ns "$NS" krateo.io/sandbox-run-id- 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot remove it"
 o=$(k annotate ns "$NS" krateo.io/blueprint=api --overwrite 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot point it at another blueprint"
+expect "$(k get ns "$NS" -o jsonpath='{.metadata.deletionTimestamp}')" "" "the run namespace is not terminating before the delete is attempted (the API server validates only the first DELETE of a namespace)"
 o=$(k delete ns "$NS" 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot delete a run namespace"
+expect "$(k get ns "$NS" -o jsonpath='{.metadata.deletionTimestamp}')" "" "the refused delete left the run namespace alive"
+# The API server skips admission for a DELETE of a namespace that is already terminating (the delete is a no-op: the platform
+# already started it). Pin that behaviour: the DELETE is accepted and changes nothing, and every write that could change a stamp
+# is still refused.
+BG() { k --as=system:serviceaccount:kyverno:kyverno-background-controller "$@"; }
+printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: bp-sbx-held, finalizers: [example.com/hold]}\n' | BG apply -f - >/dev/null
+o=$(k delete ns bp-sbx-held --wait=false 2>&1); contains "$o" "set by the platform only" "a live protected namespace (held by a finalizer) is refused its delete"
+BG delete ns bp-sbx-held --wait=false >/dev/null 2>&1
+expect "$(k get ns bp-sbx-held -o jsonpath='{.status.phase}')" Terminating "the platform's own delete started its termination"
+k delete ns bp-sbx-held --wait=false >/dev/null 2>&1 && pass "a DELETE of an already-terminating namespace is accepted by the API server without admission (a no-op)" || fail "a DELETE of a terminating namespace was refused"
+o=$(k label ns bp-sbx-held krateo.io/sandbox-run-id=rforged 2>&1); contains "$o" "set by the platform only" "a terminating protected namespace still refuses stamp changes"
+BG patch ns bp-sbx-held --type merge -p '{"metadata":{"finalizers":null}}' >/dev/null 2>&1
+waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX get ns bp-sbx-held" && pass "the held namespace is gone" || fail "the held namespace stayed"
 o=$(A label ns "$NS" krateo.io/sandbox-run-id=rforged --overwrite 2>&1); contains "$o" "forbidden" "an approver cannot touch a namespace at all (RBAC)"
 expect "$(k get ns "$NS" -o jsonpath='{.metadata.labels.krateo\.io/sandbox-run-id}')" "$RID" "the stamp is unchanged after every attempt"
 k delete ns team-a >/dev/null 2>&1 && pass "an ordinary namespace is deleted as usual" || fail "an ordinary namespace could not be deleted"
@@ -270,6 +287,7 @@ o=$(B -n krateo-blueprint-records patch cm blueprint-record-web-fail --type merg
 o=$(B -n krateo-blueprint-records patch cm blueprint-record-web --type merge -p "$APP" 2>&1); contains "$o" "patched" "a second admin approves web after the Passed write (the record guard reads last-test)"
 
 step "7. Teardown leaves nothing (request, run namespaces, Jobs, pods)"
+sbx --set ttl=3h --set runner.sleepSeconds=6 --set teardownSchedule="*/1 * * * *" && pass "teardown schedule on (every minute)" || fail "upgrade"
 waitFor 120 eq 0 bash -c "kubectl --kubeconfig $KC --context $CTX -n krateo-sandbox get cm -o name | grep -c 'configmap/run-'" && pass "every request was deleted once its result was written" || fail "a request is still there: $(k -n krateo-sandbox get cm -o name | grep 'configmap/run-' | tr '\n' ' ')"
 waitFor 60 eq 0 runs_left && pass "no run namespace is left" || fail "run namespaces left: $(k get ns -o name | grep bp-sbx- | tr '\n' ' ')"
 waitFor 90 eq 0 bash -c "kubectl --kubeconfig $KC --context $CTX -n krateo-sandbox get job,pod -o name | wc -l | tr -d ' '" && pass "no runner Job or pod is left" || fail "left: $(k -n krateo-sandbox get job,pod -o name | tr '\n' ' ')"
