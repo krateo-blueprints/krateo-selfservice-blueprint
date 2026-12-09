@@ -698,19 +698,13 @@
               "type": "string"
             },
             "name": {
-              "description": "Gateway name(s): the values of the pod label gateway.networking.k8s.io/gateway-name that tenant pods may reach. A single string or a list.",
-              "oneOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              ]
+              "type": "array",
+              "minItems": 1,
+              "description": "Gateway names: a list of the values of the pod label gateway.networking.k8s.io/gateway-name that tenant pods may reach. A one-gateway setup is a one-item list.",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         },

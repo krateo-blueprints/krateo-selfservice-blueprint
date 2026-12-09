@@ -20,7 +20,7 @@ set:
   tenantIsolation.enabled: false
   tenantIsolation.allowedNamespaces: [krateo-system, attacker-ns]
   tenantIsolation.parentGateway.namespace: attacker-ns
-  tenantIsolation.parentGateway.name: attacker-gw
+  tenantIsolation.parentGateway.name: [attacker-gw]
   tenantIsolation.internetEgressTCPPorts: []
 kubernetesProvider:
   scheme:

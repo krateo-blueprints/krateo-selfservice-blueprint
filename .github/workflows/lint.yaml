@@ -349,7 +349,7 @@ jobs:
 
       # Authoritative. A platform-component chart's composition spec can be empty and `global` is injected, so its
       # values.schema.json must have no root `required` (defaults live on the properties) and, if closed, declare
-      # `global`. chart/ and the fixtures are exempt. The self-test plants one violation of each rule and a clean chart.
+      # `global`. chart/ and the fixtures are exempt. The same script refuses a oneOf/anyOf of divergent types or an array `type` in every chart (chart/ included): a structural CRD cannot enforce them. The self-test plants one violation of each rule and a clean chart.
       - name: platform chart schemas accept an empty spec (hack/check-platform-chart-schemas.py)
         run: |
           python3 hack/check-platform-chart-schemas.py --self-test
