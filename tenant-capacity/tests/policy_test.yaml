@@ -79,12 +79,11 @@ tests:
           path: spec.validations[1].messageExpression
           pattern: '^"the platform is at capacity: " \+ string\(variables.count\) \+ " of " \+ string\(variables.limit\) \+ " Krateo instances are running. Ask a platform admin for room, or delete one of yours."$'
 
-  - it: follows a relocated platform ConfigMap
+  - it: follows a relocated platform ConfigMap (namespace and name; the key stays declared)
     set:
       platformConfig:
         namespace: platform-config
         name: caps
-        key: children
     asserts:
       - contains:
           path: spec.variables
@@ -93,7 +92,23 @@ tests:
             expression: dyn(resource.Get("v1", "configmaps", "platform-config", "caps"))
       - matchRegex:
           path: spec.variables[?(@.name == "capped")].expression
-          pattern: '"children" in variables.config.data'
+          pattern: '"max-children" in variables.config.data'
       - matchRegex:
           path: spec.validations[0].message
-          pattern: platform-config/caps key children
+          pattern: platform-config/caps key max-children
+
+  - it: renders at the default key, which files/platform-keys.yaml declares
+    asserts:
+      - hasDocuments:
+          count: 1
+      - matchRegex:
+          path: spec.validations[0].message
+          pattern: key max-children is not a positive integer
+
+  - it: refuses to render a key that files/platform-keys.yaml does not declare
+    set:
+      platformConfig:
+        key: undeclared-key
+    asserts:
+      - failedTemplate:
+          errorMessage: selfservice-platform key "undeclared-key" is read by the chart but not declared in files/platform-keys.yaml

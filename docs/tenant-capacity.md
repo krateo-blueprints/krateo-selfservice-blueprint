@@ -106,8 +106,16 @@ its admission controller's role aggregation enabled (the chart default).
 helm install tenant-capacity oci://ghcr.io/krateo-blueprints/charts/tenant-capacity --version <tag>
 ```
 
-To relocate the ConfigMap or rename the key, set `platformConfig.{namespace,name,key}`.
-The values schema rejects unknown fields.
+To relocate the ConfigMap, set `platformConfig.{namespace,name}`. The values schema rejects unknown fields.
+
+### Platform contract
+
+`tenant-capacity/files/platform-keys.yaml` lists every key this chart reads from the platform ConfigMap
+(today only `max-children`, type `number`: a decimal integer string of 1 to 9 digits, read at admission by the
+policy). It is packaged with the chart, so a platform installer can read it at the chart version it pins. The chart
+cannot fall behind it: `platformConfig.key` must be declared there, or the render fails with
+`selfservice-platform key "<key>" is read by the chart but not declared in files/platform-keys.yaml`. Renaming the
+key therefore means declaring the new name in that file first.
 
 ## Verified
 

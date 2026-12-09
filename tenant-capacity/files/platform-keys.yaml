@@ -1,0 +1,16 @@
+# Every key this chart reads from the platform's ConfigMap krateo-system/selfservice-platform.
+#
+# The chart reads that ConfigMap only at admission time, in the Kyverno policy templates/policy.yaml,
+# and only through tenant-capacity.platformKey, which refuses to render a key not listed here, so this
+# file cannot fall behind the templates. A platform installer that owns the ConfigMap can read this
+# file at the chart version it pins, as the contract for which keys this chart consumes.
+#
+# type: what the value must look like (every ConfigMap value is a string); the policy checks it where
+# it is used.
+#
+# max-children is a decimal integer string of 1 to 9 digits with no leading zero (the policy matches
+# ^[1-9][0-9]{0,8}$); any other value, including "0" and "", makes every new instance refused. The type
+# vocabulary has no integer, so it is declared as number, as the llm-budget pattern does in the
+# composition chart's contract. number is looser than the policy, which stays the authority.
+keys:
+  max-children: {type: number}

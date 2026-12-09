@@ -11,6 +11,13 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-09 — tenant-capacity ships its platform-key contract
+
+- `tenant-capacity/files/platform-keys.yaml` declares the one key the chart reads from `krateo-system/selfservice-platform`
+  (`max-children`), in the format of the composition chart's contract. The chart refuses to render if `platformConfig.key` is not
+  declared there, so the file cannot fall behind the policy. Relocating the key now needs the new name declared first; the
+  namespace and name stay free. No consumer reads the file yet. See [tenant-capacity](./tenant-capacity.md#platform-contract).
+
 ## 2026-12-08 — user-layouts and tenant-onboarding render their objects at defaults
 
 - Both charts defaulted to `enabled: false` and then rendered nothing and exited 0. The installer installs a chart only when its
