@@ -24,12 +24,15 @@ tests:
     asserts:
       - lengthEqual:
           path: rules
-          count: 7
+          count: 8
       - equal:
           path: rules[0].verbs
           value: [get, list, watch]
       - equal:
           path: rules[6].verbs
+          value: [get, list, watch]
+      - equal:
+          path: rules[7].verbs
           value: [get, list, watch]
 
   - it: covers exactly the kinds a SelfserviceKrateo composition manages, and no Secrets
@@ -86,6 +89,39 @@ tests:
       - notContains:
           path: rules
           content: {apiGroups: [""], resources: [pods/exec], verbs: [get, list, watch]}
+
+  - it: lets a tenant read core events, read-only, and not events.k8s.io, with the seven prior rules unchanged
+    asserts:
+      - equal:
+          path: rules[7]
+          value: {apiGroups: [""], resources: [events], verbs: [get, list, watch]}
+      - notContains:
+          path: rules
+          content: {apiGroups: [events.k8s.io], resources: [events], verbs: [get, list, watch]}
+      - notContains:
+          path: rules
+          content: {apiGroups: [""], resources: [events], verbs: [get, list, watch, create]}
+      - equal:
+          path: rules[0]
+          value: {apiGroups: [""], resources: [services], verbs: [get, list, watch]}
+      - equal:
+          path: rules[1]
+          value: {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+      - equal:
+          path: rules[2]
+          value: {apiGroups: [cert-manager.io], resources: [certificates], verbs: [get, list, watch]}
+      - equal:
+          path: rules[3]
+          value: {apiGroups: [gateway.networking.k8s.io], resources: [gateways, httproutes], verbs: [get, list, watch]}
+      - equal:
+          path: rules[4]
+          value: {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch]}
+      - equal:
+          path: rules[5]
+          value: {apiGroups: [observability.krateo.io], resources: [alerts], verbs: [get, list, watch]}
+      - equal:
+          path: rules[6]
+          value: {apiGroups: [audit.krateo.io], resources: [auditrecords], verbs: [get, list, watch]}
 
   - it: no rendered rule grants Secrets or a write verb
     asserts:

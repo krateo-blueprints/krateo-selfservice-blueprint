@@ -78,6 +78,12 @@ Curated history; release notes live in GitHub Releases.
   one-shot check that the portal stage returns one HTTPRoute, made right after the "not ready" poll,
   had the same shape and now polls first too. Checks on stable state are unchanged.
 
+## 2026-12-09 — tenants read the core events of their own namespace
+
+- `tenant-access` adds `events` (core group only, not `events.k8s.io`; get/list/watch) to its capability, so a
+  tenant can see why a pod or route of its composition is not ready. Same mechanism: a namespaced RoleBinding
+  per tenant namespace, no ClusterRoleBinding.
+
 ## 2026-12-09 — tenants read the pods of their own namespace
 
 - `tenant-access` adds `pods` (core group, get/list/watch) to its capability. The portal evaluates
