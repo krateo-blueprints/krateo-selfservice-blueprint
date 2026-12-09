@@ -95,7 +95,7 @@ spec:
       expression: >-
         [object, oldObject].filter(o, o != null).exists(o,
         o.?spec.type.orValue("") == "LoadBalancer"
-        || (o.?metadata.namespace.orValue("") == {{ $sbx | quote }} && o.?metadata.name.orValue("") == {{ $anchor | quote }})
+        || (o.?metadata.namespace.orValue("") == {{ $sbx | quote }} && o.?metadata.name.orValue("") == {{ $anchor | quote }}))
   variables:
     - name: static
       expression: >-
