@@ -227,13 +227,13 @@ k create ns clickhouse-fixture >/dev/null
 k -n clickhouse-fixture create cm fixture-users --from-file=sandbox-reader.yaml="$FIXTURE_DIR/users.d/sandbox-reader.yaml" >/dev/null
 k -n clickhouse-fixture create cm fixture-config --from-file=sandbox-verdict.yaml="$FIXTURE_DIR/config.d/sandbox-verdict.yaml" >/dev/null
 PW="$(openssl rand -hex 16)"; echo "::add-mask::${PW}"
-# The stand-in gateway's ClickHouse login: INSERT on the three metric tables, nothing else. Only its SHA-256 reaches ClickHouse.
+# The stand-in gateway's ClickHouse login: INSERT and SELECT on the three metric tables, nothing else. Only its SHA-256 reaches ClickHouse.
 GWPW="$(openssl rand -hex 16)"; echo "::add-mask::${GWPW}"
 cat > "$S/gateway-writer.yaml" <<'YAML'
 users:
   gateway-writer:
     grants:
-    - query: GRANT INSERT ON default.otel_metrics_gauge, INSERT ON default.otel_metrics_sum, INSERT ON default.otel_metrics_histogram
+    - query: GRANT SELECT ON default.otel_metrics_gauge, SELECT ON default.otel_metrics_sum, SELECT ON default.otel_metrics_histogram, INSERT ON default.otel_metrics_gauge, INSERT ON default.otel_metrics_sum, INSERT ON default.otel_metrics_histogram
     networks:
       ip: '::/0'
     password_sha256_hex:
@@ -419,7 +419,7 @@ expect "$(k -n $VNS get cm "sandbox-verdict-${R[ladapt]}" -o jsonpath='{.data.ve
 step "8b. Passed with nothing planted: the fixture's own emitter, the per-run collector, the stand-in gateway, ClickHouse, the verdict"
 M=contract-fixture-metered; MR=${R[$M]}
 waitFor 300 filled lt $M; L=$(lt $M)
-case "$L" in "Passed;$MR;20"*Z) pass "$M.last-test = $L (a full Passed, not install-only)";; *) fail "$M.last-test = '$L'"; diag $M "$MR"; k -n krateo-system logs deploy/krateo-otel-gateway --tail=40 2>&1 | cut -c1-300 | sed 's/^/      gateway: /';; esac
+case "$L" in "Passed;$MR;20"*Z) pass "$M.last-test = $L (a full Passed, not install-only)";; *) fail "$M.last-test = '$L'"; diag $M "$MR"; k -n krateo-system logs deploy/krateo-otel-gateway --tail=200 2>&1 | grep -E 'failed|error|rror' | sed 's/{"resource": {[^}]*}, //' | cut -c1-900 | sort -u | head -6 | sed 's/^/      gateway: /'; k -n clickhouse-fixture logs deploy/clickhouse-fixture --tail=400 2>&1 | grep -iE 'gateway-writer|exception|denied' | cut -c1-500 | tail -6 | sed 's/^/      clickhouse: /';; esac
 expect "$(rollout $M.tested-digest)" "$D_meter" "$M.tested-digest is the chart digest"
 expect "$(k -n $VNS get cm "sandbox-verdict-$MR" -o jsonpath='{.data.verdict}' 2>/dev/null)" pass "$M: the result ConfigMap says pass"
 CHQ() { k -n clickhouse-fixture exec deploy/clickhouse-fixture -- clickhouse-client --query "$1" 2>/dev/null; }
