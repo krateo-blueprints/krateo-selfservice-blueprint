@@ -73,6 +73,28 @@ jobs:
           export SCRATCH="$(mktemp -d)"
           bash blueprint-rollout/hack/kind-scope.sh
 
+  # Tenant isolation, live (tenant-access/hack/kind-live.sh): on a disposable kind cluster that the script creates and
+  # deletes, the real tenant-access ClusterRole bound per tenant namespace, and the API server's own SubjectAccessReview
+  # answers. A tenant reads its own namespace (pods, events), never another tenant's, never cluster-wide, never Secrets,
+  # pod logs/exec, writes, or events.k8s.io, and no ClusterRoleBinding names a tenant. A change that widens tenant access
+  # fails here. Needs only kind, kubectl, helm and jq (all on the runner).
+  tenant-access-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Tenant isolation live run (tenant-access/hack/kind-live.sh)
+        run: bash tenant-access/hack/kind-live.sh
+
   # The verdict path of real mode, live (blueprint-sandbox/hack/kind-l2.sh): the narrow Kyverno grants, the verdict Job in its
   # own namespace, the platform's ClickHouse fixture (pinned by commit, as in blueprint-sandbox-runner.yaml) in the cluster, and
   # the Passed, Failed (with a reason) and Passed (install-only) results. The runner image is a CI-built stand-in that is never
