@@ -1,0 +1,11 @@
+apiVersion: v2
+name: contract-fixture-bad-contract
+description: "A minimal chart that breaks the blueprint contract: its descriptor has no ticketing queue (rule ticketing-queue). Its Deployment becomes Ready. Test fixture for blueprint-contract and blueprint-sandbox conformance tests; not for production."
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - test-fixture
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

@@ -70,6 +70,7 @@ lt() { rollout "$1.last-test"; }
 
 # mkchart NAME KIND: a test chart whose Chart.yaml name is NAME. KIND ok (a Deployment that becomes Ready), badimage (a
 # Deployment whose image is never pullable) or clusterrole (a Deployment and a ClusterRole).
+# The contract fixtures are charts of this repository (contract-fixture-*), packaged by fixturechart below.
 mkchart() {
   local d="$S/charts/$1"; mkdir -p "$d/templates"
   printf 'apiVersion: v2\nname: %s\nversion: 1.0.0\ntype: application\n' "$1" > "$d/Chart.yaml"
@@ -90,31 +91,6 @@ spec:
       containers:
         - {name: main, image: {{ .Values.image | quote }}}
 YAML
-  case "$2" in contract-ok|contract-noqueue)
-    # The blueprint's descriptor, as the blueprint-contract chart's rules read it: a ConfigMap <release>-blueprint-descriptor
-    # labelled krateo.io/blueprint-descriptor, data key blueprintContract.yaml. contract-noqueue has no ticketing queue.
-    local queue='routing: {queue: demo-support}'; [ "$2" = contract-ok ] || queue='routing: {}'
-    cat > "$d/templates/descriptor.yaml" <<YAML
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ .Release.Name }}-blueprint-descriptor
-  labels: {krateo.io/blueprint-descriptor: "true", app.kubernetes.io/instance: {{ .Release.Name }}}
-data:
-  blueprintContract.yaml: |
-    version: v2
-    blueprint: {name: $1, displayName: $1}
-    identity: {keycloak: {client: {clientId: $1}, groupsMapper: {claim: groups}}}
-    roleMapping: [{cmpRole: read-only, nativeRole: reader}, {cmpRole: provision, nativeRole: member}]
-    capabilities: [{name: view, aggregateTo: [read-only, operator]}, {name: provision, aggregateTo: [operator, tenant-admin]}]
-    sso: {type: none}
-    usage: {interval: 5m, metrics: [{name: demo.instances, unit: "{instance}", kind: gauge}]}
-    health: {interval: 1m, source: {type: endpoint, endpoint: "https://demo.example.com/health"}}
-    tagging: {mode: native}
-    ticketing: {category: demo, $queue}
-YAML
-    ;;
-  esac
   if [ "$2" = clusterrole ]; then
     cat > "$d/templates/clusterrole.yaml" <<'YAML'
 apiVersion: rbac.authorization.k8s.io/v1
@@ -123,6 +99,12 @@ metadata: {name: {{ .Release.Name }}-role, labels: {app.kubernetes.io/instance: 
 rules: [{apiGroups: [""], resources: [configmaps], verbs: [get]}]
 YAML
   fi
+  helm package "$d" -d "$S/pkg" >/dev/null
+}
+# fixturechart NAME: package the repository's chart NAME (a contract-fixture-* chart) as version 1.0.0, the version every record here names.
+fixturechart() {
+  local d="$S/charts/$1"; rm -rf "$d"; mkdir -p "$S/charts"
+  cp -R "$HERE/../$1" "$d" && sed -i.bak 's/CHART_VERSION/1.0.0/' "$d/Chart.yaml" && rm -f "$d/Chart.yaml.bak" || return 1
   helm package "$d" -d "$S/pkg" >/dev/null
 }
 # push NAME: push the packaged chart to the in-cluster registry through the port-forward, print its manifest digest. Every chart
@@ -442,8 +424,8 @@ h upgrade --install blueprint-contract "$S/contract" -n kyverno --set record.ena
 cready() { [ "$(k get validatingpolicy krateo-blueprint-descriptor-sandbox -o jsonpath='{.status.conditionStatus.ready}')" = true ]; }
 waitFor 60 cready && pass "the sandbox contract policy is ready" || fail "the sandbox contract policy is not ready"; sleep 20
 declare -A DG
-mkchart cgood contract-ok; mkchart cbad contract-noqueue; mkchart cnone ok
-for n in cgood cbad cnone; do
+fixturechart contract-fixture-conforming; fixturechart contract-fixture-bad-contract; mkchart cnone ok
+for n in contract-fixture-conforming contract-fixture-bad-contract cnone; do
   D=$(push "$n"); [[ "$D" =~ ^sha256:[0-9a-f]{64}$ ]] && pass "$n is in the registry" || { fail "push of $n gave '$D'"; exit 1; }
   record "$n" "$D" "" ""
   A -n krateo-blueprint-records patch cm "blueprint-record-$n" --type merge -p '{"data":{"contract.version":"v2"}}' >/dev/null && pass "blueprint-record-$n opted in (contract.version v2)"
@@ -452,19 +434,19 @@ for n in cgood cbad cnone; do
   expect "$(k get ns "bp-sbx-$RID" -o jsonpath='{.metadata.labels.krateo\.io/contract-version}' 2>/dev/null)" v2 "$n: the run namespace carries the contract stamp"
 done
 
-poll cgood cbad cnone & POLLER2=$!
+poll contract-fixture-conforming contract-fixture-bad-contract cnone & POLLER2=$!
 
 step "13a. A descriptor that breaks a rule: Kyverno refuses it, the real runner reports install:contract:<rule id>"
-waitFor 300 filled lt cbad; L=$(lt cbad)
-case "$L" in "Failed;${R[cbad]};20"*"Z;install:contract:ticketing-queue") pass "cbad.last-test = $L";; *) fail "cbad.last-test = '$L'"; diag cbad "${R[cbad]}";; esac
-expect "$(rolloutHas cbad.tested-contract)/$(rollout cbad.tested-contract)" "yes/" "cbad.tested-contract is written, empty: a stamped run that failed proves nothing"
-contains "$(cat "$S/runner-cbad.log" 2>/dev/null)" "blueprint-contract[ticketing-queue]" "the runner's log carries the policy's refusal"
+waitFor 300 filled lt contract-fixture-bad-contract; L=$(lt contract-fixture-bad-contract)
+case "$L" in "Failed;${R[contract-fixture-bad-contract]};20"*"Z;install:contract:ticketing-queue") pass "contract-fixture-bad-contract.last-test = $L";; *) fail "contract-fixture-bad-contract.last-test = '$L'"; diag contract-fixture-bad-contract "${R[contract-fixture-bad-contract]}";; esac
+expect "$(rolloutHas contract-fixture-bad-contract.tested-contract)/$(rollout contract-fixture-bad-contract.tested-contract)" "yes/" "contract-fixture-bad-contract.tested-contract is written, empty: a stamped run that failed proves nothing"
+contains "$(cat "$S/runner-contract-fixture-bad-contract.log" 2>/dev/null)" "blueprint-contract[ticketing-queue]" "the runner's log carries the policy's refusal"
 
 step "13b. A conforming descriptor: Passed (install-only) and tested-contract v2 in the same write"
-waitFor 300 filled lt cgood; L=$(lt cgood)
-case "$L" in "Passed (install-only);${R[cgood]};20"*Z) pass "cgood.last-test = $L";; *) fail "cgood.last-test = '$L'"; diag cgood "${R[cgood]}";; esac
-expect "$(rollout cgood.tested-digest)" "${DG[cgood]}" "cgood.tested-digest is the chart digest"
-expect "$(rollout cgood.tested-contract)" v2 "cgood.tested-contract = v2"
+waitFor 300 filled lt contract-fixture-conforming; L=$(lt contract-fixture-conforming)
+case "$L" in "Passed (install-only);${R[contract-fixture-conforming]};20"*Z) pass "contract-fixture-conforming.last-test = $L";; *) fail "contract-fixture-conforming.last-test = '$L'"; diag contract-fixture-conforming "${R[contract-fixture-conforming]}";; esac
+expect "$(rollout contract-fixture-conforming.tested-digest)" "${DG[contract-fixture-conforming]}" "contract-fixture-conforming.tested-digest is the chart digest"
+expect "$(rollout contract-fixture-conforming.tested-contract)" v2 "contract-fixture-conforming.tested-contract = v2"
 
 step "13c. An opted-in blueprint that renders no descriptor"
 waitFor 300 filled lt cnone; L=$(lt cnone)
@@ -473,7 +455,7 @@ expect "$(rolloutHas cnone.tested-contract)/$(rollout cnone.tested-contract)" "y
 expect "$(rolloutHas lpass.tested-contract)" no "a blueprint that has not opted in (lpass, an earlier run) has no tested-contract at all"
 
 step "13d. Teardown of the three contract runs"
-for n in cbad cgood cnone; do
+for n in contract-fixture-bad-contract contract-fixture-conforming cnone; do
   r=${R[$n]}
   waitFor 150 gone "bp-sbx-$r" && pass "$n: the run namespace bp-sbx-$r is gone" || fail "$n: the run namespace bp-sbx-$r still exists"
   waitFor 60 nojobs "$r"
