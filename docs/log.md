@@ -11,6 +11,14 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-09 — selfservice-status takes the Vcluster version from one value
+
+- The `vcluster` stage hardcoded `composition.krateo.io/v0-36-0` in its path, a second literal beside the one
+  `chart/templates/vcluster.yaml` emits, so a bump of one silently broke the readiness stage. The version is now the
+  value `vclusterCompositionVersion` (schema-checked), and `hack/check-vcluster-version.sh` in lint fails when it
+  differs from the emitted apiVersion or when the template regains a literal. It stays static because core-provider
+  enumerates the read set before any composition exists. See `child-readiness.md`.
+
 ## 2026-12-09 — child-readiness live test waits for converging state
 
 - The kind test asserted "every synced pod has a Ready condition" once, right after the three pods
