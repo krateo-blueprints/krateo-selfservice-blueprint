@@ -369,6 +369,8 @@ check "3. the Vcluster CR carries krateo.io/composition-id = the composition's u
 state_none() { stages | jq -e --arg vc "$vc" '.vcluster.name == $vc and .childPods.ready == false and (.childPods.components | to_entries | all(.value == "Missing"))' >/dev/null; }
 poll "4a. not ready: vcluster found, no child pod yet (all three Missing)" 300 state_none
 stages | jq -c '{vcluster, childPods}'
+portal_one_route() { [ "$(stages | jq -r '.portal.items | length')" = 1 ]; }
+poll "4a. the portal stage is intact (one HTTPRoute of this composition appears)" 300 portal_one_route
 check "4a. the portal stage is intact (one HTTPRoute of this composition)" "$(stages | jq -r '.portal.items | length')" 1
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -380,7 +382,11 @@ host_pods | jq -c '[.items[] | {n: .metadata.labels["app.kubernetes.io/name"], p
 # positive counterpart of the managed-by selector: a different release name selects nothing
 check "3. planted control: another managed-by value selects no pod" \
   "$(K -n "$tenant" get pods -l 'vcluster.loft.sh/managed-by=nobody' -o json | jq '.items | length')" 0
-check "3. every synced pod has a Ready condition" "$(host_pods | jq '[.items[] | select(([.status.conditions[]? | .type] | index("Ready")) == null)] | length')" 0
+# A freshly synced host pod reports its conditions a moment after it appears: wait for them, then assert.
+pods_without_ready() { host_pods | jq '[.items[] | select(([.status.conditions[]? | .type] | index("Ready")) == null)] | length'; }
+every_pod_has_ready() { [ "$(pods_without_ready)" = 0 ]; }
+poll "3. every synced pod reports a Ready condition (any status)" 300 every_pod_has_ready
+check "3. every synced pod has a Ready condition" "$(pods_without_ready)" 0
 
 # live equality of snowplow's childPods with jq over the same pods
 live_equal() {
