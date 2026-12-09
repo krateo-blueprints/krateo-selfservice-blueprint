@@ -82,6 +82,20 @@ diag() {   # what Kyverno and the Jobs said, when a step fails
   echo "      --- diag: verdict Job ---"; k -n $VNS describe jobs 2>&1 | tail -30 | sed 's/^/      /'
 }
 
+# A rolled-out Deployment is not a serving webhook: wait until Kyverno's policy-validation webhook answers the exact path
+# the first policy install takes, a server-side dry run of a minimal valid ValidatingPolicy (bounded, 180s).
+policy_probe() {
+  cat <<YAML | k apply --dry-run=server -f - 2>&1
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata: {name: readiness-probe}
+spec:
+  validationActions: [Audit]
+  matchConstraints: {resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [configmaps]}]}
+  validations: [{expression: "true", message: "probe"}]
+YAML
+}
+
 step "0. The cluster, Kyverno 3.9.2, blueprint-rollout 0.2.89, the stand-in image"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
 kind load docker-image "$STANDIN_IMAGE" --name "$NAME" > "$S/load.log" 2>&1 && pass "stand-in image $STANDIN_IMAGE loaded into the cluster" || { tail -3 "$S/load.log"; fail "image load"; exit 1; }
@@ -90,6 +104,7 @@ h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2
 for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do
   k -n kyverno rollout status "deployment/$d" --timeout=180s >/dev/null 2>&1 && pass "$d is rolled out" || { fail "$d did not roll out"; exit 1; }
 done
+waitFor 90 policy_probe && pass "Kyverno policy webhook answers" || { fail "the Kyverno policy-validation webhook did not answer within 180s: $(policy_probe | head -c 300)"; exit 1; }
 h upgrade --install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-rollout --version 0.2.89 -n kyverno --wait > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout 0.2.89" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
 k create ns krateo-system >/dev/null 2>&1; k -n krateo-system create cm blueprint-rollout >/dev/null

@@ -42,6 +42,21 @@ SK=selfservicekrateoes.composition.krateo.io
 
 step "install Kyverno ${KYVERNO_CHART_VERSION}, the test CRD and the chart"
 h upgrade --install kyverno kyverno --repo "$KYVERNO_REPO" --version "$KYVERNO_CHART_VERSION" --namespace kyverno --create-namespace --wait --timeout 10m >/dev/null
+# A rolled-out Deployment is not a serving webhook: wait until the policy-validation webhook answers a server-side dry run
+# of a minimal valid ValidatingPolicy, the path the policy install takes next.
+kyverno_policy_webhook() {
+  k apply --dry-run=server -f - >/dev/null 2>&1 <<'YAML'
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata: {name: readiness-probe}
+spec:
+  validationActions: [Audit]
+  matchConstraints: {resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [configmaps]}]}
+  validations: [{expression: "true", message: "probe"}]
+YAML
+}
+eventually 180 kyverno_policy_webhook || die "the Kyverno policy-validation webhook did not answer within 180s"
+ok "Kyverno policy webhook answers"
 k apply -f - >/dev/null <<'YAML'
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition

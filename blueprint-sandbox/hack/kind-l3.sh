@@ -172,6 +172,20 @@ diag() {   # diag NAME RID: what the runner, the Jobs and Kyverno said
   k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=2000 2>&1 | grep -iE 'forbidden|cannot (list|watch|get|create)|failed to (list|watch)|krateo-sandbox-run|krateo-sandbox-writeback' | tail -15 | cut -c1-400 | sed 's/^/      /'
 }
 
+# A rolled-out Deployment is not a serving webhook: wait until Kyverno's policy-validation webhook answers the exact path
+# the first policy install takes, a server-side dry run of a minimal valid ValidatingPolicy (bounded, 180s).
+policy_probe() {
+  cat <<YAML | k apply --dry-run=server -f - 2>&1
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata: {name: readiness-probe}
+spec:
+  validationActions: [Audit]
+  matchConstraints: {resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [configmaps]}]}
+  validations: [{expression: "true", message: "probe"}]
+YAML
+}
+
 step "0. The cluster, Kyverno 3.9.2, blueprint-rollout (working tree), the real runner image"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
 kind load docker-image "$RUNNER_IMAGE" --name "$NAME" > "$S/load.log" 2>&1 && pass "runner image $RUNNER_IMAGE loaded into the cluster" || { tail -3 "$S/load.log"; fail "image load"; exit 1; }
@@ -180,6 +194,7 @@ h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2
 for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do
   k -n kyverno rollout status "deployment/$d" --timeout=180s >/dev/null 2>&1 && pass "$d is rolled out" || { fail "$d did not roll out"; exit 1; }
 done
+waitFor 90 policy_probe && pass "Kyverno policy webhook answers" || { fail "the Kyverno policy-validation webhook did not answer within 180s: $(policy_probe | head -c 300)"; exit 1; }
 k create ns krateo-system >/dev/null 2>&1   # the rollout chart installs into it and does not create it
 h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout (working tree)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
