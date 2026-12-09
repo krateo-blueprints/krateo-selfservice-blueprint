@@ -126,6 +126,12 @@ tests:
       - matchRegex:
           path: spec.matchConditions[0].expression
           pattern: '\[object, oldObject\]'
+      - notMatchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '\.kind'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: 'o\.metadata\.name == "sandbox-runner-egress-deny" \|\| o\.metadata\.name == "sandbox-runner-egress"'
 
   - it: lists every Service of the cluster, keeps IPv4 ingress IPs of LoadBalancers as /32, sorted and unique
     template: templates/runner-egress-policy.yaml
