@@ -2,9 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "platformConfig"
-  ],
   "properties": {
     "global": {
       "type": "object",
@@ -46,6 +43,11 @@
           "pattern": "^[-._a-zA-Z0-9]+$",
           "maxLength": 253
         }
+      },
+      "default": {
+        "namespace": "krateo-system",
+        "name": "selfservice-platform",
+        "key": "max-children"
       }
     },
     "instanceNameUnique": {

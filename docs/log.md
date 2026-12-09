@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-09 — platform charts accept an empty composition spec
+
+- `tenant-capacity` and `selfservice-status` declared a root `required` in `values.schema.json`. A chart installed as a platform
+  component gets `global` injected and its composition CR can be empty, and the generated CRD took the `required` literally, so the
+  empty CR was invalid even though `values.yaml` had a default. The root `required` is gone; `platformConfig` and
+  `vclusterCompositionVersion` now carry a schema `default` equal to their `values.yaml` value, so the CRD defaults them.
+  `hack/check-platform-chart-schemas.py` keeps it that way for every top-level chart except `chart/` and the fixtures (no root
+  `required`; a closed root declares `global`), with a planted-control self-test, in the lint workflow.
+
 ## 2026-12-09 — the tenant edge is the only public entry to a child
 
 - With `childKrateo.ingress.domain` set, the child installer now gets `exposure.type: Gateway` (`childKrateo.exposure.edgeType`),
