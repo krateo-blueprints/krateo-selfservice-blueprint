@@ -584,8 +584,8 @@ tenantIsolation:
   # list allows every port. Change it together with tenantIsolationDefaults in _helpers.tpl.
   internetEgressTCPPorts:
     - 443
-  # name is one gateway name or a list. The gateway's proxy pods are selected by the label
-  # gateway.networking.k8s.io/gateway-name; the default lists the current and the
+  # name is a list of gateway names (a one-gateway setup is a one-item list). The gateway's proxy
+  # pods are selected by the label gateway.networking.k8s.io/gateway-name; the default lists the current and the
   # replacement gateway names, so one release works before, during and after the migration.
   parentGateway:
     namespace: krateo-system

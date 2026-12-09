@@ -11,6 +11,18 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-09 — no schema construct a structural CRD cannot enforce
+
+- `tenantIsolation.parentGateway.name` was `oneOf` a string or a list of strings. The CRD generated from `values.schema.json` is
+  structural and cannot express two shapes for one field, so the generator degraded the field to preserve-unknown and the
+  CompositionDefinition reported `SchemaFullyEnforced=False`. It is now one shape: a list of non-empty strings, at least one item
+  (`values.yaml` already used a list). The network policy template only ranges over the list; a bare string is refused by the schema.
+  Rendered output for the default values and the CI values is byte-identical before and after.
+- `hack/check-platform-chart-schemas.py` gained a rule for every chart, `chart/` included: no `oneOf`/`anyOf` whose branches have
+  different `type`s and no array-valued `type`. A same-type `oneOf` (enum variants) passes. The self-test plants each violation and
+  a clean case, in the lint workflow. The existing `not` guards (forbidden verbs, `*`, `secrets`, `:latest`) stay: they constrain
+  values without a type, which a structural CRD can carry.
+
 ## 2026-12-09 — platform charts accept an empty composition spec
 
 - `tenant-capacity` and `selfservice-status` declared a root `required` in `values.schema.json`. A chart installed as a platform
