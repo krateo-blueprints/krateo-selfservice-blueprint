@@ -87,10 +87,11 @@ spec:
   matchConditions:
     # The object, or on a delete or a change of type the old one, is a LoadBalancer Service, the ConfigMap above or the
     # generated NetworkPolicy. Everything else the rules above select is dropped here. No test on `kind`: an object that
-    # comes from a list (generateExisting) carries none.
+    # comes from a list (generateExisting) carries none, and an absent oldObject can be an empty object, so objects without metadata are
+    # skipped.
     - name: is-trigger
       expression: >-
-        [object, oldObject].filter(o, o != null).exists(o,
+        [object, oldObject].filter(o, o != null && has(o.metadata)).exists(o,
         o.?spec.type.orValue("") == "LoadBalancer"
         || (o.metadata.namespace == {{ $sbx | quote }} && (o.metadata.name == {{ $anchor | quote }} || o.metadata.name == {{ $np | quote }})))
   variables:
