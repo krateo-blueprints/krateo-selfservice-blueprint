@@ -34,6 +34,23 @@ tests:
       - equal: {path: 'spec.api[1].continueOnError', value: true}
       - equal: {path: 'spec.api[1].errorKey', value: vclusterError}
 
+  - it: takes the Vcluster version from the value, not from a literal
+    set:
+      vclusterCompositionVersion: v0-99-1
+    asserts:
+      - matchRegex:
+          path: 'spec.api[1].path'
+          pattern: '^\$\{ "/apis/composition\.krateo\.io/v0-99-1/namespaces/"'
+      - notMatchRegex:
+          path: 'spec.api[1].path'
+          pattern: 'v0-36-0'
+
+  - it: refuses a version that is not in the served v0-x-y form
+    set:
+      vclusterCompositionVersion: "0.36.0"
+    asserts:
+      - failedTemplate: {}
+
   - it: lists the synced pods of that vcluster in the composition's namespace, after it is found
     asserts:
       - equal: {path: 'spec.api[2].dependsOn.name', value: vcluster}

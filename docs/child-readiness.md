@@ -24,7 +24,7 @@ stage unchanged and gains two stages, so `.api` now carries three keys.
 | Stage | Reads | Produces |
 |---|---|---|
 | `portal` | the composition's portal HTTPRoute | unchanged: the HTTPRoute list the url, plan, expiresAt and urlLabel mappings read |
-| `vcluster` | `vclusters.composition.krateo.io/v0-36-0` in the composition's namespace, label `krateo.io/composition-id=<id>` | `{name}`: the vcluster Helm release name |
+| `vcluster` | `vclusters.composition.krateo.io/<vclusterCompositionVersion>` (default `v0-36-0`) in the composition's namespace, label `krateo.io/composition-id=<id>` | `{name}`: the vcluster Helm release name |
 | `childPods` | pods in the composition's namespace, label `vcluster.loft.sh/managed-by=<name>` (`dependsOn: vcluster`) | `{ready, components, message}` |
 
 How the vcluster is found: core-provider's post-renderer stamps `krateo.io/composition-id` (the
@@ -147,7 +147,7 @@ Evidence (checked with the snowplow and core-provider owners):
   namespaced and namespace-unknown rows produce no grant. Per composition they become a Role in the
   composition's namespace. Only rows still unresolved with a composition's extras reach
   `status.apiRefRBAC.clusterWide`.
-- Caveat: `vclusters` at `composition.krateo.io/v0-36-0` must be served before this CompositionDefinition
+- Caveat: `vclusters` at `composition.krateo.io/<vclusterCompositionVersion>` must be served before this CompositionDefinition
   deploys, or `GET /rbac` answers 422 and no RBAC is generated.
 
 Since core-provider 2.13.138, a read whose namespace comes from the composition's extras
@@ -173,6 +173,21 @@ empty default on every interpolated segment, no iterator over upstream data. The
 validated against discovery, so the `vcluster` CompositionDefinition (the `composition.krateo.io/v0-36-0`
 CRD) must exist before the selfservice-krateo CompositionDefinition is deployed; core-provider retries
 until it does.
+
+## The Vcluster version is static, on purpose
+
+The `vcluster` stage's path carries the served version of the Vcluster composition
+(`composition.krateo.io/v0-36-0`). Reading it from the composition's `status.managed`, or from another stage, is
+not possible: core-provider asks snowplow for the read set (`GET /rbac`) before any composition exists, and a
+path whose version is not static is not enumerable, so the answer is 422 and the CompositionDefinition stops with
+`ApiRefRBACComplete=False`.
+
+So the version is one declared value, `vclusterCompositionVersion` in `selfservice-status/values.yaml` (schema:
+`v<major>-<minor>-<patch>`), and the template holds no literal. `chart/templates/vcluster.yaml` emits the Vcluster
+at the same version. The two charts ship from this repository under one tag and the installer must pin them to
+that same tag. `hack/check-vcluster-version.sh`, run by the lint workflow, fails when the value and the emitted
+apiVersion differ, and when the template regains a literal. When the Vcluster composition is bumped, change both
+files in one commit.
 
 ## Limits
 

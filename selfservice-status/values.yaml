@@ -1,1 +1,4 @@
-# This chart takes no settings.
+# The served version of the Vcluster composition (composition.krateo.io/<version>, resource vclusters) that the
+# vcluster stage reads. It must equal the apiVersion chart/templates/vcluster.yaml emits; both charts are released
+# from this repository under one tag and pinned together. hack/check-vcluster-version.sh fails CI if they differ.
+vclusterCompositionVersion: v0-36-0
