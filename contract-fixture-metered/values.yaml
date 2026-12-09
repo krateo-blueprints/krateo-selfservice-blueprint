@@ -1,0 +1,11 @@
+# The OpenTelemetry Collector, contrib distribution (v0.166.0), by digest. It is the emitter: its otlp_json_file receiver
+# reads the metrics this chart renders and its otlp exporter sends them to the collector the sandbox installs per run.
+image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+# Where the emitter sends: the per-run collector, release sandbox-collector of the run namespace (OTLP/gRPC).
+collectorEndpoint: sandbox-collector:4317
+# What the emitter sends. The usage metric must match what the blueprint's record declares (descriptor.yaml carries
+# the same name, unit and kind).
+usage:
+  name: instances.count
+  unit: "{instance}"
+  value: 3

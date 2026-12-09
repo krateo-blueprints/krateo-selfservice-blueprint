@@ -53,7 +53,7 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `selfservice-status` | yes | `operators` |
 | `child-parent-sso` | yes | `operators` |
 | `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
-| `contract-fixture-conforming`, `contract-fixture-bad-contract`, `contract-fixture-not-ready` (test fixtures for blueprint-contract and blueprint-sandbox conformance; a sandbox run pulls its chart anonymously, so these packages must be public) | yes, public (see below) | not indexed (channel none) |
+| `contract-fixture-conforming`, `contract-fixture-bad-contract`, `contract-fixture-not-ready`, `contract-fixture-metered` (test fixtures for blueprint-contract and blueprint-sandbox conformance; a sandbox run pulls its chart anonymously, so these packages must be public) | yes, public (see below) | not indexed (channel none) |
 | `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
@@ -61,7 +61,7 @@ A chart added to the repository is pushed to GHCR automatically but is not index
 to `index_charts`; add it to the list in `packages-are-our-charts` too. The first release that carries a new chart
 publishes its GHCR package private (GHCR creates every package private), and the release's anonymous-resolve check then
 fails for that package until a maintainer makes it public in the package settings and re-runs the release; the push is
-idempotent. This applies to the three `contract-fixture-*` charts. Test fixtures live under
+idempotent. This applies to the four `contract-fixture-*` charts. Test fixtures live under
 `test/` (for example `test/charts/host-name-test`), which the release never discovers.
 
 Version 0.2.87 was skipped: the release image gate refused `fixture-invalid-defaults` (its defaults fail its schema, so it did not render) and nothing was published. The chart now ships `ci/render-values.yaml` for the gate, kept out of the package.

@@ -1,0 +1,16 @@
+apiVersion: v2
+name: contract-fixture-metered
+description: "A conforming blueprint that declares adapter metering and ships a tiny emitter that sends the declared usage and health metrics over OTLP to the sandbox's per-run collector. Test fixture for blueprint-contract and blueprint-sandbox conformance tests; not for production."
+type: application
+# The one image it runs, declared for the release image gate (checked for existence and for literal presence in the render).
+# An unmodified public image (the OpenTelemetry Collector, contrib distribution), pinned by digest.
+annotations:
+  krateo.io/images: |-
+    ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - test-fixture
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

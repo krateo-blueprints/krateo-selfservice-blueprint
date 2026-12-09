@@ -349,9 +349,9 @@ In `real` mode the run is confined (see [Isolation in real mode](#isolation-in-r
 platform's, from ClickHouse (see [The verdict Job](#the-verdict-job)): `sandbox-stub-verdict` is not read. What `real` does
 not change is the default, which stays `stub`: real mode refuses to render without cluster-specific values that have no default
 (the API server and egress-deny ranges, where ClickHouse is), and its verdict Job needs a login Secret that another chart
-provisions, so it cannot be the default of a chart installed with none. What the live proof does not cover: a telemetry adapter
-inside a blueprint reaching the per-run collector, and the collector's forward to a running telemetry gateway (neither is in
-the proof's cluster; the adapter-metered case plants the rows an adapter's data would have produced), a blueprint that needs
+provisions, so it cannot be the default of a chart installed with none. What the live proof does not cover: the platform's own
+telemetry gateway (the proof's cluster runs a stand-in that writes to the ClickHouse fixture; one adapter-metered case
+goes through it with nothing planted, another plants the rows an adapter's data would have produced), a blueprint that needs
 a private image or ships a NetworkPolicy (refused by design), and a cluster that enforces NetworkPolicy (kind's CNI is not
 asserted to).
 
@@ -754,8 +754,12 @@ sets it, see [Runner](#runner).
   Each `tested-digest` is the chart's digest; the descriptor shows the digest pulled, the tag resolving to it and the Deployment
   ready; after every result the run namespace, the runner and verdict Jobs, the runner pod and everything the chart installed are
   gone. CI job `real-runner-live` (workflow `blueprint-sandbox-runner-live`, on changes to `blueprint-sandbox/` or
-  `blueprint-sandbox-runner/`). The adapter-metered case proves the verdict Job's call and the write-back against the real
-  handler; what an adapter would send, and the collector's forward to the gateway, are not exercised. A last case deletes the
+  `blueprint-sandbox-runner/`). The first adapter-metered case proves the verdict Job's call and the write-back against the real
+  handler with planted rows. The second runs the repository's `contract-fixture-metered` chart, whose emitter sends the declared
+  usage metric and a health row over OTLP to the per-run collector: the collector forwards to a stand-in gateway (an OpenTelemetry
+  Collector named `krateo-otel-gateway` in `krateo-system`, which stamps the blueprint and inserts into the ClickHouse fixture), nothing is
+  planted, and the run ends `Passed` with the rows found in ClickHouse under the run id. The platform's own gateway chart is not
+  in that cluster. A last case deletes the
   verdict endpoint Secret and shows the behaviour above: an adapter-metered run fails within seconds (`verdict-unavailable`, the log names the
   Secret, never `Passed`), a host-metered run passes install-only with no Secret volume, and both are torn down.
   The same script installs blueprint-rollout and blueprint-contract from the working tree and runs three blueprints that opted in with

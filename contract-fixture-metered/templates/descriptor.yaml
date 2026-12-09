@@ -1,0 +1,22 @@
+# The blueprint descriptor: ConfigMap <release>-blueprint-descriptor, label krateo.io/blueprint-descriptor, data key
+# blueprintContract.yaml, as the blueprint-contract policies read it. It declares the one usage metric the emitter sends
+# (the record's chart.usage carries the same declaration; the record's chart.metering is `adapter`).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-blueprint-descriptor
+  labels:
+    krateo.io/blueprint-descriptor: "true"
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  blueprintContract.yaml: |
+    version: v2
+    blueprint: {name: {{ .Release.Name }}, displayName: {{ .Release.Name }}}
+    identity: {keycloak: {client: {clientId: {{ .Release.Name }}}, groupsMapper: {claim: groups}}}
+    roleMapping: [{cmpRole: read-only, nativeRole: reader}, {cmpRole: provision, nativeRole: member}]
+    capabilities: [{name: view, aggregateTo: [read-only, operator]}, {name: provision, aggregateTo: [operator, tenant-admin]}]
+    sso: {type: none}
+    usage: {interval: 5m, metrics: [{name: {{ .Values.usage.name }}, unit: {{ .Values.usage.unit | quote }}, kind: gauge}]}
+    health: {interval: 1m, source: {type: endpoint, endpoint: "https://demo.example.com/health"}}
+    tagging: {mode: native}
+    ticketing: {category: demo, routing: {queue: demo-support}}
