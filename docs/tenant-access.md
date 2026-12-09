@@ -35,7 +35,7 @@ manages in the tenant namespace:
 
 | API group | Resources |
 |---|---|
-| core | services |
+| core | services, pods |
 | cert-manager.io | certificates |
 | gateway.networking.k8s.io | gateways, httproutes |
 | networking.k8s.io | networkpolicies |
@@ -72,6 +72,12 @@ On kind with Kyverno v1.19.2, the tenant reader policies and this chart installe
 - SubjectAccessReviews for that user returned `true` for `list` on every kind above in
   its own namespace, and `false` in another namespace.
 - Secrets returned `false`, and so did creating a Service.
+
+`hack/kind-live.sh` renders the chart on a throw-away kind cluster and asks the API server what a
+tenant user may do (the tenant reader aggregating role and the per-namespace RoleBinding are
+stand-ins for what `krateo-capability-roles` generates): list/get pods in its own namespace
+is allowed; pods in another tenant's namespace, cluster-wide pods, Secrets, `pods/log`,
+`pods/exec` and deleting pods are not.
 
 `tests/capability_test.yaml` (helm-unittest, run in CI) covers the following:
 

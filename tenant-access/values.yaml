@@ -12,6 +12,12 @@ capability:
   rules:
     - apiGroups: [""]
       resources: [services]
+    # The synced pods of the tenant's child cluster: the portal's selfservice-status
+    # childPods stage lists them, as the tenant, in the tenant's own namespace to show
+    # child readiness. Pods only: no pods/log, no pods/exec (subresources are separate
+    # resources), and no Secrets.
+    - apiGroups: [""]
+      resources: [pods]
     - apiGroups: [cert-manager.io]
       resources: [certificates]
     - apiGroups: [gateway.networking.k8s.io]

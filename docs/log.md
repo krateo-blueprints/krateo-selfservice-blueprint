@@ -18,6 +18,14 @@ Curated history; release notes live in GitHub Releases.
   declared there, so the file cannot fall behind the policy. Relocating the key now needs the new name declared first; the
   namespace and name stay free. No consumer reads the file yet. See [tenant-capacity](./tenant-capacity.md#platform-contract).
 
+## 2026-12-09 — tenants read the pods of their own namespace
+
+- `tenant-access` adds `pods` (core group, get/list/watch) to its capability. The portal evaluates
+  `selfservice-status` with the viewing user's own permissions, and its `childPods` stage lists the
+  child cluster's synced pods in the tenant namespace; a tenant could not, so child readiness showed
+  as unknown. Same mechanism as before: a namespaced RoleBinding per tenant namespace, no
+  ClusterRoleBinding. `pods/log`, `pods/exec` and Secrets stay ungranted.
+
 ## 2026-12-08 — user-layouts and tenant-onboarding render their objects at defaults
 
 - Both charts defaulted to `enabled: false` and then rendered nothing and exited 0. The installer installs a chart only when its
