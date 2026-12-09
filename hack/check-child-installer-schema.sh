@@ -30,5 +30,6 @@ render agents --set childKrateo.features.coreAgents=true --set childKrateo.featu
 render ingress --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
 render no-sso --set childKrateo.ssoFederation.enabled=false
 render rollout --set childKrateo.blueprintRollout.enabled=true
+render service-desk --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only
 
 python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$schema" "$tmp"/*.yaml

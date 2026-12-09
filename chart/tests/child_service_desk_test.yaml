@@ -1,0 +1,161 @@
+# Service desk in the child (childKrateo.serviceDesk). OFF by default, and then nothing it adds
+# renders: the other suites and their snapshots are the byte-identity proof. On, the child installer
+# gets features.serviceDesk, one organisation and the page's reader groups. The chart never creates
+# a Secret or holds a token, so nothing here asserts one into existence.
+suite: child service desk
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: renders nothing by default
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?i)zendesk|serviceDesk|service-desk"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "(?i)zendesk"
+
+  - it: renders nothing for the blank values a portal form submits while off
+    set:
+      childKrateo.serviceDesk.enabled: false
+      childKrateo.serviceDesk.oauthClientId: ""
+      childKrateo.serviceDesk.requesterGroups: []
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?i)zendesk|serviceDesk|service-desk"
+
+  - it: turns the feature on and wires one organisation named after the instance
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "  githubProviderKogConfig: true\\n  serviceDesk: true\\nvertexAI:"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  zendesk-kog:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n  zendesk-organisations:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n    organisations:\n    - name: acme\n      namespace: zendesk-acme\n      createNamespace: true\n      tokenSecretRef:\n        name: zendesk-request-token\n        key: token\n      requesterGroups: \["admins"\]\n      tokenRotation: true\n      oauthClientId: "krateo-acme-public"\n  service-desk-page:\n    readerGroups: \["admins"\]\n'
+
+  - it: names the token Secret but creates none, and carries no queue by default
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "zendesk-request-token|zendesk-acme"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "queue|fieldId"
+
+  - it: an empty group list from the form falls back to admins
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+      childKrateo.serviceDesk.requesterGroups: []
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'requesterGroups: \["admins"\]\n'
+
+  - it: honours an explicit group list, for the organisation and the page alike
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+      childKrateo.serviceDesk.requesterGroups: [support, admins]
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'requesterGroups: \["support","admins"\]\n'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'service-desk-page:\n    readerGroups: \["support","admins"\]\n'
+
+  - it: sends the queue field only when the platform sets one
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+      childKrateo.serviceDesk.platform.queueFieldId: 32426575559324
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n    restDefinitions:\n      request:\n        queue:\n          fieldId: 32426575559324\n  zendesk-organisations:'
+
+  - it: without rotation the client id is not needed and not rendered
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.tokenRotation: false
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'tokenRotation: false\n  service-desk-page:'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "oauthClientId"
+
+  - it: refuses an enabled desk with rotation on and no client id, naming the field
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "childKrateo.serviceDesk.oauthClientId is required"
+
+  - it: refuses a platform prefix that pushes the namespace past 63 characters
+    set:
+      childKrateo.serviceDesk.platform.namespacePrefix: a-very-long-platform-prefix-that-pushes-the-name-past-the-limit-
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+    asserts:
+      - failedTemplate:
+          errorPattern: "at most 63 characters"
+
+  - it: the schema refuses an OAuth client id that is not an identifier
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: "not an id"
+    asserts:
+      - failedTemplate:
+          errorPattern: "oauthClientId"
+
+  - it: the schema refuses a group with a space or comma
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+      childKrateo.serviceDesk.requesterGroups: ["a b"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "requesterGroups"
+
+  - it: the schema refuses a base URL with a path
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+      childKrateo.serviceDesk.platform.baseUrl: https://krateo.zendesk.com/api
+    asserts:
+      - failedTemplate:
+          errorPattern: "baseUrl"
+
+  - it: the schema refuses an unknown key
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.token: not-a-credential
+    asserts:
+      - failedTemplate:
+          errorPattern: "token"
