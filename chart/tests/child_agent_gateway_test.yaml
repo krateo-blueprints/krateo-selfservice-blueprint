@@ -1,0 +1,115 @@
+# With the agent fleet on, the child runs its own agent gateway (features.agentGateway) and the tenant edge
+# routes agent.<tenant>.<domain> to its proxy pods on 8080; the child frontend's Autopilot rail posts there.
+# With agents off none of it renders. See docs/child-agent-gateway.md.
+suite: the child agent gateway, its edge host and the frontend URL
+templates:
+  - templates/ingress.yaml
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.domain: cmp.example.test
+  childKrateo.ingress.clusterIssuer: issuer
+  # The installer is helm[0] of the Vcluster only without the federation releases ahead of it.
+  childKrateo.ssoFederation.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: agents on - the child installer enables the agent gateway, points the rail at the agent host and admits only the portal origin
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  coreAgents: true\n  specialistAgents: false\n  agentGateway: true\n'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n      AUTOPILOT_API_BASE_URL: https://agent.acme.cmp.example.test'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n    cors:\n      allowOrigins:\n      - https://acme.cmp.example.test'
+
+  - it: agents on - the edge routes agent.<tenant>.<domain> to the gateway proxy pods on 8080
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.hostnames[0]", value: agent.acme.cmp.example.test}
+    asserts:
+      - isKind: {of: HTTPRoute}
+      - equal: {path: metadata.name, value: acme-agent}
+      - equal: {path: spec.parentRefs, value: [{name: acme-edge}]}
+      - equal: {path: "spec.rules[0].backendRefs", value: [{name: acme-agent, port: 8080}]}
+
+  - it: agents on - the alias Service selects this tenant's synced gateway pods
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["gateway.networking.k8s.io/gateway-name"]', value: krateo-agent-gateway}
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["gateway.networking.k8s.io/gateway-name"]', value: krateo-agent-gateway}
+      - exists: {path: 'spec.selector["vcluster.loft.sh/managed-by"]'}
+      - equal: {path: spec.ports, value: [{name: http, port: 8080, targetPort: 8080}]}
+
+  - it: agents on - the existing wildcard certificate already covers the agent host
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+    template: templates/ingress.yaml
+    documentSelector: {path: kind, value: Certificate}
+    asserts:
+      - contains: {path: spec.dnsNames, content: "*.acme.cmp.example.test"}
+
+  - it: agents off - no gateway feature, no agent URL, no gateway values
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n  agentGateway: false\n'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'AUTOPILOT_API_BASE_URL|agentgateway-policies'
+
+  - it: agents off - no agent route and no agent Service on the edge
+    template: templates/ingress.yaml
+    asserts:
+      - notContains:
+          path: spec.hostnames
+          content: agent.acme.cmp.example.test
+      - notEqual: {path: metadata.name, value: acme-agent}

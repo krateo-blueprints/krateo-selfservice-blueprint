@@ -61,6 +61,8 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [child-readiness](./child-readiness.md): the `selfservice-status` stages that say whether the child
   portal's frontend, authn and snowplow pods are Ready, and the `health` statusDataTemplate entry (with its exact object `schema`) that
   holds a `SelfserviceKrateo` at `Creating` until they are.
+- [child-agent-gateway](./child-agent-gateway.md): why the Autopilot rail 404ed in a child and the fix: each child with agents runs its
+  own agent gateway, exposed by the tenant edge on `agent.<tenant>.<domain>`; TLS, DNS, token validation, quota, live check.
 - [log](./log.md) — curated history, including the k3k → vcluster migration.
 - [llms.txt](./llms.txt) — the version-pinned doc index of this bundle.
 

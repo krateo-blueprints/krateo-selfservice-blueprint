@@ -61,6 +61,12 @@ GONE under vcluster's syncer.
 {{- with $ck.ingress.domain -}}
 {{- $h := printf "%s.%s" (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
 {{- $frontendConfig = printf "\n    config:\n      AUTHN_API_BASE_URL: https://authn.%s\n      SNOWPLOW_API_BASE_URL: https://snowplow.%s\n      EVENTS_API_BASE_URL: https://sse.%s\n      EVENTS_PUSH_API_BASE_URL: https://sse.%s" $h $h $h $h -}}
+{{/* The Autopilot rail's backend: the child's own agent gateway, on its own tenant host (agent.<owner>.<domain>,
+     routed by templates/ingress.yaml). Without it the rail posts to the frontend's default /autopilot, which
+     nothing serves. Only with agents on: the gateway exists only then (docs/child-agent-gateway.md). */}}
+{{- if (($.Values.childKrateo.agents | default dict).enabled) -}}
+{{-   $frontendConfig = printf "%s\n      AUTOPILOT_API_BASE_URL: https://agent.%s" $frontendConfig $h -}}
+{{- end -}}
 {{- end -}}
 {{/* Child Autopilot + metered LLM. childKrateo.agents.enabled drives
      features.coreAgents AND points the fleet's ModelConfigs at the PARENT broker via
@@ -115,6 +121,15 @@ GONE under vcluster's syncer.
 {{-     $bgInstances = list (dict "name" "portal-builder" "builders" (list "portal-builder")) (dict "name" "blueprint-builder" "builders" (list "blueprint-builder")) (dict "name" "controller-builder" "builders" (list "controller-builder")) -}}
 {{-   end -}}
 {{-   $modelRouteYaml = printf "%s\n  builder-gate:\n    instances: %s" $modelRouteYaml ($bgInstances | toJson) -}}
+{{/* The child's own agent gateway (features.agentGateway below), configured for a child: it validates the
+     tenant's token with the child's authn (the chart's defaults) and nothing else. llm.enabled false: model
+     calls go to the parent's broker through model-configs' modelRoute above, never through this gateway, so
+     it must not render an LLM route and backend of its own. With the tenant edge on, cors admits only the
+     child portal's origin (the installer forces cors on and leaves the origin at `*` otherwise). */}}
+{{-   $modelRouteYaml = printf "%s\n  agentgateway-policies:\n    llm:\n      enabled: false" $modelRouteYaml -}}
+{{-   with $ck.ingress.domain -}}
+{{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
+{{-   end -}}
 {{- end -}}
 {{/* Child installer helm values. Mirrors the k3k-validated 0.2.310+ contract:
      self-bootstrap on a bare cluster, registerOnly catalog components, slim
@@ -146,6 +161,9 @@ GONE under vcluster's syncer.
 {{/* Blueprints the admin exposed through the blueprint-rollout chart (docs/blueprint-rollout.md); empty
      unless childKrateo.blueprintRollout.enabled. Appended after the fixed entries. */}}
 {{- $rolloutComponents := include "selfservice-krateo.rolloutComponents" . -}}
+{{/* features.agentGateway: the agent gateway fronts the agent fleet in the child, as on the parent. It validates the
+     tenant's token and forwards the Autopilot rail's calls to agentiko. On exactly when the fleet is
+     ($coreAgents, docs/child-agent-gateway.md). Mutually exclusive with features.ingress, which this chart never sets. */}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -191,6 +209,7 @@ features:
   portal: %v
   coreAgents: %v
   specialistAgents: %v
+  agentGateway: %v
   # The two Configurations builder publishing needs. A tenant supplies the token: Secret
   # git-provider-credentials, keys token and username, set inside their child.
   githubProviderKogConfig: true
@@ -244,7 +263,7 @@ componentValues:
   $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   $rolloutComponents
-  $ck.features.portal $coreAgents $ck.features.specialistAgents
+  $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents
   $ck.vertexAI.enabled $ck.exposure.type
   $telemetryGatewayValues
   $frontendConfig $modelRouteYaml $registryAuthYaml -}}
