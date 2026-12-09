@@ -70,7 +70,7 @@ tests:
       - equal: {path: spec.thresholdType, value: above}
       - equal:
           path: spec.where
-          value: "ServiceName = 'krateo-agent-gateway' AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"
+          value: "ServiceName IN ('krateo-agent-gateway', 'krateo-agent-gateway-platform') AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"
       - equal: {path: spec.value, value: "toFloat64OrZero(LogAttributes['cost_usd'])"}
 
   - it: trial instance gets the trial limit and its own owner
@@ -83,7 +83,7 @@ tests:
       - equal: {path: spec.threshold, value: 11}
       - equal:
           path: spec.where
-          value: "ServiceName = 'krateo-agent-gateway' AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'john.doe' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"
+          value: "ServiceName IN ('krateo-agent-gateway', 'krateo-agent-gateway-platform') AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'john.doe' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"
       - notMatchRegex: {path: spec.where, pattern: alice}
 
   - it: the old gateway log source is gone
@@ -126,7 +126,7 @@ tests:
       - notExists: {path: spec.aggregation}
       - equal:
           path: spec.where
-          value: ServiceName = 'krateo-agent-gateway' AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens') AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0
+          value: ServiceName IN ('krateo-agent-gateway', 'krateo-agent-gateway-platform') AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens') AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0
 
   - it: the unpriced alert follows the owner and refuses another owner's rows
     release: {name: globex, namespace: tenant-globex}

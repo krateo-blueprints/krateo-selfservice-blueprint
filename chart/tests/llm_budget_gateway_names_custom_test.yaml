@@ -1,0 +1,43 @@
+# Standalone install, custom list.
+suite: Standalone install, custom list.
+templates:
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.parentBrokerNamespace: broker
+  childKrateo.agents.budgetAlert.gatewayServiceNames: [only-one, second-gw]
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: broker}
+      data:
+        llm-budget-daily-usd-trial: "11"
+tests:
+  - it: a custom list renders as an IN list
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.where, value: "ServiceName IN ('only-one', 'second-gw') AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"}
+
+  - it: the unpriced alert uses the custom list too
+    documentIndex: 1
+    asserts:
+      - equal: {path: spec.where, value: "ServiceName IN ('only-one', 'second-gw') AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens') AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0"}

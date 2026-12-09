@@ -365,6 +365,14 @@ childKrateo:
     # tenant-plans[<namespace>] and tenant-onboarding default-llm-plan, else trial
     # (docs/trial-lifecycle.md).
     plan: trial
+    # Gateway service names (ClickHouse otel_logs ServiceName) the per-tenant LLM budget and unpriced
+    # alerts select, so a tenant's cost counts whichever gateway door it came through. Each name must match
+    # ^[a-z0-9-]{1,63}$. An empty list means the default pair. Read ONLY by a standalone install: on a
+    # platform the key llm-gateway-service-names of selfservice-platform applies (tenants author this CR).
+    budgetAlert:
+      gatewayServiceNames:
+        - krateo-agent-gateway
+        - krateo-agent-gateway-platform
     # The authoring-agent gates the child's builder-gate chart installs, one per entry (each needs
     # `name` and a non-empty `builders` list). Rendered into the child installer's
     # componentValues.builder-gate.instances, and only when agents.enabled. builder-gate 1.8.132
