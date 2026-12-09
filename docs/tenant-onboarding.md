@@ -86,6 +86,25 @@ has one implementation, in plumbing; the policy only reads the label.
 **Consumers never derive a namespace name.** They select `krateo.io/tenant=true` and read
 `krateo.io/tenant-username`.
 
+### Base quota size
+
+`resourceQuota.hard` is `pods` 120, `requests.cpu` 16, `requests.memory` 24Gi, `persistentvolumeclaims` 10, the same for every
+tenant (there is no per-tenant or per-plan sizing; the policy renders one quota from values).
+
+Why 120 and 16: a child that runs the agent fleet measured 94 of 100 pods and 12795m of 14 CPU requested. The child agent
+gateway adds 9 pods, 510m and 960Mi, and a rollout needs one more pod of the largest size (1 pod, 1000m, 1Gi) beside the old one.
+
+| | pods | requests.cpu |
+|---|---|---|
+| in use | 94 | 12795m |
+| + agent gateway | 103 | 13305m |
+| + one rollout surge pod | 104 | 14305m |
+| old quota | 100 (refused) | 14000m (refused) |
+| new quota | 120 (16 spare) | 16000m (1695m spare) |
+
+Memory stays at 24Gi: the gateway and a surge pod add under 2Gi, which the existing headroom covers. An etcd child's
+control-plane surge below is added on top of these values, not taken out of them.
+
 ### Quota for an etcd child's rollout
 
 A child created with `datastore: etcd` runs its control plane as a Deployment. vcluster 0.36 rolls
