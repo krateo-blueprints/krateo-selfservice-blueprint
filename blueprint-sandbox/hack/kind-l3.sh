@@ -227,7 +227,8 @@ k create ns clickhouse-fixture >/dev/null
 k -n clickhouse-fixture create cm fixture-users --from-file=sandbox-reader.yaml="$FIXTURE_DIR/users.d/sandbox-reader.yaml" >/dev/null
 k -n clickhouse-fixture create cm fixture-config --from-file=sandbox-verdict.yaml="$FIXTURE_DIR/config.d/sandbox-verdict.yaml" >/dev/null
 PW="$(openssl rand -hex 16)"; echo "::add-mask::${PW}"
-# The stand-in gateway's ClickHouse login: INSERT and SELECT on the three metric tables, nothing else. Only its SHA-256 reaches ClickHouse.
+# The fixture's HTTP interface serves only /sandbox-verdict (its http_handlers carry no default rule), so the gateway
+# inserts over the native port. The stand-in gateway's ClickHouse login: INSERT and SELECT on the three metric tables, nothing else. Only its SHA-256 reaches ClickHouse.
 GWPW="$(openssl rand -hex 16)"; echo "::add-mask::${GWPW}"
 cat > "$S/gateway-writer.yaml" <<'YAML'
 users:
@@ -259,7 +260,7 @@ spec:
             - {name: CLICKHOUSE_USER_SANDBOX_READER_SHA256, value: "$(printf %s "$PW" | sha256sum | cut -d' ' -f1)"}
             - {name: CLICKHOUSE_USER_GATEWAY_WRITER_SHA256, value: "$(printf %s "$GWPW" | sha256sum | cut -d' ' -f1)"}
             - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
-          ports: [{containerPort: 8123}]
+          ports: [{containerPort: 8123}, {containerPort: 9000}]
           volumeMounts:
             - {name: users, mountPath: /etc/clickhouse-server/users.d/sandbox-reader.yaml, subPath: sandbox-reader.yaml, readOnly: true}
             - {name: users-writer, mountPath: /etc/clickhouse-server/users.d/gateway-writer.yaml, subPath: gateway-writer.yaml, readOnly: true}
@@ -272,7 +273,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata: {name: clickhouse-fixture, namespace: clickhouse-fixture}
-spec: {selector: {app: clickhouse-fixture}, ports: [{port: 8123, targetPort: 8123}]}
+spec: {selector: {app: clickhouse-fixture}, ports: [{name: http, port: 8123, targetPort: 8123}, {name: native, port: 9000, targetPort: 9000}]}
 YAML
 waitFor 120 k -n clickhouse-fixture exec deploy/clickhouse-fixture -- clickhouse-client --query 'SELECT 1' && pass "ClickHouse answers" || { fail "ClickHouse did not answer"; k -n clickhouse-fixture logs deploy/clickhouse-fixture --tail=30 2>&1 | cut -c1-300; exit 1; }
 k -n clickhouse-fixture exec -i deploy/clickhouse-fixture -- clickhouse-client --multiquery < "$FIXTURE_DIR/ddl.sql" && pass "the fixture's DDL is applied" || { fail "ddl"; exit 1; }
@@ -295,13 +296,12 @@ data:
         attributes: [{key: krateo.blueprint, value: contract-fixture-metered, action: upsert}]
     exporters:
       clickhouse:
-        endpoint: http://clickhouse-fixture.clickhouse-fixture.svc:8123
+        endpoint: tcp://clickhouse-fixture.clickhouse-fixture.svc:9000
         database: default
         username: gateway-writer
         password: \${env:CH_PASSWORD}
         create_schema: false
         async_insert: false
-        compress: none
       debug: {verbosity: basic}
     service:
       pipelines:
