@@ -28,6 +28,31 @@ tests:
           value: "*/5 * * * *"
         documentIndex: 1
 
+  - it: reaps orphaned pods in the sandbox namespace only in stub mode
+    template: templates/teardown-policy.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchExpressions[0].values
+          value: [krateo-sandbox]
+
+  - it: reaps orphaned verdict Job pods too in real mode, under the same run-namespace-is-gone condition
+    template: templates/teardown-policy.yaml
+    documentIndex: 1
+    set:
+      runner.mode: real
+      verdict.namespace: my-verdict
+    asserts:
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchExpressions[0].values
+          value: [krateo-sandbox, my-verdict]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchExpressions[0].operator
+          value: In
+      - matchRegex:
+          path: spec.conditions[?(@.name == "run-namespace-is-gone")].expression
+          pattern: '== null'
+
   - it: deletes a request only once the result of its own run is in the rollout ConfigMap
     template: templates/teardown-policy.yaml
     documentIndex: 0

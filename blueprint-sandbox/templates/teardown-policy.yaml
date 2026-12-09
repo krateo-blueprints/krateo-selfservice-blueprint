@@ -44,7 +44,9 @@ spec:
 {{- /*
 The runner's pods. Kyverno deletes a generated Job without cascading to its pods (a Job deleted through the API
 orphans them unless asked otherwise), so a pod of a finished run would stay. This policy deletes every pod in the
-sandbox namespace whose run namespace no longer exists.
+sandbox namespace, and in real mode in the verdict namespace (where the verdict Job's pod is orphaned the same way),
+whose run namespace no longer exists. The orphaning is Kyverno's synchronization deleting the Job, which a policy
+cannot make cascade (a DeletingPolicy's deletionPropagationPolicy applies only to what that policy deletes).
 */}}
 apiVersion: policies.kyverno.io/v1
 kind: DeletingPolicy
@@ -53,7 +55,7 @@ metadata:
   annotations:
     policies.kyverno.io/title: Sandbox teardown of runner pods
     policies.kyverno.io/description: >-
-      Deletes the pods of runner Jobs whose run namespace is gone.
+      Deletes the pods of runner and verdict Jobs whose run namespace is gone.
 spec:
   schedule: {{ .Values.teardownSchedule | quote }}
   matchConstraints:
@@ -63,8 +65,14 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [pods]
     namespaceSelector:
-      matchLabels:
-        kubernetes.io/metadata.name: {{ .Values.sandboxNamespace | quote }}
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            - {{ .Values.sandboxNamespace | quote }}
+{{- if eq .Values.runner.mode "real" }}
+            - {{ .Values.verdict.namespace | quote }}
+{{- end }}
   conditions:
     - name: is-runner-pod
       expression: >-
