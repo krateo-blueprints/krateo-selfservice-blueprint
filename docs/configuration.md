@@ -324,5 +324,8 @@ and no extra public address is allocated. The frontend `config.json` URLs are th
 the installer emits no HTTPRoutes of its own. With an empty `ingress.domain` there is no edge, so `exposure.type` applies
 unchanged.
 
-Live check after a roll: `kubectl get svc -n tenant-<owner>` lists only the edge Service as `LoadBalancer`, a plain-HTTP probe
-of a former child address times out, and the edge hosts still answer.
+Live check after a roll: `CHILD_EXPOSURE_KUBECONFIG=<file> hack/live-check-child-exposure.sh tenant-<owner> --domain <domain> --raw-ips <file>`
+asserts that the only `LoadBalancer` Service is the edge's, the four synced Services are `ClusterIP`, the edge hosts answer 200, and the
+addresses recorded before the roll (one per line) no longer answer. `--expect legacy` is the planted control: it passes on a child that
+still exposes its own `LoadBalancer`s and fails on an edge-only one. `hack/test-live-check-child-exposure.sh` proves both against
+stub Services in CI.
