@@ -61,3 +61,23 @@ A "Service desk" page in the child portal for the configured groups: the request
 list in the organisation's namespace, a form to raise one (subject, description, bug or feature
 request, priority), and each request's state as the provider reports it.
 Nothing is shown about Krateo's Zendesk itself, and there is no link into it.
+
+## External Secrets Operator in a federated child
+
+A child with SSO federation already runs External Secrets Operator: this chart installs it as the
+init-helm release `external-secrets` in `krateo-system` (`childKrateo.operators.eso`). The desk's
+`features.serviceDesk` makes the child installer install its own `external-secrets` component, which
+the composition controller names `external-secrets` in `krateo-system`: the same release.
+`hack/kind-service-desk-eso.sh` (workflow `service-desk-eso-kind`) installs both as they are defined
+and measures the outcome on kind:
+
+- the controller sees the existing release and upgrades it in place (a plain install under that name
+  is refused with "cannot re-use a name", so only the upgrade path matters); no ownership conflict;
+- the Webhook generator (`generators.external-secrets.io/v1alpha1`) and `ExternalSecret`
+  (`external-secrets.io/v1`) are served before and after, and the token rotation runs in both states,
+  each refresh presenting the refresh token the previous one returned;
+- the release is then at the installer's version, not the chart's: if the init-helm entry is applied
+  again over it, it goes back to the chart's version without error (recorded as `MEASURED [C]`).
+
+So the two releases do not collide, but they have two writers at two versions. See the pull request
+for the recommended fix.
