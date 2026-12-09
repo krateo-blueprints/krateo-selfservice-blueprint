@@ -67,17 +67,24 @@ Nothing is shown about Krateo's Zendesk itself, and there is no link into it.
 A child with SSO federation already runs External Secrets Operator: this chart installs it as the
 init-helm release `external-secrets` in `krateo-system` (`childKrateo.operators.eso`). The desk's
 `features.serviceDesk` makes the child installer install its own `external-secrets` component, which
-the composition controller names `external-secrets` in `krateo-system`: the same release.
-`hack/kind-service-desk-eso.sh` (workflow `service-desk-eso-kind`) installs both as they are defined
-and measures the outcome on kind:
+the composition controller names `external-secrets` in `krateo-system`: the same release. The
+controller upgrades a release that exists, so the two never collide; what they share is one release
+with two writers. If the writers install different versions, every re-apply (vcluster re-runs its
+init-helm entries when the spec changes) swaps ESO between them.
 
-- the controller sees the existing release and upgrades it in place (a plain install under that name
-  is refused with "cannot re-use a name", so only the upgrade path matters); no ownership conflict;
-- the Webhook generator (`generators.external-secrets.io/v1alpha1`) and `ExternalSecret`
-  (`external-secrets.io/v1`) are served before and after, and the token rotation runs in both states,
-  each refresh presenting the refresh token the previous one returned;
-- the release is then at the installer's version, not the chart's: if the init-helm entry is applied
-  again over it, it goes back to the chart's version without error (recorded as `MEASURED [C]`).
+So the chart's entry is the installer's pin: the same chart, source and version
+(`oci://ghcr.io/external-secrets/charts` `external-secrets` 2.14.0 at child installer 0.3.754), with no
+values, as the installer passes none. `hack/check-child-installer-schema.sh` fails the build when the
+chart's entry differs from the external-secrets pin in the child installer version the chart pins, or
+when that installer starts passing values for it; move the two together.
 
-So the two releases do not collide, but they have two writers at two versions. See the pull request
-for the recommended fix.
+Everything a federated child installs uses only these ESO APIs, audited over the 93 charts the child
+installer pins, `child-sso-federation` and `child-sso-identity`: `ExternalSecret` and `SecretStore` at
+`external-secrets.io/v1`, `Webhook` and `Password` at `generators.external-secrets.io/v1alpha1`. ESO 2.14
+serves all four (nothing uses `v1beta1`, which 2.14 does not serve by default).
+
+`hack/kind-service-desk-eso.sh` (workflow `service-desk-eso-kind`) proves it on kind: an existing child
+on ESO 0.19.2 is upgraded to 2.14.0 by the chart's entry; the installer's upgrade of the same release
+then renders exactly the same manifests; the entry applied again changes nothing; and the token rotation
+(a Webhook generator and an `ExternalSecret` against an in-cluster mock of the Zendesk token endpoint,
+which accepts only the refresh token the previous call returned) works after every step.

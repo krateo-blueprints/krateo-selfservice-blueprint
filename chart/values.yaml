@@ -549,12 +549,18 @@ childKrateo:
       name: cloudnative-pg
       repo: https://cloudnative-pg.github.io/charts
       version: "0.24.0"
-    # External Secrets Operator — mints/reads the Keycloak admin + authn client
-    # secrets the federation bootstrap Jobs consume. 0.19.2 pinned (0.19.x line).
+    # External Secrets Operator: mints/reads the Keycloak admin + authn client secrets, and rotates the
+    # service desk's Zendesk token. The SAME chart, source and version as the `external-secrets` component
+    # the child installer pins (checked in CI by hack/check-child-installer-schema.sh): with the service
+    # desk on, the child installer installs that component as the release `external-secrets` in
+    # krateo-system, which is THIS release, so the two must install the same thing or each re-apply
+    # (vcluster re-runs its init-helm entries when the spec changes; the installer's controller upgrades on
+    # its own schedule) swaps ESO between two versions. No values are passed, as the installer passes none:
+    # installCRDs is true by default in this chart. Move this and the child installer pin together.
     eso:
       name: external-secrets
-      repo: https://charts.external-secrets.io
-      version: "0.19.2"
+      repo: oci://ghcr.io/external-secrets/charts
+      version: "2.14.0"
     # Keycloak Operator (k8s.keycloak.org/v2alpha1), watching krateo-system.
     #
     # INSTALL-METHOD DECISION (DESIGN-A "note your choice"): upstream ships NO

@@ -135,7 +135,7 @@ is active.
 | key | default | effect |
 |---|---|---|
 | `childKrateo.operators.cnpg.name` / `.repo` / `.version` | `cloudnative-pg` / `https://cloudnative-pg.github.io/charts` / `0.24.0` | CloudNativePG — provisions the Keycloak Postgres. |
-| `childKrateo.operators.eso.name` / `.repo` / `.version` | `external-secrets` / `https://charts.external-secrets.io` / `0.19.2` | External Secrets Operator — mints/reads the Keycloak admin + authn client secrets. |
+| `childKrateo.operators.eso.name` / `.repo` / `.version` | `external-secrets` / `oci://ghcr.io/external-secrets/charts` / `2.14.0` | External Secrets Operator — mints/reads the Keycloak admin + authn client secrets and rotates the service desk's Zendesk token. Must equal the child installer's `external-secrets` pin (CI checks it): both install the release `external-secrets` in `krateo-system`. |
 | `childKrateo.operators.keycloak.name` / `.repo` / `.version` | `keycloak-operator` / `oci://ghcr.io/krateo-blueprints/charts` / `26.6.3` | a thin krateo OCI wrapper around the upstream Keycloak Operator (upstream ships no official Helm chart, and its CRDs are too large to inline into the Vcluster CR). |
 | `childKrateo.operators.keycloak.watchNamespaces` | `krateo-system` | the operator's `WATCH_NAMESPACES`. |
 
