@@ -125,7 +125,7 @@ tests:
           pattern: 'o\.\?spec\.type\.orValue\(""\) == "LoadBalancer"'
       - matchRegex:
           path: spec.matchConditions[0].expression
-          pattern: '\[object, oldObject\]\.filter\(o, o != null && has\(o\.metadata\)\)'
+          pattern: '\[object, oldObject\]\.exists\(o, o != null && has\(o\.metadata\) &&'
       - notMatchRegex:
           path: spec.matchConditions[0].expression
           pattern: '\.kind'

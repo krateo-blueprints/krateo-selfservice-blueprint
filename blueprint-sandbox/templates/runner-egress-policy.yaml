@@ -91,9 +91,9 @@ spec:
     # skipped.
     - name: is-trigger
       expression: >-
-        [object, oldObject].filter(o, o != null && has(o.metadata)).exists(o,
+        [object, oldObject].exists(o, o != null && has(o.metadata) && (
         o.?spec.type.orValue("") == "LoadBalancer"
-        || (o.metadata.namespace == {{ $sbx | quote }} && (o.metadata.name == {{ $anchor | quote }} || o.metadata.name == {{ $np | quote }})))
+        || (o.metadata.namespace == {{ $sbx | quote }} && (o.metadata.name == {{ $anchor | quote }} || o.metadata.name == {{ $np | quote }}))))
   variables:
     - name: static
       expression: >-

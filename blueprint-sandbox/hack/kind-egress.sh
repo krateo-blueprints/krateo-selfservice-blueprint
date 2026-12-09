@@ -62,7 +62,12 @@ setip() {
 }
 mklb() { k create ns "$2" >/dev/null 2>&1; k -n "$2" create svc loadbalancer "$1" --tcp=443:443 >/dev/null; }
 policy_ready() { [ "$(k get generatingpolicy krateo-sandbox-runner-egress -o jsonpath='{.status.conditionStatus.ready}')" = true ]; }
-dump() { k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=3000 2>&1 | grep -E 'ERR|WRN' | grep -E 'runner-egress|forbidden|cannot' | sed 's/\x1b\[[0-9;]*m//g' | tail -6 | cut -c1-500 | sed 's/^/      /'; }
+dump() {
+  echo "      --- background controller, lines about the egress policy ---"
+  k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=4000 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'runner-egress' | tail -12 | cut -c1-600 | sed 's/^/      /'
+  echo "      --- update requests ---"
+  k -n kyverno get updaterequests 2>&1 | tail -8 | sed 's/^/      /'
+}
 
 policy_probe() {
   local expr=true; [ "$1" = INVALID ] && expr='object.foo(('
