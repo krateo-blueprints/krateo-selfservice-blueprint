@@ -139,6 +139,11 @@ jobs:
       - name: Packages carry no CI-only files or unstamped placeholder (hack/check-package-contents.sh)
         run: bash hack/check-package-contents.sh
 
+      # selfservice-status reads the Vcluster composition at a static version (read-set enumeration needs one), and
+      # chart/templates/vcluster.yaml emits it at a literal. They are released together and must be equal.
+      - name: selfservice-status and the Vcluster emit the same composition version (hack/check-vcluster-version.sh)
+        run: bash hack/check-vcluster-version.sh
+
       - name: Stamp the CHART_VERSION placeholder for CI
         run: |
           find . -type f -name Chart.yaml -not -path '*/charts/*' -not -path './.git/*' \

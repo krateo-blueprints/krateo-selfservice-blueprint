@@ -9,6 +9,11 @@ action's read set when it deploys the CompositionDefinition, with no composition
 exist; an empty default reports the namespace as unknown, which is true. For the same reason no
 placeholder goes in apiRef.extras. The composition's own namespace and id arrive at resolve time.
 
+The Vcluster's served version is a value (vclusterCompositionVersion), never a literal here, and it is static on
+purpose: the read-set enumeration core-provider runs before any composition exists needs a static group, version
+and resource, so a version taken from another stage or from the composition's status would fail GET /rbac.
+hack/check-vcluster-version.sh keeps it equal to the apiVersion chart/templates/vcluster.yaml emits.
+
 Two more stages answer one question: is the child Krateo's portal up? The Vcluster composition goes
 Ready when the virtual control plane answers, minutes before the child's frontend, authn and snowplow
 pods exist.
@@ -39,7 +44,7 @@ spec:
       path: '${ "/apis/gateway.networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/httproutes?labelSelector=krateo.io%2Fportal-route%3Dtrue%2Ckrateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
 
     - name: vcluster
-      path: '${ "/apis/composition.krateo.io/v0-36-0/namespaces/" + (.compositionNamespace // "") + "/vclusters?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
+      path: '${ "/apis/composition.krateo.io/{{ .Values.vclusterCompositionVersion }}/namespaces/" + (.compositionNamespace // "") + "/vclusters?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
       filter: '{ name: ((.vcluster.items // []) | map(.metadata.labels["krateo.io/release-name"] // .metadata.name) | sort | .[0] // "") }'
       continueOnError: true
       errorKey: vclusterError
