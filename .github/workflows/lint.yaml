@@ -391,6 +391,30 @@ jobs:
             echo "::error::the packaged fixture-invalid-defaults contains ci/ or .helmignore"; exit 1
           fi
 
+      # Authoritative. The three contract-fixture charts are what the sandbox's live test and a demo verification install:
+      # a conforming blueprint, one whose descriptor breaks the contract (no ticketing queue), one that never becomes Ready.
+      # Each must lint strictly; the descriptor of the first two must carry exactly the difference that is their point, and
+      # the third must ship no descriptor and a probe that cannot succeed. The release image gate needs every image to
+      # resolve, so the third fails by its probe, never by an image that does not exist.
+      - name: contract fixture charts (conforming, bad contract, not ready)
+        run: |
+          set -euo pipefail
+          for c in contract-fixture-conforming contract-fixture-bad-contract contract-fixture-not-ready; do
+            helm lint --strict "$c"
+            helm template rel "$c" > "$RUNNER_TEMP/$c.yaml"
+            grep -q '^kind: Deployment' "$RUNNER_TEMP/$c.yaml" || { echo "::error::$c renders no Deployment"; exit 1; }
+          done
+          grep -q 'name: rel-blueprint-descriptor' "$RUNNER_TEMP/contract-fixture-conforming.yaml"
+          grep -q 'routing: {queue: demo-support}' "$RUNNER_TEMP/contract-fixture-conforming.yaml" || { echo "::error::the conforming fixture lost its ticketing queue"; exit 1; }
+          grep -q 'name: rel-blueprint-descriptor' "$RUNNER_TEMP/contract-fixture-bad-contract.yaml"
+          if grep -q 'queue:' "$RUNNER_TEMP/contract-fixture-bad-contract.yaml"; then
+            echo "::error::the bad-contract fixture gained a ticketing queue: it no longer breaks the contract"; exit 1
+          fi
+          if grep -q 'blueprint-descriptor' "$RUNNER_TEMP/contract-fixture-not-ready.yaml"; then
+            echo "::error::the not-ready fixture renders a descriptor"; exit 1
+          fi
+          grep -q 'readinessProbe' "$RUNNER_TEMP/contract-fixture-not-ready.yaml" || { echo "::error::the not-ready fixture lost its failing probe"; exit 1; }
+
       - name: helm template + lint every chart (informational)
         run: |
           set -uo pipefail

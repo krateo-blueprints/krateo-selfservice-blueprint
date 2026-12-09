@@ -1,0 +1,3 @@
+# Test fixture, not a blueprint: no CompositionDefinition, never indexed.
+tests/
+hack/

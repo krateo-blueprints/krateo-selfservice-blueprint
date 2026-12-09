@@ -9,6 +9,7 @@ on:
     paths:
       - "blueprint-sandbox/**"
       - "blueprint-sandbox-runner/**"
+      - "contract-fixture-*/**"
       - ".github/workflows/blueprint-sandbox-runner-live.yaml"
   workflow_dispatch:
 

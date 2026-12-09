@@ -1,0 +1,11 @@
+apiVersion: v2
+name: contract-fixture-not-ready
+description: "A minimal chart whose only Deployment never becomes Ready (its readiness probe always fails). It ships no descriptor. Test fixture for blueprint-contract and blueprint-sandbox conformance tests; not for production."
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - test-fixture
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
