@@ -32,6 +32,23 @@ helm --kubeconfig "$kc" --kube-context "kind-$cluster" install kyverno kyverno -
   --version "$kyverno_chart" -n kyverno --create-namespace --wait --timeout 6m \
   --set cleanupController.enabled=false --set reportsController.enabled=false --set admissionController.replicas=1
 K -n kyverno get deploy -o wide | sed -n 1,5p
+# A ready Deployment is not a serving webhook: wait (bounded, 180s) until Kyverno's policy-validation webhook answers a
+# server-side dry run of a minimal valid ValidatingPolicy, the path the chart install takes next.
+webhook_deadline=$((SECONDS + 180))
+until K apply --dry-run=server -f - >/dev/null 2>"$work/probe.err" <<'YAML'
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata: {name: readiness-probe}
+spec:
+  validationActions: [Audit]
+  matchConstraints: {resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [configmaps]}]}
+  validations: [{expression: "true", message: "probe"}]
+YAML
+do
+  [ "$SECONDS" -lt "$webhook_deadline" ] || { echo "FAIL: the Kyverno policy-validation webhook did not answer within 180s: $(head -c 300 "$work/probe.err")"; exit 1; }
+  sleep 2
+done
+echo "PASS: Kyverno policy webhook answers"
 
 ns=krateo-blueprint-records
 writer="system:serviceaccount:krateo-system:cmp-usage-collector-index-writer"
