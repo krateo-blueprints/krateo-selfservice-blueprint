@@ -57,7 +57,7 @@ tests:
           pattern: '\n      AUTOPILOT_API_BASE_URL: https://agent.acme.cmp.example.test'
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n    cors:\n      allowOrigins:\n      - https://acme.cmp.example.test'
+          pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP\n    cors:\n      allowOrigins:\n      - https://acme.cmp.example.test'
 
   # The installer fills modelRoute.enabled=false when llm.enabled is false, but fill-if-absent (installer
   # templates/_helpers.tpl inst.fillPath), so the explicit value below must survive in what the chart renders.

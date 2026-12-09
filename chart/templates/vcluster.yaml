@@ -126,7 +126,12 @@ GONE under vcluster's syncer.
      calls go to the parent's broker through model-configs' modelRoute above, never through this gateway, so
      it must not render an LLM route and backend of its own. With the tenant edge on, cors admits only the
      child portal's origin (the installer forces cors on and leaves the origin at `*` otherwise). */}}
-{{-   $modelRouteYaml = printf "%s\n  agentgateway-policies:\n    llm:\n      enabled: false" $modelRouteYaml -}}
+{{/* guardrails.enabled false: the guardrails filter the LLM route, which this gateway does not have (model traffic goes to the
+     parent's broker), and agentgateway-policies refuses to render with guardrails on, llm off and no guardrails.targetRefs.
+     gateway.parameters.service type ClusterIP: the controller provisions the proxy Service as a LoadBalancer, which would be
+     one public address per child beside the tenant edge. The chart's own typed overlay flips it with no second Gateway
+     (gateway.internalDataPlane does the same flip but adds a second Gateway with a LoadBalancer and needs a platform listener). */}}
+{{-   $modelRouteYaml = printf "%s\n  agentgateway-policies:\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP" $modelRouteYaml -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
 {{-   end -}}

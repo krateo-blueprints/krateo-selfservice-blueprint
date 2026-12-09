@@ -28,7 +28,8 @@ A child with agents runs the same thing, in the child, and the tenant edge expos
 | Piece | What it does |
 | --- | --- |
 | `features.agentGateway: true` in the child installer values | Installs `agentgateway-controller` and `agentgateway-policies` in the child, with the Gateway `krateo-agent-gateway` (A2A listener on 8080). On exactly when the fleet is: the chart's effective `agents.enabled` (the same value that drives `features.coreAgents`). |
-| `componentValues.agentgateway-policies.llm.enabled: false` | Model calls go to the parent's broker through `model-configs`' `modelRoute`, never through this gateway, so it renders no LLM route or backend of its own. With the LLM route off the installer fills `modelRoute.enabled=false`, but only if absent: `inst.fillPath` (`templates/_helpers.tpl:280-298`) sets a key only when `hasKey` is false, and the fill (`templates/compositions.yaml:656-657`, installer 0.3.754) runs after the componentValues merge (`compositions.yaml:569`). The chart's explicit `modelRoute.enabled: true` and `url` therefore win; a unit test pins them. |
+| `componentValues.agentgateway-policies.llm.enabled: false`, `guardrails.enabled: false` | Model calls go to the parent's broker through `model-configs`' `modelRoute`, never through this gateway, so it renders no LLM route or backend of its own. With the LLM route off the installer fills `modelRoute.enabled=false`, but only if absent: `inst.fillPath` (`templates/_helpers.tpl:280-298`) sets a key only when `hasKey` is false, and the fill (`templates/compositions.yaml:656-657`, installer 0.3.754) runs after the componentValues merge (`compositions.yaml:569`). The chart's explicit `modelRoute.enabled: true` and `url` therefore win; a unit test pins them. `guardrails.enabled: false` goes with it: the guardrails filter the LLM route, which this gateway does not have, and `agentgateway-policies` refuses to render with guardrails on, the LLM route off and no `guardrails.targetRefs` (`templates/guards.yaml`, at 0.4.0 and later). Without it the child's gateway would not install. |
+| `componentValues.agentgateway-policies.gateway.parameters.service: {type: ClusterIP}` | The controller provisions the proxy Service as a LoadBalancer, which would be one public address per child beside the tenant edge. The policies chart's own overlay on the proxy Service spec (`AgentgatewayParameters`, referenced by the one Gateway) makes it ClusterIP. The tenant edge stays the only public entry, as for authn, snowplow and sse. |
 | `componentValues.agentgateway-policies.cors.allowOrigins: [https://<tenant>.<domain>]` | The rail is a cross-origin browser call (portal origin to the agent host). The installer forces CORS on and leaves the origin at the chart default `*`; with the tenant edge on, the child admits only its own portal origin. |
 | `componentValues.frontend.config.AUTOPILOT_API_BASE_URL: https://agent.<tenant>.<domain>` | The rail posts to the child's gateway. An explicit frontend config key wins over the installer's auto-computed URL (the same mechanism that pins the authn, snowplow and sse URLs). |
 | HTTPRoute `<tenant>-agent` + alias Service `<tenant>-agent` in `templates/ingress.yaml` | The tenant edge routes `agent.<tenant>.<domain>` to the gateway's synced proxy pods on 8080, like the other edge hosts. The alias Service selects `gateway.networking.k8s.io/gateway-name=krateo-agent-gateway` plus `vcluster.loft.sh/managed-by=<this child>`, so it matches only this tenant's pods. |
@@ -102,17 +103,35 @@ At the pinned child installer (`childKrateo.installer.version`, 0.3.754) every k
 gateway charts live in the private agent registry that the child already authenticates to for the fleet
 (`childKrateo.agents.registryPull`).
 
-## Known cost
+## Why not `gateway.internalDataPlane`
 
-With `exposure.type: LoadBalancer` (the only non-Gateway choice the installer accepts for a child) the gateway's Service
-is exposed like the other browser-facing components: one more load balancer per child with agents. The edge route is the
-path the portal uses; the token requirement is what protects the direct address. Reducing the number of load balancers is a
-separate change to the child's exposure type, not made here.
+`internalDataPlane` is the chart's mechanism for closing the agent data plane on a platform, and it flips the same Service to
+ClusterIP. It does that by splitting the platform listeners onto a second Gateway, whose Service keeps the controller's
+default type, LoadBalancer, and it refuses to render without at least one platform listener (`platformRoutes` or
+`llm.publicRoute`; `templates/service-split.yaml`, `templates/_helpers.tpl` `platformGatewaySplit`). In a child, which is fronted
+only by the tenant edge, that means a public address per child and a platform listener nothing uses: the opposite of the goal.
+The overlay `gateway.parameters.service` does only the flip, with no second Gateway. It is declared in the installer schema at
+the pinned child installer, and the policies chart at the version that installer pins (0.4.0 for installer 0.3.754) renders it.
+
+## The Service type of the other four components
+
+Under `exposure.type: LoadBalancer` the child's authn, snowplow, sse and frontend Services are exposed by the installer as
+well. That is pre-existing, separate from this change, and not touched here.
+
+## Local render check
+
+`hack/check-child-agent-gateway-render.sh` renders the agent gateway's chart with the values this chart gives a child, at the
+version the pinned child installer pins, and asserts: the render exits 0, exactly one Gateway, the proxy Service parameters carry
+`type: ClusterIP`, and no Service of type LoadBalancer. A planted control with `guardrails.enabled` left out must fail. The
+chart is in a private repository, so CI cannot fetch it anonymously: the script is local-only and no credential is added to CI.
+Run it with `HEAVY_PRIO=cmp-impl ~/krateo/heavy.sh bash hack/check-child-agent-gateway-render.sh` from the repository root, with a
+`git` that can read the repository.
 
 ## What a live check must show
 
 On a child with agents and the tenant edge, signed in as the tenant:
 
+0. On the host, the child's gateway Service is ClusterIP: no extra LoadBalancer exists for it.
 1. The child's installer has the components `agentgateway-controller` and `agentgateway-policies` Ready and a Gateway
    `krateo-agent-gateway` Programmed in `krateo-system`.
 2. On the host, `<tenant>-agent` has endpoints: the synced proxy pod carries
