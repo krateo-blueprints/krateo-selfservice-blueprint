@@ -118,6 +118,16 @@ the pinned child installer, and the policies chart at the version that installer
 Under `exposure.type: LoadBalancer` the child's authn, snowplow, sse and frontend Services are exposed by the installer as
 well. That is pre-existing, separate from this change, and not touched here.
 
+## Checks
+
+`hack/check-child-installer-render.sh` (in CI; the installer chart is public) renders the pinned installer chart with the child values
+in four shapes (agents on or off, edge on or off): the child's own helm install, the installer's composition render, whose guards run
+before any cluster lookup, and the Installer CR the bootstrap writes. It asserts that our keys reach the Installer CR with agents on
+and are absent with agents off, and two planted controls must fail: an invalid `exposure.type`, and an agentiko `mcpEntry` with no
+Keycloak values (installer `inst.mcpEntryOauth`, which refuses it). That guard is keyed on `componentValues.agentgateway-policies.mcpEntry`
+only, which a child never sets and the installer schema does not default, so turning `agentGateway` on does not reach it. `helm template`
+has no cluster, so no component Composition is emitted; the rendering of the policies chart itself is checked by the local script below.
+
 ## Local render check
 
 `hack/check-child-agent-gateway-render.sh` renders the agent gateway's chart with the values this chart gives a child, at the

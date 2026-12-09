@@ -179,6 +179,11 @@ jobs:
       # every object it declares, so a key it refuses or no longer declares fails here instead of at install time.
       - name: child installer values satisfy the pinned installer schema
         run: bash hack/check-child-installer-schema.sh
+      # Authoritative. The installer chart itself, at the pinned version (public, pulled anonymously), rendered with the exact
+      # child values in four shapes (agents on/off, edge on/off): the child's helm install, the installer's composition render
+      # with its guards, and what the Installer CR carries; two planted controls must fail.
+      - name: the pinned installer renders the child values
+        run: bash hack/check-child-installer-render.sh
 
 
       # Authoritative. tenant-onboarding's GeneratingPolicy, as rendered, against the kyverno CLI of
