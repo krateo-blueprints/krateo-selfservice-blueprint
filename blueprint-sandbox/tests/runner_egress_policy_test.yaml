@@ -101,7 +101,7 @@ tests:
           path: spec.evaluation.skipBackgroundRequests
           value: false
 
-  - it: triggers on Service create, update and delete, on the ConfigMap, and on the NetworkPolicy being changed or deleted
+  - it: triggers on Service create, update (status too) and delete, and on the ConfigMap, and not on the NetworkPolicy it generates
     template: templates/runner-egress-policy.yaml
     documentIndex: 1
     asserts:
@@ -111,15 +111,11 @@ tests:
             - apiGroups: [""]
               apiVersions: [v1]
               operations: [CREATE, UPDATE, DELETE]
-              resources: [services]
+              resources: [services, services/status]
             - apiGroups: [""]
               apiVersions: [v1]
               operations: [CREATE, UPDATE]
               resources: [configmaps]
-            - apiGroups: [networking.k8s.io]
-              apiVersions: [v1]
-              operations: [UPDATE, DELETE]
-              resources: [networkpolicies]
       - matchRegex:
           path: spec.matchConditions[0].expression
           pattern: 'o\.\?spec\.type\.orValue\(""\) == "LoadBalancer"'
@@ -131,7 +127,7 @@ tests:
           pattern: '\.kind'
       - matchRegex:
           path: spec.matchConditions[0].expression
-          pattern: 'o\.\?metadata\.name\.orValue\(""\) in \["sandbox-runner-egress-deny", "sandbox-runner-egress"\]'
+          pattern: 'o\.\?metadata\.name\.orValue\(""\) == "sandbox-runner-egress-deny"'
 
   - it: lists every Service of the cluster, keeps IPv4 ingress IPs of LoadBalancers as /32, sorted and unique
     template: templates/runner-egress-policy.yaml

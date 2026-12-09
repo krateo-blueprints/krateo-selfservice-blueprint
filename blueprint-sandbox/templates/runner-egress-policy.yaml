@@ -18,11 +18,15 @@ depend on values). The policy runs on:
   - a LoadBalancer Service (any namespace) created, updated (status included) or deleted, also when it stops being a
     LoadBalancer (the old object is checked too);
   - that ConfigMap created or updated (an install, an upgrade);
-  - NetworkPolicy sandbox-runner-egress updated or deleted (a hand edit or a deletion is undone at once);
   - the existing objects when the policy becomes ready (generateExisting), which is what builds the first copy.
 Each time it lists every Service of the cluster and rebuilds the whole set, so there is no incremental state to drift.
 synchronize is off on purpose: the trigger is a Service, and with synchronize on, deleting the Service that last triggered the
 policy would delete the generated NetworkPolicy; with it off the policy applies server-side in place (same object).
+
+The generated NetworkPolicy is not a trigger: in a live run a hand edit and a deletion of it started no generation (it is an
+object the policy generated itself). A deleted or edited copy is rebuilt at the next Service event or values change, and
+meanwhile krateo-sandbox-run refuses to start a run on a missing or stale one (below); a deleted copy leaves the runner with no
+TCP 443 egress at all.
 
 Not covered: a LoadBalancer that publishes a hostname instead of an IP (status.loadBalancer.ingress[].hostname) cannot be put
 in an ipBlock; IPv6 ingress is skipped (the block is 0.0.0.0/0). The bounded window: from the moment an address appears in a
@@ -75,25 +79,23 @@ spec:
       - apiGroups: [""]
         apiVersions: [v1]
         operations: [CREATE, UPDATE, DELETE]
-        resources: [services]
+        # services/status: a cloud controller (and a test) sets the ingress address through the status subresource, which
+        # `services` alone does not match.
+        resources: [services, services/status]
       - apiGroups: [""]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [configmaps]
-      - apiGroups: [networking.k8s.io]
-        apiVersions: [v1]
-        operations: [UPDATE, DELETE]
-        resources: [networkpolicies]
   matchConditions:
-    # The object, or on a delete or a change of type the old one, is a LoadBalancer Service, the ConfigMap above or the
-    # generated NetworkPolicy. Everything else the rules above select is dropped here. No test on `kind`: an object that
+    # The object, or on a delete or a change of type the old one, is a LoadBalancer Service or the ConfigMap above.
+    # Everything else the rules above select is dropped here. No test on `kind`: an object that
     # comes from a list (generateExisting) carries none, and an absent oldObject can be an empty object (hence the optional selects,
     # and not has(), a variant with has() was observed to start no run for real Service events).
     - name: is-trigger
       expression: >-
         [object, oldObject].filter(o, o != null).exists(o,
         o.?spec.type.orValue("") == "LoadBalancer"
-        || (o.?metadata.namespace.orValue("") == {{ $sbx | quote }} && o.?metadata.name.orValue("") in [{{ $anchor | quote }}, {{ $np | quote }}]))
+        || (o.?metadata.namespace.orValue("") == {{ $sbx | quote }} && o.?metadata.name.orValue("") == {{ $anchor | quote }})
   variables:
     - name: static
       expression: >-

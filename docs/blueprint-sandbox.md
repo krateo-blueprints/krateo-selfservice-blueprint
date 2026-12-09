@@ -488,8 +488,10 @@ NetworkPolicies that select the same pods are the union of their rules.
 
 * *What triggers it.* A LoadBalancer Service created, updated (status included) or deleted, in any namespace (also one that stops being a
   LoadBalancer); the ConfigMap `sandbox-runner-egress-deny` in the sandbox namespace, which carries `egressDenyCIDRs` so that a
-  change of values is an event; the NetworkPolicy itself edited or deleted; and the objects that exist when the policy becomes
-  ready (`generateExisting`). Every run of the policy lists all Services and rebuilds the whole set, so nothing is incremental.
+  change of values is an event; and the objects that exist when the policy becomes ready (`generateExisting`). A Service's
+  status (where the address is set) is matched as `services/status`. The generated NetworkPolicy is not a trigger (in a live run, a hand
+  edit and a deletion of it started no generation): a deleted or edited copy is rebuilt at the next Service event or values
+  change, and until then the gate below refuses runs on a missing or stale copy. Every run of the policy lists all Services and rebuilds the whole set, so nothing is incremental.
   `synchronize` is off: the trigger is a Service, and with it on, deleting the Service that last triggered the policy would
   delete the NetworkPolicy; with it off the policy applies server-side to the same object.
 * *What it grants.* The background controller gets a namespaced Role for NetworkPolicies and ConfigMaps in the sandbox namespace,
@@ -734,7 +736,7 @@ sets it, see [Runner](#runner).
   CI job `blueprint-sandbox-verdict-live`.
 * `blueprint-sandbox/hack/kind-egress.sh`: the runner's deny list on kind (Kyverno 3.9.2, blueprint-rollout, this chart in real
   mode, no runner image): the generated NetworkPolicy, a LoadBalancer Service whose status is set through the status
-  subresource, a second address, a hostname-only ingress, a type change, a delete, a hand edit and a deletion of the
+  subresource, a second address, a hostname-only ingress, a type change, a delete, a deletion of the
   NetworkPolicy, a change of values, the run gate, and a planted control (policy deleted, address absent). It proves the object,
   not the traffic: kind's default CNI enforces no NetworkPolicy. CI job `blueprint-sandbox-egress-kind`.
 * `blueprint-sandbox/hack/kind-l3.sh`: the REAL runner, live. The runner image is built in CI from

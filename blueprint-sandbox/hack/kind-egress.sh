@@ -7,7 +7,7 @@
 #
 # Proven: the policy generates NetworkPolicy sandbox-runner-egress (the static CIDRs, then every LoadBalancer ingress IP as a /32,
 # sorted); a Service created, a second address, a hostname-only ingress (not listed), a type change to ClusterIP and a delete
-# all move the list; a hand edit and a deletion of the NetworkPolicy are undone; a change of values reaches it; krateo-sandbox-run
+# all move the list; a deleted NetworkPolicy is rebuilt at the next event; a change of values reaches it; krateo-sandbox-run
 # refuses a request while the NetworkPolicy is missing and starts it once it is back. A planted control deletes the policy and
 # shows that the same assertion then fails. NOT provable here: that a packet to a listed address is dropped. kind's default CNI
 # (kindnet) enforces no NetworkPolicy; the rule is checked as an object, not as traffic.
@@ -131,11 +131,14 @@ k -n tenant-b delete svc web-b >/dev/null
 waitFor 60 no_addr 203.0.113.30/32 && no_addr 203.0.113.20/32 && pass "web-b deleted: both its addresses are removed" || { fail "deleted Service's addresses remain: $(excepts | tr '\n' ' ')"; dump; }
 has_addr 203.0.113.99/32 && has_addr 10.0.0.0/8 && pass "the other Service's address and the static CIDRs stay" || fail "list: $(excepts | tr '\n' ' ')"
 
-step "4. The NetworkPolicy is edited or deleted by hand: the policy puts it back"
-k -n $SBX patch networkpolicy $NP --type json -p '[{"op":"remove","path":"/spec/egress/0/to/0/ipBlock/except/0"}]' >/dev/null
-waitFor 60 has_addr 10.0.0.0/8 && pass "a hand edit that dropped the first static CIDR is undone" || { fail "hand edit not undone: $(excepts | tr '\n' ' ')"; dump; }
+step "4. The NetworkPolicy is deleted by hand: it is rebuilt at the next event (the NetworkPolicy itself is not a trigger)"
 k -n $SBX delete networkpolicy $NP >/dev/null
-waitFor 60 has_addr 203.0.113.99/32 && excepts_is "$STATIC 203.0.113.99/32" && pass "a deleted NetworkPolicy is generated again, with the current addresses" || { fail "deleted NetworkPolicy not back: $(excepts | tr '\n' ' ')"; dump; }
+sleep 10
+k -n $SBX get networkpolicy $NP >/dev/null 2>&1 && echo "      (note: it was already back after 10 s)" || echo "      (as expected it is not back after 10 s: its own deletion is no trigger)"
+mklb web-e tenant-e; setip web-e tenant-e 203.0.113.55
+waitFor 60 has_addr 203.0.113.55/32 && excepts_is "$STATIC 203.0.113.55/32 203.0.113.99/32" && pass "the next Service event rebuilds it, with the current addresses" || { fail "not rebuilt: $(excepts | tr '\n' ' ')"; dump; }
+k -n tenant-e delete svc web-e >/dev/null
+waitFor 60 no_addr 203.0.113.55/32 && pass "web-e deleted: 203.0.113.55/32 is removed again" || fail "203.0.113.55/32 remains"
 
 step "5. A change of values (an extra static CIDR) reaches the NetworkPolicy"
 sbx --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,100.64.0.0/10}' && pass "helm upgrade with a fifth static CIDR" || fail "upgrade"
