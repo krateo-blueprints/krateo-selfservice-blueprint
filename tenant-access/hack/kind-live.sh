@@ -48,7 +48,7 @@ done
 
 # the aggregation controller needs a moment to fold the rules in
 for _ in $(seq 1 30); do
-  [ "$(K get clusterrole krateo-role-tenant-reader -o json | jq '[.rules[]? | select(.resources? and (.resources|index("pods")))] | length')" != 0 ] && break
+  [ "$(K get clusterrole krateo-role-tenant-reader -o json | jq '[.rules[]? | select(.resources? and (.resources|index("events")))] | length')" != 0 ] && break
   sleep 1
 done
 
@@ -65,6 +65,12 @@ check "tenant A cannot exec into pods"                     "$(can create pods --
 check "tenant A cannot delete pods"                        "$(can delete pods -n tenant-a --as tenant-a)" no
 check "tenant B lists pods in its own namespace"           "$(can list pods -n tenant-b --as tenant-b)" yes
 check "tenant B cannot list pods in tenant A's namespace"  "$(can list pods -n tenant-a --as tenant-b)" no
+
+check "tenant A lists events in its own namespace"          "$(can list events -n tenant-a --as tenant-a)" yes
+check "tenant A cannot list events in tenant B's namespace" "$(can list events -n tenant-b --as tenant-a)" no
+check "tenant A cannot list events cluster-wide"            "$(can list events -A --as tenant-a)" no
+check "tenant A cannot create events"                       "$(can create events -n tenant-a --as tenant-a)" no
+check "tenant A cannot list events.k8s.io events"           "$(can list events.events.k8s.io -n tenant-a --as tenant-a)" no
 
 # the real list call, as the tenant, returns the pod
 check "tenant A's list call returns its pod" "$(K get pods -n tenant-a --as tenant-a -o name)" "pod/probe"

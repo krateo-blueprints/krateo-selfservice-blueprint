@@ -30,3 +30,7 @@ capability:
     # Namespaced like the rest: the RoleBinding is generated per tenant namespace.
     - apiGroups: [audit.krateo.io]
       resources: [auditrecords]
+    # The events of the tenant's own namespace (core group only, not events.k8s.io), so the
+    # portal can show why a pod or route of its composition is not ready.
+    - apiGroups: [""]
+      resources: [events]
