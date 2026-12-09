@@ -479,6 +479,9 @@
             "maxLength": 50
           }
         },
+        "denyLoadBalancerAddresses": {
+          "type": "boolean"
+        },
         "apiServerPorts": {
           "type": "array",
           "minItems": 1,
