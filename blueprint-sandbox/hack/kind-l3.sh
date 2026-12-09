@@ -444,17 +444,22 @@ echo "      --- lpass runner log (informational) ---"; tail -n 25 "$S/runner-lpa
 
 step "10. Teardown: the run namespace, its Jobs and everything the chart installed are gone"
 gone() { ! k get ns "$1" >/dev/null 2>&1; }
-nopods() { [ "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$1" -o name 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; }
+nopods() { [ "$(k get pods -A -l "krateo.io/sandbox-run-id=$1" -o name 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; }
 nojobs() { [ "$(k get jobs -A -o name 2>/dev/null | grep -cF "$1")" = 0 ]; }
+# Planted control: a pod of a run whose namespace never existed, in the verdict namespace, is what a verdict Job leaves
+# behind. The any-namespace assertion below must see it (nopods fails while it stands), and the policy must reap it.
+k -n $VNS run orphan-control --image=registry.k8s.io/pause:3.9 --restart=Never --labels="krateo.io/sandbox-run-id=rctl" >/dev/null 2>&1
+nopods rctl && fail "planted control: the any-namespace check did not see the orphan pod in $VNS" || pass "planted control: the any-namespace check sees an orphan pod in $VNS"
+waitFor 150 nopods rctl && pass "the orphan pod planted in $VNS was reaped by krateo-sandbox-teardown-pods" || fail "the orphan pod planted in $VNS remains"
 for n in lclus lfail lpass ladapt contract-fixture-metered; do
   r=${R[$n]}
   waitFor 150 gone "bp-sbx-$r" && pass "$n: the run namespace bp-sbx-$r is gone" || { fail "$n: the run namespace bp-sbx-$r still exists"; k get ns "bp-sbx-$r" -o jsonpath='{.status.phase}'; echo; }
   expect "$(A -n krateo-sandbox get cm "run-$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: the request is deleted"
   waitFor 60 nojobs "$r"
   expect "$(k get jobs -A -o name 2>/dev/null | grep -cF "$r")" 0 "$n: no Job of run $r remains (runner and verdict)"
-  # Kyverno deletes a generated Job without its pod: krateo-sandbox-teardown-pods removes it on its own schedule (a minute).
+  # Kyverno deletes a generated Job without its pod: krateo-sandbox-teardown-pods removes it, in the sandbox and verdict namespaces, on its own schedule (a minute).
   waitFor 120 nopods "$r"
-  expect "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no runner pod of run $r remains (removed by krateo-sandbox-teardown-pods)"
+  expect "$(k get pods -A -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no pod of run $r remains in any namespace (runner and verdict pods, removed by krateo-sandbox-teardown-pods)"
   expect "$(k get deploy,pods -A -l "app.kubernetes.io/instance=$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: nothing the chart installed remains in the cluster"
 done
 expect "$(k get ns -o name | grep -c 'bp-sbx-r')" 0 "no run namespace remains"
@@ -507,7 +512,7 @@ for n in lnosec lnoh; do
   waitFor 60 nojobs "$r"
   expect "$(k get jobs -A -o name 2>/dev/null | grep -cF "$r")" 0 "$n: no Job of run $r remains (runner and verdict)"
   waitFor 120 nopods "$r"
-  expect "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no runner pod of run $r remains"
+  expect "$(k get pods -A -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no pod of run $r remains in any namespace"
   expect "$(k get deploy,pods -A -l "app.kubernetes.io/instance=$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: nothing the chart installed remains in the cluster"
 done
 
@@ -554,6 +559,6 @@ for n in contract-fixture-bad-contract contract-fixture-conforming cnone; do
   waitFor 60 nojobs "$r"
   expect "$(k get jobs -A -o name 2>/dev/null | grep -cF "$r")" 0 "$n: no Job of run $r remains"
   waitFor 120 nopods "$r"
-  expect "$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no runner pod of run $r remains"
+  expect "$(k get pods -A -l "krateo.io/sandbox-run-id=$r" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: no pod of run $r remains in any namespace"
   expect "$(k get deploy,pods,cm -A -l "app.kubernetes.io/instance=$n" -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "$n: nothing the chart installed remains in the cluster (descriptor included)"
 done
