@@ -139,6 +139,7 @@ renders the Vcluster as before:
                     portal: true
                     coreAgents: false
                     specialistAgents: false
+                    agentGateway: false
                     # The two Configurations builder publishing needs. A tenant supplies the token: Secret
                     # git-provider-credentials, keys token and username, set inside their child.
                     githubProviderKogConfig: true

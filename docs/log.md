@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-09 — each child with agents runs its own agent gateway
+
+- The Autopilot rail in a child portal posted to `/autopilot/` on the portal host and got a 404: the frontend default
+  `AUTOPILOT_API_BASE_URL` is served by nothing in a child. With agents on, the child installer now gets
+  `features.agentGateway`, `agentgateway-policies` with `llm.enabled: false` (model calls still go to the parent broker) and a
+  CORS origin of the portal, and the frontend gets `AUTOPILOT_API_BASE_URL: https://agent.<tenant>.<domain>`. The tenant edge
+  gains a fifth host, `agent.<tenant>.<domain>`, an alias Service plus HTTPRoute to the child's synced gateway pods on 8080,
+  covered by the existing wildcard certificate. The gateway's proxy Service is ClusterIP (no extra LoadBalancer) and guardrails are off, as its LLM route is. Agents off renders none of it. See [child-agent-gateway](./child-agent-gateway.md).
+
 ## 2026-12-09 — no schema construct a structural CRD cannot enforce
 
 - `tenantIsolation.parentGateway.name` was `oneOf` a string or a list of strings. The CRD generated from `values.schema.json` is

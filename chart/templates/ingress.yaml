@@ -114,6 +114,10 @@ spec:
       (dict "name" "authn"    "host" (printf "authn.%s" $base)  "appName" "authn"           "port" 8082 "target" "http")
       (dict "name" "snowplow" "host" (printf "snowplow.%s" $base) "appName" "snowplow"      "port" 8081 "target" "http")
       (dict "name" "sse"      "host" (printf "sse.%s" $base)    "appName" "krateo-sse-proxy" "port" 8080 "target" 8080) }}
+{{- /* The child's own agent gateway (features.agentGateway, on with the agent fleet): its proxy pods carry the
+       standard Gateway API label gateway.networking.k8s.io/gateway-name=<gateway name> (krateo-agent-gateway),
+       and the A2A listener is on 8080. The Autopilot rail posts here (frontend AUTOPILOT_API_BASE_URL). */}}
+{{- if (($.Values.childKrateo.agents | default dict).enabled) }}{{ $components = append $components (dict "name" "agent" "host" (printf "agent.%s" $base) "selKey" "gateway.networking.k8s.io/gateway-name" "appName" "krateo-agent-gateway" "port" 8080 "target" 8080) }}{{ end }}
 {{- if $.Values.childKrateo.ssoFederation.enabled }}{{ $components = concat $components $sso }}{{ end }}
 {{- range $c := $components }}
 ---

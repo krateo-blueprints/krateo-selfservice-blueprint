@@ -27,6 +27,10 @@ render default
 render agents --set childKrateo.features.coreAgents=true --set childKrateo.features.specialistAgents=true \
   --set childKrateo.agents.enabled=true --set childKrateo.vertexAI.enabled=true \
   --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test --set childKrateo.agents.clientKey=render-only-placeholder
+# Agents on with the tenant edge: adds features.agentGateway, componentValues.agentgateway-policies (llm, cors)
+# and the frontend's AUTOPILOT_API_BASE_URL.
+render agents-ingress --set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test \
+  --set childKrateo.agents.clientKey=render-only-placeholder --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
 render ingress --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
 render no-sso --set childKrateo.ssoFederation.enabled=false
 render rollout --set childKrateo.blueprintRollout.enabled=true
