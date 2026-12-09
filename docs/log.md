@@ -18,6 +18,15 @@ Curated history; release notes live in GitHub Releases.
   declared there, so the file cannot fall behind the policy. Relocating the key now needs the new name declared first; the
   namespace and name stay free. No consumer reads the file yet. See [tenant-capacity](./tenant-capacity.md#platform-contract).
 
+## 2026-12-09 — the kind tests wait for Kyverno's policy webhook, not just its rollout
+
+- A rolled-out Kyverno Deployment is not a serving webhook: in CI the verdict test installed blueprint-rollout 0.45 s after
+  the four controllers rolled out and its first ValidatingPolicy was refused by `validate-policy.kyverno.svc`. Every kind
+  script that installs Kyverno and then applies Kyverno policies now polls a server-side dry run of a minimal valid
+  ValidatingPolicy (bounded at 180 s) and passes "Kyverno policy webhook answers" before the install. `kind-l1.sh` and
+  `kind-scope.sh` already did; added to `kind-l2.sh`, `kind-l3.sh`, `blueprint-rollout/hack/kind-test.sh`,
+  `tenant-capacity/hack/capacity-proof.sh` and `instance-name-proof.sh`.
+
 ## 2026-12-09 — selfservice-status takes the Vcluster version from one value
 
 - The `vcluster` stage hardcoded `composition.krateo.io/v0-36-0` in its path, a second literal beside the one
