@@ -11,6 +11,13 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-09 — tenant-capacity ships its platform-key contract
+
+- `tenant-capacity/files/platform-keys.yaml` declares the one key the chart reads from `krateo-system/selfservice-platform`
+  (`max-children`), in the format of the composition chart's contract. The chart refuses to render if `platformConfig.key` is not
+  declared there, so the file cannot fall behind the policy. Relocating the key now needs the new name declared first; the
+  namespace and name stay free. No consumer reads the file yet. See [tenant-capacity](./tenant-capacity.md#platform-contract).
+
 ## 2026-12-09 — the kind tests wait for Kyverno's policy webhook, not just its rollout
 
 - A rolled-out Kyverno Deployment is not a serving webhook: in CI the verdict test installed blueprint-rollout 0.45 s after

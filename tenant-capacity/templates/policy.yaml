@@ -27,6 +27,7 @@ The counted version is the request's own (object.apiVersion): it is served, and 
 returns every stored object at that version, whichever version created it.
 */}}
 {{- $c := .Values.platformConfig }}
+{{- $_ := include "tenant-capacity.platformKey" . }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
