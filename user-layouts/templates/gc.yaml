@@ -11,8 +11,8 @@ Removes what the GeneratingPolicies leave behind when a person is removed (docs/
       * objects generated BEFORE the access policy existed: the access policy does not adopt an object that
         carries another policy's label (pkg/cel/libs/context.go isManagedByPolicy), so they stay under
         generate.kyverno.io/policy-name=krateo-user-layouts and are never synchronized;
-      * a trigger Secret deleted while the background controller was restarting: the in-memory cache of
-        downstream objects was empty, so nothing was deleted (it refills about a minute after the start);
+      * a trigger Secret deleted while the background controller was restarting: its in-memory cache of
+        downstream objects can be empty (observed once, not reproducible on demand), so nothing is deleted;
       * a missed delete event.
     It selects both policy names so all three cases are covered.
 

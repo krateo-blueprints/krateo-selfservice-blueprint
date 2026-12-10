@@ -197,9 +197,12 @@ ok "(e) X's Secret recreated: Role, RoleBinding and ConfigMap regenerated (fresh
 bg=system:serviceaccount:kyverno:kyverno-background-controller
 bcan() { K auth can-i "$@" --as="$bg" 2>/dev/null || true; }
 [ "$(bcan watch roles -A)" = yes ] && [ "$(bcan list rolebindings -A)" = yes ] || die "the background controller cannot read Roles/RoleBindings cluster-wide"
-[ "$(bcan delete rolebindings -n "$NS")" = yes ] && [ "$(bcan delete configmaps -n "$NS")" = no ] || die "the background controller delete grant is wrong"
-[ "$(bcan delete rolebindings -n default)" = no ] && [ "$(bcan create roles -n default)" = no ] || die "the background controller can write outside the layouts namespace"
-ok "grants: cleanup controller get Secrets in krateo-system only; background controller reads Roles/RoleBindings cluster-wide, writes only in the layouts namespace, deletes only Roles and RoleBindings"
+# What THIS chart grants for writing (Kyverno's own default ClusterRole is not ours to assert on).
+rules="$(K -n "$NS" get role krateo-user-layouts:kyverno-background -o jsonpath='{range .rules[*]}{.resources}{" "}{.verbs}{"\n"}{end}')"
+echo "$rules" | grep -q '"roles","rolebindings"\] \[.*"delete"' || die "the chart does not grant delete on Roles and RoleBindings in the layouts namespace"
+echo "$rules" | grep '"configmaps"' | grep -q delete && die "the chart grants delete on ConfigMaps"
+[ "$(K get clusterrole krateo-user-layouts:kyverno-background-rbac-read -o jsonpath='{.rules[0].verbs}')" = '["get","list","watch"]' ] || die "the cluster-wide Role/RoleBinding grant is not read-only"
+ok "grants: cleanup controller get Secrets in krateo-system only; background controller reads Roles/RoleBindings cluster-wide, its own Role deletes only Roles and RoleBindings, in the layouts namespace"
 
 # ---- (g) fail closed for the ConfigMap sweep: no Secret read, Y removed ----
 K -n krateo-system delete role,rolebinding krateo-user-layouts:kyverno-cleanup-trigger-read >/dev/null
@@ -228,7 +231,7 @@ trigger "$W"; wait_count "$HW" 3 90 || die "W's objects were not generated"
 restart_deploy kyverno-background-controller
 K -n krateo-system delete secret "$W-clientconfig" >/dev/null
 sleep 15
-echo "OBSERVED: W's Secret deleted right after a background controller restart: $(count "$HW") of 3 objects left after 15s (synchronize's cache is in memory and refills after a minute or so)"
+echo "OBSERVED: W's Secret deleted right after a background controller restart: $(count "$HW") of 3 objects left after 15s (synchronize's cache is in memory; whether it is empty at that moment is a race)"
 wait_count "$HW" 0 $((sweep_s * 3 + 60)) || die "W's objects ($(count "$HW") left) were not removed, by synchronize or by the DeletingPolicy backstop"
 ok "backstop: W's objects are gone either way (synchronize, or the DeletingPolicy when the restarted background controller had no cache)"
 
