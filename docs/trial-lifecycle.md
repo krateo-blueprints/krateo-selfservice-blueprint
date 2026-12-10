@@ -108,9 +108,21 @@ The blueprint writes the same deadline into the child as ConfigMap `krateo-syste
    annotation equals a user that came from the tenant-onboarding annotation. A name match alone
    is never enough (`john.doe`'s legacy `johndoe-clientconfig` is user `johndoe`'s exact name).
    authn recreates the Secret on the next login, which could start a fresh trial: a user in the
-   ledger is refused that login (saas policy `tenant-trial-relogin`, keyed by the user), and the
+   ledger is refused that login (the `tenant-trial-relogin` ValidatingPolicy shipped by this
+   chart, `reloginPolicy.enabled`, keyed by the user), and the
    reaper tears down any tenant namespace whose user (or, for older entries, namespace) is in
    the ledger on its next pass, whatever its deadline. The first expiry time is kept.
+   **The refusal ships with the reaper.** `templates/relogin-policy.yaml` is a Kyverno
+   `ValidatingPolicy` (`policies.kyverno.io/v1`, validated on chart 3.9.2 = v1.19.2), rendered by
+   default (`reloginPolicy.enabled: true`) so the component that writes the ledger also enforces
+   it. It matches only CREATE of Secrets named `*-clientconfig` in `creditNamespace`, reads
+   `trial-ledger` with `resource.Get`, and denies with `The trial of <user> has expired.` when the
+   user's entry is non-empty. `resource.Get` returns `null` (not an error) when the ledger does
+   not exist (it appears at the first expiry), which reads as no entry; any other read error is
+   a CEL runtime error and `failurePolicy: Ignore` turns it into an allow, so a missing,
+   unreadable or empty ledger never blocks a login. No grant is shipped: Kyverno's own `kyverno:admission-controller:core` ClusterRole
+   already allows its admission controller to get ConfigMaps (checked on chart 3.9.2); if an
+   install narrows that role, grant `get` on `configmaps/trial-ledger` in `creditNamespace`.
 5. **Retained PVCs, DNS, then the namespace.** DNS deletion is external-dns with
    `policy: sync` (ingress-blueprint ≥0.10.0), which removes the trial's records once its
    HTTPRoutes go in step 2; there is no fallback sweep yet, so the step logs a warning.

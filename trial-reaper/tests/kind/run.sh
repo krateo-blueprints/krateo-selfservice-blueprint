@@ -117,7 +117,8 @@ addspend alice 4.0; addspend alice 3.6; addspend bob 3.0
 addspend carol 999        # another owner: must not count
 
 # --- install the reaper (real chart), enforcing, a short interval; showback at its default URL
-helm install trial-reaper "$WORK/reaper" -n $NS --set dryRun=false --set intervalSeconds=$INTERVAL --set credits.enabled=true
+# This cluster has no Kyverno (the re-login policy has its own e2e, trial-reaper/tests/kind/relogin.sh): no ValidatingPolicy CRD to apply.
+helm install trial-reaper "$WORK/reaper" -n $NS --set dryRun=false --set intervalSeconds=$INTERVAL --set credits.enabled=true --set reloginPolicy.enabled=false
 kubectl -n $NS set env deploy/trial-reaper CREDIT_NOW="$(at $((BASE + 3600)))"
 kubectl -n $NS rollout status deploy/trial-reaper --timeout=300s
 

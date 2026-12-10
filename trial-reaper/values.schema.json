@@ -87,6 +87,16 @@
           "maximum": 65535
         }
       }
+    },
+    "reloginPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Kyverno ValidatingPolicy that refuses a new <user>-clientconfig Secret for a user in the trial ledger (see values.yaml).",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
     }
   }
 }

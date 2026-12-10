@@ -1,0 +1,67 @@
+{{- /*
+Re-login refusal for an expired trial: the reaper's own enforcement pair. Rendered when reloginPolicy.enabled.
+
+The reaper tears an expired trial down, records the user in ConfigMap {{ .Values.creditNamespace }}/trial-ledger (data key =
+username) and deletes Secret <user>-clientconfig. authn recreates that Secret on the user's next login, and tenant
+onboarding would then generate a fresh namespace: a fresh trial. This ValidatingPolicy refuses that CREATE for a user
+who is in the ledger, with the message "The trial of <user> has expired.". Without it the ledger has no effect at login.
+
+Only CREATE of Secrets in {{ .Values.creditNamespace }} whose name ends with -clientconfig is evaluated (the name filter is a
+matchCondition, so no other Secret ever reaches the ledger read). Nothing is generated, mutated or owned here: the policy
+is validate-only, so it can be removed or changed at any time. The namespace onboarding still generates for the refused
+request is torn down by the reaper on its next pass, because its user is in the ledger.
+
+The ledger is read with resource.Get (Kyverno CEL resource library, github.com/kyverno/sdk extensions/cel/libs/resource,
+impl.go, pinned by Kyverno v1.19.2). On a NotFound error resource.Get returns null, not a CEL error, so a ledger that does
+not exist yet (it appears at the first expiry) reads as "no entry": ALLOW. Any other read error (Forbidden, API failure)
+is a CEL runtime error, and failurePolicy Ignore turns it into ALLOW too: a missing or unreadable ledger lets everyone
+through, the safe default of the reference. A ledger with no data, without the user's key, or with an empty value allows.
+*/}}
+{{- if .Values.reloginPolicy.enabled }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: tenant-trial-relogin
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Expired trial re-login refusal
+    policies.kyverno.io/description: >-
+      A user listed in the trial ledger cannot get a new session Secret, so an expired trial cannot restart by logging in again.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [secrets]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.creditNamespace | quote }}
+  matchConditions:
+    - name: clientconfig-name
+      expression: object.metadata.name.endsWith('-clientconfig')
+  variables:
+    - name: user
+      expression: object.metadata.name.substring(0, size(object.metadata.name) - size('-clientconfig'))
+    # null when the ledger does not exist (NotFound); a CEL runtime error on any other read error (failurePolicy Ignore allows).
+    - name: ledger
+      expression: resource.Get('v1', 'configmaps', {{ .Values.creditNamespace | quote }}, 'trial-ledger')
+    - name: expired
+      expression: dyn(variables.ledger).?data[?variables.user].orValue('')
+  validations:
+    - expression: variables.expired == ''
+      messageExpression: "'The trial of ' + variables.user + ' has expired.'"
+{{- end }}
