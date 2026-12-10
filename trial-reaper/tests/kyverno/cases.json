@@ -1,0 +1,22 @@
+{"ledger": {"zz-b": "2026-01-02T00:00:00Z", "zz-adm": "2026-01-02T00:00:00Z", "zz-nog": "2026-01-02T00:00:00Z", "zz-empty": ""},
+ "message": "The trial has expired. [krateo:trial-expired]",
+ "cases": [
+  {"name": "create-cert-ledgered-nonadmin-denied", "op": "CREATE", "user": "zz-b", "groups": "tenants", "new": "Y2VydC1h", "result": "fail"},
+  {"name": "create-cert-not-ledgered-admitted", "op": "CREATE", "user": "zz-c", "groups": "tenants", "new": "Y2VydC1h", "result": "pass"},
+  {"name": "create-cert-ledgered-admin-admitted", "op": "CREATE", "user": "zz-adm", "groups": "tenants\nadmins\nsales", "new": "Y2VydC1h", "result": "pass"},
+  {"name": "create-cert-ledgered-admin-only-group-admitted", "op": "CREATE", "user": "zz-adm", "groups": "admins", "new": "Y2VydC1h", "result": "pass"},
+  {"name": "create-cert-ledgered-no-groups-annotation-denied", "op": "CREATE", "user": "zz-nog", "groups": null, "new": "Y2VydC1h", "result": "fail"},
+  {"name": "create-cert-ledgered-similar-group-denied", "op": "CREATE", "user": "zz-b", "groups": "admin\nadmins-x\nxadmins", "new": "Y2VydC1h", "result": "fail"},
+  {"name": "create-no-cert-ledgered-admitted", "op": "CREATE", "user": "zz-b", "groups": "tenants", "new": null, "result": "pass"},
+  {"name": "create-cert-empty-ledger-value-admitted", "op": "CREATE", "user": "zz-empty", "groups": "tenants", "new": "Y2VydC1h", "result": "pass"},
+  {"name": "create-cert-no-ledger-admitted", "op": "CREATE", "user": "zz-b", "groups": "tenants", "new": "Y2VydC1h", "noLedger": true, "result": "pass"},
+  {"name": "update-strip-ledgered-admitted", "op": "UPDATE", "user": "zz-b", "groups": "tenants", "old": "Y2VydC1h", "new": null, "result": "pass"},
+  {"name": "update-new-cert-ledgered-nonadmin-denied", "op": "UPDATE", "user": "zz-b", "groups": "tenants", "old": null, "new": "Y2VydC1i", "result": "fail"},
+  {"name": "update-replaced-cert-ledgered-nonadmin-denied", "op": "UPDATE", "user": "zz-b", "groups": "tenants", "old": "Y2VydC1h", "new": "Y2VydC1i", "result": "fail"},
+  {"name": "update-new-cert-ledgered-admin-admitted", "op": "UPDATE", "user": "zz-adm", "groups": "tenants\nadmins", "old": null, "new": "Y2VydC1i", "result": "pass"},
+  {"name": "update-new-cert-not-ledgered-admitted", "op": "UPDATE", "user": "zz-c", "groups": "tenants", "old": null, "new": "Y2VydC1i", "result": "pass"},
+  {"name": "update-same-cert-ledgered-admitted", "op": "UPDATE", "user": "zz-b", "groups": "tenants", "old": "Y2VydC1h", "new": "Y2VydC1h", "result": "pass"},
+  {"name": "update-no-cert-either-way-ledgered-admitted", "op": "UPDATE", "user": "zz-b", "groups": "tenants", "old": null, "new": null, "result": "pass"},
+  {"name": "stepup-secret-never-matched", "op": "CREATE", "user": "zz-b", "suffix": "-clientconfig-stepup", "groups": "tenants\nkrateo:loa:2", "new": "Y2VydC1h", "result": "skip"},
+  {"name": "other-secret-never-matched", "op": "CREATE", "user": "zz-b", "suffix": "-other", "groups": "tenants", "new": "Y2VydC1h", "result": "skip"}
+ ]}
