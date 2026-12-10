@@ -43,7 +43,7 @@ base="http://127.0.0.1:$(cat "$work/port")"
 ( while :; do ps -axww -o args= >>"$work/argv.log" 2>/dev/null; sleep 0.05; done ) &
 sampler_pid=$!
 # Planted control: a process whose argument the sampler must see, so a clean grep below means something.
-sleep 0.5 CANARY-ARGV-PLANT &
+bash -c 'sleep 1' CANARY-ARGV-PLANT &
 
 redirect_port=18765
 # "Browser": reads the authorize URL the script printed, registers the approval with the stub,
