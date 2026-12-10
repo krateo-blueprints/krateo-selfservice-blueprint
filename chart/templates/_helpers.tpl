@@ -351,8 +351,10 @@ selfservice-krateo.creditSuspension.
 {{/*
 When the tenant's trial ends, or nothing when the tenant is not on a trial. Computed exactly as
 the trial-reaper computes the deadline it enforces: the namespace's creationTimestamp + the
-namespace annotation trial.krateo.io/duration-hours, else tenant-onboarding trial-duration-hours
-when the plan is trial.
+namespace annotation trial.krateo.io/duration-hours, else the admin's per-tenant override
+<broker namespace>/tenant-trial-durations[<namespace>] (hours, decimal allowed; an invalid entry is
+ignored, as the reaper does), else tenant-onboarding trial-duration-hours; the last two when the
+plan is trial.
 Used by vcluster.yaml (the child's countdown card) and ingress.yaml (the composition's status),
 so the two can never show different deadlines.
 */}}
@@ -365,9 +367,17 @@ so the two can never show different deadlines.
 {{-   $nsCreated = .metadata.creationTimestamp | default "" -}}
 {{- end -}}
 {{- $onboarding := lookup "v1" "ConfigMap" $brokerNs "tenant-onboarding" -}}
+{{- $durations := dict -}}
+{{- with (lookup "v1" "ConfigMap" $brokerNs "tenant-trial-durations") -}}
+{{-   $durations = .data | default dict -}}
+{{- end -}}
+{{- $override := (index $durations .Release.Namespace) | default "" | toString | trim -}}
+{{- if not (and (regexMatch "^[0-9]+(\\.[0-9]+)?$" $override) (gt ($override | float64) 0.0) (le ($override | float64) 87600.0)) -}}
+{{-   $override = "" -}}
+{{- end -}}
 {{- $trialHours := (index $nsAnn "trial.krateo.io/duration-hours") | default "" -}}
 {{- if and (not $trialHours) (eq (include "selfservice-krateo.plan" .) "trial") -}}
-{{-   $trialHours = (index (($onboarding | default dict).data | default dict) "trial-duration-hours") | default "" -}}
+{{-   $trialHours = $override | default (index (($onboarding | default dict).data | default dict) "trial-duration-hours") | default "" -}}
 {{- end -}}
 {{- if and $trialHours $nsCreated -}}
 {{-   $created := toDate "2006-01-02T15:04:05Z07:00" (toString $nsCreated) -}}

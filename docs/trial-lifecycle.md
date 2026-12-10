@@ -25,6 +25,10 @@ credit. The plan and the trial length therefore come from, in order:
 2. ConfigMaps in `krateo-system`, which tenants cannot read or edit:
    - `tenant-plans`: `<tenant namespace>: trial | standard`, per-tenant overrides written by an
      admin;
+   - `tenant-trial-durations`: `<tenant namespace>: <hours>` (decimal allowed, e.g. `"0.5"`),
+     an optional admin-written override of ONE tenant's trial length, trial plan only; an invalid
+     entry (not a decimal in (0, 87600]) is logged and ignored. Precedence: namespace annotation,
+     then this, then `tenant-onboarding`;
    - `tenant-onboarding`: `default-llm-plan` and `trial-duration-hours`, deploy-time config
      (shipped by the krateo-saas installer, empty by default);
 3. otherwise the plan is `trial` with no length, which never expires.

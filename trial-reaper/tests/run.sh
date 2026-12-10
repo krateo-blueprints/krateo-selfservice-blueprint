@@ -250,5 +250,43 @@ ONESHOT=1 DRY_RUN=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
 check "credits disabled: showback never asked, no state" '[ ! -s "$SBLOG" ] && ! grep -q "^apply" "$FAKE_LOG"'
 kill $SBPID 2>/dev/null
 
+echo "# 17 per-tenant trial length: krateo-system/tenant-trial-durations (annotation > override > tenant-onboarding)"
+# Every namespace was created 2026-01-01 and the default length is 168h, so by default each has expired; the overrides
+# decide which ones are still running (a far-off value) or already over. A trial/standard split is per namespace.
+dstate(){ # $1 = tenant-trial-durations data JSON or "" for no ConfigMap, $2 = tenant-plans data JSON
+  local d='{}'; [ -n "$1" ] && d="{\"krateo-system/tenant-trial-durations\":{\"metadata\":{\"name\":\"tenant-trial-durations\"},\"data\":$1}}"
+  python3 - "$FAKE_STATE" "$d" "$2" <<'PY'
+import json,sys
+ns={}
+def add(n,ann=None):
+    ns[n]={"metadata":{"name":n,"creationTimestamp":"2026-01-01T00:00:00Z","annotations":ann or {},"labels":{"krateo.io/tenant":"true","krateo.io/tenant-user":n[len("tenant-"):]}}}
+for n in ("tenant-ovr","tenant-none","tenant-bad","tenant-ann","tenant-std","tenant-short"): add(n)
+import datetime
+add("tenant-recent"); ns["tenant-recent"]["metadata"]["creationTimestamp"]=(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+ns["tenant-ann"]["metadata"]["annotations"]={"trial.krateo.io/duration-hours":"1"}
+cms=json.loads(sys.argv[2])
+cms["krateo-system/tenant-onboarding"]={"metadata":{"name":"tenant-onboarding"},"data":{"default-llm-plan":"trial","trial-duration-hours":"168"}}
+cms["krateo-system/tenant-plans"]={"metadata":{"name":"tenant-plans"},"data":json.loads(sys.argv[3])}
+json.dump({"namespaces":ns,"secrets":{},"configmaps":cms,"ssk":[]},open(sys.argv[1],"w"))
+PY
+  : > "$FAKE_LOG"; }
+dpass(){ ONESHOT=1 DRY_RUN=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; }
+dstate '{"tenant-ovr":"80000","tenant-short":"0.5","tenant-recent":"0.5","tenant-bad":"soon","tenant-ann":"80000","tenant-std":"80000"}' '{"tenant-std":"standard"}'; dpass
+check "override longer than the default: not expired (extends one trial)" 'grep -q "ns/tenant-ovr:.*expires" "$WORK/out" || grep -q "ns/tenant-ovr: plan trial" "$WORK/out"'
+check "override shorter than the age: expired (and decimal hours parse: 0.5h)" 'grep -q "ns/tenant-short: EXPIRED" "$WORK/out"'
+check "override shorter than the default: a 2h-old tenant with 0.5h is expired (the 168h default alone would keep it)" 'grep -q "ns/tenant-recent: EXPIRED" "$WORK/out"'
+check "no entry: the tenant-onboarding default (168h) applies, long expired" 'grep -q "ns/tenant-none: EXPIRED" "$WORK/out"'
+check "invalid entry: warned, ignored, the default applies (no crash, the pass completes)" 'grep -q "WARN tenant tenant-bad: ignoring an invalid tenant-trial-durations entry" "$WORK/out" && grep -q "ns/tenant-bad: EXPIRED" "$WORK/out" && grep -q "ns/tenant-none: EXPIRED" "$WORK/out"'
+check "the namespace annotation wins over the override (1h, long expired)" 'grep -q "ns/tenant-ann: EXPIRED" "$WORK/out"'
+check "override on a standard plan does nothing: not a trial, no deadline, no warning" '! grep -q "ns/tenant-std" "$WORK/out"'
+dstate "" '{}'; dpass; rc=$?
+check "no ConfigMap at all: no overrides, every trial uses the default, pass completes" '[ $rc = 0 ] && grep -q "ns/tenant-ovr: EXPIRED" "$WORK/out" && grep -q "ns/tenant-short: EXPIRED" "$WORK/out"'
+for bad in '0' '-5' 'NaN' 'inf' '1e3' '99999999' '1,5' ' ' ''; do
+  dstate "$(python3 -c 'import json,sys; print(json.dumps({"tenant-ovr":sys.argv[1]}))' "$bad")" '{}'; dpass
+  check "garbage [$bad]: ignored with a warning, default applies, never expires early or never" 'grep -q "WARN tenant tenant-ovr: ignoring" "$WORK/out" && grep -q "ns/tenant-ovr: EXPIRED" "$WORK/out"'
+done
+dstate '{"tenant-ovr":"80000"}' '{}'; ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "enforcing pass: the extended tenant is not torn down, an unextended one is" '! grep -q "delete namespace tenant-ovr" "$FAKE_LOG" && grep -q "delete namespace tenant-none" "$FAKE_LOG"'
+
 echo "# $pass passed, $fail failed"
 [ "$fail" = 0 ]
