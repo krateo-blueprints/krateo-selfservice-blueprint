@@ -6,13 +6,13 @@ release:
   namespace: krateo-system
 tests:
   - it: the reaper's Role in the credit namespace can read ConfigMaps (tenant-trial-durations among them) and has no delete or list on them
-    documentSelector: {path: metadata.name, value: trial-reaper-credit}
+    documentSelector: {path: kind, value: Role}
     asserts:
       - isKind: {of: Role}
       - equal: {path: metadata.namespace, value: krateo-system}
-      - contains:
-          path: rules
-          content:
+      - equal:
+          path: rules[1]
+          value:
             apiGroups: [""]
             resources: [configmaps]
             verbs: [get, create, patch]
