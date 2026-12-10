@@ -8,12 +8,16 @@
 #     (for namespaces an admin creates by hand; tenants cannot edit their namespace);
 #   - krateo-system ConfigMaps, which tenants cannot read or edit:
 #       tenant-plans       <namespace>: trial | standard   (per-tenant overrides, admin-written)
+#       tenant-trial-durations  <namespace>: "<hours>"   (optional, admin-written: ONE tenant's trial length,
+#                          decimal allowed e.g. "0.5"; only a trial-plan tenant; an invalid entry is logged and ignored)
 #       tenant-onboarding  default-llm-plan, trial-duration-hours   (deploy-time config)
 #       tenant-credit-allowances  <owner>: "<usd>"   (credits only: per-owner LLM allowance override)
 #   - otherwise the plan is trial with no length, i.e. no expiry.
 # They are not stamped on a Kyverno-generated namespace on purpose: onboarding generates it
 # with synchronize: true, which rewrites its metadata on every sync.
 #
+# Trial length precedence: the namespace annotation trial.krateo.io/duration-hours, then
+# tenant-trial-durations[<namespace>], then tenant-onboarding trial-duration-hours (the last two on the trial plan only).
 # Deadline = namespace creationTimestamp (immutable) + duration-hours, recomputed every pass.
 # A tenant whose user (or, for older entries, namespace) is listed in krateo-system/trial-ledger
 # has already expired: it is torn down whatever its deadline, which removes a namespace
@@ -65,7 +69,7 @@ reconcile(){
   if ! "${K[@]}" get selfservicekrateoes.composition.krateo.io -A -o json > "$TMP/ssk.json" 2> "$TMP/err"; then
     echo "[reap] ERROR listing SelfserviceKrateo: $(cat "$TMP/err")" >&2; return 1
   fi
-  configmap tenant-onboarding && configmap tenant-plans && configmap trial-ledger || return 1
+  configmap tenant-onboarding && configmap tenant-plans && configmap trial-ledger && configmap tenant-trial-durations || return 1
   # Admin allowance overrides, keyed by owner (credits only). Missing = none; any other read error fails the pass.
   rm -f "$TMP/cm-tenant-credit-allowances.json"
   if [ "$CREDITS" = 1 ]; then configmap tenant-credit-allowances || return 1; fi
@@ -98,6 +102,17 @@ def identity_kind(m,user):
 dry=os.environ["DRY"]=="1"; prefix=os.environ["TENANT_NS_PREFIX"]
 lk,_,lv=os.environ["TENANT_LABEL"].partition("=")
 onboarding,plans,ledger=data("cm-tenant-onboarding"),data("cm-tenant-plans"),data("cm-trial-ledger")
+durations=data("cm-tenant-trial-durations")
+import re
+def override_hours(ns):
+    """The admin's per-tenant trial length for ns, or "" (none, or invalid: logged and ignored, never fatal)."""
+    v=durations.get(ns)
+    if v is None: return ""
+    v=str(v).strip()
+    # plain decimal, > 0 and at most ten years: a typo must never mean "expire now" or crash the pass
+    if re.fullmatch(r"[0-9]+(\.[0-9]+)?",v) and 0<float(v)<=87600: return v
+    print("[reap] WARN tenant %s: ignoring an invalid tenant-trial-durations entry (want hours, > 0 and <= 87600)" % ns,file=sys.stderr)
+    return ""
 children={}; credit_rows=[]; torn=set()
 for i in load("ssk").get("items",[]):
     m=i["metadata"]; spec=i.get("spec") or {}
@@ -135,7 +150,7 @@ for n in load("ns").get("items",[]):
     owner=(m.get("labels") or {}).get("krateo.io/tenant-user","")
     if owner: credit_rows.append({"namespace":ns,"plan":plan,"created":m["creationTimestamp"],"owner":owner})
     else: print("[reap] ns/%s: no krateo.io/tenant-user label -- its LLM credit is not metered" % ns,file=sys.stderr)
-    dur=ann.get("trial.krateo.io/duration-hours") or (onboarding.get("trial-duration-hours") if plan=="trial" else "")
+    dur=ann.get("trial.krateo.io/duration-hours") or ((override_hours(ns) or onboarding.get("trial-duration-hours")) if plan=="trial" else "")
     if not dur: continue
     try: hours=float(dur)
     except ValueError:

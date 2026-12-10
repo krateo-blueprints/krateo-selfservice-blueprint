@@ -1,0 +1,28 @@
+suite: trial-reaper RBAC for the per-tenant trial length
+templates:
+  - templates/reaper.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: the reaper's Role in the credit namespace can read ConfigMaps (tenant-trial-durations among them) and has no delete or list on them
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - isKind: {of: Role}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal:
+          path: rules[1]
+          value:
+            apiGroups: [""]
+            resources: [configmaps]
+            verbs: [get, create, patch]
+
+  - it: the RoleBinding to the credit Role names the reaper ServiceAccount only
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: trial-reaper
+              namespace: krateo-system

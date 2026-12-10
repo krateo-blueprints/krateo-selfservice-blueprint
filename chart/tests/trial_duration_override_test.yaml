@@ -1,0 +1,272 @@
+# The trial deadline the countdown shows follows the trial-reaper's precedence: namespace annotation >
+# krateo-system/tenant-trial-durations[<namespace>] > tenant-onboarding trial-duration-hours (the last two on the trial plan).
+suite: per-tenant trial length override - the admin's per-tenant override replaces the tenant-onboarding length
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data:
+        default-llm-plan: "trial"
+        trial-duration-hours: "48"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-trial-durations, namespace: krateo-system}
+      data:
+        tenant-acme: "0.5"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: the admin's per-tenant override replaces the tenant-onboarding length
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.hostnames[0]", value: acme.cmp.example.test}
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/trial-expires-at"]
+          value: "2026-11-01T00:30:00Z"
+---
+suite: per-tenant trial length override - no override - the tenant-onboarding length (48h)
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data:
+        default-llm-plan: "trial"
+        trial-duration-hours: "48"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: no override - the tenant-onboarding length (48h)
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.hostnames[0]", value: acme.cmp.example.test}
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/trial-expires-at"]
+          value: "2026-11-03T00:00:00Z"
+---
+suite: per-tenant trial length override - an invalid override is ignored - the tenant-onboarding length
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data:
+        default-llm-plan: "trial"
+        trial-duration-hours: "48"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-trial-durations, namespace: krateo-system}
+      data:
+        tenant-acme: "soon"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: an invalid override is ignored - the tenant-onboarding length
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.hostnames[0]", value: acme.cmp.example.test}
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/trial-expires-at"]
+          value: "2026-11-03T00:00:00Z"
+---
+suite: per-tenant trial length override - a zero override is ignored
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data:
+        default-llm-plan: "trial"
+        trial-duration-hours: "48"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-trial-durations, namespace: krateo-system}
+      data:
+        tenant-acme: "0"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: a zero override is ignored
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.hostnames[0]", value: acme.cmp.example.test}
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/trial-expires-at"]
+          value: "2026-11-03T00:00:00Z"
+---
+suite: per-tenant trial length override - the namespace annotation wins over the override
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data:
+        default-llm-plan: "trial"
+        trial-duration-hours: "48"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-trial-durations, namespace: krateo-system}
+      data:
+        tenant-acme: "0.5"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+        annotations: {trial.krateo.io/duration-hours: "24"}
+tests:
+  - it: the namespace annotation wins over the override
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.hostnames[0]", value: acme.cmp.example.test}
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/trial-expires-at"]
+          value: "2026-11-02T00:00:00Z"
+---
+suite: per-tenant trial length override - an override on a paid plan does nothing, no deadline
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data:
+        default-llm-plan: "standard"
+        trial-duration-hours: "48"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-trial-durations, namespace: krateo-system}
+      data:
+        tenant-acme: "0.5"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: an override on a paid plan does nothing, no deadline
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.hostnames[0]", value: acme.cmp.example.test}
+    asserts:
+      - notExists:
+          path: metadata.annotations["krateo.io/trial-expires-at"]
