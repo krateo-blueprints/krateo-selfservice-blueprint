@@ -1,6 +1,6 @@
 # The trial deadline the countdown shows follows the trial-reaper's precedence: namespace annotation >
 # krateo-system/tenant-trial-durations[<namespace>] > tenant-onboarding trial-duration-hours (the last two on the trial plan).
-suite: a per-tenant trial length override: the admin's per-tenant override replaces the tenant-onboarding length
+suite: per-tenant trial length override - the admin's per-tenant override replaces the tenant-onboarding length
 templates:
   - templates/ingress.yaml
 release:
@@ -46,7 +46,7 @@ tests:
           path: metadata.annotations["krateo.io/trial-expires-at"]
           value: "2026-11-01T00:30:00Z"
 ---
-suite: a per-tenant trial length override: no override: the tenant-onboarding length (48h)
+suite: per-tenant trial length override - no override - the tenant-onboarding length (48h)
 templates:
   - templates/ingress.yaml
 release:
@@ -79,7 +79,7 @@ kubernetesProvider:
         name: tenant-acme
         creationTimestamp: "2026-11-01T00:00:00Z"
 tests:
-  - it: no override: the tenant-onboarding length (48h)
+  - it: no override - the tenant-onboarding length (48h)
     template: templates/ingress.yaml
     documentSelector: {path: "spec.hostnames[0]", value: acme.cmp.example.test}
     asserts:
@@ -87,7 +87,7 @@ tests:
           path: metadata.annotations["krateo.io/trial-expires-at"]
           value: "2026-11-03T00:00:00Z"
 ---
-suite: a per-tenant trial length override: an invalid override is ignored: the tenant-onboarding length
+suite: per-tenant trial length override - an invalid override is ignored - the tenant-onboarding length
 templates:
   - templates/ingress.yaml
 release:
@@ -125,7 +125,7 @@ kubernetesProvider:
         name: tenant-acme
         creationTimestamp: "2026-11-01T00:00:00Z"
 tests:
-  - it: an invalid override is ignored: the tenant-onboarding length
+  - it: an invalid override is ignored - the tenant-onboarding length
     template: templates/ingress.yaml
     documentSelector: {path: "spec.hostnames[0]", value: acme.cmp.example.test}
     asserts:
@@ -133,7 +133,7 @@ tests:
           path: metadata.annotations["krateo.io/trial-expires-at"]
           value: "2026-11-03T00:00:00Z"
 ---
-suite: a per-tenant trial length override: a zero override is ignored
+suite: per-tenant trial length override - a zero override is ignored
 templates:
   - templates/ingress.yaml
 release:
@@ -179,7 +179,7 @@ tests:
           path: metadata.annotations["krateo.io/trial-expires-at"]
           value: "2026-11-03T00:00:00Z"
 ---
-suite: a per-tenant trial length override: the namespace annotation wins over the override
+suite: per-tenant trial length override - the namespace annotation wins over the override
 templates:
   - templates/ingress.yaml
 release:
@@ -226,7 +226,7 @@ tests:
           path: metadata.annotations["krateo.io/trial-expires-at"]
           value: "2026-11-02T00:00:00Z"
 ---
-suite: a per-tenant trial length override: an override on a paid plan does nothing: no deadline
+suite: per-tenant trial length override - an override on a paid plan does nothing, no deadline
 templates:
   - templates/ingress.yaml
 release:
@@ -264,7 +264,7 @@ kubernetesProvider:
         name: tenant-acme
         creationTimestamp: "2026-11-01T00:00:00Z"
 tests:
-  - it: an override on a paid plan does nothing: no deadline
+  - it: an override on a paid plan does nothing, no deadline
     template: templates/ingress.yaml
     documentSelector: {path: "spec.hostnames[0]", value: acme.cmp.example.test}
     asserts:
