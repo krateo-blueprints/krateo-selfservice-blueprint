@@ -50,6 +50,9 @@ The chart creates **no Secret and holds no token**. It only names one:
 - label `external-secrets.io/type=webhook` (External Secrets Operator refuses to read the Secret
   without it).
 
+The one-time authorization that creates it is `hack/servicedesk-authorize.sh`; the order of the whole
+bring-up is in [service-desk-demo-runbook.md](service-desk-demo-runbook.md).
+
 Until that Secret exists, a request stays `Ready=Unknown` (`ObserveFailed`, HTTP 401) and the portal
 says the desk is unreachable. Once it exists, rotation keeps it valid: it refreshes every 24 hours,
 asks for 48-hour access tokens and 30-day refresh tokens, and merges into the Secret, which it never

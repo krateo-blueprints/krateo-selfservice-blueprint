@@ -43,6 +43,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [log-shipper](./log-shipper.md): the per-tenant log shipper: each child's pod logs into its own
   ClickHouse, with one stock otel-collector DaemonSet per child in a shared namespace; off by default
 - [service-desk](./service-desk.md): support requests from a child portal to Krateo's Zendesk as the tenant's own support contact: what `childKrateo.serviceDesk` renders, the token Secret contract; off by default
+- [service-desk-demo-runbook](./service-desk-demo-runbook.md): the order to bring the child service desk up for one tenant: Zendesk setup, CR edit, wait, the run-once authorization script, first test request
 - [tenant-capacity](./tenant-capacity.md): the `tenant-capacity` platform chart, which refuses a
   new `SelfserviceKrateo` once the platform runs the admin-configured maximum (`max-children`).
 - [blueprint-contract](./blueprint-contract.md): the `blueprint-contract` platform chart, two Kyverno ValidatingPolicies: a descriptor check (contract
