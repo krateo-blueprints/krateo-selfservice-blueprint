@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Per-person dashboard layouts (one ConfigMap per human, writable only by that person)
-description: The user-layouts platform chart, a Kyverno GeneratingPolicy that gives every human sign-in one dashboard-<hex> ConfigMap with a Role and RoleBinding scoped to that single ConfigMap, never deletes a layout, and never writes the layout data itself.
+description: The user-layouts platform chart, a Kyverno GeneratingPolicy that gives every human sign-in one dashboard-<hex> ConfigMap with a Role and RoleBinding scoped to that single ConfigMap, never writes the layout data itself, and removes a person's objects when the person is removed.
 tags: [dashboard, layout, kyverno, generatingpolicy, authn, platform]
 timestamp: 2026-11-30T00:00:00Z
 ---
@@ -11,7 +11,7 @@ timestamp: 2026-11-30T00:00:00Z
 ## Why
 
 A person's dashboard layout needs a place to live that only that person can change, that survives
-sign-ins and chart upgrades, and that no policy or uninstall can delete.
+sign-ins and chart upgrades, and that goes away only when the person is removed (never on an uninstall).
 
 ## How
 
@@ -23,6 +23,8 @@ install the chart: disable the feature that installs it. It renders:
 - Namespace `krateo-user-layouts` (the `namespace` value), annotated `helm.sh/resource-policy: keep`,
   so `helm uninstall` never deletes anyone's layout. The chart creates it, not the policy.
 - GeneratingPolicy `krateo-user-layouts` (`policies.kyverno.io/v1`).
+- DeletingPolicy `krateo-user-layouts-gc` and its RBAC, which remove a removed person's objects (see
+  "Lifecycle"). Switch: `gc.enabled` (default true); sweep interval: `gc.schedule` (default every 5 minutes).
 - A namespaced Role and RoleBinding in that namespace for Kyverno's background controller, and two
   read-only Secret-read ClusterRoles aggregated into Kyverno's controllers (see "Kyverno's own
   permissions"). Nothing here is bound to a person.
@@ -86,12 +88,63 @@ person's own Role lets them `update` and `patch` it.
 
 ### Why `synchronize` is off
 
-In Kyverno 1.19.2 every path in a GeneratingPolicy that deletes downstream objects (the trigger being
-deleted, a trigger that stops matching, stale cleanup, deleting the policy) is gated on
-`synchronize`. With it off, nothing can delete a layout, so signing out, deleting a session Secret,
-or removing the policy never loses one. `orphanDownstreamOnPolicyDelete` is on as well. The cost is
-that a changed Role or binding is applied on the next trigger or background scan
+With `synchronize` on, Kyverno 1.19.2 watches every downstream object it generated and, whenever one
+differs from the copy it generated, writes the generated copy back
+(`pkg/background/gpol/dynamic_watcher.go`, `handleUpdate` and `revertDownstream`). The comparison
+includes `data`, so the portal's write of a saved layout is reverted within a second. Measured on kind
+with Kyverno v1.19.2: a layout written by another field manager was back to empty 2 watch events later
+(resourceVersions 2974 then 2976). It also needs cluster-wide list and watch on ConfigMaps, Roles and
+RoleBindings for the background controller. So `synchronize` stays off, and `orphanDownstreamOnPolicyDelete`
+is on. The cost is that a changed Role or binding is applied on the next trigger or background scan
 (`generateExisting` is on), not instantly.
+
+### Lifecycle
+
+- **Created** when the person's `<username>-clientconfig` Secret is created or updated (every sign-in).
+  Re-triggers re-apply the Role, RoleBinding and the ConfigMap's metadata only; the layout `data` the
+  portal wrote is never part of what the policy applies, so it survives every re-trigger, background scan,
+  policy update and chart upgrade.
+- **Removed** when the person is removed. authn creates `<username>-clientconfig` on first sign-in and only
+  updates it afterwards, so "the Secret is gone" means the person was removed (a trial teardown, an
+  offboarding). The DeletingPolicy `krateo-user-layouts-gc` runs the cleanup controller's sweep every
+  `gc.schedule` (default 5 minutes). It selects the Role, RoleBinding and ConfigMap in the layouts namespace
+  that carry `generate.kyverno.io/policy-name=krateo-user-layouts`, and deletes one only when all three
+  hold: its `generate.kyverno.io/trigger-*` labels say Secret / `krateo-system` / a name ending
+  `-clientconfig`; the `krateo-system` Namespace exists; and `resource.Get` of that Secret returns null. The
+  removed person's saved layout goes with the ConfigMap. `-clientconfig-stepup` Secrets are not triggers
+  and are ignored. Whoever deletes the Secret (a teardown, or a later expiry policy), the objects follow.
+- **Recreated** when the Secret is created again: the three objects are generated fresh (an empty layout).
+  A Secret recreated between the sweep's lookup and its delete leaves the person without objects until
+  their next sign-in updates the Secret.
+
+**It only deletes on a NotFound.** `resource.Get` returns null only for a NotFound (kyverno/sdk
+`extensions/cel/libs/resource/impl.go`); Forbidden, Unauthorized, a timeout and every other error are CEL
+errors. Kyverno's DeletingPolicy engine returns an error for the object when a condition errors and the
+sweep `continue`s past it without deleting (`pkg/controllers/deleting/controller.go`, `Handle` error branch),
+so a failed lookup deletes nothing. The three checks are separate conditions, never joined with `||`
+(`error || true` is true in CEL).
+
+**Kyverno 1.19.2 may stop sweeping after a failed sweep.** After a sweep that returns an error, the cleanup
+controller retries it about ten times within seconds and then drops the key; the schedule is re-queued only
+after a successful sweep (`pkg/controllers/deleting/controller.go` `reconcile`, `pkg/utils/controller/run.go`
+`handleErr`). Nothing is deleted meanwhile, which is safe but silent. Measured on kind: in one run, after the
+Secret read was denied and then restored with the policy spec unchanged, no sweep ran for more than 6 periods
+and a cleanup controller restart deleted the removed person's objects within 21 seconds; in the e2e run the
+sweeps resumed within 130 seconds of the grant coming back, so the behaviour is not deterministic. Detect a
+stopped schedule: `kubectl get deletingpolicy krateo-user-layouts-gc -o jsonpath='{.status.lastExecutionTime}'`
+older than a few `gc.schedule` intervals. Recover: `kubectl -n kyverno rollout restart
+deploy/kyverno-cleanup-controller` (it sweeps at once).
+
+**Grant to the cleanup controller** (`kyvernoRbac.cleanupControllerServiceAccount`, default
+`kyverno/kyverno-cleanup-controller`), all namespaced Roles, never a ClusterRole:
+
+| Where | What |
+|---|---|
+| `krateo-system` | `get` on `secrets`. Never `list`, never `watch`, nothing outside this namespace. |
+| layouts namespace | `list`, `delete` on `configmaps`, `roles`, `rolebindings`. |
+
+`protectManagedResources` must stay at Kyverno's default (off): the generated objects carry
+`app.kubernetes.io/managed-by: kyverno`, which the DeletingPolicy skips when it is on.
 
 ### Kyverno's own permissions
 
@@ -109,11 +162,16 @@ that a changed Role or binding is applied on the next trigger or background scan
 ## Tests
 
 - `helm unittest user-layouts`: the render at defaults, `enabled: false` failing, the namespace keep annotation,
-  the Role and RoleBinding shapes, no ClusterRole bound to a person.
+  the Role and RoleBinding shapes, no ClusterRole bound to a person, and the DeletingPolicy and its grants.
 - `user-layouts/hack/kyverno-test.sh` runs the Kyverno CLI (v1.19.2) against the rendered policy:
   the five vectors above, and a differential negative suite (a control beside a non-human Secret, a
   Secret with no principal label, a legacy name, a step-up Secret, a Secret outside `krateo-system`
   and a name over 63 characters).
 
-Not provable offline: that a sign-in re-apply leaves saved `data` untouched, and that the policy
-reports ready with these grants. Both need a live Kyverno 1.19.2.
+- `user-layouts/tests/kind/lifecycle.sh` (workflow `user-layouts-lifecycle`): a kind cluster with Kyverno
+  v1.19.2. Users A and B; A's Secret deleted removes A's three objects and leaves B's; layout data written by
+  another field manager is byte-identical and the ConfigMap's resourceVersion unchanged (no writes) through
+  re-triggers, a policy re-apply, a chart upgrade and several sweeps; recreating A's Secret regenerates A's
+  objects; with the cleanup controller's Secret read removed, a removed user's objects are kept (two denied
+  sweeps) and are deleted once the read is back; the grant is `get` only; a planted control (no
+  DeletingPolicy) shows the "gone" assertion fails when nothing deletes.

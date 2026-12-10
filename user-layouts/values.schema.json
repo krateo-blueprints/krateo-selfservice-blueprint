@@ -19,6 +19,14 @@
       "maxLength": 63,
       "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
     },
+    "gc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Render the DeletingPolicy that removes a removed person's layout objects."},
+        "schedule": {"type": "string", "minLength": 1, "description": "Cron schedule of the sweep (default every 5 minutes)."}
+      }
+    },
     "kyvernoRbac": {
       "type": "object",
       "additionalProperties": false,
@@ -30,6 +38,14 @@
         "backgroundControllerSecretRead": {
           "type": "boolean",
           "description": "Grant Kyverno's background controller cluster-wide Secret read (the trigger)."
+        },
+        "cleanupControllerServiceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "namespace": {"type": "string", "minLength": 1}
+          }
         },
         "backgroundControllerServiceAccount": {
           "type": "object",

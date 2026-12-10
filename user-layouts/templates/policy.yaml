@@ -31,9 +31,12 @@ Generated, all in the layouts namespace (a Helm template creates it, not the pol
   - RoleBinding dashboard-<hex> to that Role, subject kind User, the exact username.
 Never a ClusterRole or ClusterRoleBinding for a person.
 
-Never deletes. synchronize is OFF: in Kyverno 1.19.2 every gpol path that deletes downstream
-objects (trigger delete, a trigger that stops matching, stale cleanup, policy delete) is gated on
-synchronize. orphanDownstreamOnPolicyDelete is on as well.
+This policy never deletes. synchronize is OFF: with it on, Kyverno 1.19.2 watches every downstream
+object and reverts any change to it by writing the object it generated (pkg/background/gpol/
+dynamic_watcher.go handleUpdate/revertDownstream), which wipes the `data` the portal writes. In 1.19.2
+every gpol path that deletes downstream objects is gated on synchronize, so a removed person's objects
+are removed by the separate DeletingPolicy in templates/gc.yaml. orphanDownstreamOnPolicyDelete is on
+as well.
 */}}
 {{- include "user-layouts.validate" . }}
 apiVersion: policies.kyverno.io/v1
@@ -45,7 +48,7 @@ metadata:
     policies.kyverno.io/description: >-
       Generates, for each human's canonical authn session Secret, one ConfigMap dashboard-<hex>
       (no data) with a Role and RoleBinding that let that person get, update and patch only that
-      ConfigMap. Synchronize is off, so it never deletes a layout.
+      ConfigMap. Synchronize is off, so this policy never deletes; krateo-user-layouts-gc does.
 spec:
   useServerSideApply: true
   evaluation:
