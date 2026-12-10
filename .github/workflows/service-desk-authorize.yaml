@@ -1,0 +1,38 @@
+name: service-desk-authorize
+
+# hack/servicedesk-authorize.sh: the run-once step that puts a tenant support contact's end-user OAuth token
+# into the child's Secret. hack/test-servicedesk-authorize.sh runs it against a fake Zendesk (a local HTTP stub,
+# never the real one) and a kind cluster that the test creates and deletes itself, and asserts the Secret's
+# shape and label, the agent-role abort, --replace, and that no token reaches output or any process argument.
+on:
+  pull_request:
+    paths:
+      - "hack/servicedesk-authorize.sh"
+      - "hack/test-servicedesk-authorize.sh"
+      - "hack/servicedesk-authorize-test/**"
+      - "docs/service-desk.md"
+      - "docs/service-desk-demo-runbook.md"
+      - ".github/workflows/service-desk-authorize.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: shellcheck
+        run: shellcheck -x hack/servicedesk-authorize.sh hack/test-servicedesk-authorize.sh
+
+      - name: Install kind (no cluster; the test creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Authorize script against a fake Zendesk and a kind child (hack/test-servicedesk-authorize.sh)
+        run: bash hack/test-servicedesk-authorize.sh
