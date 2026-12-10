@@ -548,9 +548,9 @@
           }
         },
         "sleep": {
-          "type": ["object", "null"],
+          "type": "object",
           "additionalProperties": false,
-          "description": "Put the tenant's child to sleep automatically (vcluster sleep mode). Passed unchanged to the Vcluster CR spec.sleep. Unset or null (default) renders nothing. Tenant-choosable: it only affects the tenant's own child.",
+          "description": "Put the tenant's child to sleep automatically (vcluster sleep mode). Passed unchanged to the Vcluster CR spec.sleep. Unset (default) renders nothing. Tenant-choosable: it only affects the tenant's own child.",
           "properties": {
             "auto": {
               "type": "object",
