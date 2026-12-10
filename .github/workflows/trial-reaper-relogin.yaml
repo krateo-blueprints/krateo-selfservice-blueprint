@@ -1,0 +1,30 @@
+name: trial-reaper-relogin
+
+# End-to-end test of the re-login refusal policy on a throw-away kind cluster with the real Kyverno the platform runs
+# (chart 3.9.2 = v1.19.2). The cluster lives and dies inside the script (trial-reaper/tests/kind/relogin.sh). The offline
+# render and schema tests are in lint.yaml (helm unittest trial-reaper).
+on:
+  pull_request:
+    paths:
+      - "trial-reaper/**"
+      - ".github/workflows/trial-reaper-relogin.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Re-login refusal on kind with Kyverno v1.19.2
+        run: bash trial-reaper/tests/kind/relogin.sh
