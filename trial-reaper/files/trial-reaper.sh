@@ -28,6 +28,12 @@
 # (default tenant-): only a namespace carrying the label OR the prefix qualifies; CREDIT_NS
 # (default krateo-system): where the trial ConfigMaps live; KUBECONFIG optional.
 #
+# A PLATFORM ADMIN is never a trial. Signal: the groups annotation authn.krateo.io/groups on the user's own
+# <user>-clientconfig Secret (written by authn from the client certificate's O=, in krateo-system where tenants
+# hold no rights): a group listed in ADMIN_GROUPS (newline-separated, default "admins") exempts the namespace: not
+# torn down, not metered, not ledgered. Each pass also removes from trial-ledger any entry whose user is proven
+# an admin the same way (an admin wrongly recorded earlier is released), and only those entries.
+#
 # A trial is a PERSON's. A tenant namespace whose identity is not a person is never a trial and
 # never torn down, whatever the plan, the length or the ledger says: the namespace's
 # <user>-clientconfig Secret (the one whose uid is the namespace's Kyverno trigger-uid) carries
@@ -47,6 +53,7 @@ INTERVAL="${RECONCILE_INTERVAL:-300}"
 case "${DRY_RUN:-1}" in 1|true|True|TRUE|yes) DRY=1 ;; *) DRY=0 ;; esac
 export DRY TENANT_NS_PREFIX="${TENANT_NS_PREFIX:-tenant-}" TENANT_LABEL="${TENANT_LABEL:-krateo.io/tenant=true}"
 export CREDIT_NS="${CREDIT_NS:-krateo-system}"
+export ADMIN_GROUPS="${ADMIN_GROUPS-admins}"
 export NON_PERSON_STRATEGIES="${NON_PERSON_STRATEGIES:-serviceaccount,self}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TD="$HERE/trial-teardown.sh"
@@ -86,19 +93,32 @@ data=lambda cm: (load(cm).get("data") or {})
 now=datetime.datetime.now(datetime.timezone.utc)
 import subprocess
 nonperson={x.strip() for x in os.environ["NON_PERSON_STRATEGIES"].split(",") if x.strip()}
-def identity_kind(m,user):
-    """'' = a person (or not provably a machine); a strategy name = a machine; None = unreadable."""
-    if not user: return ""
-    trig=(m.get("labels") or {}).get("generate.kyverno.io/trigger-uid","")
+admin_groups={g for g in os.environ.get("ADMIN_GROUPS","").split("\n") if g}
+def kubectl(*a):
     cmd=["kubectl"]+(["--kubeconfig",os.environ["KUBECONFIG"]] if os.environ.get("KUBECONFIG") else [])
-    cmd+=["get","secret",user+"-clientconfig","-n",os.environ["CREDIT_NS"],"-o",
-          'jsonpath={.metadata.uid}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/strategy}']
-    r=subprocess.run(cmd,capture_output=True,text=True)
+    return subprocess.run(cmd+list(a),capture_output=True,text=True)
+def read_identity(user):
+    """The metadata (never the data) of <user>-clientconfig: (uid, strategy, username, groups), None when the
+    Secret does not exist, False when it cannot be read. groups come from authn's annotation, one per line."""
+    r=kubectl("get","secret",user+"-clientconfig","-n",os.environ["CREDIT_NS"],"-o",
+          'jsonpath={.metadata.uid}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/strategy}{"\\t"}'
+          '{.metadata.annotations.authn\\.krateo\\.io/username}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/groups}')
     if r.returncode!=0:
-        return "" if "NotFound" in r.stderr else None
-    uid,_,strat=r.stdout.partition("\t")
-    if trig and uid!=trig: return ""   # another Secret under that name: not this namespace's identity
-    return strat if strat in nonperson else ""
+        return None if "NotFound" in r.stderr else False
+    uid,strat,uname,groups=(r.stdout.split("\t",3)+["","","",""])[:4]
+    return uid,strat,uname,[g for g in groups.split("\n") if g]
+def is_admin(ident,user):
+    """True only on proof: authn wrote the platform-admin group onto this user's own Secret."""
+    return bool(ident) and ident[2] in ("",user) and bool(admin_groups & set(ident[3]))
+def identity_kind(m,user):
+    """(kind, admin): kind '' = a person (or not provably a machine), a strategy name = a machine, None = unreadable."""
+    if not user: return "",False
+    trig=(m.get("labels") or {}).get("generate.kyverno.io/trigger-uid","")
+    ident=read_identity(user)
+    if ident is False: return None,False
+    if ident is None: return "",False
+    if trig and ident[0]!=trig: return "",False   # another Secret under that name: not this namespace's identity
+    return (ident[1] if ident[1] in nonperson else ""), is_admin(ident,user)
 dry=os.environ["DRY"]=="1"; prefix=os.environ["TENANT_NS_PREFIX"]
 lk,_,lv=os.environ["TENANT_LABEL"].partition("=")
 onboarding,plans,ledger=data("cm-tenant-onboarding"),data("cm-tenant-plans"),data("cm-trial-ledger")
@@ -114,6 +134,25 @@ def override_hours(ns):
     print("[reap] WARN tenant %s: ignoring an invalid tenant-trial-durations entry (want hours, > 0 and <= 87600)" % ns,file=sys.stderr)
     return ""
 children={}; credit_rows=[]; torn=set()
+def correct_ledger():
+    """Platform admins are never trials: release an admin the ledger wrongly holds. Only an entry whose user's own
+    <user>-clientconfig proves the admin group is removed; every other entry is left as it is."""
+    users={}
+    for n in load("ns").get("items",[]):
+        nm=n["metadata"]
+        if nm["name"] in ledger:
+            u=(nm.get("annotations") or {}).get("krateo.io/tenant-username") or (nm.get("labels") or {}).get("krateo.io/tenant-user") or ""
+            if u: users.setdefault(nm["name"],set()).add(u)
+    for key in sorted(ledger):
+        for u in sorted(users.get(key,set())|{key}):
+            if not is_admin(read_identity(u),u): continue
+            if dry: print("[reap] trial-ledger: an entry of a platform admin -- DRY_RUN (would remove)",file=sys.stderr)
+            else:
+                r=kubectl("patch","configmap","trial-ledger","-n",os.environ["CREDIT_NS"],"--type","merge","-p",json.dumps({"data":{key:None}}))
+                if r.returncode!=0:
+                    print("[reap] WARN trial-ledger: cannot remove an entry of a platform admin: %s" % r.stderr.strip(),file=sys.stderr); break
+                print("[reap] trial-ledger: removed an entry of a platform admin",file=sys.stderr)
+            ledger.pop(key,None); break
 for i in load("ssk").get("items",[]):
     m=i["metadata"]; spec=i.get("spec") or {}
     cluster=(spec.get("instanceName") or m["name"]).lower()[:40].rstrip("-")
@@ -122,6 +161,7 @@ def emit(ns,why):
     kids=children.get(ns,[]); torn.add(ns)
     print("[reap] ns/%s: %s, %d child(ren) -> %s" % (ns,why,len(kids),"DRY_RUN (would tear down)" if dry else "TEARDOWN"),file=sys.stderr)
     if not dry: print("TEARDOWN %s %s" % (ns," ".join(kids) or "-"))
+correct_ledger()
 for n in load("ns").get("items",[]):
     m=n["metadata"]; ns=m["name"]; ann=m.get("annotations") or {}
     if not ((m.get("labels") or {}).get(lk)==lv or ns.startswith(prefix)):
@@ -132,9 +172,11 @@ for n in load("ns").get("items",[]):
     # the namespace like trial-teardown.sh does; older entries are keyed by the namespace name.
     user=ann.get("krateo.io/tenant-username") or (m.get("labels") or {}).get("krateo.io/tenant-user") or ""
     lkey=user if user in ledger else ns
-    kind=identity_kind(m,user)
+    kind,admin=identity_kind(m,user)
     if kind is None:
         print("[reap] ns/%s: cannot read %s-clientconfig to tell a person from a machine -- skipped this pass" % (ns,user),file=sys.stderr); continue
+    if admin:
+        print("[reap] ns/%s: a platform admin -- exempt: never a trial, never metered, never ledgered" % ns,file=sys.stderr); continue
     if kind:
         print("[reap] ns/%s: identity %s is a %s, not a person -- never a trial%s" % (ns,user,kind,
               " (its trial-ledger entry %s is ignored; remove it)" % lkey if lkey in ledger else ""),file=sys.stderr); continue

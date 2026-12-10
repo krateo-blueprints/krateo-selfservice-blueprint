@@ -288,5 +288,52 @@ done
 dstate '{"tenant-ovr":"80000"}' '{}'; ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
 check "enforcing pass: the extended tenant is not torn down, an unextended one is" '! grep -q "delete namespace tenant-ovr" "$FAKE_LOG" && grep -q "delete namespace tenant-none" "$FAKE_LOG"'
 
+echo "# 18 platform admins are never trials (signal: authn.krateo.io/groups on the user's own <user>-clientconfig)"
+# gsec NAME UID USERNAME STRATEGY GROUPS(newline-separated, or "-" for no annotation)
+gsec(){ python3 - "$@" <<'PYX'
+import json,sys
+n,u,user,strat,groups=sys.argv[1:6]
+a={"authn.krateo.io/strategy":strat,"authn.krateo.io/username":user}
+if groups!="-": a["authn.krateo.io/groups"]=groups
+print('"krateo-system/%s":%s' % (n,json.dumps({"metadata":{"name":n,"namespace":"krateo-system","uid":u,"annotations":a}})),end="")
+PYX
+}
+astate(){ # $1 namespaces, $2 secrets, $3 ledger data JSON
+  printf '{"namespaces":{%s},"secrets":{%s},"configmaps":{"krateo-system/tenant-onboarding":{"metadata":{"name":"tenant-onboarding"},"data":{"default-llm-plan":"trial","trial-duration-hours":"168"}},"krateo-system/trial-ledger":{"metadata":{"name":"trial-ledger"},"data":%s}},"ssk":[]}' "$1" "$2" "$3" > "$FAKE_STATE"; : > "$FAKE_LOG"; }
+ledger_keys(){ python3 -c 'import json,sys; print(" ".join(sorted(json.load(open(sys.argv[1]))["configmaps"]["krateo-system/trial-ledger"].get("data",{}))))' "$FAKE_STATE"; }
+NSS="$(ns tenant-root '{"krateo.io/tenant-username":"root"}' "$(kyv root uid-root)"),$(ns tenant-multi '{"krateo.io/tenant-username":"multi"}' "$(kyv multi uid-multi)"),$(ns tenant-bob '{"krateo.io/tenant-username":"bob"}' "$(kyv bob uid-bob)"),$(ns tenant-noann '{"krateo.io/tenant-username":"noann"}' "$(kyv noann uid-noann)"),$(ns tenant-gone '{"krateo.io/tenant-username":"gone"}' "$(kyv gone uid-gone)")"
+SECS="$(gsec root-clientconfig uid-root root oidc admins),$(gsec multi-clientconfig uid-multi multi oidc $'tenants\nadmins\nsales'),$(gsec bob-clientconfig uid-bob bob oidc tenants),$(gsec noann-clientconfig uid-noann noann oidc -)"
+astate "$NSS" "$SECS" '{}'
+ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 CREDITS_ENABLED=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; rc=$?
+check "exit 0" '[ $rc = 0 ]'
+check "expired admin: not torn down, logged as exempt" '! grep -q "tenant-root" "$FAKE_LOG" && grep -q "ns/tenant-root: a platform admin -- exempt" "$WORK/out"'
+check "admin group among several lines: exempt" '! grep -q "tenant-multi" "$FAKE_LOG" && grep -q "ns/tenant-multi: a platform admin" "$WORK/out"'
+check "admin not ledgered (the reaped non-admins are)" '[ "$(ledger_keys)" = "bob gone noann" ]'
+check "control: expired non-admin still reaped" 'grep -q "delete namespace tenant-bob" "$FAKE_LOG" && grep -q "ns/tenant-bob: EXPIRED" "$WORK/out"'
+check "no groups annotation: not an admin, reaped" 'grep -q "delete namespace tenant-noann" "$FAKE_LOG"'
+check "no clientconfig at all (cannot tell): today's behaviour, reaped" 'grep -q "delete namespace tenant-gone" "$FAKE_LOG"'
+check "logs name no user (only the namespace)" '! grep -E "a platform admin" "$WORK/out" | grep -vE "ns/tenant-(root|multi):|trial-ledger:" | grep -q .'
+check "the admin check reads annotations by metadata jsonpath" 'grep -q "^get secret krateo-system/root-clientconfig -o jsonpath=" "$FAKE_LOG"'
+
+echo "# 18b an admin already in the ledger is released; every other entry is untouched"
+astate "$NSS" "$SECS" '{"root":"2026-01-02T00:00:00Z","multi":"2026-01-02T00:00:00Z","bob":"2026-01-02T00:00:00Z","stranger":"2026-01-02T00:00:00Z","tenant-root":"2026-01-02T00:00:00Z"}'
+ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 CREDITS_ENABLED=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "admin entries removed (user-keyed and namespace-keyed), others kept" '[ "$(ledger_keys)" = "bob gone noann stranger" ]'
+check "removal is logged without a name" 'grep -c "trial-ledger: removed an entry of a platform admin" "$WORK/out" | grep -qx 3'
+check "the admin namespaces are still not torn down" '! grep -qE "delete namespace tenant-(root|multi)" "$FAKE_LOG"'
+check "the ledgered non-admin is still reaped" 'grep -q "delete namespace tenant-bob" "$FAKE_LOG"'
+astate "$NSS" "$SECS" '{"root":"2026-01-02T00:00:00Z","bob":"2026-01-02T00:00:00Z"}'
+ONESHOT=1 DRY_RUN=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "dry run: reported, nothing changed" '[ "$(ledger_keys)" = "bob root" ] && grep -q "would remove" "$WORK/out" && ! grep -q "patch configmap" "$FAKE_LOG"'
+astate "$NSS" "$(gsec root-clientconfig uid-root root oidc tenants)" '{"root":"2026-01-02T00:00:00Z"}'
+ONESHOT=1 DRY_RUN=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "a user without the admin group keeps their entry" 'ledger_keys | grep -qw root'
+astate "$NSS" "$(gsec root-clientconfig uid-root someone-else oidc admins)" '{"root":"2026-01-02T00:00:00Z"}'
+ONESHOT=1 DRY_RUN=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "a Secret that names another user is no proof: entry kept" 'ledger_keys | grep -qw root'
+astate "$NSS" "$SECS" '{"root":"2026-01-02T00:00:00Z"}'
+ONESHOT=1 DRY_RUN=0 ADMIN_GROUPS=$'ops\nplatform' bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "ADMIN_GROUPS is configurable: admins is no longer the admin group" 'ledger_keys | grep -qw root'
+
 echo "# $pass passed, $fail failed"
 [ "$fail" = 0 ]

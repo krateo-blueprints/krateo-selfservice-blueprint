@@ -224,6 +224,13 @@ jobs:
           curl -fsSL "${base}/checksums.txt" | grep " ${f}\$" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/kyverno" && tar -xzf "$f" -C "$RUNNER_TEMP/kyverno" kyverno
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash tenant-onboarding/hack/kyverno-test.sh
+      # Authoritative. trial-reaper's re-login ValidatingPolicy, as rendered, against the same kyverno CLI: a ledgered
+      # user's certificate-bearing CREATE or UPDATE is refused with the code marker, a platform admin's is not, and the
+      # expiry strip (an UPDATE that removes the certificate) and unchanged updates are admitted.
+      - name: trial-reaper kyverno test
+        run: |
+          set -euo pipefail
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash trial-reaper/hack/kyverno-test.sh
       # Authoritative. user-layouts' GeneratingPolicy, as rendered, against the same kyverno CLI (the
       # hash vectors, what is generated, and that a non-human or non-canonical Secret generates nothing).
       - name: user-layouts kyverno test

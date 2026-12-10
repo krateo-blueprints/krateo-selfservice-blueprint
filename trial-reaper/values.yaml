@@ -54,8 +54,19 @@ credits:
 # "The trial of <user> has expired.". authn recreates that Secret on the user's next login; without this policy the
 # ledger has no effect at login and an expired trial restarts by logging in again. A missing or empty ledger allows.
 # Needs Kyverno installed: turn it off only on a cluster without it.
+#
+# It refuses a write that carries a NEW certificate (data client-certificate-data) for a ledgered user: a CREATE, or an
+# UPDATE that replaces the certificate. An UPDATE that removes it (the expiry strip) or leaves it unchanged is admitted. The
+# denial message ends with the code marker [krateo:trial-expired].
 reloginPolicy:
   enabled: true
+
+# PLATFORM ADMINS are never trials. A user whose <user>-clientconfig Secret carries one of these groups in the annotation
+# authn.krateo.io/groups (written by authn from the client certificate's O=, one group per line, in a namespace tenants hold
+# no rights in) is never reaped, metered or ledgered, is never refused by the policy above, and is removed from the ledger
+# if it is in it. Never empty; "", "*" and system:* entries are refused at render time.
+adminGroups:
+  - admins
 
 resources:
   requests:

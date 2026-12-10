@@ -17,7 +17,8 @@ H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
 pass=0
 ok() { pass=$((pass + 1)); echo "PASS: $1"; }
 die() { echo "FAIL: $1"; K -n kyverno logs deploy/kyverno-admission-controller --tail=40 2>/dev/null || true; exit 1; }
-MSG='The trial of zz-b has expired.'
+MSG='The trial has expired. [krateo:trial-expired]'
+CERT=client-certificate-data=ZmFicmljYXRlZA==   # a made-up string, never a real certificate
 
 # Render with the toggle off: no policy object (offline, before any cluster).
 cp -R "$here" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
@@ -60,7 +61,7 @@ K wait --for=jsonpath='{.status.conditionStatus.ready}'=true validatingpolicy/te
   || { K get validatingpolicy tenant-trial-relogin -o jsonpath='{.status}{"\n"}'; die "policy not ready"; }
 echo "RBAC after the chart: get configmaps/trial-ledger = $(K auth can-i get configmaps/trial-ledger -n krateo-system --as="$sa" 2>&1 || true)"
 
-secret() { K -n krateo-system create secret generic "$1" 2>&1; }
+secret() { K -n krateo-system create secret generic "$1" --from-literal="$CERT" 2>&1; }
 # Admission webhooks for a new policy are configured asynchronously: wait until a refusal is served by a ledger entry,
 # but first prove the no-ledger case (a missing ledger = ALLOW) on a settled webhook (give it a moment, then test).
 sleep 20
@@ -79,6 +80,37 @@ out="$(secret zz-b-other)" || die "name filter: zz-b-other was refused: $out"
 ok "name filter: zz-b-other (user in the ledger, name does not end with -clientconfig) allowed"
 out="$(secret zz-empty-clientconfig)" || die "empty ledger value: zz-empty-clientconfig was refused: $out"
 ok "empty ledger value: zz-empty-clientconfig allowed"
+# Platform admin: a ledgered user whose write carries the admin group is never refused. The annotation is on the
+# CREATE itself (authn writes it in the same request), so the Secret is created from a manifest.
+K -n krateo-system patch configmap trial-ledger --type merge -p '{"data":{"zz-adm":"2026-01-02T00:00:00Z","zz-b":"2026-01-02T00:00:00Z"}}' >/dev/null
+sleep 2
+cat <<YAML | K apply -f - >/dev/null 2>"$work/adm.err" || die "ledgered admin zz-adm was refused: $(cat "$work/adm.err")"
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zz-adm-clientconfig
+  namespace: krateo-system
+  annotations:
+    authn.krateo.io/groups: "tenants\nadmins"
+stringData:
+  client-certificate-data: ZmFicmljYXRlZA==
+YAML
+ok "platform admin: a ledgered admin's clientconfig (groups tenants, admins) allowed"
+# The same user without the admin group is refused; and the expiry strip / unchanged updates are admitted, a new certificate is not.
+K -n krateo-system patch configmap trial-ledger --type merge -p '{"data":{"zz-adm2":"2026-01-02T00:00:00Z"}}' >/dev/null
+sleep 2
+out="$(secret zz-adm2-clientconfig)" && die "ledgered non-admin zz-adm2 was admitted" || echo "$out" | grep -qF "$MSG" || die "non-admin zz-adm2: wrong message: $out"
+ok "ledgered non-admin without the admin group: DENIED with the code marker"
+K -n krateo-system create secret generic zz-strip-clientconfig --from-literal="$CERT" >/dev/null   # before the ledger entry applies
+K -n krateo-system patch configmap trial-ledger --type merge -p '{"data":{"zz-strip":"2026-01-02T00:00:00Z"}}' >/dev/null
+sleep 2
+K -n krateo-system annotate secret zz-strip-clientconfig note=labels-only >/dev/null 2>"$work/e" || die "an update that adds no certificate was refused: $(cat "$work/e")"
+ok "UPDATE that leaves the certificate as it is: allowed"
+K -n krateo-system patch secret zz-strip-clientconfig --type json -p '[{"op":"remove","path":"/data/client-certificate-data"}]' >/dev/null 2>"$work/e" || die "the expiry strip was refused: $(cat "$work/e")"
+ok "UPDATE that strips the certificate: allowed"
+out="$(K -n krateo-system patch secret zz-strip-clientconfig --type merge -p '{"stringData":{"client-certificate-data":"bmV3LWNlcnQ="}}' 2>&1)" && die "a new certificate on a ledgered user's Secret was admitted"
+echo "$out" | grep -qF "$MSG" || die "new certificate: wrong message: $out"
+ok "UPDATE that writes a new certificate for a ledgered non-admin: DENIED with the code marker"
 K create namespace zz-other >/dev/null
 out="$(K -n zz-other create secret generic zz-b-clientconfig 2>&1)" || die "namespace filter: zz-b-clientconfig in another namespace was refused: $out"
 ok "namespace filter: zz-b-clientconfig outside krateo-system allowed"

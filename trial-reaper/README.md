@@ -33,7 +33,13 @@ authn recreates `<user>-clientconfig` on a user's next login, which would let te
 namespace and so a fresh trial. The chart therefore ships the enforcement pair of the ledger: a Kyverno
 `ValidatingPolicy` (`policies.kyverno.io/v1`) named `tenant-trial-relogin` that refuses the CREATE of a
 `*-clientconfig` Secret in `creditNamespace` for a user whose entry in `trial-ledger` is non-empty, with
-`The trial of <user> has expired.`
+`The trial has expired. [krateo:trial-expired]` (the bracketed code is the machine-readable marker the sign-in service
+passes to the user; no user name is in the text).
+
+- It matches CREATE and UPDATE and refuses a write that carries a NEW certificate: data key `client-certificate-data`
+  present and different from the stored Secret's (on CREATE there is none). An UPDATE that removes the certificate
+  (the expiry strip) or leaves it unchanged (labels, annotations) is admitted. `<user>-clientconfig-stepup` does not
+  end with `-clientconfig` and is never matched.
 
 - Needs Kyverno installed (tested on chart 3.9.2 = v1.19.2). Set `reloginPolicy.enabled=false` on a cluster without it.
 - A missing ledger, an empty ledger, or no entry for the user allows the login. The ledger is read with `resource.Get`,
@@ -41,3 +47,25 @@ namespace and so a fresh trial. The chart therefore ships the enforcement pair o
   `failurePolicy: Ignore` turns it into an allow, so an error never blocks every login.
 - Kyverno's default admission-controller ClusterRole already grants `get` on ConfigMaps, so the chart adds no RBAC.
 - Validate-only and owning nothing: safe to remove or change at any time.
+
+## Platform admins are never trials (`adminGroups`, default `["admins"]`)
+
+A member of a platform-admin group is never reaped, metered or ledgered, and the policy above never refuses them. The
+signal is the annotation `authn.krateo.io/groups` on the user's own `<user>-clientconfig` Secret in `creditNamespace`:
+authn writes it on every Secret write from the groups of the client certificate it issues in that same request (the
+certificate's `O=`, one group per line). Tenants hold no rights in that namespace, so they cannot edit it. A group listed
+in `adminGroups` makes the user an admin; an absent annotation means not an admin. Only Secret metadata is read, never data.
+
+- Reaper: an admin's namespace is skipped (no teardown, no credit metering, no ledger write) and the skip is logged
+  with the namespace name only. Each pass also removes from `trial-ledger` every entry whose user's own clientconfig
+  proves the admin group (also entries keyed by the namespace name), with a log line; entries of everyone else are left
+  alone. A wrongly recorded admin is released without hand-editing the ledger. In a dry run it only reports.
+- Policy: decides on `object` (the groups of this sign-in), never on `oldObject`. A ledgered admin can sign in again,
+  which writes a fresh clientconfig, after which the next reaper pass removes the stale ledger entry.
+- Limit: if the clientconfig is absent (for example the earlier teardown deleted it and the refused sign-in never
+  recreated it), admin status cannot be told, so a namespace then follows the trial rules as before and an existing
+  ledger entry stays until the admin signs in once (the policy lets them).
+- `adminGroups` must be a non-empty list; `""`, `*`, entries with a newline and `system:*` groups are refused at render.
+  The reaper receives it as env `ADMIN_GROUPS` (newline-separated; an empty value disables the exemption).
+- Tests: `bash trial-reaper/tests/run.sh` (the real scripts against a recording kubectl), `bash trial-reaper/hack/kyverno-test.sh`
+  (kyverno CLI, needs `kyverno` and `helm` on PATH), `bash trial-reaper/tests/kind/relogin.sh` (kind with real Kyverno).

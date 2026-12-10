@@ -6,8 +6,17 @@ username) and deletes Secret <user>-clientconfig. authn recreates that Secret on
 onboarding would then generate a fresh namespace: a fresh trial. This ValidatingPolicy refuses that CREATE for a user
 who is in the ledger, with the message "The trial of <user> has expired.". Without it the ledger has no effect at login.
 
-Only CREATE of Secrets in {{ .Values.creditNamespace }} whose name ends with -clientconfig is evaluated (the name filter is a
-matchCondition, so no other Secret ever reaches the ledger read). Nothing is generated, mutated or owned here: the policy
+Only CREATE and UPDATE of Secrets in {{ .Values.creditNamespace }} whose name ends with -clientconfig is evaluated (the name filter is a
+matchCondition, so no other Secret ever reaches the ledger read; <user>-clientconfig-stepup does not end with -clientconfig and is never matched).
+
+What is refused is a write that carries a NEW certificate for a ledgered user: the data key client-certificate-data (authn's
+storage.ClientCertLabel) is present and is not what the stored Secret already holds (oldObject; on CREATE there is none). So a
+CREATE with a certificate, and an UPDATE that replaces it (a returning user whose Secret was kept, not deleted), are refused; an
+UPDATE that removes the certificate (the expiry strip) or leaves it as it is (labels, annotations) is admitted.
+
+A PLATFORM ADMIN is never refused. Signal: the annotation authn.krateo.io/groups of THIS write (authn derives it from the
+certificate it issues in the same request: the groups of the certificate's O=, one per line); a group listed in adminGroups admits.
+Absent annotation = not an admin. It is read from object, never from oldObject. Nothing is generated, mutated or owned here: the policy
 is validate-only, so it can be removed or changed at any time. The namespace onboarding still generates for the refused
 request is torn down by the reaper on its next pass, because its user is in the ledger.
 
@@ -18,6 +27,12 @@ is a CEL runtime error, and failurePolicy Ignore turns it into ALLOW too: a miss
 through, the safe default of the reference. A ledger with no data, without the user's key, or with an empty value allows.
 */}}
 {{- if .Values.reloginPolicy.enabled }}
+{{- range .Values.adminGroups }}
+{{- if or (eq . "") (eq . "*") (hasPrefix "system:" .) (contains "\n" .) }}
+{{- fail (printf "adminGroups: %q is not a valid platform-admin group (not empty, not *, not system:*, one line)" .) }}
+{{- end }}
+{{- end }}
+{{- if not .Values.adminGroups }}{{ fail "adminGroups must list at least one group" }}{{- end }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -45,7 +60,7 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
-        operations: [CREATE]
+        operations: [CREATE, UPDATE]
         resources: [secrets]
     namespaceSelector:
       matchLabels:
@@ -61,7 +76,16 @@ spec:
       expression: resource.Get('v1', 'configmaps', {{ .Values.creditNamespace | quote }}, 'trial-ledger')
     - name: expired
       expression: dyn(variables.ledger).?data[?variables.user].orValue('')
+    # The stored Secret before this write (null on CREATE).
+    - name: previous
+      expression: "oldObject"
+    - name: newCert
+      expression: dyn(object).?data[?'client-certificate-data'].orValue('')
+    - name: oldCert
+      expression: dyn(variables.previous).?data[?'client-certificate-data'].orValue('')
+    - name: admin
+      expression: dyn(object).?metadata.annotations[?'authn.krateo.io/groups'].orValue('').split('\n').exists(g, g in {{ .Values.adminGroups | toJson }})
   validations:
-    - expression: variables.expired == ''
-      messageExpression: "'The trial of ' + variables.user + ' has expired.'"
+    - expression: variables.expired == '' || variables.admin || variables.newCert == '' || variables.newCert == variables.oldCert
+      message: "The trial has expired. [krateo:trial-expired]"
 {{- end }}
