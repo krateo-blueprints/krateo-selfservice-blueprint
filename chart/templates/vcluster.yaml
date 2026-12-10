@@ -604,6 +604,11 @@ adminTokenSecret:
 {{/* The child's datastore: selfservice-krateo.etcd (_helpers.tpl), shared with etcd-snapshots.yaml. */}}
 {{- $etcd := eq (include "selfservice-krateo.etcd" .) "true" -}}
 {{- $spec = mergeOverwrite $spec (dict "controlPlane" (dict "backingStore" (dict "etcd" (dict "deploy" (dict "enabled" $etcd))))) -}}
+{{/* Child sleep (childKrateo.sleep): passed straight through to the Vcluster CR's spec.sleep (loft/vcluster
+     0.36 `sleep`). Unset (default) renders no `sleep` key, so an existing tenant's CR is unchanged. */}}
+{{- with $ck.sleep -}}
+{{-   $_ := set $spec "sleep" (deepCopy .) -}}
+{{- end -}}
 {{/* Step-up MFA (0.2.4): merge the apiserver --authentication-config flag + the
      auth-config volume/mount onto the spec (only when SSO federation is active). */}}
 {{- if $ssoEnabled -}}

@@ -475,6 +475,17 @@ childKrateo:
       tokenSecret:
         name: zendesk-request-token
         key: token
+  # Sleep: put the tenant's child to sleep on a schedule or after inactivity (vcluster sleep mode).
+  # Passed unchanged to the Vcluster CR spec.sleep; unset (default) renders nothing. Left out of the defaults on purpose: the
+  # closed schema types it as an object, so a `null` default would fail it.
+  # TENANT-CHOOSABLE (it only affects the tenant's own child). Example:
+  #   sleep:
+  #     auto:
+  #       schedule: "0 20 * * 1-5"
+  #       wakeup: {schedule: "0 7 * * 1-5"}
+  #       timezone: Europe/Rome
+  #       afterInactivity: 2h
+  #       exclude: {selector: {labels: {keep-awake: "true"}}}
   # What the tenant sees as nodes. `fake` (default): vcluster OSS fake nodes, only the node
   # name is real; addresses, labels, capacity and OS info are generated. `real`: copies of the
   # host nodes (vcluster.sync.fromHost.nodes above), which expose real external IPs,
