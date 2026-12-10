@@ -1,0 +1,54 @@
+# childKrateo.sleep is a tenant-choosable passthrough to the Vcluster CR's spec.sleep.
+suite: child sleep passthrough
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: renders no sleep block by default
+    asserts:
+      - notExists:
+          path: spec.sleep
+  - it: passes the sleep tree through unchanged when set
+    set:
+      childKrateo.sleep:
+        auto:
+          schedule: "0 20 * * 1-5"
+          wakeup:
+            schedule: "0 7 * * 1-5"
+          timezone: Europe/Rome
+          afterInactivity: 2h
+          exclude:
+            selector:
+              labels:
+                keep-awake: "true"
+    asserts:
+      - equal:
+          path: spec.sleep
+          value:
+            auto:
+              schedule: "0 20 * * 1-5"
+              wakeup:
+                schedule: "0 7 * * 1-5"
+              timezone: Europe/Rome
+              afterInactivity: 2h
+              exclude:
+                selector:
+                  labels:
+                    keep-awake: "true"
+  - it: refuses an unknown key under sleep.auto
+    set:
+      childKrateo.sleep.auto.bogus: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'bogus' not allowed"
+  - it: refuses a non-string label value
+    set:
+      childKrateo.sleep.auto.exclude.selector.labels.a: 1
+    asserts:
+      - failedTemplate: {}

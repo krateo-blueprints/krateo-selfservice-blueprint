@@ -136,7 +136,7 @@
     },
     "childKrateo": {
       "type": "object",
-      "description": "Child Krateo config. Tenant-choosable: features, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled and ssoFederation.demoUser. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. Platform-owned fields (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart, identityChart and keystoneImage, agents.registryPull repo and username, agents.kagentSettle.image, telemetryGateway, blueprintRollout) are set by the blueprint release and a CR that sets them is refused.",
+      "description": "Child Krateo config. Tenant-choosable: features, sleep, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled and ssoFederation.demoUser. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. Platform-owned fields (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart, identityChart and keystoneImage, agents.registryPull repo and username, agents.kagentSettle.image, telemetryGateway, blueprintRollout) are set by the blueprint release and a CR that sets them is refused.",
       "additionalProperties": false,
       "x-kubernetes-validations": [
         {
@@ -540,6 +540,58 @@
                     "key": {
                       "type": "string",
                       "pattern": "^[-._a-zA-Z0-9]+$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "sleep": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "description": "Put the tenant's child to sleep automatically (vcluster sleep mode). Passed unchanged to the Vcluster CR spec.sleep. Unset or null (default) renders nothing. Tenant-choosable: it only affects the tenant's own child.",
+          "properties": {
+            "auto": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "afterInactivity": {
+                  "type": "string",
+                  "description": "How long the child can be idle before its workloads are put to sleep, as a Go duration, for example 30m or 2h."
+                },
+                "schedule": {
+                  "type": "string",
+                  "description": "Cron schedule for when to put the child to sleep."
+                },
+                "wakeup": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "schedule": {
+                      "type": "string",
+                      "description": "Cron schedule for when to wake the child up."
+                    }
+                  }
+                },
+                "timezone": {
+                  "type": "string",
+                  "description": "IANA time zone for the schedules, for example Europe/Rome. Defaults to UTC."
+                },
+                "exclude": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "selector": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "labels": {
+                          "type": "object",
+                          "additionalProperties": {"type": "string"},
+                          "description": "Workloads carrying these labels are not put to sleep."
+                        }
+                      }
                     }
                   }
                 }
