@@ -1,5 +1,5 @@
-# Standalone install, no list set: the default pair of gateway service names.
-suite: Standalone install, no list set - the default pair of gateway service names.
+# Standalone install, no list set: the default list of gateway service names.
+suite: Standalone install, no list set - the default list of gateway service names.
 templates:
   - templates/llm-budget-alert.yaml
 release:
@@ -34,16 +34,18 @@ tests:
   - it: the default renders both gateway doors
     documentIndex: 0
     asserts:
-      - equal: {path: spec.where, value: "ServiceName IN ('krateo-agent-gateway', 'krateo-gateway') AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"}
+      - equal: {path: spec.where, value: "ServiceName IN ('krateo-agent-gateway', 'krateo-agent-gateway-platform', 'krateo-gateway') AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"}
   - it: the unpriced alert selects the same pair, with its other filters unchanged
     documentIndex: 1
     asserts:
-      - equal: {path: spec.where, value: "ServiceName IN ('krateo-agent-gateway', 'krateo-gateway') AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens') AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0"}
-  - it: control - the superseded names and a single-value filter are not rendered
+      - equal: {path: spec.where, value: "ServiceName IN ('krateo-agent-gateway', 'krateo-agent-gateway-platform', 'krateo-gateway') AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens') AND toFloat64OrZero(LogAttributes['cost_usd']) <= 0"}
+  - it: control - all three names are present, and neither the old two-name list nor a single value is rendered
     asserts:
-      - notMatchRegex: {path: spec.where, pattern: "krateo-agent-gateway-platform"}
+      - matchRegex: {path: spec.where, pattern: "IN \\('krateo-agent-gateway', 'krateo-agent-gateway-platform', 'krateo-gateway'\\)"}
         documentIndex: 0
-      - notMatchRegex: {path: spec.where, pattern: "krateo-agent-gateway-platform"}
+      - matchRegex: {path: spec.where, pattern: "IN \\('krateo-agent-gateway', 'krateo-agent-gateway-platform', 'krateo-gateway'\\)"}
         documentIndex: 1
+      - notMatchRegex: {path: spec.where, pattern: "IN \\('krateo-agent-gateway', 'krateo-agent-gateway-platform'\\)"}
+        documentIndex: 0
       - notEqual: {path: spec.where, value: "ServiceName = 'krateo-agent-gateway' AND ScopeName = 'agentgateway.access' AND LogAttributes['owner'] = 'alice' AND has(mapKeys(LogAttributes), 'gen_ai.usage.input_tokens')"}
         documentIndex: 0

@@ -31,9 +31,9 @@
      the alert always matches the bucket the tenant is metered against.
 
      The gateway service names are a list, because a tenant's cost counts whichever gateway door it
-     came through (agent calls are logged as 'krateo-agent-gateway', public LLM requests, served by the edge gateway's proxy, as
-     'krateo-gateway'). On a platform the list is the platform key
-     llm-gateway-service-names (comma-separated), else the default pair: tenants author the CR and
+     came through (agent calls are logged as 'krateo-agent-gateway', public LLM requests served by the edge
+     gateway's proxy as 'krateo-gateway', and the platform gateway as 'krateo-agent-gateway-platform'). On a platform the list is the platform key
+     llm-gateway-service-names (comma-separated), else the default list: tenants author the CR and
      must not be able to narrow their own budget alert. A standalone install reads
      childKrateo.agents.budgetAlert.gatewayServiceNames; an empty list means the default. Every
      name must match ^[a-z0-9-]{1,63}$, so nothing can break out of the quoted SQL string.
@@ -92,7 +92,7 @@
 {{-     else -}}
 {{-       $names = (($agents.budgetAlert | default dict).gatewayServiceNames | default list) -}}
 {{-     end -}}
-{{-     if not $names -}}{{- $names = list "krateo-agent-gateway" "krateo-gateway" -}}{{- end -}}
+{{-     if not $names -}}{{- $names = list "krateo-agent-gateway" "krateo-agent-gateway-platform" "krateo-gateway" -}}{{- end -}}
 {{-     $quoted := list -}}
 {{-     range $names -}}
 {{-       $n := toString . | trim -}}
