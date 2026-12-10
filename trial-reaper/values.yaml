@@ -49,6 +49,14 @@ credits:
     source: gateway
     timeoutSeconds: 20
 
+# The reaper's enforcement pair: a Kyverno ValidatingPolicy (policies.kyverno.io/v1; tested on Kyverno chart 3.9.2 = v1.19.2) that refuses the
+# CREATE of <user>-clientconfig in creditNamespace for a user recorded in <creditNamespace>/trial-ledger, with
+# "The trial of <user> has expired.". authn recreates that Secret on the user's next login; without this policy the
+# ledger has no effect at login and an expired trial restarts by logging in again. A missing or empty ledger allows.
+# Needs Kyverno installed: turn it off only on a cluster without it.
+reloginPolicy:
+  enabled: true
+
 resources:
   requests:
     cpu: 10m
