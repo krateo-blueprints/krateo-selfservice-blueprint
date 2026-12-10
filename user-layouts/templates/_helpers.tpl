@@ -18,9 +18,46 @@
 {{- if not (hasKey .Values "gc") }}
 {{- fail "gc is required (the chart's values.yaml sets it; an override must not remove it)" }}
 {{- end }}
-{{- range $k := list "reportsControllerSecretRead" "backgroundControllerSecretRead" "backgroundControllerServiceAccount" "cleanupControllerServiceAccount" }}
+{{- range $k := list "reportsControllerSecretRead" "backgroundControllerSecretRead" "backgroundControllerRbacRead" "backgroundControllerServiceAccount" "cleanupControllerServiceAccount" }}
 {{- if not (hasKey $.Values.kyvernoRbac $k) }}
 {{- fail (printf "kyvernoRbac.%s is required" $k) }}
 {{- end }}
 {{- end }}
+{{- end -}}
+
+{{- /*
+  The part both GeneratingPolicies share: what triggers them and the three variables every object name and
+  subject is built from. Rendered at the policy spec's indentation 0; the caller indents it and appends its
+  own variable.
+*/ -}}
+{{- define "user-layouts.trigger" -}}
+matchConstraints:
+  resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [secrets]
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: krateo-system
+  objectSelector:
+    matchLabels:
+      authn.krateo.io/principal: human
+matchConditions:
+  # Implies the name ends in -clientconfig, so step-up Secrets (-clientconfig-stepup) and any
+  # other Secret never match.
+  - name: is-canonical
+    expression: >-
+      object.metadata.?annotations[?"authn.krateo.io/username"].orValue("") != "" &&
+      object.metadata.name == object.metadata.annotations["authn.krateo.io/username"] + "-clientconfig"
+  # A trigger name over 63 characters fails every write (it becomes a label value), so skip it cleanly.
+  - name: trigger-name-fits-a-label
+    expression: size(object.metadata.name) <= 63
+variables:
+  - name: user
+    expression: object.metadata.annotations["authn.krateo.io/username"]
+  - name: hex
+    expression: hash.sha256(variables.user).substring(0, 16)
+  - name: name
+    expression: '"dashboard-" + variables.hex'
 {{- end -}}

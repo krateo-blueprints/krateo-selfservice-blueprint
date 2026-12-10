@@ -1,15 +1,24 @@
 {{- /*
-Removes a person's layout objects when the person is removed (docs/user-layouts.md, "Lifecycle").
+Removes what the GeneratingPolicies leave behind when a person is removed (docs/user-layouts.md, "Lifecycle").
 
-The GeneratingPolicy never deletes (synchronize is off, and turning it on is not an option: Kyverno
-1.19.2 then watches the downstream objects and reverts any change to them, which wipes the `data` the
-portal writes, see the doc). So the cleanup is a separate DeletingPolicy, run by Kyverno's cleanup
-controller on `gc.schedule`.
+  - The ConfigMap (the layout, with the person's saved data) is the main job. The layout policy cannot
+    synchronize, because with synchronize on Kyverno 1.19.2 reverts every write another manager makes to
+    the object (the saved layout). So this DeletingPolicy, run by Kyverno's cleanup controller on
+    `gc.schedule`, deletes it.
+  - Role and RoleBinding are normally deleted at once by the access policy's synchronize, which tracks them in
+    the background controller's MEMORY. This policy is the backstop for the cases that memory cannot cover,
+    each measured on kind with Kyverno v1.19.2:
+      * objects generated BEFORE the access policy existed: the access policy does not adopt an object that
+        carries another policy's label (pkg/cel/libs/context.go isManagedByPolicy), so they stay under
+        generate.kyverno.io/policy-name=krateo-user-layouts and are never synchronized;
+      * a trigger Secret deleted while the background controller was restarting: the in-memory cache of
+        downstream objects was empty, so nothing was deleted (it refills about a minute after the start);
+      * a missed delete event.
+    It selects both policy names so all three cases are covered.
 
-What it deletes: a Role, RoleBinding or ConfigMap in the layouts namespace that carries
-generate.kyverno.io/policy-name=krateo-user-layouts, and only when the Secret named by its
-generate.kyverno.io/trigger-name label is NotFound in krateo-system. Every condition below must
-evaluate true for a delete:
+What it deletes: an object in the layouts namespace that carries a generate.kyverno.io/policy-name of
+either policy, and only when the Secret named by its generate.kyverno.io/trigger-name label is NotFound in
+krateo-system. Every condition below must evaluate true for a delete:
   1. the labels say the trigger is a Secret in krateo-system, with a name;
   2. the krateo-system Namespace exists (so a lookup that cannot see the namespace is not "gone");
   3. resource.Get of that Secret returned null.
@@ -31,11 +40,11 @@ kind: DeletingPolicy
 metadata:
   name: krateo-user-layouts-gc
   annotations:
-    policies.kyverno.io/title: Remove a removed person's layout objects
+    policies.kyverno.io/title: Remove a removed person's layout
     policies.kyverno.io/description: >-
-      Deletes the Role, RoleBinding and ConfigMap that krateo-user-layouts generated for a person
-      once that person's <username>-clientconfig Secret is NotFound in krateo-system. Any other
-      lookup outcome deletes nothing.
+      Deletes the ConfigMap (and any legacy Role and RoleBinding) that krateo-user-layouts generated
+      for a person once that person's <username>-clientconfig Secret is NotFound in krateo-system.
+      Any other lookup outcome deletes nothing.
 spec:
   schedule: {{ .Values.gc.schedule | quote }}
   deletionPropagationPolicy: Background
@@ -53,8 +62,10 @@ spec:
       matchLabels:
         kubernetes.io/metadata.name: {{ .Values.namespace }}
     objectSelector:
-      matchLabels:
-        generate.kyverno.io/policy-name: krateo-user-layouts
+      matchExpressions:
+        - key: generate.kyverno.io/policy-name
+          operator: In
+          values: [krateo-user-layouts, krateo-user-layouts-access]
   variables:
     - name: labels
       expression: object.metadata.?labels.orValue({})

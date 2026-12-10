@@ -1,8 +1,8 @@
 name: user-layouts-lifecycle
 
-# End-to-end test of the layout lifecycle on a throw-away kind cluster with the real Kyverno the platform runs
-# (chart 3.9.2 = v1.19.2): a removed user's objects are deleted, a live user's layout data is never touched, a failed
-# Secret lookup deletes nothing. The cluster lives and dies inside the script (user-layouts/tests/kind/lifecycle.sh).
+# End-to-end test of the layout lifecycle (including the upgrade from the previous chart) on a throw-away kind cluster with the real Kyverno the platform runs
+# (chart 3.9.2 = v1.19.2): a removed user's Role and RoleBinding go at once (synchronize), the ConfigMap at the sweep, a live user's
+# layout data is never touched, a failed Secret lookup deletes nothing. The cluster lives and dies inside the script (user-layouts/tests/kind/lifecycle.sh).
 # The offline render and schema tests are in lint.yaml (helm unittest user-layouts).
 on:
   pull_request:
@@ -17,10 +17,13 @@ permissions:
 jobs:
   kind:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # The test installs the previous chart (PREV_REF) from git history to prove the upgrade path.
+          fetch-depth: 0
 
       - name: Install Helm
         uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1

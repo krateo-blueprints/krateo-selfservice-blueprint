@@ -2,10 +2,10 @@ suite: user-layouts rbac
 templates:
   - templates/rbac.yaml
 tests:
-  - it: renders its Role, RoleBinding and two ClusterRoles at defaults, with no values set (planted control)
+  - it: renders its Role, RoleBinding and three ClusterRoles at defaults, with no values set (planted control)
     asserts:
       - hasDocuments:
-          count: 4
+          count: 5
       - isKind:
           of: Role
         documentIndex: 0
@@ -14,7 +14,7 @@ tests:
           value: krateo-user-layouts:kyverno-background
         documentIndex: 0
 
-  - it: grants the background controller the generated kinds in the layouts namespace only, with no delete
+  - it: grants the background controller the generated kinds in the layouts namespace only, with delete on Roles and RoleBindings only
     set:
       enabled: true
     documentIndex: 0
@@ -32,7 +32,7 @@ tests:
               verbs: [get, list, watch, create, update, patch]
             - apiGroups: [rbac.authorization.k8s.io]
               resources: [roles, rolebindings]
-              verbs: [get, list, watch, create, update, patch]
+              verbs: [get, list, watch, create, update, patch, delete]
 
   - it: binds that Role to Kyverno's background service account, not to a person
     set:
@@ -53,7 +53,7 @@ tests:
       enabled: true
     asserts:
       - hasDocuments:
-          count: 4
+          count: 5
       - equal:
           path: metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]
           value: "true"
@@ -82,7 +82,7 @@ tests:
       enabled: true
     asserts:
       - hasDocuments:
-          count: 4
+          count: 5
       - notEqual: {path: kind, value: ClusterRoleBinding}
         documentIndex: 0
       - notEqual: {path: kind, value: ClusterRoleBinding}
@@ -113,6 +113,24 @@ tests:
       enabled: true
       kyvernoRbac.reportsControllerSecretRead: false
       kyvernoRbac.backgroundControllerSecretRead: false
+      kyvernoRbac.backgroundControllerRbacRead: false
     asserts:
       - hasDocuments:
           count: 2
+
+  - it: the Roles and RoleBindings read synchronize needs is cluster-wide, read-only, aggregated into the background controller
+    set:
+      enabled: true
+    documentIndex: 4
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - equal:
+          path: metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]
+          value: "true"
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [rbac.authorization.k8s.io]
+              resources: [roles, rolebindings]
+              verbs: [get, list, watch]

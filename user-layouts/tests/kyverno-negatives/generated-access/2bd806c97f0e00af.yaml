@@ -1,0 +1,30 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dashboard-2bd806c97f0e00af
+  namespace: krateo-user-layouts
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  resourceNames:
+  - dashboard-2bd806c97f0e00af
+  verbs:
+  - get
+  - update
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dashboard-2bd806c97f0e00af
+  namespace: krateo-user-layouts
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dashboard-2bd806c97f0e00af
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: "alice"

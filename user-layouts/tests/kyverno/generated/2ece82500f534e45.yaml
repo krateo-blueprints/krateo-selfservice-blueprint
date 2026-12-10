@@ -7,34 +7,3 @@ metadata:
     krateo.io/layout-owner: 2ece82500f534e45
   annotations:
     krateo.io/layout-username: "Alice.Smith"
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: dashboard-2ece82500f534e45
-  namespace: krateo-user-layouts
-rules:
-- apiGroups:
-  - ''
-  resources:
-  - configmaps
-  resourceNames:
-  - dashboard-2ece82500f534e45
-  verbs:
-  - get
-  - update
-  - patch
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: dashboard-2ece82500f534e45
-  namespace: krateo-user-layouts
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: dashboard-2ece82500f534e45
-subjects:
-- apiGroup: rbac.authorization.k8s.io
-  kind: User
-  name: "Alice.Smith"

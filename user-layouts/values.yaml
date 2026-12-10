@@ -24,6 +24,10 @@ kyvernoRbac:
   # The background controller needs Secret read (the trigger, for every scan) cluster-wide, which
   # only a ClusterRole can give. Same switch semantics as above.
   backgroundControllerSecretRead: true
+  # The access policy synchronizes Roles and RoleBindings, and Kyverno 1.19.2 then watches and lists those
+  # two kinds cluster-wide (read-only). Aggregated into the background controller. Turn off only if another
+  # chart or the Kyverno release already grants it.
+  backgroundControllerRbacRead: true
   # The service account Kyverno's background controller runs as. It is granted create/update on the
   # three generated kinds in the layouts namespace ONLY, through a namespaced Role and RoleBinding,
   # not through a cluster-wide aggregated ClusterRole.

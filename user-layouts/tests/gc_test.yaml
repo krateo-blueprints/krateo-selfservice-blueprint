@@ -39,7 +39,7 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: selects only the three generated kinds in the layouts namespace, by the generating policy's label
+  - it: selects only the three generated kinds in the layouts namespace, by either generating policy's label
     documentIndex: 0
     set:
       namespace: my-layouts
@@ -59,9 +59,11 @@ tests:
           path: spec.matchConstraints.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: my-layouts
       - equal:
-          path: spec.matchConstraints.objectSelector.matchLabels
+          path: spec.matchConstraints.objectSelector.matchExpressions
           value:
-            generate.kyverno.io/policy-name: krateo-user-layouts
+            - key: generate.kyverno.io/policy-name
+              operator: In
+              values: [krateo-user-layouts, krateo-user-layouts-access]
 
   - it: deletes only on a NotFound Secret lookup, in three separate conditions and never with ||
     documentIndex: 0

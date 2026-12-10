@@ -18,7 +18,12 @@ Name: dashboard-<hex>, hex = the first 16 characters of sha256 over the exact us
 annotation, UTF-8, no normalization: case and dots count). Kyverno's CEL hash library returns
 lowercase hex. A consumer computes the same value, see the vectors in docs/user-layouts.md.
 
-Generated, all in the layouts namespace (a Helm template creates it, not the policy):
+TWO GeneratingPolicies on the same trigger, both generating into the layouts namespace (a Helm template
+creates it, not the policy). They are split because they need opposite synchronize settings:
+  - krateo-user-layouts          the ConfigMap only. synchronize OFF.
+  - krateo-user-layouts-access   the Role and RoleBinding. synchronize ON: Kyverno deletes them when the
+                                 trigger Secret is deleted, and reverts a hand edit. They hold no user data.
+Generated:
   - ConfigMap dashboard-<hex>, label krateo.io/layout-owner=<hex>, annotation
     krateo.io/layout-username=<username>, and NO data key. This is deliberate. The policy applies
     with useServerSideApply, and synchronize off does not stop that: every trigger UPDATE (a
@@ -31,12 +36,11 @@ Generated, all in the layouts namespace (a Helm template creates it, not the pol
   - RoleBinding dashboard-<hex> to that Role, subject kind User, the exact username.
 Never a ClusterRole or ClusterRoleBinding for a person.
 
-This policy never deletes. synchronize is OFF: with it on, Kyverno 1.19.2 watches every downstream
-object and reverts any change to it by writing the object it generated (pkg/background/gpol/
-dynamic_watcher.go handleUpdate/revertDownstream), which wipes the `data` the portal writes. In 1.19.2
-every gpol path that deletes downstream objects is gated on synchronize, so a removed person's objects
-are removed by the separate DeletingPolicy in templates/gc.yaml. orphanDownstreamOnPolicyDelete is on
-as well.
+Why the ConfigMap policy never deletes: with synchronize on, Kyverno 1.19.2 watches every downstream
+object and reverts any change to it by writing back the object it generated (pkg/background/gpol/
+dynamic_watcher.go handleUpdate/revertDownstream), which wipes the `data` the portal writes. So a
+removed person's ConfigMap is removed by the DeletingPolicy in templates/gc.yaml.
+orphanDownstreamOnPolicyDelete is on for both policies, so deleting a policy never deletes anyone's objects.
 */}}
 {{- include "user-layouts.validate" . }}
 apiVersion: policies.kyverno.io/v1
@@ -44,11 +48,11 @@ kind: GeneratingPolicy
 metadata:
   name: krateo-user-layouts
   annotations:
-    policies.kyverno.io/title: Per-person dashboard layouts
+    policies.kyverno.io/title: Per-person dashboard layouts (ConfigMap)
     policies.kyverno.io/description: >-
-      Generates, for each human's canonical authn session Secret, one ConfigMap dashboard-<hex>
-      (no data) with a Role and RoleBinding that let that person get, update and patch only that
-      ConfigMap. Synchronize is off, so this policy never deletes; krateo-user-layouts-gc does.
+      Generates, for each human's canonical authn session Secret, one ConfigMap dashboard-<hex> with
+      no data. Synchronize is off so the layout data the person saves is never reverted; the
+      DeletingPolicy krateo-user-layouts-gc removes the ConfigMap of a removed person.
 spec:
   useServerSideApply: true
   evaluation:
@@ -58,35 +62,7 @@ spec:
       enabled: false
     orphanDownstreamOnPolicyDelete:
       enabled: true
-  matchConstraints:
-    resourceRules:
-      - apiGroups: [""]
-        apiVersions: [v1]
-        operations: [CREATE, UPDATE]
-        resources: [secrets]
-    namespaceSelector:
-      matchLabels:
-        kubernetes.io/metadata.name: krateo-system
-    objectSelector:
-      matchLabels:
-        authn.krateo.io/principal: human
-  matchConditions:
-    # Implies the name ends in -clientconfig, so step-up Secrets (-clientconfig-stepup) and any
-    # other Secret never match.
-    - name: is-canonical
-      expression: >-
-        object.metadata.?annotations[?"authn.krateo.io/username"].orValue("") != "" &&
-        object.metadata.name == object.metadata.annotations["authn.krateo.io/username"] + "-clientconfig"
-    # See the header: a trigger name over 63 characters fails every write, so skip it cleanly.
-    - name: trigger-name-fits-a-label
-      expression: size(object.metadata.name) <= 63
-  variables:
-    - name: user
-      expression: object.metadata.annotations["authn.krateo.io/username"]
-    - name: hex
-      expression: hash.sha256(variables.user).substring(0, 16)
-    - name: name
-      expression: '"dashboard-" + variables.hex'
+{{ include "user-layouts.trigger" . | indent 2 }}
     - name: layout
       expression: >-
         [
@@ -99,7 +75,34 @@ spec:
               "labels": dyn({"krateo.io/layout-owner": variables.hex}),
               "annotations": dyn({"krateo.io/layout-username": variables.user})
             })
-          },
+          }
+        ]
+  generate:
+    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.layout)'
+---
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: krateo-user-layouts-access
+  annotations:
+    policies.kyverno.io/title: Per-person dashboard layouts (access)
+    policies.kyverno.io/description: >-
+      Generates, for each human's canonical authn session Secret, the Role and RoleBinding that let
+      that person get, update and patch only their ConfigMap dashboard-<hex>. Synchronize is on:
+      Kyverno deletes them when the session Secret is deleted and reverts a hand edit.
+spec:
+  useServerSideApply: true
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
+{{ include "user-layouts.trigger" . | indent 2 }}
+    - name: access
+      expression: >-
+        [
           {
             "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
             "kind": dyn("Role"),
@@ -115,4 +118,4 @@ spec:
           }
         ]
   generate:
-    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.layout)'
+    - expression: 'generator.Apply({{ .Values.namespace | toJson }}, variables.access)'

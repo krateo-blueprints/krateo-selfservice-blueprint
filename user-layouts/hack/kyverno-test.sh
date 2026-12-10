@@ -3,7 +3,8 @@
 # the kyverno CLI on PATH (CI pins v1.19.2).
 #
 #   tests/kyverno             five people (plain, dotted, UPPERCASE, non-ASCII, an admin): the exact
-#                             ConfigMap, Role and RoleBinding each gets, with the hash vectors
+#                             ConfigMap (layout policy) and Role and RoleBinding (access policy) each gets,
+#                             with the hash vectors
 #   tests/kyverno-negatives   a control (alice) beside six Secrets that must generate nothing
 # The CLI cannot assert "nothing generated": when a policy generates nothing it reports only the
 # trigger row and ignores generatedResource. So the negatives are a differential test: the control
@@ -28,6 +29,8 @@ text = "".join(open(f, encoding="utf-8").read() for f in glob.glob(root + "/test
 for u in users:
     hx = hashlib.sha256(u.encode("utf-8")).hexdigest()[:16]
     assert f"name: dashboard-{hx}\n" in text and f'krateo.io/layout-username: "{u}"' in text, f"{u}: expected dashboard-{hx} missing"
+    acc = open(f"{root}/tests/kyverno/generated-access/{hx}.yaml", encoding="utf-8").read()
+    assert acc.count(f"name: dashboard-{hx}\n") == 3 and f'name: "{u}"' in acc, f"{u}: access objects for dashboard-{hx} missing"
 print("ok: generated names match python sha256[:16] for", ", ".join(users))
 PY
 

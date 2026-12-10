@@ -1,17 +1,24 @@
 {{- /*
-What Kyverno needs to generate a layout. NO delete verb anywhere, and nothing here is for a person.
+What Kyverno needs to generate a layout. Nothing here is for a person.
 
 Narrowest grant that works:
-  - create/update/patch on ConfigMaps, Roles and RoleBindings is a NAMESPACED Role and RoleBinding
-    in the layouts namespace, for Kyverno's background controller service account. Nothing
-    cluster-wide. RBAC escalation prevention lets a subject create a Role only with permissions
-    it holds, so the Role also holds configmaps get/update/patch there (which covers every
-    per-person Role's rules).
+  - create/update/patch (and get/list/watch) on ConfigMaps, Roles and RoleBindings is a NAMESPACED Role
+    and RoleBinding in the layouts namespace, for Kyverno's background controller service account.
+    RBAC escalation prevention lets a subject create a Role only with permissions it holds, so the
+    Role also holds configmaps get/update/patch there (which covers every per-person Role's rules).
+  - `delete` on Roles and RoleBindings only, in that namespace: the access policy synchronizes, and
+    Kyverno deletes them when the trigger Secret is deleted. No delete on ConfigMaps (the layout policy
+    does not synchronize; the DeletingPolicy in gc.yaml deletes those, with the cleanup controller).
   - Secret read (the trigger) cannot be namespaced, because the background controller lists
     Secrets for each scan and Kyverno 1.19.2's readiness check asks the REPORTS controller for
     get/list/watch on the trigger kind with no namespace
     (pkg/controllers/policystatus/controller.go:558-574 at v1.19.2). Those two are aggregated
     ClusterRoles, the mechanism tenant-onboarding uses, read-only.
+  - Roles and RoleBindings read, cluster-wide, for synchronize: Kyverno's watch manager starts one
+    cluster-wide WATCH per generated kind (pkg/background/gpol/dynamic_watcher.go startWatcherWithCache,
+    no namespace), and on every event for an object it does not track it LISTs that kind cluster-wide
+    by label (handleUpdate). Without list the nil result is dereferenced. Read-only, aggregated into the
+    background controller; no write verb outside the layouts namespace.
 */}}
 {{- include "user-layouts.validate" . }}
 apiVersion: rbac.authorization.k8s.io/v1
@@ -25,7 +32,7 @@ rules:
     verbs: [get, list, watch, create, update, patch]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings]
-    verbs: [get, list, watch, create, update, patch]
+    verbs: [get, list, watch, create, update, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -66,5 +73,18 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
+    verbs: [get, list, watch]
+{{- end }}
+{{- if .Values.kyvernoRbac.backgroundControllerRbacRead }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-user-layouts:kyverno-background-rbac-read
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
     verbs: [get, list, watch]
 {{- end }}

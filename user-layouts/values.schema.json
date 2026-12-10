@@ -39,6 +39,10 @@
           "type": "boolean",
           "description": "Grant Kyverno's background controller cluster-wide Secret read (the trigger)."
         },
+        "backgroundControllerRbacRead": {
+          "type": "boolean",
+          "description": "Grant Kyverno's background controller cluster-wide read of Roles and RoleBindings, which synchronize needs."
+        },
         "cleanupControllerServiceAccount": {
           "type": "object",
           "additionalProperties": false,
