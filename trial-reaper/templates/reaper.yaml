@@ -116,6 +116,7 @@ spec:
             - { name: TENANT_NS_PREFIX, value: {{ .Values.tenantNamespacePrefix | quote }} }
             - { name: TENANT_LABEL, value: {{ .Values.tenantLabel | quote }} }
             - { name: CREDIT_NS, value: {{ .Values.creditNamespace | quote }} }
+            - { name: ADMIN_GROUPS, value: {{ join "\n" .Values.adminGroups | quote }} }
             {{- with .Values.credits }}
             - { name: CREDITS_ENABLED, value: {{ .enabled | quote }} }
             {{- if .enabled }}

@@ -80,9 +80,10 @@ if kind == "secret":
         if out == "json":
             print(json.dumps(o))
         elif out and out.startswith("jsonpath={.metadata.uid}"):
-            # metadata only, the reaper's person check: uid<TAB>strategy annotation
-            m = o["metadata"]
-            sys.stdout.write("%s\t%s" % (m.get("uid", ""), (m.get("annotations") or {}).get("authn.krateo.io/strategy", "")))
+            # metadata only, the reaper's person/admin check: uid, strategy, username, groups (TAB-separated)
+            m = o["metadata"]; a = m.get("annotations") or {}
+            sys.stdout.write("\t".join([m.get("uid", ""), a.get("authn.krateo.io/strategy", ""),
+                                        a.get("authn.krateo.io/username", ""), a.get("authn.krateo.io/groups", "")]))
         sys.exit(0)
     if verb == "delete":
         st["secrets"].pop(key, None); save(); log("delete secret " + key); sys.exit(0)
@@ -97,7 +98,10 @@ if kind == "configmap":
             sys.stdout.write((o.get("data") or {}).get(k, "")); sys.exit(0)
     if verb == "patch":
         o = st["configmaps"].get(key) or notfound("configmaps", name)
-        o.setdefault("data", {}).update(json.loads(opt("-p"))["data"]); save()
+        for k, v in json.loads(opt("-p"))["data"].items():  # a merge patch: null removes the key
+            if v is None: o.setdefault("data", {}).pop(k, None)
+            else: o.setdefault("data", {})[k] = v
+        save()
         log("patch configmap %s %s" % (key, opt("-p"))); sys.exit(0)
     if verb == "create":
         lit = opt("--from-literal") or [a for a in args if a.startswith("--from-literal=")][0].split("=", 1)[1]

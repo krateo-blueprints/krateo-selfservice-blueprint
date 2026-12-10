@@ -18,14 +18,14 @@ tests:
     asserts:
       - equal: {path: spec.failurePolicy, value: Ignore}
 
-  - it: matches CREATE of Secrets in the credit namespace whose name ends with -clientconfig
+  - it: matches CREATE and UPDATE of Secrets in the credit namespace whose name ends with -clientconfig
     asserts:
       - equal:
           path: spec.matchConstraints.resourceRules
           value:
             - apiGroups: [""]
               apiVersions: [v1]
-              operations: [CREATE]
+              operations: [CREATE, UPDATE]
               resources: [secrets]
       - equal:
           path: spec.matchConstraints.namespaceSelector.matchLabels
@@ -43,10 +43,46 @@ tests:
       - equal:
           path: spec.variables[2].expression
           value: dyn(variables.ledger).?data[?variables.user].orValue('')
-      - equal: {path: "spec.validations[0].expression", value: "variables.expired == ''"}
       - equal:
-          path: spec.validations[0].messageExpression
-          value: "'The trial of ' + variables.user + ' has expired.'"
+          path: spec.validations[0].expression
+          value: "variables.expired == '' || variables.admin || variables.newCert == '' || variables.newCert == variables.oldCert"
+      - equal:
+          path: spec.validations[0].message
+          value: "The trial has expired. [krateo:trial-expired]"
+
+  - it: decides on the object's own groups annotation, and reads the stored Secret through the single previous variable
+    asserts:
+      - equal: {path: "spec.variables[3].name", value: previous}
+      - equal: {path: "spec.variables[3].expression", value: oldObject}
+      - equal:
+          path: spec.variables[6].expression
+          value: "dyn(object).?metadata.annotations[?'authn.krateo.io/groups'].orValue('').split('\\n').exists(g, g in [\"admins\"])"
+
+  - it: adminGroups feeds the policy
+    set:
+      adminGroups: [ops, platform]
+    asserts:
+      - matchRegex:
+          path: spec.variables[6].expression
+          pattern: 'g in \["ops","platform"\]'
+
+  - it: a bad adminGroups entry is refused by the schema
+    set:
+      adminGroups: ["*"]
+    asserts:
+      - failedTemplate: {}
+
+  - it: an empty adminGroups is refused
+    set:
+      adminGroups: []
+    asserts:
+      - failedTemplate: {}
+
+  - it: a system group is refused as an admin group
+    set:
+      adminGroups: ["system:masters"]
+    asserts:
+      - failedTemplate: {}
 
   - it: follows creditNamespace
     set:
