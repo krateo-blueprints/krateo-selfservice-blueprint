@@ -2,17 +2,26 @@
 Re-login refusal for an expired trial: the reaper's own enforcement pair. Rendered when reloginPolicy.enabled.
 
 The reaper tears an expired trial down, records the user in ConfigMap {{ .Values.creditNamespace }}/trial-ledger (data key =
-username) and deletes Secret <user>-clientconfig. authn recreates that Secret on the user's next login, and tenant
-onboarding would then generate a fresh namespace: a fresh trial. This ValidatingPolicy refuses that CREATE for a user
-who is in the ledger, with the message "The trial of <user> has expired.". Without it the ledger has no effect at login.
+username) and deletes Secret <user>-clientconfig. Tenant onboarding would then generate a fresh namespace for the user's
+next sign-in: a fresh trial. This ValidatingPolicy refuses that sign-in for a user who is in the ledger, with the message
+"The trial has expired. [krateo:trial-expired]" (no user name; the sign-in service passes the code on). Without it the ledger has no effect at login.
 
 Only CREATE and UPDATE of Secrets in {{ .Values.creditNamespace }} whose name ends with -clientconfig is evaluated (the name filter is a
 matchCondition, so no other Secret ever reaches the ledger read; <user>-clientconfig-stepup does not end with -clientconfig and is never matched).
 
+The sign-in service writes the Secret in a fixed order (authn storage.Put). Every sign-in first CREATEs <user>-clientconfig with
+the fresh certificate; success means a first sign-in. An error other than AlreadyExists, an admission denial included, is returned
+to the user and ends the sign-in. On AlreadyExists the service reads the existing Secret, checks it is the user's, and then UPDATEs
+the whole Secret with the fresh certificate, conditional on its resourceVersion. So a returning user (whose Secret was kept, or was
+stripped at certificate expiry) reaches admission first as a CREATE carrying a certificate and, only if that was admitted and the
+Secret exists, then as an UPDATE carrying a certificate. A CREATE that later fails with AlreadyExists has still been through admission.
+The certificate-expiry strip is a different write: one resourceVersion-conditional UPDATE that removes the certificate data, adds
+none, and adds the annotation authn.krateo.io/credential-stripped-at. It is never a CREATE.
+
 What is refused is a write that carries a NEW certificate for a ledgered user: the data key client-certificate-data (authn's
-storage.ClientCertLabel) is present and is not what the stored Secret already holds (oldObject; on CREATE there is none). So a
-CREATE with a certificate, and an UPDATE that replaces it (a returning user whose Secret was kept, not deleted), are refused; an
-UPDATE that removes the certificate (the expiry strip) or leaves it as it is (labels, annotations) is admitted.
+storage.ClientCertLabel) is present and is not what the stored Secret already holds (oldObject; on CREATE there is none). The
+CREATE with a certificate and the UPDATE that replaces it are judged by this one rule and both are refused; an UPDATE that removes
+the certificate (the strip) or leaves it as it is (labels, annotations) is admitted.
 
 A PLATFORM ADMIN is never refused. Signal: the annotation authn.krateo.io/groups of THIS write (authn derives it from the
 certificate it issues in the same request: the groups of the certificate's O=, one per line); a group listed in adminGroups admits.

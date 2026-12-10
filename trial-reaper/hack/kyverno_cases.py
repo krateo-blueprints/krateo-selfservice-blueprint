@@ -8,6 +8,9 @@ credential is ever read. The CLI evaluates one object per test and, on UPDATE, s
 real change (old differs from new) cannot be expressed natively. For UPDATE the case therefore runs against
 policy-previous.yaml: the same policy whose single `previous` variable reads the old Secret from a mocked Secret
 `previous` instead of oldObject (see hack/kyverno-test.sh). CREATE cases run against the unmodified render.
+The cases follow the sign-in service's write order for a returning user: a CREATE carrying a certificate first, then,
+only if that was admitted and the Secret exists, an UPDATE carrying a certificate. The expiry strip is an UPDATE without
+a certificate (it also adds the annotation authn.krateo.io/credential-stripped-at) and is admitted.
 The denial message is asserted byte for byte from the MESSAGE column of `kyverno test --detailed-results`.
 """
 import json, os, re, subprocess, sys
@@ -22,10 +25,12 @@ def dump(path, obj):  # JSON is YAML
         json.dump(obj, f, indent=1)
 
 
-def secret(name, groups, cert):
+def secret(name, groups, cert, stripped=False):
     ann = {"authn.krateo.io/strategy": "oidc", "authn.krateo.io/username": name.split("-clientconfig")[0]}
     if groups is not None:
         ann["authn.krateo.io/groups"] = groups
+    if stripped:  # the expiry strip marks the Secret (fabricated value)
+        ann["authn.krateo.io/credential-stripped-at"] = "2026-01-02T00:00:00Z"
     o = {"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": {"name": name, "namespace": NS, "annotations": ann}}
     data = {"certificate-authority-data": "Y2E="}
     if cert is not None:
@@ -42,7 +47,7 @@ for c in spec["cases"]:
     upd = c["op"] == "UPDATE"
     open(os.path.join(d, "policy.yaml"), "w").write(open(previous if upd else native).read())
     name = c["user"] + c.get("suffix", "-clientconfig")
-    dump(os.path.join(d, "resource.yaml"), secret(name, c["groups"], c["new"]))
+    dump(os.path.join(d, "resource.yaml"), secret(name, c["groups"], c["new"], c.get("stripped", False)))
     ctx = []
     if not c.get("noLedger"):
         ctx.append({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "trial-ledger", "namespace": NS}, "data": spec["ledger"]})

@@ -29,17 +29,30 @@ grants `get` on ConfigMaps, so this chart adds no RBAC for it; the reaper never 
 
 ## Re-login refusal (`reloginPolicy.enabled`, default `true`)
 
-authn recreates `<user>-clientconfig` on a user's next login, which would let tenant onboarding generate a fresh
-namespace and so a fresh trial. The chart therefore ships the enforcement pair of the ledger: a Kyverno
-`ValidatingPolicy` (`policies.kyverno.io/v1`) named `tenant-trial-relogin` that refuses the CREATE of a
-`*-clientconfig` Secret in `creditNamespace` for a user whose entry in `trial-ledger` is non-empty, with
+The sign-in service stores a user's session in `<user>-clientconfig`. After the reaper deletes it, the user's next
+sign-in would let tenant onboarding generate a fresh namespace and so a fresh trial. The chart therefore ships the
+enforcement pair of the ledger: a Kyverno `ValidatingPolicy` (`policies.kyverno.io/v1`) named `tenant-trial-relogin`
+that refuses the sign-in of a user whose entry in `trial-ledger` is non-empty, with
 `The trial has expired. [krateo:trial-expired]` (the bracketed code is the machine-readable marker the sign-in service
 passes to the user; no user name is in the text).
 
+The sign-in service writes the Secret in a fixed order:
+
+1. Every sign-in first **CREATEs** `<user>-clientconfig` with the fresh certificate. Success means a first sign-in.
+2. Any error other than AlreadyExists is returned to the user; an admission denial of the CREATE ends the sign-in.
+3. On AlreadyExists the service reads the existing Secret and refuses it if it is not the user's.
+4. Otherwise it **UPDATEs** the full Secret with the fresh certificate (conditional on the resourceVersion).
+
+A returning user (whose Secret was held, or stripped at certificate expiry) therefore reaches admission first as a CREATE
+carrying a certificate and, only if that was admitted and the Secret exists, then as an UPDATE carrying a certificate. A
+CREATE that later fails with AlreadyExists has still been through admission.
+
 - It matches CREATE and UPDATE and refuses a write that carries a NEW certificate: data key `client-certificate-data`
-  present and different from the stored Secret's (on CREATE there is none). An UPDATE that removes the certificate
-  (the expiry strip) or leaves it unchanged (labels, annotations) is admitted. `<user>-clientconfig-stepup` does not
-  end with `-clientconfig` and is never matched.
+  present and different from the stored Secret's (on CREATE there is none). Both writes above are judged by this one
+  rule. The certificate-expiry strip is a single UPDATE that removes the certificate data, adds none, and adds the
+  annotation `authn.krateo.io/credential-stripped-at`; it is never a CREATE and is admitted, as is an UPDATE that leaves
+  the certificate unchanged (labels, annotations). `<user>-clientconfig-stepup` (step-up Secrets follow the same
+  create-then-update pattern) does not end with `-clientconfig` and is never matched.
 
 - Needs Kyverno installed (tested on chart 3.9.2 = v1.19.2). Set `reloginPolicy.enabled=false` on a cluster without it.
 - A missing ledger, an empty ledger, or no entry for the user allows the login. The ledger is read with `resource.Get`,
