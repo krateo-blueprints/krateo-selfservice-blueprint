@@ -11,36 +11,45 @@
 #   keys       token, refresh_token
 #   label      external-secrets.io/type=webhook (External Secrets Operator ignores the Secret without it)
 #
-# Usage
-#   hack/servicedesk-authorize.sh --instance <name> --client-id <public OAuth client id> \
-#       --child-context <kube context of the tenant's child> [options]
+# Usage (the child's kubeconfig is created for this one command and removed by vcluster; it is
+# never left on disk):
+#   vcluster connect <instance> -n <namespace of the child> -- \
+#       hack/servicedesk-authorize.sh --instance <name> --client-id <public OAuth client id> [options]
+# or, with a context you already have for the child:
+#   hack/servicedesk-authorize.sh --instance <name> --client-id <id> --child-context <ctx> [options]
+#
+# Precondition on the OAuth client: Allowed scopes must include requests:read, requests:write AND
+# users:read (the script reads GET /api/v2/users/me to prove the token is an end user's), and the
+# redirect URLs must include http://127.0.0.1:<redirect port>/callback (default port 8765). Without
+# users:read Zendesk answers invalid_scope and the script stops, naming this precondition.
 #
 # Required
 #   --instance <name>        the tenant instance (acme); the namespace is zendesk-<name>
 #   --client-id <id>         the public OAuth client's identifier (not a secret); the same value as
 #                            childKrateo.serviceDesk.oauthClientId on the tenant's CR
-#   --child-context <ctx>    a kube context that points at the tenant's CHILD cluster. This script
-#                            never fetches or writes a kubeconfig; get the context yourself, e.g.
-#                              vcluster connect <instance> -n <namespace of the child> \
-#                                  --update-current=false --kube-config ./<instance>-child.kubeconfig
-#                              export KUBECONFIG=./<instance>-child.kubeconfig
-#                              kubectl config current-context     # the value for --child-context
 # Options
+#   --child-context <ctx>    the kube context of the tenant's CHILD. Default: the current context of
+#                            the KUBECONFIG the script gets (what `vcluster connect ... -- <command>`
+#                            provides). The script never fetches or writes a kubeconfig. It prints the
+#                            context and the API server it will write to and asks y/N first.
+#   --yes                    skip that confirmation
+#   --organization <name>    the Zendesk organization the support contact must belong to; default is
+#                            the instance name
 #   --replace                overwrite a Secret that already exists (without it an existing Secret
 #                            is refused)
 #   --paste                  do not open a listener: after approving, copy the address the browser
 #                            lands on (http://127.0.0.1:.../callback?code=...) or just the code, and
 #                            paste it when asked. For when the browser is on another machine.
 #   --zendesk-url <url>      default https://krateo.zendesk.com (http is accepted only for 127.0.0.1)
-#   --redirect-port <port>   default 8765; http://127.0.0.1:<port>/callback must be a redirect URL
-#                            of the OAuth client
+#   --redirect-port <port>   default 8765
 #   --timeout <seconds>      how long to wait for the redirect, default 300
 #   --verify-only            do not authorize: only check the Secret's shape and label in the child
 #   -h, --help
 #
 # Who runs it: a platform operator, once per tenant, with a browser signed in to Zendesk as the tenant's
-# support-contact END USER. Never sign in as an agent or admin: the script checks the role of the
-# user the token belongs to and refuses an agent or admin.
+# support-contact END USER. Never sign in as an agent or admin: with the token, the script reads
+# GET /api/v2/users/me and refuses, writing nothing, unless the role is end-user AND the user's
+# organization is the expected one. If that cannot be determined it refuses too.
 #
 # What it never does: print a token, write one to disk, or pass one in an argument list. The token
 # response lives in one shell variable and reaches jq, curl and kubectl through pipes. It reads no
@@ -53,10 +62,10 @@ umask 077
 die() { echo "error: $*" >&2; exit 1; }
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
-INSTANCE=""; CLIENT_ID=""; CTX=""; REPLACE=0; PASTE=0; VERIFY_ONLY=0
+INSTANCE=""; CLIENT_ID=""; CTX=""; ORG=""; YES=0; REPLACE=0; PASTE=0; VERIFY_ONLY=0
 BASE="https://krateo.zendesk.com"; PORT=8765; TIMEOUT=300
 SECRET_NAME="zendesk-request-token"
-SCOPE="requests:read requests:write"
+SCOPE="requests:read requests:write users:read"
 # What the rotation contract asks for: 48 h access tokens, 30 day refresh tokens.
 EXPIRES_IN=172800; REFRESH_EXPIRES_IN=2592000
 
@@ -65,6 +74,8 @@ while [ $# -gt 0 ]; do
 	--instance) INSTANCE="${2:-}"; shift 2 ;;
 	--client-id) CLIENT_ID="${2:-}"; shift 2 ;;
 	--child-context) CTX="${2:-}"; shift 2 ;;
+	--organization) ORG="${2:-}"; shift 2 ;;
+	--yes) YES=1; shift ;;
 	--replace) REPLACE=1; shift ;;
 	--paste) PASTE=1; shift ;;
 	--zendesk-url) BASE="${2:-}"; shift 2 ;;
@@ -78,10 +89,10 @@ done
 BASE="${BASE%/}"
 
 [ -n "$INSTANCE" ] || die "--instance is required"
-[ -n "$CTX" ] || die "--child-context is required"
 [ "$VERIFY_ONLY" = 1 ] || [ -n "$CLIENT_ID" ] || die "--client-id is required"
 [[ "$INSTANCE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "--instance must be a DNS label"
 NS="zendesk-${INSTANCE}"
+ORG="${ORG:-$INSTANCE}"
 [ "${#NS}" -le 63 ] || die "namespace $NS is longer than 63 characters"
 [[ "$PORT" =~ ^[0-9]+$ ]] || die "--redirect-port must be an integer"
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "--timeout must be an integer"
@@ -92,7 +103,13 @@ http://127.0.0.1|http://127.0.0.1:*|http://localhost|http://localhost:*) ;;
 esac
 REDIRECT_URI="http://127.0.0.1:${PORT}/callback"
 
+if [ -z "$CTX" ]; then
+	command -v kubectl >/dev/null || die "kubectl not found"
+	CTX="$(kubectl config current-context 2>/dev/null)" || CTX=""
+	[ -n "$CTX" ] || die "no --child-context and the KUBECONFIG has no current context. Run this through: vcluster connect <instance> -n <namespace of the child> -- hack/servicedesk-authorize.sh ..."
+fi
 kc() { kubectl --context "$CTX" "$@"; }
+SCOPE_HELP="the OAuth client refused the scope. Add users:read to the client's Allowed scopes (it must allow requests:read, requests:write and users:read), then rerun."
 
 # ---------------------------------------------------------------- 2. preflight, read-only
 for t in jq curl openssl kubectl; do command -v "$t" >/dev/null || die "$t not found"; done
@@ -118,39 +135,43 @@ verify_secret_shape() {
 	echo "ok: Secret $NS/$SECRET_NAME has keys token, refresh_token and label external-secrets.io/type=webhook"
 }
 
-# Reads the requests the token can list (the requests:* scope cannot read /users/me) with the
-# requester and the organization sideloaded, and prints "<role> <organization name>" for the
-# requester of the first request; "none" when the token lists no request yet. The token comes in
-# $1 (a shell variable) and reaches curl through stdin.
-whoami_role() {
-	local tok="$1" out status body
-	out="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" |
-		curl -sS -K - -o /dev/stdout -w '\n%{http_code}' "$BASE/api/v2/requests.json?include=users,organizations" 2>/dev/null)" || return 2
-	status="${out##*$'\n'}"; body="${out%$'\n'*}"; unset out
-	[ "$status" = 200 ] || { echo "GET /api/v2/requests failed (HTTP $status)" >&2; return 2; }
-	printf '%s' "$body" | jq -r '
-		if (.requests | length) == 0 then "none" else
-		.requests[0] as $r
-		| ((.users // []) | map(select(.id == $r.requester_id)) | .[0]) as $u
-		| ((.organizations // []) | map(select(.id == $r.organization_id)) | .[0]) as $o
-		| "\($u.role // "unknown") \($o.name // "none")" end' 2>/dev/null
+# GET $1 (a path) with the token in $2 (a shell variable, passed to curl through stdin); prints the
+# body, returns 0 only on HTTP 200.
+zd_get() {
+	local out status
+	out="$(printf 'header = "Authorization: Bearer %s"\n' "$2" |
+		curl -sS -K - -o /dev/stdout -w '\n%{http_code}' "$BASE$1" 2>/dev/null)" || return 2
+	status="${out##*$'\n'}"
+	[ "$status" = 200 ] || return 1
+	printf '%s' "${out%$'\n'*}"
 }
 
-check_role() { # $1 token; prints the verdict, returns 0 ok, 3 refused, 2 error
-	local res role org
-	res="$(whoami_role "$1")" || { echo "error: could not read the requests API with the token" >&2; return 2; }
-	if [ "$res" = none ]; then
-		echo "warning: the token lists no request yet, so the requester's role cannot be checked."
-		echo "         After the first test request from the child portal, check in the Zendesk agent UI that"
-		echo "         its requester is the support-contact end user."
-		return 0
+# Mandatory identity check on the token's own user. Returns 0 only when the role is end-user AND the
+# user's organization is $ORG; 3 for a wrong role or organization; 2 when it cannot be determined.
+# Role and organization_id come from GET /api/v2/users/me (users:read). The organization name comes
+# from that call's organizations sideload, else GET /api/v2/organizations/<id>, else the organizations
+# sideload of the requests list.
+check_identity() {
+	local tok="$1" me role oid oname body
+	me="$(zd_get '/api/v2/users/me.json?include=organizations' "$tok")" || {
+		echo "REFUSE: GET /api/v2/users/me failed with the token (is users:read granted?); the user's role cannot be determined." >&2; return 2; }
+	role="$(printf '%s' "$me" | jq -r '.user.role // ""' 2>/dev/null)"
+	oid="$(printf '%s' "$me" | jq -r '.user.organization_id // ""' 2>/dev/null)"
+	if [ "$role" != end-user ]; then
+		echo "requester role: ${role:-unknown}" >&2; return 3
 	fi
-	role="${res%% *}"; org="${res#* }"
-	echo "requester role: $role; organization: $org"
-	case "$role" in
-	end-user) return 0 ;;
-	*) return 3 ;;
-	esac
+	[ -n "$oid" ] || { echo "REFUSE: the user has no organization; expected '$ORG'." >&2; return 3; }
+	oname="$(printf '%s' "$me" | jq -r --argjson id "$oid" '(.organizations // []) | map(select(.id == $id)) | .[0].name // ""' 2>/dev/null)"
+	if [ -z "$oname" ]; then
+		body="$(zd_get "/api/v2/organizations/${oid}.json" "$tok")" && oname="$(printf '%s' "$body" | jq -r '.organization.name // ""' 2>/dev/null)"
+	fi
+	if [ -z "$oname" ]; then
+		body="$(zd_get '/api/v2/requests.json?include=organizations' "$tok")" && oname="$(printf '%s' "$body" | jq -r --argjson id "$oid" '(.organizations // []) | map(select(.id == $id)) | .[0].name // ""' 2>/dev/null)"
+	fi
+	[ -n "$oname" ] || { echo "REFUSE: the user's organization (id $oid) cannot be resolved to a name, so it cannot be compared with '$ORG'." >&2; return 2; }
+	echo "requester role: end-user; organization: $oname"
+	[ "$oname" = "$ORG" ] || { echo "REFUSE: organization is '$oname', expected '$ORG' (--organization)." >&2; return 3; }
+	return 0
 }
 
 if [ "$VERIFY_ONLY" = 1 ]; then
@@ -163,6 +184,15 @@ if [ "$secret_exists" = 1 ] && [ "$REPLACE" != 1 ]; then
 	die "Secret $NS/$SECRET_NAME already exists in '$CTX'. Rerun with --replace to overwrite it (the old token pair is lost)."
 fi
 kc -n "$NS" auth can-i create secrets >/dev/null 2>&1 || die "this context may not create Secrets in $NS"
+
+# Say where the Secret will go, and ask, before any browser step.
+server="$(kubectl config view --minify --context "$CTX" -o 'jsonpath={.clusters[0].cluster.server}' 2>/dev/null || true)"
+echo "About to write Secret $NS/$SECRET_NAME in kube context '$CTX' (API server ${server:-unknown})."
+if [ "$YES" != 1 ]; then
+	# CONFIRM_FROM is for the self-test only; a person answers on the terminal.
+	IFS= read -r -p "Is that the tenant's child? Continue? [y/N] " answer <"${CONFIRM_FROM:-/dev/tty}" || die "no confirmation (use --yes to skip)"
+	case "$answer" in y|Y|yes|YES) ;; *) die "not confirmed; nothing was written" ;; esac
+fi
 
 # ---------------------------------------------------------------- 3. authorization-code + PKCE
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -183,6 +213,7 @@ class H(http.server.BaseHTTPRequestHandler):
             result["err"] = "state mismatch"
         elif "error" in q:
             result["err"] = "authorization refused: " + q["error"][0]
+            result["scope"] = q["error"][0] == "invalid_scope"
         elif not q.get("code", [""])[0]:
             result["err"] = "no code in callback"
         else:
@@ -197,7 +228,7 @@ srv.serve_forever()
 if "code" not in result:
     sys.stderr.write("listener: " + result.get("err", "timed out waiting for the redirect") + "\n")
     sys.stderr.flush()
-    os._exit(1)
+    os._exit(4 if result.get("scope") else 1)
 sys.stdout.write(result["code"])
 sys.stdout.flush()
 os._exit(0)
@@ -219,6 +250,7 @@ if [ "$PASTE" = 1 ]; then
 	echo "Copy the whole address, or just the code, and paste it here."
 	IFS= read -r -s -p "address or code: " pasted || die "no input"
 	echo >&2
+	[[ "$pasted" != *error=invalid_scope* ]] || die "$SCOPE_HELP"
 	if [[ "$pasted" == *code=* ]]; then
 		q="${pasted#*\?}"
 		pstate=""; pcode=""
@@ -238,7 +270,10 @@ if [ "$PASTE" = 1 ]; then
 else
 	echo "Waiting up to ${TIMEOUT}s for the redirect to ${REDIRECT_URI} ..."
 	# state is a CSRF nonce, not a credential, so it may travel in argv.
-	code="$(python3 -I -c "$LISTENER" "$PORT" "$state" "$TIMEOUT")" || die "no authorization code received"
+	lrc=0
+code="$(python3 -I -c "$LISTENER" "$PORT" "$state" "$TIMEOUT")" || lrc=$?
+	[ "$lrc" != 4 ] || die "$SCOPE_HELP"
+	[ "$lrc" = 0 ] || die "no authorization code received"
 fi
 [ -n "$code" ] || die "empty authorization code"
 
@@ -255,6 +290,7 @@ status="${out##*$'\n'}"; RESP="${out%$'\n'*}"; unset out
 if [ "$status" != 200 ]; then
 	err="$(printf '%s' "$RESP" | jq -r '.error // "unknown_error"' 2>/dev/null || echo unknown_error)"
 	unset RESP
+	[ "$err" != invalid_scope ] || die "$SCOPE_HELP Nothing was written."
 	die "the code exchange failed: $err (HTTP $status). Nothing was written."
 fi
 printf '%s' "$RESP" | jq -e '(.access_token|type)=="string" and (.refresh_token|type)=="string"' >/dev/null 2>&1 ||
@@ -264,22 +300,23 @@ granted_ok="$(printf '%s' "$RESP" | jq -r --argjson e "$EXPIRES_IN" --argjson re
 [ "$granted_ok" = true ] || echo "warning: Zendesk granted other lifetimes than the rotation contract asks for ($EXPIRES_IN s / $REFRESH_EXPIRES_IN s); the rotation re-requests them at its first refresh."
 
 # ---------------------------------------------------------------- 5a. who does the token belong to
-# Checked BEFORE anything is written: an agent or admin token never reaches the child.
+# Mandatory, and checked BEFORE anything is written: a token of another role or organization never
+# reaches the child.
 tok="$(printf '%s' "$RESP" | jq -r '.access_token' 2>/dev/null)"
-rc=0; check_role "$tok" || rc=$?
+rc=0; check_identity "$tok" || rc=$?
 unset tok
-if [ "$rc" = 3 ]; then
+if [ "$rc" != 0 ]; then
 	unset RESP
-	cat >&2 <<EOF
-ABORT: the token belongs to a Zendesk user whose role is not end-user. Nothing was written to the child.
+	cat >&2 <<MSG
+ABORT: the token's user is not the tenant's support-contact end user in organization '$ORG', or that
+could not be determined. Nothing was written to the child.
 Revoke the grant now: in Zendesk Admin Center, Apps and integrations, APIs, Zendesk API, OAuth clients,
 open the client and revoke the access tokens it issued (or sign in as that user and revoke the
-authorization under their profile's Authorized apps), then redo this with the browser signed in as the
-support-contact END USER.
-EOF
-	exit 3
+authorization under their profile's Authorized apps). Then redo this with the browser signed in as
+the support-contact END USER only (a private window, not your own admin or agent session).
+MSG
+	exit "$rc"
 fi
-[ "$rc" = 0 ] || { unset RESP; exit 2; }
 
 # ---------------------------------------------------------------- 4. write the Secret, from the variable, through stdin
 if [ "$secret_exists" = 1 ]; then verb=(apply --server-side --force-conflicts --field-manager=servicedesk-authorize); else verb=(create); fi

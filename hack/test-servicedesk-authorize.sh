@@ -4,8 +4,10 @@
 #
 # Proves: the Secret has the keys token and refresh_token and the label external-secrets.io/type=webhook;
 # the PKCE exchange really verifies the verifier; nothing secret reaches stdout, stderr or any process
-# argument list (a sampler records every process's command line during every run); an agent-role token
-# aborts and writes nothing; an existing Secret is refused without --replace and overwritten with it;
+# argument list (a sampler records every process's command line during every run); an agent, admin, wrong-organization or
+# undeterminable-identity token aborts and writes nothing (the identity is read from /users/me, mandatory);
+# an OAuth client without users:read is reported as such (invalid_scope); the context and server are
+# printed and confirmed before the browser step; an existing Secret is refused without --replace and overwritten with it;
 # a missing child namespace is refused; paste mode works.
 # Needs kind, kubectl, jq, curl, openssl, python3. Every token here is a placeholder.
 set -euo pipefail
@@ -28,12 +30,13 @@ ok() { echo "ok   $*"; }
 check() { if [ "$2" = "$3" ]; then ok "$1"; else fail "$1: got '$2', want '$3'"; fi; }
 
 kind create cluster --name "$cluster" --wait 120s >/dev/null 2>&1 || fail "kind create cluster"
-for ns in zendesk-acme zendesk-globex zendesk-agentco zendesk-pasteco zendesk-noreq; do
+for ns in zendesk-acme zendesk-globex zendesk-agentco zendesk-pasteco zendesk-wrongorg zendesk-undet zendesk-endpoint zendesk-reqorg zendesk-scopeex zendesk-scopeau zendesk-custom zendesk-confirm; do
 	kubectl --context "$ctx" create namespace "$ns" >/dev/null
 done
 
-echo end-user >"$work/role"
-STUB_ROLE_FILE="$work/role" STUB_VERIFIER_FILE="$work/verifiers" python3 -I "$here/servicedesk-authorize-test/zendesk_stub.py" "$work/port" &
+setcfg() { jq -n --arg r "$1" --arg o "$2" --arg m "$3" --arg a "${4:-requests:read requests:write users:read}" '{role:$r, org:$o, orgmode:$m, allowed_scopes:$a}' >"$work/cfg"; }
+setcfg end-user acme sideload
+STUB_CFG_FILE="$work/cfg" STUB_VERIFIER_FILE="$work/verifiers" python3 -I "$here/servicedesk-authorize-test/zendesk_stub.py" "$work/port" &
 stub_pid=$!
 for _ in $(seq 1 50); do [ -s "$work/port" ] && break; sleep 0.1; done
 [ -s "$work/port" ] || fail "stub did not start"
@@ -76,7 +79,7 @@ run() { # name, then script args; stdout+stderr in $work/<name>.out, exit code i
 }
 secret_field() { kubectl --context "$ctx" -n "$1" get secret zendesk-request-token -o "jsonpath={.data.$2}" | base64 -d; }
 
-common=(--client-id krateo-acme-public --child-context "$ctx" --zendesk-url "$base" --redirect-port "$redirect_port" --timeout 20)
+common=(--client-id krateo-acme-public --child-context "$ctx" --yes --zendesk-url "$base" --redirect-port "$redirect_port" --timeout 20 --organization acme)
 
 # --- 1. happy path: end-user token, listener mode
 ( run happy --instance acme "${common[@]}" ) &
@@ -114,7 +117,7 @@ check "--replace new token" "$(secret_field zendesk-acme token)" FAKE-ACCESS-TOK
 check "--replace keeps the label" "$(kubectl --context "$ctx" -n zendesk-acme get secret zendesk-request-token -o jsonpath='{.metadata.labels.external-secrets\.io/type}')" webhook
 
 # --- 4. agent-role token aborts and writes nothing
-echo agent >"$work/role"
+setcfg agent acme sideload
 ( run agent --instance agentco "${common[@]}" ) &
 agent_pid=$!
 approve "$work/agent.out" CODE-AGENT
@@ -125,14 +128,14 @@ grep -q 'ABORT' "$work/agent.out" || fail "abort message missing"
 grep -q 'Revoke' "$work/agent.out" || fail "revoke guidance missing"
 if kubectl --context "$ctx" -n zendesk-agentco get secret zendesk-request-token >/dev/null 2>&1; then fail "a Secret was written for an agent token"; fi
 ok "no Secret written for the agent token"
-echo admin >"$work/role"
+setcfg admin acme sideload
 ( run admin --instance agentco "${common[@]}" ) &
 admin_pid=$!
 approve "$work/admin.out" CODE-ADMIN
 follow CODE-ADMIN "$APPROVED_STATE"
 wait "$admin_pid"
 check "admin token aborts (exit)" "$(cat "$work/admin.rc")" 3
-echo end-user >"$work/role"
+setcfg end-user acme sideload
 
 # --- 5. a wrong state is refused, nothing written
 ( run badstate --instance globex "${common[@]}" ) &
@@ -159,16 +162,78 @@ wait "$paste_pid"
 check "paste mode exits 0" "$(cat "$work/paste.rc")" 0
 check "paste mode Secret keys" "$(kubectl --context "$ctx" -n zendesk-pasteco get secret zendesk-request-token -o json | jq -r '[.data|keys[]]|sort|join(",")')" "refresh_token,token"
 
-# --- 7. no request yet: warns, still writes (the role cannot be told yet)
-echo none >"$work/role"
-( run noreq --instance noreq "${common[@]}" ) &
-nr_pid=$!
-approve "$work/noreq.out" CODE-NOREQ
-follow CODE-NOREQ "$APPROVED_STATE"
-wait "$nr_pid"
-check "no request yet exits 0" "$(cat "$work/noreq.rc")" 0
-grep -q 'cannot be checked' "$work/noreq.out" || fail "no-request warning missing"
-echo end-user >"$work/role"
+# --- 7. the organization and identity are mandatory
+# An end user with no request yet passes (the identity comes from /users/me, not from a request).
+grep -q 'requester role: end-user; organization: acme' "$work/happy.out" || fail "end user without requests did not pass"
+ok "end user with no request passes"
+browse() { # name, instance, code, extra args...: run, approve, follow; expects the script to run in background
+	local name="$1" inst="$2" code="$3"; shift 3
+	( run "$name" --instance "$inst" "$@" ) &
+	local bp=$!
+	approve "$work/$name.out" "$code"
+	follow "$code" "$APPROVED_STATE"
+	wait "$bp"
+}
+setcfg end-user other sideload
+browse wrongorg wrongorg CODE-WO "${common[@]}"
+check "wrong organization aborts (exit)" "$(cat "$work/wrongorg.rc")" 3
+grep -q "expected 'acme'" "$work/wrongorg.out" || fail "wrong-organization message missing"
+if kubectl --context "$ctx" -n zendesk-wrongorg get secret zendesk-request-token >/dev/null 2>&1; then fail "a Secret was written for the wrong organization"; fi
+ok "no Secret for the wrong organization"
+browse custom custom CODE-CU "${common[@]}" --organization other
+check "--organization other passes for org other" "$(cat "$work/custom.rc")" 0
+setcfg end-user acme noorg
+browse noorg undet CODE-NO "${common[@]}"
+check "user without an organization aborts" "$(cat "$work/noorg.rc")" 3
+setcfg end-user acme none
+browse undet undet CODE-UN "${common[@]}" --organization acme
+check "undeterminable organization aborts (exit)" "$(cat "$work/undet.rc")" 2
+if kubectl --context "$ctx" -n zendesk-undet get secret zendesk-request-token >/dev/null 2>&1; then fail "a Secret was written though the organization was undeterminable"; fi
+ok "no Secret when the organization cannot be determined"
+setcfg end-user acme endpoint
+browse endpoint endpoint CODE-EP "${common[@]}" --organization acme
+check "organization via /organizations/<id> passes" "$(cat "$work/endpoint.rc")" 0
+setcfg end-user acme requests
+browse reqorg reqorg CODE-RQ "${common[@]}" --organization acme
+check "organization via requests sideload passes" "$(cat "$work/reqorg.rc")" 0
+# users:read not allowed on the client: refused at the token exchange, with the precondition named
+setcfg end-user acme sideload "requests:read requests:write"
+browse scopeex scopeex CODE-SX "${common[@]}" --organization acme
+check "invalid_scope at exchange aborts (exit)" "$(cat "$work/scopeex.rc")" 1
+grep -q 'Add users:read to the client' "$work/scopeex.out" || fail "scope precondition message missing"
+if kubectl --context "$ctx" -n zendesk-scopeex get secret zendesk-request-token >/dev/null 2>&1; then fail "a Secret was written after invalid_scope"; fi
+ok "invalid_scope at exchange names the precondition, nothing written"
+# invalid_scope at the authorize redirect
+setcfg end-user acme sideload
+( run scopeau --instance scopeau "${common[@]}" ) &
+sa_pid=$!
+approve "$work/scopeau.out" CODE-SA
+follow "CODE-SA&error=invalid_scope" "$APPROVED_STATE"
+wait "$sa_pid"
+check "invalid_scope at authorize aborts (exit)" "$(cat "$work/scopeau.rc")" 1
+grep -q 'Add users:read to the client' "$work/scopeau.out" || fail "scope precondition message missing at authorize"
+ok "invalid_scope at authorize names the precondition"
+
+# --- 7b. confirmation before the write; default context from the KUBECONFIG
+printf 'n\n' >"$work/answer"
+set +e
+CONFIRM_FROM="$work/answer" "$script" --instance confirm --client-id krateo-acme-public --zendesk-url "$base" --redirect-port "$redirect_port" --timeout 5 >"$work/confirm.out" 2>&1 </dev/null
+echo $? >"$work/confirm.rc"
+set -e
+check "answering n refuses" "$(cat "$work/confirm.rc")" 1
+grep -q "About to write Secret zendesk-confirm/zendesk-request-token in kube context '$ctx' (API server https://" "$work/confirm.out" || fail "context and server not printed (default context from KUBECONFIG)"
+grep -q 'oauth/authorizations/new' "$work/confirm.out" && fail "the browser step came before the confirmation"
+ok "context and server printed, default context taken from KUBECONFIG, n stops before the browser step"
+printf 'y\n' >"$work/answer"
+( set +e
+  CONFIRM_FROM="$work/answer" "$script" --instance confirm --organization acme --client-id krateo-acme-public --zendesk-url "$base" --redirect-port "$redirect_port" --timeout 20 >"$work/confirmy.out" 2>&1 </dev/null
+  echo $? >"$work/confirmy.rc" ) &
+cy_pid=$!
+approve "$work/confirmy.out" CODE-CY
+follow CODE-CY "$APPROVED_STATE"
+wait "$cy_pid"
+check "answering y proceeds and writes" "$(cat "$work/confirmy.rc")" 0
+
 # --- 8. missing namespace / missing context / bad instance
 run nons --instance nope "${common[@]}"
 check "missing child namespace refused" "$(cat "$work/nons.rc")" 1
