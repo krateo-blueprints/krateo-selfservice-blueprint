@@ -17,10 +17,24 @@ results:
   result: pass
 - isGeneratingPolicy: true
   kind: Secret
+  policy: krateo-user-layouts-access
+  resources:
+  - alice-clientconfig
+  generatedResource: generated-access/2bd806c97f0e00af.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
   policy: krateo-user-layouts
   resources:
   - john.doe-clientconfig
   generatedResource: generated/30f69670bba25e88.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-user-layouts-access
+  resources:
+  - john.doe-clientconfig
+  generatedResource: generated-access/30f69670bba25e88.yaml
   result: pass
 - isGeneratingPolicy: true
   kind: Secret
@@ -31,6 +45,13 @@ results:
   result: pass
 - isGeneratingPolicy: true
   kind: Secret
+  policy: krateo-user-layouts-access
+  resources:
+  - Alice.Smith-clientconfig
+  generatedResource: generated-access/2ece82500f534e45.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
   policy: krateo-user-layouts
   resources:
   - Zoë.Müller-clientconfig
@@ -38,8 +59,22 @@ results:
   result: pass
 - isGeneratingPolicy: true
   kind: Secret
+  policy: krateo-user-layouts-access
+  resources:
+  - Zoë.Müller-clientconfig
+  generatedResource: generated-access/a3de12a9387a4b55.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
   policy: krateo-user-layouts
   resources:
   - admin-clientconfig
   generatedResource: generated/8c6976e5b5410415.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-user-layouts-access
+  resources:
+  - admin-clientconfig
+  generatedResource: generated-access/8c6976e5b5410415.yaml
   result: pass

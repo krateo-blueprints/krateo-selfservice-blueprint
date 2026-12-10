@@ -1,0 +1,145 @@
+{{- /*
+Removes what the GeneratingPolicies leave behind when a person is removed (docs/user-layouts.md, "Lifecycle").
+
+  - The ConfigMap (the layout, with the person's saved data) is the main job. The layout policy cannot
+    synchronize, because with synchronize on Kyverno 1.19.2 reverts every write another manager makes to
+    the object (the saved layout). So this DeletingPolicy, run by Kyverno's cleanup controller on
+    `gc.schedule`, deletes it.
+  - Role and RoleBinding are normally deleted at once by the access policy's synchronize, which tracks them in
+    the background controller's MEMORY. This policy is the backstop for the cases that memory cannot cover,
+    each measured on kind with Kyverno v1.19.2:
+      * objects generated BEFORE the access policy existed: the access policy does not adopt an object that
+        carries another policy's label (pkg/cel/libs/context.go isManagedByPolicy), so they stay under
+        generate.kyverno.io/policy-name=krateo-user-layouts and are never synchronized;
+      * a trigger Secret deleted while the background controller was restarting: its in-memory cache of
+        downstream objects can be empty (observed once, not reproducible on demand), so nothing is deleted;
+      * a missed delete event.
+    It selects both policy names so all three cases are covered.
+
+What it deletes: an object in the layouts namespace that carries a generate.kyverno.io/policy-name of
+either policy, and only when the Secret named by its generate.kyverno.io/trigger-name label is NotFound in
+krateo-system. Every condition below must evaluate true for a delete:
+  1. the labels say the trigger is a Secret in krateo-system, with a name;
+  2. the krateo-system Namespace exists (so a lookup that cannot see the namespace is not "gone");
+  3. resource.Get of that Secret returned null.
+resource.Get returns null ONLY for a NotFound (kyverno/sdk extensions/cel/libs/resource/impl.go:105).
+Forbidden, Unauthorized, a timeout or any other error is a CEL error; Kyverno's DeletingPolicy
+engine returns an error for the object when a condition errors (pkg/cel/policies/dpol/compiler/
+policy.go, match()) and the controller `continue`s without deleting it
+(pkg/controllers/deleting/controller.go:277-282, at v1.19.2). A lookup that fails therefore deletes
+nothing. Do not rewrite these conditions with `||`: in CEL `error || true` is true, which would turn
+a failed lookup into a delete.
+
+The Role/RoleBinding below is the whole grant: the cleanup controller may list and delete the three
+kinds in the layouts namespace, and `get` Secrets in krateo-system. Never list or watch Secrets.
+*/}}
+{{- include "user-layouts.validate" . }}
+{{- if .Values.gc.enabled }}
+apiVersion: policies.kyverno.io/v1
+kind: DeletingPolicy
+metadata:
+  name: krateo-user-layouts-gc
+  annotations:
+    policies.kyverno.io/title: Remove a removed person's layout
+    policies.kyverno.io/description: >-
+      Deletes the ConfigMap (and any legacy Role and RoleBinding) that krateo-user-layouts generated
+      for a person once that person's <username>-clientconfig Secret is NotFound in krateo-system.
+      Any other lookup outcome deletes nothing.
+spec:
+  schedule: {{ .Values.gc.schedule | quote }}
+  deletionPropagationPolicy: Background
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: ["*"]
+        resources: [configmaps]
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: ["*"]
+        resources: [roles, rolebindings]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.namespace }}
+    objectSelector:
+      matchExpressions:
+        - key: generate.kyverno.io/policy-name
+          operator: In
+          values: [krateo-user-layouts, krateo-user-layouts-access]
+  variables:
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    - name: triggerName
+      expression: variables.labels[?"generate.kyverno.io/trigger-name"].orValue("")
+    - name: triggerNamespace
+      expression: variables.labels[?"generate.kyverno.io/trigger-namespace"].orValue("")
+    - name: triggerKind
+      expression: variables.labels[?"generate.kyverno.io/trigger-kind"].orValue("")
+    # null only for NotFound; any other failure is an error and the object is kept.
+    - name: trigger
+      expression: dyn(resource.Get("v1", "secrets", variables.triggerNamespace, variables.triggerName))
+    - name: triggerNamespaceObject
+      expression: dyn(resource.Get("v1", "namespaces", "", variables.triggerNamespace))
+  conditions:
+    - name: trigger-is-a-human-session-secret
+      expression: >-
+        variables.triggerKind == "Secret" && variables.triggerNamespace == "krateo-system" &&
+        variables.triggerName != "" && variables.triggerName.endsWith("-clientconfig")
+    - name: trigger-namespace-exists
+      expression: variables.triggerNamespaceObject != null
+    - name: trigger-secret-is-gone
+      expression: variables.trigger == null
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup
+  namespace: {{ .Values.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup
+  namespace: {{ .Values.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-user-layouts:kyverno-cleanup
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
+    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace }}
+---
+# The trigger lookup: `get` on Secrets in krateo-system, nothing else. A Role, not a ClusterRole, and
+# never list or watch.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup-trigger-read
+  namespace: krateo-system
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-user-layouts:kyverno-cleanup-trigger-read
+  namespace: krateo-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-user-layouts:kyverno-cleanup-trigger-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.name }}
+    namespace: {{ .Values.kyvernoRbac.cleanupControllerServiceAccount.namespace }}
+{{- end }}

@@ -17,7 +17,20 @@ results:
   result: pass
 - isGeneratingPolicy: true
   kind: Secret
+  policy: krateo-user-layouts-access
+  resources:
+  - alice-clientconfig
+  generatedResource: generated-access/2bd806c97f0e00af.yaml
+  result: pass
+- isGeneratingPolicy: true
+  kind: Secret
   policy: krateo-user-layouts
+  resources:
+  - svc-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-user-layouts-access
   resources:
   - svc-clientconfig
   result: skip
@@ -29,7 +42,19 @@ results:
   result: skip
 - isGeneratingPolicy: true
   kind: Secret
+  policy: krateo-user-layouts-access
+  resources:
+  - nolabel-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
   policy: krateo-user-layouts
+  resources:
+  - johndoe-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-user-layouts-access
   resources:
   - johndoe-clientconfig
   result: skip
@@ -41,13 +66,31 @@ results:
   result: skip
 - isGeneratingPolicy: true
   kind: Secret
+  policy: krateo-user-layouts-access
+  resources:
+  - alice-clientconfig-stepup
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
   policy: krateo-user-layouts
   resources:
   - outside-clientconfig
   result: skip
 - isGeneratingPolicy: true
   kind: Secret
+  policy: krateo-user-layouts-access
+  resources:
+  - outside-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
   policy: krateo-user-layouts
+  resources:
+  - aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-clientconfig
+  result: skip
+- isGeneratingPolicy: true
+  kind: Secret
+  policy: krateo-user-layouts-access
   resources:
   - aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-clientconfig
   result: skip

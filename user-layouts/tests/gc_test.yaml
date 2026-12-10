@@ -1,0 +1,149 @@
+suite: user-layouts gc (removes a removed person's objects)
+templates:
+  - templates/gc.yaml
+tests:
+  - it: renders the DeletingPolicy and its four RBAC objects at defaults, with no values set (planted control)
+    asserts:
+      - hasDocuments:
+          count: 5
+      - isKind:
+          of: DeletingPolicy
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: krateo-user-layouts-gc
+        documentIndex: 0
+      - isAPIVersion:
+          of: policies.kyverno.io/v1
+        documentIndex: 0
+
+  - it: sweeps every 5 minutes by default
+    asserts:
+      - equal:
+          path: spec.schedule
+          value: "*/5 * * * *"
+        documentIndex: 0
+  - it: takes gc.schedule
+    set:
+      gc.schedule: "*/1 * * * *"
+    asserts:
+      - equal:
+          path: spec.schedule
+          value: "*/1 * * * *"
+        documentIndex: 0
+
+  - it: renders nothing with gc.enabled=false
+    set:
+      gc.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: selects only the three generated kinds in the layouts namespace, by either generating policy's label
+    documentIndex: 0
+    set:
+      namespace: my-layouts
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: [v1]
+              operations: ["*"]
+              resources: [configmaps]
+            - apiGroups: [rbac.authorization.k8s.io]
+              apiVersions: [v1]
+              operations: ["*"]
+              resources: [roles, rolebindings]
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: my-layouts
+      - equal:
+          path: spec.matchConstraints.objectSelector.matchExpressions
+          value:
+            - key: generate.kyverno.io/policy-name
+              operator: In
+              values: [krateo-user-layouts, krateo-user-layouts-access]
+
+  - it: deletes only on a NotFound Secret lookup, in three separate conditions and never with ||
+    documentIndex: 0
+    asserts:
+      - lengthEqual:
+          path: spec.conditions
+          count: 3
+      - equal:
+          path: spec.conditions[2].name
+          value: trigger-secret-is-gone
+      - equal:
+          path: spec.conditions[2].expression
+          value: variables.trigger == null
+      - equal:
+          path: spec.variables[4].expression
+          value: dyn(resource.Get("v1", "secrets", variables.triggerNamespace, variables.triggerName))
+      - equal:
+          path: spec.conditions[0].expression
+          value: >-
+            variables.triggerKind == "Secret" && variables.triggerNamespace == "krateo-system" &&
+            variables.triggerName != "" && variables.triggerName.endsWith("-clientconfig")
+      - notMatchRegex:
+          path: spec.conditions[0].expression
+          pattern: '\|\|'
+      - notMatchRegex:
+          path: spec.conditions[1].expression
+          pattern: '\|\|'
+      - notMatchRegex:
+          path: spec.conditions[2].expression
+          pattern: '\|\|'
+
+  - it: the cleanup controller gets list and delete on the three kinds in the layouts namespace, and no more
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: krateo-user-layouts
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [list, delete]
+            - apiGroups: [rbac.authorization.k8s.io]
+              resources: [roles, rolebindings]
+              verbs: [list, delete]
+
+  - it: the Secret grant is a Role in krateo-system with get on Secrets only, never list or watch
+    documentIndex: 3
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: krateo-system
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [secrets]
+              verbs: [get]
+
+  - it: binds both Roles to the cleanup controller service account
+    set:
+      kyvernoRbac.cleanupControllerServiceAccount.name: cleaner
+      kyvernoRbac.cleanupControllerServiceAccount.namespace: kv
+    asserts:
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: cleaner
+              namespace: kv
+        documentIndex: 2
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: cleaner
+              namespace: kv
+        documentIndex: 4

@@ -8,6 +8,13 @@ enabled: true
 # not) and annotates it helm.sh/resource-policy: keep, so an uninstall never deletes people's layouts.
 namespace: krateo-user-layouts
 
+# Removes a person's three layout objects once that person's session Secret is gone (a removed user).
+# A Kyverno DeletingPolicy run by the cleanup controller. See docs/user-layouts.md, "Lifecycle".
+gc:
+  enabled: true
+  # Cron, how often the cleanup controller sweeps. A removed person's objects disappear at the next run.
+  schedule: "*/5 * * * *"
+
 kyvernoRbac:
   # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can get, list and
   # watch the trigger kind cluster-wide (pkg/controllers/policystatus/controller.go:558-574, at
@@ -17,9 +24,19 @@ kyvernoRbac:
   # The background controller needs Secret read (the trigger, for every scan) cluster-wide, which
   # only a ClusterRole can give. Same switch semantics as above.
   backgroundControllerSecretRead: true
+  # The access policy synchronizes Roles and RoleBindings, and Kyverno 1.19.2 then watches and lists those
+  # two kinds cluster-wide (read-only). Aggregated into the background controller. Turn off only if another
+  # chart or the Kyverno release already grants it.
+  backgroundControllerRbacRead: true
   # The service account Kyverno's background controller runs as. It is granted create/update on the
-  # three generated kinds in the layouts namespace ONLY, through a namespaced Role and RoleBinding,
-  # not through a cluster-wide aggregated ClusterRole.
+  # three generated kinds in the layouts namespace ONLY (plus delete on Roles and RoleBindings, for
+  # synchronize), through a namespaced Role and RoleBinding, not through a cluster-wide aggregated ClusterRole.
   backgroundControllerServiceAccount:
     name: kyverno-background-controller
+    namespace: kyverno
+  # The service account Kyverno's cleanup controller runs as. It is granted list and delete on the three
+  # generated kinds in the layouts namespace, and `get` on Secrets in krateo-system (the trigger lookup),
+  # through namespaced Roles. Never list or watch Secrets, never a ClusterRole.
+  cleanupControllerServiceAccount:
+    name: kyverno-cleanup-controller
     namespace: kyverno
