@@ -4,7 +4,7 @@ Re-login refusal for an expired trial: the reaper's own enforcement pair. Render
 The reaper tears an expired trial down, records the user in ConfigMap {{ .Values.creditNamespace }}/trial-ledger (data key =
 username) and deletes Secret <user>-clientconfig. Tenant onboarding would then generate a fresh namespace for the user's
 next sign-in: a fresh trial. This ValidatingPolicy refuses that sign-in for a user who is in the ledger, with the message
-"The trial of <user> has expired.". Without it the ledger has no effect at login.
+"The trial has expired. [krateo:trial-expired]" (no user name; the sign-in service passes the code on). Without it the ledger has no effect at login.
 
 Only CREATE and UPDATE of Secrets in {{ .Values.creditNamespace }} whose name ends with -clientconfig is evaluated (the name filter is a
 matchCondition, so no other Secret ever reaches the ledger read; <user>-clientconfig-stepup does not end with -clientconfig and is never matched).
