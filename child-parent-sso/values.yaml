@@ -13,3 +13,6 @@ allowedGroups: []
 # Members of these groups are admins of this child (ClusterRoleBinding to cluster-admin, inside the
 # child vcluster only). The exact group strings the parent ID token carries. Empty => no binding.
 adminGroups: []
+# The text on the child portal's sign-in button for the parent Keycloak (OIDCConfig
+# spec.graphics.displayName). The default applies; selfservice-krateo does not set it.
+displayName: "Sign in with your Krateo account"

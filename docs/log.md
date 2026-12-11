@@ -22,6 +22,13 @@ Curated history; release notes live in GitHub Releases.
   from the spec and the new Secret takes over under a new name. The old token was readable, so rotate it. Still carried in specs
   and not changed here: the child admin password (parent SSO off) and a generated or supplied LLM client key.
 
+## 2026-12-11 — the child's parent sign-in button says what it is
+
+- The child portal's button for the parent Keycloak showed authn's default "Login with OIDC". The `parent-sso` OIDCConfig now sets
+  `spec.graphics.displayName` to "Sign in with your Krateo account", a `child-parent-sso` value (`displayName`) whose default applies:
+  `chart/templates/vcluster.yaml` passes nothing and tenants have no knob. authn's CRD requires all four `graphics` fields once
+  the object exists, so `icon`, `backgroundColor` and `textColor` render as empty strings.
+
 ## 2026-12-11 — the unmetered plan gets no budget alert
 
 - Once the platform configured any `llm-budget-daily-usd-*` key, a tenant on the plan `unmetered` failed to render
