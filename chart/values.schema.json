@@ -342,7 +342,7 @@
             "registryPull": {
               "type": "object",
               "title": "Agent fleet registry credential",
-              "description": "Parent Secret holding a dedicated, scoped read token for the private agent-fleet registry. It is copied into the child (readable by the tenant admin) and presented only to `repo`. Empty secretName = no credential, so the agent fleet cannot install. On a platform secretName, secretNamespace and secretKey are ignored: the platform names the Secret (selfservice-platform registry-pull-secret and registry-pull-secret-key, in krateo-system). repo and username are platform-owned (set by the blueprint release) and refused in a CR.",
+              "description": "Parent Secret holding a dedicated, scoped read token for the private agent-fleet registry. It is copied into a Secret in the tenant's host namespace and synced into the child by vcluster (readable by the tenant admin inside the child, not stored in the composition spec) and presented only to `repo`. Empty secretName = no credential, so the agent fleet cannot install. On a platform secretName, secretNamespace and secretKey are ignored: the platform names the Secret (selfservice-platform registry-pull-secret and registry-pull-secret-key, in krateo-system). repo and username are platform-owned (set by the blueprint release) and refused in a CR.",
               "additionalProperties": false,
               "x-kubernetes-validations": [
                 {

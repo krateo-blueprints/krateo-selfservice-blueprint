@@ -11,6 +11,17 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-11 — registry credential no longer stored in the composition spec
+
+- The private-registry pull token was written into the nested `Vcluster` composition's spec (an init-manifest Secret
+  `agentiko-registry-pull`), which a tenant can `get`. The chart now renders the token only as a Secret
+  `<clusterName>-registry-pull` in the tenant's host namespace (a tenant has no Secret verbs there) and has vcluster sync that
+  one Secret into the child as `krateo-system/agentiko-registry-credential` (`sync.fromHost.secrets.mappings.byName`, loft/vcluster
+  0.36). The spec holds only the two names; the child installer's `registryAuth` `passwordRef` points at the synced Secret.
+  On upgrade the old init-manifest Secret leaves the manifests and vcluster deletes it from the child, so the token disappears
+  from the spec and the new Secret takes over under a new name. The old token was readable, so rotate it. Still carried in specs
+  and not changed here: the child admin password (parent SSO off) and a generated or supplied LLM client key.
+
 ## 2026-12-11 — child installer 0.3.784 and a smaller child snowplow CPU request
 
 - The child installer moves 0.3.754 -> 0.3.784, which lowers the installer's default CPU requests (core-provider chartInspector

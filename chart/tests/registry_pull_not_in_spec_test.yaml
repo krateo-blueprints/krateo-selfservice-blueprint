@@ -1,0 +1,64 @@
+# The private-registry pull token must never be written into a composition spec: a tenant can `get`
+# the Vcluster composition. It is rendered only as a Secret in the tenant's host namespace and
+# synced into the child by vcluster. The sentinel is deliberately not shaped like a real token.
+# "c2VudGluZWwtbm90LWEtcmVhbC10b2tlbg==" is base64("sentinel-not-a-real-token").
+suite: the registry pull token stays out of the composition spec
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.registryPull.secretName: pull-src
+  childKrateo.agents.registryPull.secretNamespace: pull-ns
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: pull-src, namespace: pull-ns}
+      data: {token: c2VudGluZWwtbm90LWEtcmVhbC10b2tlbg==}
+tests:
+  - it: puts no token, encoded or decoded, in the Vcluster spec
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'c2VudGluZWwtbm90LWEtcmVhbC10b2tlbg'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'sentinel-not-a-real-token'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'agentiko-registry-pull'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'c2VudGluZWwtbm90LWEtcmVhbC10b2tlbg|sentinel-not-a-real-token'}
+
+  - it: syncs the one host Secret into the child and names it in registryAuth, with no inline value
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: 'spec.sync.fromHost.secrets.enabled', value: true}
+      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName', value: {"/acme-registry-pull": "krateo-system/agentiko-registry-credential"}}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'passwordRef:\n      name: agentiko-registry-credential\n      namespace: krateo-system\n      key: token'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n    password:'}
+
+  - it: renders the token only in a host Secret in the tenant namespace
+    documentSelector: {path: metadata.name, value: acme-registry-pull}
+    asserts:
+      - equal: {path: kind, value: Secret}
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal: {path: data.token, value: c2VudGluZWwtbm90LWEtcmVhbC10b2tlbg==}

@@ -97,12 +97,22 @@ GONE under vcluster's syncer.
 {{- $trialExpires := include "selfservice-krateo.trialExpires" . -}}
 {{- $modelRouteYaml := "" -}}
 {{/* Agent-fleet registry credential (opt-in via agents.registryPull.secretName). The
-     token is read from a PARENT Secret at render time and copied into the child, then
-     handed to the child installer as a registryAuth.registries[] entry keyed on the
-     agentiko repo, so it is presented to that registry only. A named-but-missing Secret
-     fails the render loudly rather than shipping a child whose fleet can never pull. */}}
+     token is read from a PARENT Secret at render time and copied into a Secret in the tenant's
+     HOST namespace ($pullHostSecret, rendered at the end of this file). vcluster syncs that one
+     Secret into the child (spec sync.fromHost.secrets.mappings.byName, set below) as
+     $pullSecret in the child's krateo-system. The token itself therefore never enters the
+     Vcluster CR's spec, which the tenant can read: the spec carries only the two Secret NAMES.
+     The child installer gets a registryAuth.registries[] entry keyed on the agentiko repo, with
+     passwordRef naming the synced Secret, so the token is presented to that registry only. A
+     named-but-missing Secret fails the render loudly rather than shipping a child whose fleet
+     can never pull. A tenant holds no Secret verbs in its host namespace
+     (tenant-onboarding role.rules), so the host copy is out of its reach.
+     $pullSecret is NOT the name the token had when it sat in the init manifests
+     (agentiko-registry-pull): vcluster deletes an init-manifest object once it leaves the
+     manifests, and a synced Secret of the old name would race that delete. */}}
 {{- $pull := $agents.registryPull | default dict -}}
-{{- $pullSecret := "agentiko-registry-pull" -}}
+{{- $pullSecret := "agentiko-registry-credential" -}}
+{{- $pullHostSecret := printf "%s-registry-pull" (include "selfservice-krateo.clusterName" .) -}}
 {{- $pullToken := "" -}}
 {{- $registryAuthYaml := "" -}}
 {{- if and $coreAgents $pull.secretName -}}
@@ -489,9 +499,6 @@ stringData:
      only its hash (emitted at end of file). Only when agents are enabled. */}}
 {{- if $coreAgents -}}
 {{-   $manifests = printf "%s---\napiVersion: v1\nkind: Secret\ntype: Opaque\nmetadata:\n  name: %s\n  namespace: %s\nstringData:\n  apiKey: %s\n" $manifests $keySecret $childNs $agents.clientKey -}}
-{{-   if $pullToken -}}
-{{-     $manifests = printf "%s---\napiVersion: v1\nkind: Secret\ntype: Opaque\nmetadata:\n  name: %s\n  namespace: %s\ndata:\n  token: %s\n" $manifests $pullSecret $childNs $pullToken -}}
-{{-   end -}}
 {{-   $settle := $agents.kagentSettle | default dict -}}
 {{-   if ne (toString $settle.enabled) "false" -}}
 {{-     $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.kagentSettle" (list $childNs ($settle.image | default "docker.io/alpine/k8s:1.36.5"))) -}}
@@ -617,6 +624,18 @@ adminTokenSecret:
 {{/* The child's datastore: selfservice-krateo.etcd (_helpers.tpl), shared with etcd-snapshots.yaml. */}}
 {{- $etcd := eq (include "selfservice-krateo.etcd" .) "true" -}}
 {{- $spec = mergeOverwrite $spec (dict "controlPlane" (dict "backingStore" (dict "etcd" (dict "deploy" (dict "enabled" $etcd))))) -}}
+{{/* Registry pull credential: sync the host Secret $pullHostSecret (the vcluster's own namespace,
+     key prefix "/") into the child as krateo-system/$pullSecret. fromHost syncs one-way and
+     read-only; the mapping names one object, so nothing else in the host namespace is exposed.
+     loft/vcluster 0.36 sync.fromHost.secrets (values.schema.json: EnableSwitchWithResourcesMappings,
+     FromHostMappings.byName "/my-object": "ns/my-object"). Own-namespace mappings need no extra RBAC. */}}
+{{- if $pullToken -}}
+{{-   $sync := $spec.sync | default dict -}}
+{{-   $fromHost := $sync.fromHost | default dict -}}
+{{-   $_ := set $fromHost "secrets" (dict "enabled" true "mappings" (dict "byName" (dict (printf "/%s" $pullHostSecret) (printf "%s/%s" $childNs $pullSecret)))) -}}
+{{-   $_ := set $sync "fromHost" $fromHost -}}
+{{-   $_ := set $spec "sync" $sync -}}
+{{- end -}}
 {{/* Child sleep (childKrateo.sleep): passed straight through to the Vcluster CR's spec.sleep (loft/vcluster
      0.36 `sleep`). Unset (default) renders no `sleep` key, so an existing tenant's CR is unchanged. */}}
 {{- with $ck.sleep -}}
@@ -752,6 +771,22 @@ spec:
 {{- if $ssoEnabled }}
 ---
 {{ $authConfigManifest }}
+{{- end }}
+{{/* The registry pull token, in the tenant's HOST namespace, for vcluster to sync into the child (see
+     $pullHostSecret above). The tenant has no Secret verbs here. Rendered by this release, so it
+     goes with the tenant on teardown and follows the platform Secret on every render. */}}
+{{- if $pullToken }}
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: {{ $pullHostSecret }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  token: {{ $pullToken | quote }}
 {{- end }}
 {{/* Parent-side LLM broker client key. Emitted in the PARENT broker namespace
      ($brokerNs, default krateo-system — NOT the child's host namespace), labelled so the

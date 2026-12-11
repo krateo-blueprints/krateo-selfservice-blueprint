@@ -83,7 +83,8 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: cr-key-secret'}
       - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: cr-key-secret'}
       - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'apiKey: cr-key'}
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'token: CCCCCCCCCCCC'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'CCCCCCCCCCCC'}
+      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName', value: {"/acme-registry-pull": "krateo-system/agentiko-registry-credential"}}
 
   - it: registers the CR's key in the CR's broker namespace on the CR's plan
     template: templates/vcluster.yaml
@@ -97,3 +98,15 @@ tests:
       - matchRegex: {path: stringData.acme, pattern: '"plan":"gold"'}
       # sha256("cr-key")
       - matchRegex: {path: stringData.acme, pattern: 'sha256:5b53c1c44c580b53a251996b317494d3abd0fd5c4711103fa1817c7fb47edc95'}
+
+  - it: copies the CR-named pull Secret into a host Secret, the only place the token is rendered
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.agents.clientKey: cr-key
+      childKrateo.agents.registryPull.secretName: cr-pull
+      childKrateo.agents.registryPull.secretNamespace: cr-pull-ns
+      childKrateo.agents.registryPull.secretKey: tk
+    documentSelector: {path: metadata.name, value: acme-registry-pull}
+    asserts:
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal: {path: data.token, value: CCCCCCCCCCCC}

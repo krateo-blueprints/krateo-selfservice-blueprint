@@ -404,8 +404,10 @@ childKrateo:
     # krateo-autopilot, core-provider-agent all live in ghcr.io/krateo-agentiko). Without
     # it the child registers the agent CompositionDefinitions but every chart pull fails.
     # Point secretName at a PARENT Secret holding a dedicated, scoped token (read:packages
-    # on krateo-agentiko only) — never a broad personal token: it is copied into the child,
+    # on krateo-agentiko only) — never a broad personal token: it is synced into the child,
     # whose admin is the tenant and can read it. Revoke it independently of anything else.
+    # It reaches the child as a Secret synced by vcluster from the tenant's host namespace; it is
+    # never written into the Vcluster composition's spec or any chart value.
     # The child installer gets it via registryAuth.registries[] keyed on `repo`, so the
     # token is presented ONLY to that registry, never to other chart sources.
     # Empty secretName => no pull credential (the agent fleet cannot install).

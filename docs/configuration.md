@@ -159,6 +159,10 @@ Some settings belong to the platform, not to a tenant: the domain, the certifica
 | `etcd-snapshot-class` | a VolumeSnapshotClass with `deletionPolicy: Delete`: turns on nightly snapshots of every etcd child's disk ([etcd-backup](./etcd-backup.md)). A class that keeps its snapshots, or doesn't exist, refuses the render. |
 | `pod-security-standard` | raises the child's pod-security floor to `restricted`; any other value leaves it at the default `baseline` (see below). Never lowers it. |
 
+### Registry pull credential: never in a spec
+
+The private-registry token is read from the platform Secret named by `registry-pull-secret` at render time and rendered only as the host Secret `<clusterName>-registry-pull` in the tenant's host namespace, where a tenant has no Secret verbs. The Vcluster composition's spec sets `sync.fromHost.secrets.mappings.byName` to sync that one Secret into the child as `krateo-system/agentiko-registry-credential`, and the child installer's `registryAuth` `passwordRef` names it. No composition spec or chart value carries the token. The Secret is readable by the tenant's admin inside the child (it is their cluster), so use a dedicated read-only token and rotate it independently. Upgrading an existing child removes the old `agentiko-registry-pull` init-manifest Secret from the child; rotate the token it held.
+
 With the ConfigMap in place, a tenant request needs only `instanceName` and `childAdmin`, and with parent SSO on only `instanceName`.
 
 ## Child pod-security floor
