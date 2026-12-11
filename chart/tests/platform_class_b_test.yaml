@@ -102,7 +102,7 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: llm-gateway-key'}
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'token: AAAAAAAAAAAA'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'AAAAAAAAAAAA'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'evil'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: '////////////'}
 
@@ -132,3 +132,10 @@ tests:
               - protocol: TCP
                 port: 9978
           any: true
+
+  - it: renders the platform's pull token only in the tenant's host Secret, never the Secret the CR names
+    template: templates/vcluster.yaml
+    documentSelector: {path: metadata.name, value: acme-registry-pull}
+    asserts:
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal: {path: data.token, value: AAAAAAAAAAAA}
