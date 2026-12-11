@@ -152,15 +152,15 @@ Some settings belong to the platform, not to a tenant: the domain, the certifica
 | `sso-federation` | `childKrateo.ssoFederation.enabled` (`"true"` / `"false"`) |
 | `registry-pull-secret` | `childKrateo.agents.registryPull.secretName` |
 | `registry-pull-secret-key` | `childKrateo.agents.registryPull.secretKey`: the data key in that Secret (default `token`) |
-
-### Registry pull credential: never in a spec
-
-The private-registry token is read from the platform Secret named by `registry-pull-secret` at render time and rendered only as the host Secret `<clusterName>-registry-pull` in the tenant's host namespace, where a tenant has no Secret verbs. The Vcluster composition's spec sets `sync.fromHost.secrets.mappings.byName` to sync that one Secret into the child as `krateo-system/agentiko-registry-credential`, and the child installer's `registryAuth` `passwordRef` names it. No composition spec or chart value carries the token. The Secret is readable by the tenant's admin inside the child (it is their cluster), so use a dedicated read-only token and rotate it independently. Upgrading an existing child removes the old `agentiko-registry-pull` init-manifest Secret from the child; rotate the token it held.
 | `tenant-isolation` | a JSON object merged over the chart's `tenantIsolation` defaults; the CR's `tenantIsolation` is ignored on a platform (e.g. `enabled`, `podCIDRs`, `serviceCIDRs`, `nodeCIDRs`, `apiServerCIDRs`, `dnsCIDRs`) |
 | `tenant-isolation` key `internetEgressTCPPorts` | TCP ports tenant pods may use towards the internet. Default `[443]`: HTTPS only, plus the separate rules for DNS, the parent gateway and the API server. `[]` allows every port. Image pulls go through the node and aren't affected. |
 | `tenant-isolation` key `nodeResolverCIDRs` | The resolver the cluster's nodes use, allowed on port 53 only. A child's CoreDNS forwards there, not to kube-dns, so it's **required** with any port limit and the render fails without it. GKE: `169.254.169.254/32`. Set it before bumping to a version that requires it: a render failure stops reconciling every tenant on the platform. |
 | `etcd-snapshot-class` | a VolumeSnapshotClass with `deletionPolicy: Delete`: turns on nightly snapshots of every etcd child's disk ([etcd-backup](./etcd-backup.md)). A class that keeps its snapshots, or doesn't exist, refuses the render. |
 | `pod-security-standard` | raises the child's pod-security floor to `restricted`; any other value leaves it at the default `baseline` (see below). Never lowers it. |
+
+### Registry pull credential: never in a spec
+
+The private-registry token is read from the platform Secret named by `registry-pull-secret` at render time and rendered only as the host Secret `<clusterName>-registry-pull` in the tenant's host namespace, where a tenant has no Secret verbs. The Vcluster composition's spec sets `sync.fromHost.secrets.mappings.byName` to sync that one Secret into the child as `krateo-system/agentiko-registry-credential`, and the child installer's `registryAuth` `passwordRef` names it. No composition spec or chart value carries the token. The Secret is readable by the tenant's admin inside the child (it is their cluster), so use a dedicated read-only token and rotate it independently. Upgrading an existing child removes the old `agentiko-registry-pull` init-manifest Secret from the child; rotate the token it held.
 
 With the ConfigMap in place, a tenant request needs only `instanceName` and `childAdmin`, and with parent SSO on only `instanceName`.
 
