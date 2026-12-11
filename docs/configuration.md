@@ -229,9 +229,9 @@ Both alerts count only rows whose `LogAttributes['owner']` equals the tenant use
 
 | ConfigMap key | Meaning |
 |---|---|
-| `llm-budget-daily-usd-<plan>` | the daily limit in USD for tenants on `<plan>` (e.g. `llm-budget-daily-usd-trial`), greater than 0. No key for any plan means no budget alerts. |
+| `llm-budget-daily-usd-<plan>` | the daily limit in USD for tenants on `<plan>` (e.g. `llm-budget-daily-usd-trial`), greater than 0. No key for any plan means no budget alerts. The plan `unmetered` needs no key and gets no alert. |
 
-The plan is resolved exactly as for the gateway key's credit bucket (`selfservice-krateo.plan`), so the alert always matches the bucket the tenant is metered against. **It fails closed.** Once any `llm-budget-daily-usd-*` key exists, a tenant whose plan has no key is refused at render time rather than left without an alert. On a platform the plan is admin-set (see [the trial lifecycle](trial-lifecycle.md)), so this catches a `tenant-plans` entry naming a plan that has no limit. Limits are platform configuration and belong only in that ConfigMap, never in this chart or its values.
+The plan is resolved exactly as for the gateway key's credit bucket (`selfservice-krateo.plan`), so the alert always matches the bucket the tenant is metered against. **It fails closed.** Once any `llm-budget-daily-usd-*` key exists, a tenant whose plan has no key is refused at render time rather than left without an alert. The one exception is the plan `unmetered`: a deliberate plan that the trial-reaper never meters or reaps, so it has no daily limit. A tenant on it renders neither `llm-budget-<instanceName>` nor `llm-unpriced-<instanceName>`, and is not refused. Any other plan with no key (for example `gold`) is still refused. On a platform the plan is admin-set (see [the trial lifecycle](trial-lifecycle.md)), so this catches a `tenant-plans` entry naming a plan that has no limit. Limits are platform configuration and belong only in that ConfigMap, never in this chart or its values.
 
 A limit of `0` is refused: the alert compares `sum >= threshold`, so `0` would fire for every tenant on every evaluation, spend or not.
 

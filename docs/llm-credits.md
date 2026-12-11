@@ -22,6 +22,8 @@ Signup is the tenant namespace's `creationTimestamp`. The plan is the one the re
 `trial`). An upgrade from trial to standard starts a fresh window at the upgrade instant: spend before the upgrade is not carried.
 A trial never resumes by itself; it ends when the plan is upgraded.
 
+A tenant on the plan `unmetered` is never metered or reaped, and the selfservice blueprint renders no daily LLM budget alert or unpriced-usage alert for it, even when the platform configures `llm-budget-daily-usd-*` limits for other plans. Every other plan without a limit is still refused at render time.
+
 ## Pipeline
 
 1. **trial-reaper** (every pass) reads each tenant owner's spend from the usage ledger, showback

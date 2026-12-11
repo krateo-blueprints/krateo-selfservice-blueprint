@@ -26,7 +26,9 @@
 
      The limit is a platform setting, never a chart value: the admin-owned ConfigMap
      <brokerNs>/selfservice-platform holds llm-budget-daily-usd-<plan> (e.g.
-     llm-budget-daily-usd-trial). No key for the tenant's plan => no alert. The plan comes from
+     llm-budget-daily-usd-trial). Once any such key exists a plan without one is refused (fail
+     closed), except the unmetered plan (selfservice-krateo.unmeteredPlan), which renders neither
+     alert. With no such key at all there is no alert. The plan comes from
      selfservice-krateo.plan, the same resolution that sets the gateway key's credit bucket, so
      the alert always matches the bucket the tenant is metered against.
 
@@ -40,9 +42,12 @@
 
      Needs alert-provider >= 0.2.51 (value + aggregation on log alerts). */}}
 {{- $agents := .Values.childKrateo.agents | default dict -}}
-{{- if $agents.enabled -}}
-{{-   $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
 {{-   $plan := include "selfservice-krateo.plan" . -}}
+{{/* The unmetered plan gets NO budget and NO unpriced alert, and is never refused: it is a deliberate
+     plan the trial-reaper never meters or reaps, so there is no daily limit to alert on. Every other
+     plan keeps the fail-closed rule below. */}}
+{{- if and $agents.enabled (ne $plan (include "selfservice-krateo.unmeteredPlan" .)) -}}
+{{-   $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
 {{-   $platform := dict -}}
 {{-   with (lookup "v1" "ConfigMap" $brokerNs "selfservice-platform") -}}
 {{-     $platform = .data | default dict -}}
