@@ -38,3 +38,10 @@ tests:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "git-provider-credentials"
+
+  - it: lists every feature it sets as owned by values (installer 0.3.784 refuses an unlisted one that differs from its default)
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "valuesOwnedFeatures:\\n  - portal\\n  - coreAgents\\n  - specialistAgents\\n  - agentGateway\\n  - githubProviderKogConfig\\n"

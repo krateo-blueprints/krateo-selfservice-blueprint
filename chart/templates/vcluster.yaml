@@ -152,6 +152,7 @@ GONE under vcluster's syncer.
      rotation needs it. */}}
 {{- $sd := $ck.serviceDesk | default dict -}}
 {{- $serviceDeskFeature := "" -}}
+{{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
 {{- if $sd.enabled -}}
 {{-   $sdp := $sd.platform | default dict -}}
@@ -173,6 +174,7 @@ GONE under vcluster's syncer.
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
 {{-   $sdBase := $sdp.baseUrl | default "https://krateo.zendesk.com" -}}
 {{-   $serviceDeskFeature = "\n  serviceDesk: true" -}}
+{{-   $serviceDeskOwned = "\n  - serviceDesk" -}}
 {{-   $sdKog := printf "\n  zendesk-kog:\n    zendesk:\n      baseUrl: %s" ($sdBase | toJson) -}}
 {{-   if gt (int ($sdp.queueFieldId | default 0)) 0 -}}
 {{-     $sdKog = printf "%s\n    restDefinitions:\n      request:\n        queue:\n          fieldId: %d" $sdKog (int $sdp.queueFieldId) -}}
@@ -265,6 +267,14 @@ features:
   # The two Configurations builder publishing needs. A tenant supplies the token: Secret
   # git-provider-credentials, keys token and username, set inside their child.
   githubProviderKogConfig: true%s
+# Installer 0.3.784 refuses a feature whose value differs from its default unless it is listed here: an unlisted one
+# would apply on a fresh install and never on an upgrade. Every feature this chart sets is listed, so the chart owns it.
+valuesOwnedFeatures:
+  - portal
+  - coreAgents
+  - specialistAgents
+  - agentGateway
+  - githubProviderKogConfig%s
 vertexAI:
   enabled: %v
 exposure:
@@ -315,7 +325,7 @@ componentValues:
   $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   $rolloutComponents
-  $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature
+  $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
   $ck.vertexAI.enabled $exposureType
   $telemetryGatewayValues
   $snowplowCPU

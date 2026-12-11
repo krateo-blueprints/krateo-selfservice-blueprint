@@ -143,6 +143,14 @@ renders the Vcluster as before:
                     # The two Configurations builder publishing needs. A tenant supplies the token: Secret
                     # git-provider-credentials, keys token and username, set inside their child.
                     githubProviderKogConfig: true
+                  # Installer 0.3.784 refuses a feature whose value differs from its default unless it is listed here: an unlisted one
+                  # would apply on a fresh install and never on an upgrade. Every feature this chart sets is listed, so the chart owns it.
+                  valuesOwnedFeatures:
+                    - portal
+                    - coreAgents
+                    - specialistAgents
+                    - agentGateway
+                    - githubProviderKogConfig
                   vertexAI:
                     enabled: false
                   exposure:
