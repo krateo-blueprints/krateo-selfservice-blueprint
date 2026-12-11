@@ -142,6 +142,7 @@ SAMPLES = {
     "childKrateo.nodes": {"mode": "real"},
     "childKrateo.telemetryGateway": {"enabled": True},
     "childKrateo.blueprintRollout": {"enabled": True},
+    "childKrateo.snowplow": {"requests": {"cpu": "1"}},
     "childKrateo.serviceDesk.platform": {"baseUrl": "https://zendesk.invalid"},
     "childKrateo.ssoFederation.chart": {"version": "9.9.9"},
     "childKrateo.ssoFederation.identityChart": {"repo": "https://charts.invalid"},
