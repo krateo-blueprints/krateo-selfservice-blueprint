@@ -76,7 +76,7 @@ with two writers. If the writers install different versions, every re-apply (vcl
 init-helm entries when the spec changes) swaps ESO between them.
 
 So the chart's entry is the installer's pin: the same chart, source and version
-(`oci://ghcr.io/external-secrets/charts` `external-secrets` 2.14.0 at child installer 0.3.754), with no
+(`oci://ghcr.io/external-secrets/charts` `external-secrets` 2.14.0 at child installer 0.3.784), with no
 values, as the installer passes none. `hack/check-child-installer-schema.sh` fails the build when the
 chart's entry differs from the external-secrets pin in the child installer version the chart pins, or
 when that installer starts passing values for it; move the two together.

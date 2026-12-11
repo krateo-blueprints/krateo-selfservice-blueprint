@@ -88,7 +88,7 @@ renders the Vcluster as before:
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.754
+                  version: 0.3.784
                 release:
                   name: installer
                   namespace: krateo-system
@@ -175,7 +175,7 @@ renders the Vcluster as before:
                     snowplow:
                       resources:
                         requests:
-                          cpu: 500m
+                          cpu: 250m
                           memory: 1Gi
                         limits:
                           cpu: "4"
