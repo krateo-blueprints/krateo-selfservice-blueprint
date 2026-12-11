@@ -152,6 +152,7 @@ GONE under vcluster's syncer.
      rotation needs it. */}}
 {{- $sd := $ck.serviceDesk | default dict -}}
 {{- $serviceDeskFeature := "" -}}
+{{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
 {{- if $sd.enabled -}}
 {{-   $sdp := $sd.platform | default dict -}}
@@ -173,6 +174,7 @@ GONE under vcluster's syncer.
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
 {{-   $sdBase := $sdp.baseUrl | default "https://krateo.zendesk.com" -}}
 {{-   $serviceDeskFeature = "\n  serviceDesk: true" -}}
+{{-   $serviceDeskOwned = "\n  - serviceDesk" -}}
 {{-   $sdKog := printf "\n  zendesk-kog:\n    zendesk:\n      baseUrl: %s" ($sdBase | toJson) -}}
 {{-   if gt (int ($sdp.queueFieldId | default 0)) 0 -}}
 {{-     $sdKog = printf "%s\n    restDefinitions:\n      request:\n        queue:\n          fieldId: %d" $sdKog (int $sdp.queueFieldId) -}}
@@ -214,6 +216,8 @@ GONE under vcluster's syncer.
 {{/* features.agentGateway: the agent gateway fronts the agent fleet in the child, as on the parent. It validates the
      tenant's token and forwards the Autopilot rail's calls to agentiko. On exactly when the fleet is
      ($coreAgents, docs/child-agent-gateway.md). Mutually exclusive with features.ingress, which this chart never sets. */}}
+{{/* The child snowplow's CPU request (childKrateo.snowplow.requests.cpu, platform-owned). Memory and limits stay fixed below. */}}
+{{- $snowplowCPU := ((($ck.snowplow | default dict).requests | default dict).cpu | default "250m") -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -263,6 +267,14 @@ features:
   # The two Configurations builder publishing needs. A tenant supplies the token: Secret
   # git-provider-credentials, keys token and username, set inside their child.
   githubProviderKogConfig: true%s
+# Installer 0.3.784 refuses a feature whose value differs from its default unless it is listed here: an unlisted one
+# would apply on a fresh install and never on an upgrade. Every feature this chart sets is listed, so the chart owns it.
+valuesOwnedFeatures:
+  - portal
+  - coreAgents
+  - specialistAgents
+  - agentGateway
+  - githubProviderKogConfig%s
 vertexAI:
   enabled: %v
 exposure:
@@ -295,7 +307,7 @@ componentValues:
   snowplow:
     resources:
       requests:
-        cpu: 500m
+        cpu: %s
         memory: 1Gi
       limits:
         cpu: "4"
@@ -313,9 +325,10 @@ componentValues:
   $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   $rolloutComponents
-  $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature
+  $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
   $ck.vertexAI.enabled $exposureType
   $telemetryGatewayValues
+  $snowplowCPU
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing

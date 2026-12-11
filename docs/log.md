@@ -11,6 +11,18 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-11 — child installer 0.3.784 and a smaller child snowplow CPU request
+
+- The child installer moves 0.3.754 -> 0.3.784, which lowers the installer's default CPU requests (core-provider chartInspector
+  1 CPU -> 500m, clickhouse-server 1 CPU -> 400m, mongodb-kubernetes-operator 500m -> 100m). Between the two installer
+  values.schema.json files, no key this chart writes is removed or retyped. The merge waits until 0.3.784 has run on a parent.
+- The child's snowplow now requests `childKrateo.snowplow.requests.cpu` (default 250m, was 500m): it measured 0.04 to 0.08 CPU in
+  use. The field is platform-owned, so a resource that sets `childKrateo.snowplow` is refused at admission. Memory and limits
+  are unchanged, and the parent's snowplow is not touched.
+- Installer 0.3.784 refuses a feature whose value differs from its default unless it is listed in `valuesOwnedFeatures` (a fresh
+  install would apply it and an upgrade never would). The child installer values now list every feature the chart sets (portal,
+  coreAgents, specialistAgents, agentGateway, githubProviderKogConfig, and serviceDesk when on). The render check caught this.
+
 ## 2026-12-11 — the child's parent sign-in button says what it is
 
 - The child portal's button for the parent Keycloak showed authn's default "Login with OIDC". The `parent-sso` OIDCConfig now sets
