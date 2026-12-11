@@ -41,6 +41,12 @@ kubernetesProvider:
       metadata: {name: tenant-globex, labels: {krateo.io/tenant-user: john.doe}}
     - apiVersion: v1
       kind: Namespace
+      metadata: {name: tenant-initech, labels: {krateo.io/tenant-user: initech}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-hooli, labels: {krateo.io/tenant-user: hooli}}
+    - apiVersion: v1
+      kind: Namespace
       metadata: {name: tenant-nolabel}
     - apiVersion: v1
       kind: Namespace
@@ -57,6 +63,8 @@ kubernetesProvider:
       metadata: {name: tenant-plans, namespace: krateo-system}
       data:
         tenant-acme: "standard"
+        tenant-initech: "unmetered"
+        tenant-hooli: "gold"
 tests:
   - it: standard instance sums cost_usd of its owner's rows at the standard limit
     documentIndex: 0
@@ -154,3 +162,17 @@ tests:
   - it: renders exactly the two alerts
     asserts:
       - hasDocuments: {count: 2}
+
+  # The unmetered plan is deliberate (the trial-reaper never meters or reaps it): no alerts, no error.
+  - it: an unmetered plan renders no budget or unpriced alert and does not fail
+    release: {name: initech, namespace: tenant-initech}
+    set: {instanceName: initech}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: a plan with no budget key that is not unmetered is still refused
+    release: {name: hooli, namespace: tenant-hooli}
+    set: {instanceName: hooli}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform has no llm-budget-daily-usd-gold: plan "gold" has no daily LLM budget'

@@ -11,6 +11,13 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-11 — the unmetered plan gets no budget alert
+
+- Once the platform configured any `llm-budget-daily-usd-*` key, a tenant on the plan `unmetered` failed to render
+  (`plan "unmetered" has no daily LLM budget`), although that plan is deliberate and the trial-reaper never meters or reaps it.
+  The plan `unmetered` now renders neither `llm-budget-<instanceName>` nor `llm-unpriced-<instanceName>` and is not refused.
+  Every other plan without a limit still fails closed. The name lives in one helper, `selfservice-krateo.unmeteredPlan`.
+
 ## 2026-12-09 — each child with agents runs its own agent gateway
 
 - The Autopilot rail in a child portal posted to `/autopilot/` on the portal host and got a 404: the frontend default

@@ -262,6 +262,14 @@ the credit bucket and the budget alert can never disagree.
 {{- end -}}
 
 {{/*
+The name of the plan that is deliberately not metered. The trial-reaper meters only the trial and
+standard plans (trial-reaper/files/llm-credit.py, evaluate: a plan with no allowance has no state
+entry and is never reaped), so any other plan is unmetered by the reaper; this chart gives the one
+plan named "unmetered" the matching rule: no LLM budget alert (llm-budget-alert.yaml).
+*/}}
+{{- define "selfservice-krateo.unmeteredPlan" -}}unmetered{{- end -}}
+
+{{/*
 The tenant's USD credit suspension, as a JSON object to merge into the gateway key's metadata:
 {"suspended":"<reason>"} and, for a monthly limit, "suspended_until":"<RFC3339>"; "{}" otherwise.
 
