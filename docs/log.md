@@ -11,6 +11,13 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-11 — the child's parent sign-in button says what it is
+
+- The child portal's button for the parent Keycloak showed authn's default "Login with OIDC". The `parent-sso` OIDCConfig now sets
+  `spec.graphics.displayName` to "Sign in with your Krateo account", a `child-parent-sso` value (`displayName`) whose default applies:
+  `chart/templates/vcluster.yaml` passes nothing and tenants have no knob. authn's CRD requires all four `graphics` fields once
+  the object exists, so `icon`, `backgroundColor` and `textColor` render as empty strings.
+
 ## 2026-12-11 — the unmetered plan gets no budget alert
 
 - Once the platform configured any `llm-budget-daily-usd-*` key, a tenant on the plan `unmetered` failed to render

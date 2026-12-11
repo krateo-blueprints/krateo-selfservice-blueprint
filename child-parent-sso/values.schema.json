@@ -28,6 +28,11 @@
       "description": "Members of these groups are admins of this child: a ClusterRoleBinding to cluster-admin inside the child vcluster. The exact group strings the parent ID token carries.",
       "items": {"type": "string", "minLength": 1}
     },
+    "displayName": {
+      "type": "string",
+      "description": "Text on the sign-in button for the parent Keycloak (OIDCConfig spec.graphics.displayName).",
+      "minLength": 1
+    },
     "global": {
       "type": "object",
       "description": "Helm global values, unused."
