@@ -20,6 +20,17 @@ tests:
       - equal: {path: spec.issuer, value: https://keycloak.cmp.example.test/realms/krateo}
       - equal: {path: spec.discoveryURL, value: https://keycloak.cmp.example.test/realms/krateo/.well-known/openid-configuration}
       - equal: {path: spec.allowedGroups, value: ["child:acme.dev:member"]}
+  - it: labels the sign-in button with the default display name
+    asserts:
+      - equal: {path: spec.graphics.displayName, value: "Sign in with your Krateo account"}
+      - equal: {path: spec.graphics.icon, value: ""}
+      - equal: {path: spec.graphics.backgroundColor, value: ""}
+      - equal: {path: spec.graphics.textColor, value: ""}
+  - it: takes the display name from values
+    set:
+      displayName: Sign in with Acme
+    asserts:
+      - equal: {path: spec.graphics.displayName, value: Sign in with Acme}
   - it: carries no client secret at all
     asserts:
       - notExists: {path: spec.clientSecret}

@@ -29,3 +29,10 @@ spec:
     {{- range $groups }}
     - {{ . | quote }}
     {{- end }}
+  {{- /* The sign-in button's text. authn's CRD requires all four graphics fields once graphics is
+         set, so icon and the colours are present and empty: the frontend keeps its own look. */}}
+  graphics:
+    displayName: {{ .Values.displayName | quote }}
+    icon: ""
+    backgroundColor: ""
+    textColor: ""
