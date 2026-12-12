@@ -183,6 +183,7 @@ Names are derived, never chosen: `owner` is the host namespace `tenant-<owner>` 
 
 - a keycloak-config-kog `KeycloakGroup` `child:<owner>.<instance>:member`, top level (the `groups` mapper carries the bare name, no path);
 - a `KeycloakClient` `child-<owner>.<instance>`: public, authorization code only, PKCE `S256`, redirect URI exactly `https://<instance>.<domain>/auth?kind=oidc`, web origin `https://<instance>.<domain>`, an inline `groups` mapper (no full path) on the ID token, access token and userinfo;
+- a `KeycloakClientFlowBinding` `child-<owner>.<instance>-stepup` (keycloak-config-kog 0.19.0 or later): binds the realm's step-up browser flow, `parent-sso-step-up-flow-alias`, to that client (`type: browser`), so a child user asking for `acr=gold` gets the OTP level. It is rendered with the client, never separately, and the client itself declares no scopes and no authentication-flow overrides, so the realm's default `acr` scope stays. Like the client it carries no deletion policy of its own and goes with the child;
 - an identity-lifecycle `GroupMembership` adding user `<owner>` to that group, labelled `identity.krateo.io/user=<owner>`.
 
 The child gets an authn `OIDCConfig` `parent-sso` in its `krateo-system`, with no `clientSecret`, `allowedGroups: [child:<owner>.<instance>:member]` and the sign-in button text `spec.graphics.displayName` "Sign in with your Krateo account" (the `child-parent-sso` chart's `displayName` default; the blueprint passes none and there is no tenant-facing setting; icon and colours stay empty), from the `child-parent-sso` chart (released from this repository with the same tag), installed as the child's last init-helm entry. It is not an init manifest: vcluster applies those before any init-helm chart, when authn's CRD does not exist yet. Owner and instance are joined by `.`, which neither may contain (each must be a DNS label, so `team-dev` is fine): joined by `-`, owner `a` + instance `b-c` and owner `a-b` + instance `c` would give the same names; with `.` they give `child-a.b-c` and `child-a-b.c`. It requires `ingress-domain`, authn 0.36.0 or later in the child, and identity-lifecycle 0.2.0 or later on the parent, installed with `identityProvider.secretNamespaces` listing the namespace of `parent-sso-hook-secret` (`krateo-system`). identity-lifecycle reads Secrets only in the namespaces listed there, never cluster-wide, so without it every `GroupMembership` fails with `cannot get identity provider client secret` before reaching Keycloak. This blueprint cannot set another chart's values: the platform's install of identity-lifecycle must.
@@ -199,6 +200,7 @@ The child gets an authn `OIDCConfig` `parent-sso` in its `krateo-system`, with n
 | `parent-sso-hook-client-id` | identity-lifecycle's own service-account client (realm-management `view-users`, `manage-users`), separate from keycloak-config-kog's. |
 | `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
 | `parent-sso-hook-secret-key` | the data key in that Secret. |
+| `parent-sso-step-up-flow-alias` | optional; alias of the parent realm's step-up browser flow, bound to every child's sign-in client. Default `krateo-portal-stepup`. Letters, digits, `.`, `_`, `-`. |
 
 Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
 
@@ -244,6 +246,7 @@ Both alerts select rows by `LogAttributes['tenant']`, the client key's `metadata
 | `parent-sso-hook-client-id` | identity-lifecycle's own service-account client (realm-management `view-users`, `manage-users`), separate from keycloak-config-kog's. |
 | `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
 | `parent-sso-hook-secret-key` | the data key in that Secret. |
+| `parent-sso-step-up-flow-alias` | optional; alias of the parent realm's step-up browser flow, bound to every child's sign-in client. Default `krateo-portal-stepup`. Letters, digits, `.`, `_`, `-`. |
 
 Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
 
