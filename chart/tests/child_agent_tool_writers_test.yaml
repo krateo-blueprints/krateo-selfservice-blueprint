@@ -63,17 +63,20 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: '\n  agentgateway-policies:\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP\n    toolWriters:\n      groups: \["child:acme\.acme:member"\]\n    cors:'
 
-  - it: agents and parent SSO on at the main pin 0.3.792 - refused, an older installer would prune the key
+  - it: agents and parent SSO on at installer 0.3.792 - refused, an older installer would prune the key
     set:
       childKrateo.agents.enabled: true
       childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
       childKrateo.agents.clientKey: not-a-key
+      childKrateo.installer.version: "0.3.792"
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
           errorPattern: 'childKrateo\.installer\.version 0\.3\.792 is below 0\.3\.800'
 
   - it: agents off, parent SSO on - no toolWriters and no guard, even at 0.3.792
+    set:
+      childKrateo.installer.version: "0.3.792"
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
