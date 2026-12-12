@@ -136,7 +136,7 @@
     },
     "childKrateo": {
       "type": "object",
-      "description": "Child Krateo config. Tenant-choosable: features, sleep, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled and ssoFederation.demoUser. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. Platform-owned fields (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart, identityChart and keystoneImage, agents.registryPull repo and username, agents.kagentSettle.image, telemetryGateway, blueprintRollout, snowplow, coreProvider) are set by the blueprint release and a CR that sets them is refused.",
+      "description": "Child Krateo config. Tenant-choosable: features, sleep, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled and ssoFederation.demoUser. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. Platform-owned fields (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart, identityChart and keystoneImage, agents.registryPull repo and username, agents.kagentSettle.image, telemetryGateway, blueprintRollout, gatedActions, snowplow, coreProvider) are set by the blueprint release and a CR that sets them is refused.",
       "additionalProperties": false,
       "x-kubernetes-validations": [
         {
@@ -178,6 +178,10 @@
         {
           "rule": "!has(self.coreProvider)",
           "message": "childKrateo.coreProvider is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
+          "rule": "!has(self.gatedActions)",
+          "message": "childKrateo.gatedActions is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
         },
         {
           "rule": "!has(self.snowplow)",
@@ -460,6 +464,58 @@
             "configName": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "description": "Name of the rollout ConfigMap."},
             "recordNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Namespace of the blueprint records."},
             "recordPrefix": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9-])?$", "description": "Record ConfigMap name prefix; the record of blueprint <name> is <prefix><name>."}
+          }
+        },
+        "gatedActions": {
+          "type": "object",
+          "additionalProperties": false,
+          "title": "Step-up gated actions",
+          "description": "Step-up gating inside every child Krateo: the child installer renders one ValidatingAdmissionPolicy per entry of actions, denying the write unless the caller carries the group of the entry's acr level. Off by default, and then nothing it adds renders. Needs a child installer that declares componentValues.gatedActions. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+          "properties": {
+            "enabled": {"type": "boolean", "description": "Default false. On, the child installer gets componentValues.gatedActions."},
+            "readerGroup": {"type": "string", "minLength": 1, "description": "Group bound to read the gated-action list in the child. Required by the installer when on. Not system:authenticated, which includes every ServiceAccount."},
+            "validationActions": {
+              "type": "array",
+              "description": "What the cluster does when a gated action is attempted without the required step-up, for every entry. Exactly four combinations are accepted: [Deny], [Audit], [Warn], [Audit, Warn]. ORDER MATTERS: [Warn, Audit] is rejected; [Deny, Warn] is refused because the apiserver refuses it at admission time.",
+              "items": {"type": "string", "enum": ["Deny", "Audit", "Warn"]},
+              "anyOf": [
+                {"enum": [["Deny"], ["Audit"], ["Warn"], ["Audit", "Warn"]]}
+              ]
+            },
+            "actions": {
+              "type": "array",
+              "maxItems": 64,
+              "description": "Gated entries, appended to the installer's own built-in entries. Each becomes one ValidatingAdmissionPolicy and Binding in the child.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["capability", "acr", "match"],
+                "properties": {
+                  "capability": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "description": "Stable identifier of the action: lowercase alphanumerics, '-' and '.'. It names the policy and appears in the denial message."},
+                  "acr": {"type": "string", "minLength": 1, "maxLength": 63, "description": "Assurance level required (silver or gold by default in the installer)."},
+                  "label": {"type": "string", "maxLength": 500, "description": "Human text shown by the portal and appended to the denial message. A gerund phrase, because the portal uses it as a sentence subject."},
+                  "match": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["group", "resource", "verbs"],
+                    "properties": {
+                      "group": {"type": "string", "maxLength": 253, "description": "API group of the gated resource. The empty string is the core group (secrets, pods/exec)."},
+                      "resource": {"type": "string", "minLength": 1, "maxLength": 253, "description": "Plural resource name. A subresource is named explicitly (pods/exec): \"*\" does not match subresources."},
+                      "verbs": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 6,
+                        "description": "Verbs to gate. patch maps to the UPDATE admission operation, deletecollection to DELETE, connect to CONNECT.",
+                        "items": {"type": "string", "enum": ["create", "update", "patch", "delete", "deletecollection", "connect"]}
+                      },
+                      "apiVersions": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 63}, "description": "API versions to match. All versions when absent."},
+                      "namespaces": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 63}, "description": "Namespaces to match. All namespaces when absent."}
+                    }
+                  },
+                  "condition": {"type": "string", "maxLength": 4000, "description": "Optional CEL: the policy fires only when it is true."}
+                }
+              }
+            }
           }
         },
         "coreProvider": {

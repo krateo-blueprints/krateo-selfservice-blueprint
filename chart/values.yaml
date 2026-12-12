@@ -510,6 +510,143 @@ childKrateo:
     configName: blueprint-rollout
     recordNamespace: krateo-blueprint-records
     recordPrefix: blueprint-record-
+  # Step-up gating inside every child Krateo (componentValues.gatedActions of the child installer).
+  # ONE setting for all children: platform-owned, a CR that sets it is refused. OFF by default, and
+  # then nothing it adds renders. On, the child installer renders one ValidatingAdmissionPolicy per
+  # entry below, denying the write unless the caller carries the group of the entry's acr level, and
+  # the list the child's portal reads. The installer renders its own built-in entries itself; this
+  # list is appended to them. Needs a child installer that declares gatedActions (a key it does not
+  # declare is pruned or fails the render): see docs/configuration.md.
+  gatedActions:
+    enabled: false
+    # Group bound to read the list in the child. Required by the installer when on; the group that
+    # signed-in people carry (never system:authenticated, which includes every ServiceAccount).
+    readerGroup: krateo:principal:human
+    # ORDER MATTERS: the installer accepts [Deny], [Audit], [Warn] or [Audit, Warn]; [Warn, Audit]
+    # and [Deny, Warn] are refused. Roll out as [Audit, Warn], then [Deny].
+    validationActions: [Audit, Warn]
+    # Labels are gerunds on purpose: the portal uses one as the subject of a sentence.
+    actions:
+    - capability: compositions.delete
+      acr: gold
+      label: Deleting a composition
+      match:
+        group: composition.krateo.io
+        resource: "*"
+        verbs: [delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: namespaces.delete
+      acr: gold
+      label: Deleting a namespace
+      match:
+        group: ""
+        resource: namespaces
+        verbs: [delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: crds.delete
+      acr: gold
+      label: Deleting a resource definition
+      match:
+        group: apiextensions.k8s.io
+        resource: customresourcedefinitions
+        verbs: [delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: rbac.roles.write
+      acr: gold
+      label: Changing a role
+      match:
+        group: rbac.authorization.k8s.io
+        resource: roles
+        verbs: [create, update, patch, delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: rbac.rolebindings.write
+      acr: gold
+      label: Changing a role assignment
+      match:
+        group: rbac.authorization.k8s.io
+        resource: rolebindings
+        verbs: [create, update, patch, delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: rbac.clusterroles.write
+      acr: gold
+      label: Changing a cluster role
+      match:
+        group: rbac.authorization.k8s.io
+        resource: clusterroles
+        verbs: [create, update, patch, delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: rbac.clusterrolebindings.write
+      acr: gold
+      label: Changing a cluster role assignment
+      match:
+        group: rbac.authorization.k8s.io
+        resource: clusterrolebindings
+        verbs: [create, update, patch, delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: secrets.write
+      acr: gold
+      label: Changing a secret
+      match:
+        group: ""
+        resource: secrets
+        verbs: [create, update, patch, delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: admission.vap.write
+      acr: gold
+      label: Changing an admission policy
+      match:
+        group: admissionregistration.k8s.io
+        resource: validatingadmissionpolicies
+        verbs: [create, update, patch, delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: admission.vapbindings.write
+      acr: gold
+      label: Changing an admission policy binding
+      match:
+        group: admissionregistration.k8s.io
+        resource: validatingadmissionpolicybindings
+        verbs: [create, update, patch, delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: admission.webhooks.validating.write
+      acr: gold
+      label: Changing a validating webhook
+      match:
+        group: admissionregistration.k8s.io
+        resource: validatingwebhookconfigurations
+        verbs: [create, update, patch, delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: admission.webhooks.mutating.write
+      acr: gold
+      label: Changing a mutating webhook
+      match:
+        group: admissionregistration.k8s.io
+        resource: mutatingwebhookconfigurations
+        verbs: [create, update, patch, delete, deletecollection]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: installer.write
+      acr: gold
+      label: Changing the platform installation
+      match:
+        group: composition.krateo.io
+        resource: installers
+        verbs: [update, patch, delete]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: pods.exec
+      acr: gold
+      label: Opening a shell in a container
+      match:
+        group: ""
+        resource: pods/exec
+        verbs: [connect]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+    - capability: pods.attach
+      acr: gold
+      label: Attaching to a container
+      match:
+        group: ""
+        resource: pods/attach
+        verbs: [connect]
+      condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
   # Service desk: support requests from the child's portal to Krateo's Zendesk, filed as the
   # tenant's own support contact (docs/service-desk.md). OFF by default, and then nothing it adds
   # renders. On, the child installer gets features.serviceDesk, the service-desk page and one
