@@ -304,7 +304,13 @@ childKrateo:
     # added optional priorTrial block; no key this chart writes is removed, retyped or newly required.
     # Bumped 0.3.791 -> 0.3.792 (the parent installer tag): values.yaml and values.schema.json are identical; only the
     # frontend, frontend-crd and builder-gate component pins move (1.8.201 -> 1.8.202).
-    version: "0.3.792"
+    #
+    # Bumped 0.3.792 -> 0.3.796 (the parent installer tag): the 0.3.796 values.schema.json is a strict superset of 0.3.792's.
+    # It adds only componentValues.keycloak.keycloak.startOptimized, componentValues.keycloak.keycloak.startupProbe
+    # (failureThreshold, periodSeconds), and componentValues.krateo-keycloak-realm.realm.loginTheme / emailTheme; nothing is
+    # removed, retyped or newly required. Per tag: 0.3.793 portal and frontend pins, 0.3.794 keycloak-config-kog pin,
+    # 0.3.795 observability 0.1.102, 0.3.796 keycloak theme.
+    version: "0.3.796"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
   # 0.3.6: the SSO-federated build. The child-sso-federation chart bakes the
   # federation componentValues onto the Openstack CR at creation (DESIGN-A), so
@@ -468,6 +474,17 @@ childKrateo:
     chartInspector:
       requests:
         cpu: 250m
+    # The child's "pages" CDC pool: one core-provider pool the portal page definitions join (membership is set by the
+    # child installer's pins, not here). One worker per member, memory only; CPU stays at the chart default. The request
+    # is the largest measured working set of the absorbed page controllers plus the pool's own p95; the limit is 1.5x
+    # that plus the summed maxima.
+    cdcPool:
+      pages:
+        workers: 16
+        requests:
+          memory: 832Mi
+        limits:
+          memory: 1344Mi
   # Blueprints an admin exposed through the blueprint-rollout chart (docs/blueprint-rollout.md): when
   # enabled, the child's component list gets one registerOnly catalog entry per blueprint whose stage
   # makes it visible to this tenant and whose onboarding record is consistent. Off by default, so the

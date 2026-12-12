@@ -88,7 +88,7 @@ renders the Vcluster as before:
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.792
+                  version: 0.3.796
                 release:
                   name: installer
                   namespace: krateo-system
@@ -163,6 +163,16 @@ renders the Vcluster as before:
                       resources:
                         requests:
                           cpu: 250m
+                    cdc:
+                      pool:
+                        overrides:
+                          pages:
+                            workers: 16
+                            resources:
+                              requests:
+                                memory: 832Mi
+                              limits:
+                                memory: 1344Mi
                   componentValues:
                     # Child mode (see the components entry above). The installer's schema prunes an undeclared
                     # key silently, so the keys here must all be declared there.

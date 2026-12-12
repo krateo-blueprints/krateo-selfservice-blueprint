@@ -11,6 +11,14 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-12 — child installer 0.3.796 (children catch-up)
+
+- The child installer moves 0.3.792 -> 0.3.796, the parent installer tag, so children catch up with the parent in one release together
+  with the pages CDC pool override. Measured on the two values.schema.json files: 0.3.796 is a strict superset, adding only
+  `componentValues.keycloak.keycloak.startOptimized`, `...startupProbe` (`failureThreshold`, `periodSeconds`) and
+  `componentValues.krateo-keycloak-realm.realm.loginTheme` / `emailTheme`; nothing removed or retyped. Per tag: 0.3.793 portal and
+  frontend pins, 0.3.794 keycloak-config-kog, 0.3.795 observability 0.1.102, 0.3.796 keycloak theme.
+
 ## 2026-12-12 — child installer 0.3.792
 
 - The child installer moves 0.3.791 -> 0.3.792, the parent installer tag. values.yaml and values.schema.json are identical; only the
