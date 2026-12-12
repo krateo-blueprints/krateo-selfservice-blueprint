@@ -11,6 +11,14 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-12 — the chart can be rendered for image recording
+
+- The root chart's `Chart.yaml` carries the annotation `krateo.io/render-values: render-values.yaml`, and the package carries that file (preview
+  `instanceName`, placeholder child admin, no secret). core-provider can render the chart with it as user values to record its images;
+  `instanceName` stays required with no default. The render contains no container image reference: the only image fields are
+  `etcdSnapshots.image` and the agent settle image, both off unless enabled, and the preview file sets neither.
+  `hack/check-render-values.sh` (lint workflow) fails if the annotation points to a file missing from the package or one that does not render.
+
 ## 2026-12-12 — step-up sign-in for the child's parent SSO
 
 - The `child-parent-sso` chart has a new `stepUp` value (`enabled`, `acrValues`, `maxAge`, `sendMaxAge`, `ttl`; the fields of authn's
