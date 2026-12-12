@@ -27,6 +27,20 @@
         "pattern": "^[^\\n\"\\\\]+$"
       }
     },
+    "tenantReads": {
+      "type": "array",
+      "description": "Namespaced Roles (owned by other charts) every onboarded tenant is bound to as User <exact username>, one RoleBinding <tenant namespace>-<bindingSuffix> per entry.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["namespace", "role", "bindingSuffix"],
+        "properties": {
+          "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+          "role": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
+          "bindingSuffix": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40}
+        }
+      }
+    },
     "role": {
       "type": "object",
       "additionalProperties": false,

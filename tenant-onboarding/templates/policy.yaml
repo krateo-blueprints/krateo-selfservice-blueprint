@@ -18,6 +18,12 @@ characters without "--" (every existing tenant), else a prefix + "--" + 12 hex o
 the two forms never collide. The policy re-checks only the shape, and that a plain username's
 label is the username: the hash has one implementation, in plumbing.
 
+Portal reads: besides the tenant namespace, one RoleBinding per tenantReads entry is generated in
+that entry's (shared, platform-owned) namespace, subject User <exact username>, so a tenant's reads
+never depend on a group claim in its JWT. They are named <tenant namespace>-<bindingSuffix> and
+labelled krateo.io/tenant-namespace=<tenant namespace> (and krateo.io/tenant-user=<username> when it
+fits), which is how teardown finds them. Same ownership guard as the tenant namespace.
+
 Never deletes. synchronize is OFF: in Kyverno 1.19.2 every gpol path that deletes downstream
 objects (trigger delete, a trigger that stops matching, stale cleanup, policy delete) is gated on
 synchronize, so this policy cannot delete a tenant. It still creates what is missing and updates
@@ -36,7 +42,8 @@ metadata:
     policies.kyverno.io/title: Tenant onboarding
     policies.kyverno.io/description: >-
       Generates tenant-<username-label> (Role, RoleBinding to the exact username, LimitRange,
-      ResourceQuota) from a human's authn session Secret. Synchronize is off, so it never
+      ResourceQuota) from a human's authn session Secret, plus one RoleBinding to the exact
+      username in each namespace of tenantReads (the portal's shared read surfaces). Synchronize is off, so it never
       deletes a tenant.
 spec:
   useServerSideApply: true
@@ -207,3 +214,22 @@ spec:
   generate:
     - expression: 'generator.Apply("", variables.owned ? variables.namespace : [])'
     - expression: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
+{{- /* One Apply per entry of tenantReads: a RoleBinding (subject User <exact username>) in a shared platform namespace. */}}
+{{- range .Values.tenantReads }}
+    - expression: >-
+        generator.Apply({{ .namespace | toJson }}, variables.owned ? [
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("RoleBinding"),
+            "metadata": dyn({
+              "name": dyn(variables.ns + {{ printf "-%s" .bindingSuffix | toJson }}),
+              "namespace": dyn({{ .namespace | toJson }}),
+              "labels": dyn(size(variables.user) <= 63
+                ? {"krateo.io/tenant-namespace": variables.ns, "krateo.io/tenant-user": variables.user}
+                : {"krateo.io/tenant-namespace": variables.ns})
+            }),
+            "roleRef": dyn({"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": {{ .role | toJson }}}),
+            "subjects": dyn([{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": variables.user}])
+          }
+        ] : [])
+{{- end }}

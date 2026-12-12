@@ -5,7 +5,7 @@
   The array-item `required` (role.rules[] apiGroups/resources/verbs) stays in the schema: it only
   applies to an entry someone wrote. Renders nothing.
 */ -}}
-{{- range $k := list "enabled" "refuseWhileLegacyPolicyExists" "tenantGroups" "role" "limitRange" "resourceQuota" "kyvernoRbac" }}
+{{- range $k := list "enabled" "refuseWhileLegacyPolicyExists" "tenantGroups" "tenantReads" "role" "limitRange" "resourceQuota" "kyvernoRbac" }}
 {{- if not (hasKey $.Values $k) }}
 {{- fail (printf "%s is required (the chart's values.yaml sets it; an override must not remove it)" $k) }}
 {{- end }}
@@ -31,4 +31,12 @@
 {{- fail (printf "limitRange.defaultRequest.%s is required: the quota charges it to a control-plane container that sets no request" $k) }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- $seen := dict }}
+{{- range .Values.tenantReads }}
+{{- $k := printf "%s/%s" .namespace .bindingSuffix }}
+{{- if hasKey $seen $k }}
+{{- fail (printf "tenantReads: namespace %s has two entries with bindingSuffix %s, so one tenant's binding would be generated twice" .namespace .bindingSuffix) }}
+{{- end }}
+{{- $_ := set $seen $k true }}
 {{- end }}

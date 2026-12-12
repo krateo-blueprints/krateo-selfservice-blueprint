@@ -89,3 +89,105 @@ spec:
     pods: '120'
     requests.cpu: '16'
     requests.memory: 24Gi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-mallory-portal-shell
+  namespace: krateo-system
+  labels:
+    krateo.io/tenant-namespace: tenant-mallory
+    krateo.io/tenant-user: mallory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-portal-shell
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: mallory
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-mallory-tenant-trial
+  namespace: krateo-system
+  labels:
+    krateo.io/tenant-namespace: tenant-mallory
+    krateo.io/tenant-user: mallory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-tenant-trial
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: mallory
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-mallory-dashboard-pages
+  namespace: krateo-dashboard
+  labels:
+    krateo.io/tenant-namespace: tenant-mallory
+    krateo.io/tenant-user: mallory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-dashboard-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: mallory
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-mallory-compositions-pages
+  namespace: krateo-compositions
+  labels:
+    krateo.io/tenant-namespace: tenant-mallory
+    krateo.io/tenant-user: mallory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-compositions-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: mallory
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-mallory-blueprints-pages
+  namespace: krateo-blueprints
+  labels:
+    krateo.io/tenant-namespace: tenant-mallory
+    krateo.io/tenant-user: mallory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-blueprints-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: mallory
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-mallory-blueprint-readers
+  namespace: krateo-bp-selfservice-krateo
+  labels:
+    krateo.io/tenant-namespace: tenant-mallory
+    krateo.io/tenant-user: mallory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: blueprint-readers
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: mallory

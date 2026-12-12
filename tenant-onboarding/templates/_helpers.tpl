@@ -91,3 +91,10 @@ variables.etcdSurgeReport == "" ? {"name": dyn("tenant-quota"), "namespace": dyn
 {"name": dyn("tenant-quota"), "namespace": dyn(variables.ns)}
 {{- end -}}
 {{- end -}}
+
+{{/* The distinct Role names of tenantReads, sorted, as a JSON list (for the bind grant). */}}
+{{- define "tenant-onboarding.tenantReadRoles" -}}
+{{- $roles := list -}}
+{{- range .Values.tenantReads -}}{{- $roles = append $roles .role -}}{{- end -}}
+{{- $roles | uniq | sortAlpha | toJson -}}
+{{- end -}}

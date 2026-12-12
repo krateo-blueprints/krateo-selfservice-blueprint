@@ -17,6 +17,33 @@ refuseWhileLegacyPolicyExists: true
 tenantGroups:
   - tenants
 
+# Per-user reads of the portal's shared surfaces (the six Roles bound today only to Group `tenants`). For each entry the policy generates, in the entry's
+# namespace, a RoleBinding named <tenant namespace>-<bindingSuffix> from the existing Role `role` to
+# User <the exact username>. These Roles are owned by other charts and are otherwise granted only to the
+# group `tenants`, which the portal reads from the JWT alone: with no group claim a new tenant would see
+# none of them. The binding name is never truncated: at most 63 (tenant-<label>) + 1 + 18 characters, far under
+# the 253 a RoleBinding allows. Roles only; never a ClusterRole. The Roles must exist in the namespace (a binding to a
+# missing Role is created but grants nothing until it exists).
+tenantReads:
+  - namespace: krateo-system
+    role: tenants-read-portal-shell
+    bindingSuffix: portal-shell
+  - namespace: krateo-system
+    role: tenants-read-tenant-trial
+    bindingSuffix: tenant-trial
+  - namespace: krateo-dashboard
+    role: tenants-read-dashboard-pages
+    bindingSuffix: dashboard-pages
+  - namespace: krateo-compositions
+    role: tenants-read-compositions-pages
+    bindingSuffix: compositions-pages
+  - namespace: krateo-blueprints
+    role: tenants-read-blueprints-pages
+    bindingSuffix: blueprints-pages
+  - namespace: krateo-bp-selfservice-krateo
+    role: blueprint-readers
+    bindingSuffix: blueprint-readers
+
 # The generated tenant namespace's objects. Same content as demo's tenant-namespace-on-login.
 role:
   rules:

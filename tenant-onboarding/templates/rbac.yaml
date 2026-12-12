@@ -26,6 +26,15 @@ rules:
     resources: [deployments, statefulsets]
     verbs: [get, list, watch]
 {{- end }}
+{{- if .Values.tenantReads }}
+  # Escalation prevention also covers a binding: Kyverno may bind a Role it does not itself hold only
+  # with the bind verb. Scoped to exactly the Roles of tenantReads, by name (the namespace is not
+  # expressible here, and each name is a Role this chart's values already name).
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles]
+    verbs: [bind]
+    resourceNames: {{ $roles := list }}{{ range .Values.tenantReads }}{{ $roles = append $roles .role }}{{ end }}{{ $roles | uniq | sortAlpha | toJson }}
+{{- end }}
 {{- range .Values.role.rules }}
   - {{ toJson . }}
 {{- end }}

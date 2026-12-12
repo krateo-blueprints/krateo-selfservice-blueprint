@@ -91,3 +91,105 @@ spec:
     pods: '121'
     requests.cpu: 18250m
     requests.memory: '26105348096'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-capped-portal-shell
+  namespace: krateo-system
+  labels:
+    krateo.io/tenant-namespace: tenant-capped
+    krateo.io/tenant-user: capped
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-portal-shell
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: capped
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-capped-tenant-trial
+  namespace: krateo-system
+  labels:
+    krateo.io/tenant-namespace: tenant-capped
+    krateo.io/tenant-user: capped
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-tenant-trial
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: capped
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-capped-dashboard-pages
+  namespace: krateo-dashboard
+  labels:
+    krateo.io/tenant-namespace: tenant-capped
+    krateo.io/tenant-user: capped
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-dashboard-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: capped
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-capped-compositions-pages
+  namespace: krateo-compositions
+  labels:
+    krateo.io/tenant-namespace: tenant-capped
+    krateo.io/tenant-user: capped
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-compositions-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: capped
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-capped-blueprints-pages
+  namespace: krateo-blueprints
+  labels:
+    krateo.io/tenant-namespace: tenant-capped
+    krateo.io/tenant-user: capped
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-blueprints-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: capped
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-capped-blueprint-readers
+  namespace: krateo-bp-selfservice-krateo
+  labels:
+    krateo.io/tenant-namespace: tenant-capped
+    krateo.io/tenant-user: capped
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: blueprint-readers
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: capped

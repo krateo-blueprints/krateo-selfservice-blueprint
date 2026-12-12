@@ -108,10 +108,15 @@ tests:
           path: spec.variables[?(@.name == "ns")].expression
           value: '"tenant-" + object.metadata.labels["authn.krateo.io/username-label"]'
       - equal:
-          path: spec.generate
-          value:
-            - expression: 'generator.Apply("", variables.owned ? variables.namespace : [])'
-            - expression: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
+          path: spec.generate[0].expression
+          value: 'generator.Apply("", variables.owned ? variables.namespace : [])'
+      - equal:
+          path: spec.generate[1].expression
+          value: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
+      # every per-user read is behind the same ownership guard
+      - matchRegex:
+          path: spec.generate[2].expression
+          pattern: 'variables.owned \? \['
 
   - it: renders the quota from values
     set:
@@ -254,3 +259,35 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+
+  - it: generates one per-user RoleBinding per tenantReads entry, each to the exact username, namespaced only
+    set:
+      enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.generate[2].expression
+          pattern: 'generator.Apply\("krateo-system"'
+      - matchRegex:
+          path: spec.generate[2].expression
+          pattern: 'tenants-read-portal-shell'
+      - matchRegex:
+          path: spec.generate[7].expression
+          pattern: 'generator.Apply\("krateo-bp-selfservice-krateo"'
+      - matchRegex:
+          path: spec.generate[7].expression
+          pattern: '"kind": "User", "name": variables.user'
+      - lengthEqual:
+          path: spec.generate
+          count: 8
+      - notMatchRegex:
+          path: spec.generate[2].expression
+          pattern: 'ClusterRole'
+
+  - it: tenantReads is configurable; an empty list generates only the tenant namespace objects
+    set:
+      enabled: true
+      tenantReads: []
+    asserts:
+      - lengthEqual:
+          path: spec.generate
+          count: 2

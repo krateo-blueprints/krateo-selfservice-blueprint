@@ -4,11 +4,11 @@
 # pinned in plumbing's usernames.Bounded tests, so the policy and the Go helper agree.
 #
 #   tests/kyverno                 who is onboarded, and exactly what is generated
-#   tests/kyverno-guard-control   mallory, no namespace in the way: all 5 objects generated
+#   tests/kyverno-guard-control   mallory, no namespace in the way: all 11 objects generated
 #   tests/kyverno-guard           mallory, tenant-mallory owned by someone else: NOTHING generated
 # The CLI cannot assert "nothing generated": when a policy generates nothing it reports only the
 # trigger row and ignores generatedResource. So the guard is a differential test: the same
-# expectation, and the control must list the 5 generated objects while the guard lists none.
+# expectation, and the control must list the 11 generated objects while the guard lists none.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
@@ -45,12 +45,12 @@ suite kyverno
 # Rounding, measured at values the default cap would hide: see tests/kyverno-rounding/context.yaml.
 helm template tenant-onboarding "$work/chart" --set-string resourceQuota.etcdSurge.max.cpu=64 --show-only templates/policy.yaml > "$work/policy-rounding.yaml"
 suite kyverno-rounding policy-rounding.yaml
-objects='/tenant-(composition-role|composition-rolebinding|default-requests|quota|mallory) '
+objects='/tenant-(composition-role|composition-rolebinding|default-requests|quota|mallory|mallory-[a-z-]+) '
 suite kyverno-guard-control | tee "$work/control.out"
-[ "$(grep -cE "$objects" "$work/control.out")" = 5 ] || { echo "FAIL: the control did not generate mallory's 5 objects"; exit 1; }
+[ "$(grep -cE "$objects" "$work/control.out")" = 11 ] || { echo "FAIL: the control did not generate mallory's 11 objects"; exit 1; }
 suite kyverno-guard | tee "$work/guard.out"
 grep -q 'v1/Secret/krateo-system/mallory-clientconfig .*Pass' "$work/guard.out" || { echo "FAIL: the guard suite did not evaluate mallory"; exit 1; }
 if grep -qE "$objects" "$work/guard.out"; then
   echo "FAIL: the ownership guard let mallory into a namespace owned by someone else"; exit 1
 fi
-echo "ok: control generated mallory's 5 objects; with tenant-mallory owned by someone else, none"
+echo "ok: control generated mallory's 11 objects; with tenant-mallory owned by someone else, none"

@@ -54,3 +54,20 @@ tests:
     set: {refuseWhileLegacyPolicyExists: null}
     asserts:
       - failedTemplate: {errorPattern: "refuseWhileLegacyPolicyExists is required"}
+  - it: tenantReads is required (an override must not drop the per-user portal reads)
+    set: {tenantReads: null}
+    asserts:
+      - failedTemplate: {errorPattern: "tenantReads is required"}
+  - it: two tenantReads entries with the same namespace and bindingSuffix fail
+    set:
+      tenantReads:
+        - {namespace: krateo-system, role: a, bindingSuffix: x}
+        - {namespace: krateo-system, role: b, bindingSuffix: x}
+    asserts:
+      - failedTemplate: {errorPattern: "two entries with bindingSuffix x"}
+  - it: a tenantReads entry with an unknown key is refused by the schema
+    set:
+      tenantReads:
+        - {namespace: krateo-system, role: a, bindingSuffix: x, kind: ClusterRole}
+    asserts:
+      - failedTemplate: {errorPattern: "kind"}

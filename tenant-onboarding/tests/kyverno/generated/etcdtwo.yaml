@@ -91,3 +91,105 @@ spec:
     pods: '122'
     requests.cpu: 19050m
     requests.memory: '26440892416'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-etcdtwo-portal-shell
+  namespace: krateo-system
+  labels:
+    krateo.io/tenant-namespace: tenant-etcdtwo
+    krateo.io/tenant-user: etcdtwo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-portal-shell
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: etcdtwo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-etcdtwo-tenant-trial
+  namespace: krateo-system
+  labels:
+    krateo.io/tenant-namespace: tenant-etcdtwo
+    krateo.io/tenant-user: etcdtwo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-tenant-trial
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: etcdtwo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-etcdtwo-dashboard-pages
+  namespace: krateo-dashboard
+  labels:
+    krateo.io/tenant-namespace: tenant-etcdtwo
+    krateo.io/tenant-user: etcdtwo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-dashboard-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: etcdtwo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-etcdtwo-compositions-pages
+  namespace: krateo-compositions
+  labels:
+    krateo.io/tenant-namespace: tenant-etcdtwo
+    krateo.io/tenant-user: etcdtwo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-compositions-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: etcdtwo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-etcdtwo-blueprints-pages
+  namespace: krateo-blueprints
+  labels:
+    krateo.io/tenant-namespace: tenant-etcdtwo
+    krateo.io/tenant-user: etcdtwo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-blueprints-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: etcdtwo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-etcdtwo-blueprint-readers
+  namespace: krateo-bp-selfservice-krateo
+  labels:
+    krateo.io/tenant-namespace: tenant-etcdtwo
+    krateo.io/tenant-user: etcdtwo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: blueprint-readers
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: etcdtwo

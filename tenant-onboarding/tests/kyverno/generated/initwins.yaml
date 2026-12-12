@@ -91,3 +91,105 @@ spec:
     pods: '121'
     requests.cpu: 17500m
     requests.memory: '25979518976'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-initwins-portal-shell
+  namespace: krateo-system
+  labels:
+    krateo.io/tenant-namespace: tenant-initwins
+    krateo.io/tenant-user: initwins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-portal-shell
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: initwins
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-initwins-tenant-trial
+  namespace: krateo-system
+  labels:
+    krateo.io/tenant-namespace: tenant-initwins
+    krateo.io/tenant-user: initwins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-tenant-trial
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: initwins
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-initwins-dashboard-pages
+  namespace: krateo-dashboard
+  labels:
+    krateo.io/tenant-namespace: tenant-initwins
+    krateo.io/tenant-user: initwins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-dashboard-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: initwins
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-initwins-compositions-pages
+  namespace: krateo-compositions
+  labels:
+    krateo.io/tenant-namespace: tenant-initwins
+    krateo.io/tenant-user: initwins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-compositions-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: initwins
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-initwins-blueprints-pages
+  namespace: krateo-blueprints
+  labels:
+    krateo.io/tenant-namespace: tenant-initwins
+    krateo.io/tenant-user: initwins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenants-read-blueprints-pages
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: initwins
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-initwins-blueprint-readers
+  namespace: krateo-bp-selfservice-krateo
+  labels:
+    krateo.io/tenant-namespace: tenant-initwins
+    krateo.io/tenant-user: initwins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: blueprint-readers
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: initwins

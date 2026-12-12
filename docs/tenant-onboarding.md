@@ -72,6 +72,40 @@ legacy tenant before the derived name can be claimed.
 | RoleBinding `tenant-composition-rolebinding` | subject `User <exact username>` |
 | LimitRange `tenant-default-requests` | `limitRange.defaultRequest` |
 | ResourceQuota `tenant-quota` | `resourceQuota.hard` (requests only) |
+| RoleBindings `tenant-<username-label>-<bindingSuffix>`, one per `tenantReads` entry, each **in that entry's shared namespace** | subject `User <exact username>`, roleRef the entry's existing `Role`; labels `krateo.io/tenant-namespace=<tenant namespace>` and `krateo.io/tenant-user=<username>` (when it fits) |
+
+#### Per-user portal reads (`tenantReads`)
+
+The portal backend takes a user's groups from the JWT alone. Six Roles that feed the portal's shell and
+pages were bound only to Group `tenants`, so a tenant whose token carried no group claim saw none of them.
+The policy therefore also binds each onboarded tenant to those Roles as `User <exact username>`
+(the same subject as `tenant-composition-rolebinding`), so tenant access no longer depends on a JWT group
+claim. This is a design hardening; it does not by itself prove any one portal symptom is fixed.
+
+Defaults (`tenantReads`, a closed typed list of `namespace` / `role` / `bindingSuffix`):
+`krateo-system/tenants-read-portal-shell`, `krateo-system/tenants-read-tenant-trial`,
+`krateo-dashboard/tenants-read-dashboard-pages`, `krateo-compositions/tenants-read-compositions-pages`,
+`krateo-blueprints/tenants-read-blueprints-pages`, `krateo-bp-selfservice-krateo/blueprint-readers`.
+
+- Namespaced RoleBindings only: a tenant never gets a ClusterRole or ClusterRoleBinding.
+- The Roles belong to other charts and must exist; a binding to a missing Role is created and grants nothing
+  until the Role appears. The background controller is granted `bind` on exactly these Role names
+  (`templates/rbac.yaml`), because it does not hold their rules.
+- Binding names are never truncated: at most 63 (`tenant-<label>`) + 1 + 18 characters, far under the 253 a
+  RoleBinding name allows, and the label is unique per user, so names cannot collide.
+- Same ownership guard as the namespace: nothing is generated when `tenant-<label>` is owned by someone else.
+- Existing tenants: `generateExisting` is on, so the next background scan generates the bindings for every
+  tenant whose session Secret still matches (human, canonical, in a tenant group). No backfill is needed, and
+  the group bindings keep working meanwhile. A tenant with no session Secret today is not touched, and gets
+  its bindings on its next sign-in.
+- Teardown: synchronize is off, so nothing here deletes these bindings. The trial-reaper's teardown
+  (`trial-reaper/files/trial-teardown.sh`) deletes the tenant namespace and the user's session Secrets, but
+  not objects in other namespaces, and its credentials cannot delete RoleBindings. The bindings live in
+  shared namespaces, so they outlive the tenant namespace: whoever removes a tenant must also run
+  `kubectl delete rolebinding -A -l krateo.io/tenant-namespace=tenant-<label>` (the `tenant-user` label is
+  the same match by username). Left behind they grant read-only access to the portal surfaces to a user
+  who no longer has a tenant; a later re-onboarding with a new session Secret finds objects that carry the
+  old trigger's labels, which Kyverno does not adopt, so delete them first.
 
 `Bounded(u, 56)` behaves as follows:
 - It returns `u` itself when `u` is a DNS label of at most 56 characters with no `--`. This covers
@@ -229,6 +263,9 @@ re-applying it re-manages its own objects.
 
 ## Tests
 
+- The `tenantReads` bindings: every generated fixture lists the six bindings (subject, roleRef, labels), so
+  a wrong subject or role fails the suite (mutation-checked); the skipped principals (admin, service,
+  agent, unlabelled, no groups) generate none; the ownership-guard differential counts mallory's 11 objects.
 - `helm unittest tenant-onboarding`: the render at defaults, `enabled: false` failing, the legacy-policy guard
   and the RBAC (no delete).
 - `tenant-onboarding/hack/kyverno-test.sh` runs the kyverno CLI (v1.19.2) against the rendered

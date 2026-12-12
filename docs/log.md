@@ -11,6 +11,14 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-12 — tenant-onboarding binds portal reads to the user
+
+- `tenant-onboarding` now also generates, per onboarded tenant, one RoleBinding to `User <exact username>` for each of the six Roles
+  that were bound only to Group `tenants` (`tenantReads`: portal shell, tenant trial, dashboard, compositions and blueprints pages,
+  blueprint readers). Tenant access no longer depends on a JWT group claim. Design hardening; whether it alone fixes a given portal
+  symptom is not claimed. Bindings live in shared namespaces and are labelled `krateo.io/tenant-namespace`; the policy never deletes
+  them (synchronize off), so tenant removal must delete them by that label (see docs/tenant-onboarding.md).
+
 ## 2026-12-12 — child installer 0.3.802 (children catch-up)
 
 - The child installer moves 0.3.792 -> 0.3.802, the parent installer tag, so children catch up with the parent in one release together
