@@ -42,6 +42,13 @@ Curated history; release notes live in GitHub Releases.
   an installer pin below 0.3.800 now fails the render instead of being pruned silently. The installer pin is not moved here; the
   grant renders once the pin is 0.3.800 or later. With agents off or parent SSO off the output is unchanged.
 
+## 2026-12-12 — child installer 0.3.804
+
+- The child installer moves 0.3.803 -> 0.3.804, the parent installer tag. Measured on the two values.schema.json files: they are
+  identical, so no `componentValues` key this chart renders is removed or narrowed.
+- The tag moves core-provider and core-provider-crds 2.13.171 -> 2.13.172 (honours the chart's `krateo.io/render-values`
+  annotation) and frontend, frontend-crd and builder-gate 1.8.204 -> 1.8.205. portal stays 1.8.299 and keycloak-config-kog 0.20.0.
+
 ## 2026-12-12 — child installer 0.3.803
 
 - The child installer moves 0.3.802 -> 0.3.803, the parent installer tag. Measured on the two values.schema.json files: 0.3.803 is a
