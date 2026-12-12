@@ -228,6 +228,12 @@ GONE under vcluster's syncer.
      ($coreAgents, docs/child-agent-gateway.md). Mutually exclusive with features.ingress, which this chart never sets. */}}
 {{/* The child snowplow's CPU request (childKrateo.snowplow.requests.cpu, platform-owned). Memory and limits stay fixed below. */}}
 {{- $snowplowCPU := ((($ck.snowplow | default dict).requests | default dict).cpu | default "250m") -}}
+{{/* The child core-provider's CPU requests (childKrateo.coreProvider.*, platform-owned): the controller and the chart inspector.
+     Installer 0.3.786+ declares spec.core-provider.resources and .chartInspector.resources; core-provider is a dependency of the
+     installer, so these sit at the top level of the values, not under componentValues. Requests.cpu only: memory and limits keep
+     the chart defaults. */}}
+{{- $coreProviderCPU := ((($ck.coreProvider | default dict).requests | default dict).cpu | default "250m") -}}
+{{- $inspectorCPU := (((($ck.coreProvider | default dict).chartInspector | default dict).requests | default dict).cpu | default "250m") -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -289,6 +295,14 @@ vertexAI:
   enabled: %v
 exposure:
   type: %s
+core-provider:
+  resources:
+    requests:
+      cpu: %s
+  chartInspector:
+    resources:
+      requests:
+        cpu: %s
 componentValues:
   # Child mode (see the components entry above). The installer's schema prunes an undeclared
   # key silently, so the keys here must all be declared there.
@@ -336,7 +350,7 @@ componentValues:
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   $rolloutComponents
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
-  $ck.vertexAI.enabled $exposureType
+  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU
   $telemetryGatewayValues
   $snowplowCPU
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}

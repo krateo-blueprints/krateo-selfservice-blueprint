@@ -1,0 +1,36 @@
+# A child's tenant quota counts requests.cpu only. The installer's core-provider defaults are 500m for the controller and 1 CPU
+# for each of two chart-inspector replicas; the child asks for 250m each (childKrateo.coreProvider.*). core-provider is a
+# dependency of the installer, so the block sits at the top level of the installer values, not under componentValues.
+suite: a child's core-provider asks for less CPU
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: asks for 250m for the controller and the chart inspector by default, at the top level, requests only
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: 250m\n  chartInspector:\n    resources:\n      requests:\n        cpu: 250m\ncomponentValues:"
+
+  - it: takes both values from the chart
+    set:
+      childKrateo.coreProvider.requests.cpu: 300m
+      childKrateo.coreProvider.chartInspector.requests.cpu: 400m
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: 300m\n  chartInspector:\n    resources:\n      requests:\n        cpu: 400m\n"
+
+  - it: refuses a memory request, which is not settable
+    set:
+      childKrateo.coreProvider.requests.memory: 2Gi
+    asserts:
+      - failedTemplate: {}

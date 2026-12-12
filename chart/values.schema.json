@@ -176,6 +176,10 @@
           "message": "childKrateo.blueprintRollout is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
         },
         {
+          "rule": "!has(self.coreProvider)",
+          "message": "childKrateo.coreProvider is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
+        },
+        {
           "rule": "!has(self.snowplow)",
           "message": "childKrateo.snowplow is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
         },
@@ -456,6 +460,33 @@
             "configName": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "description": "Name of the rollout ConfigMap."},
             "recordNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Namespace of the blueprint records."},
             "recordPrefix": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9-])?$", "description": "Record ConfigMap name prefix; the record of blueprint <name> is <prefix><name>."}
+          }
+        },
+        "coreProvider": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The child's core-provider. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
+          "properties": {
+            "requests": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "cpu": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?m?$", "description": "CPU request of the child's core-provider controller (default 250m). Memory and limits are not settable."}
+              }
+            },
+            "chartInspector": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "requests": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "cpu": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?m?$", "description": "CPU request of the child's core-provider chart inspector (default 250m). Memory and limits are not settable."}
+                  }
+                }
+              }
+            }
           }
         },
         "snowplow": {
