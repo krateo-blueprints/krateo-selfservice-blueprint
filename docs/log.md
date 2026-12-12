@@ -42,6 +42,18 @@ Curated history; release notes live in GitHub Releases.
   an installer pin below 0.3.800 now fails the render instead of being pruned silently. The installer pin is not moved here; the
   grant renders once the pin is 0.3.800 or later. With agents off or parent SSO off the output is unchanged.
 
+## 2026-12-12 — child installer 0.3.803
+
+- The child installer moves 0.3.802 -> 0.3.803, the parent installer tag. Measured on the two values.schema.json files: 0.3.803 is a
+  superset (12 key paths added, none removed or retyped: `componentValues.authn.basic.listed`, `components[].unlessFeatures`, and the
+  `exposure.edge` enabled, gatewayClassName and certificate block). The values this chart renders for the child installer, in seven
+  shapes, validate against both schemas; a planted unknown key is refused by both.
+- The tag moves authn and authn-crd 0.65.0 -> 0.67.0, which adds the group `krateo:principal:human` to each person's sign-in
+  credential (the marker step-up gating in the child needs; a credential issued earlier lacks it until the person signs in again).
+- gateway-api-crds gains `unlessFeatures: [agentGateway]`. A child is unaffected: this chart never sets `features.ingress`, so a child
+  has no gateway-api-crds component, with or without `features.agentGateway`, and the new `exposure.edge` block is off by default
+  and not set here.
+
 ## 2026-12-12 — child installer 0.3.802 (children catch-up)
 
 - The child installer moves 0.3.792 -> 0.3.802, the parent installer tag, so children catch up with the parent in one release together
