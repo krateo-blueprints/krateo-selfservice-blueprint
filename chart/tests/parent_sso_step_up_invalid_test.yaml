@@ -1,0 +1,55 @@
+# Parent SSO (gate 1) ON: the platform's selfservice-platform ConfigMap turns it on for tenant-acme's
+# instance dev. lookup is faked (kubernetesProvider), as in the other platform suites: a plain
+# render has no cluster, so the switch could never be on.
+#
+# The identity-lifecycle hook Secret named here (identity-lifecycle-idp, key clientSecret) is a
+# placeholder name: the fixture holds no Secret and the chart never reads one.
+suite: parent SSO on, step-up value invalid
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+# The suite sets the chart version itself, so the pin assertion holds whoever stamps the chart
+# (CI stamps 0.0.0-ci, the local runner 0.0.0).
+chart:
+  version: 9.8.7
+# No childAdmin.password: with parent SSO on the render refuses one (parent_sso_child_admin_test.yaml).
+# The username stays so the sso-identity entry, and with it every index below, is unchanged.
+set:
+  instanceName: dev
+  childAdmin.username: a
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        parent-sso-step-up: "maybe"
+tests:
+  - it: refuses a parent-sso-step-up that is not true or false
+    template: templates/vcluster.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'parent-sso-step-up must be'}

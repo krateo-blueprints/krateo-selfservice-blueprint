@@ -33,6 +33,31 @@
       "description": "Text on the sign-in button for the parent Keycloak (OIDCConfig spec.graphics.displayName).",
       "minLength": 1
     },
+    "stepUp": {
+      "type": "object",
+      "description": "The OIDCConfig's spec.stepUp (authn step-up sign-in). Rendered only when enabled.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "false renders the OIDCConfig without spec.stepUp."},
+        "acrValues": {
+          "type": "array",
+          "description": "ID token acr values that prove the higher level of assurance.",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^\\S+$"}
+        },
+        "maxAge": {
+          "type": "string",
+          "description": "How long ago the user may have authenticated for a step-up to be granted (a duration such as 5m).",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+        },
+        "sendMaxAge": {"type": "boolean", "description": "Whether the step-up request carries max_age=maxAge."},
+        "ttl": {
+          "type": "string",
+          "description": "Requested lifetime of the step-up credential (a duration such as 15m; authn refuses less than 10m).",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+        }
+      }
+    },
     "global": {
       "type": "object",
       "description": "Helm global values, unused."

@@ -23,6 +23,7 @@ keys:
   parent-sso-enabled: {type: boolean}
   parent-sso-issuer: {type: url}
   parent-sso-realm: {type: string}
+  parent-sso-step-up: {type: boolean}
   parent-sso-client-configuration: {type: object-name}
   parent-sso-group-configuration: {type: object-name}
   parent-sso-hook-url: {type: url}

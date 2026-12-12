@@ -407,6 +407,8 @@ an issuer of their choosing. Keys:
   parent-sso-issuer                the parent realm's public issuer URL (https, no trailing slash);
                                    the child authn reads <issuer>/.well-known/openid-configuration.
   parent-sso-realm                 the parent realm the client and group are created in.
+  parent-sso-step-up               OPTIONAL "true"/"false", default "true": the child's OIDCConfig carries the
+                                   step-up settings (child-parent-sso stepUp); "false" renders it without them.
   parent-sso-client-configuration  name of the KeycloakClientConfiguration in krateo-system.
   parent-sso-group-configuration   name of the KeycloakGroupConfiguration in krateo-system.
   The keycloak-config-kog Configurations above create the client and the group. Adding the tenant
@@ -485,6 +487,10 @@ Used by parent-sso.yaml (parent side) and vcluster.yaml (the child's OIDCConfig)
 {{-       fail (printf "krateo-system/selfservice-platform parent-sso-%s must be a Kubernetes object name, got %q" $k (index $get $k)) -}}
 {{-     end -}}
 {{-   end -}}
+{{-   $stepUp := include "selfservice-krateo.platformKey" (list $ $p "parent-sso-step-up") | default "true" | toString -}}
+{{-   if not (has $stepUp (list "true" "false")) -}}
+{{-     fail (printf "krateo-system/selfservice-platform parent-sso-step-up must be \"true\" or \"false\", got %q" $stepUp) -}}
+{{-   end -}}
 {{-   $flow := include "selfservice-krateo.platformKey" (list $ $p "parent-sso-step-up-flow-alias") | default "krateo-portal-stepup" | toString -}}
 {{-   if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" $flow) -}}
 {{-     fail (printf "krateo-system/selfservice-platform parent-sso-step-up-flow-alias may contain only letters, digits, ., _ and - (and start with a letter or digit), got %q" $flow) -}}
@@ -506,6 +512,7 @@ hookRealm: {{ index $get "hook-realm" | quote }}
 hookClientID: {{ index $get "hook-client-id" | quote }}
 hookSecret: {{ index $get "hook-secret" | quote }}
 hookSecretKey: {{ index $get "hook-secret-key" | quote }}
+stepUp: {{ $stepUp | quote }}
 stepUpFlowAlias: {{ $flow | quote }}
 {{- end -}}
 {{- end -}}
