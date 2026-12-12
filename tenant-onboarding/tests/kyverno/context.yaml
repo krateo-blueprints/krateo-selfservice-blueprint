@@ -42,8 +42,8 @@ spec:
     metadata: {name: child1-etcd, namespace: tenant-etcdone}
     spec: {}
   # tenant-etcdtwo: two etcd children and one SQLite child (which adds nothing); child2 is
-  # 1 CPU and 4Gi, capped at the memory cap (3136Mi = 3288334336). cpu 14000m + 2050m + 1000m = 17050m;
-  # memory 24Gi + 335544320 + 3288334336 = 29393682432; pods 102.
+  # 1 CPU and 1Gi, capped at the memory cap (320Mi = 335544320). cpu 14000m + 2050m + 1000m = 17050m;
+  # memory 24Gi + 335544320 + 335544320 = 26440892416; pods 102.
   - apiVersion: v1
     kind: Namespace
     metadata:
@@ -66,7 +66,7 @@ spec:
       template:
         spec:
           containers:
-          - {name: syncer, resources: {requests: {cpu: '1', memory: 4Gi}}}
+          - {name: syncer, resources: {requests: {cpu: '1', memory: 1Gi}}}
   - apiVersion: apps/v1
     kind: StatefulSet
     metadata: {name: child1-etcd, namespace: tenant-etcdtwo}
@@ -136,7 +136,7 @@ spec:
     metadata: {name: a-etcd, namespace: tenant-forged}
     spec: {}
   # tenant-capped: a real child (release Secret) whose template asks for 100 CPU and 100Gi. It adds
-  # exactly the cap: cpu 14000m + 2250m = 16250m; memory 24Gi + 3136Mi = 29058138112; pods 101.
+  # exactly the cap: cpu 14000m + 2250m = 16250m; memory 24Gi + 320Mi = 26105348096; pods 101.
   - apiVersion: v1
     kind: Namespace
     metadata:

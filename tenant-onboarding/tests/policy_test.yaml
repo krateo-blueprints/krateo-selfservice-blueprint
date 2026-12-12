@@ -147,7 +147,7 @@ tests:
       - equal:
           path: spec.variables[?(@.name == "etcdSurgeMemory")].expression
           value: >-
-            variables.etcdControlPlanes.map(d, [int([d.spec.template.spec.containers.map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0) + [0.0]).max()].max() + 0.5), int(quantity("3136Mi").asApproximateFloat() * 1.0 + 0.5)].min()).sum()
+            variables.etcdControlPlanes.map(d, [int([d.spec.template.spec.containers.map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0).sum(), (d.spec.template.spec.?initContainers.orValue([]).map(c, quantity(c.?resources.requests.?memory.orValue("64Mi")).asApproximateFloat() * 1.0) + [0.0]).max()].max() + 0.5), int(quantity("320Mi").asApproximateFloat() * 1.0 + 0.5)].min()).sum()
 
   - it: counts a child only when a Helm release Secret named for it backs the Deployment and StatefulSet pair
     set:
