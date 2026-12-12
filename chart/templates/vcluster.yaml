@@ -231,9 +231,14 @@ GONE under vcluster's syncer.
 {{/* The child core-provider's CPU requests (childKrateo.coreProvider.*, platform-owned): the controller and the chart inspector.
      Installer 0.3.786+ declares spec.core-provider.resources and .chartInspector.resources; core-provider is a dependency of the
      installer, so these sit at the top level of the values, not under componentValues. Requests.cpu only: memory and limits keep
-     the chart defaults. */}}
+     the chart defaults. The "pages" CDC pool (childKrateo.coreProvider.cdcPool.pages) merges into the same core-provider key:
+     a second one would silently drop one of the two. */}}
 {{- $coreProviderCPU := ((($ck.coreProvider | default dict).requests | default dict).cpu | default "250m") -}}
 {{- $inspectorCPU := (((($ck.coreProvider | default dict).chartInspector | default dict).requests | default dict).cpu | default "250m") -}}
+{{- $pages := (($ck.coreProvider | default dict).cdcPool | default dict).pages | default dict -}}
+{{- $pagesWorkers := int ($pages.workers | default 16) -}}
+{{- $pagesMemReq := (($pages.requests | default dict).memory | default "832Mi") -}}
+{{- $pagesMemLim := (($pages.limits | default dict).memory | default "1344Mi") -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -303,6 +308,16 @@ core-provider:
     resources:
       requests:
         cpu: %s
+  cdc:
+    pool:
+      overrides:
+        pages:
+          workers: %d
+          resources:
+            requests:
+              memory: %s
+            limits:
+              memory: %s
 componentValues:
   # Child mode (see the components entry above). The installer's schema prunes an undeclared
   # key silently, so the keys here must all be declared there.
@@ -350,7 +365,7 @@ componentValues:
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   $rolloutComponents
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
-  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU
+  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $pagesWorkers $pagesMemReq $pagesMemLim
   $telemetryGatewayValues
   $snowplowCPU
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
