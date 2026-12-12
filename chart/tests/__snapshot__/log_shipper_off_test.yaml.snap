@@ -88,7 +88,7 @@ renders the Vcluster as before:
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.792
+                  version: 0.3.796
                 release:
                   name: installer
                   namespace: krateo-system
