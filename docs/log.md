@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-12 — step-up flow bound to each child's sign-in client
+
+- With parent SSO on, each child now also gets a `KeycloakClientFlowBinding` `child-<owner>.<instance>-stepup` next to its `KeycloakClient`
+  (same configuration, realm and clientId; `type: browser`), binding the parent realm's step-up flow so a child user asking for `acr=gold`
+  gets the OTP level. The flow alias is the optional platform key `parent-sso-step-up-flow-alias`, default `krateo-portal-stepup`; like every
+  parent-SSO setting it is platform-owned, so the closed schema takes no CR value for it. It needs keycloak-config-kog 0.19.0 or later.
+  The client sets neither `authenticationFlowBindingOverrides` nor `defaultClientScopes`. Deletion mirrors the client: the binding carries no deletion policy of its own and
+  goes with the instance's namespace.
+
 ## 2026-12-12 — the agent gateway's write tools go to the child's members
 
 - With agents and parent SSO on, the child installer gets `agentgateway-policies.toolWriters.groups` set to the child's member group

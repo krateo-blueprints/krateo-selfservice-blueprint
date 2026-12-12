@@ -30,6 +30,7 @@ keys:
   parent-sso-hook-client-id: {type: string}
   parent-sso-hook-secret: {type: object-name}
   parent-sso-hook-secret-key: {type: string}
+  parent-sso-step-up-flow-alias: {type: string}
   tenant-log-shipper: {type: boolean}
   telemetry-gateway: {type: boolean}
   telemetry-gateway-dns-ip: {type: ipv4}
