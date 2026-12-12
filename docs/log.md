@@ -11,10 +11,10 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
-## 2026-12-12 — child installer 0.3.788 and a smaller child core-provider CPU request
+## 2026-12-12 — child installer 0.3.787 and a smaller child core-provider CPU request
 
-- The child installer moves 0.3.784 -> 0.3.788. Releases 0.3.786+ declare `spec.core-provider.resources` and
-  `spec.core-provider.chartInspector.resources`; 0.3.784 prunes them silently.
+- The child installer moves 0.3.784 -> 0.3.787. Releases 0.3.787+ declare `spec.core-provider.resources` and
+  `spec.core-provider.chartInspector.resources`; 0.3.784 prunes them silently. 0.3.787 is the version the demo parent runs.
 - The child's installer values now carry a top-level `core-provider` block (core-provider is a dependency of the installer, so it is
   not under `componentValues`) with `requests.cpu` for the controller and for the chart inspector, each
   `childKrateo.coreProvider.requests.cpu` / `childKrateo.coreProvider.chartInspector.requests.cpu` (default 250m). The tenant

@@ -294,9 +294,9 @@ childKrateo:
     # values.schema.json files no key this chart writes is removed or retyped (the 0.3.754 check above passes
     # unchanged). This version must have run on a parent platform before it is merged.
     #
-    # Bumped 0.3.784 -> 0.3.788: 0.3.786+ declare spec.core-provider.resources and
+    # Bumped 0.3.784 -> 0.3.787: 0.3.787 declares spec.core-provider.resources and
     # spec.core-provider.chartInspector.resources, which 0.3.784 prunes silently. See childKrateo.coreProvider below.
-    version: "0.3.788"
+    version: "0.3.787"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
   # 0.3.6: the SSO-federated build. The child-sso-federation chart bakes the
   # federation componentValues onto the Openstack CR at creation (DESIGN-A), so
