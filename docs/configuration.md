@@ -74,6 +74,7 @@ operators is platform-owned: change it in `chart/values.yaml` and release the bl
 | `childKrateo.installer.repo` | `oci://ghcr.io/krateo-platformops/charts` | the SAME installer lineage as the parent platform. |
 | `childKrateo.installer.version` | see `chart/values.yaml` | must match the parent platform's installer, and **must be ≥ 0.3.25** — the release where `.Values.components` began honouring `registerOnly`/`tier` for a pinned component (before it, only version was read and the catalog registration was silently ignored). |
 | `childKrateo.snowplow.requests.cpu` | `250m` | the CPU request of the child's snowplow (it measured 0.04 to 0.08 CPU in use against the installer's 500m default). Platform-owned: a resource that sets `childKrateo.snowplow` is refused at admission. Memory (`1Gi`) and the limits (4 CPU, `8Gi`) are fixed in `templates/vcluster.yaml`. It changes the child's snowplow only. |
+| `childKrateo.coreProvider.cdcPool.pages.{workers, requests.memory, limits.memory}` | `16`, `832Mi`, `1344Mi` | sizes the child's "pages" CDC pool (`core-provider.cdc.pool.overrides.pages` in the child installer values) for when the portal page definitions join it; pool membership is set by the child installer's pins, not here. Memory only: CPU keeps the chart default. Platform-owned: a resource that sets `childKrateo.coreProvider` is refused at admission. |
 
 ### Catalog blueprints (registerOnly)
 
@@ -183,6 +184,7 @@ Names are derived, never chosen: `owner` is the host namespace `tenant-<owner>` 
 
 - a keycloak-config-kog `KeycloakGroup` `child:<owner>.<instance>:member`, top level (the `groups` mapper carries the bare name, no path);
 - a `KeycloakClient` `child-<owner>.<instance>`: public, authorization code only, PKCE `S256`, redirect URI exactly `https://<instance>.<domain>/auth?kind=oidc`, web origin `https://<instance>.<domain>`, an inline `groups` mapper (no full path) on the ID token, access token and userinfo;
+- a `KeycloakClientFlowBinding` `child-<owner>.<instance>-stepup` (keycloak-config-kog 0.19.0 or later): binds the realm's step-up browser flow, `parent-sso-step-up-flow-alias`, to that client (`type: browser`), so a child user asking for `acr=gold` gets the OTP level. It is rendered with the client, never separately, and the client itself declares no scopes and no authentication-flow overrides, so the realm's default `acr` scope stays. Like the client it carries no deletion policy of its own and goes with the child;
 - an identity-lifecycle `GroupMembership` adding user `<owner>` to that group, labelled `identity.krateo.io/user=<owner>`.
 
 The child gets an authn `OIDCConfig` `parent-sso` in its `krateo-system`, with no `clientSecret`, `allowedGroups: [child:<owner>.<instance>:member]` and the sign-in button text `spec.graphics.displayName` "Sign in with your Krateo account" (the `child-parent-sso` chart's `displayName` default; the blueprint passes none and there is no tenant-facing setting; icon and colours stay empty), from the `child-parent-sso` chart (released from this repository with the same tag), installed as the child's last init-helm entry. It is not an init manifest: vcluster applies those before any init-helm chart, when authn's CRD does not exist yet. Owner and instance are joined by `.`, which neither may contain (each must be a DNS label, so `team-dev` is fine): joined by `-`, owner `a` + instance `b-c` and owner `a-b` + instance `c` would give the same names; with `.` they give `child-a.b-c` and `child-a-b.c`. It requires `ingress-domain`, authn 0.36.0 or later in the child, and identity-lifecycle 0.2.0 or later on the parent, installed with `identityProvider.secretNamespaces` listing the namespace of `parent-sso-hook-secret` (`krateo-system`). identity-lifecycle reads Secrets only in the namespaces listed there, never cluster-wide, so without it every `GroupMembership` fails with `cannot get identity provider client secret` before reaching Keycloak. This blueprint cannot set another chart's values: the platform's install of identity-lifecycle must.
@@ -202,6 +204,7 @@ Step-up sign-in. The child's `OIDCConfig` also carries authn's `spec.stepUp` (`a
 | `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
 | `parent-sso-hook-secret-key` | the data key in that Secret. |
 | `parent-sso-step-up` | optional; `"true"` (the default) or `"false"`. Whether the child's OIDCConfig carries step-up settings (see below). Any other value fails the render. |
+| `parent-sso-step-up-flow-alias` | optional; alias of the parent realm's step-up browser flow, bound to every child's sign-in client. Default `krateo-portal-stepup`. Letters, digits, `.`, `_`, `-`. |
 
 Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
 
@@ -221,6 +224,8 @@ Break-glass admin. The child portal keeps its built-in `admin` basic-auth User, 
 - `sync.fromHost.secrets` is off by default, so no host Secret comes the other way either.
 
 To read the break-glass password, an operator needs access to the child's API. That access is itself cluster-admin of the child. Read it from inside the child: `kubectl get secret admin-password -n krateo-system -o jsonpath='{.data.password}' | base64 -d`, run against the child's API, never the host's. Then sign in to the child portal as `admin`. The host and the CR hold no copy to read.
+
+Agent gateway write tools. With agents on (`childKrateo.agents.enabled`) and parent SSO on, the child installer gets `componentValues.agentgateway-policies.toolWriters.groups: ["child:<owner>.<instance>:member"]`, so the child's members, who are its admins, may call the gateway's write tools. The group is the one the child's tokens carry. It needs child installer 0.3.800 or later (earlier installers prune the key silently) and agentgateway-policies 0.8.14 or later, so with `childKrateo.installer.version` below 0.3.800 the render fails with a message naming the version. With agents off or parent SSO off nothing is rendered and the guard never fires.
 
 With parent SSO off, nothing changes: `childAdmin.username` and `childAdmin.password` stay required (same errors), and the password seeds the child portal's built-in `admin`.
 
@@ -248,6 +253,7 @@ Both alerts select rows by `LogAttributes['tenant']`, the client key's `metadata
 | `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
 | `parent-sso-hook-secret-key` | the data key in that Secret. |
 | `parent-sso-step-up` | optional; `"true"` (the default) or `"false"`. Whether the child's OIDCConfig carries step-up settings (see below). Any other value fails the render. |
+| `parent-sso-step-up-flow-alias` | optional; alias of the parent realm's step-up browser flow, bound to every child's sign-in client. Default `krateo-portal-stepup`. Letters, digits, `.`, `_`, `-`. |
 
 Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
 

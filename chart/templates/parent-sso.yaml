@@ -10,6 +10,10 @@ Rendered in the instance's host namespace, next to the Vcluster, so deleting the
 SelfserviceKrateo removes the client, the group and the membership with the child.
   - KeycloakGroup  child:<owner>.<instance>:member, the only group the child admits
                    (the child OIDCConfig's allowedGroups).
+  - KeycloakClientFlowBinding child-<owner>.<instance>-stepup: binds the parent realm's step-up browser
+                   flow (parent-sso-step-up-flow-alias) to that client, so a child user asking for
+                   acr=gold gets the OTP level. Needs keycloak-config-kog 0.19.0+. Sets no scopes and no
+                   authenticationFlowBindingOverrides on the client: one writer per key.
   - KeycloakClient child-<owner>.<instance>: PUBLIC (no secret exists to leak), authorization
                    code only, PKCE S256, redirect URI exactly the child authn's. The inline groups
                    mapper puts the group in the ID token, where authn reads groups from.
@@ -72,6 +76,21 @@ spec:
         "id.token.claim": "true"
         "access.token.claim": "true"
         "userinfo.token.claim": "true"
+---
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakClientFlowBinding
+metadata:
+  name: {{ printf "%s-stepup" $sso.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  configurationRef:
+    name: {{ $sso.clientConfiguration | quote }}
+    namespace: krateo-system
+  realm: {{ $sso.realm | quote }}
+  clientId: {{ $sso.clientId | quote }}
+  type: browser
+  flowAlias: {{ $sso.stepUpFlowAlias | quote }}
 ---
 apiVersion: identity.krateo.io/v1alpha1
 kind: GroupMembership

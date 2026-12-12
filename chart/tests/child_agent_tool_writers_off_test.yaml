@@ -1,0 +1,53 @@
+# Parent SSO off: the child's agent gateway gets no toolWriters (no member group exists) and the installer-version guard never fires,
+# so a render at the main pin 0.3.792 is unchanged.
+suite: the child agent gateway without parent SSO has no write-tool grant
+templates:
+  - templates/ingress.yaml
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.domain: cmp.example.test
+  childKrateo.ingress.clusterIssuer: issuer
+  # The installer is helm[0] of the Vcluster only without the federation releases ahead of it.
+  childKrateo.ssoFederation.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: agents on, parent SSO off - no toolWriters and no guard, even at 0.3.792
+    set:
+      childKrateo.agents.enabled: true
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'toolWriters'

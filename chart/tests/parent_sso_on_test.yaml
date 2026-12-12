@@ -48,10 +48,10 @@ kubernetesProvider:
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
 tests:
-  - it: renders a group, a client and a membership in the instance's namespace
+  - it: renders a group, a client, its step-up flow binding and a membership in the instance's namespace
     template: templates/parent-sso.yaml
     asserts:
-      - hasDocuments: {count: 3}
+      - hasDocuments: {count: 4}
       - equal: {path: metadata.namespace, value: tenant-acme}
 
   - it: names the group after the namespace's owner and the instance
@@ -91,6 +91,30 @@ tests:
       - equal: {path: spec.attributes, value: {"pkce.code.challenge.method": "S256"}}
       - equal: {path: spec.redirectUris, value: ["https://dev.cmp.example.test/auth?kind=oidc"]}
       - equal: {path: spec.webOrigins, value: ["https://dev.cmp.example.test"]}
+
+  - it: binds the step-up flow to the client, with the client's own configuration, realm and clientId
+    template: templates/parent-sso.yaml
+    documentSelector: {path: kind, value: KeycloakClientFlowBinding}
+    asserts:
+      - equal: {path: apiVersion, value: keycloak.ogen.krateo.io/v1}
+      - equal: {path: metadata.name, value: child-acme.dev-stepup}
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal:
+          path: spec
+          value:
+            configurationRef: {name: keycloak-admin, namespace: krateo-system}
+            realm: krateo
+            clientId: child-acme.dev
+            type: browser
+            flowAlias: krateo-portal-stepup
+      - notExists: {path: metadata.annotations}
+
+  - it: leaves the client's flow overrides and scopes undeclared
+    template: templates/parent-sso.yaml
+    documentSelector: {path: kind, value: KeycloakClient}
+    asserts:
+      - notExists: {path: spec.authenticationFlowBindingOverrides}
+      - notExists: {path: spec.defaultClientScopes}
 
   - it: puts the groups claim in the ID token, the access token and userinfo, without the path
     template: templates/parent-sso.yaml

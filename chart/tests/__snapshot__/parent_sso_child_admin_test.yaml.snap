@@ -784,3 +784,30 @@ has no password anywhere in the rendered output (every document of every templat
     metadata:
       name: auth-config
       namespace: tenant-acme
+  27: |
+    apiVersion: v1
+    data:
+      auth-config.yaml: |
+        apiVersion: apiserver.config.k8s.io/v1beta1
+        kind: AuthenticationConfiguration
+        jwt:
+          - issuer:
+              url: https://keycloak.dev.cmp.example.test/realms/krateo
+              audiences:
+                - kubernetes
+            claimMappings:
+              username:
+                claim: preferred_username
+                prefix: "oidc:"
+              groups:
+                claim: groups
+                prefix: "oidc:"
+              extra:
+                - key: "cmp.krateo.io/acr"
+                  valueExpression: "has(claims.acr) ? claims.acr : 'none'"
+                - key: "cmp.krateo.io/auth_time"
+                  valueExpression: "has(claims.auth_time) ? string(int(claims.auth_time)) : '0'"
+    kind: ConfigMap
+    metadata:
+      name: auth-config
+      namespace: tenant-acme

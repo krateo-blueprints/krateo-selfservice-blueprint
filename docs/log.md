@@ -18,6 +18,30 @@ Curated history; release notes live in GitHub Releases.
   `OIDCConfig` `parent-sso`; disabled, the output is byte-identical to before. The main chart passes only `stepUp.enabled: false`,
   when the platform key `parent-sso-step-up` (optional, default `"true"`) is `"false"`; tenants cannot choose it.
 
+## 2026-12-12 — step-up flow bound to each child's sign-in client
+
+- With parent SSO on, each child now also gets a `KeycloakClientFlowBinding` `child-<owner>.<instance>-stepup` next to its `KeycloakClient`
+  (same configuration, realm and clientId; `type: browser`), binding the parent realm's step-up flow so a child user asking for `acr=gold`
+  gets the OTP level. The flow alias is the optional platform key `parent-sso-step-up-flow-alias`, default `krateo-portal-stepup`; like every
+  parent-SSO setting it is platform-owned, so the closed schema takes no CR value for it. It needs keycloak-config-kog 0.19.0 or later.
+  The client sets neither `authenticationFlowBindingOverrides` nor `defaultClientScopes`. Deletion mirrors the client: the binding carries no deletion policy of its own and
+  goes with the instance's namespace.
+
+## 2026-12-12 — the agent gateway's write tools go to the child's members
+
+- With agents and parent SSO on, the child installer gets `agentgateway-policies.toolWriters.groups` set to the child's member group
+  (`child:<owner>.<instance>:member`), the group its tokens carry. The key needs installer 0.3.800+ and agentgateway-policies 0.8.14+:
+  an installer pin below 0.3.800 now fails the render instead of being pruned silently. The installer pin is not moved here; the
+  grant renders once the pin is 0.3.800 or later. With agents off or parent SSO off the output is unchanged.
+
+## 2026-12-12 — child installer 0.3.802 (children catch-up)
+
+- The child installer moves 0.3.792 -> 0.3.802, the parent installer tag, so children catch up with the parent in one release together
+  with the pages CDC pool override. Measured on the two values.schema.json files: 0.3.802 is a superset, adding keys only (see the
+  schema diff in the pull request); nothing removed or retyped. Per tag: 0.3.793 portal and frontend pins, 0.3.794 keycloak-config-kog,
+  0.3.795 observability 0.1.102, 0.3.796 keycloak theme, 0.3.797-0.3.801 further component pins, 0.3.802 agentgateway-controller and
+  agentgateway-policies 0.8.14 plus core-provider and core-provider-crds 2.13.171.
+
 ## 2026-12-12 — child installer 0.3.792
 
 - The child installer moves 0.3.791 -> 0.3.792, the parent installer tag. values.yaml and values.schema.json are identical; only the
