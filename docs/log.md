@@ -11,6 +11,12 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-12 — child installer 0.3.790
+
+- The child installer moves 0.3.787 -> 0.3.790, the parent installer tag, so every child runs the installer the parent runs. The
+  installer's values.schema.json differs only by an added optional keycloak `emailActionsClient` block; nothing this chart writes
+  is removed, retyped or newly required. The rest of the release is component pin bumps.
+
 ## 2026-12-12 — child installer 0.3.787 and a smaller child core-provider CPU request
 
 - The child installer moves 0.3.784 -> 0.3.787. Releases 0.3.787+ declare `spec.core-provider.resources` and
