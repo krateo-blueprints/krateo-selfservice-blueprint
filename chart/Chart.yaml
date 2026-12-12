@@ -43,3 +43,6 @@ annotations:
   krateo.io/maturity: alpha
   krateo.io/display-name: Self-Service Krateo
   krateoSupportedVersion: ">= 2.5.1"
+  # The file (relative to the package root) core-provider renders the chart with as user values, to record its images.
+  # instanceName has no default, so a render with the defaults alone fails.
+  krateo.io/render-values: render-values.yaml

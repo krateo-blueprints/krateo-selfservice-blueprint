@@ -1,0 +1,7 @@
+# Preview values for rendering this chart without a SelfserviceKrateo CR: core-provider reads them through the
+# Chart.yaml annotation krateo.io/render-values to record the chart's images. They are schema-valid, carry no
+# secret (the password is a literal placeholder, never used to sign in) and are not defaults: instanceName stays required.
+instanceName: render-preview
+childAdmin:
+  username: render-preview
+  password: preview-not-a-secret

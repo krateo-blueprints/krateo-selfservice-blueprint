@@ -66,6 +66,8 @@ idempotent. This applies to the four `contract-fixture-*` charts. Test fixtures 
 
 Version 0.2.87 was skipped: the release image gate refused `fixture-invalid-defaults` (its defaults fail its schema, so it did not render) and nothing was published. The chart now ships `ci/render-values.yaml` for the gate, kept out of the package.
 
+The root chart (`chart/`) also ships `render-values.yaml`, named by the `krateo.io/render-values` annotation in its `Chart.yaml`. core-provider renders the chart with that file as user values (as `helm template -f` would, still validated by `values.schema.json`) to record the chart's images, because `instanceName` is required and has no default, so a render with the defaults alone fails. The file holds only a preview `instanceName` and a placeholder child admin, no secret, and is separate from `ci/render-values.yaml` (which stays out of the package). `hack/check-render-values.sh`, run by the lint workflow, packages the chart and refuses when the annotation is missing, names a file the package lacks, or the file does not render, or when the defaults alone render.
+
 ## Steps
 
 ```console

@@ -164,6 +164,11 @@ jobs:
       - name: Packages carry no CI-only files or unstamped placeholder (hack/check-package-contents.sh)
         run: bash hack/check-package-contents.sh
 
+      # Gating. The root chart's krateo.io/render-values annotation names a file the package must carry, that must render
+      # (schema-valid) and without which the chart must still refuse to render (instanceName has no default).
+      - name: The render-values annotation points to a packaged, schema-valid file (hack/check-render-values.sh)
+        run: bash hack/check-render-values.sh
+
       # selfservice-status reads the Vcluster composition at a static version (read-set enumeration needs one), and
       # chart/templates/vcluster.yaml emits it at a literal. They are released together and must be equal.
       - name: selfservice-status and the Vcluster emit the same composition version (hack/check-vcluster-version.sh)
