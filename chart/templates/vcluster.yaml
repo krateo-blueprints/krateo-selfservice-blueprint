@@ -148,6 +148,16 @@ GONE under vcluster's syncer.
      one public address per child beside the tenant edge. The chart's own typed overlay flips it with no second Gateway
      (gateway.internalDataPlane does the same flip but adds a second Gateway with a LoadBalancer and needs a platform listener). */}}
 {{-   $modelRouteYaml = printf "%s\n  agentgateway-policies:\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP" $modelRouteYaml -}}
+{{/* toolWriters.groups: the agent gateway's write tools are granted to the child's members, who are its admins. The child's tokens
+     carry exactly the group parent SSO builds (selfservice-krateo.parentSSO), so the grant exists only with parent SSO on. Needs
+     installer 0.3.800+ (it declares the key; an older one prunes it silently) and agentgateway-policies 0.8.14+, so an older
+     installer pin refuses the render instead of dropping the grant. */}}
+{{-   if $parentSSO -}}
+{{-     if semverCompare "<0.3.800-0" $ck.installer.version -}}
+{{-       fail (printf "childKrateo.installer.version %s is below 0.3.800: with agents and parent SSO on, the child installer must declare agentgateway-policies.toolWriters.groups, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." $ck.installer.version) -}}
+{{-     end -}}
+{{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml (list $parentSSO.group | toJson) -}}
+{{-   end -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
 {{-   end -}}
@@ -231,9 +241,14 @@ GONE under vcluster's syncer.
 {{/* The child core-provider's CPU requests (childKrateo.coreProvider.*, platform-owned): the controller and the chart inspector.
      Installer 0.3.786+ declares spec.core-provider.resources and .chartInspector.resources; core-provider is a dependency of the
      installer, so these sit at the top level of the values, not under componentValues. Requests.cpu only: memory and limits keep
-     the chart defaults. */}}
+     the chart defaults. The "pages" CDC pool (childKrateo.coreProvider.cdcPool.pages) merges into the same core-provider key:
+     a second one would silently drop one of the two. */}}
 {{- $coreProviderCPU := ((($ck.coreProvider | default dict).requests | default dict).cpu | default "250m") -}}
 {{- $inspectorCPU := (((($ck.coreProvider | default dict).chartInspector | default dict).requests | default dict).cpu | default "250m") -}}
+{{- $pages := (($ck.coreProvider | default dict).cdcPool | default dict).pages | default dict -}}
+{{- $pagesWorkers := int ($pages.workers | default 16) -}}
+{{- $pagesMemReq := (($pages.requests | default dict).memory | default "832Mi") -}}
+{{- $pagesMemLim := (($pages.limits | default dict).memory | default "1344Mi") -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -303,6 +318,16 @@ core-provider:
     resources:
       requests:
         cpu: %s
+  cdc:
+    pool:
+      overrides:
+        pages:
+          workers: %d
+          resources:
+            requests:
+              memory: %s
+            limits:
+              memory: %s
 componentValues:
   # Child mode (see the components entry above). The installer's schema prunes an undeclared
   # key silently, so the keys here must all be declared there.
@@ -350,7 +375,7 @@ componentValues:
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   $rolloutComponents
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
-  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU
+  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $pagesWorkers $pagesMemReq $pagesMemLim
   $telemetryGatewayValues
   $snowplowCPU
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}

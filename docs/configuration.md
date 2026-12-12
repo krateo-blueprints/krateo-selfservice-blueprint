@@ -74,6 +74,7 @@ operators is platform-owned: change it in `chart/values.yaml` and release the bl
 | `childKrateo.installer.repo` | `oci://ghcr.io/krateo-platformops/charts` | the SAME installer lineage as the parent platform. |
 | `childKrateo.installer.version` | see `chart/values.yaml` | must match the parent platform's installer, and **must be ≥ 0.3.25** — the release where `.Values.components` began honouring `registerOnly`/`tier` for a pinned component (before it, only version was read and the catalog registration was silently ignored). |
 | `childKrateo.snowplow.requests.cpu` | `250m` | the CPU request of the child's snowplow (it measured 0.04 to 0.08 CPU in use against the installer's 500m default). Platform-owned: a resource that sets `childKrateo.snowplow` is refused at admission. Memory (`1Gi`) and the limits (4 CPU, `8Gi`) are fixed in `templates/vcluster.yaml`. It changes the child's snowplow only. |
+| `childKrateo.coreProvider.cdcPool.pages.{workers, requests.memory, limits.memory}` | `16`, `832Mi`, `1344Mi` | sizes the child's "pages" CDC pool (`core-provider.cdc.pool.overrides.pages` in the child installer values) for when the portal page definitions join it; pool membership is set by the child installer's pins, not here. Memory only: CPU keeps the chart default. Platform-owned: a resource that sets `childKrateo.coreProvider` is refused at admission. |
 
 ### Catalog blueprints (registerOnly)
 
@@ -220,6 +221,8 @@ Break-glass admin. The child portal keeps its built-in `admin` basic-auth User, 
 - `sync.fromHost.secrets` is off by default, so no host Secret comes the other way either.
 
 To read the break-glass password, an operator needs access to the child's API. That access is itself cluster-admin of the child. Read it from inside the child: `kubectl get secret admin-password -n krateo-system -o jsonpath='{.data.password}' | base64 -d`, run against the child's API, never the host's. Then sign in to the child portal as `admin`. The host and the CR hold no copy to read.
+
+Agent gateway write tools. With agents on (`childKrateo.agents.enabled`) and parent SSO on, the child installer gets `componentValues.agentgateway-policies.toolWriters.groups: ["child:<owner>.<instance>:member"]`, so the child's members, who are its admins, may call the gateway's write tools. The group is the one the child's tokens carry. It needs child installer 0.3.800 or later (earlier installers prune the key silently) and agentgateway-policies 0.8.14 or later, so with `childKrateo.installer.version` below 0.3.800 the render fails with a message naming the version. With agents off or parent SSO off nothing is rendered and the guard never fires.
 
 With parent SSO off, nothing changes: `childAdmin.username` and `childAdmin.password` stay required (same errors), and the password seeds the child portal's built-in `admin`.
 
