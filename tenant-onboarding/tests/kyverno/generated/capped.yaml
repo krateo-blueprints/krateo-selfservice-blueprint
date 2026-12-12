@@ -83,11 +83,11 @@ kind: ResourceQuota
 metadata:
   name: tenant-quota
   annotations:
-    krateo.io/etcd-surge: 'child1: cpu 100000m read, 2250m granted; memory 107374182400 read, 335544320 granted (CAPPED)'
+    krateo.io/etcd-surge: 'child1: cpu 100000m read, 2250m granted; memory 107374182400 read, 3288334336 granted (CAPPED)'
   namespace: tenant-capped
 spec:
   hard:
     persistentvolumeclaims: '10'
     pods: '121'
     requests.cpu: 18250m
-    requests.memory: '26105348096'
+    requests.memory: '29058138112'

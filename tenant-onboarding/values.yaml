@@ -59,13 +59,13 @@ resourceQuota:
     enabled: true
     # The most ONE etcd child can add (cpu, memory), whatever its Deployment asks for: each child adds
     # min(what its control-plane pod requests, this). The control plane's own request is 2 CPU and
-    # 256Mi (selfservice chart, vcluster.controlPlane.statefulSet.resources.requests); the margin of
+    # 3Gi (selfservice chart, vcluster.controlPlane.statefulSet.resources.requests); the margin of
     # 250m and 64Mi covers a container with no request, which admission charges the LimitRange default
     # (50m, 64Mi), without letting anything near 1000 CPU through. Raise it with the control plane's
     # request: hack/kyverno-test.sh fails if this is lower than the selfservice chart's value.
     max:
       cpu: 2250m
-      memory: 320Mi
+      memory: 3136Mi
 
 kyvernoRbac:
   # Kyverno 1.19.2 reports a GeneratingPolicy ready only if its REPORTS controller can read the
