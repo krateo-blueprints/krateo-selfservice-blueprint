@@ -11,6 +11,12 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-12 — child installer 0.3.791
+
+- The child installer moves 0.3.790 -> 0.3.791, the parent installer tag. The installer's values.schema.json differs only by an
+  added optional `priorTrial` block; nothing this chart writes is removed, retyped or newly required. The rest of the release is
+  identity-lifecycle pin bumps and a step-up condition change.
+
 ## 2026-12-12 — child installer 0.3.790
 
 - The child installer moves 0.3.787 -> 0.3.790, the parent installer tag, so every child runs the installer the parent runs. The
