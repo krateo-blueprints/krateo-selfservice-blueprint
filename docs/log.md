@@ -17,6 +17,7 @@ Curated history; release notes live in GitHub Releases.
   (`child:<owner>.<instance>:member`), the group its tokens carry. The key needs installer 0.3.800+ and agentgateway-policies 0.8.14+:
   an installer pin below 0.3.800 now fails the render instead of being pruned silently. The installer pin is not moved here; the
   grant renders once the pin is 0.3.800 or later. With agents off or parent SSO off the output is unchanged.
+
 ## 2026-12-12 — child installer 0.3.802 (children catch-up)
 
 - The child installer moves 0.3.792 -> 0.3.802, the parent installer tag, so children catch up with the parent in one release together
