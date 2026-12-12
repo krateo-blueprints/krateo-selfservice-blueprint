@@ -11,6 +11,13 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-12 — the agent gateway's write tools go to the child's members
+
+- With agents and parent SSO on, the child installer gets `agentgateway-policies.toolWriters.groups` set to the child's member group
+  (`child:<owner>.<instance>:member`), the group its tokens carry. The key needs installer 0.3.800+ and agentgateway-policies 0.8.14+:
+  an installer pin below 0.3.800 now fails the render instead of being pruned silently. The installer pin is not moved here; the
+  grant renders once the pin is 0.3.800 or later. With agents off or parent SSO off the output is unchanged.
+
 ## 2026-12-12 — child installer 0.3.792
 
 - The child installer moves 0.3.791 -> 0.3.792, the parent installer tag. values.yaml and values.schema.json are identical; only the
