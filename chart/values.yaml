@@ -468,6 +468,17 @@ childKrateo:
     chartInspector:
       requests:
         cpu: 250m
+    # The child's "pages" CDC pool: one core-provider pool the portal page definitions join (membership is set by the
+    # child installer's pins, not here). One worker per member, memory only; CPU stays at the chart default. The request
+    # is the largest measured working set of the absorbed page controllers plus the pool's own p95; the limit is 1.5x
+    # that plus the summed maxima.
+    cdcPool:
+      pages:
+        workers: 16
+        requests:
+          memory: 832Mi
+        limits:
+          memory: 1344Mi
   # Blueprints an admin exposed through the blueprint-rollout chart (docs/blueprint-rollout.md): when
   # enabled, the child's component list gets one registerOnly catalog entry per blueprint whose stage
   # makes it visible to this tenant and whose onboarding record is consistent. Off by default, so the

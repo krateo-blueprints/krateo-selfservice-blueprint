@@ -74,6 +74,7 @@ operators is platform-owned: change it in `chart/values.yaml` and release the bl
 | `childKrateo.installer.repo` | `oci://ghcr.io/krateo-platformops/charts` | the SAME installer lineage as the parent platform. |
 | `childKrateo.installer.version` | see `chart/values.yaml` | must match the parent platform's installer, and **must be ≥ 0.3.25** — the release where `.Values.components` began honouring `registerOnly`/`tier` for a pinned component (before it, only version was read and the catalog registration was silently ignored). |
 | `childKrateo.snowplow.requests.cpu` | `250m` | the CPU request of the child's snowplow (it measured 0.04 to 0.08 CPU in use against the installer's 500m default). Platform-owned: a resource that sets `childKrateo.snowplow` is refused at admission. Memory (`1Gi`) and the limits (4 CPU, `8Gi`) are fixed in `templates/vcluster.yaml`. It changes the child's snowplow only. |
+| `childKrateo.coreProvider.cdcPool.pages.{workers, requests.memory, limits.memory}` | `16`, `832Mi`, `1344Mi` | sizes the child's "pages" CDC pool (`core-provider.cdc.pool.overrides.pages` in the child installer values) for when the portal page definitions join it; pool membership is set by the child installer's pins, not here. Memory only: CPU keeps the chart default. Platform-owned: a resource that sets `childKrateo.coreProvider` is refused at admission. |
 
 ### Catalog blueprints (registerOnly)
 
