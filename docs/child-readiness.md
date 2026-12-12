@@ -23,7 +23,7 @@ stage unchanged and gains two stages, so `.api` now carries three keys.
 
 | Stage | Reads | Produces |
 |---|---|---|
-| `portal` | the composition's portal HTTPRoute | unchanged: the HTTPRoute list the url, plan, expiresAt and urlLabel mappings read |
+| `portal` | the composition's portal HTTPRoute | unchanged: the HTTPRoute list the url, plan and expiresAt mappings read |
 | `vcluster` | `vclusters.composition.krateo.io/<vclusterCompositionVersion>` (default `v0-36-0`) in the composition's namespace, label `krateo.io/composition-id=<id>` | `{name}`: the vcluster Helm release name |
 | `childPods` | pods in the composition's namespace, label `vcluster.loft.sh/managed-by=<name>` (`dependsOn: vcluster`) | `{ready, components, message}` |
 
@@ -46,7 +46,7 @@ deadline.
 ## The entry the installer declares
 
 The CompositionDefinition's `statusDataTemplate` lives in the installer's component list, not here. It
-needs one more entry beside url, plan, expiresAt and urlLabel, and unlike those scalar entries it declares
+needs one more entry beside url, plan and expiresAt, and unlike those scalar entries it declares
 a `schema`:
 
 ```yaml
