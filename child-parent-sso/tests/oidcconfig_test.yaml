@@ -44,3 +44,50 @@ tests:
       allowedGroups: []
     asserts:
       - failedTemplate: {errorPattern: "allowedGroups is required"}
+  - it: asks for step-up by default, with authn's documented settings
+    asserts:
+      - equal:
+          path: spec.stepUp
+          value:
+            acrValues: [gold]
+            maxAge: 5m
+            sendMaxAge: true
+            ttl: 15m
+  - it: takes the step-up settings from values
+    set:
+      stepUp: {acrValues: [silver, gold], maxAge: 10m, sendMaxAge: false, ttl: 30m}
+    asserts:
+      - equal:
+          path: spec.stepUp
+          value:
+            acrValues: [silver, gold]
+            maxAge: 10m
+            sendMaxAge: false
+            ttl: 30m
+  - it: renders no stepUp at all when disabled, the rest unchanged
+    set:
+      stepUp: {enabled: false}
+    asserts:
+      - notExists: {path: spec.stepUp}
+      - equal: {path: spec.allowedGroups, value: ["child:acme.dev:member"]}
+      - matchSnapshot: {}
+  - it: refuses an acr value with whitespace
+    set:
+      stepUp: {acrValues: ["a b"]}
+    asserts:
+      - failedTemplate: {errorPattern: "acrValues"}
+  - it: refuses an empty acrValues list
+    set:
+      stepUp: {acrValues: []}
+    asserts:
+      - failedTemplate: {errorPattern: "acrValues"}
+  - it: refuses a duration that is not a duration
+    set:
+      stepUp: {ttl: soon}
+    asserts:
+      - failedTemplate: {errorPattern: "ttl"}
+  - it: refuses an unknown step-up field (closed schema)
+    set:
+      stepUp: {clientSecret: x}
+    asserts:
+      - failedTemplate: {errorPattern: "clientSecret"}

@@ -1,0 +1,23 @@
+renders no stepUp at all when disabled, the rest unchanged:
+  1: |
+    apiVersion: oidc.authn.krateo.io/v1alpha1
+    kind: OIDCConfig
+    metadata:
+      labels:
+        app.kubernetes.io/instance: parent-sso
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: child-parent-sso
+      name: parent-sso
+      namespace: krateo-system
+    spec:
+      allowedGroups:
+        - child:acme.dev:member
+      clientID: child-acme.dev
+      discoveryURL: https://keycloak.cmp.example.test/realms/krateo/.well-known/openid-configuration
+      graphics:
+        backgroundColor: ""
+        displayName: Sign in with your Krateo account
+        icon: ""
+        textColor: ""
+      issuer: https://keycloak.cmp.example.test/realms/krateo
+      redirectURI: https://dev.cmp.example.test/auth?kind=oidc

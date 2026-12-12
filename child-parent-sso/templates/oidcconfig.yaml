@@ -36,3 +36,16 @@ spec:
     icon: ""
     backgroundColor: ""
     textColor: ""
+  {{- with .Values.stepUp }}
+  {{- if .enabled }}
+  {{- /* authn's spec.stepUp: acrValues, maxAge, sendMaxAge, ttl. Each is a closed, typed value. */}}
+  stepUp:
+    acrValues:
+      {{- range .acrValues }}
+      - {{ . | quote }}
+      {{- end }}
+    maxAge: {{ .maxAge | quote }}
+    sendMaxAge: {{ .sendMaxAge }}
+    ttl: {{ .ttl | quote }}
+  {{- end }}
+  {{- end }}

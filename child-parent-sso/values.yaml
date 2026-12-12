@@ -16,3 +16,20 @@ adminGroups: []
 # The text on the child portal's sign-in button for the parent Keycloak (OIDCConfig
 # spec.graphics.displayName). The default applies; selfservice-krateo does not set it.
 displayName: "Sign in with your Krateo account"
+# Step-up sign-in (OIDCConfig spec.stepUp, authn POST /oidc/stepup): a login that proves a higher
+# level of assurance (an ID token acr from acrValues, authenticated at most maxAge ago) earns the
+# step-up credential. Public clients are supported: the child's login carries a PKCE verifier.
+# selfservice-krateo passes only enabled: false when the platform turns it off.
+stepUp:
+  # false renders the OIDCConfig with no spec.stepUp at all.
+  enabled: true
+  # The acr values accepted as proof of the higher level; each non-empty, no whitespace.
+  acrValues: [gold]
+  # How long ago the user may have authenticated (auth_time) for a step-up to be granted.
+  maxAge: 5m
+  # Whether the step-up request carries max_age=maxAge, making the IdP re-authenticate fully
+  # when the last sign-in is older.
+  sendMaxAge: true
+  # Requested lifetime of the step-up credential, never renewed. The Kubernetes CSR API's
+  # minimum is 10m; authn refuses a shorter one.
+  ttl: 15m
