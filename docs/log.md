@@ -16,6 +16,16 @@ Curated history; release notes live in GitHub Releases.
 - The child installer moves 0.3.791 -> 0.3.792, the parent installer tag. values.yaml and values.schema.json are identical; only the
   frontend, frontend-crd and builder-gate component pins move (1.8.201 -> 1.8.202). Nothing this chart writes is affected.
 
+## 2026-12-12 — LLM budget alerts follow the broker's access-log contract
+
+- `llm-budget-<instanceName>` and `llm-unpriced-<instanceName>` now read the LLM broker's final access-log rows: `ServiceName`
+  `krateo-gateway`, `ScopeName` `agentgateway.access`, selected by `LogAttributes['tenant']` (the key's `metadata.tenant`, the instance
+  name). They used to select by `LogAttributes['owner']`, which put a user's whole spend into every one of that user's instances' alerts.
+  The budget sums `toFloat64OrNull(cost_usd)` over rows with `cost_status = 'priced'`; the unpriced alert counts rows whose `cost_status`
+  is not `priced` and that carry input tokens. The default service-name list is now `krateo-gateway` only. A namespace without the
+  `krateo.io/tenant-user` label no longer blocks the render, since the alerts no longer read the owner. Limits still fail closed. The
+  alerts stay quiet until the broker's access-log export is on the deployment.
+
 ## 2026-12-12 — child installer 0.3.791
 
 - The child installer moves 0.3.790 -> 0.3.791, the parent installer tag. The installer's values.schema.json differs only by an

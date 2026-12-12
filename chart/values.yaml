@@ -387,8 +387,6 @@ childKrateo:
     # platform the key llm-gateway-service-names of selfservice-platform applies (tenants author this CR).
     budgetAlert:
       gatewayServiceNames:
-        - krateo-agent-gateway
-        - krateo-agent-gateway-platform
         - krateo-gateway
     # The authoring-agent gates the child's builder-gate chart installs, one per entry (each needs
     # `name` and a non-empty `builders` list). Rendered into the child installer's

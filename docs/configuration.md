@@ -148,7 +148,7 @@ Some settings belong to the platform, not to a tenant: the domain, the certifica
 |---|---|
 | `ingress-domain`, `cluster-issuer`, `gateway-class` | `childKrateo.ingress.domain`, `.clusterIssuer`, `.gatewayClassName` |
 | `llm-gateway-url` | `childKrateo.agents.llmGatewayUrl` |
-| `llm-gateway-service-names` | the gateway service names the budget alerts select, comma-separated (default `krateo-agent-gateway,krateo-agent-gateway-platform,krateo-gateway`). Each must match `^[a-z0-9-]{1,63}$`. |
+| `llm-gateway-service-names` | the gateway service names the budget alerts select, comma-separated (default `krateo-gateway`). Each must match `^[a-z0-9-]{1,63}$`. |
 | `agents-enabled` | `childKrateo.agents.enabled` (`"true"` / `"false"`) |
 | `sso-federation` | `childKrateo.ssoFederation.enabled` (`"true"` / `"false"`) |
 | `registry-pull-secret` | `childKrateo.agents.registryPull.secretName` |
@@ -227,7 +227,52 @@ Moving an existing tenant to parent SSO: remove `childAdmin.password` from its S
 
 When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders two alert-provider `Alert`s in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own alerts. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
 
-- `llm-budget-<instanceName>` sums, over one day, `LogAttributes['cost_usd']` of the agentgateway OTLP access log (ClickHouse `otel_logs`, `ServiceName IN ('krateo-agent-gateway', 'krateo-agent-gateway-platform', 'krateo-gateway')`, `ScopeName = 'agentgateway.access'`) for the tenant's owner. It fires at or above the limit. The two service names are the gateway doors (agent calls and public requests served by the edge gateway), so a tenant's cost counts whichever one it came through. On a platform the list is the `llm-gateway-service-names` key below, never the CR; a standalone install sets `childKrateo.agents.budgetAlert.gatewayServiceNames` (an empty list means the default). The same list applies to `llm-unpriced-<instanceName>`. There was no earlier single-name value to keep working. It is a one-day notification per plan, a different signal from the credit cap's enforcement.
+- `llm-budget-<instanceName>` sums, over one day, `toFloat64OrNull(LogAttributes['cost_usd'])` of the platform LLM broker's access log (ClickHouse `otel_logs`, `ServiceName IN ('krateo-gateway')`, `ScopeName = 'agentgateway.access'`) over the instance's priced rows, those with `LogAttributes['cost_status'] = 'priced'`. It fires at or above the limit. On a platform the service-name list is the `llm-gateway-service-names` key below, never the CR; a standalone install sets `childKrateo.agents.budgetAlert.gatewayServiceNames` (an empty list means the default). The same list applies to `llm-unpriced-<instanceName>`. It is a one-day notification per plan, a different signal from the credit cap's enforcement.
+- `llm-unpriced-<instanceName>` fires on the first LLM call of the instance in the day whose `cost_status` is anything but `priced` (`unpriced`, `missing`, or absent) and that carries input tokens (`gen_ai.usage.input_tokens` greater than 0). The broker sets no `cost_usd` on a row it could not price (for example a model missing from its cost catalog), and an unpriced call is never free. Such a call adds nothing to the budget sum, and the credit cap reads the showback ledger, so neither would show the gap. A request refused before the model carries no tokens and counts in neither alert.
+
+Both alerts select rows by `LogAttributes['tenant']`, the client key's `metadata.tenant`, which is the instance name (the key Secret `<instanceName>-llm-client-key` is named by it, so it is unique). They do not select by `LogAttributes['owner']`: one user can run several instances, each with its own alert and limit, and summing by owner would put the user's whole spend into every one of those alerts. The instance name is written into the filter by this release from a validated DNS label, never from a log row. These alerts need the broker's access-log export; until it is on a deployment they stay quiet. Each Alert describes itself in `spec.description`.
+
+| ConfigMap key | Meaning |
+|---|---|
+| `parent-sso-enabled` | `"true"` turns it on; absent or `"false"` leaves it off. Any other value fails the render. |
+| `parent-sso-issuer` | the parent realm's public issuer, `https://…/realms/<realm>`; the child discovers its endpoints from it. |
+| `parent-sso-realm` | the realm the client and group are created in. |
+| `parent-sso-client-configuration` | name of the `KeycloakClientConfiguration` in `krateo-system` the client uses. |
+| `parent-sso-group-configuration` | name of the `KeycloakGroupConfiguration` in `krateo-system` the group uses. |
+| `parent-sso-hook-url` | Keycloak base URL the identity-lifecycle controller calls for the membership. |
+| `parent-sso-hook-realm` | the realm of that controller's client and of the tenant's user. |
+| `parent-sso-hook-client-id` | identity-lifecycle's own service-account client (realm-management `view-users`, `manage-users`), separate from keycloak-config-kog's. |
+| `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
+| `parent-sso-hook-secret-key` | the data key in that Secret. |
+
+Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
+
+### Tenants with parent SSO
+
+With parent SSO on, a tenant needs **no child admin password**: `instanceName` is the whole request, so a tenant created from the portal form stores no credential in its SelfserviceKrateo.
+
+- **Required:** `instanceName` only. `childAdmin` may be left out.
+- **Refused:** `childAdmin.password`. With parent SSO on, a CR that carries one fails to render with `childAdmin.password must not be set: parent SSO is on, …, and the child generates its own break-glass admin password inside the child`. Remove it from the CR. Anything that can read the CR could read the password there, and the child generates its own.
+- **Optional:** `childAdmin.username` and `childAdmin.displayName`, kept for records. They hold no credential. The username still defaults `childKrateo.ssoFederation.demoUser`. When both are empty, the child gets no demo identity.
+
+How the child admin signs in. The owner opens `https://<instance>.<domain>` and signs in through the parent Keycloak, with the same account they use on the parent. The child authn admits only members of `child:<owner>.<instance>:member`, and identity-lifecycle adds the owner to that group. authn copies the ID token's `groups` into the identity it issues as they are, with no prefix. The `child-parent-sso` chart binds that exact group to `cluster-admin` with a `ClusterRoleBinding` `parent-sso-admins` **inside the child vcluster**. That is the same grant the child portal gives its built-in `admins` group. It never touches the parent: vcluster doesn't sync RBAC to the host, and tenants never get a parent ClusterRole. The binding ships in the same release as the `OIDCConfig`, so sign-in and admin rights arrive together.
+
+Break-glass admin. The child portal keeps its built-in `admin` basic-auth User, in group `admins`, which is bound to `cluster-admin` inside the child. The blueprint seeds no `admin-password` Secret, so the portal chart generates the password itself inside the child: `randAlphaNum 12` on its first render, reused from then on (`rbac.admin-rbac.yaml`, portal 1.8.95). The blueprint passes no `enableAdminUser` override. The password exists only in the child's Secret `admin-password`, in the portal's namespace (`krateo-system`). It is never written to the SelfserviceKrateo, and it is never on the parent.
+- vcluster doesn't sync that Secret to the host. With `sync.toHost.secrets.all: false` (the loft/vcluster 0.36 default, which this blueprint doesn't change), a virtual Secret goes to the host only when a synced object references it or it carries vcluster's sync annotation (`pkg/controllers/resources/secrets/to_host_syncer.go`, `isSecretUsed`).
+- No pod mounts `admin-password`: authn reads it through the `User`'s `passwordRef`.
+- `sync.fromHost.secrets` is off by default, so no host Secret comes the other way either.
+
+To read the break-glass password, an operator needs access to the child's API. That access is itself cluster-admin of the child. Read it from inside the child: `kubectl get secret admin-password -n krateo-system -o jsonpath='{.data.password}' | base64 -d`, run against the child's API, never the host's. Then sign in to the child portal as `admin`. The host and the CR hold no copy to read.
+
+With parent SSO off, nothing changes: `childAdmin.username` and `childAdmin.password` stay required (same errors), and the password seeds the child portal's built-in `admin`.
+
+Moving an existing tenant to parent SSO: remove `childAdmin.password` from its SelfserviceKrateo **before** the platform turns `parent-sso-enabled` on, or before the blueprint is upgraded on a platform that already has it on. Until then, the tenant's render fails with the message above.
+
+## Daily LLM budget alert
+
+When agents are enabled and the platform ConfigMap (`selfservice-platform`) holds a daily limit for the tenant's plan, the blueprint renders two alert-provider `Alert`s in the broker namespace (`krateo-system`), next to the platform's other alerts. Tenants hold no rights there, so they cannot edit or delete their own alerts. One day is the longest window HyperDX alerts support. Needs alert-provider 0.2.51 or later.
+
+- `llm-budget-<instanceName>` sums, over one day, `LogAttributes['cost_usd']` of the agentgateway OTLP access log (ClickHouse `otel_logs`, `ServiceName IN ('krateo-gateway')`, `ScopeName = 'agentgateway.access'`) for the tenant's owner. It fires at or above the limit. The two service names are the gateway doors (agent calls and public requests served by the edge gateway), so a tenant's cost counts whichever one it came through. On a platform the list is the `llm-gateway-service-names` key below, never the CR; a standalone install sets `childKrateo.agents.budgetAlert.gatewayServiceNames` (an empty list means the default). The same list applies to `llm-unpriced-<instanceName>`. There was no earlier single-name value to keep working. It is a one-day notification per plan, a different signal from the credit cap's enforcement.
 - `llm-unpriced-<instanceName>` fires on the first LLM call of the owner in the day whose `cost_usd` is missing or `0`. The gateway sets no `cost_usd` for a call it could not price (for example a model missing from its cost catalog), and an absent or `0` cost means unpriced, never free. Such a call adds nothing to the budget sum, and the credit cap reads the showback ledger, so neither would show the gap.
 
 Both alerts count only rows whose `LogAttributes['owner']` equals the tenant user, the value of the tenant namespace's `krateo.io/tenant-user` label (the owner the gateway key and the usage ledger use, so the budget agrees with them), and that are real LLM completions (the row carries `gen_ai.usage.input_tokens`). The owner is read from that namespace label at render time, never from a CR value; a namespace without the label is refused at render time, because an alert filtering on an empty owner would never fire. Several instances of one owner share that owner's spend. Each Alert describes itself in `spec.description`.
@@ -240,7 +285,7 @@ The plan is resolved exactly as for the gateway key's credit bucket (`selfservic
 
 A limit of `0` is refused: the alert compares `sum >= threshold`, so `0` would fire for every tenant on every evaluation, spend or not.
 
-**Query cost.** Each alert filters on `ServiceName` (which prunes) and then matches `Body LIKE '%tenant="<instanceName>"%'`, which cannot use an index and scans every gateway log line of the day. The cost grows with gateway traffic times the number of tenants. Negligible at a handful of tenants; when onboarding many, check the alert evaluation load on ClickHouse.
+**Query cost.** Each alert filters on `ServiceName` and `ScopeName` and then on map lookups in `LogAttributes`, which scan the gateway rows of the day. The cost grows with gateway traffic times the number of tenants. Negligible at a handful of tenants; when onboarding many, check the alert evaluation load on ClickHouse.
 
 **The LLM client key** (`childKrateo.agents.clientKey`) can be left empty. When agents are enabled, the blueprint generates 48 random characters on the first render. It keeps them in the Secret `<instanceName>-llm-client` in the tenant's namespace and reuses them on every later render. The tenant holds the raw key (child + their namespace); the parent keeps only its hash. A value set in the CR is used as given by a standalone install only; on a platform it is ignored and the key is always generated.
 
