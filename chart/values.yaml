@@ -100,13 +100,18 @@ vcluster:
       # before it reached the limit. 2 makes the scheduler place it where 2 cores are free. The tenant
       # quota counts requests, so this is 1.8 CPU of a tenant's 14 (a child with agents then requests
       # about 12.7, still room for an upgrade's surge).
+      #
+      # Memory: the working set of a running child's control plane measured about 2.8 GiB at the 95th
+      # percentile, so a 256Mi request let the scheduler place it on a node with no room for that and the
+      # limit of 4Gi left little headroom. The request is 3Gi and the limit 5Gi. Platform-owned like the
+      # rest of this block: set here, never per composition.
       resources:
         requests:
           cpu: "2"
-          memory: 256Mi
+          memory: 3Gi
         limits:
           cpu: "6"
-          memory: 4Gi
+          memory: 5Gi
     # The store of a child whose datastore is etcd: one etcd member that vcluster's chart deploys beside
     # the control plane (which then is a Deployment with no disk). templates/vcluster.yaml sets enabled,
     # from the CR's datastore and from what the namespace already holds: never set it here, because a

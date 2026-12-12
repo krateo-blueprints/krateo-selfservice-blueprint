@@ -10,9 +10,10 @@ set:
   childAdmin.username: a
   childAdmin.password: p
 tests:
-  - it: limits the control plane at 6 CPU and 4Gi, requesting 2 CPU and 256Mi
+  - it: limits the control plane at 6 CPU and 5Gi, requesting 2 CPU and 3Gi
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - equal: {path: spec.controlPlane.statefulSet.resources.limits.cpu, value: "6"}
-      - equal: {path: spec.controlPlane.statefulSet.resources.limits.memory, value: 4Gi}
+      - equal: {path: spec.controlPlane.statefulSet.resources.limits.memory, value: 5Gi}
       - equal: {path: spec.controlPlane.statefulSet.resources.requests.cpu, value: "2"}
+      - equal: {path: spec.controlPlane.statefulSet.resources.requests.memory, value: 3Gi}

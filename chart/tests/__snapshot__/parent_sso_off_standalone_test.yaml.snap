@@ -51,10 +51,10 @@ renders the Vcluster as before:
           resources:
             limits:
               cpu: "6"
-              memory: 4Gi
+              memory: 5Gi
             requests:
               cpu: "2"
-              memory: 256Mi
+              memory: 3Gi
       experimental:
         deploy:
           vcluster:

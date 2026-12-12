@@ -139,8 +139,8 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
 - **How much.** One pod per etcd child, sized by reading the control-plane Deployment's own pod
   template: the larger of the sum of its containers' requests and its largest init container, with a
   container that sets no request charged the LimitRange default. Each child then adds the smaller of
-  that and `resourceQuota.etcdSurge.max` (default 2250m CPU and 320Mi: the control plane's own 2 CPU
-  and 256Mi plus 250m and 64Mi, which covers a container with no request being charged the
+  that and `resourceQuota.etcdSurge.max` (default 2250m CPU and 3136Mi: the control plane's own 2 CPU
+  and 3Gi plus 250m and 64Mi, which covers a container with no request being charged the
   `limitRange.defaultRequest` 50m and 64Mi). The cap bounds what any one child can add, whatever its
   Deployment says. `requests.cpu`, `requests.memory` and `pods` grow; `persistentvolumeclaims` does not
   (the surge pod has no disk). `hack/kyverno-test.sh` fails if the cap is below the selfservice chart's

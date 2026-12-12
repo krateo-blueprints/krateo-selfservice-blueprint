@@ -40,7 +40,7 @@ loft/vcluster 0.36 chart values. **Platform-owned:** a SelfserviceKrateo CR that
 
 | key | default | effect |
 |---|---|---|
-| `vcluster.controlPlane.statefulSet.resources` | 200m/256Mi → 4/4Gi | bounds the control-plane pod so tenants are quota-bounded (the quota counts requests). The limits leave room for an installer upgrade: at 1 CPU an upgrade stalls for an hour, and the control plane still uses all 4 CPU at rest, because its datastore is kine on SQLite. |
+| `vcluster.controlPlane.statefulSet.resources` | 2 CPU/3Gi → 6 CPU/5Gi | bounds the control-plane pod so tenants are quota-bounded (the quota counts requests). The limits leave room for an installer upgrade: at 1 CPU an upgrade stalls for an hour, and the control plane still uses all 4 CPU at rest, because its datastore is kine on SQLite. |
 | `vcluster.sync.fromHost.nodes.enabled` | `true` | pull real host node objects into the virtual cluster so the child scheduler sees real capacity (a full nested Krateo needs ~35–40 pods). |
 | `vcluster.sync.fromHost.nodes.selector.all` | `true` | sync all host nodes. |
 
