@@ -11,6 +11,13 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-12 — step-up sign-in for the child's parent SSO
+
+- The `child-parent-sso` chart has a new `stepUp` value (`enabled`, `acrValues`, `maxAge`, `sendMaxAge`, `ttl`; the fields of authn's
+  `OIDCStepUp`), closed and typed in its schema. Enabled by default (`[gold]`, 5m, true, 15m), it renders `spec.stepUp` on the child's
+  `OIDCConfig` `parent-sso`; disabled, the output is byte-identical to before. The main chart passes only `stepUp.enabled: false`,
+  when the platform key `parent-sso-step-up` (optional, default `"true"`) is `"false"`; tenants cannot choose it.
+
 ## 2026-12-12 — child installer 0.3.792
 
 - The child installer moves 0.3.791 -> 0.3.792, the parent installer tag. values.yaml and values.schema.json are identical; only the

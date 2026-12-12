@@ -187,6 +187,8 @@ Names are derived, never chosen: `owner` is the host namespace `tenant-<owner>` 
 
 The child gets an authn `OIDCConfig` `parent-sso` in its `krateo-system`, with no `clientSecret`, `allowedGroups: [child:<owner>.<instance>:member]` and the sign-in button text `spec.graphics.displayName` "Sign in with your Krateo account" (the `child-parent-sso` chart's `displayName` default; the blueprint passes none and there is no tenant-facing setting; icon and colours stay empty), from the `child-parent-sso` chart (released from this repository with the same tag), installed as the child's last init-helm entry. It is not an init manifest: vcluster applies those before any init-helm chart, when authn's CRD does not exist yet. Owner and instance are joined by `.`, which neither may contain (each must be a DNS label, so `team-dev` is fine): joined by `-`, owner `a` + instance `b-c` and owner `a-b` + instance `c` would give the same names; with `.` they give `child-a.b-c` and `child-a-b.c`. It requires `ingress-domain`, authn 0.36.0 or later in the child, and identity-lifecycle 0.2.0 or later on the parent, installed with `identityProvider.secretNamespaces` listing the namespace of `parent-sso-hook-secret` (`krateo-system`). identity-lifecycle reads Secrets only in the namespaces listed there, never cluster-wide, so without it every `GroupMembership` fails with `cannot get identity provider client secret` before reaching Keycloak. This blueprint cannot set another chart's values: the platform's install of identity-lifecycle must.
 
+Step-up sign-in. The child's `OIDCConfig` also carries authn's `spec.stepUp` (`acrValues: [gold]`, `maxAge: 5m`, `sendMaxAge: true`, `ttl: 15m`: the `child-parent-sso` chart's `stepUp` values, whose defaults apply), so a child user can obtain the step-up credential. The child client is public and its login carries a PKCE verifier, which authn accepts for step-up. The platform key `parent-sso-step-up: "false"` makes the blueprint pass `stepUp.enabled: false`, and the `OIDCConfig` is then rendered exactly as before. It is platform-owned like every parent-SSO setting; the closed schema takes no CR value for it. It needs an authn in the child that serves `spec.stepUp` with `sendMaxAge`, and the parent realm must be able to prove the `acr` value (the step-up browser flow bound to the client).
+
 | ConfigMap key | Meaning |
 |---|---|
 | `parent-sso-enabled` | `"true"` turns it on; absent or `"false"` leaves it off. Any other value fails the render. |
@@ -199,6 +201,7 @@ The child gets an authn `OIDCConfig` `parent-sso` in its `krateo-system`, with n
 | `parent-sso-hook-client-id` | identity-lifecycle's own service-account client (realm-management `view-users`, `manage-users`), separate from keycloak-config-kog's. |
 | `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
 | `parent-sso-hook-secret-key` | the data key in that Secret. |
+| `parent-sso-step-up` | optional; `"true"` (the default) or `"false"`. Whether the child's OIDCConfig carries step-up settings (see below). Any other value fails the render. |
 
 Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
 
@@ -244,6 +247,7 @@ Both alerts select rows by `LogAttributes['tenant']`, the client key's `metadata
 | `parent-sso-hook-client-id` | identity-lifecycle's own service-account client (realm-management `view-users`, `manage-users`), separate from keycloak-config-kog's. |
 | `parent-sso-hook-secret` | the Secret in `krateo-system` holding that client's secret. |
 | `parent-sso-hook-secret-key` | the data key in that Secret. |
+| `parent-sso-step-up` | optional; `"true"` (the default) or `"false"`. Whether the child's OIDCConfig carries step-up settings (see below). Any other value fails the render. |
 
 Every key is required once the switch is on; a missing or malformed one fails the render, naming it.
 

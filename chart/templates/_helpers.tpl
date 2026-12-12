@@ -407,6 +407,8 @@ an issuer of their choosing. Keys:
   parent-sso-issuer                the parent realm's public issuer URL (https, no trailing slash);
                                    the child authn reads <issuer>/.well-known/openid-configuration.
   parent-sso-realm                 the parent realm the client and group are created in.
+  parent-sso-step-up               OPTIONAL "true"/"false", default "true": the child's OIDCConfig carries the
+                                   step-up settings (child-parent-sso stepUp); "false" renders it without them.
   parent-sso-client-configuration  name of the KeycloakClientConfiguration in krateo-system.
   parent-sso-group-configuration   name of the KeycloakGroupConfiguration in krateo-system.
   The keycloak-config-kog Configurations above create the client and the group. Adding the tenant
@@ -417,7 +419,7 @@ an issuer of their choosing. Keys:
   parent-sso-hook-client-id        that client's id (realm-management view-users, manage-users).
   parent-sso-hook-secret           Secret in krateo-system holding that client's secret.
   parent-sso-hook-secret-key       data key in that Secret.
-All keys are required once the switch is on: nothing here falls back to a chart default.
+All other keys are required once the switch is on: nothing here falls back to a chart default.
 
 Names. owner is the host namespace without its tenant- prefix: the namespace is the only tenant
 identity this chart cannot be lied to about. group and clientId EMBED the owner, so a tenant that
@@ -482,6 +484,10 @@ Used by parent-sso.yaml (parent side) and vcluster.yaml (the child's OIDCConfig)
 {{-       fail (printf "krateo-system/selfservice-platform parent-sso-%s must be a Kubernetes object name, got %q" $k (index $get $k)) -}}
 {{-     end -}}
 {{-   end -}}
+{{-   $stepUp := include "selfservice-krateo.platformKey" (list $ $p "parent-sso-step-up") | default "true" | toString -}}
+{{-   if not (has $stepUp (list "true" "false")) -}}
+{{-     fail (printf "krateo-system/selfservice-platform parent-sso-step-up must be \"true\" or \"false\", got %q" $stepUp) -}}
+{{-   end -}}
 {{-   $portal := printf "https://%s.%s" $instance $domain -}}
 owner: {{ $owner | quote }}
 instance: {{ $instance | quote }}
@@ -499,6 +505,7 @@ hookRealm: {{ index $get "hook-realm" | quote }}
 hookClientID: {{ index $get "hook-client-id" | quote }}
 hookSecret: {{ index $get "hook-secret" | quote }}
 hookSecretKey: {{ index $get "hook-secret-key" | quote }}
+stepUp: {{ $stepUp | quote }}
 {{- end -}}
 {{- end -}}
 

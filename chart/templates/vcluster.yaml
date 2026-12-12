@@ -623,11 +623,18 @@ adminTokenSecret:
      never on the parent. The tenant's day-to-day admin; the portal's built-in `admin` is only
      the in-child break-glass account.
      Same release as the OIDCConfig, so it lands together with sign-in. */}}
+{{/* Step-up sign-in (platform key parent-sso-step-up, default on): child-parent-sso's own defaults
+     apply (acrValues [gold], maxAge 5m, sendMaxAge, ttl 15m). Only "off" is passed, so the values on
+     the default path are unchanged. */}}
 {{- if $parentSSO -}}
+{{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" (list $parentSSO.group) "adminGroups" (list $parentSSO.group) -}}
+{{-   if eq $parentSSO.stepUp "false" -}}
+{{-     $_ := set $ssoValues "stepUp" (dict "enabled" false) -}}
+{{-   end -}}
 {{-   $helm = append $helm (dict
         "chart" (dict "name" "child-parent-sso" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
         "release" (dict "name" "parent-sso" "namespace" $childNs)
-        "values" (dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" (list $parentSSO.group) "adminGroups" (list $parentSSO.group) | toYaml)
+        "values" ($ssoValues | toYaml)
         "timeout" "10m") -}}
 {{- end -}}
 {{- $deploy := dict "vcluster" (dict
