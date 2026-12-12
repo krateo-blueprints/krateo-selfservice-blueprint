@@ -11,6 +11,11 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-12 — child installer 0.3.792
+
+- The child installer moves 0.3.791 -> 0.3.792, the parent installer tag. values.yaml and values.schema.json are identical; only the
+  frontend, frontend-crd and builder-gate component pins move (1.8.201 -> 1.8.202). Nothing this chart writes is affected.
+
 ## 2026-12-12 — child installer 0.3.791
 
 - The child installer moves 0.3.790 -> 0.3.791, the parent installer tag. The installer's values.schema.json differs only by an
