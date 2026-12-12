@@ -30,7 +30,7 @@ tests:
     asserts:
       - equal:
           path: spec.experimental.deploy.vcluster.helm[0].chart.version
-          value: "0.3.784"
+          value: "0.3.787"
 
   - it: ships no GitHub credential in the child
     documentSelector: {path: kind, value: Vcluster}

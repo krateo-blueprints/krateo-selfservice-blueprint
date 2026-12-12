@@ -88,7 +88,7 @@ renders the Vcluster as before:
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.784
+                  version: 0.3.787
                 release:
                   name: installer
                   namespace: krateo-system
@@ -155,6 +155,14 @@ renders the Vcluster as before:
                     enabled: false
                   exposure:
                     type: Gateway
+                  core-provider:
+                    resources:
+                      requests:
+                        cpu: 250m
+                    chartInspector:
+                      resources:
+                        requests:
+                          cpu: 250m
                   componentValues:
                     # Child mode (see the components entry above). The installer's schema prunes an undeclared
                     # key silently, so the keys here must all be declared there.
