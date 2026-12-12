@@ -299,7 +299,10 @@ childKrateo:
     #
     # Bumped 0.3.787 -> 0.3.790 (the parent installer tag): between the two values.schema.json files the only change is an
     # added optional keycloak emailActionsClient block; no key this chart writes is removed, retyped or newly required.
-    version: "0.3.790"
+    #
+    # Bumped 0.3.790 -> 0.3.791 (the parent installer tag): between the two values.schema.json files the only change is an
+    # added optional priorTrial block; no key this chart writes is removed, retyped or newly required.
+    version: "0.3.791"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
   # 0.3.6: the SSO-federated build. The child-sso-federation chart bakes the
   # federation componentValues onto the Openstack CR at creation (DESIGN-A), so
