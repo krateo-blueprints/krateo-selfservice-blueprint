@@ -219,6 +219,8 @@ Break-glass admin. The child portal keeps its built-in `admin` basic-auth User, 
 
 To read the break-glass password, an operator needs access to the child's API. That access is itself cluster-admin of the child. Read it from inside the child: `kubectl get secret admin-password -n krateo-system -o jsonpath='{.data.password}' | base64 -d`, run against the child's API, never the host's. Then sign in to the child portal as `admin`. The host and the CR hold no copy to read.
 
+Agent gateway write tools. With agents on (`childKrateo.agents.enabled`) and parent SSO on, the child installer gets `componentValues.agentgateway-policies.toolWriters.groups: ["child:<owner>.<instance>:member"]`, so the child's members, who are its admins, may call the gateway's write tools. The group is the one the child's tokens carry. It needs child installer 0.3.800 or later (earlier installers prune the key silently) and agentgateway-policies 0.8.14 or later, so with `childKrateo.installer.version` below 0.3.800 the render fails with a message naming the version. With agents off or parent SSO off nothing is rendered and the guard never fires.
+
 With parent SSO off, nothing changes: `childAdmin.username` and `childAdmin.password` stay required (same errors), and the password seeds the child portal's built-in `admin`.
 
 Moving an existing tenant to parent SSO: remove `childAdmin.password` from its SelfserviceKrateo **before** the platform turns `parent-sso-enabled` on, or before the blueprint is upgraded on a platform that already has it on. Until then, the tenant's render fails with the message above.

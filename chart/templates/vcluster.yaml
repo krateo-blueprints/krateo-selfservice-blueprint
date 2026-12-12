@@ -148,6 +148,16 @@ GONE under vcluster's syncer.
      one public address per child beside the tenant edge. The chart's own typed overlay flips it with no second Gateway
      (gateway.internalDataPlane does the same flip but adds a second Gateway with a LoadBalancer and needs a platform listener). */}}
 {{-   $modelRouteYaml = printf "%s\n  agentgateway-policies:\n    llm:\n      enabled: false\n    guardrails:\n      enabled: false\n    gateway:\n      parameters:\n        service:\n          type: ClusterIP" $modelRouteYaml -}}
+{{/* toolWriters.groups: the agent gateway's write tools are granted to the child's members, who are its admins. The child's tokens
+     carry exactly the group parent SSO builds (selfservice-krateo.parentSSO), so the grant exists only with parent SSO on. Needs
+     installer 0.3.800+ (it declares the key; an older one prunes it silently) and agentgateway-policies 0.8.14+, so an older
+     installer pin refuses the render instead of dropping the grant. */}}
+{{-   if $parentSSO -}}
+{{-     if semverCompare "<0.3.800-0" $ck.installer.version -}}
+{{-       fail (printf "childKrateo.installer.version %s is below 0.3.800: with agents and parent SSO on, the child installer must declare agentgateway-policies.toolWriters.groups, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." $ck.installer.version) -}}
+{{-     end -}}
+{{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml (list $parentSSO.group | toJson) -}}
+{{-   end -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
 {{-   end -}}
