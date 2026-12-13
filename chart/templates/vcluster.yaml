@@ -732,14 +732,28 @@ adminTokenSecret:
 {{- if ($ck.blueprintRollout | default dict).enabled -}}
 {{-   $export := $spec.exportKubeConfig | default dict -}}
 {{-   $extra := $export.additionalSecrets | default list -}}
+{{-   $readerServerHost := printf "%s.%s.svc" (include "selfservice-krateo.clusterName" .) .Release.Namespace -}}
 {{-   $extra = append $extra (dict
         "name" "composition-images-reader"
         "namespace" .Release.Namespace
         "context" "composition-images-reader"
-        "server" (printf "https://%s.%s.svc:443" (include "selfservice-krateo.clusterName" .) .Release.Namespace)
+        "server" (printf "https://%s:443" $readerServerHost)
         "serviceAccount" (dict "name" "composition-reader" "namespace" $childNs)) -}}
 {{-   $_ := set $export "additionalSecrets" $extra -}}
 {{-   $_ := set $spec "exportKubeConfig" $export -}}
+{{/*   The parent verifies the child's certificate against the host of that server URL, and vcluster 0.36's serving
+       certificate carries the Service name and <name>.<namespace> but not the .svc forms (pkg/server/cert/cert.go
+       @v0.36.4: lines 224 and 242, nothing else names the Service), so the exported host is added through
+       controlPlane.proxy.extraSANs. Both come from $readerServerHost: they cannot diverge. */}}
+{{-   $cp := $spec.controlPlane | default dict -}}
+{{-   $proxy := $cp.proxy | default dict -}}
+{{-   $sans := $proxy.extraSANs | default list -}}
+{{-   if not (has $readerServerHost $sans) -}}
+{{-     $sans = append $sans $readerServerHost -}}
+{{-   end -}}
+{{-   $_ := set $proxy "extraSANs" $sans -}}
+{{-   $_ := set $cp "proxy" $proxy -}}
+{{-   $_ := set $spec "controlPlane" $cp -}}
 {{- end -}}
 {{/* Child sleep (childKrateo.sleep): passed straight through to the Vcluster CR's spec.sleep (loft/vcluster
      0.36 `sleep`). Unset (default) renders no `sleep` key, so an existing tenant's CR is unchanged. */}}

@@ -219,3 +219,9 @@ tests:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "kind: Secret\\ntype: kubernetes\\.io/service-account-token"
+  - it: the exported reader server host is a SAN of the child's certificate
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - contains:
+          path: spec.controlPlane.proxy.extraSANs
+          content: acme.tenant-acme.svc

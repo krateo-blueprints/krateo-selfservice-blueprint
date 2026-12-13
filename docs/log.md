@@ -11,6 +11,16 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-13 — the exported reader's host is a certificate SAN
+
+- The reader kubeconfig's server is `https://<name>.<host-ns>.svc:443` and the parent verifies TLS against that host. vcluster 0.36.4's
+  serving certificate (the one the Service's 443 reaches, via 8443) carries `kubernetes.default*`, `localhost`, `127.0.0.1`, the Service
+  name, `<name>.<host-ns>`, the Service ClusterIP, pod IPs and `controlPlane.proxy.extraSANs` (`pkg/server/cert/cert.go` @v0.36.4,
+  lines 54-60, 224, 242), but not the `.svc` forms. `controlPlane.proxy.extraSANs` now lists that host, built from the same value as the server.
+- Existing children get the SAN when their vcluster rolls: the new value changes the StatefulSet's config and the syncer restarts. The
+  certificate is regenerated on start and every 2s thereafter whenever a wanted SAN is missing (`sansChanged`, cert.go:107, 367;
+  `Run`, syncer.go), so no manual restart is needed beyond the roll.
+
 ## 2026-12-13 — child installer 0.3.806
 
 - The child installer moves 0.3.804 -> 0.3.806, the parent installer tag. Measured on the two values.schema.json files: nothing this
