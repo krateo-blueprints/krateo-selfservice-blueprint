@@ -231,6 +231,11 @@ jobs:
       # node the installer's main declares, per-entry validationActions included, with the global one absent.
       - name: gated actions satisfy the installer's schema
         run: bash hack/check-child-gated-actions-schema.sh
+      # Authoritative. The schema as core-provider compiles it into the CRD: no default at or under a property a CEL rule
+      # `!has(self.X)` forbids (defaults apply before CEL, so every write would be refused), and no type/properties/items/
+      # additionalProperties inside anyOf/oneOf/allOf/not (the generator drops the junctor). Two planted controls must fail.
+      - name: values.schema.json survives CRD generation
+        run: bash hack/check-schema-crd-safe.sh
 
 
       # Authoritative. tenant-onboarding's GeneratingPolicy, as rendered, against the kyverno CLI of

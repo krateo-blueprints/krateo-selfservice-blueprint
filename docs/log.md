@@ -25,6 +25,14 @@ Curated history; release notes live in GitHub Releases.
   release). The path `status.platformImages.digests` is fixed, not a value. `platformAnchorRbac` follows the new
   group and resource (Role and RoleBinding in the anchor namespace, never a ClusterRole).
 
+## 2026-12-13 — schema defaults no longer trip platform-owned CEL rules
+
+0.2.129 declared `childKrateo.platformStatus.enabled` with `default: true`. The API server applies structural defaults before CEL, and the generated CRD gives the parent a default too, so every write of a SelfserviceKrateo with `spec.childKrateo` was refused by `!has(self.platformStatus)` and migration from 0.2.128 failed. The default is removed from the schema; the effective default stays `childKrateo.platformStatus.enabled: true` in values.yaml, merged by Helm, so the status page is still on by default. The same audit over the whole schema found no other default under a forbidden property.
+
+`childKrateo.gatedActions.entryValidationActions` carried a typed `anyOf` that the CRD generator cannot express (the platform reported SchemaFullyEnforced=False and dropped it). It is now `maxItems: 2`, the item enum, and a CEL rule on the array accepting exactly the same set: empty, [Deny], [Audit], [Warn], [Audit, Warn]. The template also refuses any other combination, because Helm does not evaluate CEL.
+
+`hack/check-schema-crd-safe.sh` (lint workflow) now fails on both classes, with planted controls. The repository has no CRD generator, so there is no live admission check; the static check is what guards this.
+
 ## 2026-12-13 — per-tenant keys for child-sso-federation
 
 - child-sso-federation now requires `mfa.username`, `mfa.adminGroup` and `openstack.project` and has no defaults (the old defaults were one fixed persona that every tenant child received).

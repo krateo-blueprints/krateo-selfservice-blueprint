@@ -475,7 +475,7 @@
           "additionalProperties": false,
           "description": "The child portal's Platform status page (child-platform-status chart, docs/child-platform-status.md): the child Krateo installer's version and Ready condition and the compositions that are not Ready, read inside the child. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
           "properties": {
-            "enabled": {"type": "boolean", "default": true, "description": "Default true. On, the child gets the child-platform-status chart as its own last init-helm entry, retried until the portal's widget CRDs exist."}
+            "enabled": {"type": "boolean", "description": "Default true (chart values.yaml; the schema carries no default, which would materialise this platform-owned node and trip its own admission rule). On, the child gets the child-platform-status chart as its own last init-helm entry, retried until the portal's widget CRDs exist."}
           }
         },
         "gatedActions": {
@@ -489,9 +489,13 @@
             "entryValidationActions": {
               "type": "array",
               "description": "Roll-out mode written on EVERY entry of actions as its own validationActions; the global validationActions of the child's node is never set, so the installer default [Deny] applies to its built-in entry. Exactly four combinations are accepted: [Deny], [Audit], [Warn], [Audit, Warn]. ORDER MATTERS: [Warn, Audit] is rejected; [Deny, Warn] is refused because the apiserver refuses it at admission time. Empty (or null in the values, which helm drops): entries carry no key and inherit [Deny].",
+              "maxItems": 2,
               "items": {"type": "string", "enum": ["Deny", "Audit", "Warn"]},
-              "anyOf": [
-                {"enum": [[], ["Deny"], ["Audit"], ["Warn"], ["Audit", "Warn"]]}
+              "x-kubernetes-validations": [
+                {
+                  "rule": "self.size() == 0 || self == ['Deny'] || self == ['Audit'] || self == ['Warn'] || self == ['Audit', 'Warn']",
+                  "message": "entryValidationActions must be empty, [Deny], [Audit], [Warn] or [Audit, Warn], in that order."
+                }
               ]
             },
             "actions": {
