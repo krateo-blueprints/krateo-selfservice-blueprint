@@ -55,7 +55,7 @@ wait_for() { # description, tries, command...
 cp -R "$here/chart" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"; rm -f "$work/chart/Chart.yaml.bak"
 base=(--set instanceName=acme --set childAdmin.username=a --set childAdmin.password=render-only
-      --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only)
+      --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only --set childKrateo.ssoFederation.openstackProject=render-only --set childKrateo.ssoFederation.adminGroup=render-only)
 helm template acme "$work/chart" "${base[@]}" > "$work/off.yaml"
 helm template acme "$work/chart" "${base[@]}" --set childKrateo.serviceDesk.enabled=true \
   --set childKrateo.serviceDesk.oauthClientId=krateo-acme-public > "$work/on.yaml"

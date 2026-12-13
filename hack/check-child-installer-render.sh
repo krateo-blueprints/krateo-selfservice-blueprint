@@ -37,7 +37,7 @@ values() {
     --set childKrateo.ssoFederation.enabled=false)
   [ "$2" = true ] && args+=(--set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test
     --set childKrateo.agents.clientKey=render-only-placeholder)
-  [ "$3" = true ] && args+=(--set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only)
+  [ "$3" = true ] && args+=(--set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only --set childKrateo.ssoFederation.openstackProject=render-only --set childKrateo.ssoFederation.adminGroup=render-only)
   helm template ci "$stamped" -s templates/vcluster.yaml "${args[@]}" > "$tmp/$1.vcluster.yaml"
   python3 -I - "$tmp/$1.vcluster.yaml" "$tmp/$1.values.yaml" <<'PY'
 import sys, yaml
