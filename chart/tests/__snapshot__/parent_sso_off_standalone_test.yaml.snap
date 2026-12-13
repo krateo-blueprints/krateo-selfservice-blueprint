@@ -223,7 +223,7 @@ renders the Vcluster as before:
               - chart:
                   name: child-sso-federation
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.20
+                  version: 0.1.22
                 release:
                   name: sso-federation
                   namespace: krateo-system
@@ -241,22 +241,16 @@ renders the Vcluster as before:
                   keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
                   tenantUser:
                     username: a
-                  # Old name, read by child-sso-federation 0.1.20 only. The release after it REFUSES demoUser, so drop this line in the same PR as the pin bump.
-                  demoUser: a
                   mfa:
                     enabled: true
                     username: "a"
                     adminGroup: "dev-admins"
-                    # Old name, read by child-sso-federation 0.1.20. Remove with the pin bump to the release that reads mfa.username.
-                    demoUser: "a"
                   openstack:
                     project: "dev"
-                    # Old name, read by child-sso-federation 0.1.20. Remove with the pin bump to the release that reads openstack.project.
-                    demoProject: "dev"
               - chart:
                   name: child-sso-identity
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.20
+                  version: 0.1.22
                 release:
                   name: sso-identity
                   namespace: krateo-system
