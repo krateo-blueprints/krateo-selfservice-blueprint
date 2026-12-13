@@ -167,7 +167,7 @@ tests:
 
 ---
 # The CR is hostile and sets the flag and no platform key does (the schema refuses that at admission,
-# hack/cel-refusal-proof.sh; here it is the template that must not honour it).
+# hack/crdgen-live.sh; here it is the template that must not honour it).
 suite: a platform ignores a CR that turns the telemetry gateway on
 templates:
   - templates/vcluster.yaml
