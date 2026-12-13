@@ -118,9 +118,13 @@ check "fleet: images come from live pods' container and init container imageIDs,
   "$(fj fleet-mixed '.images | length')" '9'
 check "fleet: images of a pod without managed-by, a terminating, Succeeded or Failed pod never appear" \
   "$(fj fleet-mixed '[.images[] | select(test("evil/img|frontend@sha256:7|job@|dead@"))] | length')" '0'
-check "fleet: per-composition breakdown is grouped by the preserved composition-id, sorted, with its own sorted images" \
-  "$(fj fleet-mixed '[.byComposition[] | [.compositionId, .namespace, (.images | length)]]')" \
-  '[["00000000-0000-0000-0000-000000000009","apps",1],["11111111-1111-1111-1111-111111111111","apps",3]]'
+check "fleet: per-composition breakdown is grouped by the preserved composition-id, sorted, with its kind, group and own sorted images" \
+  "$(fj fleet-mixed '[.byComposition[] | [.compositionId, .group, .kind, .namespace, (.images | length)]]')" \
+  '[["00000000-0000-0000-0000-000000000009","composition.krateo.io","Db","apps",1],["11111111-1111-1111-1111-111111111111","composition.krateo.io","Web","apps",3]]'
+check "fleet: a pod with no kind or group label gives empty strings, never null" \
+  "$(echo '{"childFleet":{"items":[{"metadata":{"labels":{"vcluster.loft.sh/managed-by":"a","krateo.io/composition-id":"c"}},"status":{"phase":"Running"}}]}}' | jq -c "$fleet_filter" | jq -c '.byComposition[0] | [.group, .kind]')" '["",""]'
+check "fleet: the key order of a by-composition entry is fixed" \
+  "$(fj fleet-mixed '.byComposition[0] | keys_unsorted')" '["compositionId","group","kind","namespace","images"]'
 check "fleet: a pod without managed-by never joins a composition, even with a composition-id" \
   "$(fj fleet-mixed '[.byComposition[].compositionId] | index("99999999-9999-9999-9999-999999999999")')" 'null'
 check "fleet: the same pods in another order give byte-identical output" "$(fleet fleet-mixed)" "$(fleet fleet-mixed-shuffled)"

@@ -26,6 +26,9 @@ Curated history; release notes live in GitHub Releases.
   The pod read is granted by core-provider as a Role in the composition's namespace; nothing is rendered here for it. Child-etcd-only facts (the child
   Installer's version and conditions, compositions with healthy pods and a CR that is not Ready) are not visible from the host and stay in the in-child
   page. See [child-composition-status](./child-composition-status.md).
+- `runningImagesByComposition` entries are `{compositionId, group, kind, namespace, images}`: the blueprint contract's pod-template labels grow
+  `krateo.io/composition-kind` and `krateo.io/composition-group` (from Krateo's injected `global.compositionKind` and `global.compositionGroup`, `| default ""`, never
+  `required`), checked by a second `pod-identity` validation and by `hack/check-pod-identity-required.sh`. A consumer maps a claim to a blueprint by kind.
 
 ## 2026-12-13 — child platform status page on by default
 

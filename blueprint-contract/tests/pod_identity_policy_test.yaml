@@ -88,3 +88,15 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "kinds")].expression
           pattern: "resource\\.List\\('v1', 'namespaces', ''\\)"
+
+  - it: also compares the pod template's composition kind and group with the workload's labels, with its own message
+    asserts:
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: "variables\\.podKind == variables\\.compositionKind"
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: "variables\\.compositionGroup == '' \\|\\| variables\\.podGroup == variables\\.compositionGroup"
+      - matchRegex:
+          path: spec.validations[1].messageExpression
+          pattern: "global\\.compositionKind and global\\.compositionGroup, defaulting to empty, never required"

@@ -5,7 +5,7 @@
 # templates of this repository's charts, and proves the refusal with a planted file.
 # Run from the repository root.
 set -euo pipefail
-pattern='required[^}]*compositionId|compositionId[^}]*\|[^}]*required'
+pattern='required[^}]*composition(Id|Kind|Group)|composition(Id|Kind|Group)[^}]*\|[^}]*required'
 scan() { grep -rnE --include='*.yaml' --include='*.tpl' --include='*.yml' "$pattern" "$@" || true; }
 found="$(scan */templates)"
 if [ -n "$found" ]; then
@@ -17,8 +17,10 @@ fi
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/c" && printf '%s\n' \
   'a: {{ required "x" .Values.global.compositionId }}' \
-  'b: {{ .Values.global.compositionId | required "x" }}' > "$tmp/c/bad.yaml"
-printf '%s\n' 'c: {{ .Values.global.compositionId | default "" | quote }}' > "$tmp/c/good.yaml"
-[ "$(scan "$tmp/c/bad.yaml" | wc -l | tr -d ' ')" = 2 ] || { echo "::error::the control did not find both planted required forms"; exit 1; }
+  'b: {{ .Values.global.compositionId | required "x" }}' \
+  'c: {{ required "x" .Values.global.compositionKind }}' \
+  'd: {{ .Values.global.compositionGroup | required "x" }}' > "$tmp/c/bad.yaml"
+printf '%s\n' 'c: {{ .Values.global.compositionId | default "" | quote }}' 'd: {{ .Values.global.compositionKind | default "" | quote }}' > "$tmp/c/good.yaml"
+[ "$(scan "$tmp/c/bad.yaml" | wc -l | tr -d ' ')" = 4 ] || { echo "::error::the control did not find all four planted required forms"; exit 1; }
 [ -z "$(scan "$tmp/c/good.yaml")" ] || { echo "::error::the control refused the allowed form"; exit 1; }
-echo "ok: no chart template requires global.compositionId"
+echo "ok: no chart template requires global.compositionId, compositionKind or compositionGroup"

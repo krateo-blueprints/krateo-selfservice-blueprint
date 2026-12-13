@@ -93,7 +93,11 @@
   "version-cd": "blueprint-contract: the record names chart version 1.0.0, not the 2.0.0 this CompositionDefinition installs.",
   "url-split": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs.",
   "pod-identity-absent": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-id equal to the composition UID (11111111-2222-3333-4444-555555555555), now absent. Set it in the chart to the value of global.compositionId, defaulting to empty, never required.",
-  "pod-identity-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-id equal to the composition UID (11111111-2222-3333-4444-555555555555), now 99999999-2222-3333-4444-555555555555. Set it in the chart to the value of global.compositionId, defaulting to empty, never required."
+  "pod-identity-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-id equal to the composition UID (11111111-2222-3333-4444-555555555555), now 99999999-2222-3333-4444-555555555555. Set it in the chart to the value of global.compositionId, defaulting to empty, never required.",
+  "pod-identity-kind-absent": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind absent and group composition.krateo.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
+  "pod-identity-kind-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Other and group composition.krateo.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
+  "pod-identity-group-absent": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Web and group absent. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
+  "pod-identity-group-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Web and group other.example.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required."
  },
  "cases": [
   {
@@ -765,6 +769,41 @@
    "result": "skip",
    "kind": null,
    "podLabel": null
+  },
+  {
+   "name": "pod-identity: the pod template has no composition-kind label",
+   "policy": "podidentity",
+   "result": "fail",
+   "msg": "pod-identity-kind-absent",
+   "podKind": null
+  },
+  {
+   "name": "pod-identity: the pod template carries another composition's kind",
+   "policy": "podidentity",
+   "result": "fail",
+   "msg": "pod-identity-kind-other",
+   "podKind": "Other"
+  },
+  {
+   "name": "pod-identity: the pod template has no composition-group label",
+   "policy": "podidentity",
+   "result": "fail",
+   "msg": "pod-identity-group-absent",
+   "podGroup": null
+  },
+  {
+   "name": "pod-identity: the pod template carries another composition group",
+   "policy": "podidentity",
+   "result": "fail",
+   "msg": "pod-identity-group-other",
+   "podGroup": "other.example.io"
+  },
+  {
+   "name": "pod-identity: a workload with no composition-group label is judged on id and kind only",
+   "policy": "podidentity",
+   "result": "pass",
+   "group": null,
+   "podGroup": null
   }
  ]
 }

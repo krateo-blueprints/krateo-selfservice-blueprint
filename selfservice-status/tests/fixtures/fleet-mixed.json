@@ -249,7 +249,9 @@
       "helm.sh/chart": "web-1.0.0",
       "pod-template-hash": "abc",
       "vcluster.loft.sh/managed-by": "acme",
-      "krateo.io/composition-id": "11111111-1111-1111-1111-111111111111"
+      "krateo.io/composition-id": "11111111-1111-1111-1111-111111111111",
+      "krateo.io/composition-group": "composition.krateo.io",
+      "krateo.io/composition-kind": "Web"
      }
     },
     "status": {
@@ -300,7 +302,9 @@
       "helm.sh/chart": "web-1.0.0",
       "pod-template-hash": "abc",
       "vcluster.loft.sh/managed-by": "acme",
-      "krateo.io/composition-id": "11111111-1111-1111-1111-111111111111"
+      "krateo.io/composition-id": "11111111-1111-1111-1111-111111111111",
+      "krateo.io/composition-group": "composition.krateo.io",
+      "krateo.io/composition-kind": "Web"
      }
     },
     "status": {
@@ -341,7 +345,9 @@
       "helm.sh/chart": "db-1.0.0",
       "pod-template-hash": "abc",
       "vcluster.loft.sh/managed-by": "acme",
-      "krateo.io/composition-id": "00000000-0000-0000-0000-000000000009"
+      "krateo.io/composition-id": "00000000-0000-0000-0000-000000000009",
+      "krateo.io/composition-group": "composition.krateo.io",
+      "krateo.io/composition-kind": "Db"
      }
     },
     "status": {
@@ -374,7 +380,9 @@
       "helm.sh/chart": "web-1.0.0",
       "pod-template-hash": "abc",
       "vcluster.loft.sh/managed-by": "acme",
-      "krateo.io/composition-id": "11111111-1111-1111-1111-111111111111"
+      "krateo.io/composition-id": "11111111-1111-1111-1111-111111111111",
+      "krateo.io/composition-group": "composition.krateo.io",
+      "krateo.io/composition-kind": "Web"
      }
     },
     "status": {

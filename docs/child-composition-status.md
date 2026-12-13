@@ -41,7 +41,7 @@ Succeeded, and returns one object:
 
 ```
 { images:        [ "<imageID>", ... ]                       sorted, deduplicated, at most 64
-  byComposition: [ {compositionId, namespace, images}, ... ] sorted by compositionId, at most 64; images at most 16
+  byComposition: [ {compositionId, group, kind, namespace, images}, ... ] sorted by compositionId, at most 64; images at most 16
   platform: { total, ready, notReady,
               notReadyPods: [ {namespace, name, count, reason} ],  sorted by (namespace, name), at most 50
               versions: { "<app name>": "<version[,version]>" } } }   krateo-system pods that carry app.kubernetes.io/version
@@ -50,7 +50,12 @@ Succeeded, and returns one object:
 - `images` reads `status.containerStatuses` and `status.initContainerStatuses` `imageID` and keeps only values that
   end in a `sha256` digest, never the spec image. The list is the whole child: platform and tenant workloads.
 - `byComposition` groups the pods that carry the preserved `krateo.io/composition-id` label (the blueprint contract
-  puts it on every pod template) by that id. Pods without the label are in `images` only.
+  puts it on every pod template) by that id. `group` and `kind` are the composition's API group and Kind, from the
+  preserved `krateo.io/composition-group` and `krateo.io/composition-kind` pod-template labels (empty string when a pod
+  lacks them). The blueprint contract requires all three on the pod template, written from the values Krateo injects
+  (`global.compositionId`, `global.compositionGroup`, `global.compositionKind`, in plumbing `InjectGlobalValues`, v1.138.1),
+  with `| default "" | quote`, never `required`. A consumer maps a claim to a blueprint by `kind`. Pods without the
+  composition-id label are in `images` only.
 - `notReadyPods` groups the pods that are not Ready by inner namespace and `app.kubernetes.io/name` (falling back to
   `app`, then `(unlabelled)`). `reason` is, in order: a container's waiting or terminated reason (`CrashLoopBackOff`,
   `ImagePullBackOff`, `ContainerCreating`), the Ready condition's reason, an unscheduled pod's `PodScheduled` reason
@@ -96,6 +101,8 @@ statusDataTemplate:
         type: object
         properties:
           compositionId: {type: string}
+          group: {type: string}
+          kind: {type: string}
           namespace: {type: string}
           images: {type: array, maxItems: 16, items: {type: string}}
   - forPath: childPlatform

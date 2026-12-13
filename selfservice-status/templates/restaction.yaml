@@ -96,9 +96,13 @@ spec:
         | { images: ($live | map(digests[]) | unique | .[:64]),
             byComposition: ($live
               | map(select((.metadata.labels["krateo.io/composition-id"] // "") != "")
-                    | { compositionId: .metadata.labels["krateo.io/composition-id"], namespace: innerns, images: digests })
+                    | { compositionId: .metadata.labels["krateo.io/composition-id"], namespace: innerns,
+                        group: (.metadata.labels["krateo.io/composition-group"] // ""),
+                        kind: (.metadata.labels["krateo.io/composition-kind"] // ""), images: digests })
               | group_by(.compositionId)
               | map({ compositionId: .[0].compositionId,
+                      group: (map(.group) | map(select(. != "")) | unique | .[0] // ""),
+                      kind: (map(.kind) | map(select(. != "")) | unique | .[0] // ""),
                       namespace: (map(.namespace) | unique | .[0]),
                       images: (map(.images[]) | unique | .[:16]) })
               | .[:64]),
