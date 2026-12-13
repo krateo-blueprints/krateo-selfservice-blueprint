@@ -58,4 +58,4 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "\\n  - name: api\\n    kind: Api\\n    version: \"1\\.0\\.0\"\\n    tier: catalog\\n    registerOnly: true\\n    repo: oci://ghcr\\.io/example/charts\\n    chart: api\\nfeatures:"
+          pattern: "\\n  - name: api\\n    kind: Api\\n    version: \"1\\.0\\.0\"\\n    tier: catalog\\n    registerOnly: true\\n    repo: oci://ghcr\\.io/example/charts\\n    chart: api\\n    apiRef:\\n      name: composition-images\\n      namespace: krateo-system\\n    statusDataTemplate:\\n      - forPath: runningImages\\n        expression: '\\$\\{ \\.api\\.images \\}'\\n        schema:\\n          type: array\\n          maxItems: 64\\n          items:\\n            type: string\\nfeatures:"

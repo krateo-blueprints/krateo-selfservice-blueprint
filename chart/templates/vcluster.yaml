@@ -542,6 +542,11 @@ stringData:
 `
   $manifests $childNs $childPass -}}
 {{- end -}}
+{{/* The composition image RESTAction's companion: the read-only reader of the child's compositions, seeded only with
+     the blueprint rollout (docs/composition-images.md). Plain RBAC kinds, so they apply before any helm[] entry. */}}
+{{- if ($ck.blueprintRollout | default dict).enabled -}}
+{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.compositionReader" $childNs) -}}
+{{- end -}}
 {{/* USD credit view for the tenant (selfservice-krateo.creditView): why a 402, and until when. Seeded for
      standard tenants too, which have no trial expiry; the portal card keys on expiresAt, so a
      ConfigMap without it shows no countdown. Display-only, like the trial countdown. */}}
@@ -682,6 +687,16 @@ adminTokenSecret:
         "chart" (dict "name" "child-parent-sso" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
         "release" (dict "name" "parent-sso" "namespace" $childNs)
         "values" ($ssoValues | toYaml)
+        "timeout" "10m") -}}
+{{- end -}}
+{{/* composition-images: the RESTAction the catalog blueprints' apiRef names (docs/composition-images.md), only with the
+     blueprint rollout, the one thing that appends catalog CompositionDefinitions. Its own LAST helm[] entry, for the
+     reason the OIDCConfig above is: the RESTAction CRD appears once the child installer has installed snowplow, which is
+     itself a helm[] entry, so the entry is retried every 10s until it exists. Same chart repository and tag as this chart. */}}
+{{- if ($ck.blueprintRollout | default dict).enabled -}}
+{{-   $helm = append $helm (dict
+        "chart" (dict "name" "composition-images" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
+        "release" (dict "name" "composition-images" "namespace" $childNs)
         "timeout" "10m") -}}
 {{- end -}}
 {{- $deploy := dict "vcluster" (dict
