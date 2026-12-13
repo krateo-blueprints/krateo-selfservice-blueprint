@@ -98,6 +98,13 @@ IMSG = {
     "not-approved": "blueprint-images: {name}: a chart digest can be added only when it is the approved digest of the blueprint record: {names}.",
     "p-no-anchor": "blueprint-images: {name}: the platform anchor Pod krateo-system/installer is missing or reports no status.chartImages.chartDigest, so the platform image index cannot be written.",
     "p-wrong": "blueprint-images: {name}: a chart digest can be added only when it is the chart digest of Pod krateo-system/installer ({anchor}): {names}.",
+    "t-writer": "blueprint-images: {name}: only the blueprint image index writer can change an image index.",
+    "t-delete": "blueprint-images: {name}: a tenant image index cannot be deleted while its tenant exists.",
+    "t-keys": "blueprint-images: {name}: the only keys are blueprint names, and there is no binaryData.",
+    "t-images": "blueprint-images: {name}: the image digests of a blueprint are sha256:<64 hex digits> entries separated by commas, with no spaces.",
+    "t-key-removed": "blueprint-images: {name}: a blueprint cannot be removed from a tenant image index: {names}.",
+    "t-image-removed": "blueprint-images: {name}: image digests cannot be removed from a tenant image index: {names}.",
+    "t-unregistered": "blueprint-images: {name}: a tenant image index can name only a registered blueprint: {names}.",
     "p-meter": "blueprint-images: {name}: the platform image index is host-metered: metering must be host.",
 }
 defaults = spec["defaults"]
@@ -149,6 +156,12 @@ for c in spec["cases"]:
     if is_idx:
         ctx = [{"apiVersion": "v1", "kind": "Namespace", "metadata": dict(
             {"name": defaults["recordNamespace"]}, **({"deletionTimestamp": "2026-12-05T10:00:00Z"} if c.get("terminating") else {}))}]
+        # Tenant namespaces, for the tenant index's DELETE rule: labelled with the tenant's username, as the platform does.
+        for t in c.get("tenantNamespaces", []):
+            ctx.append({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "tenant-" + t, "labels": {"krateo.io/tenant-user": t}}})
+        for t in c.get("terminatingTenantNamespaces", []):
+            ctx.append({"apiVersion": "v1", "kind": "Namespace", "metadata": {
+                "name": "tenant-" + t, "labels": {"krateo.io/tenant-user": t}, "deletionTimestamp": "2026-12-05T10:00:00Z"}})
         for svc, dg in c.get("records", {"web": "sha256:" + "a" * 64}).items():
             rdata = {"approved.digest": dg} if dg else {"chart.url": "x"}
             if c.get("recordMetering") is not None:
