@@ -253,6 +253,11 @@ GONE under vcluster's syncer.
      empty node. On, componentValues.gatedActions carries enabled, readerGroup and the chart's list, each entry
      with the per-entry validationActions (childKrateo.gatedActions.entryValidationActions); the installer adds its own built-in entries in front of it. */}}
 {{- $ga := $ck.gatedActions | default dict -}}
+{{- /* The accepted combinations are enforced here, whether or not gating is on, and by the schema's CEL rule (a junctor cannot carry them in a CRD). */ -}}
+{{- $entryVA := $ga.entryValidationActions -}}
+{{- if and $entryVA (not (has $entryVA (list (list "Deny") (list "Audit") (list "Warn") (list "Audit" "Warn")))) -}}
+{{-   fail (printf "childKrateo.gatedActions.entryValidationActions must be empty, [Deny], [Audit], [Warn] or [Audit, Warn] in that order, got %v" $entryVA) -}}
+{{- end -}}
 {{- if $ga.enabled -}}
 {{-   if not $ga.readerGroup -}}
 {{-     fail "childKrateo.gatedActions.readerGroup is required while childKrateo.gatedActions.enabled is true: the child installer refuses to render without it." -}}
