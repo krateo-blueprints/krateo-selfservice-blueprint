@@ -189,6 +189,40 @@ Kyverno's reports controller, whichever comes first; never at the moment a descr
 interval is the reports controller's `backgroundScanInterval` in the Kyverno install (its default is one hour, not
 verified here), and the chart does not set it.
 
+## Pod identity
+
+The platform records which images a composition really runs by listing the pods whose pod template carries the label
+`krateo.io/composition-id` equal to the composition's UID (the `composition-images` RESTAction of the selfservice
+blueprint). Krateo's post-renderer stamps that label on every object a composition renders, but not on the pod template
+inside a workload, and the release name cannot stand in for it (it is the composition name plus a hash of the UID). So the
+blueprint contract has one more requirement, on the chart's templates:
+
+> every workload's pod template carries `krateo.io/composition-id: {{ .Values.global.compositionId | default "" | quote }}`
+
+`global.compositionId` is the composition's UID, injected into the values of every composition. Two rules for the chart:
+
+* Never `required`. The render that records a chart's images (`status.chartImages`) does not inject `global.*`; a `required`
+  stops that render and drops the chart from the image lock. Use `default ""` (and `global.compositionId: ""` in the
+  values when the schema closes `global`). `hack/check-pod-identity-required.sh` refuses the `required` form in this
+  repository's charts and proves it with a planted file.
+* The UID changes when a composition is recreated. That is intended: the label names the composition that ran.
+
+`krateo-blueprint-pod-identity` checks it, Audit by default, id `pod-identity`: a Deployment, StatefulSet, DaemonSet or Job
+that carries `krateo.io/composition-id` and `krateo.io/composition-kind` (what a composition rendered) whose Kind is the
+`status.kind` of a CompositionDefinition labelled `krateo.io/blueprint-contract=true`, must have the same
+`krateo.io/composition-id` in its pod template as on itself. The message is
+
+```text
+blueprint-contract[pod-identity]: the pod template of <name> must carry krateo.io/composition-id equal to the composition UID (<uid>), now <absent|value>. Set it in the chart to the value of global.compositionId, defaulting to empty, never required.
+```
+
+It reads CompositionDefinitions, which Kyverno already holds for the registration policy, so it is rendered under the same
+`record.enabled`, and switched by `podIdentity.enabled` and `podIdentity.validationActions`.
+
+**Known gap.** A pod that a workload controller outside the chart's templates creates (an operator, for example) does not
+carry the label and is not listed; its image is then attributed through the global index, or not at all. There is no
+namespace-wide fallback on purpose: it would let a tenant claim pods that are not its blueprint's.
+
 ## Webhook scope
 
 Each policy is scoped at the webhook, not only in CEL, so Kyverno is called for nothing else: the descriptor policy has

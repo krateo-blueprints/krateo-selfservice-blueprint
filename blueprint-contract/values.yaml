@@ -57,3 +57,12 @@ kyverno:
 # Turn off when the Kyverno install values carry them.
 rbac:
   aggregateToKyverno: true
+
+# The pod identity policy: the pod template of a workload rendered by a blueprint's composition must carry
+# krateo.io/composition-id equal to the composition's UID, so the images its pods run can be recorded in the composition's
+# status. Audit by default. Rendered only when record.enabled is true as well: it reads CompositionDefinitions, which the
+# grants of rbac above give Kyverno only then.
+podIdentity:
+  enabled: true
+  validationActions:
+    - Audit

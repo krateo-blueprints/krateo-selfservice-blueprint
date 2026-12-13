@@ -154,6 +154,36 @@
           "description": "Render the Deny policy for stamped run namespaces, and make the Audit descriptor policy leave those namespaces to it. Turn off to render neither."
         }
       }
+    },
+    "podIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The pod identity policy (rendered only when record.enabled is true).",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Render the pod identity policy",
+          "default": true
+        },
+        "validationActions": {
+          "type": "array",
+          "title": "Validation actions",
+          "description": "Audit reports a violation and blocks nothing; Deny blocks the write. The default is Audit.",
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "Audit",
+              "Deny"
+            ]
+          },
+          "default": [
+            "Audit"
+          ]
+        }
+      }
     }
   }
 }

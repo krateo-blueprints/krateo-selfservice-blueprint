@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds and runs the kyverno CLI cases for the blueprint-contract policies.
 
-usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <sandbox-policy.yaml> <registration-policy.yaml> <workdir>
+usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <sandbox-policy.yaml> <registration-policy.yaml> <pod-identity-policy.yaml> <workdir>
 
 One kyverno test directory per case. A descriptor case starts from a valid descriptor (base "v2" in cases.json, written as block
 YAML), applies its edits (`set`: dotted path -> value, `del`: dotted paths; a number in a path indexes a list), and says
@@ -23,10 +23,16 @@ with mocked context: its record `rec` ({url, version, contract, approved: {versi
 blueprint-record-demo in the record namespace, beside decoys that must not be found. The registration policy looks for no
 descriptor ConfigMap and reads no rollout ConfigMap and asks nothing of `contract` or `approved` (the proof is enforced at
 Approve), so none is served; the cases that set them show they change nothing.
+
+A case with `"policy": "podidentity"` is a Deployment `web` rendered by a composition: `id` is its krateo.io/composition-id
+label (default a UID), `kind` its krateo.io/composition-kind label (default Web; null leaves both labels off, which the
+webhook's objectSelector excludes), `podLabel` the pod template's krateo.io/composition-id (absent when null; default the
+same as `id`). The context holds the CompositionDefinitions `defs` ([{name, kind, blueprint}]; default one blueprint
+that generates Web), and always a decoy that is not a blueprint, because the CLI's list of a kind with no object is an error.
 """
 import copy, json, os, re, subprocess, sys
 
-cases_file, policy_descriptor, policy_sandbox, policy_registration, work = sys.argv[1:6]
+cases_file, policy_descriptor, policy_sandbox, policy_registration, policy_podidentity, work = sys.argv[1:7]
 spec = json.load(open(cases_file))
 os.makedirs(work)
 failures = []
@@ -107,6 +113,8 @@ runs = []
 for c in spec["cases"]:
     if c.get("policy") == "registration":
         runs.append((c, "registration", policy_registration, "krateo-blueprint-contract-registration", None))
+    elif c.get("policy") == "podidentity":
+        runs.append((c, "podidentity", policy_podidentity, "krateo-blueprint-pod-identity", None))
     elif c.get("only") == "descriptor":
         runs.append((c, "descriptor", policy_descriptor, "krateo-blueprint-descriptor", c["ns"]))
     elif c.get("only") == "sandbox":
@@ -120,7 +128,30 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
     os.makedirs(d)
     reg = kind_of == "registration"
     values = None
-    if reg:
+    if kind_of == "podidentity":
+        uid = c.get("id", "11111111-2222-3333-4444-555555555555")
+        labels = {}
+        if c.get("kind", "Web") is not None:
+            labels = {"krateo.io/composition-id": uid, "krateo.io/composition-kind": c.get("kind", "Web")}
+        tmpl = {"metadata": {"labels": {"app.kubernetes.io/instance": "web-1a2b3c4d"}}, "spec": {"containers": [{"name": "main", "image": "nginx"}]}}
+        pod = c.get("podLabel", uid)
+        if pod is not None:
+            tmpl["metadata"]["labels"]["krateo.io/composition-id"] = pod
+        res = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "tenant-a", "labels": labels},
+               "spec": {"selector": {"matchLabels": {"app.kubernetes.io/instance": "web-1a2b3c4d"}}, "template": tmpl}}
+        defs = c.get("defs", [{"name": "web", "kind": "Web", "blueprint": True}])
+        items = [{"apiVersion": "core.krateo.io/v1alpha1", "kind": "CompositionDefinition",
+                  "metadata": dict({"name": x["name"], "namespace": "krateo-system"},
+                                   **({"labels": {"krateo.io/blueprint-contract": "true"}} if x.get("blueprint") else {})),
+                  "status": {"kind": x["kind"]}} for x in defs]
+        items.append({"apiVersion": "core.krateo.io/v1alpha1", "kind": "CompositionDefinition",
+                      "metadata": {"name": "platform-thing", "namespace": "krateo-system"}, "status": {"kind": "Platform"}})
+        open(os.path.join(d, "context.yaml"), "w").write(json.dumps({
+            "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"},
+            "spec": {"resources": items}}))
+        kind, rname = "Deployment", "web"
+        reg = True  # the test file names its context
+    elif reg:
         # The CompositionDefinition demo in krateo-system. Its record is blueprint-record-demo in the record namespace
         # (case key `rec`, absent when null; default: the chart the CompositionDefinition installs). Decoys that must
         # never be found for it: another blueprint's record, a same-named record in another namespace, and a descriptor
@@ -177,7 +208,7 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
         problems.append("an object outside the policy's selectors was evaluated: %r" % message)
     elif want == "pass" and message != "success":
         problems.append("an admitted case did not report success: %r" % message)
-    label = c["name"] if kind_of == "registration" or "only" in c else "%s [%s]" % (c["name"], kind_of)
+    label = c["name"] if kind_of in ("registration", "podidentity") or "only" in c else "%s [%s]" % (c["name"], kind_of)
     print("%s %-62s %s%s" % ("FAIL" if problems else "ok  ", label, {"pass": "allow", "skip": "skip ", "fail": "deny ", "error": "error"}[want],
                              ("" if "msg" not in c else "  " + c["msg"])))
     for p in problems:

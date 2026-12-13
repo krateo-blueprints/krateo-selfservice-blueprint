@@ -91,7 +91,9 @@
   "url": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/other, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs.",
   "version-rec": "blueprint-contract: the record names chart version 0.9.0, not the 1.0.0 this CompositionDefinition installs.",
   "version-cd": "blueprint-contract: the record names chart version 1.0.0, not the 2.0.0 this CompositionDefinition installs.",
-  "url-split": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs."
+  "url-split": "blueprint-contract: the record names chart oci://ghcr.io/example/charts/, not the oci://ghcr.io/example/charts/demo this CompositionDefinition installs.",
+  "pod-identity-absent": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-id equal to the composition UID (11111111-2222-3333-4444-555555555555), now absent. Set it in the chart to the value of global.compositionId, defaulting to empty, never required.",
+  "pod-identity-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-id equal to the composition UID (11111111-2222-3333-4444-555555555555), now 99999999-2222-3333-4444-555555555555. Set it in the chart to the value of global.compositionId, defaulting to empty, never required."
  },
  "cases": [
   {
@@ -683,6 +685,86 @@
      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
    }
+  },
+  {
+   "name": "pod-identity: a blueprint's pod template carries the composition UID",
+   "policy": "podidentity",
+   "result": "pass"
+  },
+  {
+   "name": "pod-identity: the pod template has no composition-id label",
+   "policy": "podidentity",
+   "result": "fail",
+   "msg": "pod-identity-absent",
+   "podLabel": null
+  },
+  {
+   "name": "pod-identity: the pod template carries another composition's UID",
+   "policy": "podidentity",
+   "result": "fail",
+   "msg": "pod-identity-other",
+   "podLabel": "99999999-2222-3333-4444-555555555555"
+  },
+  {
+   "name": "pod-identity: an empty label is no label",
+   "policy": "podidentity",
+   "result": "fail",
+   "msg": "pod-identity-absent",
+   "podLabel": ""
+  },
+  {
+   "name": "pod-identity: a workload of a platform component (not a blueprint Kind) is not judged",
+   "policy": "podidentity",
+   "result": "pass",
+   "kind": "Platform",
+   "podLabel": null
+  },
+  {
+   "name": "pod-identity: a Kind with no CompositionDefinition at all is not judged",
+   "policy": "podidentity",
+   "result": "pass",
+   "kind": "Unknown",
+   "podLabel": null
+  },
+  {
+   "name": "pod-identity: a definition that is not labelled as a blueprint does not make its Kind one",
+   "policy": "podidentity",
+   "result": "pass",
+   "defs": [
+    {
+     "name": "web",
+     "kind": "Web",
+     "blueprint": false
+    }
+   ],
+   "podLabel": null
+  },
+  {
+   "name": "pod-identity: two blueprints, the second Kind is judged too",
+   "policy": "podidentity",
+   "result": "fail",
+   "msg": "pod-identity-absent",
+   "kind": "Api",
+   "podLabel": null,
+   "defs": [
+    {
+     "name": "web",
+     "kind": "Web",
+     "blueprint": true
+    },
+    {
+     "name": "api",
+     "kind": "Api",
+     "blueprint": true
+    }
+   ]
+  },
+  {
+   "name": "pod-identity: a workload no composition rendered is outside the webhook's selector",
+   "policy": "podidentity",
+   "result": "skip",
+   "kind": null,
+   "podLabel": null
   }
  ]
 }
