@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Composition images (record the images a composition's pods really run in its status)
-description: The composition-images RESTAction, the status.runningImages statusDataTemplate entry the child installer declares for every catalog blueprint, the pod-template label the blueprint contract requires, and the read-only reader of the child.
+description: The composition-images RESTAction, the status.runningImages statusDataTemplate entry the child installer declares for every catalog blueprint, the pod-template label the blueprint contract requires, and what is not read from the parent.
 tags: [status, restaction, statusDataTemplate, images, child, contract]
 timestamp: 2026-12-13T00:00:00Z
 ---
@@ -11,8 +11,7 @@ timestamp: 2026-12-13T00:00:00Z
 ## What it records
 
 Each composition in a child Krateo gets `status.runningImages`: the image digests its pods are running, as the
-container runtime resolved them, sorted and without duplicates, at most 64. The platform reads that field from outside
-the child to know which images a blueprint's compositions run, including an image a tenant chose with a values override.
+container runtime resolved them, sorted and without duplicates, at most 64. The child's own portal and tenant read that field; the parent does not read into the child.
 
 ## The RESTAction
 
@@ -69,18 +68,9 @@ The `schema` is required. Without it core-provider types the field as a string a
 `maxItems` is the same bound as `maxImages`. An expression with no output (the apiRef did not resolve) leaves the field
 as it was.
 
-## The read-only reader
+## Not read from the parent
 
-A ServiceAccount `composition-reader` in the child's `krateo-system`, bound by a ClusterRole to `get` and `list` on the
-`composition.krateo.io` group and on `core.krateo.io` `compositiondefinitions`. Nothing else: no Secrets, no wildcard
-verb, no write. A tenant is cluster-admin in its own child, so what the reader returns is the tenant's own claim and is
-never trusted on its own.
-
-**Delivery to the parent, with no person in the path.** The Vcluster composition asks vcluster's syncer, through
-`exportKubeConfig.additionalSecrets`, to mint a token for that ServiceAccount and write a kubeconfig Secret named
-`composition-images-reader` in the tenant's own host namespace (`tenant-<name>`). The kubeconfig holds the token, the
-child's CA and the child's in-cluster Service as server, under the key `config`. Nothing is seeded in the child: no token
-Secret exists there to be read or replaced. The syncer runs in the host namespace, which the tenant cannot reach; the
-tenant can change what the account may do inside its own child, which is its own cluster already, but not which account
-the Secret names nor the Secret itself, and the Secret reads no more on the parent than the tenant roles there allow
-(none of them read Secrets). The default `vc-<name>` Secret, with the child's admin credential, is not used.
+Nothing on the parent reads the child's compositions: no ServiceAccount, no exported kubeconfig, no credential for the
+child leaves it. This RESTAction and its apiRef serve the compositions inside the child, read there by the tenant and
+by the child's own portal. The parent learns the child's images and health from the pods the child syncs to the host,
+projected onto the child's own composition: see [child-composition-status](./child-composition-status.md).

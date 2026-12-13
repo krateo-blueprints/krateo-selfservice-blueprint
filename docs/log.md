@@ -11,6 +11,22 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-13 — a child is just another composition: no parent read into the child
+
+- Removed the read-only child reader: the ServiceAccount `composition-reader`, the ClusterRole and binding `krateo-composition-reader`, the
+  vcluster `exportKubeConfig.additionalSecrets` entry that wrote host Secret `composition-images-reader`, and the `controlPlane.proxy.extraSANs`
+  entry that existed only for that Secret's server host. The check `hack/check-composition-reader.sh` and its lint step go with them. Nothing on
+  the parent reads into a child any more: no child credential and no cross-cluster call. The log entry below about the SAN describes a change that no longer exists.
+- Kept: the in-child `composition-images` RESTAction and the apiRef on catalog blueprints. They give each composition inside the child its own
+  `status.runningImages`, which the tenant and the child's own page read inside the child.
+- The SelfserviceKrateo composition now carries `status.runningImages`, `status.runningImagesByComposition` and `status.childPlatform`
+  (total, ready, notReady, a sorted list of not-Ready pods by inner namespace and app name with the reason, and the component versions of the child's
+  `krateo-system`), all from the pods vcluster syncs into the composition's own namespace. One new stage `childFleet` in `selfservice-status`
+  (same path as `childPods`, always selected by `managed-by`); the three `statusDataTemplate` entries are the installer's to declare.
+  The pod read is granted by core-provider as a Role in the composition's namespace; nothing is rendered here for it. Child-etcd-only facts (the child
+  Installer's version and conditions, compositions with healthy pods and a CR that is not Ready) are not visible from the host and stay in the in-child
+  page. See [child-composition-status](./child-composition-status.md).
+
 ## 2026-12-13 — child platform status page (draft)
 
 - New chart `child-platform-status`, delivered as the child's last init-helm entry when `childKrateo.platformStatus.enabled` is true (platform-owned,

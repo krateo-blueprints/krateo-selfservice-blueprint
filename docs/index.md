@@ -64,7 +64,9 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   portal's frontend, authn and snowplow pods are Ready, and the `health` statusDataTemplate entry (with its exact object `schema`) that
   holds a `SelfserviceKrateo` at `Creating` until they are.
 - [composition-images](./composition-images.md): the `composition-images` RESTAction and the `status.runningImages` entry that record the image
-  digests a composition's pods run, the pod-template label the contract requires, and the read-only child reader.
+  digests a composition's pods run, the pod-template label the contract requires, and why the parent does not read the child.
+- [child-composition-status](./child-composition-status.md): the child as a composition: `status.runningImages`, `runningImagesByComposition` and `childPlatform`
+  read from the pods vcluster syncs to the host, the statusDataTemplate entries, the RBAC identity and grant, and what the host cannot see.
 - [child-platform-status](./child-platform-status.md): the `child-platform-status` chart, a page in each child portal that shows the child installer's
   version and Ready condition and the compositions that are not Ready, read inside the child; why the installer's own CompositionDefinition cannot project
   them, the RBAC, the field shape and the demo test plan.

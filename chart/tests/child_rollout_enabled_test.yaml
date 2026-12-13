@@ -196,32 +196,11 @@ tests:
             chart: {name: composition-images, repo: "oci://ghcr.io/krateo-blueprints/charts", version: 0.0.0-ci}
             release: {name: composition-images, namespace: krateo-system}
             timeout: 10m
-  - it: the child gets the read-only reader in its init manifests
+  - it: "nothing in the child is readable from the parent, so no reader account, no exported kubeconfig and no extra certificate name"
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex:
-          path: spec.experimental.deploy.vcluster.manifests
-          pattern: "kind: ServiceAccount\\nmetadata:\\n  name: composition-reader\\n  namespace: krateo-system\\n"
-      - matchRegex:
-          path: spec.experimental.deploy.vcluster.manifests
-          pattern: "kind: ClusterRole\\nmetadata:\\n  name: krateo-composition-reader\\nrules:\\n  - apiGroups: \\[composition\\.krateo\\.io\\]\\n    resources: \\[\"\\*\"\\]\\n    verbs: \\[get, list\\]\\n  - apiGroups: \\[core\\.krateo\\.io\\]\\n    resources: \\[compositiondefinitions\\]\\n    verbs: \\[get, list\\]\\n---"
-  - it: the reader's credential is minted by vcluster and delivered to the tenant's own host namespace under one name, with no Secret seeded in the child
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - equal:
-          path: spec.exportKubeConfig.additionalSecrets
-          value:
-            - name: composition-images-reader
-              namespace: tenant-acme
-              context: composition-images-reader
-              server: https://acme.tenant-acme.svc:443
-              serviceAccount: {name: composition-reader, namespace: krateo-system}
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: "kind: Secret\\ntype: kubernetes\\.io/service-account-token"
-  - it: the exported reader server host is a SAN of the child's certificate
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - contains:
-          path: spec.controlPlane.proxy.extraSANs
-          content: acme.tenant-acme.svc
+          pattern: "composition-reader"
+      - notExists: {path: spec.exportKubeConfig}
+      - notExists: {path: spec.controlPlane.proxy.extraSANs}

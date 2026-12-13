@@ -1,0 +1,182 @@
+---
+type: Decision
+title: Child composition status (a child is just another composition: its images and health, read from the pods it syncs to the host)
+description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the exact statusDataTemplate entries the installer declares, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
+tags: [status, restaction, statusDataTemplate, images, health, vcluster, rbac]
+timestamp: 2026-12-13T00:00:00Z
+---
+
+# Child composition status
+
+## Principle
+
+A child (a tenant's vcluster) is one more composition. The platform learns about it the way it learns about any
+composition: the composition's own `status`, projected by core-provider from a RESTAction the CompositionDefinition
+names in `apiRef`. Nothing on the parent reads into a child cluster: no child credential, no kubeconfig, no
+cross-cluster call. An earlier design had the child export a read-only ServiceAccount token to the host so the parent
+could list the child's compositions. It is gone: no ServiceAccount, ClusterRole or binding in the child, no
+`exportKubeConfig.additionalSecrets`, no extra certificate name.
+
+## Where the data comes from
+
+vcluster syncs every pod the child runs into the child composition's host namespace (`tenant-<name>`), and the host
+sees them as ordinary pods. They keep their original labels (`app.kubernetes.io/name`, `app.kubernetes.io/version`,
+`krateo.io/composition-id`, ...) and gain `vcluster.loft.sh/namespace` (the inner namespace) and
+`vcluster.loft.sh/managed-by=<instanceName>`. Their status carries the real `containerStatuses[].imageID` digests and
+the Ready condition. Images and health are therefore readable from the host, in the composition's own namespace.
+
+## The stage
+
+`selfservice-status` (the RESTAction the SelfserviceKrateo CompositionDefinition already names in `apiRef`; a
+CompositionDefinition takes one `apiRef`, so the new reads are one more stage there, not a second RESTAction) gains
+`childFleet`. It `dependsOn` the `vcluster` stage, which returns the instance name, and lists pods in
+`${compositionNamespace}` with `labelSelector=vcluster.loft.sh/managed-by=<that name>`. The instance name is the
+value vcluster stamps as `managed-by`; it equals the composition name unless `instanceName` was set differently, which
+is why it is read from the Vcluster CR and not assumed. It is the same path as the existing `childPods` stage, so
+snowplow serves both from one cached list, and the selector is always present (an unknown name selects nothing), so
+the read never widens to a namespace-wide or cluster-wide pod watch.
+
+The filter ignores a pod without a non-empty `managed-by` label, terminating pods, and pods in phase Failed or
+Succeeded, and returns one object:
+
+```
+{ images:        [ "<imageID>", ... ]                       sorted, deduplicated, at most 64
+  byComposition: [ {compositionId, namespace, images}, ... ] sorted by compositionId, at most 64; images at most 16
+  platform: { total, ready, notReady,
+              notReadyPods: [ {namespace, name, count, reason} ],  sorted by (namespace, name), at most 50
+              versions: { "<app name>": "<version[,version]>" } } }   krateo-system pods that carry app.kubernetes.io/version
+```
+
+- `images` reads `status.containerStatuses` and `status.initContainerStatuses` `imageID` and keeps only values that
+  end in a `sha256` digest, never the spec image. The list is the whole child: platform and tenant workloads.
+- `byComposition` groups the pods that carry the preserved `krateo.io/composition-id` label (the blueprint contract
+  puts it on every pod template) by that id. Pods without the label are in `images` only.
+- `notReadyPods` groups the pods that are not Ready by inner namespace and `app.kubernetes.io/name` (falling back to
+  `app`, then `(unlabelled)`). `reason` is, in order: a container's waiting or terminated reason (`CrashLoopBackOff`,
+  `ImagePullBackOff`, `ContainerCreating`), the Ready condition's reason, an unscheduled pod's `PodScheduled` reason
+  (`Unschedulable`), the phase. A group with several reasons lists them sorted, joined by `, `.
+- `versions` maps each component in the child's `krateo-system` to its `app.kubernetes.io/version`. Two replicas on two
+  versions (a rollout) show both, sorted, joined by `,`.
+- The output is a function of the set of pods, not of their order, so a resync with no change writes nothing.
+- The stage is `continueOnError`: a failed read leaves the previous values and lists them in `status.unrefreshedFields`.
+
+## The entries the installer declares
+
+The SelfserviceKrateo CompositionDefinition is owned by the platform installer (a Helm-managed object of the parent's
+installer release, with `krateo.io/tier: catalog`); `statusDataTemplate` therefore lives in the installer's component
+entry for `selfservice-krateo`, beside the existing `url`, `plan`, `expiresAt` and `health` entries, and `apiRef`
+(`selfservice-status`) is already there. This chart does not render that CompositionDefinition: `chart/compositiondefinition.yaml`
+is the release asset for registering the chart by hand and carries no `apiRef`. Three entries are added to
+`components[name=selfservice-krateo].statusDataTemplate` in the installer values. Each expression is
+`selfservice-status/tests/fleet-*-expression.jq` and `filters.sh` fails if this page and those files differ. Each
+`schema` is required (without it core-provider types the field as a string).
+
+```yaml
+statusDataTemplate:
+  - forPath: runningImages
+    expression: >-
+      ${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object")
+      then .api.childFleet.images
+      else empty
+      end }
+    schema:
+      type: array
+      maxItems: 64
+      items: {type: string}
+  - forPath: runningImagesByComposition
+    expression: >-
+      ${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object")
+      then .api.childFleet.byComposition
+      else empty
+      end }
+    schema:
+      type: array
+      maxItems: 64
+      items:
+        type: object
+        properties:
+          compositionId: {type: string}
+          namespace: {type: string}
+          images: {type: array, maxItems: 16, items: {type: string}}
+  - forPath: childPlatform
+    expression: >-
+      ${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object")
+      then .api.childFleet.platform
+      else empty
+      end }
+    schema:
+      type: object
+      properties:
+        total: {type: integer}
+        ready: {type: integer}
+        notReady: {type: integer}
+        notReadyPods:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            properties:
+              namespace: {type: string}
+              name: {type: string}
+              count: {type: integer}
+              reason: {type: string}
+        versions:
+          type: object
+          additionalProperties: {type: string}
+```
+
+Each expression has no output until the Vcluster is found and the stage answered, so a composition that is new, or a
+pass where the read failed, keeps its last value and never reports a false zero.
+
+The expressions as the tests run them (the text between `${ ` and ` }`):
+
+```
+if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.images else empty end
+```
+
+```
+if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.byComposition else empty end
+```
+
+```
+if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.platform else empty end
+```
+
+## RBAC
+
+- **Which identity.** The status is projected by the composition-dynamic-controller of the SelfserviceKrateo kind. It
+  presents an authn-issued token whose subject is the group `krateo:cdc:<resource>-<apiVersion>` (for example
+  `krateo:cdc:selfservicekrateos-v0-2-130`), and snowplow resolves the RESTAction's in-cluster stages as that group,
+  not as the controller's ServiceAccount (core-provider `restactionrbac/generate.go`, `deploy/authnmapping.go`).
+- **Which grant.** core-provider generates it: on deploy it asks snowplow for the RESTAction's read set, and because
+  every path takes its namespace from the composition's extras, each row becomes a `Role` and `RoleBinding` in the
+  composition's namespace (`status.apiRefRBAC.namespaces`), bound to that group, with the read verbs of the row. The pod
+  row already existed for `childPods`, so `childFleet` adds no row: `list pods` in `tenant-<name>`, `list vclusters`,
+  `get`/`list httproutes`, nothing else. No Secrets, no cluster-wide grant (`status.apiRefRBAC.clusterWide` stays
+  empty). This chart renders no RBAC for it, deliberately: the group name carries the served version of the kind, so a
+  grant rendered here would name the wrong group at the next version, and the generated Role is already the narrowest
+  expressible grant.
+- **A tenant cannot use the RESTAction to read another namespace.** The `/call` endpoint requires `get` on the
+  RESTAction as the caller, and a stage with no `endpointRef` runs as the caller (snowplow `resolve.go`). The
+  namespace in the path is `compositionNamespace` from the request's extras. A tenant who calls the RESTAction with
+  another namespace in its extras is therefore evaluated as itself: the tenant roles hold no `list pods` in any other
+  namespace, so the apiserver answers 403 with the tenant's own identity, and `continueOnError` leaves the field empty
+  rather than hiding the denial. The controller's grant is a different identity and is not reachable from the call.
+- **Cost.** Reading pods makes snowplow keep a pods watch; the labelSelector (`managed-by=<name>`) is in every path, so
+  each child has its own small cell and no cluster-wide pod watch is kept for this.
+
+## What the host cannot see
+
+Only pods are visible from the host. Facts that live only in the child's etcd are not: the child Installer's version and
+Ready condition, the child's CompositionDefinitions, and a composition whose pods are all fine but whose CR is not
+Ready. They are shown, in full, by the child platform status page inside the child (`docs/child-platform-status.md`),
+which runs under the tenant's own RBAC there. The numbers here are a count of pods the child runs, not a verdict of its
+control plane. `runningImages` is complete for pods the child runs now; a pod that has exited is, by design, not listed.
+Also: a tenant is cluster-admin in its own child, so these labels are the tenant's own claim (a tenant can label a pod
+with another composition's id); the platform reads them as such.
+
+## What stays in the child
+
+The `composition-images` RESTAction and the apiRef that catalog blueprints in the child declare stay: they give each
+composition inside the child its own `status.runningImages`, readable by the tenant in its own child, and by the child
+platform status page. They no longer feed anything on the parent.

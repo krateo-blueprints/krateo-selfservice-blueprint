@@ -19,6 +19,8 @@ helm template selfservice-status "$work/chart" --namespace krateo-system > "$wor
 stage_filter() { yq ".spec.api[] | select(.name == \"$1\") | .filter" "$work/rendered.yaml"; }
 vcluster_filter=$(stage_filter vcluster)
 pods_filter=$(stage_filter childPods)
+fleet_filter=$(stage_filter childFleet)
+[ -n "$fleet_filter" ] && [ "$fleet_filter" != null ] || { echo "FAIL: no childFleet stage filter rendered"; exit 1; }
 [ -n "$vcluster_filter" ] && [ "$vcluster_filter" != null ] || { echo "FAIL: no vcluster stage filter rendered"; exit 1; }
 [ -n "$pods_filter" ] && [ "$pods_filter" != null ] || { echo "FAIL: no childPods stage filter rendered"; exit 1; }
 
@@ -99,6 +101,70 @@ done
 norm() { tr -s ' \n' '  ' | sed 's/^ //; s/ $//'; }
 if grep -qF "$(norm < "$here/health-expression.jq")" <(norm < "$doc"); then echo "ok   docs/child-readiness.md carries the tested expression"
 else echo "FAIL docs/child-readiness.md does not contain tests/health-expression.jq verbatim"; fail=1; fi
+
+# ---- childFleet stage: the child's images and platform health, from the synced pods only --------------------------
+fleet() { jq -c "$fleet_filter" "$here/fixtures/$1.json"; }
+fj()    { fleet "$1" | jq -c "$2"; }
+check "fleet: no pods gives empty images, no compositions, zero counts" "$(fleet fleet-none)" \
+  '{"images":[],"byComposition":[],"platform":{"total":0,"ready":0,"notReady":0,"notReadyPods":[],"versions":{}}}'
+check "fleet: counts exclude pods without managed-by, terminating, Succeeded and Failed pods (15 in, 11 counted)" \
+  "$(fj fleet-mixed .platform | jq -c '[.total,.ready,.notReady]')" '[11,6,5]'
+check "fleet: not-Ready pods are grouped by inner namespace and app name, sorted, with the reason (multi-container pods use the container's waiting reason)" \
+  "$(fj fleet-mixed '.platform.notReadyPods')" \
+  '[{"namespace":"apps","name":"web","count":1,"reason":"ContainersNotReady"},{"namespace":"cert-manager","name":"cert-manager","count":2,"reason":"ContainerCreating, Unschedulable"},{"namespace":"krateo-system","name":"snowplow","count":2,"reason":"CrashLoopBackOff, ImagePullBackOff"}]'
+check "fleet: versions are the app.kubernetes.io/version of krateo-system pods only; two replicas on two versions are both shown; a terminating pod's version is not" \
+  "$(fj fleet-mixed '.platform.versions')" '{"authn":"0.30.1","frontend":"1.8.2","snowplow":"1.12.59,1.12.60"}'
+check "fleet: images come from live pods' container and init container imageIDs, sorted, deduplicated (9 of 13 distinct digests)" \
+  "$(fj fleet-mixed '.images | length')" '9'
+check "fleet: images of a pod without managed-by, a terminating, Succeeded or Failed pod never appear" \
+  "$(fj fleet-mixed '[.images[] | select(test("evil/img|frontend@sha256:7|job@|dead@"))] | length')" '0'
+check "fleet: per-composition breakdown is grouped by the preserved composition-id, sorted, with its own sorted images" \
+  "$(fj fleet-mixed '[.byComposition[] | [.compositionId, .namespace, (.images | length)]]')" \
+  '[["00000000-0000-0000-0000-000000000009","apps",1],["11111111-1111-1111-1111-111111111111","apps",3]]'
+check "fleet: a pod without managed-by never joins a composition, even with a composition-id" \
+  "$(fj fleet-mixed '[.byComposition[].compositionId] | index("99999999-9999-9999-9999-999999999999")')" 'null'
+check "fleet: the same pods in another order give byte-identical output" "$(fleet fleet-mixed)" "$(fleet fleet-mixed-shuffled)"
+check "fleet: an unresolved .childFleet (stage failed) gives a well-formed empty answer, not an error" "$(echo '{}' | jq -c "$fleet_filter" | jq -c '.platform.total')" '0'
+
+# caps: 70 distinct images, 70 compositions, 20 images in one composition, 60 not-ready app groups
+mk() { # jq program building a PodList items array
+  jq -nc "{childFleet:{items:($1)}}"
+}
+many_images=$(mk "[range(70) as \$i | {metadata:{labels:{\"vcluster.loft.sh/managed-by\":\"a\"}},status:{phase:\"Running\",conditions:[{type:\"Ready\",status:\"True\"}],containerStatuses:[{imageID:(\"r/i@sha256:\" + ((100000+\$i)|tostring|.[1:]) + (\"0\"*59))}]}}]")
+check "fleet: images are capped at 64" "$(echo "$many_images" | jq -c "$fleet_filter" | jq '.images | length')" '64'
+many_comps=$(mk "[range(70) as \$i | {metadata:{labels:{\"vcluster.loft.sh/managed-by\":\"a\",\"krateo.io/composition-id\":((100000+\$i)|tostring)}},status:{phase:\"Running\",conditions:[{type:\"Ready\",status:\"True\"}],containerStatuses:[{imageID:(\"r/i@sha256:\" + ((100000+\$i)|tostring|.[1:]) + (\"0\"*59))}]}}]")
+check "fleet: compositions are capped at 64" "$(echo "$many_comps" | jq -c "$fleet_filter" | jq '.byComposition | length')" '64'
+one_comp=$(mk "[range(20) as \$i | {metadata:{labels:{\"vcluster.loft.sh/managed-by\":\"a\",\"krateo.io/composition-id\":\"c\"}},status:{phase:\"Running\",conditions:[{type:\"Ready\",status:\"True\"}],containerStatuses:[{imageID:(\"r/i@sha256:\" + ((100000+\$i)|tostring|.[1:]) + (\"0\"*59))}]}}]")
+check "fleet: one composition's images are capped at 16" "$(echo "$one_comp" | jq -c "$fleet_filter" | jq '.byComposition[0].images | length')" '16'
+many_bad=$(mk "[range(60) as \$i | {metadata:{labels:{\"vcluster.loft.sh/managed-by\":\"a\",\"vcluster.loft.sh/namespace\":\"n\",\"app.kubernetes.io/name\":(\"app\"+(\$i|tostring))}},status:{phase:\"Pending\"}}]")
+check "fleet: not-Ready groups are capped at 50, the count is not" "$(echo "$many_bad" | jq -c "$fleet_filter" | jq -c '[(.platform.notReadyPods|length), .platform.notReady]')" '[50,60]'
+
+# planted controls: with the managed-by guard cut out of the filter the exclusion checks MUST fail, so they can fail.
+planted="${fleet_filter/'(.metadata.labels["vcluster.loft.sh/managed-by"] // "") != ""'/true}"
+[ "$planted" != "$fleet_filter" ] || { echo "FAIL planted control: the managed-by guard text was not found in the filter"; fail=1; }
+check "planted: without the managed-by guard the stranger pod IS counted (control: the exclusion check can fail)" \
+  "$(jq -c "$planted" "$here/fixtures/fleet-mixed.json" | jq -c '.platform.total')" '12'
+planted2="${fleet_filter/'.metadata.deletionTimestamp == null'/true}"
+[ "$planted2" != "$fleet_filter" ] || { echo "FAIL planted control: the deletionTimestamp guard text was not found"; fail=1; }
+check "planted: without the terminating guard the terminating pod IS counted" \
+  "$(jq -c "$planted2" "$here/fixtures/fleet-mixed.json" | jq -c '.platform.total')" '12'
+
+# statusDataTemplate expressions the installer declares, verbatim in docs/child-composition-status.md.
+fdoc="$repo/docs/child-composition-status.md"
+fexpr() { # file api-json
+  local out; out=$(jq -nc --argjson a "$2" '{api:$a}' | jq -c "$(cat "$here/$1")"); printf '%s' "${out:-<no output>}"
+}
+fapi() { jq -nc --arg n "${2-acme}" --argjson f "$(fleet "$1")" '{vcluster:{name:$n}, childFleet:$f}'; }
+check "expr: images projects the stage's list" "$(fexpr fleet-images-expression.jq "$(fapi fleet-mixed)" | jq 'length')" '9'
+check "expr: by-composition projects the stage's list" "$(fexpr fleet-bycomposition-expression.jq "$(fapi fleet-mixed)" | jq 'length')" '2'
+check "expr: platform projects the stage's object" "$(fexpr fleet-platform-expression.jq "$(fapi fleet-mixed)" | jq -c '.total')" '11'
+for e in images bycomposition platform; do
+  check "expr: $e, the vcluster not found yet -> no output (never a false zero)" "$(fexpr fleet-$e-expression.jq "$(fapi fleet-none '')")" '<no output>'
+  check "expr: $e, the stage failed (only its errorKey) -> no output" "$(fexpr fleet-$e-expression.jq '{"vcluster":{"name":"acme"},"childFleetError":{"message":"forbidden"}}')" '<no output>'
+  check "expr: $e, .api missing -> no output" "$(fexpr fleet-$e-expression.jq '{}')" '<no output>'
+  if grep -qF "$(norm < "$here/fleet-$e-expression.jq")" <(norm < "$fdoc"); then echo "ok   docs/child-composition-status.md carries the tested $e expression"
+  else echo "FAIL docs/child-composition-status.md does not contain tests/fleet-$e-expression.jq verbatim"; fail=1; fi
+done
 
 # Existing output unchanged: the portal stage is byte-identical to the one before the new stages.
 check "portal stage path unchanged" \
