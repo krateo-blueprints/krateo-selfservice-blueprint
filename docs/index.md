@@ -65,6 +65,9 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   holds a `SelfserviceKrateo` at `Creating` until they are.
 - [composition-images](./composition-images.md): the `composition-images` RESTAction and the `status.runningImages` entry that record the image
   digests a composition's pods run, the pod-template label the contract requires, and the read-only child reader.
+- [child-platform-status](./child-platform-status.md): the `child-platform-status` chart, a page in each child portal that shows the child installer's
+  version and Ready condition and the compositions that are not Ready, read inside the child; why the installer's own CompositionDefinition cannot project
+  them, the RBAC, the field shape and the demo test plan.
 - [child-agent-gateway](./child-agent-gateway.md): why the Autopilot rail 404ed in a child and the fix: each child with agents runs its
   own agent gateway, exposed by the tenant edge on `agent.<tenant>.<domain>`; TLS, DNS, token validation, quota, live check.
 - [log](./log.md) — curated history, including the k3k → vcluster migration.

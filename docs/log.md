@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-13 — child platform status page (draft)
+
+- New chart `child-platform-status`, delivered as the child's last init-helm entry when `childKrateo.platformStatus.enabled` is true (platform-owned,
+  off by default, so the `Vcluster` CR is unchanged otherwise): a portal page inside each child that shows the child installer's chart version and Ready
+  condition and the compositions that are not Ready, sorted, with counts. A Flex page reads one RESTAction, which lists the child's compositions under the
+  caller's own RBAC; nothing leaves the child. The child's top-level Installer CompositionDefinition takes no `apiRef` in installer 0.3.806 (it is built
+  from the chart's own template and no value reaches it), so the version and the verdict come from the composition's standard
+  `status.helmChartVersion` and `status.conditions`. See [child-platform-status](./child-platform-status.md).
+
 ## 2026-12-13 — the exported reader's host is a certificate SAN
 
 - The reader kubeconfig's server is `https://<name>.<host-ns>.svc:443` and the parent verifies TLS against that host. vcluster 0.36.4's

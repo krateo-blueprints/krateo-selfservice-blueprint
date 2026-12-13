@@ -1,0 +1,31 @@
+{
+ "allCompositions": [
+  {
+   "kind": "Alpha",
+   "name": "fine",
+   "ns": "team",
+   "version": "1.0.0",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": "Available"
+    }
+   ]
+  },
+  {
+   "kind": "Installer",
+   "name": "installer",
+   "ns": "krateo-system",
+   "version": "0.3.806",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "False",
+     "reason": "Upgrading",
+     "message": "helm upgrade in progress"
+    }
+   ]
+  }
+ ]
+}

@@ -15,7 +15,7 @@
 # runs (job `image`).
 #
 # This file supplies the trigger, our OCI path, the channel rule and three things the shared workflow does
-# not do: the commit being released passed lint (rule 10), the packages are exactly our twenty charts, and the
+# not do: the commit being released passed lint (rule 10), the packages are exactly our twenty-one charts, and the
 # stamped CompositionDefinition is attached to the GitHub release (release-oci is contents: read, so that is
 # a top-level job of the caller).
 #
@@ -36,10 +36,10 @@
 # metrics). A sandbox run pulls a chart anonymously, by
 # digest, so these packages must be public. Like every chart here they are not indexed (channel none).
 #
-# CHANNELS: `index_channel: auto`, restricted by `index_charts` to the four charts that reach the index.
+# CHANNELS: `index_channel: auto`, restricted by `index_charts` to the five charts that reach the index.
 # release-oci derives each one's channel from what it ships: a chart with a CompositionDefinition in its own
 # directory is a blueprint (selfservice-krateo, chart/), a chart with none is an operator (selfservice-status,
-# child-parent-sso). Every other chart is pushed to GHCR (a private package) and is deliberately not indexed:
+# child-parent-sso, child-platform-status). Every other chart is pushed to GHCR (a private package) and is deliberately not indexed:
 # indexing makes a chart public, so a chart is listed here only once someone has decided it may be.
 #
 # There is no workflow_dispatch: a release is a tag push. A dispatch would need an explicit version input (a
@@ -117,14 +117,14 @@ jobs:
     with:
       oci_repo: oci://ghcr.io/krateo-blueprints/charts
       index_channel: auto
-      index_charts: "selfservice-krateo selfservice-status child-parent-sso composition-images"
+      index_charts: "selfservice-krateo selfservice-status child-parent-sso child-platform-status composition-images"
     secrets:
       charts_publish_token: ${{ secrets.PACKAGES_TOKEN }}
 
   # release-oci discovers what to publish from the repository layout and checks the index against the set it
   # discovered, so a chart that discovery missed (or an extra one, such as a fixture chart) would be missing
   # from, or added to, both and nothing would fail. This names the set: the packages it built (the
-  # release-oci-charts artifact) must be exactly these twenty charts at the release version. It runs after the
+  # release-oci-charts artifact) must be exactly these twenty-one charts at the release version. It runs after the
   # push, so it reports a wrong set rather than preventing it. The previous release workflow packaged every
   # Chart.yaml it found and pushed them all; this keeps the set explicit.
   packages-are-our-charts:
@@ -140,12 +140,12 @@ jobs:
         with:
           name: release-oci-charts
           path: built
-      - name: The packages are exactly our twenty charts at this version
+      - name: The packages are exactly our twenty-one charts at this version
         env:
           VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          charts="blueprint-contract blueprint-rollout blueprint-sandbox child-parent-sso composition-images contract-fixture-bad-contract contract-fixture-conforming contract-fixture-metered contract-fixture-not-ready fixture-invalid-defaults fixture-valid-blueprint selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
+          charts="blueprint-contract blueprint-rollout blueprint-sandbox child-parent-sso child-platform-status composition-images contract-fixture-bad-contract contract-fixture-conforming contract-fixture-metered contract-fixture-not-ready fixture-invalid-defaults fixture-valid-blueprint selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
           want=""
           for c in ${charts}; do want="${want}${c}-${VERSION}.tgz "; done
           want="${want% }"

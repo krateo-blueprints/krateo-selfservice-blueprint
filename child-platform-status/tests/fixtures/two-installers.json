@@ -1,0 +1,30 @@
+{
+ "allCompositions": [
+  {
+   "kind": "Installer",
+   "name": "z-installer",
+   "ns": "krateo-system",
+   "version": "0.3.1",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": "Available"
+    }
+   ]
+  },
+  {
+   "kind": "Installer",
+   "name": "installer",
+   "ns": "krateo-system",
+   "version": "0.3.806",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": "Available"
+    }
+   ]
+  }
+ ]
+}

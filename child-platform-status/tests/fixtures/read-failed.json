@@ -1,0 +1,8 @@
+{
+ "crdsError": [
+  {
+   "code": 403,
+   "message": "compositiondefinitions is forbidden"
+  }
+ ]
+}

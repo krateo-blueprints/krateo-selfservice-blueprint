@@ -1,0 +1,24 @@
+apiVersion: v2
+# The tenant's own view of its child Krateo: one page in the child portal that says which Krateo version the
+# child runs, whether it is Ready, and which of the child's compositions are not. Installed once in each
+# child, as a helm[] entry of the Vcluster, by the selfservice-krateo chart; released with it under the same tag.
+name: child-platform-status
+description: Child portal page that shows the child Krateo installer version, its Ready condition and the compositions that are not Ready, read inside the child.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - portal
+  - status
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
+annotations:
+  krateo.io/category: application
+  krateo.io/maturity: alpha
+  # Widget kinds and fields used: Flex, PageHeader, Listy (rowVariant statistic, frontend 1.8.93), Table, Result.
+  krateo.io/requires-frontend: ">= 1.8.199"
+  krateo.io/requires-frontend-crd: ">= 1.8.133"
+  # userAccessFilter on the RESTAction's reads (snowplow 1.12.x) and the compositions-list pattern it copies.
+  krateo.io/requires-snowplow: ">= 1.12.92"
+  krateoSupportedVersion: ">= 2.5.1"

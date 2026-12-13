@@ -1,0 +1,40 @@
+{{/* The compositions that are not Ready, sorted by kind, namespace and name by the RESTAction (not here, so the
+     order is one definition). The page draws platform-status-all-ready instead of this table when there are none. Kind, name,
+     namespace, the Ready condition's reason and its message (cut to 120 characters). */}}
+kind: Table
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: platform-status-not-ready
+  namespace: {{ .Values.namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  identityContext:
+    - username
+  widgetData:
+    fitContent: true
+    allowedResources: []
+    bordered: false
+    size: small
+    pagination:
+      defaultPageSize: 20
+    columns:
+    - valueKey: kind
+      title: Kind
+    - valueKey: name
+      title: Name
+    - valueKey: namespace
+      title: Namespace
+    - valueKey: reason
+      title: Reason
+    - valueKey: message
+      title: Message
+    dataSource: []
+  widgetDataTemplate:
+  - forPath: dataSource
+    expression: '${ [ (.notReady // [])[] | [ {valueKey:"kind",kind:"jsonSchemaType",type:"string",stringValue:(.kind // "")}, {valueKey:"name",kind:"jsonSchemaType",type:"string",stringValue:(.name // "")}, {valueKey:"namespace",kind:"jsonSchemaType",type:"string",stringValue:(.namespace // "")}, {valueKey:"reason",kind:"tag",stringValue:(.reason // ""),color:"orange"}, (if (.message // "") != "" then {valueKey:"message",kind:"jsonSchemaType",type:"string",stringValue:.message} else {valueKey:"message",kind:"jsonSchemaType",type:"string",stringValue:"—",color:"faint"} end) ] ] }'
+  apiRef:
+    name: platform-status
+    namespace: {{ .Values.namespace }}
+  resourcesRefs:
+    items: []

@@ -1,0 +1,94 @@
+{
+ "allCompositions": [
+  {
+   "kind": "Alpha",
+   "name": "a",
+   "ns": "team",
+   "version": "1.0.0",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "False",
+     "reason": "ReconcileError"
+    }
+   ]
+  },
+  {
+   "kind": "Zeta",
+   "name": "fine",
+   "ns": "team",
+   "version": "1.0.0",
+   "conditions": [
+    {
+     "type": "Synced",
+     "status": "True"
+    },
+    {
+     "type": "Ready",
+     "status": "True"
+    }
+   ]
+  },
+  {
+   "kind": "Alpha",
+   "name": "a",
+   "ns": "another",
+   "version": "",
+   "conditions": []
+  },
+  {
+   "kind": "Installer",
+   "name": "installer",
+   "ns": "krateo-system",
+   "version": "0.3.806",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": "Available"
+    }
+   ]
+  },
+  {
+   "kind": "Alpha",
+   "name": "b",
+   "ns": "team",
+   "version": "1.0.0",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "Unknown",
+     "reason": "ObserveFailed",
+     "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ]
+  },
+  {
+   "kind": "Alpha",
+   "name": "fine",
+   "ns": "team",
+   "version": "1.0.0",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": "Available"
+    }
+   ]
+  },
+  {
+   "kind": "Zeta",
+   "name": "z1",
+   "ns": "team",
+   "version": "1.0.0",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "False",
+     "reason": "Creating",
+     "message": "waiting for the chart"
+    }
+   ]
+  }
+ ]
+}

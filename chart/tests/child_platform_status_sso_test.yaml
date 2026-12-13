@@ -1,0 +1,47 @@
+# The Platform status page with parent SSO on: the instance's parent-SSO group may read it, beside the built-in admins group.
+suite: child platform status with parent SSO
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.platformStatus.enabled: true
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: the entry is last and its readers are admins plus the instance's parent-SSO group
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[7].chart.name', value: child-platform-status}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[6].chart.name', value: child-parent-sso}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[7].values', value: "readerGroups:\n- admins\n- child:acme.dev:member"}
+      - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 8}
