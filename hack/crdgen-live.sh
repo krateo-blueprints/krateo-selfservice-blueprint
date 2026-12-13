@@ -189,11 +189,20 @@ log "planted control 3: an if/then/else the generator cannot express (must fail 
 python3 -I - "$SCHEMA" "$WORK/planted-ifthen.json" <<'P'
 import json, sys
 s = json.load(open(sys.argv[1]))
-node = next(c for c in s["properties"].values() if c.get("type") == "object" and c.get("properties"))
-first = next(iter(node["properties"]))
-node["if"] = {"properties": {first: {"const": "probe"}}}
-node["then"] = {"required": [first]}
-print("planted an if/then on an object holding " + first, file=sys.stderr)
+# An `if` over a nested object's property: not expressible as a CEL rule, so the generator drops the if/then/else.
+def pick(n):
+    for k, c in (n.get("properties") or {}).items():
+        for k2, c2 in (c.get("properties") or {}).items():
+            if c2.get("type") != "object":
+                return n, k, k2
+    for c in (n.get("properties") or {}).values():
+        r = pick(c)
+        if r:
+            return r
+node, k, first = pick(s)
+node["if"] = {"properties": {k: {"properties": {first: {"const": True}}}}}
+node["then"] = {"required": [k]}
+print("planted an if/then over " + k + "." + first, file=sys.stderr)
 json.dump(s, open(sys.argv[2], "w"))
 P
 gen planted-ifthen "$WORK/planted-ifthen.json"
