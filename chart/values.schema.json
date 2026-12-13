@@ -136,7 +136,7 @@
     },
     "childKrateo": {
       "type": "object",
-      "description": "Child Krateo config. Tenant-choosable: features, sleep, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled, ssoFederation.demoUser, ssoFederation.adminGroup and ssoFederation.openstackProject. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. Platform-owned fields (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart, identityChart and keystoneImage, agents.registryPull repo and username, agents.kagentSettle.image, telemetryGateway, blueprintRollout, platformStatus, gatedActions, snowplow, coreProvider) are set by the blueprint release and a CR that sets them is refused.",
+      "description": "Child Krateo config. Tenant-choosable: features, sleep, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled, ssoFederation.username, ssoFederation.adminGroup and ssoFederation.openstackProject. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. Platform-owned fields (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart, identityChart and keystoneImage, agents.registryPull repo and username, agents.kagentSettle.image, telemetryGateway, blueprintRollout, platformStatus, gatedActions, snowplow, coreProvider) are set by the blueprint release and a CR that sets them is refused.",
       "additionalProperties": false,
       "x-kubernetes-validations": [
         {
@@ -817,12 +817,12 @@
             "adminGroup": {
               "type": "string",
               "title": "Child admin group",
-              "description": "The Keycloak group whose members may delete Compositions in the child after a step-up. Required when SSO federation is on and the platform has no parent SSO (with parent SSO the instance's group is used). No default."
+              "description": "The Keycloak group whose members may delete Compositions in the child after a step-up. Empty = the parent SSO instance group, else <instanceName>-admins."
             },
             "openstackProject": {
               "type": "string",
               "title": "OpenStack project",
-              "description": "The Keystone project federated users of this tenant are provisioned into. Required when SSO federation is on. No default."
+              "description": "The Keystone project federated users of this tenant are provisioned into. Empty = instanceName."
             },
             "enabled": {
               "type": "boolean",
@@ -852,10 +852,10 @@
               "type": "string",
               "description": "mod_auth_openidc-enabled Keystone image baked onto the Openstack CR. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission."
             },
-            "demoUser": {
+            "username": {
               "type": "string",
-              "title": "Demo bridge user",
-              "description": "Portal (basic-auth) username the token-bridge maps to the demo tenant. Empty = defaults to childAdmin.username."
+              "title": "Tenant username",
+              "description": "The tenant's login username: the portal (basic-auth) user and the step-up (mfa) user. Empty = the krateo.io/tenant-username annotation on the composition's namespace, then childAdmin.username; if none resolves the render fails."
             },
             "identityChart": {
               "type": "object",

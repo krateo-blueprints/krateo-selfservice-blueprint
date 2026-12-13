@@ -242,14 +242,14 @@ renders the Vcluster as before:
                   demoUser: a
                   mfa:
                     enabled: true
-                    username: a
-                    adminGroup: "tenant-admins"
+                    username: "a"
+                    adminGroup: "dev-admins"
                     # Old name, read by child-sso-federation 0.1.20. Remove with the pin bump to the release that reads mfa.username.
-                    demoUser: a
+                    demoUser: "a"
                   openstack:
-                    project: "tenant-project"
+                    project: "dev"
                     # Old name, read by child-sso-federation 0.1.20. Remove with the pin bump to the release that reads openstack.project.
-                    demoProject: "tenant-project"
+                    demoProject: "dev"
               - chart:
                   name: child-sso-identity
                   repo: oci://ghcr.io/krateo-blueprints/charts

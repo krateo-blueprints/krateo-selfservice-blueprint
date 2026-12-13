@@ -1,0 +1,54 @@
+# child-sso-federation takes three per-tenant keys with no defaults (it used to bake one fixed persona
+# into every child): mfa.username, mfa.adminGroup and openstack.project. This chart derives them per
+# tenant and also passes the old names, because the pinned release (0.1.20) still reads those; the old
+# names go away with the pin bump. The CRs here are shaped like live ones: federation active, no
+# ssoFederation key set, so every key must derive. Fixtures use neutral names.
+suite: child SSO federation keys, no annotated owner
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: falls back to childAdmin.username when the namespace carries no annotation
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childAdmin.username: user-one
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: true\n  username: "user-one"\n'}
+  - it: fails, never disables mfa, when no username resolves
+    asserts:
+      - failedTemplate: {errorPattern: 'SSO federation needs the tenant.s username'}

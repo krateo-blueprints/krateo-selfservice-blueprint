@@ -41,7 +41,9 @@ This blueprint is a Krateo composition. core-provider derives its CRD from
 | `childKrateo.ingress.domain` | string | no | External DNS domain for the child's per-tenant hostnames; when set, renders the Gateway/HTTPRoutes/Certificate and pins the frontend `config.json`. |
 | `childKrateo.ingress.clusterIssuer` | string | no | cert-manager ClusterIssuer for the per-tenant wildcard cert (required when `domain` is set). |
 | `childKrateo.ssoFederation.enabled` | boolean | no | Auto-provision a fully SSO-federated child (active only when `enabled` AND `ingress.domain` are set). |
-| `childKrateo.ssoFederation.demoUser` | string | no | Portal (basic-auth) username the token-bridge maps to the demo tenant (empty = `childAdmin.username`; both empty = no demo identity). |
+| `childKrateo.ssoFederation.username` | string | no | The tenant's login username: the portal (basic-auth) user and the step-up user. Empty = the `krateo.io/tenant-username` annotation on the composition's namespace, then `childAdmin.username`; none of them = the render fails. |
+| `childKrateo.ssoFederation.adminGroup` | string | no | Keycloak group allowed to delete Compositions after a step-up. Empty = the parent SSO instance group, else `<instanceName>-admins`. |
+| `childKrateo.ssoFederation.openstackProject` | string | no | Keystone project the tenant's federated users are provisioned into. Empty = `instanceName`. |
 | `childKrateo.operators` | object | refused | Platform-owned (prereq operator charts installed before SSO federation); a CR that sets it is rejected. |
 
 The full surface below `childKrateo` is in [configuration](./configuration.md). The schema

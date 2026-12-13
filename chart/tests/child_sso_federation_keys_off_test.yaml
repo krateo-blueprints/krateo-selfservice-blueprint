@@ -17,8 +17,6 @@ set:
   childAdmin.password: not-a-credential
   childKrateo.ingress.domain: cmp.example.test
   childKrateo.ingress.clusterIssuer: issuer
-  childKrateo.ssoFederation.openstackProject: project-one
-  childKrateo.ssoFederation.adminGroup: group-one
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet":
@@ -31,17 +29,18 @@ kubernetesProvider:
       kind: StatefulSet
       metadata: {name: unrelated, namespace: elsewhere}
 tests:
-  - it: takes the group from ssoFederation.adminGroup
+  - it: derives the group and the project from the instance, mfa user from childAdmin
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: true\n  username: user-one\n  adminGroup: "group-one"\n'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  project: "project-one"\n'}
-  - it: refuses an active federation without an admin group
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: true\n  username: "user-one"\n  adminGroup: "dev-admins"\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  project: "dev"\n'}
+  - it: honours the group override
+    documentSelector: {path: kind, value: Vcluster}
     set:
-      childKrateo.ssoFederation.adminGroup: ""
+      childKrateo.ssoFederation.adminGroup: group-one
     asserts:
-      - failedTemplate: {errorPattern: 'ssoFederation\.adminGroup is required'}
-  - it: does not pass the keys when the federation is off
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  adminGroup: "group-one"\n'}
+  - it: the federation off passes no keys
     documentSelector: {path: kind, value: Vcluster}
     set:
       childKrateo.ssoFederation.enabled: false

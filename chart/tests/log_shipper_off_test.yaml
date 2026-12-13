@@ -20,8 +20,6 @@ release:
   name: dev
   namespace: tenant-acme
 set:
-  childKrateo.ssoFederation.openstackProject: tenant-project
-  childKrateo.ssoFederation.adminGroup: tenant-admins
   instanceName: dev
   childKrateo.platformStatus.enabled: false
   childAdmin.username: a

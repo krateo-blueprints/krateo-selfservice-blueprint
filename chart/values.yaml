@@ -184,7 +184,7 @@ vcluster:
 #     Honoured from the CR only by a standalone install; on a platform the selfservice-platform
 #     key, else the default below (selfservice-krateo.applyPlatform).
 #   - TENANT-CHOOSABLE: features.*, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled,
-#     ssoFederation.enabled, ssoFederation.demoUser, ssoFederation.adminGroup, ssoFederation.openstackProject.
+#     ssoFederation.enabled, ssoFederation.username, ssoFederation.adminGroup, ssoFederation.openstackProject.
 childKrateo:
   # helm RELEASE name of the child installer inside the virtual cluster.
   #
@@ -751,14 +751,14 @@ childKrateo:
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
-    # The tenant's login username in Keycloak. Empty -> childAdmin.username.
-    demoUser: ""
-    # Per-tenant inputs child-sso-federation requires and has no defaults for. NO default here either.
-    # The Keycloak group whose members may delete Compositions after a step-up. REQUIRED when the
-    # federation is on and the platform has no parent SSO; with parent SSO the instance's group is used.
+    # Optional overrides; empty = derived per tenant, so existing compositions need no edit.
+    # The tenant's login username in Keycloak. Empty -> the krateo.io/tenant-username annotation on the
+    # composition's namespace, then childAdmin.username; none of them -> the render fails.
+    username: ""
+    # The Keycloak group whose members may delete Compositions after a step-up. Empty -> the parent SSO
+    # instance group, else <instanceName>-admins.
     adminGroup: ""
-    # The Keystone project this tenant's federated users are provisioned into. REQUIRED when the
-    # federation is on.
+    # The Keystone project this tenant's federated users are provisioned into. Empty -> instanceName.
     openstackProject: ""
     # The identity chart, installed as its OWN init-helm entry AFTER child-sso-federation.
     # It cannot ship inside that release: its KeycloakUser CRD is produced by
