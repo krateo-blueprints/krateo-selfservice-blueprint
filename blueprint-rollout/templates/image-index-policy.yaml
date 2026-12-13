@@ -31,6 +31,17 @@ Rules, in the order a violation is reported (the first wins):
      approved digests, so only the current approved.digest qualifies; a key already in the index stays when
      the record is later re-approved with another digest. No record, or no approval: no key can be added.
 
+The platform entry (the index named imageIndex.platformName, default "platform") has no record and must not have
+one: its images are the ones the platform itself runs in every tenant. For that entry alone rules 08, 09, 10 and 11
+are replaced; every other rule above applies unchanged (the writer only, no delete, key and value shape,
+append-only):
+  12 the anchor, the {{ .Values.imageIndex.platformAnchor.kind }} {{ .Values.imageIndex.platformAnchor.namespace }}/{{ .Values.imageIndex.platformAnchor.name }}, exists and reports status.chartImages.chartDigest;
+     otherwise every CREATE and UPDATE of the platform entry is refused (fail closed)
+  08 a digest key added by this request equals "sha256-<hex>" of that chartDigest ("sha256:<hex>" with ":" -> "-"),
+     read with resource.List (not Get, so that a missing anchor is a refusal with a message and not an
+     evaluation error). Older keys stay (older installer versions that children still run).
+  10 metering is host (the platform entry is always host-metered)
+
 Exemptions: none for identities. The record policy exempts no identity either. The one exception is a DELETE
 while the Namespace {{ .Values.recordNamespace }} has a deletionTimestamp: the namespace controller must be able to empty
 it, and a namespace delete is the only way the API server itself deletes these objects. The chart never
@@ -42,11 +53,15 @@ old state (see hack/kyverno-test.sh).
 
 Fail closed: failurePolicy Fail, validationActions Deny, scoped by namespaceSelector to the record namespace.
 Kyverno's admission controller needs `get` on ConfigMaps in the record namespace (rule 08) and on Namespaces
-(rule 02); its default aggregated roles grant both. No RBAC is created here.
+(rule 02); its default aggregated roles grant both. The anchor read (rules 12 and 08 of the platform entry) needs `get` and
+`list` on the anchor's kind in the anchor's namespace; templates/image-index-anchor-rbac.yaml grants exactly that to
+Kyverno's admission controller with a Role and a RoleBinding in that namespace, never a ClusterRole.
 */}}
 {{- $ns := .Values.recordNamespace }}
 {{- $prefix := .Values.imageIndex.prefix }}
 {{- $d := "[a-f0-9]{64}" }}
+{{- $anchor := .Values.imageIndex.platformAnchor }}
+{{- $anchorRes := printf "%ss" (lower $anchor.kind) }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -57,7 +72,8 @@ metadata:
     policies.kyverno.io/title: Blueprint image index
     policies.kyverno.io/description: >-
       Guards the blueprint image indexes {{ $ns }}/{{ $prefix }}<name>: only the platform writer changes them,
-      they only grow, and a chart digest is added only when it is the blueprint record's approved digest.
+      they only grow, and a chart digest is added only when it is the blueprint record's approved digest (for the
+      platform entry {{ $prefix }}{{ .Values.imageIndex.platformName }}: the chart digest of {{ $anchor.kind }} {{ $anchor.namespace }}/{{ $anchor.name }}).
 spec:
   validationActions: [Deny]
   # Fail is deliberate, as for the record guard: with Kyverno's webhook unavailable every write to an index is
@@ -105,6 +121,9 @@ spec:
     - name: name
       expression: >-
         variables.isIndex ? variables.objName.substring({{ len $prefix }}) : variables.objName
+    - name: isPlatform
+      expression: >-
+        variables.isIndex && variables.name == {{ .Values.imageIndex.platformName | quote }}
     - name: isWriter
       expression: >-
         {{ .Values.imageIndex.writers | toJson }}.exists(w, w == variables.user)
@@ -160,7 +179,7 @@ spec:
     # evaluation error) only for an index being created or a key being added.
     - name: records
       expression: >-
-        variables.isIndex && !variables.isDelete 
+        variables.isIndex && !variables.isPlatform && !variables.isDelete
         ? dyn(resource.List("v1", "configmaps", {{ $ns | quote }}).items)
         .filter(c, c.metadata.name == {{ .Values.recordPrefix | quote }} + variables.name)
         : []
@@ -176,13 +195,35 @@ spec:
         && !cel.bind(rec, variables.records[0], has(rec.data) && "approved.digest" in rec.data && string(rec.data["approved.digest"]) != "")
     - name: noRecord
       expression: >-
-        variables.isIndex && variables.isCreate && size(variables.records) == 0
+        variables.isIndex && !variables.isPlatform && variables.isCreate && size(variables.records) == 0
     - name: wrongKeys
       expression: >-
         size(variables.addedKeys) == 0 || size(variables.records) == 0 ? []
         : cel.bind(rec, variables.records[0],
         variables.addedKeys.filter(k, !(has(rec.data) && "approved.digest" in rec.data
         && string(rec.data["approved.digest"]) != "" && string(rec.data["approved.digest"]) == k.replace("sha256-", "sha256:"))))
+    # The platform anchor, read (listed, so that a missing anchor is a refusal with a message) only for a write to the
+    # platform entry that is not a DELETE.
+    - name: anchors
+      expression: >-
+        variables.isPlatform && !variables.isDelete
+        ? dyn(resource.List({{ $anchor.apiVersion | quote }}, {{ $anchorRes | quote }}, {{ $anchor.namespace | quote }}).items)
+        .filter(c, c.metadata.name == {{ $anchor.name | quote }})
+        : []
+    # The anchor's chart digest as an index key, "" when there is no anchor or it reports none.
+    - name: anchorKey
+      expression: >-
+        size(variables.anchors) == 0 ? ""
+        : cel.bind(a, variables.anchors[0], has(a.status) && has(a.status.chartImages) && has(a.status.chartImages.chartDigest)
+        && string(a.status.chartImages.chartDigest).matches("^sha256:{{ $d }}$")
+        ? string(a.status.chartImages.chartDigest).replace("sha256:", "sha256-") : "")
+    - name: platformNoAnchor
+      expression: >-
+        variables.isPlatform && !variables.isDelete && variables.anchorKey == ""
+    - name: platformWrongKeys
+      expression: >-
+        !variables.isPlatform || variables.anchorKey == "" ? []
+        : variables.addedKeys.filter(k, k != variables.anchorKey)
     - name: violations
       expression: >-
         variables.teardown ? [] : !variables.isIndex ? (
@@ -210,6 +251,12 @@ spec:
         ? ["10\u0001blueprint-images: " + variables.name + ": metering must equal the blueprint record's approved.metering (" + variables.recMetering + "), absent meaning host."] : [])
         + (variables.unapproved
         ? ["11\u0001blueprint-images: " + variables.name + ": the blueprint record has no approval yet; an image index follows an approved version."] : [])
+        + (variables.platformNoAnchor
+        ? ["12\u0001blueprint-images: " + variables.name + ": the platform anchor {{ $anchor.kind }} {{ $anchor.namespace }}/{{ $anchor.name }} is missing or reports no status.chartImages.chartDigest, so the platform image index cannot be written."] : [])
+        + (size(variables.platformWrongKeys) > 0
+        ? ["08\u0001blueprint-images: " + variables.name + ": a chart digest can be added only when it is the chart digest of {{ $anchor.kind }} {{ $anchor.namespace }}/{{ $anchor.name }} (" + variables.anchorKey + "): " + variables.platformWrongKeys.join(", ") + "."] : [])
+        + (!variables.isDelete && variables.isPlatform && variables.metering in ["adapter", "host"] && variables.metering != "host"
+        ? ["10\u0001blueprint-images: " + variables.name + ": the platform image index is host-metered: metering must be host."] : [])
         + (variables.noRecord
         ? ["09\u0001blueprint-images: " + variables.name + ": there is no blueprint record for this index; an index can be created only for a registered blueprint."] : [])
         ).sort()

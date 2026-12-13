@@ -149,7 +149,7 @@ All values are strings.
 
 The rules, in the order a violation is reported (the first wins):
 
-1. CREATE: the name must not be in `reservedNames`.
+1. CREATE: the name must not be in `reservedNames`, and must not be `imageIndex.platformName` (default `platform`): that name is the platform image index entry (see "The platform entry"), which has no record, so nobody can register a blueprint of that name and have its images indexed there. Same message as for a reserved name.
 2. CREATE: `registered.by` is the requester.
 3. CREATE: `registered.at` is present.
 4. CREATE: `chart.by` equals `registered.by`.
@@ -289,9 +289,40 @@ blueprint-images: <name>: there is no blueprint record for this index; an index 
 
 Same failure behaviour as the record guard: `failurePolicy: Fail`, scoped by namespace selector to the record
 namespace. Kyverno's admission controller needs `get` on ConfigMaps in the record namespace and on Namespaces;
-its default aggregated roles grant both. The writer also needs RBAC (create, update, get on ConfigMaps in the
+its default aggregated roles grant both (the platform anchor read is separate, see "The platform entry"). The writer also needs RBAC (create, update, get on ConfigMaps in the
 record namespace); the guard grants nothing. `imageIndex.writers` defaults to the usage collector's service
 account `system:serviceaccount:krateo-system:cmp-usage-collector-index-writer`; the installer sets the real one.
+
+### The platform entry
+
+The index named `imageIndex.platformName` (default `platform`, so `blueprint-images-platform`) holds the images the
+platform itself runs. It has **no blueprint record and must not have one**: the record guard refuses to register a
+blueprint of that name (rule 1 of the record guard). For that entry alone, rules 8, 9, 10 and 11 are replaced by:
+
+12. Every CREATE and UPDATE needs the **anchor** to exist and to report a chart digest: the object
+    `imageIndex.platformAnchor` (default `core.krateo.io/v1alpha1` `CompositionDefinition` `krateo-system/installer`) with
+    `status.chartImages.chartDigest` set to `sha256:<64 hex>`. Otherwise the write is refused, whoever writes and
+    whatever it adds (fail closed). The anchor is read with `resource.List` and picked by name, not with `resource.Get`, so that a
+    missing anchor is a refusal with a message and not an evaluation error.
+8. (platform) A digest key added by the request equals the anchor's `chartDigest` with `:` written as `-`. A key already in
+   the index stays valid when the anchor moves to another digest (children may still run an older installer), and its set can still grow.
+10. (platform) `metering` is `host` (absent means `host`); `adapter` is refused. There is no record to follow.
+
+Everything else applies to the platform entry exactly as to any index: only the writer (rule 1), no delete (2), key and
+value shape (3 to 5), append-only (6 and 7). Entries of every other name are unchanged and still need their record.
+
+```
+blueprint-images: <name>: the platform anchor CompositionDefinition krateo-system/installer is missing or reports no status.chartImages.chartDigest, so the platform image index cannot be written.
+blueprint-images: <name>: a chart digest can be added only when it is the chart digest of CompositionDefinition krateo-system/installer (<key>): <keys>.
+blueprint-images: <name>: the platform image index is host-metered: metering must be host.
+```
+
+RBAC: Kyverno's admission controller needs `get` and `list` on the anchor's kind in the anchor's namespace
+(`list` because of the lookup above). Its default roles do not grant it, so the chart renders a Role and a RoleBinding
+(`templates/image-index-anchor-rbac.yaml`, never a ClusterRole) in the anchor's namespace for the service account
+`imageIndex.platformAnchorRbac.kyvernoServiceAccount` (default `kyverno/kyverno-admission-controller`). Set
+`imageIndex.platformAnchorRbac.enabled` to `false` when the platform grants this itself. The anchor is status written by
+core-provider; the images behind the digest come from the chart package core-provider pulled by that digest.
 
 ## Withdraw is deliberately unsupported
 
@@ -337,7 +368,7 @@ approver group to show the guard still evaluates the write.
 
 ## Other RBAC is not this chart's job
 
-The chart creates no other Role or ClusterRole. For the policy to read what it needs, Kyverno's
+Apart from the approver RBAC and the platform anchor read (a Role and RoleBinding), the chart creates no other Role, and never a ClusterRole. For the policy to read what it needs, Kyverno's
 **admission controller** must be able to `get` ConfigMaps in the record namespace and `list`
 Namespaces. Kyverno's default aggregated roles already grant both; if you restrict them, grant it
 where the rest of Kyverno's access is granted. The background controller
@@ -367,6 +398,9 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |
 | `imageIndex.prefix` | `blueprint-images-` | the per-blueprint image index ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `imageIndex.writers` | `[system:serviceaccount:krateo-system:cmp-usage-collector-index-writer]` | the only usernames that may write an image index |
+| `imageIndex.platformName` | `platform` | the platform image index entry (no record; its key is checked against the anchor); also a name no blueprint record may take |
+| `imageIndex.platformAnchor` | `{apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, namespace: krateo-system, name: installer}` | the object whose `status.chartImages.chartDigest` the platform entry's key must equal |
+| `imageIndex.platformAnchorRbac` | `{enabled: true, kyvernoServiceAccount: {namespace: kyverno, name: kyverno-admission-controller}}` | Role and RoleBinding that let Kyverno's admission controller read the anchor |
 | `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-digest` |
 
 The chart renders the three policies, the settings ConfigMap, the approver RBAC (two Roles, and two RoleBindings per approver group) and, unless `createRecordNamespace` is `false`, the record
@@ -458,7 +492,7 @@ Tests: `chart/tests/child_rollout_*_test.yaml` (helm-unittest with a faked clust
   message word for word, follows relocated values (including a custom record namespace), the record
   Namespace renders on and off, and the schema rejects unsafe values.
 - `blueprint-rollout/hack/kyverno-test.sh` (the Kyverno CLI v1.19.2, run in CI) renders the chart and
-  runs 343 cases for the rollout guard, the record guard and the image index guard (each rule allowed and refused, the exact messages, the writer and cluster-admin identities, namespace teardown, and requests outside the index), one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The contract cases cover rule 18 for an opted-in blueprint with and without `tested-contract` v2 (including a test that did not pass, a `tested-contract` that is cleared, is not `v2`, belongs to another blueprint or is missing with no rollout ConfigMap to read, and a blueprint that has not opted in), and the platform-only rule for `tested-contract` (the platform writing and removing it, an approver removing it admitted as for `last-test`; an approver, a member and a same-named service account elsewhere refused; a forgery while raising a stage; an unchanged value; a create). The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
+  runs 380 cases for the rollout guard, the record guard and the image index guard (each rule allowed and refused, the exact messages, the writer and cluster-admin identities, namespace teardown, and requests outside the index), one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The contract cases cover rule 18 for an opted-in blueprint with and without `tested-contract` v2 (including a test that did not pass, a `tested-contract` that is cleared, is not `v2`, belongs to another blueprint or is missing with no rollout ConfigMap to read, and a blueprint that has not opted in), and the platform-only rule for `tested-contract` (the platform writing and removing it, an approver removing it admitted as for `last-test`; an approver, a member and a same-named service account elsewhere refused; a forgery while raising a stage; an unchanged value; a create). The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
   lowering and the removal, DELETE with and without a rolled-out blueprint, adding and dropping
   tenants (including a listed tenant whose Namespace is gone), unknown stage values, the background controller writing a test result and an administrator doing the same, a
   record with the right resourceVersion in the guarded ConfigMap's namespace not satisfying rule 2, a
