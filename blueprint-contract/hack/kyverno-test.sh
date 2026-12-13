@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the kyverno CLI cases (tests/kyverno/cases.json) against the three policies AS RENDERED by this chart, with the
+# Runs the kyverno CLI cases (tests/kyverno/cases.json) against the four policies AS RENDERED by this chart, with the
 # kyverno CLI on PATH (CI pins v1.19.2). Each case is one object and one expected outcome; a refusal also names the
 # exact message. A planted violation must be refused, a valid object must be admitted, an object that is not
 # the policy's subject must not be evaluated.
@@ -12,6 +12,10 @@ render(){ helm template blueprint-contract "$work/chart" "$@"; }
 render --show-only templates/policy.yaml > "$work/descriptor.yaml"
 render --show-only templates/sandbox-policy.yaml > "$work/sandbox.yaml"
 render --show-only templates/registration-policy.yaml > "$work/registration.yaml"
+# The kyverno CLI cannot hold a CRD kind in its context, so the policy's list of blueprint definitions is relocated, through
+# the chart's own podIdentity.blueprints value, to a built-in kind (v1 namespaces, the cluster-scoped built-in whose status.kind the context can carry). The
+# rules are the chart's, the lookup is the same resource.List. The default render is asserted by tests/pod_identity_policy_test.yaml.
+render --set podIdentity.blueprints.apiVersion=v1 --set podIdentity.blueprints.resource=namespaces --show-only templates/pod-identity-policy.yaml > "$work/podidentity.yaml"
 # The two descriptor policies read the object only. The registration policy reads exactly one thing from the cluster:
 # the ConfigMaps of the record namespace (a list), and never a descriptor or the rollout ConfigMap.
 for p in descriptor sandbox; do
@@ -50,4 +54,4 @@ render --set 'descriptor.validationActions={Deny}' --show-only templates/sandbox
   || { echo "FAIL: the descriptor action must not change the sandbox policy"; exit 1; }
 # Not `kyverno version | head -1` (SIGPIPE under pipefail): read all of it, print the first line.
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
-python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work/descriptor.yaml" "$work/sandbox.yaml" "$work/registration.yaml" "$work/cases"
+python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work/descriptor.yaml" "$work/sandbox.yaml" "$work/registration.yaml" "$work/podidentity.yaml" "$work/cases"
