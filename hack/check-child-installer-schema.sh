@@ -30,8 +30,8 @@ render agents --set childKrateo.features.coreAgents=true --set childKrateo.featu
 # Agents on with the tenant edge: adds features.agentGateway, componentValues.agentgateway-policies (llm, cors)
 # and the frontend's AUTOPILOT_API_BASE_URL.
 render agents-ingress --set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test \
-  --set childKrateo.agents.clientKey=render-only-placeholder --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only --set childKrateo.ssoFederation.openstackProject=render-only --set childKrateo.ssoFederation.adminGroup=render-only
-render ingress --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only --set childKrateo.ssoFederation.openstackProject=render-only --set childKrateo.ssoFederation.adminGroup=render-only
+  --set childKrateo.agents.clientKey=render-only-placeholder --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
+render ingress --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
 render no-sso --set childKrateo.ssoFederation.enabled=false
 render rollout --set childKrateo.blueprintRollout.enabled=true
 render service-desk --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only

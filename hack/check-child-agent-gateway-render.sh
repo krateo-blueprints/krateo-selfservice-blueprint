@@ -28,7 +28,7 @@ helm template ci "$stamped" -s templates/vcluster.yaml --set instanceName=ci --s
   --set childAdmin.password=render-only-placeholder --set childKrateo.ssoFederation.enabled=false \
   --set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test \
   --set childKrateo.agents.clientKey=render-only-placeholder --set childKrateo.ingress.domain=example.test \
-  --set childKrateo.ingress.clusterIssuer=render-only --set childKrateo.ssoFederation.openstackProject=render-only --set childKrateo.ssoFederation.adminGroup=render-only > "$tmp/child.yaml"
+  --set childKrateo.ingress.clusterIssuer=render-only > "$tmp/child.yaml"
 python3 -I - "$tmp/child.yaml" "$tmp/values.yaml" "$tmp/values-no-guardrails.yaml" <<'PY'
 import sys, copy, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") == "Vcluster"]
