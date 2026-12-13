@@ -1,0 +1,15 @@
+apiVersion: v2
+# The RESTAction a blueprint composition's status projection reads to record the images its pods really run: a
+# singleton installed once in each child Krateo, before the CompositionDefinitions that name it in spec.apiRef.
+# Released by this repo's release workflow alongside selfservice-krateo.
+name: composition-images
+description: RESTAction that lists the image digests the pods of one composition are running, for the composition's status.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - restaction
+  - images
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

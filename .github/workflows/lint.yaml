@@ -197,6 +197,7 @@ jobs:
           helm unittest tenant-onboarding
           helm unittest user-layouts
           helm unittest selfservice-status
+          helm unittest composition-images
           helm unittest child-parent-sso
           helm unittest trial-reaper
 
@@ -204,6 +205,9 @@ jobs:
       # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
       - name: selfservice-status filter tests
         run: bash selfservice-status/tests/filters.sh
+      # Authoritative. composition-images' jq filter, rendered, against fixture pod lists: sorted, de-duplicated, bounded.
+      - name: composition-images filter tests
+        run: bash composition-images/tests/filters.sh
       # Authoritative. The child installer values the chart renders, against the values.schema.json of the installer
       # chart version it pins (childKrateo.installer.version), pulled anonymously from ghcr.io. The installer closes
       # every object it declares, so a key it refuses or no longer declares fails here instead of at install time.

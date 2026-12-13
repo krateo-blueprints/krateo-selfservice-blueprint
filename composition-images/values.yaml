@@ -1,0 +1,3 @@
+# The most image digests the RESTAction returns. The composition status field that holds them declares the same
+# bound (maxItems), so the two are set together: see docs/composition-images.md.
+maxImages: 64
