@@ -64,5 +64,9 @@ rbac:
 # grants of rbac above give Kyverno only then.
 podIdentity:
   enabled: true
+  # The kind of the blueprint definitions the policy lists (CompositionDefinitions). Only the CLI test suite changes it.
+  blueprints:
+    apiVersion: core.krateo.io/v1alpha1
+    resource: compositiondefinitions
   validationActions:
     - Audit

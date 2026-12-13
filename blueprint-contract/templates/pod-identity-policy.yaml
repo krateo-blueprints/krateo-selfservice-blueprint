@@ -24,7 +24,9 @@ judged, and such a pod is not listed: the platform has no namespace-wide fallbac
 claim pods that are not its blueprint's.
 
 Audit by default: nothing is blocked. Reads CompositionDefinitions (every namespace), which Kyverno's admission and reports
-controllers already hold for the registration policy (templates/rbac.yaml); so it is rendered only when record.enabled is
+controllers already hold for the registration policy (templates/rbac.yaml). podIdentity.blueprints names that kind: the
+default is the real one, and hack/kyverno-test.sh relocates it to a built-in kind because the kyverno CLI cannot hold a CRD
+in its context (the rules are the chart's, the lookup is the same resource.List); so it is rendered only when record.enabled is
 true, like that policy, and when podIdentity.enabled is true.
 */}}
 {{- if and .Values.record.enabled .Values.podIdentity.enabled }}
@@ -73,7 +75,7 @@ spec:
     # The Kinds the blueprints (CompositionDefinitions labelled krateo.io/blueprint-contract=true) generate.
     - name: kinds
       expression: >-
-        dyn(resource.List('core.krateo.io/v1alpha1', 'compositiondefinitions', '')).items.filter(i,
+        dyn(resource.List('{{ .Values.podIdentity.blueprints.apiVersion }}', '{{ .Values.podIdentity.blueprints.resource }}', '')).items.filter(i,
         has(i.metadata.labels) && 'krateo.io/blueprint-contract' in i.metadata.labels &&
         i.metadata.labels['krateo.io/blueprint-contract'] == 'true' && has(i.status) && has(i.status.kind)).map(i, i.status.kind)
     - name: isBlueprint

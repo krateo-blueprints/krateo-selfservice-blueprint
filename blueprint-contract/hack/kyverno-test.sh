@@ -12,7 +12,10 @@ render(){ helm template blueprint-contract "$work/chart" "$@"; }
 render --show-only templates/policy.yaml > "$work/descriptor.yaml"
 render --show-only templates/sandbox-policy.yaml > "$work/sandbox.yaml"
 render --show-only templates/registration-policy.yaml > "$work/registration.yaml"
-render --show-only templates/pod-identity-policy.yaml > "$work/podidentity.yaml"
+# The kyverno CLI cannot hold a CRD kind in its context, so the policy's list of blueprint definitions is relocated, through
+# the chart's own podIdentity.blueprints value, to a built-in kind (v1 pods, whose status.kind the context can carry). The
+# rules are the chart's, the lookup is the same resource.List. The default render is asserted by tests/pod_identity_policy_test.yaml.
+render --set podIdentity.blueprints.apiVersion=v1 --set podIdentity.blueprints.resource=pods --show-only templates/pod-identity-policy.yaml > "$work/podidentity.yaml"
 # The two descriptor policies read the object only. The registration policy reads exactly one thing from the cluster:
 # the ConfigMaps of the record namespace (a list), and never a descriptor or the rollout ConfigMap.
 for p in descriptor sandbox; do

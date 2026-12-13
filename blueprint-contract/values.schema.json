@@ -182,6 +182,23 @@
           "default": [
             "Audit"
           ]
+        },
+        "blueprints": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The kind the policy lists to learn which Kinds are blueprints.",
+          "properties": {
+            "apiVersion": {
+              "type": "string",
+              "default": "core.krateo.io/v1alpha1",
+              "pattern": "^([a-z0-9.-]+/)?v[0-9]+[a-z0-9]*$"
+            },
+            "resource": {
+              "type": "string",
+              "default": "compositiondefinitions",
+              "pattern": "^[a-z0-9]+$"
+            }
+          }
         }
       }
     }

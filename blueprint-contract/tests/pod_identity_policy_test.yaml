@@ -74,3 +74,17 @@ tests:
       - matchRegex:
           path: spec.validations[0].messageExpression
           pattern: "never required"
+
+  - it: lists CompositionDefinitions by default, and follows a relocated kind
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "kinds")].expression
+          pattern: "resource\\.List\\('core\\.krateo\\.io/v1alpha1', 'compositiondefinitions', ''\\)"
+  - it: follows a relocated blueprint kind (the CLI suite uses a built-in one)
+    set:
+      podIdentity.blueprints.apiVersion: v1
+      podIdentity.blueprints.resource: pods
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "kinds")].expression
+          pattern: "resource\\.List\\('v1', 'pods', ''\\)"
