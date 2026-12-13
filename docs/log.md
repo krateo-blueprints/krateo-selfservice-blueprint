@@ -24,6 +24,7 @@ Curated history; release notes live in GitHub Releases.
   default and are required, so the chart renders only when they are set (the version changes with every platform
   release). The path `status.platformImages.digests` is fixed, not a value. `platformAnchorRbac` follows the new
   group and resource (Role and RoleBinding in the anchor namespace, never a ClusterRole).
+
 ## 2026-12-13 — per-tenant keys for child-sso-federation
 
 - child-sso-federation now requires `mfa.username`, `mfa.adminGroup` and `openstack.project` and has no defaults (the old defaults were one fixed persona that every tenant child received).
