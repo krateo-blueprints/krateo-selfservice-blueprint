@@ -55,6 +55,23 @@ imageIndex:
   # Nobody else, cluster-admin included. Set this to the usage collector's service account.
   writers:
     - system:serviceaccount:krateo-system:cmp-usage-collector-index-writer
+  # The platform entry: the index <prefix><platformName> holds the images the platform itself runs. It has no
+  # blueprint record and must not have one; a chart digest key is admitted only when it equals the chart digest of the
+  # anchor, read from the anchor's status.chartImages.chartDigest (":" written as "-"). Every other rule applies to it
+  # as to any index, and its metering is host. A missing anchor, or one with no chartDigest, refuses the write.
+  platformName: platform
+  platformAnchor:
+    apiVersion: core.krateo.io/v1alpha1
+    kind: CompositionDefinition
+    namespace: krateo-system
+    name: installer
+  # Role and RoleBinding (never a ClusterRole) in the anchor's namespace: get and list on the anchor's kind for
+  # Kyverno's admission controller, which evaluates the guard. Turn off when the platform grants that itself.
+  platformAnchorRbac:
+    enabled: true
+    kyvernoServiceAccount:
+      namespace: kyverno
+      name: kyverno-admission-controller
 
 # Roles and RoleBindings (never a ClusterRole) that let each group in approverGroups use the portal's Approve step.
 # For EACH group, a RoleBinding to these Roles:

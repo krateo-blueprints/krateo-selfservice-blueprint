@@ -96,6 +96,9 @@ IMSG = {
     "key-removed": "blueprint-images: {name}: a chart digest cannot be removed from an image index: {names}.",
     "image-removed": "blueprint-images: {name}: image digests cannot be removed from an image index: {names}.",
     "not-approved": "blueprint-images: {name}: a chart digest can be added only when it is the approved digest of the blueprint record: {names}.",
+    "p-no-anchor": "blueprint-images: {name}: the platform anchor Pod krateo-system/installer is missing or reports no status.chartImages.chartDigest, so the platform image index cannot be written.",
+    "p-wrong": "blueprint-images: {name}: a chart digest can be added only when it is the chart digest of Pod krateo-system/installer ({anchor}): {names}.",
+    "p-meter": "blueprint-images: {name}: the platform image index is host-metered: metering must be host.",
 }
 defaults = spec["defaults"]
 
@@ -153,6 +156,17 @@ for c in spec["cases"]:
             if c.get("recordChartMetering") is not None:
                 rdata["chart.metering"] = c["recordChartMetering"]
             ctx.append(cm("blueprint-record-" + svc, defaults["recordNamespace"], rdata))
+        # The platform anchor: a Pod krateo-system/installer. "anchor": {"digest": ...} (digest null
+        # means a status with no chartDigest); no "anchor" means the object does not exist. "decoy" adds another
+        # object of the anchor's kind with a different digest, which must never count.
+        # An absent anchor still leaves one other object of the kind in the context: the CLI's list of a kind that has
+        # none is an error, which a real cluster never raises.
+        for nm, dg in ([("installer", c["anchor"]["digest"])] if "anchor" in c else [("not-the-anchor", "sha256:" + "e" * 64)]) + ([("decoy", "sha256:" + "d" * 64)] if c.get("decoy") else []):
+            cd = {"apiVersion": "v1", "kind": "Pod",
+                  "metadata": {"name": nm, "namespace": "krateo-system"}, "status": {"chartImages": {"images": []}}}
+            if dg:
+                cd["status"]["chartImages"]["chartDigest"] = dg
+            ctx.append(cd)
         if previous_mode:
             ctx.append(cm("previous-index", defaults["recordNamespace"], c["old"]))
     elif is_rec:

@@ -11,6 +11,17 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-13 — the platform image index entry has an anchor, not a record
+
+- `blueprint-rollout`: the image index guard has one new rule set for the entry named `imageIndex.platformName` (default `platform`). It has no
+  record; a digest key is admitted only when it equals `status.chartImages.chartDigest` of `imageIndex.platformAnchor` (default the
+  `CompositionDefinition` `krateo-system/installer`), `:` written as `-`. A missing anchor or one with no chartDigest refuses the write; `metering`
+  must be `host`. Writer-only, no delete, shape and append-only are unchanged, and every other entry still follows its record. The anchor
+  is looked up with `resource.List` for a clear refusal, so a Role and RoleBinding give Kyverno's admission controller `get` and `list` on it
+  (`imageIndex.platformAnchorRbac`), in the anchor's namespace, never a ClusterRole.
+- The record guard now also refuses to register a blueprint named `imageIndex.platformName`, so no blueprint can launder images into the
+  platform entry. This is the one change to the record guard.
+
 ## 2026-12-12 — the chart can be rendered for image recording
 
 - The root chart's `Chart.yaml` carries the annotation `krateo.io/render-values: render-values.yaml`, and the package carries that file (preview

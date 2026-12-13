@@ -43,7 +43,7 @@ tests:
           pattern: 'resource\.List\("v1", "configmaps", "krateo-blueprint-records"\)\.items\)'
       - matchRegex:
           path: spec.variables[?(@.name == "records")].expression
-          pattern: 'isIndex && !variables\.isDelete'
+          pattern: 'isIndex && !variables\.isPlatform && !variables\.isDelete'
 
   - it: lets the default writer through and nobody else
     asserts:
@@ -96,6 +96,33 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'a chart digest can be added only when it is the approved digest of the blueprint record: '
+
+  - it: reads the platform anchor's status.chartImages.chartDigest, listed, only for the platform entry
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "isPlatform")].expression
+          value: 'variables.isIndex && variables.name == "platform"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "anchors")].expression
+          pattern: 'resource\.List\("core\.krateo\.io/v1alpha1", "compositiondefinitions", "krateo-system"\)\.items\).*c\.metadata\.name == "installer"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "anchorKey")].expression
+          pattern: 'a\.status\.chartImages\.chartDigest'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'is missing or reports no status\.chartImages\.chartDigest'
+
+  - it: follows a relocated platform name and anchor
+    set:
+      imageIndex.platformName: base
+      imageIndex.platformAnchor: {apiVersion: example.io/v1, kind: Release, namespace: ops, name: main}
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "isPlatform")].expression
+          value: 'variables.isIndex && variables.name == "base"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "anchors")].expression
+          pattern: 'resource\.List\("example\.io/v1", "releases", "ops"\).*c\.metadata\.name == "main"'
 
   - it: rejects an empty writer list
     set:

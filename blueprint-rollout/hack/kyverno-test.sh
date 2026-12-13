@@ -34,7 +34,12 @@ done < "$work/record-native.yaml" > "$work/record-previous.yaml"
 [ "$(diff "$work/record-native.yaml" "$work/record-previous.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the injected record policy differs from the render by more than one line"; exit 1; }
 # The image index guard (templates/image-index-policy.yaml): the same single `previous` variable; its mocked
 # previous index is ConfigMap previous-index in the record namespace.
-helm template blueprint-rollout "$work/chart" --show-only templates/image-index-policy.yaml > "$work/index-native.yaml"
+# The kyverno CLI cannot load a CRD from a test, so it cannot hold a CompositionDefinition in its context. The platform
+# anchor is relocated, through the chart's own imageIndex.platformAnchor value, to a built-in namespaced kind
+# (v1 Pod krateo-system/installer, whose status the context can carry); the rules are the chart's, the lookup is
+# the same resource.List. The default anchor's render is asserted by tests/image_index_policy_test.yaml.
+helm template blueprint-rollout "$work/chart" --set imageIndex.platformAnchor.apiVersion=v1 --set imageIndex.platformAnchor.kind=Pod \
+  --show-only templates/image-index-policy.yaml > "$work/index-native.yaml"
 inew="      expression: 'dyn(resource.Get(\"v1\", \"configmaps\", \"${rns}\", \"previous-index\"))'"
 [ "$(grep -cxF "$old" "$work/index-native.yaml")" = 1 ] || { echo "FAIL: the index policy must have exactly one 'previous' expression"; exit 1; }
 while IFS= read -r line; do

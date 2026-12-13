@@ -1,0 +1,51 @@
+suite: blueprint-rollout image index anchor read access
+templates:
+  - templates/image-index-anchor-rbac.yaml
+tests:
+  - it: grants Kyverno's admission controller get and list on the anchor kind, in the anchor namespace, by Role
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: Role}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [core.krateo.io]
+              resources: [compositiondefinitions]
+              verbs: [get, list]
+        documentIndex: 0
+      - isKind: {of: RoleBinding}
+        documentIndex: 1
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: kyverno-admission-controller, namespace: kyverno}
+        documentIndex: 1
+
+  - it: renders no ClusterRole and nothing when switched off
+    set:
+      imageIndex.platformAnchorRbac.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: follows a relocated anchor and Kyverno service account
+    set:
+      imageIndex.platformAnchor: {apiVersion: example.io/v1, kind: Release, namespace: ops, name: main}
+      imageIndex.platformAnchorRbac.kyvernoServiceAccount: {namespace: kv, name: kv-admission}
+    asserts:
+      - equal: {path: metadata.namespace, value: ops}
+        documentIndex: 0
+      - equal: {path: "rules[0].apiGroups", value: [example.io]}
+        documentIndex: 0
+      - equal: {path: "rules[0].resources", value: [releases]}
+        documentIndex: 0
+      - equal: {path: "subjects[0].namespace", value: kv}
+        documentIndex: 1
+
+  - it: rejects an anchor that is not a name
+    set:
+      imageIndex.platformAnchor.name: "X Y"
+    asserts:
+      - failedTemplate: {}
