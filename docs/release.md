@@ -34,7 +34,7 @@ and no version is written anywhere else.
    `oci://ghcr.io/krateo-blueprints/charts/<name>:<tag>` (a published version is never replaced with
    different contents), the charts are resolved anonymously, and the indexed ones are pulled back from
    GHCR and published to the Marketplace index with the same bytes (rules 1 and 8), once per channel.
-4. **packages-are-our-charts.** The packages release-oci built are exactly the nineteen charts below at
+4. **packages-are-our-charts.** The packages release-oci built are exactly the twenty charts below at
    the tag's version.
 5. **release-assets.** The stamped CompositionDefinition (`chart/compositiondefinition.yaml`) is
    attached to this repository's release as `compositiondefinition.yaml`, after the charts are
