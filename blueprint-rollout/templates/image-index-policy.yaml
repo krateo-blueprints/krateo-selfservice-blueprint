@@ -1,3 +1,11 @@
+{{- $anchor := .Values.imageIndex.platformAnchor }}
+{{- range $k := list "version" "namespace" "name" }}
+{{- if not (get $anchor $k) }}
+{{- fail (printf "imageIndex.platformAnchor.%s is required (no default): the image index guard reads the platform's images from that object." $k) }}
+{{- end }}
+{{- end }}
+{{- $anchorAPI := ternary $anchor.version (printf "%s/%s" $anchor.group $anchor.version) (eq $anchor.group "") }}
+{{- $anchorLabel := ternary $anchor.resource (printf "%s.%s" $anchor.resource $anchor.group) (eq $anchor.group "") }}
 {{- /*
 Blueprint image index guard (docs/blueprint-rollout.md, "The image index").
 
@@ -35,11 +43,16 @@ The platform entry (the index named imageIndex.platformName, default "platform")
 one: its images are the ones the platform itself runs in every tenant. For that entry alone rules 08, 09, 10 and 11
 are replaced; every other rule above applies unchanged (the writer only, no delete, key and value shape,
 append-only):
-  12 the anchor, the {{ .Values.imageIndex.platformAnchor.kind }} {{ .Values.imageIndex.platformAnchor.namespace }}/{{ .Values.imageIndex.platformAnchor.name }}, exists and reports status.chartImages.chartDigest;
+  12 the anchor, the {{ $anchorLabel }} {{ .Values.imageIndex.platformAnchor.namespace }}/{{ .Values.imageIndex.platformAnchor.name }}, exists and reports status.platformImages.digests, a
+     non-empty list of "sha256:<64 hex>" image digests (what the platform's pods run, projected onto the anchor);
      otherwise every CREATE and UPDATE of the platform entry is refused (fail closed)
-  08 a digest key added by this request equals "sha256-<hex>" of that chartDigest ("sha256:<hex>" with ":" -> "-"),
-     read with resource.List (not Get, so that a missing anchor is a refusal with a message and not an
-     evaluation error). Older keys stay (older installer versions that children still run).
+  08 every image digest this request adds is one of the anchor's current digests: the digests of a key added by the
+     request, and the digests appended to an existing key (its new set minus its old set). Digests already present
+     are never re-checked. The key
+     itself is not compared with anything (it is a writer-computed digest of the set, and CEL cannot recompute
+     sha256); rule 03 still requires it to be sha256-<64 hex>. The anchor is read with resource.List (not Get, so
+     that a missing anchor is a refusal with a message and not an evaluation error). A key already in the index
+     stays, with the images it has (older platform versions that children still run; rules 06 and 07 keep it append-only).
   10 metering is host (the platform entry is always host-metered)
 
 The tenant index (the ConfigMap {{ .Values.imageIndex.tenantPrefix }}<tenant> in {{ .Values.recordNamespace }}, one per tenant, <tenant> being the
@@ -69,7 +82,7 @@ old state (see hack/kyverno-test.sh).
 Fail closed: failurePolicy Fail, validationActions Deny, scoped by namespaceSelector to the record namespace.
 Kyverno's admission controller needs `get` on ConfigMaps in the record namespace (rule 08) and on Namespaces
 (rule 02); its default aggregated roles grant both. The anchor read (rules 12 and 08 of the platform entry) needs `get` and
-`list` on the anchor's kind in the anchor's namespace; templates/image-index-anchor-rbac.yaml grants exactly that to
+`list` on the anchor's resource in the anchor's namespace; templates/image-index-anchor-rbac.yaml grants exactly that to
 Kyverno's admission controller with a Role and a RoleBinding in that namespace, never a ClusterRole.
 */}}
 {{- $ns := .Values.recordNamespace }}
@@ -79,8 +92,6 @@ Kyverno's admission controller with a Role and a RoleBinding in that namespace, 
 {{- fail (printf "imageIndex.prefix %q and imageIndex.tenantPrefix %q must not overlap: neither may start with the other, or one ConfigMap would be both kinds of index." $prefix $tprefix) }}
 {{- end }}
 {{- $d := "[a-f0-9]{64}" }}
-{{- $anchor := .Values.imageIndex.platformAnchor }}
-{{- $anchorRes := printf "%ss" (lower $anchor.kind) }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -92,7 +103,7 @@ metadata:
     policies.kyverno.io/description: >-
       Guards the blueprint image indexes {{ $ns }}/{{ $prefix }}<name>: only the platform writer changes them,
       they only grow, and a chart digest is added only when it is the blueprint record's approved digest (for the
-      platform entry {{ $prefix }}{{ .Values.imageIndex.platformName }}: the chart digest of {{ $anchor.kind }} {{ $anchor.namespace }}/{{ $anchor.name }}).
+      platform entry {{ $prefix }}{{ .Values.imageIndex.platformName }}: the images that {{ $anchorLabel }} {{ $anchor.namespace }}/{{ $anchor.name }} reports in status.platformImages.digests).
 spec:
   validationActions: [Deny]
   # Fail is deliberate, as for the record guard: with Kyverno's webhook unavailable every write to an index is
@@ -230,23 +241,35 @@ spec:
     - name: anchors
       expression: >-
         variables.isPlatform && !variables.isDelete
-        ? dyn(resource.List({{ $anchor.apiVersion | quote }}, {{ $anchorRes | quote }}, {{ $anchor.namespace | quote }}).items)
+        ? dyn(resource.List({{ $anchorAPI | quote }}, {{ $anchor.resource | quote }}, {{ $anchor.namespace | quote }}).items)
         .filter(c, c.metadata.name == {{ $anchor.name | quote }})
         : []
-    # The anchor's chart digest as an index key, "" when there is no anchor or it reports none.
-    - name: anchorKey
+    # The anchor's image digests at status.platformImages.digests: the list when it is a non-empty list of
+    # sha256:<64 hex> strings, [] when there is no anchor or it reports anything else.
+    - name: anchorDigests
       expression: >-
-        size(variables.anchors) == 0 ? ""
-        : cel.bind(a, variables.anchors[0], has(a.status) && has(a.status.chartImages) && has(a.status.chartImages.chartDigest)
-        && string(a.status.chartImages.chartDigest).matches("^sha256:{{ $d }}$")
-        ? string(a.status.chartImages.chartDigest).replace("sha256:", "sha256-") : "")
+        size(variables.anchors) == 0 ? []
+        : cel.bind(a, variables.anchors[0], has(a.status) && has(a.status.platformImages) && has(a.status.platformImages.digests)
+        && type(a.status.platformImages.digests) == list && size(a.status.platformImages.digests) > 0
+        && a.status.platformImages.digests.all(d, type(d) == string && d.matches("^sha256:{{ $d }}$"))
+        ? a.status.platformImages.digests : [])
     - name: platformNoAnchor
       expression: >-
-        variables.isPlatform && !variables.isDelete && variables.anchorKey == ""
-    - name: platformWrongKeys
+        variables.isPlatform && !variables.isDelete && size(variables.anchorDigests) == 0
+    # The image digests this request adds: per digest key, the new set minus the old set (the whole set for a key that
+    # is new), joined and split again into one list. Digests already present are never re-checked.
+    - name: platformAddedImages
       expression: >-
-        !variables.isPlatform || variables.anchorKey == "" ? []
-        : variables.addedKeys.filter(k, k != variables.anchorKey)
+        !variables.isPlatform || variables.isDelete ? []
+        : cel.bind(s, variables.newKeys.filter(k, k.matches("^sha256-{{ $d }}$") && string(variables.newData[k]) != "")
+        .map(k, string(variables.newData[k]).split(",").filter(t, !(k in variables.oldData)
+        || !(t in (string(variables.oldData[k]) == "" ? [] : string(variables.oldData[k]).split(",")))).join(","))
+        .filter(v, v != "").join(","),
+        s == "" ? [] : s.split(","))
+    - name: platformWrongImages
+      expression: >-
+        size(variables.anchorDigests) == 0 ? []
+        : variables.platformAddedImages.filter(t, !(t in variables.anchorDigests)).sort()
     # Tenant index variables. t* names are used only when isTenantIndex.
     - name: tBadKeys
       expression: >-
@@ -333,9 +356,9 @@ spec:
         + (variables.unapproved
         ? ["11\u0001blueprint-images: " + variables.name + ": the blueprint record has no approval yet; an image index follows an approved version."] : [])
         + (variables.platformNoAnchor
-        ? ["12\u0001blueprint-images: " + variables.name + ": the platform anchor {{ $anchor.kind }} {{ $anchor.namespace }}/{{ $anchor.name }} is missing or reports no status.chartImages.chartDigest, so the platform image index cannot be written."] : [])
-        + (size(variables.platformWrongKeys) > 0
-        ? ["08\u0001blueprint-images: " + variables.name + ": a chart digest can be added only when it is the chart digest of {{ $anchor.kind }} {{ $anchor.namespace }}/{{ $anchor.name }} (" + variables.anchorKey + "): " + variables.platformWrongKeys.join(", ") + "."] : [])
+        ? ["12\u0001blueprint-images: " + variables.name + ": the platform anchor {{ $anchorLabel }} {{ $anchor.namespace }}/{{ $anchor.name }} is missing or reports no status.platformImages.digests, so the platform image index cannot be written."] : [])
+        + (size(variables.platformWrongImages) > 0
+        ? ["08\u0001blueprint-images: " + variables.name + ": an image digest can be added only when {{ $anchorLabel }} {{ $anchor.namespace }}/{{ $anchor.name }} reports it in status.platformImages.digests: " + variables.platformWrongImages.join(", ") + "."] : [])
         + (!variables.isDelete && variables.isPlatform && variables.metering in ["adapter", "host"] && variables.metering != "host"
         ? ["10\u0001blueprint-images: " + variables.name + ": the platform image index is host-metered: metering must be host."] : [])
         + (variables.noRecord

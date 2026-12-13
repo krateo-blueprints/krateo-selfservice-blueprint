@@ -1,4 +1,9 @@
 suite: blueprint-rollout image index guard
+# The platform anchor has no default version, namespace or name (required values).
+set:
+  imageIndex.platformAnchor.version: v0-1-0
+  imageIndex.platformAnchor.namespace: krateo-system
+  imageIndex.platformAnchor.name: installer
 templates:
   - templates/image-index-policy.yaml
 tests:
@@ -97,32 +102,49 @@ tests:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: 'a chart digest can be added only when it is the approved digest of the blueprint record: '
 
-  - it: reads the platform anchor's status.chartImages.chartDigest, listed, only for the platform entry
+  - it: reads the platform anchor's status.platformImages.digests, listed, only for the platform entry
     asserts:
       - equal:
           path: spec.variables[?(@.name == "isPlatform")].expression
           value: 'variables.isIndex && variables.name == "platform"'
       - matchRegex:
           path: spec.variables[?(@.name == "anchors")].expression
-          pattern: 'resource\.List\("core\.krateo\.io/v1alpha1", "compositiondefinitions", "krateo-system"\)\.items\).*c\.metadata\.name == "installer"'
+          pattern: 'resource\.List\("composition\.krateo\.io/v0-1-0", "installers", "krateo-system"\)\.items\).*c\.metadata\.name == "installer"'
       - matchRegex:
-          path: spec.variables[?(@.name == "anchorKey")].expression
-          pattern: 'a\.status\.chartImages\.chartDigest'
+          path: spec.variables[?(@.name == "anchorDigests")].expression
+          pattern: 'a\.status\.platformImages\.digests'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: 'is missing or reports no status\.chartImages\.chartDigest'
+          pattern: 'installers\.composition\.krateo\.io krateo-system/installer is missing or reports no status\.platformImages\.digests'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'an image digest can be added only when installers\.composition\.krateo\.io krateo-system/installer reports it in status\.platformImages\.digests'
 
-  - it: follows a relocated platform name and anchor
+  - it: follows a relocated platform name and anchor (a core-group resource has no group in the apiVersion)
     set:
       imageIndex.platformName: base
-      imageIndex.platformAnchor: {apiVersion: example.io/v1, kind: Release, namespace: ops, name: main}
+      imageIndex.platformAnchor: {group: "", version: v1, resource: pods, namespace: ops, name: main}
     asserts:
       - equal:
           path: spec.variables[?(@.name == "isPlatform")].expression
           value: 'variables.isIndex && variables.name == "base"'
       - matchRegex:
           path: spec.variables[?(@.name == "anchors")].expression
-          pattern: 'resource\.List\("example\.io/v1", "releases", "ops"\).*c\.metadata\.name == "main"'
+          pattern: 'resource\.List\("v1", "pods", "ops"\).*c\.metadata\.name == "main"'
+
+  - it: follows a relocated anchor group and version
+    set:
+      imageIndex.platformAnchor: {group: example.io, version: v2, resource: releases, namespace: ops, name: main}
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "anchors")].expression
+          pattern: 'resource\.List\("example\.io/v2", "releases", "ops"\)'
+
+  - it: refuses to render without an anchor version, namespace or name (no default)
+    set:
+      imageIndex.platformAnchor: {group: composition.krateo.io, version: "", resource: installers, namespace: krateo-system, name: installer}
+    asserts:
+      - failedTemplate: {}
 
   - it: rejects an empty writer list
     set:

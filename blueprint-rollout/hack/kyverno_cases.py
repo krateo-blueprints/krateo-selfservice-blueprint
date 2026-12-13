@@ -96,8 +96,8 @@ IMSG = {
     "key-removed": "blueprint-images: {name}: a chart digest cannot be removed from an image index: {names}.",
     "image-removed": "blueprint-images: {name}: image digests cannot be removed from an image index: {names}.",
     "not-approved": "blueprint-images: {name}: a chart digest can be added only when it is the approved digest of the blueprint record: {names}.",
-    "p-no-anchor": "blueprint-images: {name}: the platform anchor Pod krateo-system/installer is missing or reports no status.chartImages.chartDigest, so the platform image index cannot be written.",
-    "p-wrong": "blueprint-images: {name}: a chart digest can be added only when it is the chart digest of Pod krateo-system/installer ({anchor}): {names}.",
+    "p-no-anchor": "blueprint-images: {name}: the platform anchor pods krateo-system/installer is missing or reports no status.platformImages.digests, so the platform image index cannot be written.",
+    "p-wrong": "blueprint-images: {name}: an image digest can be added only when pods krateo-system/installer reports it in status.platformImages.digests: {names}.",
     "t-writer": "blueprint-images: {name}: only the blueprint image index writer can change an image index.",
     "t-delete": "blueprint-images: {name}: a tenant image index cannot be deleted while its tenant exists.",
     "t-keys": "blueprint-images: {name}: the only keys are blueprint names, and there is no binaryData.",
@@ -169,17 +169,24 @@ for c in spec["cases"]:
             if c.get("recordChartMetering") is not None:
                 rdata["chart.metering"] = c["recordChartMetering"]
             ctx.append(cm("blueprint-record-" + svc, defaults["recordNamespace"], rdata))
-        # The platform anchor: a Pod krateo-system/installer. "anchor": {"digest": ...} (digest null
-        # means a status with no chartDigest); no "anchor" means the object does not exist. "decoy" adds another
-        # object of the anchor's kind with a different digest, which must never count.
+        # The platform anchor: a Pod krateo-system/installer. "anchor" is the status it reports:
+        # {"digests": [...]} is status.platformImages.digests, {"status": {...}} is a raw status, {} is a status without
+        # platformImages; no "anchor" means the object does not exist. "decoy" adds another object of the anchor's
+        # kind with a different digest list, which must never count.
         # An absent anchor still leaves one other object of the kind in the context: the CLI's list of a kind that has
         # none is an error, which a real cluster never raises.
-        for nm, dg in ([("installer", c["anchor"]["digest"])] if "anchor" in c else [("not-the-anchor", "sha256:" + "e" * 64)]) + ([("decoy", "sha256:" + "d" * 64)] if c.get("decoy") else []):
-            cd = {"apiVersion": "v1", "kind": "Pod",
-                  "metadata": {"name": nm, "namespace": "krateo-system"}, "status": {"chartImages": {"images": []}}}
-            if dg:
-                cd["status"]["chartImages"]["chartDigest"] = dg
-            ctx.append(cd)
+        other = "sha256:" + "e" * 64
+        objs = []
+        if "anchor" in c:
+            a = c["anchor"]
+            st = a["status"] if "status" in a else {"platformImages": {"digests": a["digests"], "pods": 3, "missingImageID": 0}} if "digests" in a else {"other": 1}
+            objs.append(("installer", st))
+        else:
+            objs.append(("not-the-anchor", {"platformImages": {"digests": [other], "pods": 1, "missingImageID": 0}}))
+        if c.get("decoy"):
+            objs.append(("decoy", {"platformImages": {"digests": ["sha256:" + "3" * 64], "pods": 1, "missingImageID": 0}}))
+        for nm, st in objs:
+            ctx.append({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": nm, "namespace": "krateo-system"}, "status": st})
         if previous_mode:
             ctx.append(cm("previous-index", defaults["recordNamespace"], c["old"]))
     elif is_rec:

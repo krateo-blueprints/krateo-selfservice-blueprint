@@ -1,4 +1,9 @@
 suite: blueprint-rollout approver rbac
+# The platform anchor has no default version, namespace or name (required values).
+set:
+  imageIndex.platformAnchor.version: v0-1-0
+  imageIndex.platformAnchor.namespace: krateo-system
+  imageIndex.platformAnchor.name: installer
 templates:
   - templates/approver-rbac.yaml
 tests:

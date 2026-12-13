@@ -11,6 +11,20 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-13 — platform image index follows the platform's running images (BREAKING values change)
+
+- The platform entry of the image index guard is no longer checked against `status.chartImages.chartDigest` of a
+  CompositionDefinition (rendered at chart defaults, so installed overrides never reached it). It is checked against
+  `status.platformImages.digests` of the platform's own composition, a list the platform projects from its running pods:
+  rule 12 refuses every write while that list is missing or empty; rule 08 refuses an added key whose image digests are
+  not all in it. The key is no longer compared (CEL cannot recompute sha256); rule 03 still requires `sha256-<64 hex>`.
+  Keys already in the index stay (append-only, rules 06 and 07 unchanged).
+- **BREAKING** `imageIndex.platformAnchor`: `apiVersion` and `kind` are replaced by `group`, `version`, `resource`.
+  Defaults are now `group: composition.krateo.io`, `resource: installers`; `version`, `namespace` and `name` have no
+  default and are required, so the chart renders only when they are set (the version changes with every platform
+  release). The path `status.platformImages.digests` is fixed, not a value. `platformAnchorRbac` follows the new
+  group and resource (Role and RoleBinding in the anchor namespace, never a ClusterRole).
+
 ## 2026-12-13 — schema defaults no longer trip platform-owned CEL rules
 
 0.2.129 declared `childKrateo.platformStatus.enabled` with `default: true`. The API server applies structural defaults before CEL, and the generated CRD gives the parent a default too, so every write of a SelfserviceKrateo with `spec.childKrateo` was refused by `!has(self.platformStatus)` and migration from 0.2.128 failed. The default is removed from the schema; the effective default stays `childKrateo.platformStatus.enabled: true` in values.yaml, merged by Helm, so the status page is still on by default. The same audit over the whole schema found no other default under a forbidden property.

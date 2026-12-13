@@ -1,4 +1,9 @@
 suite: blueprint-rollout values schema
+# The platform anchor has no default version, namespace or name (required values).
+set:
+  imageIndex.platformAnchor.version: v0-1-0
+  imageIndex.platformAnchor.namespace: krateo-system
+  imageIndex.platformAnchor.name: installer
 templates:
   - templates/policy.yaml
 tests:
@@ -85,3 +90,16 @@ tests:
       approverRbac.pageNamespace: krateo-blueprint-onboarding
     asserts:
       - failedTemplate: {}
+
+  - it: rejects an anchor version, namespace or name that is empty
+    set:
+      imageIndex.platformAnchor: {group: composition.krateo.io, version: "", resource: installers, namespace: krateo-system, name: installer}
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects the retired anchor keys apiVersion and kind
+    set:
+      imageIndex.platformAnchor: {apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, namespace: krateo-system, name: installer}
+    asserts:
+      - failedTemplate: {}
+

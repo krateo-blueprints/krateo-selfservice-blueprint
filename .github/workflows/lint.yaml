@@ -299,10 +299,13 @@ jobs:
       # RoleBindings for the one default group, none in a namespace the chart does not create), and never a ClusterRole or ClusterRoleBinding. RBAC for Kyverno's
       # controllers is not this chart's job.
       - name: blueprint-rollout helm lint --strict and render
+        env:
+          # The platform anchor's version, namespace and name have no default.
+          BP_ANCHOR: --set imageIndex.platformAnchor.version=v0-1-0 --set imageIndex.platformAnchor.namespace=krateo-system --set imageIndex.platformAnchor.name=installer
         run: |
           set -euo pipefail
-          helm lint --strict blueprint-rollout
-          helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
+          helm lint --strict blueprint-rollout $BP_ANCHOR
+          helm template blueprint-rollout blueprint-rollout $BP_ANCHOR > "$RUNNER_TEMP/blueprint-rollout.yaml"
           [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 12 ]
           [ "$(grep -cx 'kind: ConfigMap' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 3 ]

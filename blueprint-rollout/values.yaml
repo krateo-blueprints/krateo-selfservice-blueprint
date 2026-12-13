@@ -60,16 +60,22 @@ imageIndex:
   writers:
     - system:serviceaccount:krateo-system:cmp-usage-collector-index-writer
   # The platform entry: the index <prefix><platformName> holds the images the platform itself runs. It has no
-  # blueprint record and must not have one; a chart digest key is admitted only when it equals the chart digest of the
-  # anchor, read from the anchor's status.chartImages.chartDigest (":" written as "-"). Every other rule applies to it
-  # as to any index, and its metering is host. A missing anchor, or one with no chartDigest, refuses the write.
+  # blueprint record and must not have one. A write to it is admitted only while the anchor reports the platform's
+  # image digests at status.platformImages.digests (a non-empty list of "sha256:<64 hex>"), and an image digest
+  # added by a request must be one of them. Its chart-digest key is only required to look like sha256-<64 hex>.
+  # Every other rule applies to it as to any index, and its metering is host. A missing anchor, or one with no
+  # digests, refuses the write.
   platformName: platform
+  # The anchor: the object that carries status.platformImages.digests (the path is fixed, not a value). version,
+  # namespace and name have no default and are required: the version changes with every release of the platform
+  # that serves the object, so whoever installs this chart sets it. group "" is the core group.
   platformAnchor:
-    apiVersion: core.krateo.io/v1alpha1
-    kind: CompositionDefinition
-    namespace: krateo-system
-    name: installer
-  # Role and RoleBinding (never a ClusterRole) in the anchor's namespace: get and list on the anchor's kind for
+    group: composition.krateo.io
+    version: ""
+    resource: installers
+    namespace: ""
+    name: ""
+  # Role and RoleBinding (never a ClusterRole) in the anchor's namespace: get and list on the anchor's resource for
   # Kyverno's admission controller, which evaluates the guard. Turn off when the platform grants that itself.
   platformAnchorRbac:
     enabled: true

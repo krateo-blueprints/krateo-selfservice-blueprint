@@ -67,7 +67,8 @@ K -n "$ns" create role index-writer --verb=get,create,update,patch,delete --reso
 K -n "$ns" create rolebinding index-writer --role=index-writer --user="$writer"
 K -n "$ns" create rolebinding registrant --role=index-writer --user=reg-user
 helm --kubeconfig "$kc" --kube-context "kind-$cluster" install blueprint-rollout "$work/chart" \
-  --set createRecordNamespace=false --set 'imageIndex.writers={'"$writer"'}'
+  --set createRecordNamespace=false --set 'imageIndex.writers={'"$writer"'}' \
+  --set imageIndex.platformAnchor.version=v0-1-0 --set imageIndex.platformAnchor.namespace=krateo-system --set imageIndex.platformAnchor.name=installer
 if ! K wait --for=jsonpath='{.status.conditionStatus.ready}'=true validatingpolicy/krateo-blueprint-image-index --timeout=120s; then
   K get validatingpolicy krateo-blueprint-image-index -o jsonpath='{.status}{"\n"}'; K -n kyverno logs deploy/kyverno-admission-controller --tail=40 || true; exit 1
 fi
