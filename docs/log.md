@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-13 — child installer 0.3.806
+
+- The child installer moves 0.3.804 -> 0.3.806, the parent installer tag. Measured on the two values.schema.json files: nothing this
+  chart writes is removed, retyped or newly required, and the root `required` list is unchanged. 0.3.806 declares
+  `componentValues.gatedActions.actions[].validationActions` (per-entry rollout mode), which `childKrateo.gatedActions` needs: 0.3.804
+  prunes it silently. It also relaxes `gatedActions.actions[].match` (verbs may include `connect`, `group` may be empty) and adds
+  optional blocks only (`blueprint-rollout` platform image index, `cmp-usage-collector` platform footprint, `snowplow.rbac`,
+  `exposure.edge.infrastructure`). The step-up feature stays off by default.
+
 ## 2026-12-13 — step-up gating in every child (draft until the installer ships it)
 
 - `childKrateo.gatedActions` (platform-owned, off by default) renders `componentValues.gatedActions` in each child's Installer CR: `enabled`,
