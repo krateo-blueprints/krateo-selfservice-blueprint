@@ -12,7 +12,7 @@
 #   3. applies it and sends the CRs of hack/crdgen-cases.py: tenant-shaped CRs are admitted, every platform-owned key
 #      (all `!has(self.X)` rules, found in the schema) is refused with its own message;
 #   4. planted controls, each of which must FAIL: a schema default under a forbidden property (the static check and
-#      the API server both), and a typed junctor branch (the static check).
+#      the API server both), and a typed junctor branch and an if/then/else (the static check).
 #
 # THE GENERATOR. The CRD is made by the code core-provider's CompositionDefinition reconcile runs
 # (internal/controllers/compositiondefinitions/schemadefaults.go, generatedFromChart): chart.SpecSchema, then
@@ -184,6 +184,24 @@ if static planted-junctor "$WORK/planted-junctor.json" >"$WORK/pj.out" 2>&1; the
 fi
 sed 's/^/  /' "$WORK/pj.out"
 echo "planted control 2 failed as it should"
+
+log "planted control 3: an if/then/else the generator cannot express (must fail the static check)"
+python3 -I - "$SCHEMA" "$WORK/planted-ifthen.json" <<'P'
+import json, sys
+s = json.load(open(sys.argv[1]))
+node = next(c for c in s["properties"].values() if c.get("type") == "object" and c.get("properties"))
+first = next(iter(node["properties"]))
+node["if"] = {"properties": {first: {"const": "probe"}}}
+node["then"] = {"required": [first]}
+print("planted an if/then on an object holding " + first, file=sys.stderr)
+json.dump(s, open(sys.argv[2], "w"))
+P
+gen planted-ifthen "$WORK/planted-ifthen.json"
+if static planted-ifthen "$WORK/planted-ifthen.json" >"$WORK/pi.out" 2>&1; then
+  cat "$WORK/pi.out"; die "planted control 3 was NOT caught"
+fi
+sed 's/^/  /' "$WORK/pi.out"
+echo "planted control 3 failed as it should"
 
 echo
 echo "crdgen-live: OK (generator core-provider $VERSION)"
