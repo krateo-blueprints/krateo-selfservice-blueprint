@@ -576,6 +576,9 @@ all four approved.* fields present. The entry's version is approved.version, nev
 newer registered or validated version changes nothing a tenant has until it is approved. Anything else is
 skipped. Names the child already renders (otel-collector-daemonset, openstack, krateo-auth-basic) are skipped.
 Entries are sorted by name. kind is the chart name in PascalCase (openstack -> Openstack).
+Each entry also carries apiRef (the composition-images RESTAction, installed in the child's namespace by a helm entry of
+the Vcluster, templates/vcluster.yaml) and the statusDataTemplate entry that projects its result to status.runningImages
+(docs/composition-images.md); the installer renders both into the CompositionDefinition it owns for a registerOnly entry.
 
 Fail closed: on a live render (the cluster lists namespaces) a missing rollout ConfigMap fails the render.
 An empty list would make the child installer prune every CompositionDefinition it had exposed. With no
@@ -590,6 +593,7 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
 {{-   if semverCompare (printf "<%s" $minInstaller) $instVersion -}}
 {{-     fail (printf "childKrateo.blueprintRollout.enabled needs childKrateo.installer.version >= %s (it keeps the CompositionDefinition of an appended registerOnly blueprint, installer #1342); it is %s. Without it, a later render that drops an entry would prune the CompositionDefinition and core-provider would uninstall its instances." $minInstaller $instVersion) -}}
 {{-   end -}}
+{{-   $ciNs := .Values.childKrateo.namespace -}}
 {{-   $cfgNs := $ro.configNamespace | default "krateo-system" -}}
 {{-   $cfgName := $ro.configName | default "blueprint-rollout" -}}
 {{-   $recNs := $ro.recordNamespace | default "krateo-blueprint-records" -}}
@@ -639,6 +643,17 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
     registerOnly: true
     repo: {{ regexReplaceAll "/[^/]+$" $url "" }}
     chart: {{ $chart }}
+    apiRef:
+      name: composition-images
+      namespace: {{ $ciNs }}
+    statusDataTemplate:
+      - forPath: runningImages
+        expression: '${ .api.images }'
+        schema:
+          type: array
+          maxItems: 64
+          items:
+            type: string
 {{-     end -}}
 {{-   end -}}
 {{- end -}}

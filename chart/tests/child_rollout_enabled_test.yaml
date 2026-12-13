@@ -162,7 +162,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "    chart: krateo-auth-basic\\n  - name: api\\n    kind: Api\\n    version: \"1\\.0\\.0\"\\n    tier: catalog\\n    registerOnly: true\\n    repo: oci://ghcr\\.io/example/charts\\n    chart: api\\n  - name: web\\n    kind: Web\\n    version: \"1\\.0\\.0\"\\n    tier: catalog\\n    registerOnly: true\\n    repo: oci://ghcr\\.io/example/charts\\n    chart: web\\nfeatures:"
+          pattern: "    chart: krateo-auth-basic\\n  - name: api\\n    kind: Api\\n    version: \"1\\.0\\.0\"\\n    tier: catalog\\n    registerOnly: true\\n    repo: oci://ghcr\\.io/example/charts\\n    chart: api\\n    apiRef:\\n      name: composition-images\\n      namespace: krateo-system\\n    statusDataTemplate:\\n      - forPath: runningImages\\n        expression: '\\$\\{ \\.api\\.images \\}'\\n        schema:\\n          type: array\\n          maxItems: 64\\n          items:\\n            type: string\\n  - name: web\\n    kind: Web\\n    version: \"1\\.0\\.0\"\\n    tier: catalog\\n    registerOnly: true\\n    repo: oci://ghcr\\.io/example/charts\\n    chart: web\\n    apiRef:\\n      name: composition-images\\n      namespace: krateo-system\\n    statusDataTemplate:\\n      - forPath: runningImages\\n        expression: '\\$\\{ \\.api\\.images \\}'\\n        schema:\\n          type: array\\n          maxItems: 64\\n          items:\\n            type: string\\nfeatures:"
   - it: platform, unlisted selected, unapproved and partially approved records are skipped
     documentSelector: {path: kind, value: Vcluster}
     asserts:
@@ -175,3 +175,47 @@ tests:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "  - name: otel-collector-daemonset\\n  - name: openstack\\n"
+  - it: every appended entry names the composition-images RESTAction and projects status.runningImages as a bounded array of strings
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "    chart: api\\n    apiRef:\\n      name: composition-images\\n      namespace: krateo-system\\n    statusDataTemplate:\\n      - forPath: runningImages\\n        expression: '\\$\\{ \\.api\\.images \\}'\\n        schema:\\n          type: array\\n          maxItems: 64\\n          items:\\n            type: string"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "    chart: web\\n    apiRef:\\n      name: composition-images\\n      namespace: krateo-system\\n    statusDataTemplate:\\n      - forPath: runningImages\\n        expression: '\\$\\{ \\.api\\.images \\}'\\n        schema:\\n          type: array\\n          maxItems: 64\\n          items:\\n            type: string"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "name: (openstack|krateo-auth-basic)\\n    kind: [A-Za-z]+\\n    version: [^\\n]*\\n    tier: catalog\\n    registerOnly: true\\n    repo: [^\\n]*\\n    chart: [a-z-]+\\n    apiRef"
+  - it: the RESTAction is installed by its own last helm entry, from this chart's repository at this chart's version
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.experimental.deploy.vcluster.helm[1]
+          value:
+            chart: {name: composition-images, repo: "oci://ghcr.io/krateo-blueprints/charts", version: 0.0.0-ci}
+            release: {name: composition-images, namespace: krateo-system}
+            timeout: 10m
+  - it: the child gets the read-only reader in its init manifests
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "kind: ServiceAccount\\nmetadata:\\n  name: composition-reader\\n  namespace: krateo-system\\n"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "kind: ClusterRole\\nmetadata:\\n  name: krateo-composition-reader\\nrules:\\n  - apiGroups: \\[composition\\.krateo\\.io\\]\\n    resources: \\[\"\\*\"\\]\\n    verbs: \\[get, list\\]\\n  - apiGroups: \\[core\\.krateo\\.io\\]\\n    resources: \\[compositiondefinitions\\]\\n    verbs: \\[get, list\\]\\n---"
+  - it: the reader's credential is minted by vcluster and delivered to the tenant's own host namespace under one name, with no Secret seeded in the child
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.exportKubeConfig.additionalSecrets
+          value:
+            - name: composition-images-reader
+              namespace: tenant-acme
+              context: composition-images-reader
+              server: https://acme.tenant-acme.svc:443
+              serviceAccount: {name: composition-reader, namespace: krateo-system}
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "kind: Secret\\ntype: kubernetes\\.io/service-account-token"

@@ -211,6 +211,11 @@ jobs:
       # Authoritative. The child installer values the chart renders, against the values.schema.json of the installer
       # chart version it pins (childKrateo.installer.version), pulled anonymously from ghcr.io. The installer closes
       # every object it declares, so a key it refuses or no longer declares fails here instead of at install time.
+      # Authoritative. The read-only reader the rollout seeds in the child (get and list on the composition and
+      # compositiondefinition groups): answered as the RBAC authorizer would, it cannot read Secrets, write, watch, or
+      # reach any other group; two planted widenings must fail.
+      - name: the child composition reader is read-only (hack/check-composition-reader.sh)
+        run: bash hack/check-composition-reader.sh
       - name: child installer values satisfy the pinned installer schema
         run: bash hack/check-child-installer-schema.sh
       # Authoritative. The installer chart itself, at the pinned version (public, pulled anonymously), rendered with the exact
