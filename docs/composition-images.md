@@ -75,3 +75,12 @@ A ServiceAccount `composition-reader` in the child's `krateo-system`, bound by a
 `composition.krateo.io` group and on `core.krateo.io` `compositiondefinitions`. Nothing else: no Secrets, no wildcard
 verb, no write. A tenant is cluster-admin in its own child, so what the reader returns is the tenant's own claim and is
 never trusted on its own.
+
+**Delivery to the parent, with no person in the path.** The Vcluster composition asks vcluster's syncer, through
+`exportKubeConfig.additionalSecrets`, to mint a token for that ServiceAccount and write a kubeconfig Secret named
+`composition-images-reader` in the tenant's own host namespace (`tenant-<name>`). The kubeconfig holds the token, the
+child's CA and the child's in-cluster Service as server, under the key `config`. Nothing is seeded in the child: no token
+Secret exists there to be read or replaced. The syncer runs in the host namespace, which the tenant cannot reach; the
+tenant can change what the account may do inside its own child, which is its own cluster already, but not which account
+the Secret names nor the Secret itself, and the Secret reads no more on the parent than the tenant roles there allow
+(none of them read Secrets). The default `vc-<name>` Secret, with the child's admin credential, is not used.
