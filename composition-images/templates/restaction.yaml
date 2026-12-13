@@ -1,0 +1,42 @@
+{{- /*
+Lists the images the pods of ONE composition are running, so the composition's status can carry them
+(status.runningImages, declared by the CompositionDefinition's statusDataTemplate).
+
+Which pods: those whose pod template carries krateo.io/composition-id equal to the composition's UID. The blueprint
+contract requires that label on every pod template, with the value of global.compositionId (the UID Krateo injects into
+the values of every composition), because the label Krateo's post-renderer stamps goes on the rendered objects only,
+not on their pod templates. The release name is not usable: it is the composition name plus a hash of the UID.
+
+The path is a concatenation with an empty default on purpose, as in selfservice-status: core-provider asks snowplow for
+this action's read set when it deploys the CompositionDefinition, with no composition in hand. The namespace and the id
+come from the composition's extras, never from a prior stage and never cluster-wide, so core-provider grants the read as
+a Role and RoleBinding in the composition's namespace and status.apiRefRBAC.clusterWide stays empty.
+
+The filter:
+  - drops terminating pods and pods in phase Failed or Succeeded;
+  - reads status.containerStatuses and status.initContainerStatuses imageID, never spec images: a spec image is a
+    mutable reference, the imageID is what the runtime resolved;
+  - keeps only values that carry a sha256 digest, then sorts and de-duplicates, and caps the list. The output is
+    byte-identical for equal input: core-provider projects the apiRef on every reconcile, and an unordered list would
+    write the status each time.
+The value is a JSON array of strings under `images`; the statusDataTemplate expression is ${ .api.images }.
+continueOnError: a failed read leaves the previous value in place and lists the field in status.unrefreshedFields.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: composition-images
+  namespace: {{ .Release.Namespace }}
+spec:
+  api:
+    - name: images
+      path: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/pods?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
+      filter: |
+        (.images.items // [])
+        | map(select(.metadata.deletionTimestamp == null and ((.status.phase // "") | . != "Failed" and . != "Succeeded")))
+        | map(((.status.containerStatuses // []) + (.status.initContainerStatuses // []))[] | .imageID // "")
+        | map(select(test("sha256:[a-f0-9]{64}$")))
+        | unique
+        | .[:{{ .Values.maxImages }}]
+      continueOnError: true
+      errorKey: imagesError

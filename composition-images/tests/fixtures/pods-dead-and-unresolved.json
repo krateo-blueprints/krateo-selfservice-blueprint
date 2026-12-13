@@ -1,0 +1,74 @@
+{
+  "images": {
+    "kind": "PodList",
+    "items": [
+      {
+        "metadata": {
+          "name": "live"
+        },
+        "status": {
+          "phase": "Running",
+          "containerStatuses": [
+            {
+              "imageID": "r/live@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "term",
+          "deletionTimestamp": "2026-12-13T10:00:00Z"
+        },
+        "status": {
+          "phase": "Running",
+          "containerStatuses": [
+            {
+              "imageID": "r/term@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "failed"
+        },
+        "status": {
+          "phase": "Failed",
+          "containerStatuses": [
+            {
+              "imageID": "r/failed@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "done"
+        },
+        "status": {
+          "phase": "Succeeded",
+          "containerStatuses": [
+            {
+              "imageID": "r/done@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "pulling"
+        },
+        "status": {
+          "phase": "Pending",
+          "containerStatuses": [
+            {
+              "image": "r/pull:tag",
+              "imageID": ""
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

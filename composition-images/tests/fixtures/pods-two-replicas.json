@@ -1,0 +1,37 @@
+{
+  "images": {
+    "kind": "PodList",
+    "items": [
+      {
+        "metadata": {
+          "name": "a"
+        },
+        "status": {
+          "phase": "Running",
+          "containerStatuses": [
+            {
+              "name": "web",
+              "image": "nginx:latest",
+              "imageID": "docker.io/library/nginx@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "b"
+        },
+        "status": {
+          "phase": "Running",
+          "containerStatuses": [
+            {
+              "name": "web",
+              "image": "nginx:latest",
+              "imageID": "docker.io/library/nginx@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
