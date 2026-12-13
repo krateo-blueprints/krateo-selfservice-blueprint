@@ -37,3 +37,13 @@ tests:
             release: {name: platform-status, namespace: krateo-system}
             values: "readerGroups:\n- admins"
             timeout: 10m
+
+  # The schema carries no default for platformStatus (a default would materialise the platform-owned node and
+  # trip its own admission rule on every write); the ON default comes from values.yaml, merged by Helm.
+  - it: a CR shaped like a live tenant, with childKrateo set and platformStatus absent, still gets the entry
+    set:
+      childKrateo.agents.enabled: false
+      childKrateo.serviceDesk.enabled: false
+    asserts:
+      - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 2}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[1].release.name', value: platform-status}
