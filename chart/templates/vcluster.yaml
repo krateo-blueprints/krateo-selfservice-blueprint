@@ -471,21 +471,15 @@ hosts:
 keystoneImage: %s
 tenantUser:
   username: %s
-# Old name, read by child-sso-federation 0.1.20 only. The release after it REFUSES demoUser, so drop this line in the same PR as the pin bump.
-demoUser: %s
 mfa:
   enabled: true
   username: %s
   adminGroup: %s
-  # Old name, read by child-sso-federation 0.1.20. Remove with the pin bump to the release that reads mfa.username.
-  demoUser: %s
 openstack:
   project: %s
-  # Old name, read by child-sso-federation 0.1.20. Remove with the pin bump to the release that reads openstack.project.
-  demoProject: %s
 `
-  $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml $demoUserYaml
-  ($mfaUser | quote) ($mfaGroup | quote) ($mfaUser | quote) ($osProject | quote) ($osProject | quote) -}}
+  $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml
+  ($mfaUser | quote) ($mfaGroup | quote) ($osProject | quote) -}}
 {{/*   The AuthenticationConfiguration the child apiserver mounts at
        /etc/krateo/auth-config.yaml. issuer is byte-identical to the child Keycloak
        realm issuer (matches child-sso-federation's OIDCConfig + Keystone RP).

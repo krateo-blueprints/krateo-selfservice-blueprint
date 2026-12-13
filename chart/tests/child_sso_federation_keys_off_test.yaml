@@ -1,7 +1,6 @@
 # child-sso-federation takes three per-tenant keys with no defaults (it used to bake one fixed persona
 # into every child): mfa.username, mfa.adminGroup and openstack.project. This chart derives them per
-# tenant and also passes the old names, because the pinned release (0.1.20) still reads those; the old
-# names go away with the pin bump. Fixtures use neutral names.
+# tenant. The pinned release (0.1.22) refuses the old names (demoUser, demoProject), so none are passed. Fixtures use neutral names.
 suite: child SSO federation keys, parent SSO off
 templates:
   - templates/vcluster.yaml
