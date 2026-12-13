@@ -135,3 +135,57 @@ tests:
       imageIndex.writers: ['x") || true || ("']
     asserts:
       - failedTemplate: {}
+
+  - it: guards the tenant index as its own kind, by a prefix that does not overlap the blueprint index prefix
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "isTenantIndex")].expression
+          value: 'variables.objName.startsWith("blueprint-tenant-images-")'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'variables\.teardown \? \[\] : variables\.isTenantIndex \? variables\.tenantViolations : !variables\.isIndex'
+
+  - it: lets only the writer change a tenant index, and only delete it when its tenant is gone or the record namespace is being deleted
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "tenantViolations")].expression
+          pattern: '!variables\.isWriter'
+      - matchRegex:
+          path: spec.variables[?(@.name == "tLiveNamespaces")].expression
+          pattern: 'variables\.teardown \? \[\].*resource\.List\("v1", "namespaces", ""\).*krateo\.io/tenant-user.*== variables\.objName\.substring\(24\).*!has\(n\.metadata\.deletionTimestamp\)'
+
+  - it: takes a tenant key only for a registered blueprint, and never removes a key or an image
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "tRecordNames")].expression
+          pattern: 'resource\.List\("v1", "configmaps", "krateo-blueprint-records"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "tUnregistered")].expression
+          pattern: '"blueprint-record-" \+ k in variables\.tRecordNames'
+      - matchRegex:
+          path: spec.variables[?(@.name == "tenantViolations")].expression
+          pattern: 'a blueprint cannot be removed from a tenant image index: .*image digests cannot be removed from a tenant image index: .*a tenant image index can name only a registered blueprint: '
+
+  - it: follows a relocated tenant prefix and record prefix
+    set:
+      recordPrefix: rec-
+      imageIndex.tenantPrefix: tnt-
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "isTenantIndex")].expression
+          value: 'variables.objName.startsWith("tnt-")'
+      - matchRegex:
+          path: spec.variables[?(@.name == "tUnregistered")].expression
+          pattern: '"rec-" \+ k in'
+
+  - it: refuses a tenant prefix that overlaps the index prefix, in either direction
+    set:
+      imageIndex.tenantPrefix: blueprint-images-t-
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses an index prefix that starts with the tenant prefix
+    set:
+      imageIndex.prefix: blueprint-tenant-images-x-
+    asserts:
+      - failedTemplate: {}

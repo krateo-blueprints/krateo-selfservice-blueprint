@@ -42,6 +42,21 @@ append-only):
      evaluation error). Older keys stay (older installer versions that children still run).
   10 metering is host (the platform entry is always host-metered)
 
+The tenant index (the ConfigMap {{ .Values.imageIndex.tenantPrefix }}<tenant> in {{ .Values.recordNamespace }}, one per tenant, <tenant> being the
+krateo.io/tenant-user of the tenant's namespace) records the images a tenant's own compositions reported running, as a
+claim that only that tenant's billing reads, after the global indexes above. It is a different shape and has its own
+rules; the writer is the same single identity and rule 00 still holds for everything that is not an index of either kind:
+  data         each key is a blueprint name (a DNS label); its value is "sha256:<64 hex>" entries separated by ",", no
+               spaces, empty meaning none. Nothing else: any other key, and any binaryData, is refused.
+  t01 the requester is a writer in imageIndex.writers (every operation; cluster-admin humans are not)
+  t02 DELETE is refused, writer included, unless the record namespace is being deleted, or no Namespace carries
+      krateo.io/tenant-user=<tenant> (the tenant is gone, so a tenant created again with that name starts empty)
+  t03 every key is a blueprint name, and there is no binaryData
+  t04 every image digest matches sha256:[a-f0-9]{64}
+  t05 UPDATE: no key is removed
+  t06 UPDATE: no image digest is removed from a key's set (append-only)
+  t07 a key added by this request is a registered blueprint: the record {{ .Values.recordPrefix }}<key> exists
+
 Exemptions: none for identities. The record policy exempts no identity either. The one exception is a DELETE
 while the Namespace {{ .Values.recordNamespace }} has a deletionTimestamp: the namespace controller must be able to empty
 it, and a namespace delete is the only way the API server itself deletes these objects. The chart never
@@ -59,6 +74,10 @@ Kyverno's admission controller with a Role and a RoleBinding in that namespace, 
 */}}
 {{- $ns := .Values.recordNamespace }}
 {{- $prefix := .Values.imageIndex.prefix }}
+{{- $tprefix := .Values.imageIndex.tenantPrefix }}
+{{- if or (hasPrefix $prefix $tprefix) (hasPrefix $tprefix $prefix) }}
+{{- fail (printf "imageIndex.prefix %q and imageIndex.tenantPrefix %q must not overlap: neither may start with the other, or one ConfigMap would be both kinds of index." $prefix $tprefix) }}
+{{- end }}
 {{- $d := "[a-f0-9]{64}" }}
 {{- $anchor := .Values.imageIndex.platformAnchor }}
 {{- $anchorRes := printf "%ss" (lower $anchor.kind) }}
@@ -118,6 +137,10 @@ spec:
     - name: isIndex
       expression: >-
         variables.objName.startsWith({{ $prefix | quote }})
+    # A tenant index: {{ $tprefix }}<tenant>. The two prefixes do not overlap, so a name is at most one of the two kinds.
+    - name: isTenantIndex
+      expression: >-
+        variables.objName.startsWith({{ $tprefix | quote }})
     - name: name
       expression: >-
         variables.isIndex ? variables.objName.substring({{ len $prefix }}) : variables.objName
@@ -224,9 +247,67 @@ spec:
       expression: >-
         !variables.isPlatform || variables.anchorKey == "" ? []
         : variables.addedKeys.filter(k, k != variables.anchorKey)
+    # Tenant index variables. t* names are used only when isTenantIndex.
+    - name: tBadKeys
+      expression: >-
+        !variables.isTenantIndex || variables.isDelete ? []
+        : variables.newKeys.filter(k, size(k) > 63 || !k.matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"))
+    - name: tBadImages
+      expression: >-
+        !variables.isTenantIndex || variables.isDelete ? []
+        : variables.newKeys.filter(k, string(variables.newData[k]) != ""
+        && string(variables.newData[k]).split(",").exists(t, !t.matches("^sha256:{{ $d }}$"))).sort()
+    - name: tRemovedKeys
+      expression: >-
+        !variables.isTenantIndex || variables.isCreate || variables.isDelete ? []
+        : variables.oldKeys.filter(k, !(k in variables.newData)).sort()
+    - name: tShrunkKeys
+      expression: >-
+        !variables.isTenantIndex || variables.isCreate || variables.isDelete ? []
+        : variables.oldKeys.filter(k, k in variables.newData
+        && string(variables.oldData[k]) != ""
+        && string(variables.oldData[k]).split(",").exists(t, !(t in (string(variables.newData[k]) == "" ? [] : string(variables.newData[k]).split(","))))).sort()
+    - name: tAddedKeys
+      expression: >-
+        !variables.isTenantIndex || variables.isDelete ? []
+        : variables.newKeys.filter(k, !(k in variables.oldData)).sort()
+    # The registered blueprints, listed only when this request adds a key.
+    - name: tRecordNames
+      expression: >-
+        size(variables.tAddedKeys) == 0 ? []
+        : dyn(resource.List("v1", "configmaps", {{ $ns | quote }}).items).map(c, c.metadata.name)
+    - name: tUnregistered
+      expression: >-
+        variables.tAddedKeys.filter(k, !({{ .Values.recordPrefix | quote }} + k in variables.tRecordNames))
+    # Namespaces of this tenant that are not being deleted, listed only for a DELETE outside a namespace teardown.
+    - name: tLiveNamespaces
+      expression: >-
+        !variables.isTenantIndex || !variables.isDelete || variables.teardown ? []
+        : dyn(resource.List("v1", "namespaces", "").items).filter(n, has(n.metadata.labels)
+        && "krateo.io/tenant-user" in n.metadata.labels
+        && n.metadata.labels["krateo.io/tenant-user"] == variables.objName.substring({{ len $tprefix }})
+        && !has(n.metadata.deletionTimestamp))
+    - name: tenantViolations
+      expression: >-
+        ([]
+        + (!variables.isWriter
+        ? ["01\u0001blueprint-images: " + variables.objName + ": only the blueprint image index writer can change an image index."] : [])
+        + (size(variables.tLiveNamespaces) > 0
+        ? ["02\u0001blueprint-images: " + variables.objName + ": a tenant image index cannot be deleted while its tenant exists."] : [])
+        + (!variables.isDelete && (size(variables.tBadKeys) > 0 || variables.hasBinary)
+        ? ["03\u0001blueprint-images: " + variables.objName + ": the only keys are blueprint names, and there is no binaryData."] : [])
+        + (size(variables.tBadImages) > 0
+        ? ["05\u0001blueprint-images: " + variables.objName + ": the image digests of a blueprint are sha256:<64 hex digits> entries separated by commas, with no spaces."] : [])
+        + (size(variables.tRemovedKeys) > 0
+        ? ["06\u0001blueprint-images: " + variables.objName + ": a blueprint cannot be removed from a tenant image index: " + variables.tRemovedKeys.join(", ") + "."] : [])
+        + (size(variables.tShrunkKeys) > 0
+        ? ["07\u0001blueprint-images: " + variables.objName + ": image digests cannot be removed from a tenant image index: " + variables.tShrunkKeys.join(", ") + "."] : [])
+        + (size(variables.tUnregistered) > 0
+        ? ["09\u0001blueprint-images: " + variables.objName + ": a tenant image index can name only a registered blueprint: " + variables.tUnregistered.join(", ") + "."] : [])
+        ).sort()
     - name: violations
       expression: >-
-        variables.teardown ? [] : !variables.isIndex ? (
+        variables.teardown ? [] : variables.isTenantIndex ? variables.tenantViolations : !variables.isIndex ? (
         variables.isWriter
         ? ["00\u0001blueprint-images: the image index writer can change image indexes only, and " + variables.objName + " is not one."] : []
         ) : (

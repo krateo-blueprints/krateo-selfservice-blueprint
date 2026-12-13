@@ -293,6 +293,41 @@ its default aggregated roles grant both (the platform anchor read is separate, s
 record namespace); the guard grants nothing. `imageIndex.writers` defaults to the usage collector's service
 account `system:serviceaccount:krateo-system:cmp-usage-collector-index-writer`; the installer sets the real one.
 
+### The tenant index
+
+Each tenant has one more ConfigMap in the record namespace, `blueprint-tenant-images-<tenant>` (`imageIndex.tenantPrefix`;
+`<tenant>` is the `krateo.io/tenant-user` label of the tenant's namespace, never a name the tenant's own cluster supplied).
+It holds the images that tenant's compositions reported running, as a claim read by that tenant's billing only and only
+after the global indexes above have said nothing about an image. Nothing from it is ever added to a blueprint's own index.
+The same single writer identity writes it, and rule 0 still refuses that identity anything that is neither kind of index.
+
+| key | value |
+|---|---|
+| `<blueprint>` | a registered blueprint's name (a DNS label). The value is the set of image digests: `sha256:<64 hex>` entries separated by `,`, no spaces; empty means none. |
+
+Nothing else is allowed: another key, or any `binaryData`, is refused. The rules, in the order a violation is reported:
+
+1. Only a username in `imageIndex.writers` may CREATE, UPDATE or DELETE it.
+2. DELETE is refused, writer included, while a Namespace that is not being deleted carries `krateo.io/tenant-user=<tenant>`; and always allowed while the record namespace itself is being deleted. So a tenant created again under the same name starts empty, and the index goes with its tenant.
+3. Every key is a blueprint name, and there is no `binaryData`.
+5. Every image digest matches `sha256:[a-f0-9]{64}`.
+6. UPDATE: no key is removed.
+7. UPDATE: no image digest is removed from a key's set (append-only while the tenant exists).
+9. A key added by this request names a registered blueprint: the record `blueprint-record-<key>` exists.
+
+The numbers are the ids of the rules the messages carry, so they sort in the order above. The guard needs `list` on Namespaces
+(rule 2) and on ConfigMaps in the record namespace (rule 9); Kyverno's default aggregated roles grant both.
+
+```text
+blueprint-images: <ConfigMap name>: only the blueprint image index writer can change an image index.
+blueprint-images: <ConfigMap name>: a tenant image index cannot be deleted while its tenant exists.
+blueprint-images: <ConfigMap name>: the only keys are blueprint names, and there is no binaryData.
+blueprint-images: <ConfigMap name>: the image digests of a blueprint are sha256:<64 hex digits> entries separated by commas, with no spaces.
+blueprint-images: <ConfigMap name>: a blueprint cannot be removed from a tenant image index: <keys>.
+blueprint-images: <ConfigMap name>: image digests cannot be removed from a tenant image index: <keys>.
+blueprint-images: <ConfigMap name>: a tenant image index can name only a registered blueprint: <keys>.
+```
+
 ### The platform entry
 
 The index named `imageIndex.platformName` (default `platform`, so `blueprint-images-platform`) holds the images the

@@ -51,6 +51,10 @@ backgroundController:
 # can attribute host pods to a blueprint. See docs/blueprint-rollout.md, "The image index" for the data shape.
 imageIndex:
   prefix: blueprint-images-
+  # The per-tenant index <tenantPrefix><tenant> in recordNamespace: the images a tenant's own compositions reported
+  # running, a claim that only that tenant's billing reads. Same writers; <tenant> is the namespace's
+  # krateo.io/tenant-user. Must not overlap prefix (neither may start with the other).
+  tenantPrefix: blueprint-tenant-images-
   # The identities that alone may create or update an index (full usernames, system:serviceaccount:<ns>:<name>).
   # Nobody else, cluster-admin included. Set this to the usage collector's service account.
   writers:
