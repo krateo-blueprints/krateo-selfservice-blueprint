@@ -99,4 +99,4 @@ tests:
           pattern: "variables\\.compositionGroup == '' \\|\\| variables\\.podGroup == variables\\.compositionGroup"
       - matchRegex:
           path: spec.validations[1].messageExpression
-          pattern: "global\\.compositionKind and -Group"
+          pattern: "global\\.compositionKind and global\\.compositionGroup, defaulting to empty, never required"

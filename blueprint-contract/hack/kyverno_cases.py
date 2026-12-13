@@ -201,14 +201,21 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
         **({"values": values} if values else {}),
         "results": [{"policy": polname, "isValidatingPolicy": True, "kind": kind, "resources": [rname], "result": want}]}
     open(os.path.join(d, "kyverno-test.yaml"), "w").write(json.dumps(test))
-    out = subprocess.run(["kyverno", "test", d, "--detailed-results", "--remove-color"], capture_output=True, text=True)
+    out = subprocess.run(["kyverno", "test", d, "--detailed-results", "--remove-color", "-o", "json"], capture_output=True, text=True)
     text = out.stdout + out.stderr
     problems = []
     if out.returncode != 0 or "1 tests passed and 0 tests failed" not in text:
         problems.append("kyverno test did not pass: " + " | ".join(l for l in text.splitlines() if l.strip())[-600:])
-    row = [l for l in text.splitlines() if re.match(r"^│ 1\s+│", l)]
-    cells = [x.strip() for x in row[0].split("│")[1:-1]] if row else []
-    message = cells[-1] if cells else None
+    # The result row from kyverno's structured output (-o json, --detailed-results): the message is whole. The default table
+    # prints a row at most 300 characters (printer.RowCharLimit in the kyverno CLI), which cuts a long message short.
+    message = None
+    start = text.find("[\n")
+    if start >= 0:
+        try:
+            rows, _ = json.JSONDecoder().raw_decode(text[start:])
+            message = rows[0].get("Message") if rows else None
+        except ValueError:
+            problems.append("the kyverno JSON result could not be read: " + text[start:start + 200])
     if "msg" in c:
         expected = spec["messages"][c["msg"]]
         if message != expected:
