@@ -1,0 +1,8 @@
+{{/* The page's own namespace: the RBAC boundary for who sees it (rbac.page-readers.yaml). Nothing of the
+     child's data lives here, only the page objects. */}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespace }}
+  labels:
+    "krateo.io/page-namespace": "true"

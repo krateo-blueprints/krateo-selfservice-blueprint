@@ -1,0 +1,23 @@
+{{/* In place of the figures and the table when no composition could be read and a read failed: a zero count would
+     describe a healthy platform, so the page says it could not read instead. The error is the apiserver's own text. */}}
+kind: Result
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: platform-status-unavailable
+  namespace: {{ .Values.namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  identityContext:
+    - username
+  apiRef:
+    name: platform-status
+    namespace: {{ .Values.namespace }}
+  widgetData:
+    status: warning
+    title: The platform status could not be read.
+  widgetDataTemplate:
+    - forPath: subTitle
+      expression: '${ .error // "" }'
+  resourcesRefs:
+    items: []

@@ -1,0 +1,32 @@
+{{/* The four figures: Installer (its chart version, then Ready or the reason it is not), Compositions, Ready,
+     Not ready. The colour and the highlight come computed (platform-status `stats`): only a missing or not Ready
+     Installer and a count of not Ready compositions above 0 are coloured, so colour is never the only signal (the
+     caption says it too). */}}
+kind: Listy
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: platform-status-figures
+  namespace: {{ .Values.namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  identityContext:
+    - username
+  apiRef:
+    name: platform-status
+    namespace: {{ .Values.namespace }}
+  widgetData:
+    itemTemplate:
+      rowVariant: statistic
+      primaryText: '{title}'
+      secondaryText: '{value}'
+      subPrimaryText: '{caption}'
+      color:
+        value: '{color}'
+      highlight: '{highlight}'
+    dataSource: []
+  widgetDataTemplate:
+  - forPath: dataSource
+    expression: '${ .stats // [] }'
+  resourcesRefs:
+    items: []

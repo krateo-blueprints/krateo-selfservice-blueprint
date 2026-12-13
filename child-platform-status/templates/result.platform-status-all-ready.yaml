@@ -1,0 +1,25 @@
+{{/* In place of the table when every composition the caller may read is Ready, or when there are none to read
+     (the RESTAction words which). It is info, never success: a platform with nothing readable is not a healthy one. */}}
+kind: Result
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: platform-status-all-ready
+  namespace: {{ .Values.namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  identityContext:
+    - username
+  apiRef:
+    name: platform-status
+    namespace: {{ .Values.namespace }}
+  widgetData:
+    status: info
+    title: Every composition is Ready.
+  widgetDataTemplate:
+    - forPath: title
+      expression: '${ .emptyTitle // "" }'
+    - forPath: subTitle
+      expression: '${ .emptyText // "" }'
+  resourcesRefs:
+    items: []

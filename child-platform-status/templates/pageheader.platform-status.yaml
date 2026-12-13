@@ -1,0 +1,16 @@
+{{/* The /platform-status header: the title and one line saying what the page is for. No actions. */}}
+kind: PageHeader
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: platform-status-header
+  namespace: {{ .Values.namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    title: Platform status
+    subtitle: The Krateo version this platform runs, and the compositions that are not Ready.
+    allowedResources: []
+    items: []
+  resourcesRefs:
+    items: []

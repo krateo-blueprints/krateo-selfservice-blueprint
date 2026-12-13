@@ -1,0 +1,34 @@
+{
+ "allCompositions": {
+  "items": [
+   {
+    "apiVersion": "composition.krateo.io/v0-1-0",
+    "kind": "Alpha",
+    "metadata": {
+     "name": "a",
+     "namespace": "team"
+    },
+    "spec": {
+     "secretish": "never read"
+    },
+    "status": {
+     "helmChartVersion": "1.0.0",
+     "conditions": [
+      {
+       "type": "Ready",
+       "status": "True"
+      }
+     ]
+    }
+   },
+   {
+    "apiVersion": "composition.krateo.io/v0-1-0",
+    "kind": "Beta",
+    "metadata": {
+     "name": "nostatus",
+     "namespace": "team"
+    }
+   }
+  ]
+ }
+}

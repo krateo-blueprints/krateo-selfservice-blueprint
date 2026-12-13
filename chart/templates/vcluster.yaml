@@ -699,6 +699,21 @@ adminTokenSecret:
         "release" (dict "name" "composition-images" "namespace" $childNs)
         "timeout" "10m") -}}
 {{- end -}}
+{{/* Platform status page (docs/child-platform-status.md): the child portal's own view of its installer and its
+     compositions, read inside the child. Its own LAST helm[] entry, for the reason the OIDCConfig and the
+     composition-images RESTAction above are: the widget and RESTAction CRDs appear once the child installer has installed
+     the frontend and snowplow, so the entry is retried every 10s until they exist. Read access: the child's built-in
+     `admins` group, plus the instance's parent-SSO group when parent SSO is on (the same two groups the service desk
+     uses). Same chart repository and tag as this chart. Off renders no entry. */}}
+{{- if (($ck.platformStatus | default dict).enabled | default false) -}}
+{{-   $psGroups := list "admins" -}}
+{{-   if $parentSSO -}}{{- $psGroups = append $psGroups $parentSSO.group -}}{{- end -}}
+{{-   $helm = append $helm (dict
+        "chart" (dict "name" "child-platform-status" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
+        "release" (dict "name" "platform-status" "namespace" $childNs)
+        "values" (dict "readerGroups" $psGroups | toYaml)
+        "timeout" "10m") -}}
+{{- end -}}
 {{- $deploy := dict "vcluster" (dict
       "manifests" $manifests
       "helm" $helm

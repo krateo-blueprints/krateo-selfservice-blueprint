@@ -1,0 +1,11 @@
+# The namespace this chart CREATES and installs the page objects into. It is the RBAC boundary for who sees the
+# page: a group with no RoleBinding here cannot list the page root, so the sidebar entry never shows for it.
+namespace: krateo-platform-status
+
+# Groups that may read the page (and so call its RESTAction) in `namespace`. Reading the data also needs the
+# group to list CompositionDefinitions and compositions in the child, which the child's admins already may.
+readerGroups:
+  - admins
+
+# The most not-Ready compositions the RESTAction lists. The count beside it is always the full count.
+maxNotReady: 50

@@ -1,0 +1,48 @@
+{{/* WHO SEES THE PAGE. One grant per reader group: get and list of the widgets and of the RESTAction in this
+     namespace. The sidebar discovers the namespaces where the CALLER may list page roots, so a group with no
+     RoleBinding here never sees the entry, and a deep link's content call returns 403.
+
+     THIS GRANTS NOTHING ON THE CHILD'S COMPOSITIONS, and no ClusterRole: the RESTAction lists them as snowplow's
+     own account and then keeps only the objects the CALLER may list (userAccessFilter), so what a person sees is
+     their own RBAC in the child. The child's admins hold that already. A caller with no grant sees an empty list,
+     which the page words as "nothing readable", never as "all Ready".
+
+     NO SECRETS: neither this Role nor the RESTAction reads a Secret. snowplow caches RBAC, so a new grant is
+     seen after a snowplow rollout (docs/child-platform-status.md). */}}
+{{- range $g := .Values.readerGroups }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $g }}-read-platform-status-page
+  namespace: {{ $.Values.namespace }}
+rules:
+- apiGroups:
+  - widgets.templates.krateo.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - templates.krateo.io
+  resources:
+  - restactions
+  verbs:
+  - get
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $g }}-read-platform-status-page
+  namespace: {{ $.Values.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $g }}-read-platform-status-page
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: {{ $g }}
+{{- end }}

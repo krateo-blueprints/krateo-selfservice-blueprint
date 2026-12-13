@@ -1,0 +1,32 @@
+# The child portal's Platform status page (docs/child-platform-status.md): its own last init-helm entry,
+# released with this chart, off by default.
+suite: child platform status entry
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childAdmin.password: render-only
+documentSelector: {path: kind, value: Vcluster}
+tests:
+  - it: off by default, so the child has the installer entry and nothing else
+    asserts:
+      - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 1}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.name', value: installer}
+
+  - it: on, adds one entry, last, from this chart's repository at this chart's version, in the child namespace
+    set: {childKrateo.platformStatus.enabled: true, childKrateo.ssoFederation.enabled: false}
+    asserts:
+      - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 2}
+      - equal:
+          path: spec.experimental.deploy.vcluster.helm[1]
+          value:
+            chart: {name: child-platform-status, repo: "oci://ghcr.io/krateo-blueprints/charts", version: 9.8.7}
+            release: {name: platform-status, namespace: krateo-system}
+            values: "readerGroups:\n- admins"
+            timeout: 10m

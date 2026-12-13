@@ -34,7 +34,7 @@ and no version is written anywhere else.
    `oci://ghcr.io/krateo-blueprints/charts/<name>:<tag>` (a published version is never replaced with
    different contents), the charts are resolved anonymously, and the indexed ones are pulled back from
    GHCR and published to the Marketplace index with the same bytes (rules 1 and 8), once per channel.
-4. **packages-are-our-charts.** The packages release-oci built are exactly the twenty charts below at
+4. **packages-are-our-charts.** The packages release-oci built are exactly the twenty-one charts below at
    the tag's version.
 5. **release-assets.** The stamped CompositionDefinition (`chart/compositiondefinition.yaml`) is
    attached to this repository's release as `compositiondefinition.yaml`, after the charts are
@@ -52,6 +52,7 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `selfservice-krateo` (`chart/`) | yes | `blueprints` |
 | `selfservice-status` | yes | `operators` |
 | `child-parent-sso` | yes | `operators` |
+| `child-platform-status` | yes | `operators` |
 | `composition-images` | yes | `operators` |
 | `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
 | `contract-fixture-conforming`, `contract-fixture-bad-contract`, `contract-fixture-not-ready`, `contract-fixture-metered` (test fixtures for blueprint-contract and blueprint-sandbox conformance; a sandbox run pulls its chart anonymously, so these packages must be public) | yes, public (see below) | not indexed (channel none) |

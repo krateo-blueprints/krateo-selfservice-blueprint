@@ -198,6 +198,7 @@ jobs:
           helm unittest user-layouts
           helm unittest selfservice-status
           helm unittest composition-images
+          helm unittest child-platform-status
           helm unittest child-parent-sso
           helm unittest trial-reaper
 
@@ -208,6 +209,14 @@ jobs:
       # Authoritative. composition-images' jq filter, rendered, against fixture pod lists: sorted, de-duplicated, bounded.
       - name: composition-images filter tests
         run: bash composition-images/tests/filters.sh
+      # Authoritative. child-platform-status' two jq filters, rendered, against fixture composition lists: the installer's
+      # version and Ready, the counts and the not-Ready list, sorted, bounded, the same for the same input in any order.
+      - name: child-platform-status filter tests
+        run: bash child-platform-status/tests/filters.sh
+      # Authoritative. The page's widgets, rendered, against the frontend CRDs the pinned child installer pins (pulled anonymously
+      # from ghcr.io); a planted wrong type and an unknown widget kind must be refused.
+      - name: child-platform-status widgets satisfy the child's frontend CRDs
+        run: bash child-platform-status/hack/check-widgets.sh
       # Authoritative. The child installer values the chart renders, against the values.schema.json of the installer
       # chart version it pins (childKrateo.installer.version), pulled anonymously from ghcr.io. The installer closes
       # every object it declares, so a key it refuses or no longer declares fails here instead of at install time.

@@ -516,6 +516,13 @@ childKrateo:
     configName: blueprint-rollout
     recordNamespace: krateo-blueprint-records
     recordPrefix: blueprint-record-
+  # The child portal's "Platform status" page (docs/child-platform-status.md): the child installer's chart
+  # version and Ready condition, and the compositions in the child that are not Ready, read INSIDE the child by
+  # its own snowplow. Delivered as the child-platform-status chart, released with this one, as the child's last
+  # init-helm entry (retried until the portal's widget CRDs exist, like composition-images). OFF by default, and then
+  # no entry renders and the Vcluster CR is byte-identical to a render without this key. Platform-owned: a CR that sets it is refused.
+  platformStatus:
+    enabled: false
   # Step-up gating inside every child Krateo (componentValues.gatedActions of the child installer).
   # ONE setting for all children: platform-owned, a CR that sets it is refused. OFF by default, and
   # then nothing it adds renders. On, the child installer renders one ValidatingAdmissionPolicy per

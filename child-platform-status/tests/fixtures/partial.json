@@ -1,0 +1,20 @@
+{
+ "allCompositions": [
+  {
+   "kind": "Alpha",
+   "name": "fine",
+   "ns": "team",
+   "version": "1.0.0",
+   "conditions": [
+    {
+     "type": "Ready",
+     "status": "True",
+     "reason": "Available"
+    }
+   ]
+  }
+ ],
+ "allCompositionsError": [
+  "one kind failed"
+ ]
+}

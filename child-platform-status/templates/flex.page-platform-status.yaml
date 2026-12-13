@@ -1,0 +1,80 @@
+{{/* Page root for /platform-status: the header, the four figures (the installer's version and Ready state, the
+     counts) and the table of compositions that are not Ready, or a sentence in place of both when nothing could be
+     read. Every widget below reads the ONE RESTAction platform-status, so none can disagree.
+
+     THE NAV ANNOTATIONS ARE HALF THE RBAC STORY: the portal discovers the namespaces where the CALLER may list page
+     roots and lists the roots in each as that caller (rbac.page-readers.yaml).
+
+     allowedResources lists the child PLURALS: adding a widget below means adding its plural here. */}}
+kind: Flex
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: page-platform-status
+  namespace: {{ .Values.namespace }}
+  annotations:
+    "krateo.io/nav-group": "Platform"
+    "krateo.io/nav-group-key": "app.portal.nav-group.platform"
+    "krateo.io/nav-icon": "fa-heart-pulse"
+    "krateo.io/nav-label": "Platform status"
+    "krateo.io/nav-order": "45"
+    "krateo.io/nav-path": "/platform-status"
+    "krateo.io/verbose": "true"
+spec:
+  identityContext:
+    - username
+  apiRef:
+    name: platform-status
+    namespace: {{ .Values.namespace }}
+  widgetData:
+    allowedResources:
+    - pageheaders
+    - listies
+    - tables
+    - results
+    vertical: true
+    gap: middle
+    items:
+    - resourceRefId: platform-status-header
+    - resourceRefId: platform-status-figures
+    - resourceRefId: platform-status-not-ready
+    - resourceRefId: platform-status-all-ready
+  widgetDataTemplate:
+    - forPath: items
+      expression: >-
+        ${ [ { resourceRefId: "platform-status-header" } ]
+        + (if (.failed // false) then [ { resourceRefId: "platform-status-unavailable" } ]
+           else [ { resourceRefId: "platform-status-figures" } ]
+                + (if ((.counts.notReady // 0) > 0) then [ { resourceRefId: "platform-status-not-ready" } ] else [ { resourceRefId: "platform-status-all-ready" } ] end)
+           end) }
+  resourcesRefs:
+    items:
+    - id: platform-status-header
+      apiVersion: widgets.templates.krateo.io/v1beta1
+      name: platform-status-header
+      namespace: {{ .Values.namespace }}
+      resource: pageheaders
+      verb: GET
+    - id: platform-status-figures
+      apiVersion: widgets.templates.krateo.io/v1beta1
+      name: platform-status-figures
+      namespace: {{ .Values.namespace }}
+      resource: listies
+      verb: GET
+    - id: platform-status-not-ready
+      apiVersion: widgets.templates.krateo.io/v1beta1
+      name: platform-status-not-ready
+      namespace: {{ .Values.namespace }}
+      resource: tables
+      verb: GET
+    - id: platform-status-all-ready
+      apiVersion: widgets.templates.krateo.io/v1beta1
+      name: platform-status-all-ready
+      namespace: {{ .Values.namespace }}
+      resource: results
+      verb: GET
+    - id: platform-status-unavailable
+      apiVersion: widgets.templates.krateo.io/v1beta1
+      name: platform-status-unavailable
+      namespace: {{ .Values.namespace }}
+      resource: results
+      verb: GET

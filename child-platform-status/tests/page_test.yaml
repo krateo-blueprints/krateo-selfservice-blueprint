@@ -1,0 +1,139 @@
+suite: the child platform status page
+templates:
+  - templates/namespace.yaml
+  - templates/rbac.page-readers.yaml
+  - templates/restaction.platform-status.yaml
+  - templates/flex.page-platform-status.yaml
+  - templates/pageheader.platform-status.yaml
+  - templates/listy.platform-status-figures.yaml
+  - templates/table.platform-status-not-ready.yaml
+  - templates/result.platform-status-unavailable.yaml
+  - templates/result.platform-status-all-ready.yaml
+release:
+  name: child-platform-status
+  namespace: krateo-system
+tests:
+  - it: creates the page namespace and puts every object in it
+    asserts:
+      - template: templates/namespace.yaml
+        equal: {path: metadata.name, value: krateo-platform-status}
+      - template: templates/restaction.platform-status.yaml
+        equal: {path: metadata.namespace, value: krateo-platform-status}
+      - template: templates/flex.page-platform-status.yaml
+        equal: {path: metadata.namespace, value: krateo-platform-status}
+      - template: templates/table.platform-status-not-ready.yaml
+        equal: {path: metadata.namespace, value: krateo-platform-status}
+
+  - it: takes the namespace from the value, in every widget's reference to the RESTAction
+    set: {namespace: status-x}
+    asserts:
+      - template: templates/restaction.platform-status.yaml
+        equal: {path: metadata.namespace, value: status-x}
+      - template: templates/listy.platform-status-figures.yaml
+        equal: {path: spec.apiRef.namespace, value: status-x}
+      - template: templates/table.platform-status-not-ready.yaml
+        equal: {path: spec.apiRef.namespace, value: status-x}
+      - template: templates/flex.page-platform-status.yaml
+        equal: {path: 'spec.resourcesRefs.items[0].namespace', value: status-x}
+
+  - it: is a Flex page root with the sidebar annotations the portal discovers
+    template: templates/flex.page-platform-status.yaml
+    asserts:
+      - isKind: {of: Flex}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-path"]', value: /platform-status}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-label"]', value: Platform status}
+      - equal: {path: spec.apiRef.name, value: platform-status}
+
+  - it: lists every child widget plural in allowedResources and a ref for each
+    template: templates/flex.page-platform-status.yaml
+    asserts:
+      - equal: {path: spec.widgetData.allowedResources, value: [pageheaders, listies, tables, results]}
+      - lengthEqual: {path: spec.resourcesRefs.items, count: 5}
+
+  - it: the widgets read the one RESTAction, so none can disagree
+    asserts:
+      - template: templates/listy.platform-status-figures.yaml
+        equal: {path: spec.apiRef.name, value: platform-status}
+      - template: templates/table.platform-status-not-ready.yaml
+        equal: {path: spec.apiRef.name, value: platform-status}
+      - template: templates/result.platform-status-unavailable.yaml
+        equal: {path: spec.apiRef.name, value: platform-status}
+      - template: templates/result.platform-status-all-ready.yaml
+        equal: {path: spec.apiRef.name, value: platform-status}
+
+  - it: lists CompositionDefinitions and then compositions, each under the caller's own list permission
+    template: templates/restaction.platform-status.yaml
+    asserts:
+      - lengthEqual: {path: spec.api, count: 2}
+      - equal: {path: 'spec.api[0].path', value: /apis/core.krateo.io/v1alpha1/compositiondefinitions}
+      - equal: {path: 'spec.api[0].userAccessFilter.resource', value: compositiondefinitions}
+      - equal: {path: 'spec.api[1].dependsOn.name', value: crds}
+      - equal: {path: 'spec.api[1].userAccessFilter.group', value: composition.krateo.io}
+      - equal: {path: 'spec.api[1].userAccessFilter.namespaceFrom', value: .metadata.namespace}
+      - equal: {path: 'spec.api[1].path', value: '${ "/apis/composition.krateo.io/" + (.version) + "/" + (.plural) }'}
+      - equal: {path: 'spec.api[0].continueOnError', value: true}
+      - equal: {path: 'spec.api[1].continueOnError', value: true}
+
+  - it: reads compositions only, never a Secret, a ConfigMap or a spec
+    template: templates/restaction.platform-status.yaml
+    asserts:
+      - notMatchRegex: {path: 'spec.api[0].path', pattern: '(secrets|configmaps)'}
+      - notMatchRegex: {path: 'spec.api[1].path', pattern: '(secrets|configmaps)'}
+      - notMatchRegex: {path: 'spec.api[1].filter', pattern: '\.spec'}
+
+  - it: reads the standard status, the chart version and the conditions
+    template: templates/restaction.platform-status.yaml
+    asserts:
+      - matchRegex: {path: 'spec.api[1].filter', pattern: 'status\.helmChartVersion'}
+      - matchRegex: {path: 'spec.api[1].filter', pattern: 'status\.conditions'}
+
+  - it: names the Installer by its kind and sorts its rows by kind, namespace and name
+    template: templates/restaction.platform-status.yaml
+    asserts:
+      - matchRegex: {path: spec.filter, pattern: 'select\(\.kind == "Installer"\)'}
+      - matchRegex: {path: spec.filter, pattern: 'sort_by\(\[\.kind, \.ns, \.name\]\)'}
+
+  - it: bounds the list by the value
+    template: templates/restaction.platform-status.yaml
+    set: {maxNotReady: 7}
+    asserts:
+      - matchRegex: {path: spec.filter, pattern: '\$bad\[0:7\]'}
+
+  - it: refuses a bound of zero
+    template: templates/restaction.platform-status.yaml
+    set: {maxNotReady: 0}
+    asserts:
+      - failedTemplate: {}
+
+  - it: grants each reader group get and list of the widgets and the RESTAction in the page namespace, and no cluster role
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: [admins, acme-group]}
+    asserts:
+      - hasDocuments: {count: 4}
+      - documentIndex: 0
+        isKind: {of: Role}
+      - documentIndex: 0
+        equal: {path: metadata.name, value: admins-read-platform-status-page}
+      - documentIndex: 2
+        equal: {path: metadata.name, value: acme-group-read-platform-status-page}
+      - documentIndex: 2
+        equal:
+          path: rules
+          value:
+            - {apiGroups: [widgets.templates.krateo.io], resources: ['*'], verbs: [get, list]}
+            - {apiGroups: [templates.krateo.io], resources: [restactions], verbs: [get, list]}
+      - documentIndex: 3
+        equal: {path: roleRef.name, value: acme-group-read-platform-status-page}
+
+  - it: grants nothing on Secrets or on the child's compositions
+    template: templates/rbac.page-readers.yaml
+    asserts:
+      - notMatchRegexRaw: {pattern: 'secrets'}
+      - notMatchRegexRaw: {pattern: 'ClusterRole'}
+      - notMatchRegexRaw: {pattern: 'composition\.krateo\.io'}
+
+  - it: draws all-ready in place of the table when nothing is not Ready
+    template: templates/flex.page-platform-status.yaml
+    asserts:
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'platform-status-all-ready'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'counts\.notReady'}
