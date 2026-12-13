@@ -13,7 +13,9 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$here" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-helm template blueprint-rollout "$work/chart" --show-only templates/policy.yaml > "$work/policy-native.yaml"
+# The platform anchor has no default version, namespace or name (they are required values).
+anchor_set="--set imageIndex.platformAnchor.version=v0-1-0 --set imageIndex.platformAnchor.namespace=krateo-system --set imageIndex.platformAnchor.name=installer"
+helm template blueprint-rollout "$work/chart" $anchor_set --show-only templates/policy.yaml > "$work/policy-native.yaml"
 ns="$(helm show values "$work/chart" | sed -n '/^config:/,/^$/p' | sed -n 's/^  namespace: //p')"
 old='      expression: "oldObject"'
 [ "$(grep -cxF "$old" "$work/policy-native.yaml")" = 1 ] || { echo "FAIL: the policy must have exactly one 'previous' expression"; exit 1; }
@@ -24,7 +26,7 @@ done < "$work/policy-native.yaml" > "$work/policy-previous.yaml"
 [ "$(diff "$work/policy-native.yaml" "$work/policy-previous.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the injected policy differs from the render by more than one line"; exit 1; }
 # The record guard (templates/record-policy.yaml) has the same single `previous` variable. Its mocked
 # previous record is ConfigMap previous-record in the record namespace.
-helm template blueprint-rollout "$work/chart" --set 'reservedNames={openstack,snowplow}' --show-only templates/record-policy.yaml > "$work/record-native.yaml"
+helm template blueprint-rollout "$work/chart" $anchor_set --set 'reservedNames={openstack,snowplow}' --show-only templates/record-policy.yaml > "$work/record-native.yaml"
 rns="$(helm show values "$work/chart" | sed -n 's/^recordNamespace: //p')"
 rnew="      expression: 'dyn(resource.Get(\"v1\", \"configmaps\", \"${rns}\", \"previous-record\"))'"
 [ "$(grep -cxF "$old" "$work/record-native.yaml")" = 1 ] || { echo "FAIL: the record policy must have exactly one 'previous' expression"; exit 1; }
@@ -35,10 +37,11 @@ done < "$work/record-native.yaml" > "$work/record-previous.yaml"
 # The image index guard (templates/image-index-policy.yaml): the same single `previous` variable; its mocked
 # previous index is ConfigMap previous-index in the record namespace.
 # The kyverno CLI cannot load a CRD from a test, so it cannot hold a CompositionDefinition in its context. The platform
-# anchor is relocated, through the chart's own imageIndex.platformAnchor value, to a built-in namespaced kind
-# (v1 Pod krateo-system/installer, whose status the context can carry); the rules are the chart's, the lookup is
+# anchor is relocated, through the chart's own imageIndex.platformAnchor value, to a built-in namespaced resource
+# (v1 pods krateo-system/installer, whose status the context can carry); the rules are the chart's, the lookup is
 # the same resource.List. The default anchor's render is asserted by tests/image_index_policy_test.yaml.
-helm template blueprint-rollout "$work/chart" --set imageIndex.platformAnchor.apiVersion=v1 --set imageIndex.platformAnchor.kind=Pod \
+helm template blueprint-rollout "$work/chart" --set imageIndex.platformAnchor.group= --set imageIndex.platformAnchor.version=v1 \
+  --set imageIndex.platformAnchor.resource=pods --set imageIndex.platformAnchor.namespace=krateo-system --set imageIndex.platformAnchor.name=installer \
   --show-only templates/image-index-policy.yaml > "$work/index-native.yaml"
 inew="      expression: 'dyn(resource.Get(\"v1\", \"configmaps\", \"${rns}\", \"previous-index\"))'"
 [ "$(grep -cxF "$old" "$work/index-native.yaml")" = 1 ] || { echo "FAIL: the index policy must have exactly one 'previous' expression"; exit 1; }

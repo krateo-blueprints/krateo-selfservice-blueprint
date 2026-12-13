@@ -1,12 +1,17 @@
 {{- /*
 Read access to the platform anchor for the image index guard (templates/image-index-policy.yaml, the platform entry).
-Kyverno's admission controller lists {{ .Values.imageIndex.platformAnchor.kind }} objects in
+Kyverno's admission controller lists {{ .Values.imageIndex.platformAnchor.resource }} objects (group "{{ .Values.imageIndex.platformAnchor.group }}") in
 {{ .Values.imageIndex.platformAnchor.namespace }} and takes the one named {{ .Values.imageIndex.platformAnchor.name }}
 (listed so that a missing anchor is a refusal with a message). A Role and a RoleBinding in that namespace, never a
-ClusterRole; it grants read of that one kind there and nothing else.
+ClusterRole; it grants read of that one resource there and nothing else.
 */}}
 {{- if .Values.imageIndex.platformAnchorRbac.enabled }}
 {{- $a := .Values.imageIndex.platformAnchor }}
+{{- range $k := list "version" "namespace" "name" }}
+{{- if not (get $a $k) }}
+{{- fail (printf "imageIndex.platformAnchor.%s is required (no default): the image index guard reads the platform's images from that object." $k) }}
+{{- end }}
+{{- end }}
 {{- $sa := .Values.imageIndex.platformAnchorRbac.kyvernoServiceAccount }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -16,8 +21,8 @@ metadata:
   labels:
     app.kubernetes.io/part-of: krateo-blueprint-rollout
 rules:
-  - apiGroups: [{{ (ternary (index (splitList "/" $a.apiVersion) 0) "" (contains "/" $a.apiVersion)) | quote }}]
-    resources: [{{ printf "%ss" (lower $a.kind) | quote }}]
+  - apiGroups: [{{ $a.group | quote }}]
+    resources: [{{ $a.resource | quote }}]
     verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

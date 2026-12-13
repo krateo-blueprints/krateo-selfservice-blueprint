@@ -334,30 +334,37 @@ The index named `imageIndex.platformName` (default `platform`, so `blueprint-ima
 platform itself runs. It has **no blueprint record and must not have one**: the record guard refuses to register a
 blueprint of that name (rule 1 of the record guard). For that entry alone, rules 8, 9, 10 and 11 are replaced by:
 
-12. Every CREATE and UPDATE needs the **anchor** to exist and to report a chart digest: the object
-    `imageIndex.platformAnchor` (default `core.krateo.io/v1alpha1` `CompositionDefinition` `krateo-system/installer`) with
-    `status.chartImages.chartDigest` set to `sha256:<64 hex>`. Otherwise the write is refused, whoever writes and
-    whatever it adds (fail closed). The anchor is read with `resource.List` and picked by name, not with `resource.Get`, so that a
-    missing anchor is a refusal with a message and not an evaluation error.
-8. (platform) A digest key added by the request equals the anchor's `chartDigest` with `:` written as `-`. A key already in
-   the index stays valid when the anchor moves to another digest (children may still run an older installer), and its set can still grow.
+12. Every CREATE and UPDATE needs the **anchor** to exist and to report the platform's images: the object named by
+    `imageIndex.platformAnchor` (`group`, `version`, `resource`, `namespace`, `name`; for the platform, its `installers`
+    composition) with `status.platformImages.digests` a non-empty list of `sha256:<64 hex>` strings (the field a RESTAction
+    projects onto it from the platform's running pods). Otherwise the write is refused, whoever writes and whatever it adds
+    (fail closed). The anchor is read with `resource.List` and picked by name, not with `resource.Get`, so that a missing
+    anchor is a refusal with a message and not an evaluation error. The path `status.platformImages.digests` is fixed in
+    the policy and is not a value: templating a path into the CEL would be an injection point.
+8. (platform) Every image digest in the value of a key **added** by the request is one of the anchor's current digests. The
+   key itself is not compared with anything: the writer computes it from the set (a digest of the sorted digests), CEL
+   cannot recompute sha256, so rule 3 only requires it to be `sha256-<64 hex>`. The check is a set difference in CEL: the
+   values of the added keys are joined and split into one list, and each entry must be `in` the anchor's list. A key
+   already in the index stays valid when the anchor moves on (children may still run an older platform version), and rules
+   6 and 7 keep it append-only; only keys added by a request are checked against the anchor.
 10. (platform) `metering` is `host` (absent means `host`); `adapter` is refused. There is no record to follow.
 
 Everything else applies to the platform entry exactly as to any index: only the writer (rule 1), no delete (2), key and
 value shape (3 to 5), append-only (6 and 7). Entries of every other name are unchanged and still need their record.
 
 ```
-blueprint-images: <name>: the platform anchor CompositionDefinition krateo-system/installer is missing or reports no status.chartImages.chartDigest, so the platform image index cannot be written.
-blueprint-images: <name>: a chart digest can be added only when it is the chart digest of CompositionDefinition krateo-system/installer (<key>): <keys>.
+blueprint-images: <name>: the platform anchor <resource>[.<group>] <namespace>/<name> is missing or reports no status.platformImages.digests, so the platform image index cannot be written.
+blueprint-images: <name>: an image digest can be added only when <resource>[.<group>] <namespace>/<name> reports it in status.platformImages.digests: <image digests>.
 blueprint-images: <name>: the platform image index is host-metered: metering must be host.
 ```
 
-RBAC: Kyverno's admission controller needs `get` and `list` on the anchor's kind in the anchor's namespace
+RBAC: Kyverno's admission controller needs `get` and `list` on the anchor's resource (`group`, `resource`) in the anchor's namespace
 (`list` because of the lookup above). Its default roles do not grant it, so the chart renders a Role and a RoleBinding
 (`templates/image-index-anchor-rbac.yaml`, never a ClusterRole) in the anchor's namespace for the service account
 `imageIndex.platformAnchorRbac.kyvernoServiceAccount` (default `kyverno/kyverno-admission-controller`). Set
-`imageIndex.platformAnchorRbac.enabled` to `false` when the platform grants this itself. The anchor is status written by
-core-provider; the images behind the digest come from the chart package core-provider pulled by that digest.
+`imageIndex.platformAnchorRbac.enabled` to `false` when the platform grants this itself. The anchor's version changes with every release of the
+platform that serves it, so `imageIndex.platformAnchor.version`, `.namespace` and `.name` have **no default** and are
+required (the schema and the templates refuse to render without them): whoever installs the chart sets them.
 
 ## Withdraw is deliberately unsupported
 
@@ -433,8 +440,8 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |
 | `imageIndex.prefix` | `blueprint-images-` | the per-blueprint image index ConfigMap is `<prefix><name>` in `recordNamespace` |
 | `imageIndex.writers` | `[system:serviceaccount:krateo-system:cmp-usage-collector-index-writer]` | the only usernames that may write an image index |
-| `imageIndex.platformName` | `platform` | the platform image index entry (no record; its key is checked against the anchor); also a name no blueprint record may take |
-| `imageIndex.platformAnchor` | `{apiVersion: core.krateo.io/v1alpha1, kind: CompositionDefinition, namespace: krateo-system, name: installer}` | the object whose `status.chartImages.chartDigest` the platform entry's key must equal |
+| `imageIndex.platformName` | `platform` | the platform image index entry (no record; its image digests are checked against the anchor); also a name no blueprint record may take |
+| `imageIndex.platformAnchor` | `{group: composition.krateo.io, version: "", resource: installers, namespace: "", name: ""}` | the object whose `status.platformImages.digests` bounds the images the platform entry may add; `version`, `namespace` and `name` are required, no default (**breaking** since this change: `apiVersion` and `kind` are gone) |
 | `imageIndex.platformAnchorRbac` | `{enabled: true, kyvernoServiceAccount: {namespace: kyverno, name: kyverno-admission-controller}}` | Role and RoleBinding that let Kyverno's admission controller read the anchor |
 | `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-digest` |
 

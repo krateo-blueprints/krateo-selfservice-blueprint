@@ -107,18 +107,19 @@
           "uniqueItems": true,
           "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
         },
-        "platformName": {"type": "string", "title": "Platform index name", "description": "The index <prefix><platformName> is the platform entry: no blueprint record, its chart digest key is checked against platformAnchor.", "default": "platform", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 100},
+        "platformName": {"type": "string", "title": "Platform index name", "description": "The index <prefix><platformName> is the platform entry: no blueprint record, its image digests are checked against platformAnchor.", "default": "platform", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 100},
         "platformAnchor": {
           "type": "object",
           "title": "Platform anchor",
-          "description": "The object whose status.chartImages.chartDigest the platform entry's chart digest key must equal.",
+          "description": "The object whose status.platformImages.digests lists the images the platform runs; the platform entry's image digests must be among them. version, namespace and name are required and have no default.",
           "additionalProperties": false,
-          "required": ["apiVersion", "kind", "namespace", "name"],
+          "required": ["group", "version", "resource", "namespace", "name"],
           "properties": {
-            "apiVersion": {"type": "string", "default": "core.krateo.io/v1alpha1", "pattern": "^([a-z0-9.-]+/)?v[0-9]+[a-z0-9]*$", "maxLength": 100},
-            "kind": {"type": "string", "default": "CompositionDefinition", "pattern": "^[A-Za-z]+$", "maxLength": 63},
-            "namespace": {"type": "string", "default": "krateo-system", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
-            "name": {"type": "string", "default": "installer", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 253}
+            "group": {"type": "string", "title": "API group", "default": "composition.krateo.io", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "maxLength": 253},
+            "version": {"type": "string", "title": "API version", "description": "No default: it changes with every release of the platform that serves the object.", "pattern": "^v[0-9]+((alpha|beta)[0-9]+)?([-.][a-z0-9]+)*$", "minLength": 1, "maxLength": 63},
+            "resource": {"type": "string", "title": "Resource (plural)", "default": "installers", "pattern": "^[a-z0-9]+$", "maxLength": 63},
+            "namespace": {"type": "string", "title": "Namespace", "description": "No default.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "minLength": 1, "maxLength": 63},
+            "name": {"type": "string", "title": "Name", "description": "No default.", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "minLength": 1, "maxLength": 253}
           }
         },
         "platformAnchorRbac": {
