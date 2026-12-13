@@ -23,6 +23,8 @@ metadata:
   namespace: tenant-b
 spec:
   instanceName: tenant-b
+  # Chosen once, at creation: etcd (recommended) or sqlite. A CR without it is refused.
+  datastore: etcd
   childAdmin:
     username: tenant-b
     password: change-me-please
