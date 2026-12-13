@@ -5,7 +5,7 @@
 # The CR is hostile: it sets EVERY per-deployment field. Tenants hold update/patch on their
 # SelfserviceKrateo, so on a platform each must come from the platform key, never from the CR.
 # The platform-owned fields (installer, operators, ...) are not set here: the CRD refuses them at
-# admission (hack/cel-refusal-proof.sh), which a template test cannot exercise.
+# admission (hack/crdgen-live.sh), which a template test cannot exercise.
 suite: a platform supplies every per-deployment setting, never the CR
 templates:
   - templates/vcluster.yaml
