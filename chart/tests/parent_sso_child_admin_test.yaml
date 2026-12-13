@@ -21,6 +21,8 @@ chart:
   version: 9.8.7
 # The form case: instanceName only. childAdmin is left to the chart defaults (empty strings).
 set:
+  childKrateo.ssoFederation.openstackProject: tenant-project
+  childKrateo.ssoFederation.adminGroup: tenant-admins
   instanceName: dev
   childKrateo.platformStatus.enabled: false
 kubernetesProvider:

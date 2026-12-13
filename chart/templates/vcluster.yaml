@@ -430,6 +430,23 @@ componentValues:
       skips its basic User and this chart skips sso-identity. Written as "" so the release gets an
       empty string, not a YAML null. A set name renders exactly as before. */}}
 {{-   $demoUserYaml := $demoUser | default "\"\"" -}}
+{{/*  Per-tenant keys child-sso-federation requires (no defaults there: it used to bake one fixed
+      persona into every child). Each comes from what this tenant already supplies:
+        mfa.username       the tenant's login user ($demoUser above: ssoFederation.demoUser, else
+                           childAdmin.username). No tenant user => no one to enrol, so mfa.enabled
+                           is false rather than handing the release an empty required key.
+        mfa.adminGroup     the group already made admin of the child: the parent-SSO instance group;
+                           without parent SSO, ssoFederation.adminGroup (no default, required here).
+        openstack.project  no existing source, so ssoFederation.openstackProject (no default,
+                           required whenever the federation is active). */}}
+{{-   $mfaOn := ternary "true" "false" (ne $demoUser "") -}}
+{{-   $mfaGroup := "" -}}
+{{-   if $parentSSO -}}
+{{-     $mfaGroup = $parentSSO.group -}}
+{{-   else if $demoUser -}}
+{{-     $mfaGroup = required "childKrateo.ssoFederation.adminGroup is required when SSO federation is on without parent SSO: the Keycloak group allowed to delete Compositions after step-up" $ck.ssoFederation.adminGroup -}}
+{{-   end -}}
+{{-   $osProject := required "childKrateo.ssoFederation.openstackProject is required when SSO federation is on: the Keystone project federated users are provisioned into" $ck.ssoFederation.openstackProject -}}
 {{-   $ssoValues = printf `baseHost: %s
 namespace: %s
 issuer: https://keycloak.%s/realms/krateo
@@ -441,8 +458,19 @@ hosts:
   ssoBridge: sso-bridge.%s
 keystoneImage: %s
 demoUser: %s
+mfa:
+  enabled: %s
+  username: %s
+  adminGroup: %s
+  # Old name, read by child-sso-federation 0.1.20. Remove with the pin bump to the release that reads mfa.username.
+  demoUser: %s
+openstack:
+  project: %s
+  # Old name, read by child-sso-federation 0.1.20. Remove with the pin bump to the release that reads openstack.project.
+  demoProject: %s
 `
-  $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml -}}
+  $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml
+  $mfaOn $demoUserYaml ($mfaGroup | quote) $demoUserYaml ($osProject | quote) ($osProject | quote) -}}
 {{/*   The AuthenticationConfiguration the child apiserver mounts at
        /etc/krateo/auth-config.yaml. issuer is byte-identical to the child Keycloak
        realm issuer (matches child-sso-federation's OIDCConfig + Keystone RP).

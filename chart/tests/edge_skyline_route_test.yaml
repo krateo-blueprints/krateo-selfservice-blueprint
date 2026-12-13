@@ -10,6 +10,8 @@ release:
   name: acme
   namespace: tenant-acme
 set:
+  childKrateo.ssoFederation.openstackProject: tenant-project
+  childKrateo.ssoFederation.adminGroup: tenant-admins
   instanceName: acme
   childAdmin.username: a
   childAdmin.password: not-a-credential

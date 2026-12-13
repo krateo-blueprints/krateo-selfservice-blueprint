@@ -1,0 +1,72 @@
+# child-sso-federation takes three per-tenant keys with no defaults (it used to bake one fixed persona
+# into every child): mfa.username, mfa.adminGroup and openstack.project. This chart derives them per
+# tenant and also passes the old names, because the pinned release (0.1.20) still reads those; the old
+# names go away with the pin bump. Fixtures use neutral names.
+suite: child SSO federation keys, parent SSO on
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childKrateo.platformStatus.enabled: false
+  childAdmin.username: user-one
+  childKrateo.ssoFederation.openstackProject: project-one
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: takes the user from the tenant, the group from the instance's parent SSO group, the project from the CR
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: true\n  username: user-one\n  adminGroup: "child:alpha.dev:member"\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  project: "project-one"\n'}
+  - it: also passes the old names the pinned release reads
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  demoUser: user-one\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  demoProject: "project-one"\n'}
+  - it: ssoFederation.demoUser wins over childAdmin.username for the mfa user
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.demoUser: user-two
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  username: user-two\n'}
+  - it: with no tenant user there is no one to enrol, so mfa is off
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childAdmin.username: ""
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: false\n'}
+  - it: refuses an active federation without an OpenStack project
+    set:
+      childKrateo.ssoFederation.openstackProject: ""
+    asserts:
+      - failedTemplate: {errorPattern: 'ssoFederation\.openstackProject is required'}

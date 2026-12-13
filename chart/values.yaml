@@ -152,7 +152,7 @@ vcluster:
         # Host-node redaction — REMOVED in 0.2.29. vcluster 0.36's
         # `sync.fromHost.nodes.patches` (TranslatePatch: {path, expression}) is a vCluster
         # PRO feature (`vcp-distro-translate-patches`). Proven live on the first instantiated
-        # child (tenant-acme, 0.2.28): with no Pro license (licenseType: None) the syncer
+        # child (tenant-<tenant>, 0.2.28): with no Pro license (licenseType: None) the syncer
         # CRASH-LOOPS at startup —
         #   "start integrations: you are trying to use a vCluster pro feature 'Translate
         #    Patches' ... not available in the open source vcluster or disabled in your license"
@@ -184,7 +184,7 @@ vcluster:
 #     Honoured from the CR only by a standalone install; on a platform the selfservice-platform
 #     key, else the default below (selfservice-krateo.applyPlatform).
 #   - TENANT-CHOOSABLE: features.*, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled,
-#     ssoFederation.enabled, ssoFederation.demoUser.
+#     ssoFederation.enabled, ssoFederation.demoUser, ssoFederation.adminGroup, ssoFederation.openstackProject.
 childKrateo:
   # helm RELEASE name of the child installer inside the virtual cluster.
   #
@@ -226,7 +226,7 @@ childKrateo:
     # a live child into ImagePullBackOff and stalled its SSO jobs, while the parent on
     # 0.3.39 (oasgen-provider 0.21.1, RDC tag follows appVersion) was unaffected.
     #
-    # 0.2.28: bumped 0.3.39 -> 0.3.429 to match the GKE demo parent (cmp.krateo.dev). The
+    # 0.2.28: bumped 0.3.39 -> 0.3.429 to match the GKE demo parent. The
     # child-Autopilot path (childKrateo.agents below) needs the model-configs
     # agentgateway.modelRoute surface, which the current parent installer carries; a child
     # on 0.3.39 would both drift from its host AND lack that route wiring.
@@ -247,7 +247,7 @@ childKrateo:
     # all feature-gated; with this chart's default child (features.portal only) the new ones in
     # every child are audit-page and otel-collector-tailsampling; krateo-autopilot dropped.
     # Rolling this selfservice on a parent upgrades every EXISTING child's installer (demo:
-    # acme, globex) through the composition update.
+    # <tenant-a>, <tenant-b>) through the composition update.
     #
     # 0.2.75: bumped 0.3.670 -> 0.3.711 (frontend 1.8.47 -> 1.8.97 with frontend-crd and
     # builder-gate, portal 1.8.128 -> 1.8.187, core-provider 2.13.105 -> 2.13.130), the same
@@ -381,7 +381,7 @@ childKrateo:
   # Disabled (default) => slim substrate child, no agents, no LLM egress (current behaviour).
   agents:
     enabled: false
-    # Parent broker OpenAI-compatible base URL, e.g. https://llm.cmp.krateo.dev/v1.
+    # Parent broker OpenAI-compatible base URL, e.g. https://llm.example.com/v1.
     # REQUIRED when enabled (the render fails loudly otherwise).
     llmGatewayUrl: ""
     # Per-tenant client API key the child presents to the parent broker as the OpenAI
@@ -753,6 +753,13 @@ childKrateo:
     keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
     # The tenant's login username in Keycloak. Empty -> childAdmin.username.
     demoUser: ""
+    # Per-tenant inputs child-sso-federation requires and has no defaults for. NO default here either.
+    # The Keycloak group whose members may delete Compositions after a step-up. REQUIRED when the
+    # federation is on and the platform has no parent SSO; with parent SSO the instance's group is used.
+    adminGroup: ""
+    # The Keystone project this tenant's federated users are provisioned into. REQUIRED when the
+    # federation is on.
+    openstackProject: ""
     # The identity chart, installed as its OWN init-helm entry AFTER child-sso-federation.
     # It cannot ship inside that release: its KeycloakUser CRD is produced by
     # keycloak-config-kog, which that release registers, and Helm validates every manifest

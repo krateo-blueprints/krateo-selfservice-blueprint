@@ -18,6 +18,8 @@ chart:
 # No childAdmin.password: with parent SSO on the render refuses one (parent_sso_child_admin_test.yaml).
 # The username stays so the sso-identity entry, and with it every index below, is unchanged.
 set:
+  childKrateo.ssoFederation.openstackProject: tenant-project
+  childKrateo.ssoFederation.adminGroup: tenant-admins
   instanceName: dev
   childAdmin.username: a
 kubernetesProvider:

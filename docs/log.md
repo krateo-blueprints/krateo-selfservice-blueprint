@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-13 — per-tenant keys for child-sso-federation
+
+- child-sso-federation now requires `mfa.username`, `mfa.adminGroup` and `openstack.project` and has no defaults (the old defaults were one fixed persona that every tenant child received).
+  The chart passes them per tenant: `mfa.username` from the tenant's own user (`childKrateo.ssoFederation.demoUser`, else `childAdmin.username`; with neither, `mfa.enabled` is false),
+  `mfa.adminGroup` from the instance's parent SSO group (without parent SSO, from the new `childKrateo.ssoFederation.adminGroup`), and `openstack.project` from the new
+  `childKrateo.ssoFederation.openstackProject`. Both new parameters have no default; the render refuses an active federation without them.
+- The pin stays at 0.1.20, which still reads the old names, so `mfa.demoUser` and `openstack.demoProject` are passed too (its values schema allows extra keys). They go away with the pin bump.
+- Public comments and the schema example no longer name tenants or internal hosts.
+
 ## 2026-12-13 — a child is just another composition: no parent read into the child
 
 - Removed the read-only child reader: the ServiceAccount `composition-reader`, the ClusterRole and binding `krateo-composition-reader`, the

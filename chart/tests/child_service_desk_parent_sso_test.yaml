@@ -10,6 +10,8 @@ release:
 chart:
   version: 9.8.7
 set:
+  childKrateo.ssoFederation.openstackProject: tenant-project
+  childKrateo.ssoFederation.adminGroup: tenant-admins
   instanceName: dev
   childAdmin.username: a
   childKrateo.serviceDesk.enabled: true
