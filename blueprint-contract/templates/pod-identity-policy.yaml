@@ -8,9 +8,16 @@ composition-images RESTAction). Krateo's post-renderer stamps that label on ever
 the pod template inside a workload, so the blueprint chart must carry it there itself:
 
     krateo.io/composition-id: (the chart's template writes the value of .Values.global.compositionId, defaulting to "")
+    krateo.io/composition-kind: (.Values.global.compositionKind, defaulting to "")
+    krateo.io/composition-group: (.Values.global.compositionGroup, defaulting to "")
 
-global.compositionId is the composition's UID, which Krateo injects into the values of every composition. A chart must never
-use `required` for it: the render that records a chart's images does not inject global.*, and a `required` there stops that
+The kind and the group let a reader that sees only the pods (the platform reads the pods vcluster syncs to the host) attribute
+them to a blueprint without asking the composition. They are the composition's own kind and API group, which Krateo injects
+as global.compositionKind and global.compositionGroup, and they are judged against the labels the post-renderer puts on the
+workload itself.
+
+global.compositionId (and compositionKind, compositionGroup) are injected by Krateo into the values of every composition. A chart must never
+use `required` for them: the render that records a chart's images does not inject global.*, and a `required` there stops that
 render. hack/check-pod-identity-required.sh refuses that form in this repository's charts.
 
 Rule id, in the message as blueprint-contract[<id>]:
@@ -87,9 +94,26 @@ spec:
     - name: podLabel
       expression: >-
         object.?spec.template.metadata.labels.orValue({})[?'krateo.io/composition-id'].orValue('')
+    - name: compositionKind
+      expression: >-
+        object.metadata.labels['krateo.io/composition-kind']
+    - name: compositionGroup
+      expression: >-
+        object.metadata.labels[?'krateo.io/composition-group'].orValue('')
+    - name: podKind
+      expression: >-
+        object.?spec.template.metadata.labels.orValue({})[?'krateo.io/composition-kind'].orValue('')
+    - name: podGroup
+      expression: >-
+        object.?spec.template.metadata.labels.orValue({})[?'krateo.io/composition-group'].orValue('')
   validations:
     - expression: >-
         !variables.isBlueprint || (variables.compositionId != '' && variables.podLabel == variables.compositionId)
       messageExpression: >-
         'blueprint-contract[pod-identity]: the pod template of ' + object.metadata.name + ' must carry krateo.io/composition-id equal to the composition UID (' + variables.compositionId + '), now ' + (variables.podLabel == '' ? 'absent' : variables.podLabel) + '. Set it in the chart to the value of global.compositionId, defaulting to empty, never required.'
+    - expression: >-
+        !variables.isBlueprint || (variables.podKind == variables.compositionKind &&
+        (variables.compositionGroup == '' || variables.podGroup == variables.compositionGroup))
+      messageExpression: >-
+        'blueprint-contract[pod-identity]: the pod template of ' + object.metadata.name + ' must carry krateo.io/composition-kind equal to ' + variables.compositionKind + ' and krateo.io/composition-group equal to ' + (variables.compositionGroup == '' ? 'the composition group' : variables.compositionGroup) + ', now kind ' + (variables.podKind == '' ? 'absent' : variables.podKind) + ' and group ' + (variables.podGroup == '' ? 'absent' : variables.podGroup) + '. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.'
 {{- end }}

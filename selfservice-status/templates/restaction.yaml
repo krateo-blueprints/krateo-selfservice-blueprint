@@ -29,7 +29,11 @@ Every path is namespaced and takes its namespace from the composition's extras, 
 and never cluster-wide: core-provider grants such a read as a Role and RoleBinding in that namespace. The
 one value childPods takes from the vcluster stage is the labelSelector value, which does not move the
 namespace.
-Both are continueOnError, so a failure there leaves the portal URL, plan and deadline above intact. Both
+A fourth stage, childFleet, reads the SAME pods (same path, so the same cached list) and reduces them to what the child
+composition's status projects: the images the child's pods run, per inner composition, and the child platform's health
+(docs/child-composition-status.md). Everything about the child comes from the pods vcluster syncs into this namespace
+and from nothing inside the child: no credential, no call into the child cluster.
+All stages are continueOnError, so a failure there leaves the portal URL, plan and deadline above intact. Both
 render the same way as the stage above: a path with an empty default, never `\(...)`, because
 core-provider reads this action's read set with no composition in hand. See docs/child-readiness.md.
 */}}
@@ -70,3 +74,50 @@ spec:
                       end) }
       continueOnError: true
       errorKey: childPodsError
+    - name: childFleet
+      dependsOn:
+        name: vcluster
+      path: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/pods?labelSelector=vcluster.loft.sh%2Fmanaged-by%3D" + (.vcluster.name // "") }'
+      filter: |
+        def digests: ((.status.containerStatuses // []) + (.status.initContainerStatuses // []))
+                     | map(.imageID // "") | map(select(test("sha256:[a-f0-9]{64}$")));
+        def app: .metadata.labels["app.kubernetes.io/name"] // .metadata.labels["app"] // "(unlabelled)";
+        def innerns: .metadata.labels["vcluster.loft.sh/namespace"] // "(unknown)";
+        def isready: any(.status.conditions[]?; .type == "Ready" and .status == "True");
+        def reason: ([(.status.containerStatuses // [])[] | (.state.waiting.reason // .state.terminated.reason // empty)] | .[0])
+                    // ([.status.conditions[]? | select(.type == "Ready" and .status != "True") | (.reason // empty)] | .[0])
+                    // ([.status.conditions[]? | select(.type == "PodScheduled" and .status != "True") | (.reason // empty)] | .[0])
+                    // (.status.phase // "Unknown");
+        (.childFleet.items // [])
+        | map(select((.metadata.labels["vcluster.loft.sh/managed-by"] // "") != ""
+                     and .metadata.deletionTimestamp == null
+                     and ((.status.phase // "") | . != "Failed" and . != "Succeeded"))) as $live
+        | ($live | map(select(isready | not))) as $bad
+        | { images: ($live | map(digests[]) | unique | .[:64]),
+            byComposition: ($live
+              | map(select((.metadata.labels["krateo.io/composition-id"] // "") != "")
+                    | { compositionId: .metadata.labels["krateo.io/composition-id"], namespace: innerns,
+                        group: (.metadata.labels["krateo.io/composition-group"] // ""),
+                        kind: (.metadata.labels["krateo.io/composition-kind"] // ""), images: digests })
+              | group_by(.compositionId)
+              | map({ compositionId: .[0].compositionId,
+                      group: (map(.group) | map(select(. != "")) | unique | .[0] // ""),
+                      kind: (map(.kind) | map(select(. != "")) | unique | .[0] // ""),
+                      namespace: (map(.namespace) | unique | .[0]),
+                      images: (map(.images[]) | unique | .[:16]) })
+              | .[:64]),
+            platform: { total: ($live | length),
+                        ready: (($live | length) - ($bad | length)),
+                        notReady: ($bad | length),
+                        notReadyPods: ($bad
+                          | group_by([innerns, app])
+                          | map({ namespace: (.[0] | innerns), name: (.[0] | app), count: length,
+                                  reason: (map(reason) | unique | join(", ")) })
+                          | .[:50]),
+                        versions: ($live
+                          | map(select(innerns == "{{ .Values.platformNamespace }}" and (.metadata.labels["app.kubernetes.io/version"] // "") != ""))
+                          | group_by(app)
+                          | map({ (.[0] | app): (map(.metadata.labels["app.kubernetes.io/version"]) | unique | join(",")) })
+                          | .[:64] | add // {}) } }
+      continueOnError: true
+      errorKey: childFleetError

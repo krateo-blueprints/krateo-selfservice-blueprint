@@ -197,9 +197,14 @@ blueprint). Krateo's post-renderer stamps that label on every object a compositi
 inside a workload, and the release name cannot stand in for it (it is the composition name plus a hash of the UID). So the
 blueprint contract has one more requirement, on the chart's templates:
 
-> every workload's pod template carries `krateo.io/composition-id: {{ .Values.global.compositionId | default "" | quote }}`
+> every workload's pod template carries
+> `krateo.io/composition-id: {{ .Values.global.compositionId | default "" | quote }}`,
+> `krateo.io/composition-kind: {{ .Values.global.compositionKind | default "" | quote }}` and
+> `krateo.io/composition-group: {{ .Values.global.compositionGroup | default "" | quote }}`
 
-`global.compositionId` is the composition's UID, injected into the values of every composition. Two rules for the chart:
+The kind and group let a reader that sees only pods (the parent reads the pods vcluster syncs to the host) map them to a blueprint.
+
+`global.compositionId` (the composition's UID), `global.compositionKind` and `global.compositionGroup` are injected into the values of every composition. Two rules for the chart:
 
 * Never `required`. The render that records a chart's images (`status.chartImages`) does not inject `global.*`; a `required`
   stops that render and drops the chart from the image lock. Use `default ""` (and `global.compositionId: ""` in the
@@ -210,11 +215,15 @@ blueprint contract has one more requirement, on the chart's templates:
 `krateo-blueprint-pod-identity` checks it, Audit by default, id `pod-identity`: a Deployment, StatefulSet, DaemonSet or Job
 that carries `krateo.io/composition-id` and `krateo.io/composition-kind` (what a composition rendered) whose Kind is the
 `status.kind` of a CompositionDefinition labelled `krateo.io/blueprint-contract=true`, must have the same
-`krateo.io/composition-id` in its pod template as on itself. The message is
+`krateo.io/composition-id` in its pod template as on itself. The message for the id is
 
 ```text
 blueprint-contract[pod-identity]: the pod template of <name> must carry krateo.io/composition-id equal to the composition UID (<uid>), now <absent|value>. Set it in the chart to the value of global.compositionId, defaulting to empty, never required.
 ```
+
+A second validation of the same rule checks the pod template's `krateo.io/composition-kind` equals the workload's, and its
+`krateo.io/composition-group` equals the workload's when the workload has one; its message ends
+`Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.`
 
 It reads CompositionDefinitions, which Kyverno already holds for the registration policy, so it is rendered under the same
 `record.enabled`, and switched by `podIdentity.enabled` and `podIdentity.validationActions`.

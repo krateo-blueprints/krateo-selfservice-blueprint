@@ -4,6 +4,12 @@
   "additionalProperties": false,
   "properties": {
     "global": {"type": "object", "additionalProperties": true},
+    "platformNamespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "default": "krateo-system",
+      "description": "Inner namespace of the child whose pods' versions are reported in status.childPlatform.versions."
+    },
     "vclusterCompositionVersion": {
       "type": "string",
       "pattern": "^v[0-9]+-[0-9]+-[0-9]+$",

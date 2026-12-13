@@ -172,7 +172,7 @@ tests:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "name: (web|api)\\n"
-  - it: disabled, no composition-images helm entry and no reader are rendered
+  - it: disabled, no composition-images helm entry is rendered
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 1}

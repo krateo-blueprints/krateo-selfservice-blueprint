@@ -27,7 +27,8 @@ Approve), so none is served; the cases that set them show they change nothing.
 A case with `"policy": "podidentity"` is a Deployment `web` rendered by a composition: `id` is its krateo.io/composition-id
 label (default a UID), `kind` its krateo.io/composition-kind label (default Web; null leaves both labels off, which the
 webhook's objectSelector excludes), `podLabel` the pod template's krateo.io/composition-id (absent when null; default the
-same as `id`). The context holds the CompositionDefinitions `defs` ([{name, kind, blueprint}]; default one blueprint
+same as `id`), `group` the workload's krateo.io/composition-group (default composition.krateo.io; null leaves it off), `podKind` and
+`podGroup` the pod template's krateo.io/composition-kind and -group (absent when null; default the workload's own). The context holds the CompositionDefinitions `defs` ([{name, kind, blueprint}]; default one blueprint
 that generates Web), and always a decoy that is not a blueprint, because the CLI's list of a kind with no object is an error.
 """
 import copy, json, os, re, subprocess, sys
@@ -133,10 +134,18 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
         labels = {}
         if c.get("kind", "Web") is not None:
             labels = {"krateo.io/composition-id": uid, "krateo.io/composition-kind": c.get("kind", "Web")}
+            if c.get("group", "composition.krateo.io") is not None:
+                labels["krateo.io/composition-group"] = c.get("group", "composition.krateo.io")
         tmpl = {"metadata": {"labels": {"app.kubernetes.io/instance": "web-1a2b3c4d"}}, "spec": {"containers": [{"name": "main", "image": "nginx"}]}}
         pod = c.get("podLabel", uid)
         if pod is not None:
             tmpl["metadata"]["labels"]["krateo.io/composition-id"] = pod
+        pkind = c.get("podKind", c.get("kind", "Web"))
+        if pkind is not None:
+            tmpl["metadata"]["labels"]["krateo.io/composition-kind"] = pkind
+        pgroup = c.get("podGroup", c.get("group", "composition.krateo.io"))
+        if pgroup is not None:
+            tmpl["metadata"]["labels"]["krateo.io/composition-group"] = pgroup
         res = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "tenant-a", "labels": labels},
                "spec": {"selector": {"matchLabels": {"app.kubernetes.io/instance": "web-1a2b3c4d"}}, "template": tmpl}}
         defs = c.get("defs", [{"name": "web", "kind": "Web", "blueprint": True}])
@@ -192,14 +201,21 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
         **({"values": values} if values else {}),
         "results": [{"policy": polname, "isValidatingPolicy": True, "kind": kind, "resources": [rname], "result": want}]}
     open(os.path.join(d, "kyverno-test.yaml"), "w").write(json.dumps(test))
-    out = subprocess.run(["kyverno", "test", d, "--detailed-results", "--remove-color"], capture_output=True, text=True)
+    out = subprocess.run(["kyverno", "test", d, "--detailed-results", "--remove-color", "-o", "json"], capture_output=True, text=True)
     text = out.stdout + out.stderr
     problems = []
     if out.returncode != 0 or "1 tests passed and 0 tests failed" not in text:
         problems.append("kyverno test did not pass: " + " | ".join(l for l in text.splitlines() if l.strip())[-600:])
-    row = [l for l in text.splitlines() if re.match(r"^│ 1\s+│", l)]
-    cells = [x.strip() for x in row[0].split("│")[1:-1]] if row else []
-    message = cells[-1] if cells else None
+    # The result row from kyverno's structured output (-o json, --detailed-results): the message is whole. The default table
+    # prints a row at most 300 characters (printer.RowCharLimit in the kyverno CLI), which cuts a long message short.
+    message = None
+    start = text.find("[\n")
+    if start >= 0:
+        try:
+            rows, _ = json.JSONDecoder().raw_decode(text[start:])
+            message = rows[0].get("Message") if rows else None
+        except ValueError:
+            problems.append("the kyverno JSON result could not be read: " + text[start:start + 200])
     if "msg" in c:
         expected = spec["messages"][c["msg"]]
         if message != expected:

@@ -11,9 +11,10 @@ tests:
       - equal: {path: metadata.name, value: selfservice-status}
       - equal: {path: metadata.namespace, value: krateo-system}
 
-  - it: makes three calls, the names the status expressions read under .api
+  - it: makes four calls, the names the status expressions read under .api
     asserts:
-      - lengthEqual: {path: spec.api, count: 3}
+      - lengthEqual: {path: spec.api, count: 4}
+      - equal: {path: 'spec.api[3].name', value: childFleet}
       - equal: {path: 'spec.api[0].name', value: portal}
       - equal: {path: 'spec.api[1].name', value: vcluster}
       - equal: {path: 'spec.api[2].name', value: childPods}
@@ -118,3 +119,33 @@ tests:
       - matchRegex:
           path: 'spec.api[2].path'
           pattern: '\?labelSelector=vcluster\.loft\.sh%2Fmanaged-by%3D" \+ \(\.vcluster\.name // ""\) \}$'
+
+  - it: childFleet reads the same synced pods as childPods, after the vcluster is found, always selected by managed-by
+    asserts:
+      - equal: {path: 'spec.api[3].dependsOn.name', value: vcluster}
+      - notExists: {path: 'spec.api[3].dependsOn.iterator'}
+      - equal: {path: 'spec.api[3].path', value: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/pods?labelSelector=vcluster.loft.sh%2Fmanaged-by%3D" + (.vcluster.name // "") }'}
+      - equal: {path: 'spec.api[3].continueOnError', value: true}
+      - equal: {path: 'spec.api[3].errorKey', value: childFleetError}
+
+  - it: childFleet never reads a Secret, never leaves the composition's namespace and takes nothing from a stage but the selector value
+    asserts:
+      - notMatchRegex: {path: 'spec.api[3].path', pattern: 'secrets|\\\('}
+      - matchRegex: {path: 'spec.api[3].path', pattern: '^\$\{ "/api/v1/namespaces/" \+ \(\.compositionNamespace // ""\) \+ "/pods\?'}
+      - notMatchRegex: {path: 'spec.api[3].path', pattern: '^[^?]*\.(portal|vcluster|childPods|childFleet)\b'}
+
+  - it: childFleet ignores pods without managed-by and terminating, Failed and Succeeded pods, and bounds every list
+    asserts:
+      - matchRegex: {path: 'spec.api[3].filter', pattern: 'vcluster\.loft\.sh/managed-by"\] // ""\) != ""'}
+      - matchRegex: {path: 'spec.api[3].filter', pattern: 'deletionTimestamp == null'}
+      - matchRegex: {path: 'spec.api[3].filter', pattern: '\. != "Failed" and \. != "Succeeded"'}
+      - matchRegex: {path: 'spec.api[3].filter', pattern: 'unique \| \.\[:64\]'}
+      - matchRegex: {path: 'spec.api[3].filter', pattern: 'unique \| \.\[:16\]'}
+      - matchRegex: {path: 'spec.api[3].filter', pattern: '\.\[:50\]'}
+
+  - it: the namespace whose versions are reported is a value, not a literal in the filter
+    set:
+      platformNamespace: platform-x
+    asserts:
+      - matchRegex: {path: 'spec.api[3].filter', pattern: 'innerns == "platform-x"'}
+      - notMatchRegex: {path: 'spec.api[3].filter', pattern: 'innerns == "krateo-system"'}
