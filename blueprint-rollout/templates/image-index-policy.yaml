@@ -46,11 +46,13 @@ append-only):
   12 the anchor, the {{ $anchorLabel }} {{ .Values.imageIndex.platformAnchor.namespace }}/{{ .Values.imageIndex.platformAnchor.name }}, exists and reports status.platformImages.digests, a
      non-empty list of "sha256:<64 hex>" image digests (what the platform's pods run, projected onto the anchor);
      otherwise every CREATE and UPDATE of the platform entry is refused (fail closed)
-  08 every image digest in the value of a key added by this request is one of the anchor's current digests. The key
+  08 every image digest this request adds is one of the anchor's current digests: the digests of a key added by the
+     request, and the digests appended to an existing key (its new set minus its old set). Digests already present
+     are never re-checked. The key
      itself is not compared with anything (it is a writer-computed digest of the set, and CEL cannot recompute
      sha256); rule 03 still requires it to be sha256-<64 hex>. The anchor is read with resource.List (not Get, so
      that a missing anchor is a refusal with a message and not an evaluation error). A key already in the index
-     stays, with its images (older platform versions that children still run; rules 06 and 07 keep it append-only).
+     stays, with the images it has (older platform versions that children still run; rules 06 and 07 keep it append-only).
   10 metering is host (the platform entry is always host-metered)
 
 The tenant index (the ConfigMap {{ .Values.imageIndex.tenantPrefix }}<tenant> in {{ .Values.recordNamespace }}, one per tenant, <tenant> being the
@@ -254,11 +256,15 @@ spec:
     - name: platformNoAnchor
       expression: >-
         variables.isPlatform && !variables.isDelete && size(variables.anchorDigests) == 0
-    # The image digests carried by the keys this request adds (the values joined, then split again).
+    # The image digests this request adds: per digest key, the new set minus the old set (the whole set for a key that
+    # is new), joined and split again into one list. Digests already present are never re-checked.
     - name: platformAddedImages
       expression: >-
         !variables.isPlatform || variables.isDelete ? []
-        : cel.bind(s, variables.addedKeys.map(k, string(variables.newData[k])).filter(v, v != "").join(","),
+        : cel.bind(s, variables.newKeys.filter(k, k.matches("^sha256-{{ $d }}$") && string(variables.newData[k]) != "")
+        .map(k, string(variables.newData[k]).split(",").filter(t, !(k in variables.oldData)
+        || !(t in (string(variables.oldData[k]) == "" ? [] : string(variables.oldData[k]).split(",")))).join(","))
+        .filter(v, v != "").join(","),
         s == "" ? [] : s.split(","))
     - name: platformWrongImages
       expression: >-

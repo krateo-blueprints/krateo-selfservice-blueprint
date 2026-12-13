@@ -341,12 +341,12 @@ blueprint of that name (rule 1 of the record guard). For that entry alone, rules
     (fail closed). The anchor is read with `resource.List` and picked by name, not with `resource.Get`, so that a missing
     anchor is a refusal with a message and not an evaluation error. The path `status.platformImages.digests` is fixed in
     the policy and is not a value: templating a path into the CEL would be an injection point.
-8. (platform) Every image digest in the value of a key **added** by the request is one of the anchor's current digests. The
-   key itself is not compared with anything: the writer computes it from the set (a digest of the sorted digests), CEL
-   cannot recompute sha256, so rule 3 only requires it to be `sha256-<64 hex>`. The check is a set difference in CEL: the
-   values of the added keys are joined and split into one list, and each entry must be `in` the anchor's list. A key
-   already in the index stays valid when the anchor moves on (children may still run an older platform version), and rules
-   6 and 7 keep it append-only; only keys added by a request are checked against the anchor.
+8. (platform) Every image digest the request **adds** is one of the anchor's current digests: the digests of a key added
+   by the request, and the digests appended to an existing key (its new set minus its old set, per key). Digests already
+   present are never re-checked. The key itself is not compared with anything: the writer computes it from the set (a digest
+   of the sorted digests), CEL cannot recompute sha256, so rule 3 only requires it to be `sha256-<64 hex>`. In CEL, the added
+   digests are collected into one list and each must be `in` the anchor's list. A key already in the index stays valid when
+   the anchor moves on (children may still run an older platform version), and rules 6 and 7 keep it append-only.
 10. (platform) `metering` is `host` (absent means `host`); `adapter` is refused. There is no record to follow.
 
 Everything else applies to the platform entry exactly as to any index: only the writer (rule 1), no delete (2), key and
