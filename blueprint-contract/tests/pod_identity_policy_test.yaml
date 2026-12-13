@@ -83,8 +83,8 @@ tests:
   - it: follows a relocated blueprint kind (the CLI suite uses a built-in one)
     set:
       podIdentity.blueprints.apiVersion: v1
-      podIdentity.blueprints.resource: pods
+      podIdentity.blueprints.resource: namespaces
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "kinds")].expression
-          pattern: "resource\\.List\\('v1', 'pods', ''\\)"
+          pattern: "resource\\.List\\('v1', 'namespaces', ''\\)"

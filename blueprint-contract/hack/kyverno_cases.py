@@ -140,14 +140,14 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
         res = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "tenant-a", "labels": labels},
                "spec": {"selector": {"matchLabels": {"app.kubernetes.io/instance": "web-1a2b3c4d"}}, "template": tmpl}}
         defs = c.get("defs", [{"name": "web", "kind": "Web", "blueprint": True}])
-        # The policy is rendered with its blueprint lookup relocated to v1 pods (see hack/kyverno-test.sh): the items are Pods
+        # The policy is rendered with its blueprint lookup relocated to v1 namespaces (see hack/kyverno-test.sh): the items are Namespaces
         # that carry a CompositionDefinition's two relevant fields, its label and its status.kind.
-        items = [{"apiVersion": "v1", "kind": "Pod",
-                  "metadata": dict({"name": x["name"], "namespace": "krateo-system"},
+        items = [{"apiVersion": "v1", "kind": "Namespace",
+                  "metadata": dict({"name": x["name"]},
                                    **({"labels": {"krateo.io/blueprint-contract": "true"}} if x.get("blueprint") else {})),
                   "status": {"kind": x["kind"]}} for x in defs]
-        items.append({"apiVersion": "v1", "kind": "Pod",
-                      "metadata": {"name": "platform-thing", "namespace": "krateo-system"}, "status": {"kind": "Platform"}})
+        items.append({"apiVersion": "v1", "kind": "Namespace",
+                      "metadata": {"name": "platform-thing"}, "status": {"kind": "Platform"}})
         open(os.path.join(d, "context.yaml"), "w").write(json.dumps({
             "apiVersion": "cli.kyverno.io/v1alpha1", "kind": "Context", "metadata": {"name": "context"},
             "spec": {"resources": items}}))
