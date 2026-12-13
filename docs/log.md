@@ -11,6 +11,14 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-13 — step-up gating in every child (draft until the installer ships it)
+
+- `childKrateo.gatedActions` (platform-owned, off by default) renders `componentValues.gatedActions` in each child's Installer CR: `enabled`,
+  `readerGroup` and 15 gated entries appended to the installer's built-ins, each carrying its own `validationActions` (chart value
+  `entryValidationActions`, default `[Audit, Warn]`; `null` flips them to the installer's `[Deny]`). The global `validationActions` is never set, so the
+  installer's built-in gate stays on `[Deny]`. Off renders nothing. The schema mirrors the installer's: the mode is one of `[Deny]`, `[Audit]`, `[Warn]`, `[Audit, Warn]`; verbs include `connect`;
+  `group` may be `""`. It only works against a child installer that declares the key, so it stays off until the pin carries it.
+
 ## 2026-12-13 — the platform image index entry has an anchor, not a record
 
 - `blueprint-rollout`: the image index guard has one new rule set for the entry named `imageIndex.platformName` (default `platform`). It has no

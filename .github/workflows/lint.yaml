@@ -214,6 +214,10 @@ jobs:
       # with its guards, and what the Installer CR carries; two planted controls must fail.
       - name: the pinned installer renders the child values
         run: bash hack/check-child-installer-render.sh
+      # Authoritative. The rendered componentValues.gatedActions (entries in audit, in Deny, and after the flip) against the
+      # node the installer's main declares, per-entry validationActions included, with the global one absent.
+      - name: gated actions satisfy the installer's schema
+        run: bash hack/check-child-gated-actions-schema.sh
 
 
       # Authoritative. tenant-onboarding's GeneratingPolicy, as rendered, against the kyverno CLI of

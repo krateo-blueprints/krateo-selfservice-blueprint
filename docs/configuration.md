@@ -363,6 +363,30 @@ live render fails if the rollout ConfigMap is missing. See [blueprint rollout](b
 | `configNamespace`, `configName` | `krateo-system`, `blueprint-rollout` | the rollout ConfigMap |
 | `recordNamespace`, `recordPrefix` | `krateo-blueprint-records`, `blueprint-record-` | where the records are |
 
+## Step-up gating in the children (`childKrateo.gatedActions.*`)
+
+Platform-owned (a resource that sets it is refused), off by default, one setting for every child. On, each
+child Krateo's installer gets `componentValues.gatedActions`: one ValidatingAdmissionPolicy per entry,
+denying the listed write unless the caller carries the group of the entry's `acr` level. The installer adds
+its own built-in entries itself; the 15 entries in `values.yaml` (deleting a composition, namespace or
+resource definition; changing roles, role assignments, secrets, admission policies and webhooks or the
+platform installation; opening a shell in or attaching to a container) are appended to them. Needs a child
+installer that declares `componentValues.gatedActions`: an older one prunes the key or fails the render, so
+raise `childKrateo.installer.version` before turning it on.
+
+The chart never sets the global `validationActions` of the child's `gatedActions` node, so the installer's default `[Deny]`
+applies to what the installer renders itself, notably its built-in access-request decide gate: a global `[Audit, Warn]`
+would demote that gate to log-only. The roll-out mode is per entry instead (`entryValidationActions`): all 15 entries start in
+`[Audit, Warn]`; once they have been observed in audit, set it to `null` and the entries inherit `[Deny]`. A global
+`validationActions` under `childKrateo.gatedActions` is refused by the schema.
+
+| Value | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | render `componentValues.gatedActions`; off renders nothing at all |
+| `readerGroup` | `krateo:principal:human` | group bound to read the list in the child; required while on |
+| `entryValidationActions` | `[Audit, Warn]` | roll-out mode, written on every entry as its own `validationActions`: `[Deny]`, `[Audit]`, `[Warn]` or `[Audit, Warn]`, in that order; `[Warn, Audit]` and `[Deny, Warn]` are refused. `null` or `[]`: the entries carry no key and inherit `[Deny]` (the flip, once they have run in audit) |
+| `actions` | the 15 entries | `capability`, `acr`, `label` (a gerund, the portal uses it as a sentence subject), `match` (`group`, `resource`, `verbs`) and `condition`. `group: ""` is the core group; a subresource is named (`pods/exec`), `*` does not match it |
+
 ## Injected values
 
 | key | note |
