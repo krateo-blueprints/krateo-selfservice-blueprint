@@ -115,5 +115,5 @@ spec:
         !variables.isBlueprint || (variables.podKind == variables.compositionKind &&
         (variables.compositionGroup == '' || variables.podGroup == variables.compositionGroup))
       messageExpression: >-
-        'blueprint-contract[pod-identity]: the pod template of ' + object.metadata.name + ' must carry krateo.io/composition-kind equal to ' + variables.compositionKind + ' and krateo.io/composition-group equal to ' + (variables.compositionGroup == '' ? 'the composition group' : variables.compositionGroup) + ', now kind ' + (variables.podKind == '' ? 'absent' : variables.podKind) + ' and group ' + (variables.podGroup == '' ? 'absent' : variables.podGroup) + '. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.'
+        'blueprint-contract[pod-identity]: the pod template of ' + object.metadata.name + ' must carry krateo.io/composition-kind ' + variables.compositionKind + ' and -group ' + (variables.compositionGroup == '' ? 'of the composition' : variables.compositionGroup) + ', now ' + (variables.podKind == '' ? 'absent' : variables.podKind) + ' and ' + (variables.podGroup == '' ? 'absent' : variables.podGroup) + '. Set them from global.compositionKind and -Group.'
 {{- end }}

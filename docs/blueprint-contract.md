@@ -223,7 +223,7 @@ blueprint-contract[pod-identity]: the pod template of <name> must carry krateo.i
 
 A second validation of the same rule checks the pod template's `krateo.io/composition-kind` equals the workload's, and its
 `krateo.io/composition-group` equals the workload's when the workload has one; its message ends
-`Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.`
+`Set them from global.compositionKind and -Group.`
 
 It reads CompositionDefinitions, which Kyverno already holds for the registration policy, so it is rendered under the same
 `record.enabled`, and switched by `podIdentity.enabled` and `podIdentity.validationActions`.
