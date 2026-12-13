@@ -24,6 +24,15 @@ Curated history; release notes live in GitHub Releases.
   default and are required, so the chart renders only when they are set (the version changes with every platform
   release). The path `status.platformImages.digests` is fixed, not a value. `platformAnchorRbac` follows the new
   group and resource (Role and RoleBinding in the anchor namespace, never a ClusterRole).
+## 2026-12-13 — per-tenant keys for child-sso-federation
+
+- child-sso-federation now requires `mfa.username`, `mfa.adminGroup` and `openstack.project` and has no defaults (the old defaults were one fixed persona that every tenant child received).
+  The chart derives them per tenant, so an existing composition needs no edit: `mfa.username` from `childKrateo.ssoFederation.username`, else the `krateo.io/tenant-username` annotation on the
+  composition's namespace, else `childAdmin.username`; if none resolves the render fails and never turns the step-up off. `mfa.adminGroup` from the instance's parent SSO group (without parent SSO:
+  `ssoFederation.adminGroup`, else `<instanceName>-admins`). `openstack.project` from `ssoFederation.openstackProject`, else `instanceName` (each child runs its own Keystone).
+- `childKrateo.ssoFederation.demoUser` is renamed `username` (no CR set it). The release values also carry `tenantUser.username`, the renamed key of the next child-sso-federation, next to `demoUser`, which that release refuses: drop `demoUser` in the same PR as the pin bump. No password key is passed.
+- The pin stays at 0.1.20, which still reads the old names, so `mfa.demoUser` and `openstack.demoProject` are passed too (its values schema allows extra keys). They go away with the pin bump.
+- Public comments and the schema example no longer name tenants or internal hosts.
 
 ## 2026-12-13 — a child is just another composition: no parent read into the child
 

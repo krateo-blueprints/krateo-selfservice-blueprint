@@ -16,7 +16,7 @@ Gives this child a deterministic, browser-reachable HTTPS surface with ZERO manu
 external-dns (watching HTTPRoutes) publishes the A records from Gateway.status.addresses;
 the frontend config.json already points at these hostnames (see vcluster.yaml).
 
-Validated live on the GKE demo (tenant acme, 2026-10-21): Let's Encrypt wildcard cert via
+Validated live on the GKE demo (one tenant, 2026-10-21): Let's Encrypt wildcard cert via
 DNS-01, Gateway programmed, external-dns records, HTTPS 200 on the portal/authn/snowplow
 hostnames, login over https://authn.<tenant>.<domain>. The frontend pod is labelled
 app.kubernetes.io/name=frontend (not krateo-frontend); authn/snowplow/krateo-sse-proxy matched.
