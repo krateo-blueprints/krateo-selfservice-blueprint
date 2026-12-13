@@ -4,7 +4,7 @@
 # how a release is marked bad where a pinning session will see it. installer's CI reads it (from this
 # repo's root, see installer's .github/retraction-sources.yaml) and refuses a pin on a listed version.
 #
-# Nothing is retracted today. An entry is a claim this repo makes about its OWN release, so its reason
+# An entry is a claim this repo makes about its OWN release, so its reason
 # must say what was measured and what was inferred; a version that is merely superseded does not belong.
 #
 #   retracted:
@@ -15,4 +15,29 @@
 #         ...
 #
 # .github/scripts/check-retracted-versions.py guards the file with installer's own rules.
-retracted: []
+retracted:
+  - version: 0.2.131
+    charts:
+      - blueprint-contract
+      - blueprint-rollout
+      - blueprint-sandbox
+      - child-parent-sso
+      - child-platform-status
+      - composition-images
+      - contract-fixture-bad-contract
+      - contract-fixture-conforming
+      - contract-fixture-metered
+      - contract-fixture-not-ready
+      - fixture-invalid-defaults
+      - fixture-valid-blueprint
+      - selfservice-krateo
+      - selfservice-status
+      - tenant-access
+      - tenant-admission
+      - tenant-capacity
+      - tenant-onboarding
+      - tenant-placement
+      - trial-reaper
+      - user-layouts
+    reason: >-
+      release failed at verify-images; never published; superseded by 0.2.132.

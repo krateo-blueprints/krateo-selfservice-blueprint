@@ -23,6 +23,60 @@ jobs:
       contents: read
     uses: krateo-blueprints/charts/.github/workflows/pinned-uses.yaml@70095ab05f1c5dc6c8dd39d0b1fdbbc7382a841c # 1.4.3
 
+  # The release image gate, at pull-request time. release-oci runs this same reusable workflow (chart-images.yaml,
+  # same SHA) just before it publishes, so a chart that cannot render with its default values, or that references an
+  # image that does not exist, used to be found only after the tag was pushed. chart_version is the latest release
+  # tag: a chart here derives some image tags from .Chart.Version (the sandbox runner), and the image of the version
+  # under development is built by the release itself, so only an already released version can be probed in a pull request.
+  latest-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.latest.outputs.version }}
+    steps:
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          v="$(gh api "repos/${REPO}/tags" --paginate --jq '.[].name' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+          [ -n "$v" ] || { echo "::error::no release tag found"; exit 1; }
+          echo "latest release tag: $v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  chart-images:
+    needs: latest-release
+    permissions:
+      contents: read
+      packages: read
+    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@da911869c0e7b4ce69978354e7902755297c5289 # main 2026-12-05
+    with:
+      chart_version: ${{ needs.latest-release.outputs.version }}
+      app_version: ${{ needs.latest-release.outputs.version }}
+
+  # Planted control for the job above: the gate's own script, fetched at the same pinned SHA, must FAIL on a temp
+  # copy of blueprint-rollout without its ci/ values and PASS with them (hack/gate-control.sh).
+  chart-images-control:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+      - name: The gate fails a chart that needs values and ships none, and passes it with them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/chart-images.yaml"
+          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=da911869c0e7b4ce69978354e7902755297c5289" --jq .content | base64 -d > "$gate"
+          bash hack/gate-control.sh "$gate"
+
   lint-docs:
     uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
 

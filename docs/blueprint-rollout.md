@@ -366,6 +366,20 @@ RBAC: Kyverno's admission controller needs `get` and `list` on the anchor's reso
 platform that serves it, so `imageIndex.platformAnchor.version`, `.namespace` and `.name` have **no default** and are
 required (the schema and the templates refuse to render without them): whoever installs the chart sets them.
 
+This applies to everyone who renders the chart, not only to installers: `helm template` at defaults in a consumer's own
+CI, an image-lock builder, a release gate. Each must supply those three keys, or the render fails the schema at
+`/imageIndex/platformAnchor/name`. `version` is the version the platform serves the anchor at, so it changes with every
+platform release and no value written here could stay right. The chart's own `ci/default-values.yaml` (kept out of the
+package) shows the shape, with neutral values:
+
+```yaml
+imageIndex:
+  platformAnchor:
+    version: v1
+    namespace: krateo-system
+    name: installer
+```
+
 ## Withdraw is deliberately unsupported
 
 Nothing here lets a stage go down, a stage key go away, a tenant leave a rollout, or the ConfigMap

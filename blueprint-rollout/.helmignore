@@ -1,3 +1,7 @@
 # Test suites and the kyverno CLI runner: CI-only, not part of the published chart.
 tests/
 hack/
+
+# ci/ (render values for the release image gate) and .helmignore are not part of the package
+ci/
+.helmignore

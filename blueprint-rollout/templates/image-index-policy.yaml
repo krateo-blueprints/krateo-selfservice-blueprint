@@ -1,7 +1,7 @@
 {{- $anchor := .Values.imageIndex.platformAnchor }}
 {{- range $k := list "version" "namespace" "name" }}
 {{- if not (get $anchor $k) }}
-{{- fail (printf "imageIndex.platformAnchor.%s is required (no default): the image index guard reads the platform's images from that object." $k) }}
+{{- fail (printf "imageIndex.platformAnchor.%s is required (no default): the image index guard reads the platform's images from that object. Renderers (CI, image-lock builds) must supply placeholder values: see docs/blueprint-rollout.md, section The platform entry." $k) }}
 {{- end }}
 {{- end }}
 {{- $anchorAPI := ternary $anchor.version (printf "%s/%s" $anchor.group $anchor.version) (eq $anchor.group "") }}
