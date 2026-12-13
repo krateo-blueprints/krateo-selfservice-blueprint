@@ -94,7 +94,7 @@
       "title": "Blueprint image index",
       "description": "The per-blueprint image index ConfigMaps (<prefix><name> in recordNamespace) and who may write them.",
       "additionalProperties": false,
-      "required": ["prefix", "writers"],
+      "required": ["prefix", "writers", "platformName", "platformAnchor", "platformAnchorRbac"],
       "properties": {
         "prefix": {"type": "string", "title": "Image index prefix", "default": "blueprint-images-", "pattern": "^[a-z0-9]([-.a-z0-9]*)?$", "maxLength": 100},
         "writers": {
@@ -105,6 +105,38 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
+        },
+        "platformName": {"type": "string", "title": "Platform index name", "description": "The index <prefix><platformName> is the platform entry: no blueprint record, its chart digest key is checked against platformAnchor.", "default": "platform", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 100},
+        "platformAnchor": {
+          "type": "object",
+          "title": "Platform anchor",
+          "description": "The object whose status.chartImages.chartDigest the platform entry's chart digest key must equal.",
+          "additionalProperties": false,
+          "required": ["apiVersion", "kind", "namespace", "name"],
+          "properties": {
+            "apiVersion": {"type": "string", "default": "core.krateo.io/v1alpha1", "pattern": "^([a-z0-9.-]+/)?v[0-9]+[a-z0-9]*$", "maxLength": 100},
+            "kind": {"type": "string", "default": "CompositionDefinition", "pattern": "^[A-Za-z]+$", "maxLength": 63},
+            "namespace": {"type": "string", "default": "krateo-system", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+            "name": {"type": "string", "default": "installer", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 253}
+          }
+        },
+        "platformAnchorRbac": {
+          "type": "object",
+          "title": "Platform anchor read access",
+          "additionalProperties": false,
+          "required": ["enabled", "kyvernoServiceAccount"],
+          "properties": {
+            "enabled": {"type": "boolean", "default": true},
+            "kyvernoServiceAccount": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["namespace", "name"],
+              "properties": {
+                "namespace": {"type": "string", "default": "kyverno", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+                "name": {"type": "string", "default": "kyverno-admission-controller", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 253}
+              }
+            }
+          }
         }
       }
     },
