@@ -55,7 +55,7 @@ Succeeded, and returns one object:
   `app`, then `(unlabelled)`). `reason` is, in order: a container's waiting or terminated reason (`CrashLoopBackOff`,
   `ImagePullBackOff`, `ContainerCreating`), the Ready condition's reason, an unscheduled pod's `PodScheduled` reason
   (`Unschedulable`), the phase. A group with several reasons lists them sorted, joined by `, `.
-- `versions` maps each component in the child's `krateo-system` to its `app.kubernetes.io/version`. Two replicas on two
+- `versions` maps each component in the child's platform namespace (value `platformNamespace`, default `krateo-system`) to its `app.kubernetes.io/version`. Two replicas on two
   versions (a rollout) show both, sorted, joined by `,`.
 - The output is a function of the set of pods, not of their order, so a resync with no change writes nothing.
 - The stage is `continueOnError`: a failed read leaves the previous values and lists them in `status.unrefreshedFields`.

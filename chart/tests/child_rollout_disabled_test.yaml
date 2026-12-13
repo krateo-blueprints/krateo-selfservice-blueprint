@@ -7,6 +7,7 @@ release:
   namespace: tenant-acme
 set:
   instanceName: acme
+  childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: not-a-credential
   childKrateo.installer.version: "0.3.751"

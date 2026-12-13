@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Child platform status (the tenant's own view of its child Krateo)
-description: The child-platform-status chart, a portal page inside each child that shows the child installer's chart version, its Ready condition and the compositions that are not Ready; the widget to RESTAction to compositions chain, why the installer's own CompositionDefinition cannot project these fields, the field shape, RBAC, and the demo test plan. Off by default.
+description: The child-platform-status chart, a portal page inside each child that shows the child installer's chart version, its Ready condition and the compositions that are not Ready; the widget to RESTAction to compositions chain, why the installer's own CompositionDefinition cannot project these fields, the field shape, RBAC, and the demo test plan. On by default.
 tags: [status, portal, restaction, widgets, child, tenant]
 timestamp: 2026-12-13T00:00:00Z
 ---
@@ -12,7 +12,7 @@ A tenant's admin opens their child portal and sees, on one page, which Krateo ve
 it is Ready, and which of the child's compositions are not. It is read **inside the child**, by the child's own
 snowplow: there is no collector, no credential that crosses clusters, and no change to core-provider or snowplow.
 
-Off by default. With `childKrateo.platformStatus.enabled` false the `Vcluster` CR is byte-identical to a render
+On by default (`childKrateo.platformStatus.enabled: true`). With it set to false the `Vcluster` CR is byte-identical to a render
 without this feature. Platform-owned: a `SelfserviceKrateo` that sets it is refused at admission.
 
 ## The chain
@@ -97,9 +97,9 @@ highlighted; every caption says the same in words.
   grant gets an empty list, which the page words as "No compositions are readable by you", never as "all Ready".
 - No ClusterRole, no tenant grant on a ClusterRole, and **no Secret is read**: neither the Role nor the RESTAction
   names a Secret, a ConfigMap or a `spec`.
-- snowplow caches RBAC. After the page is first installed, or after a group is added, restart the child's snowplow
-  (`kubectl -n krateo-system rollout restart deploy/snowplow` in the child) before testing, or a caller sees the
-  cached answer for the old grants.
+- New Roles and RoleBindings take effect in the child within about a second; no snowplow restart is needed. The
+  caveat is the token: groups come from the user's token, so a user whose token was minted before the group
+  mapping existed must sign in again (or refresh) to see the page.
 
 ## How it reaches a child
 
@@ -115,8 +115,14 @@ Needs a child installer that installs the frontend with the widget CRDs at front
 >= 1.12.92 (installer 0.3.806 pins 1.8.205). `child-platform-status/hack/check-widgets.sh` validates the rendered
 widgets against the frontend CRDs the pinned installer pins, with a planted wrong type that must fail.
 
-Turn it on for every child with `childKrateo.platformStatus.enabled: true` in the blueprint release's values.
-Rolling it on a parent updates every existing child's Vcluster spec, which re-runs vcluster's init-helm.
+The page is on by default. Existing children get it on their next roll, and that roll changes one thing: the child's
+init-helm list grows by one entry (`platform-status`, last). vcluster 0.36.4 restarts the child control plane for it:
+the whole vcluster config, `experimental.deploy` included, is hashed (`chart/templates/_vclusterconfighash.tpl:1-4`
+@v0.36.4) into the pod template annotation `vClusterConfigHash` (`chart/templates/statefulset.yaml:49` @v0.36.4), and
+the StatefulSet's `RollingUpdate` strategy (`statefulset.yaml:43` @v0.36.4) replaces the pod when it changes. The
+restarted syncer then applies the list and reports success once the chart count matches the list length
+(`pkg/controllers/deploy/deploy.go:142` @v0.36.4). Turn the page off for a release with
+`childKrateo.platformStatus.enabled: false`; that render is byte-identical to one without the feature.
 
 ## Demo test plan (tenant acme, child portal)
 
@@ -126,8 +132,8 @@ installer 0.3.806.
 1. In the acme child, `helm -n krateo-system list` shows the release `platform-status` deployed. The namespace
    `krateo-platform-status` holds one Flex, one PageHeader, one Listy, one Table and two Results, and the RESTAction
    `platform-status`.
-2. Restart the child's snowplow, wait for the new pod (compare the pod UID, not the name).
-3. Sign in to the acme child portal as the acme admin (the tenant's own sign-in, not a break-glass account). The
+2. Wait about 5 seconds for the Roles and RoleBindings to be picked up. No restart.
+3. Sign in fresh (a token minted earlier does not carry the group) to the acme child portal as the acme admin (the tenant's own sign-in, not a break-glass account). The
    sidebar shows Platform > Platform status.
 4. Open `/platform-status`. Expect: the Installer figure reads `0.3.806` with the caption `Ready`, neutral colour;
    Compositions equals the count on `/compositions`; Not ready is `0` and the page shows "Every composition is Ready."

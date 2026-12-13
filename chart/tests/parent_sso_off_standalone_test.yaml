@@ -18,6 +18,7 @@ release:
   namespace: selfservice
 set:
   instanceName: dev
+  childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: not-a-credential
   childKrateo.ingress.domain: cmp.example.test

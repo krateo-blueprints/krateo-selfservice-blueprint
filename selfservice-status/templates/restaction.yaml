@@ -111,7 +111,7 @@ spec:
                                   reason: (map(reason) | unique | join(", ")) })
                           | .[:50]),
                         versions: ($live
-                          | map(select(innerns == "krateo-system" and (.metadata.labels["app.kubernetes.io/version"] // "") != ""))
+                          | map(select(innerns == "{{ .Values.platformNamespace }}" and (.metadata.labels["app.kubernetes.io/version"] // "") != ""))
                           | group_by(app)
                           | map({ (.[0] | app): (map(.metadata.labels["app.kubernetes.io/version"]) | unique | join(",")) })
                           | .[:64] | add // {}) } }

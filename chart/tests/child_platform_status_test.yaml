@@ -1,5 +1,5 @@
 # The child portal's Platform status page (docs/child-platform-status.md): its own last init-helm entry,
-# released with this chart, off by default.
+# released with this chart, on by default.
 suite: child platform status entry
 templates:
   - templates/vcluster.yaml
@@ -14,7 +14,14 @@ set:
   childAdmin.password: render-only
 documentSelector: {path: kind, value: Vcluster}
 tests:
-  - it: off by default, so the child has the installer entry and nothing else
+  - it: on by default, so the child has the installer entry then platform-status
+    asserts:
+      - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 2}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.name', value: installer}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[1].release.name', value: platform-status}
+
+  - it: enabled false renders the installer entry alone, as before the feature
+    set: {childKrateo.platformStatus.enabled: false}
     asserts:
       - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 1}
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.name', value: installer}

@@ -142,3 +142,10 @@ tests:
       - matchRegex: {path: 'spec.api[3].filter', pattern: 'unique \| \.\[:64\]'}
       - matchRegex: {path: 'spec.api[3].filter', pattern: 'unique \| \.\[:16\]'}
       - matchRegex: {path: 'spec.api[3].filter', pattern: '\.\[:50\]'}
+
+  - it: the namespace whose versions are reported is a value, not a literal in the filter
+    set:
+      platformNamespace: platform-x
+    asserts:
+      - matchRegex: {path: 'spec.api[3].filter', pattern: 'innerns == "platform-x"'}
+      - notMatchRegex: {path: 'spec.api[3].filter', pattern: 'innerns == "krateo-system"'}

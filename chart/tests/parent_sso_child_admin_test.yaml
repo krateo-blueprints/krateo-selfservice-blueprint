@@ -22,6 +22,7 @@ chart:
 # The form case: instanceName only. childAdmin is left to the chart defaults (empty strings).
 set:
   instanceName: dev
+  childKrateo.platformStatus.enabled: false
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet":

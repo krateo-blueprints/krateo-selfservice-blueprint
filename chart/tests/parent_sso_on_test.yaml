@@ -19,6 +19,7 @@ chart:
 # The username stays so the sso-identity entry, and with it every index below, is unchanged.
 set:
   instanceName: dev
+  childKrateo.platformStatus.enabled: false
   childAdmin.username: a
 kubernetesProvider:
   scheme:

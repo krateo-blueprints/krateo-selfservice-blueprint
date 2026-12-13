@@ -12,6 +12,7 @@ release:
   namespace: tenant-acme
 set:
   instanceName: acme
+  childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: p
   childKrateo.ingress.domain: evil.example
