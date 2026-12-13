@@ -11,10 +11,18 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-13 — child platform status page on by default
+
+- `childKrateo.platformStatus.enabled` now defaults to true: every child gets the page. `enabled: false` still renders byte-identical to a render
+  without the feature. Existing children get it on their next roll; the init-helm list grows by one entry, which changes the vcluster config hash
+  and so rolls the child control plane (vcluster 0.36.4: `_vclusterconfighash.tpl:1-4`, `statefulset.yaml:49`; see
+  [child-platform-status](./child-platform-status.md)). `childKrateo.blueprintRollout.enabled` is unchanged (false). The page needs no snowplow
+  restart: new grants apply within about a second; a user whose token predates the group mapping signs in again.
+
 ## 2026-12-13 — child platform status page (draft)
 
 - New chart `child-platform-status`, delivered as the child's last init-helm entry when `childKrateo.platformStatus.enabled` is true (platform-owned,
-  off by default, so the `Vcluster` CR is unchanged otherwise): a portal page inside each child that shows the child installer's chart version and Ready
+  later made the default, so the `Vcluster` CR is unchanged otherwise): a portal page inside each child that shows the child installer's chart version and Ready
   condition and the compositions that are not Ready, sorted, with counts. A Flex page reads one RESTAction, which lists the child's compositions under the
   caller's own RBAC; nothing leaves the child. The child's top-level Installer CompositionDefinition takes no `apiRef` in installer 0.3.806 (it is built
   from the chart's own template and no value reaches it), so the version and the verdict come from the composition's standard

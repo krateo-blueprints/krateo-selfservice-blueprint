@@ -475,7 +475,7 @@
           "additionalProperties": false,
           "description": "The child portal's Platform status page (child-platform-status chart, docs/child-platform-status.md): the child Krateo installer's version and Ready condition and the compositions that are not Ready, read inside the child. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
           "properties": {
-            "enabled": {"type": "boolean", "description": "Default false. On, the child gets the child-platform-status chart as its own last init-helm entry, retried until the portal's widget CRDs exist."}
+            "enabled": {"type": "boolean", "default": true, "description": "Default true. On, the child gets the child-platform-status chart as its own last init-helm entry, retried until the portal's widget CRDs exist."}
           }
         },
         "gatedActions": {

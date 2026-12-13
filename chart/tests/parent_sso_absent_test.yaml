@@ -10,6 +10,7 @@ release:
   namespace: tenant-acme
 set:
   instanceName: dev
+  childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: not-a-credential
 kubernetesProvider:
