@@ -205,3 +205,17 @@ tests:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "kind: ClusterRole\\nmetadata:\\n  name: krateo-composition-reader\\nrules:\\n  - apiGroups: \\[composition\\.krateo\\.io\\]\\n    resources: \\[\"\\*\"\\]\\n    verbs: \\[get, list\\]\\n  - apiGroups: \\[core\\.krateo\\.io\\]\\n    resources: \\[compositiondefinitions\\]\\n    verbs: \\[get, list\\]\\n---"
+  - it: the reader's credential is minted by vcluster and delivered to the tenant's own host namespace under one name, with no Secret seeded in the child
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.exportKubeConfig.additionalSecrets
+          value:
+            - name: composition-images-reader
+              namespace: tenant-acme
+              context: composition-images-reader
+              server: https://acme.tenant-acme.svc:443
+              serviceAccount: {name: composition-reader, namespace: krateo-system}
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "kind: Secret\\ntype: kubernetes\\.io/service-account-token"

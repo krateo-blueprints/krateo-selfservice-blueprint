@@ -181,3 +181,4 @@ tests:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "composition-images"
+      - notExists: {path: spec.exportKubeConfig}

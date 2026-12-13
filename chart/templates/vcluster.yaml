@@ -719,6 +719,28 @@ adminTokenSecret:
 {{-   $_ := set $sync "fromHost" $fromHost -}}
 {{-   $_ := set $spec "sync" $sync -}}
 {{- end -}}
+{{/* Delivery of the composition reader's credential to the PARENT, with no person in the path. vcluster's own
+     exportKubeConfig.additionalSecrets has the syncer, which runs in the host namespace and which the tenant cannot
+     reach, mint a token for the ServiceAccount composition-reader of the child (seeded in the init manifests, with a
+     read-only ClusterRole bound to it) and write a kubeconfig Secret composition-images-reader into THIS host namespace.
+     The Secret is in the tenant's own host namespace, where the tenant roles read no Secrets (tenant-access), and the
+     tenant, cluster-admin in the child, cannot replace it: it can change what the account may do inside its own child, but
+     not which account the Secret names, nor the Secret itself, and nothing in the child reaches the parent from it. The
+     server is the child's in-cluster Service, so a parent workload reaches it without leaving the cluster. The
+     default vc-<name> Secret, which holds the child's admin credential, is untouched and stays unread. No clusterRole is
+     given: the binding is the init manifests' own, so what the account may do is in one place. */}}
+{{- if ($ck.blueprintRollout | default dict).enabled -}}
+{{-   $export := $spec.exportKubeConfig | default dict -}}
+{{-   $extra := $export.additionalSecrets | default list -}}
+{{-   $extra = append $extra (dict
+        "name" "composition-images-reader"
+        "namespace" .Release.Namespace
+        "context" "composition-images-reader"
+        "server" (printf "https://%s.%s.svc:443" (include "selfservice-krateo.clusterName" .) .Release.Namespace)
+        "serviceAccount" (dict "name" "composition-reader" "namespace" $childNs)) -}}
+{{-   $_ := set $export "additionalSecrets" $extra -}}
+{{-   $_ := set $spec "exportKubeConfig" $export -}}
+{{- end -}}
 {{/* Child sleep (childKrateo.sleep): passed straight through to the Vcluster CR's spec.sleep (loft/vcluster
      0.36 `sleep`). Unset (default) renders no `sleep` key, so an existing tenant's CR is unchanged. */}}
 {{- with $ck.sleep -}}

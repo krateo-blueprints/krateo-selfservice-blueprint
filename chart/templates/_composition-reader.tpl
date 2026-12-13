@@ -1,8 +1,8 @@
 {{- /*
 The read-only reader of a child's compositions (docs/composition-images.md, "The read-only reader"). Rendered into the
-child's init manifests, only when childKrateo.blueprintRollout.enabled, as four documents:
-  - ServiceAccount composition-reader in the child's namespace;
-  - a long-lived token Secret for it (type kubernetes.io/service-account-token, filled by the child's controller);
+child's init manifests, only when childKrateo.blueprintRollout.enabled, as three documents:
+  - ServiceAccount composition-reader in the child's namespace. It has no token Secret in the child: its credential is
+    minted by vcluster itself and delivered to the HOST, see exportKubeConfig in templates/vcluster.yaml;
   - ClusterRole krateo-composition-reader: get and list, nothing else, on the composition.krateo.io group (the
     compositions, whose status holds runningImages) and on core.krateo.io compositiondefinitions (to learn which kinds
     exist). A cluster-scoped role is unavoidable: the compositions live in namespaces the platform does not know, and the
@@ -19,14 +19,6 @@ metadata:
   name: composition-reader
   namespace: {{ . }}
 ---
-apiVersion: v1
-kind: Secret
-type: kubernetes.io/service-account-token
-metadata:
-  name: composition-reader-token
-  namespace: {{ . }}
-  annotations:
-    kubernetes.io/service-account.name: composition-reader
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

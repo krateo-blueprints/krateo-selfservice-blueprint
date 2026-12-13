@@ -4,7 +4,7 @@
 usage: check-composition-reader.py <rendered-chart.yaml>
 
 The input is `helm template` of the chart with childKrateo.blueprintRollout.enabled=true. The Vcluster document's init
-manifests carry the reader. The check reads those RBAC objects and answers, as the apiserver's RBAC authorizer would,
+manifests carry the reader, and its exportKubeConfig the delivery of the reader's credential to the host. The check reads those RBAC objects and answers, as the apiserver's RBAC authorizer would,
 a list of requests: the reads the platform needs are allowed, and Secrets, writes, wildcards and any other group are not.
 Exit 1 on any violation.
 """
@@ -38,9 +38,19 @@ for b in bindings:
     need(b["subjects"] == [{"kind": "ServiceAccount", "name": "composition-reader", "namespace": "krateo-system"}],
          "the binding has the one ServiceAccount composition-reader in krateo-system as subject")
 need(len(by_kind.get("ServiceAccount", [])) == 1, "exactly one ServiceAccount")
-secrets = [m for m in by_kind.get("Secret", []) if m.get("type") == "kubernetes.io/service-account-token"
-           and m["metadata"].get("annotations", {}).get("kubernetes.io/service-account.name") == "composition-reader"]
-need(len(secrets) == 1, "exactly one token Secret, for composition-reader")
+need(not [m for m in by_kind.get("Secret", []) if m.get("type") == "kubernetes.io/service-account-token" or m["metadata"]["name"].startswith("composition-")], "no token Secret for the reader is seeded in the child: the credential is minted by vcluster and delivered to the host")
+
+# Delivery: vcluster's syncer writes the credential of that one ServiceAccount to one Secret in the tenant's host namespace.
+extra = vc["spec"].get("exportKubeConfig", {}).get("additionalSecrets", [])
+mine = [e for e in extra if e.get("name") == "composition-images-reader"]
+need(len(mine) == 1, "exactly one exportKubeConfig.additionalSecrets entry named composition-images-reader")
+for e in mine:
+    need(e.get("namespace") == vc["metadata"]["namespace"], "the Secret is in the tenant's own host namespace")
+    need(e.get("serviceAccount") == {"name": "composition-reader", "namespace": "krateo-system"},
+         "the Secret carries the credential of exactly the ServiceAccount composition-reader (and no clusterRole is bound by it)")
+    need(str(e.get("server", "")).startswith("https://") and vc["metadata"]["namespace"] in e.get("server", ""),
+         "the server is the child's in-cluster Service")
+need(len(extra) == len(mine), "no other additional kubeconfig Secret is exported")
 
 # Closed lists: any other group, a wildcard group, a wildcard verb, a write verb, or a Secret resource fails.
 GROUPS = {"composition.krateo.io", "core.krateo.io"}
