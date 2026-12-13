@@ -201,7 +201,7 @@ tenant["childKrateo"] = {
     "features": {"portal": True, "coreAgents": False, "specialistAgents": True},
     "vertexAI": {"enabled": False},
     "agents": {"enabled": True, "kagentSettle": {"enabled": False}},
-    "ssoFederation": {"enabled": True, "demoUser": "probe"},
+    "ssoFederation": {"enabled": True, "username": "probe"},
     "serviceDesk": {"enabled": True, "oauthClientId": "probe-client", "tokenRotation": True,
                     "requesterGroups": ["probe"]},
 }

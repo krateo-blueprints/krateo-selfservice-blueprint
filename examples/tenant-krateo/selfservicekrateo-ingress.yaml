@@ -36,6 +36,6 @@ spec:
       clusterIssuer: letsencrypt-staging
     ssoFederation:
       enabled: true
-      # Portal (basic-auth) username the token-bridge maps to the demo tenant.
-      # Empty defaults to childAdmin.username.
-      demoUser: tenant-b
+      # The tenant login username (portal basic-auth user and step-up user).
+      # Empty: the namespace annotation krateo.io/tenant-username, then childAdmin.username.
+      username: tenant-b

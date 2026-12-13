@@ -15,11 +15,11 @@ it syncs, and it is reused here to bound the names this chart derives. Takes the
 The name vcluster gives, on the HOST, to an object it syncs from a child: <name>-x-<namespace>-x-<child>,
 where <child> is the vcluster's name, hashed over 63 characters (selfservice-krateo.hashedName).
 Takes (dict "name" "namespace" "cluster"). Verified against real host names:
-  krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krateo-system-x-acme
+  krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krateo-system-x-<tenant-a>
     -> krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krat-9ab9647bb6
-  krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krateo-system-x-globex
+  krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krateo-system-x-<tenant-b>
     -> krateo-clickstack-clickhouse-clickhouse-0-0-0-x-krat-422ad28058
-test/charts/host-name-test pins both, and the cut points either side of 63.
+test/charts/host-name-test pins both (the hashes are the real outputs for the two tenant names used there), and the cut points either side of 63.
 */}}
 {{- define "selfservice-krateo.hostName" -}}
 {{- include "selfservice-krateo.hashedName" (printf "%s-x-%s-x-%s" .name .namespace .cluster) -}}

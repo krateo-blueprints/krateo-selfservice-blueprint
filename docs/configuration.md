@@ -57,7 +57,7 @@ omitted below `childKrateo`):
 | **platform-owned** | `releaseName`, `namespace`, `installer`, `openstack`, `authBasic`, `operators`, `exposure`, `nodes`, `ssoFederation.chart` / `.identityChart` / `.keystoneImage`, `agents.registryPull.repo` / `.username`, `agents.kagentSettle.image` | **refused at admission** (CEL `x-kubernetes-validations` in the schema, copied into the generated CRD). They are properties of the blueprint release and come only from its `values.yaml`: the child installer version, for example, changes by releasing the blueprint, never per composition. |
 | **per-deployment (top level)** | `tenantIsolation` | accepted, but **ignored on a platform**: there it is the `tenant-isolation` JSON merged over the chart defaults, never over the CR. |
 | **per-deployment** | `ingress.domain` / `.gatewayClassName` / `.clusterIssuer`, `agents.llmGatewayUrl` / `.clientKey` / `.keySecretName` / `.parentBrokerNamespace` / `.plan`, `agents.registryPull.secretName` / `.secretNamespace` / `.secretKey` | accepted, but **ignored on a platform**: there each takes the `selfservice-platform` key (below), else the chart default. Only a standalone install (no platform ConfigMaps in `krateo-system`) takes them from the CR. |
-| **tenant-choosable** | `features.*`, `vertexAI.enabled`, `agents.enabled`, `agents.kagentSettle.enabled`, `ssoFederation.enabled`, `ssoFederation.demoUser` | honoured (the platform may still force `agents.enabled` and `ssoFederation.enabled`, see below). |
+| **tenant-choosable** | `features.*`, `vertexAI.enabled`, `agents.enabled`, `agents.kagentSettle.enabled`, `ssoFederation.enabled`, `ssoFederation.username`, `ssoFederation.adminGroup`, `ssoFederation.openstackProject` | honoured (the platform may still force `agents.enabled` and `ssoFederation.enabled`, see below). |
 
 ## The child Krateo installer (`childKrateo.*`)
 
@@ -126,7 +126,9 @@ new form fields. Empty domain → the whole SSO block is skipped (substrate-only
 | `childKrateo.ssoFederation.enabled` | `true` | enable federation (still gated on a non-empty `ingress.domain`). |
 | `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / `0.1.1` | the published federation chart. |
 | `childKrateo.ssoFederation.keystoneImage` | `ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy` | the `mod_auth_openidc`-enabled Keystone image, baked onto the Openstack CR at creation so Keystone comes up already federated. |
-| `childKrateo.ssoFederation.demoUser` | `""` | portal (basic-auth) username the token-bridge maps to the demo tenant. Empty → defaults to `childAdmin.username`; both empty (parent SSO on, `childAdmin` left out) → no demo identity. |
+| `childKrateo.ssoFederation.username` | `""` | the tenant's login username (portal basic-auth user and step-up user). Empty → the `krateo.io/tenant-username` annotation on the composition's namespace, then `childAdmin.username`; none of them → the render fails. |
+| `childKrateo.ssoFederation.adminGroup` | `""` | Keycloak group allowed to delete Compositions after a step-up. Empty → the parent SSO instance group, else `<instanceName>-admins`. |
+| `childKrateo.ssoFederation.openstackProject` | `""` | Keystone project the tenant's federated users are provisioned into. Empty → `instanceName`. |
 
 ### Prereq operators (`childKrateo.operators.*`)
 
@@ -214,7 +216,7 @@ With parent SSO on, a tenant needs **no child admin password**: `instanceName` i
 
 - **Required:** `instanceName` only. `childAdmin` may be left out.
 - **Refused:** `childAdmin.password`. With parent SSO on, a CR that carries one fails to render with `childAdmin.password must not be set: parent SSO is on, …, and the child generates its own break-glass admin password inside the child`. Remove it from the CR. Anything that can read the CR could read the password there, and the child generates its own.
-- **Optional:** `childAdmin.username` and `childAdmin.displayName`, kept for records. They hold no credential. The username still defaults `childKrateo.ssoFederation.demoUser`. When both are empty, the child gets no demo identity.
+- **Optional:** `childAdmin.username` and `childAdmin.displayName`, kept for records. They hold no credential. The username still defaults `childKrateo.ssoFederation.username`. When both are empty, the child gets no basic-auth identity (the step-up user then comes from the namespace annotation).
 
 How the child admin signs in. The owner opens `https://<instance>.<domain>` and signs in through the parent Keycloak, with the same account they use on the parent. The child authn admits only members of `child:<owner>.<instance>:member`, and identity-lifecycle adds the owner to that group. authn copies the ID token's `groups` into the identity it issues as they are, with no prefix. The `child-parent-sso` chart binds that exact group to `cluster-admin` with a `ClusterRoleBinding` `parent-sso-admins` **inside the child vcluster**. That is the same grant the child portal gives its built-in `admins` group. It never touches the parent: vcluster doesn't sync RBAC to the host, and tenants never get a parent ClusterRole. The binding ships in the same release as the `OIDCConfig`, so sign-in and admin rights arrive together.
 
@@ -263,7 +265,7 @@ With parent SSO on, a tenant needs **no child admin password**: `instanceName` i
 
 - **Required:** `instanceName` only. `childAdmin` may be left out.
 - **Refused:** `childAdmin.password`. With parent SSO on, a CR that carries one fails to render with `childAdmin.password must not be set: parent SSO is on, …, and the child generates its own break-glass admin password inside the child`. Remove it from the CR. Anything that can read the CR could read the password there, and the child generates its own.
-- **Optional:** `childAdmin.username` and `childAdmin.displayName`, kept for records. They hold no credential. The username still defaults `childKrateo.ssoFederation.demoUser`. When both are empty, the child gets no demo identity.
+- **Optional:** `childAdmin.username` and `childAdmin.displayName`, kept for records. They hold no credential. The username still defaults `childKrateo.ssoFederation.username`. When both are empty, the child gets no basic-auth identity (the step-up user then comes from the namespace annotation).
 
 How the child admin signs in. The owner opens `https://<instance>.<domain>` and signs in through the parent Keycloak, with the same account they use on the parent. The child authn admits only members of `child:<owner>.<instance>:member`, and identity-lifecycle adds the owner to that group. authn copies the ID token's `groups` into the identity it issues as they are, with no prefix. The `child-parent-sso` chart binds that exact group to `cluster-admin` with a `ClusterRoleBinding` `parent-sso-admins` **inside the child vcluster**. That is the same grant the child portal gives its built-in `admins` group. It never touches the parent: vcluster doesn't sync RBAC to the host, and tenants never get a parent ClusterRole. The binding ships in the same release as the `OIDCConfig`, so sign-in and admin rights arrive together.
 
