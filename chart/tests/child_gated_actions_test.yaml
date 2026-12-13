@@ -1,6 +1,6 @@
 # Step-up gating in the child (childKrateo.gatedActions). OFF by default, and then nothing it adds
 # renders: the other suites and their snapshots are the byte-identity proof. On, the child installer's
-# componentValues carries gatedActions with the chart's 15 entries and the roll-out mode.
+# componentValues carries gatedActions with the chart's 15 entries, each with the roll-out mode, and no global validationActions.
 suite: child gated actions
 templates:
   - templates/vcluster.yaml
@@ -28,7 +28,7 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "gatedActions"
 
-  - it: renders all 15 entries with validationActions Audit then Warn
+  - it: renders 15 entries, each with validationActions Audit then Warn, and no global validationActions
     set:
       childKrateo.gatedActions.enabled: true
     documentSelector: {path: kind, value: Vcluster}
@@ -38,10 +38,19 @@ tests:
           pattern: "(?m)^  gatedActions:\n    actions:\n"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "(?m)^    enabled: true\n    readerGroup: krateo:principal:human\n    validationActions:\n    - Audit\n    - Warn\n"
+          pattern: "(?m)^    enabled: true\n    readerGroup: krateo:principal:human\n"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "(?s)(    - acr: gold.*){15}"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(      validationActions:\n      - Audit\n      - Warn\n.*){15}"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(      validationActions:.*){16}"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?m)^    validationActions:"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "builtinActions"
@@ -52,25 +61,57 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "group: \"\"\n        resource: pods/attach\n        verbs:\n        - connect"
 
-  - it: renders Deny when asked for
+  - it: the flip, an empty entryValidationActions, leaves no validationActions anywhere
     set:
       childKrateo.gatedActions.enabled: true
-      childKrateo.gatedActions.validationActions: [Deny]
+      childKrateo.gatedActions.entryValidationActions: []
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "validationActions:\n    - Deny\n"
+          pattern: "(?s)(    - acr: gold.*){15}"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "validationActions"
+
+  - it: the flip, a null entryValidationActions, leaves no validationActions anywhere
+    set:
+      childKrateo.gatedActions.enabled: true
+      childKrateo.gatedActions.entryValidationActions: null
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "validationActions"
+
+  - it: writes Deny on every entry when asked for
+    set:
+      childKrateo.gatedActions.enabled: true
+      childKrateo.gatedActions.entryValidationActions: [Deny]
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(      validationActions:\n      - Deny\n.*){15}"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?m)^    validationActions:"
+
+  - it: refuses a global validationActions (the installer default Deny must apply to its built-in entry)
+    set:
+      childKrateo.gatedActions.validationActions: [Audit, Warn]
+    asserts:
+      - failedTemplate: {}
 
   - it: refuses Warn before Audit
     set:
-      childKrateo.gatedActions.validationActions: [Warn, Audit]
+      childKrateo.gatedActions.entryValidationActions: [Warn, Audit]
     asserts:
       - failedTemplate: {}
 
   - it: refuses Deny with Warn
     set:
-      childKrateo.gatedActions.validationActions: [Deny, Warn]
+      childKrateo.gatedActions.entryValidationActions: [Deny, Warn]
     asserts:
       - failedTemplate: {}
 

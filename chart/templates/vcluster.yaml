@@ -250,14 +250,25 @@ GONE under vcluster's syncer.
 {{- $pagesMemReq := (($pages.requests | default dict).memory | default "832Mi") -}}
 {{- $pagesMemLim := (($pages.limits | default dict).memory | default "1344Mi") -}}
 {{/* Step-up gating in the child (childKrateo.gatedActions). OFF by default: nothing is rendered, not even an
-     empty node. On, componentValues.gatedActions carries enabled, readerGroup, validationActions and the
-     chart's list; the installer adds its own built-in entries in front of it. */}}
+     empty node. On, componentValues.gatedActions carries enabled, readerGroup and the chart's list, each entry
+     with the per-entry validationActions (childKrateo.gatedActions.entryValidationActions); the installer adds its own built-in entries in front of it. */}}
 {{- $ga := $ck.gatedActions | default dict -}}
 {{- if $ga.enabled -}}
 {{-   if not $ga.readerGroup -}}
 {{-     fail "childKrateo.gatedActions.readerGroup is required while childKrateo.gatedActions.enabled is true: the child installer refuses to render without it." -}}
 {{-   end -}}
-{{-   $gaNode := dict "enabled" true "readerGroup" $ga.readerGroup "validationActions" ($ga.validationActions | default (list "Audit" "Warn")) "actions" ($ga.actions | default list) -}}
+{{- /* Per-entry roll-out mode. The GLOBAL validationActions is deliberately never set: the installer default
+         [Deny] then applies to its own built-in entry (the access-request decide gate), which must stay enforcing. */ -}}
+{{-   $entryVA := $ga.entryValidationActions -}}
+{{-   $gaActions := list -}}
+{{-   range ($ga.actions | default list) -}}
+{{-     $entry := deepCopy . -}}
+{{-     if $entryVA -}}
+{{-       $_ := set $entry "validationActions" $entryVA -}}
+{{-     end -}}
+{{-     $gaActions = append $gaActions $entry -}}
+{{-   end -}}
+{{-   $gaNode := dict "enabled" true "readerGroup" $ga.readerGroup "actions" $gaActions -}}
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "gatedActions" $gaNode | toYaml | indent 2) -}}
 {{- end -}}
 {{- $installerValues := printf `installDefinitions: true

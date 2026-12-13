@@ -522,9 +522,12 @@ childKrateo:
     # Group bound to read the list in the child. Required by the installer when on; the group that
     # signed-in people carry (never system:authenticated, which includes every ServiceAccount).
     readerGroup: krateo:principal:human
-    # ORDER MATTERS: the installer accepts [Deny], [Audit], [Warn] or [Audit, Warn]; [Warn, Audit]
-    # and [Deny, Warn] are refused. Roll out as [Audit, Warn], then [Deny].
-    validationActions: [Audit, Warn]
+    # Roll-out mode of every entry below, written on each entry as its own validationActions. The global
+    # validationActions of the child's gatedActions node is never set, so the installer default [Deny]
+    # applies to what it renders itself (its built-in access-request gate stays enforcing). Set this to
+    # null or [] once the entries have run in audit: the entries then carry no key and inherit [Deny].
+    # ORDER MATTERS: [Deny], [Audit], [Warn] or [Audit, Warn]; [Warn, Audit] and [Deny, Warn] are refused.
+    entryValidationActions: [Audit, Warn]
     # Labels are gerunds on purpose: the portal uses one as the subject of a sentence.
     actions:
     - capability: compositions.delete

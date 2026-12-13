@@ -374,11 +374,17 @@ platform installation; opening a shell in or attaching to a container) are appen
 installer that declares `componentValues.gatedActions`: an older one prunes the key or fails the render, so
 raise `childKrateo.installer.version` before turning it on.
 
+The chart never sets the global `validationActions` of the child's `gatedActions` node, so the installer's default `[Deny]`
+applies to what the installer renders itself, notably its built-in access-request decide gate: a global `[Audit, Warn]`
+would demote that gate to log-only. The roll-out mode is per entry instead (`entryValidationActions`): all 15 entries start in
+`[Audit, Warn]`; once they have been observed in audit, set it to `null` and the entries inherit `[Deny]`. A global
+`validationActions` under `childKrateo.gatedActions` is refused by the schema.
+
 | Value | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | render `componentValues.gatedActions`; off renders nothing at all |
 | `readerGroup` | `krateo:principal:human` | group bound to read the list in the child; required while on |
-| `validationActions` | `[Audit, Warn]` | `[Deny]`, `[Audit]`, `[Warn]` or `[Audit, Warn]`, in that order; `[Warn, Audit]` and `[Deny, Warn]` are refused. Roll out as `[Audit, Warn]`, then `[Deny]` |
+| `entryValidationActions` | `[Audit, Warn]` | roll-out mode, written on every entry as its own `validationActions`: `[Deny]`, `[Audit]`, `[Warn]` or `[Audit, Warn]`, in that order; `[Warn, Audit]` and `[Deny, Warn]` are refused. `null` or `[]`: the entries carry no key and inherit `[Deny]` (the flip, once they have run in audit) |
 | `actions` | the 15 entries | `capability`, `acr`, `label` (a gerund, the portal uses it as a sentence subject), `match` (`group`, `resource`, `verbs`) and `condition`. `group: ""` is the core group; a subresource is named (`pods/exec`), `*` does not match it |
 
 ## Injected values

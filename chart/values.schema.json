@@ -474,12 +474,13 @@
           "properties": {
             "enabled": {"type": "boolean", "description": "Default false. On, the child installer gets componentValues.gatedActions."},
             "readerGroup": {"type": "string", "minLength": 1, "description": "Group bound to read the gated-action list in the child. Required by the installer when on. Not system:authenticated, which includes every ServiceAccount."},
-            "validationActions": {
-              "type": "array",
-              "description": "What the cluster does when a gated action is attempted without the required step-up, for every entry. Exactly four combinations are accepted: [Deny], [Audit], [Warn], [Audit, Warn]. ORDER MATTERS: [Warn, Audit] is rejected; [Deny, Warn] is refused because the apiserver refuses it at admission time.",
+            "entryValidationActions": {
+              "type": ["array", "null"],
+              "description": "Roll-out mode written on EVERY entry of actions as its own validationActions; the global validationActions of the child's node is never set, so the installer default [Deny] applies to its built-in entry. Exactly four combinations are accepted: [Deny], [Audit], [Warn], [Audit, Warn]. ORDER MATTERS: [Warn, Audit] is rejected; [Deny, Warn] is refused because the apiserver refuses it at admission time. Null or empty: entries carry no key and inherit [Deny].",
               "items": {"type": "string", "enum": ["Deny", "Audit", "Warn"]},
               "anyOf": [
-                {"enum": [["Deny"], ["Audit"], ["Warn"], ["Audit", "Warn"]]}
+                {"type": "null"},
+                {"enum": [[], ["Deny"], ["Audit"], ["Warn"], ["Audit", "Warn"]]}
               ]
             },
             "actions": {
