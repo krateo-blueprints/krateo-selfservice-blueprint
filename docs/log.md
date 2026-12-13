@@ -17,7 +17,7 @@ Curated history; release notes live in GitHub Releases.
   The chart derives them per tenant, so an existing composition needs no edit: `mfa.username` from `childKrateo.ssoFederation.username`, else the `krateo.io/tenant-username` annotation on the
   composition's namespace, else `childAdmin.username`; if none resolves the render fails and never turns the step-up off. `mfa.adminGroup` from the instance's parent SSO group (without parent SSO:
   `ssoFederation.adminGroup`, else `<instanceName>-admins`). `openstack.project` from `ssoFederation.openstackProject`, else `instanceName` (each child runs its own Keystone).
-- `childKrateo.ssoFederation.demoUser` is renamed `username` (no CR set it).
+- `childKrateo.ssoFederation.demoUser` is renamed `username` (no CR set it). The release values also carry `tenantUser.username`, the renamed key of the next child-sso-federation, next to `demoUser`, which that release refuses: drop `demoUser` in the same PR as the pin bump. No password key is passed.
 - The pin stays at 0.1.20, which still reads the old names, so `mfa.demoUser` and `openstack.demoProject` are passed too (its values schema allows extra keys). They go away with the pin bump.
 - Public comments and the schema example no longer name tenants or internal hosts.
 

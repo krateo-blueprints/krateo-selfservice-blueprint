@@ -138,6 +138,7 @@ tests:
     asserts:
       - equal: {path: "spec.experimental.deploy.vcluster.helm[4].release.name", value: sso-federation}
       - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[4].values", pattern: '(?m)^demoUser: ""$'}
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[4].values", pattern: '(?m)^tenantUser:\n  username: ""$'}
       - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[5].release.name", pattern: sso-identity}
 
   - it: keeps childAdmin.username (no credential) as the demo user
@@ -148,6 +149,7 @@ tests:
     asserts:
       - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 7}
       - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[4].values", pattern: '(?m)^demoUser: alice$'}
+      - matchRegex: {path: "spec.experimental.deploy.vcluster.helm[4].values", pattern: '(?m)^tenantUser:\n  username: alice$'}
       - equal: {path: "spec.experimental.deploy.vcluster.helm[5].release.name", value: sso-identity}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'admin-password'}
 
