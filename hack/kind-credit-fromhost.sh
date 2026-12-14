@@ -40,6 +40,8 @@ kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" -
 for f in "$root"/chart/ci/crds/*.yaml; do K apply -f "$f" >/dev/null; done
 K wait --for=condition=Established crd --all --timeout=120s >/dev/null
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
+# chart/ci declares a stand-in default StorageClass (no provisioner behind it) for the render gate; kind's own `standard` provisions volumes.
+K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 K create namespace "$ns" >/dev/null
 
 echo "STEP 1: render the child vcluster values from this chart"
