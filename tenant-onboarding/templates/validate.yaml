@@ -5,7 +5,7 @@
   The array-item `required` (role.rules[] apiGroups/resources/verbs) stays in the schema: it only
   applies to an entry someone wrote. Renders nothing.
 */ -}}
-{{- range $k := list "enabled" "refuseWhileLegacyPolicyExists" "tenantGroups" "role" "limitRange" "resourceQuota" "kyvernoRbac" }}
+{{- range $k := list "enabled" "refuseWhileLegacyPolicyExists" "tenantGroups" "role" "tenantRole" "limitRange" "resourceQuota" "kyvernoRbac" }}
 {{- if not (hasKey $.Values $k) }}
 {{- fail (printf "%s is required (the chart's values.yaml sets it; an override must not remove it)" $k) }}
 {{- end }}
@@ -29,6 +29,41 @@
 {{- range $k := list "cpu" "memory" }}
 {{- if not (hasKey $.Values.limitRange.defaultRequest $k) }}
 {{- fail (printf "limitRange.defaultRequest.%s is required: the quota charges it to a control-plane container that sets no request" $k) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /*
+  tenantRole.compositionResources: the explicit allow-list of composition kinds a tenant may write. The schema
+  asserts the same; this gives the message, and holds when the schema is not applied.
+*/ -}}
+{{- if not (hasKey (.Values.tenantRole | default dict) "compositionResources") }}
+{{- fail "tenantRole.compositionResources is required: the composition kinds (resource plurals) a tenant may create, update and delete" }}
+{{- end }}
+{{- $kinds := .Values.tenantRole.compositionResources }}
+{{- if not (kindIs "slice" $kinds) }}
+{{- fail "tenantRole.compositionResources must be a list of resource plurals" }}
+{{- end }}
+{{- if not $kinds }}
+{{- fail "tenantRole.compositionResources is empty: list at least one composition kind (the default is selfservicekrateoes)" }}
+{{- end }}
+{{- range $i, $r := $kinds }}
+{{- if eq (toString $r) "*" }}
+{{- fail "tenantRole.compositionResources must not contain \"*\": a wildcard lets a tenant create any composition kind an admin registers. List the kinds explicitly" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString $r)) }}
+{{- fail (printf "tenantRole.compositionResources[%d] %q is not a DNS-1123 resource plural (lower case letters, digits and '-')" $i (toString $r)) }}
+{{- end }}
+{{- end }}
+{{- if ne (len $kinds) (len (uniq $kinds)) }}
+{{- fail "tenantRole.compositionResources has a duplicate entry" }}
+{{- end }}
+{{- /* A wildcard composition WRITE in role.rules would bypass the allow-list. */ -}}
+{{- range $rule := .Values.role.rules }}
+{{- if and (or (has "composition.krateo.io" $rule.apiGroups) (has "*" $rule.apiGroups)) (has "*" $rule.resources) }}
+{{- range $v := $rule.verbs }}
+{{- if has $v (list "create" "update" "patch" "delete" "deletecollection") }}
+{{- fail (printf "role.rules grants %s on resources \"*\" in composition.krateo.io: that is the wildcard tenantRole.compositionResources replaces. Keep role.rules read-only there and list the writable kinds in tenantRole.compositionResources" $v) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

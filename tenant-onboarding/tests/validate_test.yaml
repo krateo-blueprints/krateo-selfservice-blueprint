@@ -54,3 +54,39 @@ tests:
     set: {refuseWhileLegacyPolicyExists: null}
     asserts:
       - failedTemplate: {errorPattern: "refuseWhileLegacyPolicyExists is required"}
+  - it: the default tenantRole.compositionResources is exactly selfservicekrateoes
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a wildcard in tenantRole.compositionResources is refused
+    set: {tenantRole: {compositionResources: ["*"]}}
+    asserts:
+      - failedTemplate: {errorPattern: "compositionResources"}
+  - it: a wildcard beside a real kind is refused
+    set: {tenantRole: {compositionResources: [selfservicekrateoes, "*"]}}
+    asserts:
+      - failedTemplate: {errorPattern: "compositionResources"}
+  - it: an empty tenantRole.compositionResources is refused
+    set: {tenantRole: {compositionResources: []}}
+    asserts:
+      - failedTemplate: {errorPattern: "compositionResources"}
+  - it: a removed tenantRole.compositionResources is refused, naming it
+    set: {tenantRole: {compositionResources: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "tenantRole.compositionResources is required"}
+  - it: a duplicate tenantRole.compositionResources entry is refused
+    set: {tenantRole: {compositionResources: [webapps, webapps]}}
+    asserts:
+      - failedTemplate: {errorPattern: "compositionResources"}
+  - it: a name that is not a DNS-1123 plural is refused
+    set: {tenantRole: {compositionResources: [Web_Apps]}}
+    asserts:
+      - failedTemplate: {errorPattern: "compositionResources"}
+  - it: a role.rules entry that writes composition.krateo.io on "*" is refused (it would bypass the allow-list)
+    set:
+      role:
+        rules:
+          - apiGroups: [composition.krateo.io]
+            resources: ["*"]
+            verbs: [get, list, watch, create]
+    asserts:
+      - failedTemplate: {errorPattern: "wildcard tenantRole.compositionResources replaces"}

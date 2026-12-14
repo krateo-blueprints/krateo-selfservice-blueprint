@@ -182,7 +182,7 @@ spec:
             "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
             "kind": dyn("Role"),
             "metadata": dyn({"name": dyn("tenant-composition-role"), "namespace": dyn(variables.ns)}),
-            "rules": dyn({{ .Values.role.rules | toJson }})
+            "rules": dyn({{ include "tenant-onboarding.roleRules" . }})
           },
           {
             "apiVersion": dyn("rbac.authorization.k8s.io/v1"),

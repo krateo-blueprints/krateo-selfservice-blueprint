@@ -9,6 +9,19 @@
   `hack/schema-global-check.sh` also refuses a root `required` key that root `properties` does not declare (it wedges the umbrella render).
   Both have planted controls (`--self-test`, run in CI): a chart without `values.schema.json`, a closed root without `global`, an undeclared
   root `required`. The four `contract-fixture-*` charts, also published, gain an open `values.schema.json`.
+
+- Security (BREAKING for any install that relied on the wildcard): `tenant-onboarding` no longer lets a tenant write every composition kind.
+  The per-tenant Role granted `create, get, list, watch, delete, update, patch` on `composition.krateo.io` `*`, so a tenant could create any
+  composition kind an admin registers, including blueprints whose resources land outside its namespace and escape the tenant quota
+  and isolation. Now `role.rules` grants only `get, list, watch` on `composition.krateo.io` `*`, and a second rule grants `create, update,
+  patch, delete` on exactly the resources in the new value `tenantRole.compositionResources` (default `[selfservicekrateoes]`, the only
+  kind tenants create on the parent). The list is validated (non-empty, unique, DNS-1123 plurals, no `*`), the Kyverno background
+  controller is granted the same rule, and a `role.rules` entry that writes `composition.krateo.io` on `*` fails the render. A kind a
+  tenant must launch is added to the list, after confirming its resources stay inside the tenant's namespace and limits. Existing tenants'
+  Roles are rewritten in place on their next sign-in or background scan. An installer pin that overrides `role.rules` with the old
+  wildcard now fails the render: drop that rule and list the kinds. See docs/tenant-onboarding.md and docs/configuration.md.
+
+
 - New, OFF by default: the voice UI in every child. A new `ChildPlatformProfile` node `childKrateo.voiceUi`
   (`enabled`, `chartVersion`, `provider`, `routePath`, `maxSessionSeconds`, optional `voice`; no defaults for the last three) makes the child installer install the
   private `krateo-voice-ui` chart, pulled with the agent fleet's registry credential and served under the portal host at `/voice/` by a host-side route on the tenant edge (alias Service and HTTPRoute in `ingress.yaml`, as for the other components; the chart's own route and NetworkPolicy are off, the host's tenant-isolation policy applies). The relay URL is derived

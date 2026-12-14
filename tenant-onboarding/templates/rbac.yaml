@@ -2,7 +2,8 @@
 What Kyverno's background controller needs to generate a tenant, aggregated into its role.
 NO delete verb anywhere: the policy never deletes (synchronize off), and without the verb a
 misconfiguration cannot make Kyverno delete a tenant either. The Role's own rules are granted
-too: RBAC escalation prevention lets a subject create a Role only with permissions it holds.
+too (including the composition write rule built from tenantRole.compositionResources): RBAC escalation
+prevention lets a subject create a Role only with permissions it holds.
 */}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -26,7 +27,7 @@ rules:
     resources: [deployments, statefulsets]
     verbs: [get, list, watch]
 {{- end }}
-{{- range .Values.role.rules }}
+{{- range (include "tenant-onboarding.roleRules" . | fromJsonArray) }}
   - {{ toJson . }}
 {{- end }}
 {{- if .Values.kyvernoRbac.reportsControllerSecretRead }}
