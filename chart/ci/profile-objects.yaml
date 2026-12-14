@@ -205,6 +205,9 @@ spec:
           - patch
           - delete
           - deletecollection
+        validationActions:
+        - Audit
+        - Warn
       - acr: gold
         capability: admission.vapbindings.write
         condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
@@ -218,6 +221,9 @@ spec:
           - patch
           - delete
           - deletecollection
+        validationActions:
+        - Audit
+        - Warn
       - acr: gold
         capability: admission.webhooks.validating.write
         condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
@@ -274,10 +280,9 @@ spec:
           verbs:
           - connect
       enabled: true
-      entryValidationActions:
-      - Audit
-      - Warn
       readerGroup: krateo:principal:human
+      validationActions:
+      - Deny
     installer:
       name: installer
       repo: oci://ghcr.io/krateo-platformops/charts

@@ -1,6 +1,6 @@
 # Step-up gating in the child (childKrateo.gatedActions). OFF by default, and then nothing it adds
 # renders: the other suites and their snapshots are the byte-identity proof. On, the child installer's
-# componentValues carries gatedActions with the chart's 15 entries, each with the roll-out mode, and no global validationActions.
+# componentValues carries gatedActions with the global validationActions [Deny] and the chart's 15 entries: 13 inherit it, the two admission entries carry [Audit, Warn].
 suite: child gated actions
 templates:
   - templates/vcluster.yaml
@@ -28,7 +28,7 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "gatedActions"
 
-  - it: renders 15 entries, each with validationActions Audit then Warn, and no global validationActions
+  - it: renders the 15 entries, the global Deny, 13 entries with no mode of their own and the two admission entries at Audit, Warn
     profile:
       childKrateo.gatedActions.enabled: true
     documentSelector: {path: kind, value: Vcluster}
@@ -38,19 +38,30 @@ tests:
           pattern: "(?m)^  gatedActions:\n    actions:\n"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "(?m)^    enabled: true\n    readerGroup: krateo:principal:human\n"
+          pattern: "(?m)^    enabled: true\n    readerGroup: krateo:principal:human\n    validationActions:\n    - Deny\n"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?m)^    validationActions:\n    - Deny\n    - "
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "(?s)(    - acr: gold.*){15}"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(    - acr: gold.*){16}"
+      # exactly three validationActions keys in the whole node: the global one and the two admission entries. A 14th
+      # entry that is not inheriting (an Audit left behind) makes it four and fails here.
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "(?s)(      validationActions:\n      - Audit\n      - Warn\n.*){15}"
+          pattern: "(?s)(validationActions:.*){3}"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "(?s)(      validationActions:.*){16}"
-      - notMatchRegex:
+          pattern: "(?s)(validationActions:.*){4}"
+      - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "(?m)^    validationActions:"
+          pattern: "capability: admission\\.vap\\.write\n(?:      [^\n]*\n)*?      validationActions:\n      - Audit\n      - Warn\n    - acr: gold\n      capability: admission\\.vapbindings\\.write\n"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "capability: admission\\.vapbindings\\.write\n(?:      [^\n]*\n)*?      validationActions:\n      - Audit\n      - Warn\n    - acr: gold\n      capability: admission\\.webhooks\\.validating\\.write\n"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "builtinActions"
@@ -61,51 +72,79 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "group: \"\"\n        resource: pods/attach\n        verbs:\n        - connect"
 
-  - it: the flip, an empty entryValidationActions, leaves no validationActions anywhere
+  - it: PLANTED CONTROL, an entry left at Audit makes a fourth validationActions key (the guard above would fail)
     profile:
       childKrateo.gatedActions.enabled: true
-      childKrateo.gatedActions.entryValidationActions: []
+      childKrateo.gatedActions.actions:
+        - capability: compositions.delete
+          acr: gold
+          match: {group: composition.krateo.io, resource: "*", verbs: [delete]}
+          validationActions: [Audit]
+        - capability: admission.vap.write
+          acr: gold
+          match: {group: admissionregistration.k8s.io, resource: validatingadmissionpolicies, verbs: [create]}
+          validationActions: [Audit, Warn]
+        - capability: admission.vapbindings.write
+          acr: gold
+          match: {group: admissionregistration.k8s.io, resource: validatingadmissionpolicybindings, verbs: [create]}
+          validationActions: [Audit, Warn]
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "(?s)(    - acr: gold.*){15}"
-      - notMatchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "validationActions"
-
-  - it: the flip, a null entryValidationActions, leaves no validationActions anywhere
-    profile:
-      childKrateo.gatedActions.enabled: true
-      childKrateo.gatedActions.entryValidationActions: null
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - notMatchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "validationActions"
-
-  - it: writes Deny on every entry when asked for
-    profile:
-      childKrateo.gatedActions.enabled: true
-      childKrateo.gatedActions.entryValidationActions: [Deny]
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
+          pattern: "(?s)(validationActions:.*){4}"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "(?s)(      validationActions:\n      - Deny\n.*){15}"
+          pattern: "capability: compositions\\.delete\n(?:      [^\n]*\n)*?      validationActions:\n      - Audit\n    - acr"
+
+  - it: PLANTED CONTROL, a global Audit, Warn is not the global Deny the default test requires
+    profile:
+      childKrateo.gatedActions.enabled: true
+      childKrateo.gatedActions.validationActions: [Audit, Warn]
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?m)^    validationActions:\n    - Deny\n"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?m)^    validationActions:\n    - Audit\n    - Warn\n"
+
+  - it: an empty global validationActions writes none, and the entries' own stay
+    profile:
+      childKrateo.gatedActions.enabled: true
+      childKrateo.gatedActions.validationActions: []
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "(?m)^    validationActions:"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(validationActions:.*){2}"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(validationActions:.*){3}"
 
   - it: refuses Warn before Audit
     profile:
-      childKrateo.gatedActions.entryValidationActions: [Warn, Audit]
+      childKrateo.gatedActions.validationActions: [Warn, Audit]
     asserts:
       - failedTemplate: {}
 
   - it: refuses Deny with Warn
     profile:
-      childKrateo.gatedActions.entryValidationActions: [Deny, Warn]
+      childKrateo.gatedActions.validationActions: [Deny, Warn]
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses Warn before Audit on an entry
+    profile:
+      childKrateo.gatedActions.actions:
+        - capability: x.write
+          acr: gold
+          match: {group: "", resource: secrets, verbs: [create]}
+          validationActions: [Warn, Audit]
     asserts:
       - failedTemplate: {}
 

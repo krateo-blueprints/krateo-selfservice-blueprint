@@ -93,6 +93,23 @@ its schema does not declare the key, so a CR that sets it is refused. What the r
 [configuration](./configuration.md#voice-ui-in-the-children-childkrateovoiceui). The node is optional for the chart (a profile written before it renders as before), and
 the generated CRD and `chart/ci` follow the schema (`hack/gen-child-platform-profile-crd.py --check`, `hack/gen-chart-ci.sh --check`).
 
+## Step-up gating in the children (`childKrateo.gatedActions`)
+
+The profile's `childKrateo.gatedActions` is passed into each child installer as `componentValues.gatedActions` (off by default; the
+render and the full value table are in [configuration](./configuration.md#step-up-gating-in-the-children-childkrateogatedactions)).
+It enforces the way the parent platform does:
+
+- the global `validationActions` is `[Deny]`; the installer's built-in access-request gate and 13 of the 15 entries inherit it and
+  carry no mode of their own;
+- `admission.vap.write` and `admission.vapbindings.write` carry their own `validationActions: [Audit, Warn]`. They cannot enforce:
+  the apiserver never evaluates admission policies against ValidatingAdmissionPolicy or ValidatingAdmissionPolicyBinding objects,
+  at any mode. The control over who may write those objects is RBAC. They are left at Audit, Warn by design: do not change them to Deny.
+
+The per-entry key is `actions[].validationActions`, the shape of the installer chart's gated-actions template, which renders an entry's own
+mode on its binding and the global one on every entry that omits it. This replaces the chart value `entryValidationActions`, which wrote one
+mode on every entry and left the global unset. `hack/check-child-gated-actions-schema.sh` renders the node and validates it against the
+installer's schema, and fails if an entry other than the two is not inheriting `[Deny]`.
+
 ## Moving a deployment
 
 In the installer's Installer CR, the `componentValues` keys for the platform-wide settings move from the

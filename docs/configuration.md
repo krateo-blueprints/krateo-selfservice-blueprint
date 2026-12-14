@@ -407,18 +407,20 @@ platform installation; opening a shell in or attaching to a container) are appen
 installer that declares `componentValues.gatedActions`: an older one prunes the key or fails the render, so
 raise `childKrateo.installer.version` before turning it on.
 
-The chart never sets the global `validationActions` of the child's `gatedActions` node, so the installer's default `[Deny]`
-applies to what the installer renders itself, notably its built-in access-request decide gate: a global `[Audit, Warn]`
-would demote that gate to log-only. The roll-out mode is per entry instead (`entryValidationActions`): all 15 entries start in
-`[Audit, Warn]`; once they have been observed in audit, set it to `null` and the entries inherit `[Deny]`. A global
-`validationActions` under `childKrateo.gatedActions` is refused by the schema.
+The mode split is the parent platform's. The global `validationActions` of the child's `gatedActions` node is `[Deny]`, so the
+installer's built-in access-request decide gate and 13 of the 15 entries (they carry no mode of their own and inherit it) enforce.
+The other two, `admission.vap.write` and `admission.vapbindings.write`, carry their own `[Audit, Warn]` and stay there on purpose:
+the apiserver never evaluates admission policies against ValidatingAdmissionPolicy or ValidatingAdmissionPolicyBinding objects,
+so those two cannot enforce at any mode, and a `[Deny]` on them would only look like a control. The real control is RBAC on who
+may write those objects. Do not change them to `[Deny]`. A global `[Audit, Warn]` would demote the built-in gate to log-only,
+so keep the global at `[Deny]`; a single entry that needs a roll-out in audit takes a `validationActions` of its own.
 
 | Value | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | render `componentValues.gatedActions`; off renders nothing at all |
 | `readerGroup` | `krateo:principal:human` | group bound to read the list in the child; required while on |
-| `entryValidationActions` | `[Audit, Warn]` | roll-out mode, written on every entry as its own `validationActions`: `[Deny]`, `[Audit]`, `[Warn]` or `[Audit, Warn]`, in that order; `[Warn, Audit]` and `[Deny, Warn]` are refused. `null` or `[]`: the entries carry no key and inherit `[Deny]` (the flip, once they have run in audit) |
-| `actions` | the 15 entries | `capability`, `acr`, `label` (a gerund, the portal uses it as a sentence subject), `match` (`group`, `resource`, `verbs`) and `condition`. `group: ""` is the core group; a subresource is named (`pods/exec`), `*` does not match it |
+| `validationActions` | `[Deny]` | the global mode, written on the child's `gatedActions` node: `[Deny]`, `[Audit]`, `[Warn]` or `[Audit, Warn]`, in that order; `[Warn, Audit]` and `[Deny, Warn]` are refused. `null` or `[]`: not written, and the installer default `[Deny]` applies |
+| `actions` | the 15 entries | `capability`, `acr`, `label` (a gerund, the portal uses it as a sentence subject), `match` (`group`, `resource`, `verbs`), `condition` and an optional `validationActions` (same four combinations; wins over the global for that entry only; absent means inherit). `group: ""` is the core group; a subresource is named (`pods/exec`), `*` does not match it |
 
 ## Voice UI in the children (`childKrateo.voiceUi.*`)
 

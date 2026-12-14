@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **BREAKING (profile values)** Child step-up gating now enforces like the parent platform. In the `child-platform-profile` values the
+  global `childKrateo.gatedActions.validationActions` is `[Deny]` and each entry of `actions` may carry its own `validationActions`
+  (the shape of the installer chart's gated-actions template). By default 13 of the 15 entries inherit `[Deny]` (they were `[Audit, Warn]`),
+  and `admission.vap.write` and `admission.vapbindings.write` stay `[Audit, Warn]` on purpose: the apiserver never evaluates admission
+  policies against ValidatingAdmissionPolicy and ValidatingAdmissionPolicyBinding objects, so those two cannot enforce at any mode; RBAC on who
+  may write them is the control. The value `entryValidationActions` is removed (a profile that sets it is refused by the closed schema; delete
+  it). With gating on, children now deny the 13 gated writes without the step-up group instead of logging them. Off by default, and then
+  nothing renders. The generated profile CRD, `chart/ci` and the render checks follow; tests pin 13 inheriting entries, the two at
+  `[Audit, Warn]`, the global `[Deny]`, with planted controls. See docs/child-platform-profile.md.
+
 - New, OFF by default: the platform delivers a short-lived GitHub token into each child's `github-provider-kog-config`. A new platform
   chart `git-provider-token` (installed once on the parent; every identifier is a value with no default and the render names a missing
   one) pulls a GitHub App's private key from Google Secret Manager with External Secrets Operator, mints a one-hour installation token

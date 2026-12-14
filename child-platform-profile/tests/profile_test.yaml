@@ -35,6 +35,28 @@ tests:
       - exists: {path: spec.vcluster.controlPlane}
       - exists: {path: spec.childKrateo.operators.keycloak}
 
+  - it: gated actions follow the parent split, global Deny, 13 entries inheriting it, the two admission entries at Audit, Warn
+    asserts:
+      - equal: {path: spec.childKrateo.gatedActions.validationActions, value: [Deny]}
+      - lengthEqual: {path: spec.childKrateo.gatedActions.actions, count: 15}
+      - equal: {path: "spec.childKrateo.gatedActions.actions[8].capability", value: admission.vap.write}
+      - equal: {path: "spec.childKrateo.gatedActions.actions[8].validationActions", value: [Audit, Warn]}
+      - equal: {path: "spec.childKrateo.gatedActions.actions[9].capability", value: admission.vapbindings.write}
+      - equal: {path: "spec.childKrateo.gatedActions.actions[9].validationActions", value: [Audit, Warn]}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[0].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[1].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[2].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[3].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[4].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[5].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[6].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[7].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[10].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[11].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[12].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[13].validationActions"}
+      - notExists: {path: "spec.childKrateo.gatedActions.actions[14].validationActions"}
+
   - it: carries the child access switch, off, with its rotation period
     asserts:
       - equal: {path: spec.childAccess.enabled, value: false}
