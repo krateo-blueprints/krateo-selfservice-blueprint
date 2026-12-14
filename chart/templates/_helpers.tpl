@@ -135,7 +135,8 @@ mutates .Values in place and is idempotent, so file render order does not matter
 
 2. childKrateo.agents.clientKey, when empty and agents are enabled, is generated: 48 random
    characters, kept in the host-namespace Secret <cluster>-llm-client and reused from there
-   on every later render (lookup), so the key is stable for the life of the tenant.
+   on every later render (lookup), so the key is stable for the life of the tenant. Only the
+   FIRST render (.Release.IsInstall) generates it; an upgrade that does not find the Secret fails.
    _clientKeyManaged tells vcluster.yaml to emit that Secret.
 */}}
 {{- define "selfservice-krateo.applyPlatform" -}}
@@ -211,6 +212,14 @@ mutates .Values in place and is idempotent, so file render order does not matter
 {{-     $key := "" -}}
 {{-     with (lookup "v1" "Secret" .Release.Namespace $name) -}}
 {{-       $key = (index (.data | default dict) "apiKey") | default "" | b64dec -}}
+{{-     end -}}
+{{/*    NEVER mint a key on an upgrade. The key is part of the vcluster config (it is seeded into the child), so a
+        key minted by a transient lookup miss would roll the child's control plane and the next render would
+        restore the old key. Helm sets .Release.IsInstall on the first render of a composition, .Release.IsUpgrade on
+        every later one; only an install generates. An upgrade that cannot read the key fails the render, and the
+        composition keeps its last good release. */}}
+{{-     if and (not $key) .Release.IsUpgrade -}}
+{{-       fail (printf "refusing to generate a new LLM client key on an upgrade: the Secret %s/%s (key apiKey) was not found. A render must never mint the key the child already holds, because it is part of the vcluster config and would restart the child's control plane. If the lookup failed transiently, the next resync renders again. If the Secret was deleted, restore it from backup (apiKey must equal the key the child holds). To enable agents on an existing composition, create the Secret first, or recreate the composition." .Release.Namespace $name) -}}
 {{-     end -}}
 {{-     $_ := set $agents "clientKey" ($key | default (randAlphaNum 48)) -}}
 {{-     $_ := set $agents "_clientKeyManaged" true -}}
@@ -347,38 +356,6 @@ trial-reaper reads spend by the same label, so the two always agree.
 {{- define "selfservice-krateo.keyOwner" -}}
 {{- $o := include "selfservice-krateo.owner" . -}}
 {{- if $o -}}{{- dict "owner" $o | toJson -}}{{- else -}}{}{{- end -}}
-{{- end -}}
-
-{{/*
-What the tenant may see of its USD credit state, as a JSON object of strings for the child ConfigMap
-tenant-trial: {} when krateo-system/llm-credit-state has no entry for this namespace, else
-  creditState (active|suspended), creditAllowanceUsd, creditWindowEnd (standard only),
-  and, only while suspended, creditReason (trial_exhausted|monthly_limit) and, for monthly_limit,
-  creditSuspendedUntil (RFC 3339 UTC).
-The amount spent is deliberately NOT included: it changes on every reaper pass, and these values are
-rendered into the Vcluster spec, so a moving value would re-apply the child's manifests every pass.
-Everything here changes only when the state flips or a window rolls over. Same fail-open reading as
-selfservice-krateo.creditSuspension.
-*/}}
-{{- define "selfservice-krateo.creditView" -}}
-{{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
-{{- $out := dict -}}
-{{- with (lookup "v1" "ConfigMap" $brokerNs "llm-credit-state") -}}
-{{-   $raw := index (.data | default dict) $.Release.Namespace | default "" -}}
-{{-   if $raw -}}
-{{-     $e := fromJson $raw -}}
-{{-     if and (kindIs "map" $e) (has (get $e "state" | default "") (list "active" "suspended")) -}}
-{{-       $_ := set $out "creditState" (get $e "state") -}}
-{{-       if hasKey $e "allowanceUsd" -}}{{- $_ := set $out "creditAllowanceUsd" (printf "%v" (get $e "allowanceUsd")) -}}{{- end -}}
-{{-       if get $e "windowEnd" -}}{{- $_ := set $out "creditWindowEnd" (get $e "windowEnd" | toString) -}}{{- end -}}
-{{-       if and (eq (get $e "state") "suspended") (has (get $e "reason" | default "") (list "trial_exhausted" "monthly_limit")) -}}
-{{-         $_ := set $out "creditReason" (get $e "reason") -}}
-{{-         if and (eq (get $e "reason") "monthly_limit") (get $e "suspendedUntil") -}}{{- $_ := set $out "creditSuspendedUntil" (get $e "suspendedUntil" | toString) -}}{{- end -}}
-{{-       end -}}
-{{-     end -}}
-{{-   end -}}
-{{- end -}}
-{{- toJson $out -}}
 {{- end -}}
 
 {{/*

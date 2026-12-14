@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Fix: the vcluster config no longer carries runtime data, so a change of LLM credit state no longer restarts every tenant child's control
+  plane.** The child's `tenant-trial` ConfigMap, seeded in the vcluster init manifests that `vClusterConfigHash` covers, used to carry
+  `creditState`, `creditAllowanceUsd`, `creditWindowEnd`, `creditReason` and `creditSuspendedUntil` read from `krateo-system/llm-credit-state`
+  (`selfservice-krateo.creditView`, removed). Each change of that state (a suspension, a window rolling over, the reaper rewriting the
+  ConfigMap) therefore restarted the child's control plane for a display value. `tenant-trial` now holds only `expiresAt` and `plan`. **Needs a
+  portal-side change:** the child portal's `tenant-trial` RESTAction (krateo-platformops/portal `helm/dashboard-page/templates/restaction.tenant-trial.yaml`,
+  read by `list.dashboard-trial` and by the frontend's Agentiko rail, `api.TENANT_CREDIT`) must read the credit state from showback `/v1/credit`
+  instead of the `credit*` keys, until then a suspended tenant's "credit used up" row is not shown (the gateway still enforces the suspension: the
+  key's `suspended` metadata is a parent Secret and is unchanged).
+- **Fix: a render can no longer mint a new LLM client key on an upgrade.** `randAlphaNum 48` still generates the key on the first render
+  (`.Release.IsInstall`); an upgrade whose lookup of `<cluster>-llm-client` finds nothing now FAILS the render with a message, instead of writing a
+  fresh key into the config (a roll) that the next render replaced with the old one (A, B, A). Enabling agents on an existing composition now
+  needs the Secret created first.
+- New CI check `hack/vcluster-config-determinism.sh`: renders the Vcluster spec with different `llm-credit-state` and other runtime objects and requires
+  byte-identical output, with planted controls (a random value, the old credit view) that must differ and a detection arm (a spec field) that must change.
+
 - Child installer 0.3.806 -> 0.3.822 (the parent installer tag, which children follow). The children's core-provider moves 2.13.172 ->
   2.13.173, which fixes core-provider#900 (the cdc's CPU grows with process uptime; the pages pool measured 1.1 cores after about 39 h on
   demo children), and, from installer 0.3.808, `access-requests-page` is emitted only with `features.identityLifecycle`, which children
