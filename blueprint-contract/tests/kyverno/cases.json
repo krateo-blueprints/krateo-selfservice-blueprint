@@ -97,7 +97,9 @@
   "pod-identity-kind-absent": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind absent and group composition.krateo.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
   "pod-identity-kind-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Other and group composition.krateo.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
   "pod-identity-group-absent": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Web and group absent. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
-  "pod-identity-group-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Web and group other.example.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required."
+  "pod-identity-group-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Web and group other.example.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
+  "resource-requests-main": "blueprint-contract[resource-requests]: web has containers without resources.requests.cpu and resources.requests.memory: main. Set both on every container.",
+  "resource-requests-two": "blueprint-contract[resource-requests]: web has containers without resources.requests.cpu and resources.requests.memory: main, sidecar. Set both on every container."
  },
  "cases": [
   {
@@ -804,6 +806,130 @@
    "result": "pass",
    "group": null,
    "podGroup": null
+  },
+  {
+   "name": "resource-requests: every container sets cpu and memory requests",
+   "policy": "resourcerequests",
+   "result": "pass"
+  },
+  {
+   "name": "resource-requests: a container with no resources",
+   "policy": "resourcerequests",
+   "result": "fail",
+   "msg": "resource-requests-main",
+   "containers": [
+    {
+     "name": "main",
+     "image": "nginx"
+    }
+   ]
+  },
+  {
+   "name": "resource-requests: a container with only a cpu request",
+   "policy": "resourcerequests",
+   "result": "fail",
+   "msg": "resource-requests-main",
+   "containers": [
+    {
+     "name": "main",
+     "image": "nginx",
+     "resources": {
+      "requests": {
+       "cpu": "100m"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "resource-requests: a container with only a memory request",
+   "policy": "resourcerequests",
+   "result": "fail",
+   "msg": "resource-requests-main",
+   "containers": [
+    {
+     "name": "main",
+     "image": "nginx",
+     "resources": {
+      "requests": {
+       "memory": "64Mi"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "resource-requests: limits without requests",
+   "policy": "resourcerequests",
+   "result": "fail",
+   "msg": "resource-requests-main",
+   "containers": [
+    {
+     "name": "main",
+     "image": "nginx",
+     "resources": {
+      "limits": {
+       "cpu": "1",
+       "memory": "1Gi"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "resource-requests: every offending container is named",
+   "policy": "resourcerequests",
+   "result": "fail",
+   "msg": "resource-requests-two",
+   "containers": [
+    {
+     "name": "main",
+     "image": "nginx"
+    },
+    {
+     "name": "ok",
+     "image": "nginx",
+     "resources": {
+      "requests": {
+       "cpu": "100m",
+       "memory": "64Mi"
+      }
+     }
+    },
+    {
+     "name": "sidecar",
+     "image": "nginx",
+     "resources": {
+      "requests": {
+       "cpu": "1m"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "resource-requests: a workload that is not a blueprint's is not judged",
+   "policy": "resourcerequests",
+   "result": "pass",
+   "kind": "Platform",
+   "containers": [
+    {
+     "name": "main",
+     "image": "nginx"
+    }
+   ]
+  },
+  {
+   "name": "resource-requests: a workload no composition rendered is out of scope",
+   "policy": "resourcerequests",
+   "result": "skip",
+   "kind": null,
+   "containers": [
+    {
+     "name": "main",
+     "image": "nginx"
+    }
+   ]
   }
  ]
 }

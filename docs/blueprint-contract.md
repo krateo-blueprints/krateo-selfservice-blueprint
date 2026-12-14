@@ -232,6 +232,20 @@ It reads CompositionDefinitions, which Kyverno already holds for the registratio
 carry the label and is not listed; its image is then attributed through the global index, or not at all. There is no
 namespace-wide fallback on purpose: it would let a tenant claim pods that are not its blueprint's.
 
+## Resource requests
+
+`krateo-blueprint-resource-requests` is a general hygiene check, Audit only, id `resource-requests`: every container
+(`spec.template.spec.containers`) of a Deployment, StatefulSet, DaemonSet or Job rendered by a blueprint's composition (the
+same workloads the pod identity check judges) should set `resources.requests.cpu` and `resources.requests.memory`. It never
+blocks: its action is always Audit and it has no `Deny` value. The message is
+
+```text
+blueprint-contract[resource-requests]: <name> has containers without resources.requests.cpu and resources.requests.memory: <container names>. Set both on every container.
+```
+
+It is rendered under the same `record.enabled` as the pod identity policy (it uses the same lookup of the blueprint Kinds)
+and switched by `resourceRequests.enabled`.
+
 ## Webhook scope
 
 Each policy is scoped at the webhook, not only in CEL, so Kyverno is called for nothing else: the descriptor policy has
