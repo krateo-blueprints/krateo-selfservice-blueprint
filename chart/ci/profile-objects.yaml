@@ -49,10 +49,9 @@ deletionPolicy: Delete
 apiVersion: selfservice.krateo.io/v1alpha1
 kind: ChildPlatformProfile
 metadata:
-  name: default
   labels:
     app.kubernetes.io/name: child-platform-profile
-    app.kubernetes.io/managed-by: Helm
+  name: default
 spec:
   childAccess:
     collectorServiceAccount:
@@ -113,7 +112,7 @@ spec:
         condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
         label: Deleting a namespace
         match:
-          group: ""
+          group: ''
           resource: namespaces
           verbs:
           - delete
@@ -185,7 +184,7 @@ spec:
         condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
         label: Changing a secret
         match:
-          group: ""
+          group: ''
           resource: secrets
           verbs:
           - create
@@ -261,7 +260,7 @@ spec:
         condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
         label: Opening a shell in a container
         match:
-          group: ""
+          group: ''
           resource: pods/exec
           verbs:
           - connect
@@ -270,7 +269,7 @@ spec:
         condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
         label: Attaching to a container
         match:
-          group: ""
+          group: ''
           resource: pods/attach
           verbs:
           - connect
@@ -351,7 +350,7 @@ spec:
                   size: 8Gi
               resources:
                 limits:
-                  cpu: "1"
+                  cpu: '1'
                   memory: 1Gi
                 requests:
                   cpu: 100m
@@ -362,10 +361,10 @@ spec:
             retentionPolicy: Delete
         resources:
           limits:
-            cpu: "6"
+            cpu: '6'
             memory: 4Gi
           requests:
-            cpu: "2"
+            cpu: '2'
             memory: 256Mi
     sync:
       fromHost:

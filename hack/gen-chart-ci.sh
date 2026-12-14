@@ -12,14 +12,23 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 cp -R child-platform-profile "$tmp/profile"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' "$tmp/profile/Chart.yaml"; rm -f "$tmp/profile/Chart.yaml.bak"
 
-helm template child-platform-profile "$tmp/profile" -s templates/crd.yaml | sed '/^# Source:/d' | awk 'NR==1 && $0=="---"{next}{print}' > "$tmp/crd.yaml"
-# The switches: each gates an image-bearing component of the chart (see docs/child-platform-profile.md, "The image union").
+# The CRD is a static template (generated from the schema by hack/gen-child-platform-profile-crd.py): the file itself, minus its
+# generated-file header, is what the chart renders, whatever the helm version.
+cp child-platform-profile/templates/crd.yaml "$tmp/crd.yaml"
+# The profile is rendered by helm and written back canonically (parsed, sorted, dumped), so the helm version cannot change a byte.
+# The switches: each gates an image-bearing component of the chart (docs/child-platform-profile.md, "The image union").
 helm template child-platform-profile "$tmp/profile" -s templates/profile.yaml \
   --set childKrateo.gatedActions.enabled=true \
   --set childKrateo.blueprintRollout.enabled=true \
   --set childKrateo.telemetryGateway.enabled=true \
   --set childKrateo.platformStatus.enabled=true \
-  --set childAccess.enabled=false | sed '/^# Source:/d' | awk 'NR==1 && $0=="---"{next}{print}' > "$tmp/profile.yaml"
+  --set childAccess.enabled=false > "$tmp/profile.raw.yaml"
+python3 -I - "$tmp/profile.raw.yaml" "$tmp/profile.yaml" <<'PY'
+import sys, yaml
+doc = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d)
+doc["metadata"].get("labels", {}).pop("app.kubernetes.io/managed-by", None)
+yaml.safe_dump(doc, open(sys.argv[2], "w"), sort_keys=True, width=120)
+PY
 
 {
   cat <<'HDR'
