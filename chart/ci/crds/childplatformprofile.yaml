@@ -244,40 +244,56 @@
                           },
                           "cdcPool": {
                             "type": "object",
-                            "description": "Sizing of the child core-provider's named CDC pools (installer core-provider.cdc.pool.overrides.<name>).",
-                            "properties": {
-                              "pages": {
-                                "type": "object",
-                                "description": "The \"pages\" pool, for when the portal page definitions join it. Pool membership is set by the child installer's pins, not here. Memory only: CPU keeps the chart default.",
-                                "properties": {
-                                  "workers": {
-                                    "type": "integer",
-                                    "minimum": 1,
-                                    "description": "Reconcile workers of the pool (default 16, one per member)."
-                                  },
-                                  "requests": {
-                                    "type": "object",
-                                    "properties": {
-                                      "memory": {
-                                        "type": "string",
-                                        "pattern": "^[1-9][0-9]*(Mi|Gi)$",
-                                        "description": "Memory request of the pool (default 832Mi)."
-                                      }
+                            "description": "Sizing of the child core-provider's named CDC pools, keyed by pool name (installer core-provider.cdc.pool.overrides.<name>); \"pages\" is the one shipped. A pool name is a DNS label of at most 54 characters. Pool membership is set by the child installer's pins, not here.",
+                            "maxProperties": 16,
+                            "additionalProperties": {
+                              "type": "object",
+                              "description": "The sizing of one CDC pool: its reconcile workers and its memory request and limit. Pool membership is set by the child installer's pins, not here. Memory only: CPU keeps the chart default.",
+                              "required": [
+                                "workers",
+                                "requests",
+                                "limits"
+                              ],
+                              "properties": {
+                                "workers": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "description": "Reconcile workers of the pool (one per member)."
+                                },
+                                "requests": {
+                                  "type": "object",
+                                  "properties": {
+                                    "memory": {
+                                      "type": "string",
+                                      "pattern": "^[1-9][0-9]*(Mi|Gi)$",
+                                      "description": "Memory request of the pool."
                                     }
                                   },
-                                  "limits": {
-                                    "type": "object",
-                                    "properties": {
-                                      "memory": {
-                                        "type": "string",
-                                        "pattern": "^[1-9][0-9]*(Mi|Gi)$",
-                                        "description": "Memory limit of the pool (default 1344Mi)."
-                                      }
+                                  "required": [
+                                    "memory"
+                                  ]
+                                },
+                                "limits": {
+                                  "type": "object",
+                                  "properties": {
+                                    "memory": {
+                                      "type": "string",
+                                      "pattern": "^[1-9][0-9]*(Mi|Gi)$",
+                                      "description": "Memory limit of the pool."
                                     }
-                                  }
+                                  },
+                                  "required": [
+                                    "memory"
+                                  ]
                                 }
                               }
-                            }
+                            },
+                            "x-kubernetes-validations": [
+                              {
+                                "rule": "self.all(k, size(k) <= 54 && k.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))",
+                                "message": "a CDC pool name is a DNS label of at most 54 characters: lowercase letters, digits and '-', starting and ending with a letter or digit."
+                              }
+                            ]
                           }
                         }
                       },
