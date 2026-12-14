@@ -182,6 +182,12 @@ Unset, nothing renders and the output is byte-identical to before; a tenant then
 
 With the ConfigMap in place, a tenant request needs only `instanceName` and `childAdmin`, and with parent SSO on only `instanceName`.
 
+## Tenant Role on the parent (`tenant-onboarding`: `tenantRole.*`)
+
+| Value | Default | Meaning |
+|---|---|---|
+| `tenantRole.compositionResources` | `[selfservicekrateoes]` | the `composition.krateo.io` kinds (resource plurals) a tenant may create, update, patch and delete in its own namespace on the parent. Platform-owned; tenants read every composition kind but write only these. Non-empty, unique, DNS-1123 names, never `*`. **A new tenant-launchable kind is opt-in:** add it only after confirming that every resource its composition creates stays inside the tenant's namespace and counts against the tenant's quota and limits. See [tenant onboarding](tenant-onboarding.md#which-composition-kinds-a-tenant-may-launch). |
+
 ## Child pod-security floor
 
 A tenant is cluster-admin **inside their own vcluster**, so without a floor they can create a privileged, host-networked or host-path pod and the vcluster syncer schedules it onto a **shared host node** — host network, node-local credentials, and the blast radius of other tenants. The blueprint therefore always sets `policies.podSecurityStandard` on the child's `Vcluster`. vcluster's syncer refuses to place any pod that violates the standard, and the syncer runs in the host namespace the tenant cannot reach, so the tenant cannot turn it off or opt a namespace out of it.

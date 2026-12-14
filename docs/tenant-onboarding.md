@@ -68,7 +68,7 @@ legacy tenant before the derived name can be claimed.
 | Object | Content |
 |---|---|
 | Namespace `tenant-<username-label>` | label `krateo.io/tenant=true`; label `krateo.io/tenant-user=<username>` when it fits (≤63); annotation `krateo.io/tenant-username=<username>` (the source of truth) |
-| Role `tenant-composition-role` | `role.rules` (composition.krateo.io read/write, templates.krateo.io read, and the service desk: create/read `zendeskrequests`, read `zendeskrequestconfigurations`) |
+| Role `tenant-composition-role` | `role.rules` (composition.krateo.io read on every kind, templates.krateo.io read, and the service desk: create/read `zendeskrequests`, read `zendeskrequestconfigurations`), plus one rule that writes (create, update, patch, delete) `composition.krateo.io` only for the kinds in `tenantRole.compositionResources` (default `selfservicekrateoes`; see [Which composition kinds a tenant may launch](#which-composition-kinds-a-tenant-may-launch)) |
 | RoleBinding `tenant-composition-rolebinding` | subject `User <exact username>` |
 | LimitRange `tenant-default-requests` | `limitRange.defaultRequest` |
 | ResourceQuota `tenant-quota` | `resourceQuota.hard` (requests only) |
@@ -85,6 +85,28 @@ has one implementation, in plumbing; the policy only reads the label.
 
 **Consumers never derive a namespace name.** They select `krateo.io/tenant=true` and read
 `krateo.io/tenant-username`.
+
+### Which composition kinds a tenant may launch
+
+A tenant Role reads every kind in `composition.krateo.io` (`get`, `list`, `watch`) but **writes** (`create`,
+`update`, `patch`, `delete`) only the kinds in `tenantRole.compositionResources`, an explicit allow-list of
+resource plurals. The default is exactly `[selfservicekrateoes]`, the one kind tenants create on the parent
+(the `vcluster` compositions beside it are created by the composition controller, not by a tenant). There is no
+wildcard: a tenant that could create any kind an admin registers could launch a blueprint whose resources land
+outside its namespace, escaping the tenant quota and isolation.
+
+- **A new tenant-launchable kind is opt-in.** Add its plural to `tenantRole.compositionResources` only after
+  confirming that every resource its composition creates stays inside the tenant's namespace and counts against
+  the tenant's quota and limits.
+- **Validated at render:** non-empty, no duplicates, DNS-1123 plural names, no `*`. A `role.rules` entry that
+  writes `composition.krateo.io` on `*` is refused too, since it would bypass the list.
+- **The Kyverno background controller** is granted the same write rule (RBAC escalation prevention), so the list
+  and the controller's grant cannot differ.
+- **Existing tenants.** The Role is generated with server-side apply and `synchronize` off, which still updates
+  what the policy owns on the tenant's next sign-in (an UPDATE of its session Secret) or the next background
+  scan (`generateExisting`). The Role is rewritten in place (same UID), not recreated; `hack/migrate-from-legacy-e2e.sh`
+  puts a tenant back on the old wildcard Role and checks it is narrowed that way. Until a tenant's next sign-in or
+  scan, its Role still carries the old wildcard.
 
 ### Base quota size
 
@@ -128,7 +150,7 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
   update and delete on secrets are all refused, while `create selfservicekrateoes`, the control,
   is allowed. Only its type and name
   are read, never its data. The composition object (`vclusters.composition.krateo.io`) is not used:
-  the tenant Role has `*` on `composition.krateo.io`, so a tenant can create one itself, and listing it
+  a tenant cannot create one (it is not on `tenantRole.compositionResources`; the controller creates it), and listing it
   needs its served version (a version bump would silently stop counting) and its CRD (on a parent
   without it every sign-in would fail). **To verify on a live cluster:** a real etcd child has a Secret
   of type `helm.sh/release.v1` named `sh.helm.release.v1.<child>.v<N>` in its namespace; if the

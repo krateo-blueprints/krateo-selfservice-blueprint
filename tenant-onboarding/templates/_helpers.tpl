@@ -91,3 +91,12 @@ variables.etcdSurgeReport == "" ? {"name": dyn("tenant-quota"), "namespace": dyn
 {"name": dyn("tenant-quota"), "namespace": dyn(variables.ns)}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The tenant Role's rules as JSON: role.rules, then ONE rule granting the composition WRITE verbs on exactly the
+resources in tenantRole.compositionResources (the read verbs on every composition kind are in role.rules).
+*/}}
+{{- define "tenant-onboarding.roleRules" -}}
+{{- $write := dict "apiGroups" (list "composition.krateo.io") "resources" .Values.tenantRole.compositionResources "verbs" (list "create" "update" "patch" "delete") -}}
+{{- concat .Values.role.rules (list $write) | toJson -}}
+{{- end -}}

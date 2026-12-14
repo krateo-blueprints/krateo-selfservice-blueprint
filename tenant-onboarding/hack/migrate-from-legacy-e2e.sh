@@ -307,6 +307,54 @@ for u in zz-admin2 zz-svc2 zz-both zz-nogroups zz-admin zz-svc; do
   expect "$(k get namespaces "tenant-$u" -o name 2>/dev/null)" "" "no tenant for $u (admin / service / no groups)"
 done
 
+step "9b. Composition kinds: a tenant writes the allow-list only, and an existing tenant's Role is updated in place"
+# Two fixture composition CRDs in composition.krateo.io: selfservicekrateoes (on the chart's default allow-list, the one
+# kind tenants create on the parent) and fixturewidgets (a kind an admin registers that is NOT on it). Real API
+# requests as the tenant user (impersonation), not only access reviews: the second must be refused by RBAC.
+for spec in "selfservicekrateoes:SelfserviceKrateo:selfservicekrateo" "fixturewidgets:FixtureWidget:fixturewidget"; do
+  IFS=: read -r plural kind singular <<<"$spec"
+  k apply -f - >/dev/null <<EOF2
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: $plural.composition.krateo.io
+spec:
+  group: composition.krateo.io
+  scope: Namespaced
+  names: {plural: $plural, singular: $singular, kind: $kind, listKind: ${kind}List}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+EOF2
+done
+waitFor 60 sh -c "kubectl --kubeconfig '$KC' get crd selfservicekrateoes.composition.krateo.io fixturewidgets.composition.krateo.io -o jsonpath='{.items[*].status.conditions[?(@.type==\"Established\")].status}' | grep -q 'True True'" \
+  && pass "fixture composition CRDs established" || fail "fixture composition CRDs not established"
+cr() { printf 'apiVersion: composition.krateo.io/v1\nkind: %s\nmetadata:\n  name: %s\n  namespace: tenant-zz-c\nspec: {}\n' "$1" "$2"; }
+can() { k auth can-i "$1" "$2.composition.krateo.io" -n tenant-zz-c --as zz-c 2>/dev/null; }
+for v in create update patch delete; do expect "$(can $v selfservicekrateoes)" "yes" "tenant zz-c may $v selfservicekrateoes (the default allow-list)"; done
+for v in create update patch delete deletecollection; do expect "$(can $v fixturewidgets)" "no" "tenant zz-c may NOT $v fixturewidgets (not on the allow-list)"; done
+for v in get list watch; do expect "$(can $v fixturewidgets)" "yes" "tenant zz-c may still $v any composition kind"; done
+cr SelfserviceKrateo mine | k --as zz-c create -f - >/dev/null 2>"$WORK/c1.err" \
+  && pass "tenant zz-c created a SelfserviceKrateo in its namespace" || { fail "tenant zz-c could not create a SelfserviceKrateo"; cat "$WORK/c1.err"; }
+cr FixtureWidget other | k --as zz-c create -f - >/dev/null 2>"$WORK/c2.err" \
+  && fail "tenant zz-c created a FixtureWidget: the allow-list did not hold" \
+  || { grep -q "forbidden" "$WORK/c2.err" && pass "tenant zz-c is FORBIDDEN to create a FixtureWidget" || { fail "FixtureWidget create failed, but not as forbidden"; cat "$WORK/c2.err"; }; }
+# An existing tenant on the old wildcard Role: put it back by hand, sign in again, and the same Role object is rewritten.
+role_uid="$(uid -n tenant-zz-c roles.rbac.authorization.k8s.io tenant-composition-role)"
+k -n tenant-zz-c patch roles.rbac.authorization.k8s.io tenant-composition-role --type=json \
+  -p '[{"op":"replace","path":"/rules/0/verbs","value":["create","get","list","watch","delete","update","patch"]}]' >/dev/null
+expect "$(can create fixturewidgets)" "yes" "control: with the old wildcard Role a tenant CAN create a FixtureWidget (the test can fail)"
+touch_login zz-c
+waitFor 180 sh -c "[ \"\$(kubectl --kubeconfig '$KC' auth can-i create fixturewidgets.composition.krateo.io -n tenant-zz-c --as zz-c)\" = no ]" \
+  && pass "an existing tenant's wildcard Role was narrowed on its next sign-in" || fail "the wildcard Role was not narrowed"
+expect "$(uid -n tenant-zz-c roles.rbac.authorization.k8s.io tenant-composition-role)" "$role_uid" "the Role was updated in place (same UID), not recreated"
+expect "$(can create selfservicekrateoes)" "yes" "after the update the tenant still creates selfservicekrateoes"
+
 step "10. Self-heal"
 # synchronize is off by design: a deleted object comes back on the user's next sign-in (an UPDATE of the session
 # Secret) or the next background scan, not instantly. The sign-in is what this asserts.
