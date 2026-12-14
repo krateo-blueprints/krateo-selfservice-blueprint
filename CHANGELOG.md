@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `childKrateo.coreProvider.cdcPool.pages` is now REQUIRED in the `child-platform-profile` values (and so in the `ChildPlatformProfile`
+  CRD, which carries `required: [pages]` on the pool map). The parent installer's pins always put about 17 page CompositionDefinitions
+  in the `pages` pool; without a sizing override the pool falls back to core-provider's default (660Mi/1Gi, sized for 10 idle members),
+  which is silently undersized. The shipped default already carries `pages`, so only a profile that deleted it is now refused. The map
+  shape and the pool-name rule are unchanged. `hack/crdgen-live.sh` proves on a real API server that a profile whose `cdcPool` lacks
+  `pages` is refused and one with `pages` is admitted.
+
 - **Blueprint onboarding accepts non-OCI Helm-repository charts pinned by their `.tgz` digest**, alongside OCI charts (product decision).
   A chart pin is one of two shapes told by the scheme of `chart.url`: `oci://host/path/chart` pinned by `chart.digest` (the manifest
   digest, unchanged), or `https://host/path/chart` (the repository URL plus the chart's name) pinned by the new record key

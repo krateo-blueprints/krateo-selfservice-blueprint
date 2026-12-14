@@ -83,6 +83,15 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "priority"}
 
+  - it: refuses a cdcPool without the required pages pool
+    set:
+      childKrateo.coreProvider.cdcPool.pages: null
+      childKrateo.coreProvider.cdcPool.observability.workers: 4
+      childKrateo.coreProvider.cdcPool.observability.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.observability.limits.memory: 512Mi
+    asserts:
+      - failedTemplate: {errorPattern: "pages"}
+
   - it: refuses a pool without its memory limit
     set:
       childKrateo.coreProvider.cdcPool.observability.workers: 4
