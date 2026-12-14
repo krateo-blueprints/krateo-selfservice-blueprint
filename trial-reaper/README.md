@@ -82,3 +82,7 @@ in `adminGroups` makes the user an admin; an absent annotation means not an admi
   The reaper receives it as env `ADMIN_GROUPS` (newline-separated; an empty value disables the exemption).
 - Tests: `bash trial-reaper/tests/run.sh` (the real scripts against a recording kubectl), `bash trial-reaper/hack/kyverno-test.sh`
   (kyverno CLI, needs `kyverno` and `helm` on PATH), `bash trial-reaper/tests/kind/relogin.sh` (kind with real Kyverno).
+
+## The `llm-credit-state` contract
+
+The ConfigMap `credits.enabled` makes the reaper write is a public interface for other readers: see [docs/llm-credit-state-contract.md](../docs/llm-credit-state-contract.md).
