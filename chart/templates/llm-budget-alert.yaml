@@ -173,17 +173,26 @@ spec:
   description: {{ printf "Tenant %s spent at least %s USD of LLM in a day (plan %s). Unpriced calls add nothing here: see llm-unpriced-%s." $tenant (toString $limit) $plan $tenant | quote }}
 ---
 {{-     $unpriced := " AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0" -}}
+{{-     $intUnpriced := " AND LogAttributes['cost_status'] = 'unpriced' AND LogAttributes['seq'] = '0' AND LogAttributes['event.name'] != 'relay.heartbeat'" -}}
 {{/*    Unpriced calls, ONE alert counting rows (the default aggregation). request sources: one row is
-        one call, every unpriced row counts. interval sources: a session writes one row per interval,
-        so only its first record (seq = '0') counts: each unpriced session is counted once, as the usage
-        writer counts it. A config with request sources only renders no seq term. */}}
+        one call, every unpriced row counts (it must carry input tokens). interval sources: the record
+        contract is that every session record carries cost_status, always present, 'priced' or
+        'unpriced'; cost_usd only when priced; session_id; and seq, a string, '0' on the first record.
+        A session writes one row per interval, so only its first record (seq = '0') counts: each
+        unpriced session is counted once, as the usage writer counts it. Interval records carry NO
+        gen_ai.usage.input_tokens, so the token clause is NOT applied to them. The relay also emits
+        heartbeat rows (same service and scope, only event.name = 'relay.heartbeat', no cost_status, no
+        seq): the explicit 'unpriced' and seq = '0' already exclude them, and the event.name term states
+        it. The budget alert needs no such term: its WHERE has no interval-specific part, it sums
+        cost_usd over rows whose cost_status = 'priced', which a heartbeat is not. A config with request
+        sources only renders no seq term. */}}
 {{-     $reqPart := "" -}}
 {{-     $intPart := "" -}}
 {{-     if index $byKind "request" -}}
 {{-       $reqPart = printf "%s%s%s" (include "selfservice-krateo.costSourceFilter" (index $byKind "request")) $tenantFilter $unpriced -}}
 {{-     end -}}
 {{-     if index $byKind "interval" -}}
-{{-       $intPart = printf "%s%s%s AND LogAttributes['seq'] = '0'" (include "selfservice-krateo.costSourceFilter" (index $byKind "interval")) $tenantFilter $unpriced -}}
+{{-       $intPart = printf "%s%s%s" (include "selfservice-krateo.costSourceFilter" (index $byKind "interval")) $tenantFilter $intUnpriced -}}
 {{-     end -}}
 {{-     $unpricedWhere := $reqPart -}}
 {{-     if and $reqPart $intPart -}}

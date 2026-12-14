@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix (unreleased cost sources `kind: interval`): the unpriced alert no longer applies the `gen_ai.usage.input_tokens > 0` clause
+  to interval sources, which carry no tokens and so never counted. An interval source now counts the first record of each
+  session with `cost_status = 'unpriced'` and `seq = '0'`, excluding the relay's `event.name = 'relay.heartbeat'` rows. The
+  request part is unchanged; the budget alert is unchanged (heartbeats carry no `cost_status = 'priced'`).
 - BREAKING (installer pins): `child-platform-profile` no longer ships its CRD. The installer deploys charts through chart-inspector,
   which refuses a chart that references a kind the cluster does not serve yet (HTTP 422 UnservedKind), so a chart carrying a CRD
   and its CR could never render. New chart `child-platform-profile-crd` (the CRD `childplatformprofiles.selfservice.krateo.io`
