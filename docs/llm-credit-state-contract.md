@@ -1,3 +1,11 @@
+---
+type: Runbook
+title: llm-credit-state contract
+description: The public contract of the llm-credit-state ConfigMap written by the trial-reaper: key format, fields, state values, the consumer rule, cadence, key removal, compatibility promise and reader RBAC.
+tags: [credits, llm, trial, reaper, contract]
+timestamp: 2026-12-14T00:00:00Z
+---
+
 # `llm-credit-state` contract
 
 The trial-reaper writes the ConfigMap `llm-credit-state`. Besides the selfservice chart, other components read it, for
