@@ -310,9 +310,7 @@ echo "live lookup: with the profile deleted the render fails and names it"
 log "the release image gate's cluster inputs (chart/ci): applied as the gate applies them, one platform reaches every image the chart can emit"
 bash "$ROOT/hack/gen-chart-ci.sh" --check || die "chart/ci is not what the child-platform-profile chart generates"
 for f in "$ROOT"/chart/ci/crds/*.yaml; do kubectl apply -f "$f" >/dev/null || die "cannot apply $f"; done
-for f in "$ROOT"/chart/ci/crds/*.yaml; do
-  python3 -I -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["metadata"]["name"])' "$f" | while read -r n; do kubectl wait --for=condition=Established "crd/$n" --timeout=60s >/dev/null; done
-done
+kubectl wait --for=condition=Established crd --all --timeout=120s >/dev/null || die "a chart/ci CRD is not Established"
 kubectl apply -f "$ROOT/chart/ci/profile-objects.yaml" >/dev/null || die "cannot apply chart/ci/profile-objects.yaml"
 gate_render() { # out [extra helm args]
   local out="$1"; shift

@@ -93,7 +93,7 @@ The shared image gate renders `chart/` with `helm template --dry-run=server` aft
 | file | what |
 |---|---|
 | `ci/crds/childplatformprofile.yaml` | the ChildPlatformProfile CRD, byte-identical to the one `child-platform-profile` renders |
-| `ci/crds/vcluster.yaml`, `ci/crds/volumesnapshotclass.yaml` | stand-in kinds the render maps or lists (the Vcluster composition, the snapshot class) |
+| `ci/crds/vcluster.yaml`, `ci/crds/volumesnapshotclass.yaml`, `ci/crds/rendered-kinds.yaml` | stand-in kinds the render maps or lists (the Vcluster composition, the snapshot class, and the kinds it renders that no cluster serves by default: Certificate, Gateway, HTTPRoute, Alert, GroupMembership, the Keycloak kinds, ExternalSecret, SecretStore, the log shipper's composition); some helm versions map every rendered kind against the cluster, others only the ones they must |
 | `ci/profile-objects.yaml` | the platform: the profile `default` with the image-gating switches on (gated actions, blueprint rollout, telemetry gateway, platform status), the `selfservice-platform` ConfigMap (agents, SSO federation, tenant edge, etcd snapshots, telemetry gateway), the rollout ConfigMap, a default StorageClass and a VolumeSnapshotClass of the same driver |
 | `ci/render-values.yaml` | the tenant side: etcd datastore, agents with the settle CronJob, SSO federation, service desk |
 
