@@ -55,6 +55,9 @@ One key per tenant namespace, JSON: `plan`, `planSince`, `state` (`active|suspen
 `suspendedUntil` (only `monthly_limit`), `owner`, `spentUsd`, `allowanceUsd` (the allowance actually used),
 `allowanceSource` (`plan` or `override`), `checkedAt`.
 
+The fields, the full `state` list, the consumer rule, the cadence and the compatibility promise are the public contract:
+see [llm-credit-state-contract](./llm-credit-state-contract.md).
+
 ## Per-tenant allowance override (admin only)
 
 An admin can give one customer a bigger or smaller allowance than the plan's, for example a goodwill top-up, a

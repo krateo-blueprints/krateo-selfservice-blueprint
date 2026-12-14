@@ -212,6 +212,120 @@ class Overrides(unittest.TestCase):
         self.assertEqual((e2["state"], e2["allowanceSource"]), ("active", "plan"))
 
 
+class StateContract(unittest.TestCase):
+    """Pins docs/llm-credit-state-contract.md to what the reaper writes: the documented fields and types, the
+    state list, the ConfigMap name and key format, and removal. Renaming a field or adding a state without
+    updating the page fails here."""
+    DOC = os.path.join(HERE, "..", "..", "docs", "llm-credit-state-contract.md")
+    NOW = T("2026-12-05T10:00:00Z")
+
+    @classmethod
+    def doc(cls, name):
+        txt = open(cls.DOC).read()
+        a, b = "<!-- contract:%s -->" % name, "<!-- /contract:%s -->" % name
+        return txt[txt.index(a) + len(a):txt.index(b)]
+
+    @classmethod
+    def doc_fields(cls):
+        out = {}
+        for line in cls.doc("fields").splitlines():
+            cells = [x.strip() for x in line.strip().strip("|").split("|")]
+            if len(cells) >= 3 and cells[0].startswith("`"):
+                out[cells[0].strip("`")] = (cells[1], cells[2])
+        return out
+
+    @classmethod
+    def doc_states(cls):
+        return {l.strip()[2:].strip().strip("`") for l in cls.doc("states").splitlines() if l.strip().startswith("* ")}
+
+    def entries(self, overrides=None):
+        """Every shape of entry the code writes: first sight and a later pass, both plans, active and suspended."""
+        out = []
+        for plan in ("trial", "standard"):
+            row = {"namespace": "tenant-example", "plan": plan, "created": "2026-03-12T09:32:00Z", "owner": "example"}
+            for usd in (0.0, 1000.0):
+                first = c.evaluate(row, None, self.NOW, ALLOW, spender(usd), overrides)
+                out += [first, c.evaluate(row, first, self.NOW, ALLOW, spender(usd), overrides)]
+        return out
+
+    def test_the_written_fields_and_types_are_the_documented_ones(self):
+        doc = self.doc_fields()
+        self.assertTrue(doc, "no field table found in the contract page")
+        ents = [json.loads(json.dumps(e, sort_keys=True)) for e in self.entries()]
+        ents += [json.loads(json.dumps(e)) for e in self.entries({"example": 0.0})]
+        written = set().union(*[set(e) for e in ents])
+        always = set.intersection(*[set(e) for e in ents])
+        self.assertEqual(written, set(doc), "fields written vs documented")
+        self.assertEqual(always, {k for k, (_, pres) in doc.items() if pres == "required"}, "required fields")
+        for e in ents:
+            for k, v in e.items():
+                t = doc[k][0]
+                ok = {"string": isinstance(v, str), "string?": v is None or isinstance(v, str),
+                      "number": isinstance(v, (int, float)) and not isinstance(v, bool)}[t]
+                self.assertTrue(ok, "%s=%r is not documented type %s" % (k, v, t))
+
+    def test_every_state_the_code_can_emit_is_documented(self):
+        import ast
+        doc = self.doc_states()
+        self.assertEqual({e["state"] for e in self.entries()}, doc)
+        # static: every string literal evaluate() can assign to `state`, so a new branch is caught even
+        # if no scenario above reaches it
+        src = open(os.path.join(HERE, "..", "files", "llm-credit.py")).read()
+        fn = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "evaluate")
+        lits = set()
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "state" for t in n.targets):
+                lits |= {x.value for x in ast.walk(n.value) if isinstance(x, ast.Constant) and isinstance(x.value, str)}
+        self.assertEqual(lits, doc)
+        self.assertEqual({e["reason"] for e in self.entries() if "reason" in e}, {"trial_exhausted", "monthly_limit"})
+
+    def run_reconcile(self, rows, namespaces, prior=None):
+        """One real reconcile() with kubectl replaced; returns (the ConfigMap it applied or None, apply count)."""
+        applied = []
+
+        def fake(*args, stdin=None):
+            class R: returncode, stdout, stderr = 0, "", ""
+            r = R()
+            if args[0] == "get":
+                if prior is None:
+                    r.returncode, r.stderr = 1, "NotFound"
+                else:
+                    r.stdout = json.dumps({"data": prior})
+            elif args[0] == "apply":
+                applied.append(json.loads(stdin))
+            return r
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        json.dump({"rows": rows, "namespaces": namespaces, "allowances": {}}, open(os.path.join(tmp.name, "credit-in.json"), "w"))
+        old = c.kubectl
+        c.kubectl = fake
+        try:
+            c.reconcile(tmp.name, {"ns": "krateo-system", "dry": False, "now": self.NOW, "allowance": ALLOW}, spender(1.0))
+        finally:
+            c.kubectl = old
+        cms = [a for a in applied if a.get("kind") == "ConfigMap"]
+        return (cms[-1] if cms else None)
+
+    def row(self, ns):
+        return {"namespace": ns, "plan": "trial", "created": "2026-03-12T09:32:00Z", "owner": "example"}
+
+    def test_name_namespace_key_and_json_value(self):
+        cm = self.run_reconcile([self.row("tenant-example")], ["tenant-example"])
+        self.assertEqual((cm["metadata"]["name"], cm["metadata"]["namespace"]), ("llm-credit-state", "krateo-system"))
+        self.assertEqual(list(cm["data"]), ["tenant-example"])
+        self.assertEqual(set(json.loads(cm["data"]["tenant-example"])), set(self.doc_fields()) - {"reason", "suspendedUntil"})
+
+    def test_a_removed_namespace_loses_its_key_on_the_next_pass(self):
+        gone = json.dumps(c.evaluate(self.row("tenant-gone"), None, self.NOW, ALLOW, spender(1.0)))
+        cm = self.run_reconcile([self.row("tenant-example")], ["tenant-example"], prior={"tenant-gone": gone})
+        self.assertEqual(list(cm["data"]), ["tenant-example"])
+
+    def test_a_namespace_that_still_exists_keeps_its_key(self):
+        kept = json.dumps(c.evaluate(self.row("tenant-kept"), None, self.NOW, ALLOW, spender(1.0)))
+        cm = self.run_reconcile([self.row("tenant-example")], ["tenant-example", "tenant-kept"], prior={"tenant-kept": kept})
+        self.assertIn("tenant-kept", cm["data"])
+
+
 class Showback(unittest.TestCase):
     """The read path against the fake showback 0.4.0 (auth + exact query)."""
     TOKEN, USER = "tok-reaper", "system:serviceaccount:krateo-system:trial-reaper"
