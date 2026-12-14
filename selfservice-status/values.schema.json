@@ -4,6 +4,13 @@
   "additionalProperties": false,
   "properties": {
     "global": {"type": "object", "additionalProperties": true},
+    "childAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "default": false, "description": "Add the childAccess stage that status.childAccess is projected from."}
+      }
+    },
     "platformNamespace": {
       "type": "string",
       "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",

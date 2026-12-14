@@ -590,6 +590,11 @@ stringData:
 {{-   range $k := keys $creditView | sortAlpha -}}{{- $tt = printf "%s  %s: %q\n" $tt $k (get $creditView $k) -}}{{- end -}}
 {{-   $manifests = $tt -}}
 {{- end -}}
+{{/* Child access (docs/child-access.md): the read-only identity showback-reader and its token Secret, seeded in the
+     child. Plain RBAC kinds and a Secret, so they apply before any helm[] entry. Off (default) => nothing added. */}}
+{{- if .Values.childAccess.enabled -}}
+{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.childAccessManifests" (list . $childNs)) -}}
+{{- end -}}
 {{/* Child-side LLM broker key. The RAW per-tenant client key, seeded INSIDE the
      virtual cluster as an Opaque Secret (data key `apiKey`) that the child's model-configs
      ModelConfigs reference via agentgateway.modelRoute.apiKeySecret. The child admin is the
@@ -765,6 +770,21 @@ adminTokenSecret:
 {{-   $_ := set $fromHost "secrets" (dict "enabled" true "mappings" (dict "byName" (dict (printf "/%s" $pullHostSecret) (printf "%s/%s" $childNs $pullSecret)))) -}}
 {{-   $_ := set $sync "fromHost" $fromHost -}}
 {{-   $_ := set $spec "sync" $sync -}}
+{{- end -}}
+{{/* Child access: the parent reaches the child's API through its Service, <cluster>.<namespace>.svc. vcluster 0.36's serving
+     certificate carries the Service name and <name>.<namespace> but not the .svc form (pkg/server/cert/cert.go @v0.36.4), so the
+     host the kubeconfig names (child-access.yaml) is added through controlPlane.proxy.extraSANs. */}}
+{{- if .Values.childAccess.enabled -}}
+{{-   $accessHost := printf "%s.%s.svc" (include "selfservice-krateo.clusterName" .) .Release.Namespace -}}
+{{-   $cp := $spec.controlPlane | default dict -}}
+{{-   $proxy := $cp.proxy | default dict -}}
+{{-   $sans := $proxy.extraSANs | default list -}}
+{{-   if not (has $accessHost $sans) -}}
+{{-     $sans = append $sans $accessHost -}}
+{{-   end -}}
+{{-   $_ := set $proxy "extraSANs" $sans -}}
+{{-   $_ := set $cp "proxy" $proxy -}}
+{{-   $_ := set $spec "controlPlane" $cp -}}
 {{- end -}}
 {{/* Child sleep (childKrateo.sleep): passed straight through to the Vcluster CR's spec.sleep (loft/vcluster
      0.36 `sleep`). Unset (default) renders no `sleep` key, so an existing tenant's CR is unchanged. */}}

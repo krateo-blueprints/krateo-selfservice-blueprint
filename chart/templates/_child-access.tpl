@@ -1,0 +1,161 @@
+{{/*
+Child access (docs/child-access.md): a read-only identity inside the child and a kubeconfig for it on the
+parent, for whatever reads the child from the parent. Everything here is behind childAccess.enabled
+(default false): with it off, no helper below is called and every rendered byte is what it was before.
+
+What the contract promises (the vcluster mechanics stay in this chart):
+  - in the child: ServiceAccount showback-reader in the child's krateo-system, a ClusterRole and a
+    ClusterRoleBinding of the same name, and a long-lived service-account token Secret, all seeded in the
+    init manifests (vcluster.yaml);
+  - on the parent, in the composition's own namespace: a Secret <cluster>-child-access with the key
+    kubeconfig (child-access.yaml);
+  - on the composition: status.childAccess {version, secretRef, identity, observedAt}, read from the
+    state ConfigMap <cluster>-child-access-state through the selfservice-status RESTAction.
+
+How the token reaches the parent with no Job and no credential in the CR: the child's token Secret carries
+vcluster's force-sync annotation, so the syncer (which runs in the host namespace, out of the tenant's
+reach) copies it to a host Secret, converting its type to Opaque. The chart reads that copy with a lookup
+and writes the kubeconfig Secret from it.
+*/}}
+
+{{/*
+The rotation and identity state, as JSON: (include "selfservice-krateo.childAccessState" .) | fromJson.
+  generation   names the child's token Secret (showback-reader-token-<generation>); a new one is a new
+               Secret, and vcluster deletes the old one when it leaves the init manifests, which also
+               invalidates the old token.
+  rotatedAt    when the generation last changed (RFC3339, UTC).
+  due          true when rotation.days have passed, or rotation.epoch moved: the generation steps once.
+It reads the state ConfigMap this release wrote, so it is stable between renders; with no ConfigMap (a first
+render, or a CI render with no cluster) the generation is 1.
+*/}}
+{{- define "selfservice-krateo.childAccessState" -}}
+{{- $ca := .Values.childAccess -}}
+{{- $days := int (($ca.rotation | default dict).days | default 90) -}}
+{{- $epoch := int (($ca.rotation | default dict).epoch | default 0) -}}
+{{- $cluster := include "selfservice-krateo.clusterName" . -}}
+{{- $now := dateInZone "2006-01-02T15:04:05Z" now "UTC" -}}
+{{- $gen := 1 -}}
+{{- $rotatedAt := $now -}}
+{{- $observedGen := 0 -}}
+{{- $observedAt := "" -}}
+{{- $stored := false -}}
+{{- with (lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-child-access-state" $cluster)) -}}
+{{-   $d := .data | default dict -}}
+{{-   if $d.generation -}}
+{{-     $stored = true -}}
+{{-     $gen = int $d.generation -}}
+{{-     $rotatedAt = $d.rotatedAt | default $now -}}
+{{-     $observedGen = int ($d.observedGeneration | default 0) -}}
+{{-     $observedAt = $d.observedAt | default "" -}}
+{{-     $age := sub (now | unixEpoch | int64) ((toDate "2006-01-02T15:04:05Z" $rotatedAt).Unix | int64) -}}
+{{-     if or (ge (int64 $age) (mul (int64 $days) 86400)) (ne (int ($d.epoch | default 0)) $epoch) -}}
+{{-       $gen = add1 $gen -}}
+{{-       $rotatedAt = $now -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- dict "generation" $gen "rotatedAt" $rotatedAt "epoch" $epoch "stored" $stored "observedGeneration" $observedGen "observedAt" $observedAt "now" $now "tokenName" (printf "showback-reader-token-%d" $gen) "secretName" (printf "%s-child-access" $cluster) "stateName" (printf "%s-child-access-state" $cluster) | toJson -}}
+{{- end -}}
+
+{{/*
+The kind -> resource plural the reader role needs. A MeterDefinition names a kind, an RBAC rule names a
+resource, and the chart cannot ask the child's API for the mapping, so it applies the Kubernetes default
+(lower case; es after s, x, z, ch, sh; ies after a consonant and y; s otherwise). A kind whose plural
+differs is listed in childAccess.pluralOverrides as "<group>/<Kind>": "<plural>".
+*/}}
+{{- define "selfservice-krateo.childAccessPlural" -}}
+{{- $root := index . 0 -}}
+{{- $group := index . 1 -}}
+{{- $kind := index . 2 -}}
+{{- $over := ($root.Values.childAccess.pluralOverrides | default dict) -}}
+{{- $l := lower $kind -}}
+{{- if hasKey $over (printf "%s/%s" $group $kind) -}}
+{{- index $over (printf "%s/%s" $group $kind) -}}
+{{- else if or (hasSuffix "s" $l) (hasSuffix "x" $l) (hasSuffix "z" $l) (hasSuffix "ch" $l) (hasSuffix "sh" $l) -}}
+{{- $l }}es
+{{- else if and (hasSuffix "y" $l) (not (regexMatch "[aeiou]y$" $l)) -}}
+{{- trimSuffix "y" $l }}ies
+{{- else -}}
+{{- $l }}s
+{{- end -}}
+{{- end -}}
+
+{{/*
+The extra read grants, as a YAML list of ClusterRole rules: one rule per API group, the resources sorted.
+They come from the MeterDefinition resources on the parent (showback.krateo.io/v1alpha1, cluster-scoped),
+read with a lookup, which is an empty list when the kind is not served (showback not installed) or has no
+object. Only a well-formed group and kind count; the core group's secrets and configmaps are never granted,
+whatever a MeterDefinition says; what the base rules already cover is not repeated.
+*/}}
+{{- define "selfservice-krateo.childAccessMeterRules" -}}
+{{- $byGroup := dict -}}
+{{- $base := dict "" (list "pods" "persistentvolumeclaims" "namespaces" "services") "metrics.k8s.io" (list "pods" "nodes") -}}
+{{- range (lookup "showback.krateo.io/v1alpha1" "MeterDefinition" "" "").items | default list -}}
+{{-   $res := ((.spec | default dict).match | default dict).resource | default dict -}}
+{{-   $g := $res.group | default "" | toString -}}
+{{-   $k := $res.kind | default "" | toString -}}
+{{-   if and (regexMatch "^[A-Za-z][A-Za-z0-9]*$" $k) (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$|^$" $g) (ne $g "composition.krateo.io") -}}
+{{-     $r := include "selfservice-krateo.childAccessPlural" (list $ $g $k) -}}
+{{-     if not (and (eq $g "") (has $r (list "secrets" "configmaps"))) -}}
+{{-       if not (has $r (index $base $g | default list)) -}}
+{{-         $_ := set $byGroup $g (append (index $byGroup $g | default list) $r | uniq | sortAlpha) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $rules := list -}}
+{{- range $g := keys $byGroup | sortAlpha -}}
+{{-   $rules = append $rules (dict "apiGroups" (list $g) "resources" (index $byGroup $g) "verbs" (list "get" "list" "watch")) -}}
+{{- end -}}
+{{- $rules | toYaml -}}
+{{- end -}}
+
+{{/*
+The child's objects, YAML documents for the init manifests: (include "selfservice-krateo.childAccessManifests" (list . <child namespace>)).
+*/}}
+{{- define "selfservice-krateo.childAccessManifests" -}}
+{{- $root := index . 0 -}}
+{{- $ns := index . 1 -}}
+{{- $st := include "selfservice-krateo.childAccessState" $root | fromJson -}}
+{{- $extra := include "selfservice-krateo.childAccessMeterRules" $root | fromYamlArray -}}
+{{- $rules := concat (list
+      (dict "apiGroups" (list "") "resources" (list "pods" "persistentvolumeclaims" "namespaces" "services") "verbs" (list "get" "list" "watch"))
+      (dict "apiGroups" (list "composition.krateo.io") "resources" (list "*") "verbs" (list "get" "list" "watch"))
+      (dict "apiGroups" (list "metrics.k8s.io") "resources" (list "pods" "nodes") "verbs" (list "get" "list" "watch")))
+    $extra -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: showback-reader
+  namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-reader
+rules:
+{{ toYaml $rules }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: showback-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: showback-reader
+subjects:
+  - kind: ServiceAccount
+    name: showback-reader
+    namespace: {{ $ns }}
+---
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata:
+  name: {{ $st.tokenName }}
+  namespace: {{ $ns }}
+  annotations:
+    kubernetes.io/service-account.name: showback-reader
+    vcluster.loft.sh/force-sync: "true"
+{{- end -}}

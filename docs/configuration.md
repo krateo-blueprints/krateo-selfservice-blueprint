@@ -317,6 +317,16 @@ the objects rendered: [per-tenant log shipper](log-shipper.md).
 |---|---|---|
 | `logShipper.compositionVersion` | `v0-1-43` | served version of the `OtelCollectorDaemonset` composition (`composition.krateo.io/<version>`) the shipper is created from. Platform-owned: a resource that sets it is refused. |
 
+## Child access
+
+| Value | Default | Meaning |
+|---|---|---|
+| `childAccess.enabled` | `false` | the read-only identity in each child, the kubeconfig Secret for it on the parent and `status.childAccess` (docs/child-access.md). Off renders nothing. Platform-owned: a resource that sets `childAccess` is refused. |
+| `childAccess.rotation.days` | `90` | the child's token Secret and the parent Secret are re-created after this many days |
+| `childAccess.rotation.epoch` | `0` | raise it to rotate at once |
+| `childAccess.collector.serviceAccount.{name,namespace}` | `cmp-usage-collector`, `krateo-system` | the only principal the parent Secret's Role admits |
+| `childAccess.pluralOverrides` | `{}` | resource plural for a MeterDefinition kind whose plural is not the Kubernetes default, keyed `<group>/<Kind>` |
+
 ## Telemetry gateway
 
 A child can forward its metrics to the parent's telemetry gateway (the Service `krateo-otel-gateway` in

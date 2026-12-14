@@ -1,0 +1,111 @@
+{{/*
+Child access, parent side (docs/child-access.md; helpers in _child-access.tpl). Renders nothing unless
+childAccess.enabled.
+
+  - Secret <cluster>-child-access, key kubeconfig: server, CA and token of the child's showback-reader.
+    Built from the host copy of the child's token Secret (see _child-access.tpl). If that copy is not
+    there (a child that has not synced it yet, a tenant deleting the child's token Secret), the Secret is
+    re-rendered from its own current content, so a transient gap never withdraws the credential.
+  - ConfigMap <cluster>-child-access-state: no secret material. The rotation state, and what the
+    selfservice-status RESTAction projects into status.childAccess.
+  - Role + RoleBinding: get on exactly that one Secret, for the collector's ServiceAccount only. The tenant
+    roles (tenant-access) hold no Secret verb in a host namespace, and this chart grants them none.
+
+The server is the child's in-cluster Service, <cluster>.<namespace>.svc:443, which a parent workload
+reaches without leaving the cluster; vcluster.yaml adds that host to the serving certificate's names.
+*/}}
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{- if .Values.childAccess.enabled }}
+{{- $cluster := include "selfservice-krateo.clusterName" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $st := include "selfservice-krateo.childAccessState" . | fromJson -}}
+{{- /* Collection read, filtered here: a named read would be granted the full verb set by the chart inspector. */ -}}
+{{- $src := dict -}}
+{{- range (lookup "v1" "Secret" $ns "").items | default list -}}
+{{-   $a := .metadata.annotations | default dict -}}
+{{-   if and (eq (index $a "vcluster.loft.sh/object-name" | default "") $st.tokenName) (eq (index $a "vcluster.loft.sh/object-namespace" | default "") $.Values.childKrateo.namespace) (eq (index (.metadata.labels | default dict) "vcluster.loft.sh/managed-by" | default "") $cluster) (index (.data | default dict) "token") (index (.data | default dict) "ca.crt") -}}
+{{-     $src = . -}}
+{{-   end -}}
+{{- end -}}
+{{- $kubeconfig := "" -}}
+{{- if $src -}}
+{{-   $kubeconfig = dict "apiVersion" "v1" "kind" "Config" "current-context" "showback-reader"
+        "clusters" (list (dict "name" "child" "cluster" (dict "server" (printf "https://%s.%s.svc:443" $cluster $ns) "certificate-authority-data" (index $src.data "ca.crt"))))
+        "users" (list (dict "name" "showback-reader" "user" (dict "token" (index $src.data "token" | b64dec))))
+        "contexts" (list (dict "name" "showback-reader" "context" (dict "cluster" "child" "user" "showback-reader"))) | toYaml | b64enc -}}
+{{- else -}}
+{{-   with (lookup "v1" "Secret" $ns "").items -}}
+{{-     range . -}}
+{{-       if and (eq .metadata.name $st.secretName) (index (.data | default dict) "kubeconfig") -}}{{- $kubeconfig = index .data "kubeconfig" -}}{{- end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $observedGen := $st.observedGeneration -}}
+{{- $observedAt := $st.observedAt -}}
+{{- if $src -}}
+{{-   if ne (int $st.observedGeneration) (int $st.generation) -}}
+{{-     $observedGen = $st.generation -}}
+{{-     $observedAt = $st.now -}}
+{{-   end -}}
+{{- end }}
+{{- if $kubeconfig }}
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: {{ $st.secretName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  kubeconfig: {{ $kubeconfig }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $st.secretName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{{ $st.secretName | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $st.secretName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $st.secretName }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.childAccess.collector.serviceAccount.name | quote }}
+    namespace: {{ .Values.childAccess.collector.serviceAccount.namespace | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $st.stateName }}
+  namespace: {{ $ns }}
+  labels:
+    krateo.io/child-access: "true"
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  version: v1
+  identity: showback-reader
+  secretName: {{ $st.secretName | quote }}
+  secretKey: kubeconfig
+  generation: {{ $st.generation | quote }}
+  rotatedAt: {{ $st.rotatedAt | quote }}
+  epoch: {{ $st.epoch | quote }}
+  observedGeneration: {{ $observedGen | quote }}
+  observedAt: {{ $observedAt | quote }}
+{{- end }}
+{{- end }}

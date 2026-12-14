@@ -1,0 +1,70 @@
+# Rotation (childAccess.rotation): the generation names the child's token Secret, so a new generation is a new Secret in the
+# child (vcluster deletes the old one once it leaves the init manifests) and a new copy on the parent. The state ConfigMap
+# says generation 3, last rotated in 2999 (so not due by age), last installed at 2026-12-01T00:00:00Z.
+# The state was computed for epoch 0; the value is now 1.
+suite: child access rotation, raising the epoch rotates at once
+chart:
+  version: 0.0.0
+templates:
+  - templates/vcluster.yaml
+  - templates/child-access.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childKrateo.platformStatus.enabled: false
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childAccess.enabled: true
+  childAccess.rotation.epoch: 1
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Secret": {gvr: {version: "v1", resource: "secrets"}, namespaced: true}
+    "showback.krateo.io/v1alpha1/MeterDefinition":
+      gvr: {group: showback.krateo.io, version: v1alpha1, resource: meterdefinitions}
+      namespaced: false
+  objects:
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - apiVersion: showback.krateo.io/v1alpha1
+      kind: MeterDefinition
+      metadata: {name: pods}
+      spec: {metric: pod.count, unit: count, match: {resource: {group: "", kind: Pod}}, quantity: {path: status.size}}
+    - apiVersion: v1
+      kind: Secret
+      metadata:
+        name: dev-synced-token-3
+        namespace: tenant-acme
+        labels: {vcluster.loft.sh/managed-by: dev}
+        annotations: {vcluster.loft.sh/object-name: showback-reader-token-3, vcluster.loft.sh/object-namespace: krateo-system}
+      data: {token: b2xkLXRva2Vu, ca.crt: Y2EtZGF0YQ==}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: dev-child-access, namespace: tenant-acme}
+      data: {kubeconfig: b2xkLWNyZWRlbnRpYWw=}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: dev-child-access-state, namespace: tenant-acme}
+      data: {version: v1, identity: showback-reader, secretName: dev-child-access, secretKey: kubeconfig, generation: "3", rotatedAt: "2999-01-01T00:00:00Z", epoch: "0", observedGeneration: "3", observedAt: "2026-12-01T00:00:00Z"}
+tests:
+  - it: steps the generation although the age is not due
+    template: templates/vcluster.yaml
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: showback-reader-token-4\n'}
+  - it: records the new epoch and keeps the old credential until the new copy exists
+    template: templates/child-access.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal: {path: data.generation, value: "4"}
+      - equal: {path: data.epoch, value: "1"}
+      - equal: {path: data.observedGeneration, value: "3"}
+      - equal: {path: data.observedAt, value: "2026-12-01T00:00:00Z"}
+  - it: keeps the parent Secret as it was until the new copy exists
+    template: templates/child-access.yaml
+    documentSelector: {path: kind, value: Secret}
+    asserts:
+      - equal: {path: data.kubeconfig, value: b2xkLWNyZWRlbnRpYWw=}

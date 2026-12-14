@@ -5,3 +5,7 @@ vclusterCompositionVersion: v0-36-0
 # The inner namespace of the child whose pods' app.kubernetes.io/version labels become status.childPlatform.versions
 # (the namespace the child installer installs the platform components into).
 platformNamespace: krateo-system
+# Child access (docs/child-access.md). On, the RESTAction gains the childAccess stage that status.childAccess is
+# projected from. Off (default): the action is exactly what it was. Set together with selfservice-krateo's childAccess.enabled.
+childAccess:
+  enabled: false

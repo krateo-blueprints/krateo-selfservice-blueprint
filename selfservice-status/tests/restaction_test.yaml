@@ -149,3 +149,16 @@ tests:
     asserts:
       - matchRegex: {path: 'spec.api[3].filter', pattern: 'innerns == "platform-x"'}
       - notMatchRegex: {path: 'spec.api[3].filter', pattern: 'innerns == "krateo-system"'}
+
+  - it: childAccess on adds one stage, reading the state ConfigMap in the composition's namespace
+    set:
+      childAccess.enabled: true
+    asserts:
+      - lengthEqual: {path: spec.api, count: 5}
+      - equal: {path: 'spec.api[4].name', value: childAccess}
+      - matchRegex:
+          path: 'spec.api[4].path'
+          pattern: '^\$\{ "/api/v1/namespaces/" \+ \(\.compositionNamespace // ""\) \+ "/configmaps\?labelSelector=krateo\.io%2Fchild-access%3Dtrue%2Ckrateo\.io%2Fcomposition-id%3D" \+ \(\.compositionId // ""\) \}$'
+      - equal: {path: 'spec.api[4].continueOnError', value: true}
+      - equal: {path: 'spec.api[4].errorKey', value: childAccessError}
+      - notExists: {path: 'spec.api[4].endpointRef'}
