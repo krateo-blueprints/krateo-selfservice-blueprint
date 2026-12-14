@@ -2,6 +2,7 @@
 Expand the name of the chart.
 */}}
 {{- define "selfservice-krateo.name" -}}
+{{- include "selfservice-krateo.applyProfile" . -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
@@ -9,6 +10,7 @@ Expand the name of the chart.
 Fully qualified app name, capped at 63 chars.
 */}}
 {{- define "selfservice-krateo.fullname" -}}
+{{- include "selfservice-krateo.applyProfile" . -}}
 {{- $name := default .Chart.Name .Values.nameOverride -}}
 {{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
@@ -102,12 +104,12 @@ mutates .Values in place and is idempotent, so file render order does not matter
    copy), namespace the broker namespace, data key from registry-pull-secret-key (default
    token), since a CR value would let a tenant name any Secret in the cluster.
 
-   Platform-owned fields (top level: vcluster, nameOverride, global; childKrateo: releaseName,
-   namespace, installer, openstack, authBasic, operators, exposure, nodes, ssoFederation chart/identityChart/keystoneImage, agents.registryPull
-   repo/username, agents.kagentSettle.image) are not handled here: the CRD refuses a CR that
-   sets them (x-kubernetes-validations in values.schema.json), so they always come from the
-   blueprint release's values.yaml.
-   childKrateo.telemetryGateway is platform-owned too, and handled below (platform key telemetry-gateway).
+   Platform-wide fields (top level: vcluster, nameOverride, logShipper, etcdSnapshots; childKrateo: releaseName,
+   namespace, installer, openstack, authBasic, operators, exposure, nodes, coreProvider, snowplow, gatedActions, ssoFederation chart/identityChart/keystoneImage, agents.registryPull
+   repo/username, agents.kagentSettle.image, serviceDesk.platform) are not handled here: they are the spec of the
+   ChildPlatformProfile `default`, merged into .Values by selfservice-krateo.applyProfile (_profile.tpl) before anything else, and
+   they are not in values.schema.json, so a composition cannot carry them.
+   childKrateo.telemetryGateway is platform-wide too (its `enabled` comes from the profile) and is handled below (platform key telemetry-gateway).
 
 2. childKrateo.agents.clientKey, when empty and agents are enabled, is generated: 48 random
    characters, kept in the host-namespace Secret <cluster>-llm-client and reused from there
@@ -117,6 +119,7 @@ mutates .Values in place and is idempotent, so file render order does not matter
 {{- define "selfservice-krateo.applyPlatform" -}}
 {{- $v := .Values -}}
 {{- if not (hasKey $v "_platformApplied") -}}
+{{-   include "selfservice-krateo.applyProfile" . -}}
 {{-   $ck := $v.childKrateo -}}
 {{-   $agents := $ck.agents -}}
 {{-   $onPlatform := include "selfservice-krateo.onPlatform" . -}}

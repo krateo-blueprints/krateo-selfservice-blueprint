@@ -55,6 +55,7 @@ tests:
       childKrateo.agents.enabled: true
       childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
       childKrateo.agents.clientKey: not-a-key
+    profile:
       childKrateo.installer.version: "0.3.800"
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
@@ -68,6 +69,7 @@ tests:
       childKrateo.agents.enabled: true
       childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
       childKrateo.agents.clientKey: not-a-key
+    profile:
       childKrateo.installer.version: "0.3.792"
     template: templates/vcluster.yaml
     asserts:
@@ -75,7 +77,7 @@ tests:
           errorPattern: 'childKrateo\.installer\.version 0\.3\.792 is below 0\.3\.800'
 
   - it: agents off, parent SSO on - no toolWriters and no guard, even at 0.3.792
-    set:
+    profile:
       childKrateo.installer.version: "0.3.792"
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}

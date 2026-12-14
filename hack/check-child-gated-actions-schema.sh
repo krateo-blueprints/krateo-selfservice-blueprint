@@ -7,8 +7,11 @@ set -euo pipefail
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 curl -fsSL https://raw.githubusercontent.com/krateo-platformops/installer/main/chart/values.schema.json -o "$tmp/schema.json"
-base=(--set instanceName=ci --set childAdmin.username=ci-admin --set childAdmin.password=render-only-placeholder --set childKrateo.gatedActions.enabled=true)
-helm template ci chart "${base[@]}" > "$tmp/audit.yaml"
-helm template ci chart "${base[@]}" --set 'childKrateo.gatedActions.entryValidationActions={Deny}' > "$tmp/deny.yaml"
-helm template ci chart "${base[@]}" --set 'childKrateo.gatedActions.entryValidationActions=null' > "$tmp/flip.yaml"
+. "$(dirname "$0")/lib-profile.sh"
+# gatedActions is platform-wide: it is set in the ChildPlatformProfile, the render reads it from there.
+base=(--set instanceName=ci --set childAdmin.username=ci-admin --set childAdmin.password=render-only-placeholder)
+on=(--set childKrateo.gatedActions.enabled=true)
+profile_chart "$tmp/audit" "${on[@]}";  helm template ci "$tmp/audit" "${base[@]}" > "$tmp/audit.yaml"
+profile_chart "$tmp/deny" "${on[@]}" --set 'childKrateo.gatedActions.entryValidationActions={Deny}';  helm template ci "$tmp/deny" "${base[@]}" > "$tmp/deny.yaml"
+profile_chart "$tmp/flip" "${on[@]}" --set 'childKrateo.gatedActions.entryValidationActions=null'; helm template ci "$tmp/flip" "${base[@]}" > "$tmp/flip.yaml"
 python3 -I "$(dirname "$0")/check-child-gated-actions-schema.py" "$tmp/schema.json" "$tmp/audit.yaml" "$tmp/deny.yaml" "$tmp/flip.yaml"

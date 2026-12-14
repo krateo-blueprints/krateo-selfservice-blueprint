@@ -10,6 +10,7 @@ chart:
 set:
   instanceName: dev
   childAdmin.username: a
+profile:
   childKrateo.platformStatus.enabled: true
 kubernetesProvider:
   scheme:

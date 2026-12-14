@@ -26,7 +26,7 @@ tests:
   - it: refuses to let a chart value weaken the floor below baseline
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
-    set:
+    profile:
       vcluster.policies.podSecurityStandard: privileged
     asserts:
       - equal: {path: spec.policies.podSecurityStandard, value: baseline}

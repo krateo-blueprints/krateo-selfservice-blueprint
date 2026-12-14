@@ -5,8 +5,10 @@
 set -euo pipefail
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+. "$(dirname "$0")/lib-profile.sh"
 
-ver="$(helm show values chart | python3 -I -c 'import sys,yaml;print(yaml.safe_load(sys.stdin)["childKrateo"]["installer"]["version"])')"
+# The pin lives in the ChildPlatformProfile (child-platform-profile/values.yaml), not in the blueprint's values.
+ver="$(profile_value childKrateo.installer.version)"
 echo "child installer pin: $ver"
 tok="$(curl -fsS "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
 auth=(-H "Authorization: Bearer $tok")
@@ -19,22 +21,27 @@ tar -xzf "$tmp/installer.tgz" -C "$tmp/installer"
 schema="$tmp/installer/installer/values.schema.json"
 
 base=(--set instanceName=ci --set childAdmin.username=ci-admin --set childAdmin.password=render-only-placeholder)
-render() { # name, extra helm args...
+# render NAME [profile args ...] [-- chart args ...]: the profile args are --set on child-platform-profile (a platform-wide
+# key), the chart args --set on the blueprint (a tenant key).
+render() {
   local name="$1"; shift
-  helm template ci chart "${base[@]}" "$@" > "$tmp/$name.yaml"
+  local pargs=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do pargs+=("$1"); shift; done
+  [ $# -gt 0 ] && shift
+  profile_chart "$tmp/chart-$name" ${pargs[@]+"${pargs[@]}"}
+  helm template ci "$tmp/chart-$name" "${base[@]}" "$@" > "$tmp/$name.yaml"
 }
 render default
-render agents --set childKrateo.features.coreAgents=true --set childKrateo.features.specialistAgents=true \
+render agents -- --set childKrateo.features.coreAgents=true --set childKrateo.features.specialistAgents=true \
   --set childKrateo.agents.enabled=true --set childKrateo.vertexAI.enabled=true \
   --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test --set childKrateo.agents.clientKey=render-only-placeholder
 # Agents on with the tenant edge: adds features.agentGateway, componentValues.agentgateway-policies (llm, cors)
 # and the frontend's AUTOPILOT_API_BASE_URL.
-render agents-ingress --set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test \
+render agents-ingress -- --set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test \
   --set childKrateo.agents.clientKey=render-only-placeholder --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
-render ingress --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
-render no-sso --set childKrateo.ssoFederation.enabled=false
-render rollout --set childKrateo.blueprintRollout.enabled=true
-render service-desk --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only
+render ingress -- --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
+render no-sso -- --set childKrateo.ssoFederation.enabled=false
+render rollout --set childKrateo.blueprintRollout.enabled=true --
+render service-desk -- --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only
 
 python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$schema" "$tmp"/*.yaml
-python3 -I "$(dirname "$0")/check-child-eso-pin.py" "$tmp/installer/installer" chart/values.yaml
+python3 -I "$(dirname "$0")/check-child-eso-pin.py" "$tmp/installer/installer" child-platform-profile/values.yaml

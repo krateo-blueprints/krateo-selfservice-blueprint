@@ -92,6 +92,7 @@ set:
   instanceName: "dev"
   childAdmin.username: "a"
   childAdmin.password: "not-a-credential"
+profile:
   logShipper.compositionVersion: "0.1.43"
 kubernetesProvider:
   scheme:
@@ -117,9 +118,9 @@ kubernetesProvider:
       kind: Namespace
       metadata: {name: krateo-tenant-logs}
 tests:
-  - it: refuses a version that is not v<major>-<minor>-<patch> (the schema)
+  - it: refuses a version that is not v<major>-<minor>-<patch> (the template; the profile schema refuses it earlier)
     asserts:
-      - failedTemplate: {errorPattern: 'compositionVersion.*does not match pattern'}
+      - failedTemplate: {errorPattern: 'compositionVersion must look like v0-1-43'}
 
 ---
 suite: log shipper on, namespace missing (networkpolicy.yaml)
@@ -213,6 +214,7 @@ set:
   instanceName: "dev"
   childAdmin.username: "a"
   childAdmin.password: "not-a-credential"
+profile:
   logShipper.compositionVersion: "0.1.43"
 kubernetesProvider:
   scheme:
@@ -238,9 +240,9 @@ kubernetesProvider:
       kind: Namespace
       metadata: {name: krateo-tenant-logs}
 tests:
-  - it: refuses a version that is not v<major>-<minor>-<patch> (the schema)
+  - it: refuses a version that is not v<major>-<minor>-<patch> (the template; the profile schema refuses it earlier)
     asserts:
-      - failedTemplate: {errorPattern: 'compositionVersion.*does not match pattern'}
+      - failedTemplate: {errorPattern: 'compositionVersion must look like v0-1-43'}
 
 ---
 suite: log shipper host namespace

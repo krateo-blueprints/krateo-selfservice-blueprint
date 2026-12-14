@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - "chart/**"
+      - "child-platform-profile/**"
       - "examples/**"
       - "hack/crdgen*"
       - "hack/check-generated-crd.py"

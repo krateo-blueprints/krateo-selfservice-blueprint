@@ -1,0 +1,21 @@
+# A realistic tenant composition, mirroring a live child: etcd datastore, identity scope, the budget alert's gateway name
+# and the three authoring-agent gates.
+instanceName: acme
+childAdmin:
+  username: acme-admin
+  password: render-only-placeholder
+datastore: etcd
+openstackScope: identity
+childKrateo:
+  agents:
+    budgetAlert:
+      gatewayServiceNames:
+        - krateo-gateway
+    builderGate:
+      instances:
+        - name: portal-builder
+          builders: [portal-builder]
+        - name: blueprint-builder
+          builders: [blueprint-builder]
+        - name: controller-builder
+          builders: [controller-builder]

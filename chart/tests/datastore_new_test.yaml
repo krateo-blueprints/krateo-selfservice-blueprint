@@ -31,7 +31,8 @@ tests:
     asserts:
       - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: false}
   - it: a CR value can't turn etcd on behind the decision
-    set: {datastore: sqlite, vcluster.controlPlane.backingStore.etcd.deploy.enabled: true}
+    set: {datastore: sqlite}
+    profile: {vcluster.controlPlane.backingStore.etcd.deploy.enabled: true}
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: false}

@@ -10,9 +10,10 @@ release:
   namespace: tenant-acme
 set:
   instanceName: dev
-  childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: not-a-credential
+profile:
+  childKrateo.platformStatus.enabled: false
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet":

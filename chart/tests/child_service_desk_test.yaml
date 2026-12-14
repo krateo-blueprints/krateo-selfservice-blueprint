@@ -89,6 +89,7 @@ tests:
     set:
       childKrateo.serviceDesk.enabled: true
       childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+    profile:
       childKrateo.serviceDesk.platform.queueFieldId: 32426575559324
     documentSelector: {path: kind, value: Vcluster}
     asserts:
@@ -119,9 +120,10 @@ tests:
 
   - it: refuses a platform prefix that pushes the namespace past 63 characters
     set:
-      childKrateo.serviceDesk.platform.namespacePrefix: a-very-long-platform-prefix-that-pushes-the-name-past-the-limit-
       childKrateo.serviceDesk.enabled: true
       childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+    profile:
+      childKrateo.serviceDesk.platform.namespacePrefix: a-very-long-platform-prefix-that-pushes-the-name-past-the-limit-
     asserts:
       - failedTemplate:
           errorPattern: "at most 63 characters"
@@ -142,15 +144,6 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "requesterGroups"
-
-  - it: the schema refuses a base URL with a path
-    set:
-      childKrateo.serviceDesk.enabled: true
-      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
-      childKrateo.serviceDesk.platform.baseUrl: https://krateo.zendesk.com/api
-    asserts:
-      - failedTemplate:
-          errorPattern: "baseUrl"
 
   - it: the schema refuses an unknown key
     set:

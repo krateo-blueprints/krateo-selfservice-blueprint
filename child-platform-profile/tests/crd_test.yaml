@@ -1,0 +1,23 @@
+# The ChildPlatformProfile CRD: cluster-scoped, v1alpha1, the spec schema generated from values.schema.json
+# (hack/gen-child-platform-profile-crd.py is checked in CI), no `global` in the spec.
+suite: the ChildPlatformProfile CRD
+templates:
+  - templates/crd.yaml
+tests:
+  - it: is a cluster-scoped selfservice.krateo.io CRD named for the profile
+    asserts:
+      - isKind: {of: CustomResourceDefinition}
+      - equal: {path: metadata.name, value: childplatformprofiles.selfservice.krateo.io}
+      - equal: {path: spec.group, value: selfservice.krateo.io}
+      - equal: {path: spec.scope, value: Cluster}
+      - equal: {path: spec.names.kind, value: ChildPlatformProfile}
+      - equal: {path: "spec.versions[0].name", value: v1alpha1}
+      - equal: {path: "spec.versions[0].served", value: true}
+      - equal: {path: "spec.versions[0].storage", value: true}
+
+  - it: has a spec schema that mirrors the values, childAccess included, and no global
+    asserts:
+      - exists: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.childKrateo.properties.gatedActions"}
+      - exists: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.vcluster"}
+      - exists: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.childAccess.properties.rotationDays"}
+      - notExists: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.global"}

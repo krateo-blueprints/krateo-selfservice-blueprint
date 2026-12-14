@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Rewrite the suites under <tests-dir> (a COPY) so each test carries a kubernetesProvider with the ChildPlatformProfile.
+
+usage: unittest-chart-profile.py <profile-cr.yaml> <tests-dir>
+The default profile is the `default` CR rendered by the child-platform-profile chart. A `profile:` map at suite or test level
+(dotted paths, like `set:`; the value __unset__ removes the key) is applied over it for that test; `profile: absent` at test level
+leaves the profile out of the cluster; the key is removed, helm-unittest does not know it. A suite's own
+kubernetesProvider is kept: a test-level provider adds to the suite-level one, so the profile goes at test level only.
+"""
+import copy, glob, sys, yaml
+
+cr_file, tests_dir = sys.argv[1], sys.argv[2]
+default = yaml.safe_load(open(cr_file))
+assert default["kind"] == "ChildPlatformProfile" and default["metadata"]["name"] == "default"
+# Once a provider exists every list `lookup` must name its kind, so the kinds the chart lists with no cluster object are
+# registered too (an unregistered kind is an error, a registered empty one is what a plain render sees).
+SCHEME = {
+    "selfservice.krateo.io/v1alpha1/ChildPlatformProfile": {
+        "gvr": {"group": "selfservice.krateo.io", "version": "v1alpha1", "resource": "childplatformprofiles"}, "namespaced": False},
+    "apps/v1/StatefulSet": {"gvr": {"group": "apps", "version": "v1", "resource": "statefulsets"}, "namespaced": True},
+    "v1/ConfigMap": {"gvr": {"version": "v1", "resource": "configmaps"}, "namespaced": True},
+    "v1/Secret": {"gvr": {"version": "v1", "resource": "secrets"}, "namespaced": True},
+    "v1/Namespace": {"gvr": {"version": "v1", "resource": "namespaces"}, "namespaced": False},
+}
+
+
+# The fake lists only the kinds it holds, so each registered kind gets one object the chart never asks for.
+PLACEHOLDERS = [
+    {"apiVersion": "apps/v1", "kind": "StatefulSet", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
+    {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
+    {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
+    {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "placeholder"}},
+]
+
+
+UNSET = "__unset__"  # as a value: remove the key (a profile that lacks it)
+
+
+def apply(spec, overrides):
+    for path, val in (overrides or {}).items():
+        node, parts = spec, path.split(".")
+        for p in parts[:-1]:
+            node = node.setdefault(p, {})
+        if val == UNSET:
+            node.pop(parts[-1], None)
+        else:
+            node[parts[-1]] = copy.deepcopy(val)
+
+
+def floats(x):
+    """The fake cluster cannot deep-copy a Go int; an API server's JSON numbers reach `lookup` as numbers all the same. Write them as floats."""
+    if isinstance(x, bool):
+        return x
+    if isinstance(x, int):
+        return float(x)
+    if isinstance(x, dict):
+        return {k: floats(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [floats(v) for v in x]
+    return x
+
+
+n_tests = 0
+for f in sorted(glob.glob(tests_dir + "/*.yaml")):
+    docs = list(yaml.safe_load_all(open(f)))
+    for suite in docs:
+        suite_over = suite.pop("profile", None)
+        # The scheme is read from the suite level (a test-level scheme is ignored), the objects add up across levels.
+        suite.setdefault("kubernetesProvider", {}).setdefault("scheme", {}).update(SCHEME)
+        for t in suite.get("tests", []):
+            cr = copy.deepcopy(default)
+            apply(cr["spec"], suite_over)
+            test_over = t.pop("profile", None)
+            absent = test_over == "absent"  # no ChildPlatformProfile in the cluster at all
+            apply(cr["spec"], None if absent else test_over)
+            prov = t.setdefault("kubernetesProvider", {})
+            objs = prov.setdefault("objects", [])
+            have = {(o.get("kind"), o.get("metadata", {}).get("name")) for o in objs}
+            if not absent:
+                objs.append(floats(cr))
+            # Only when the suite holds no object of the kind: one more would be harmless but is noise.
+            kinds = {o.get("kind") for o in objs} | {o.get("kind") for o in suite["kubernetesProvider"].get("objects", [])}
+            objs.extend(copy.deepcopy(o) for o in PLACEHOLDERS if o["kind"] not in kinds)
+            n_tests += 1
+    yaml.safe_dump_all(docs, open(f, "w"), sort_keys=False, width=10**6, allow_unicode=True)
+print(f"profile stubbed into {n_tests} tests")

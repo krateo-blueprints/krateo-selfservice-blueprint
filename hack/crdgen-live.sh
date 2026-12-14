@@ -9,8 +9,10 @@
 #   1. builds core-provider's own generator at the pinned tag (below) and writes the CRD for the WORKING-TREE chart;
 #   2. compares that CRD with the schema (hack/check-generated-crd.py): no property, CEL rule, junctor or bound
 #      dropped, no default under a forbidden property, no enforcement-losing generator warning;
-#   3. applies it and sends the CRs of hack/crdgen-cases.py: tenant-shaped CRs are admitted, every platform-owned key
-#      (all `!has(self.X)` rules, found in the schema) is refused with its own message;
+#   3. applies it and sends the CRs of hack/crdgen-cases.py: tenant-shaped CRs are admitted, including a blank portal form
+#      (every array [] and object {}) and a stale form that still carries a key of the ChildPlatformProfile (admitted, and
+#      the key PRUNED: the composition CRD carries tenant inputs only); a key forbidden by a `!has(self.X)` rule, if one is
+#      ever added, is refused with its own message;
 #   4. planted controls, each of which must FAIL: a schema default under a forbidden property (the static check and
 #      the API server both), and a typed junctor branch and an if/then/else (the static check).
 #
@@ -91,12 +93,28 @@ static() { python3 -I "$HACK/check-generated-crd.py" "$2" "$WORK/$1/crd.yaml" "$
 # admit NAME SCHEMA: apply the CRD and send every case. Prints FAIL lines; returns non-zero on any FAIL.
 admit() {
   local name="$1" schema="$2" crd="$WORK/$1/crd.yaml" dir="$WORK/$1/cases" pass=0 fail=0 kind file label message out crdname
-  python3 -I "$HACK/crdgen-cases.py" "$schema" "$crd" "$dir" "$ROOT"/examples/tenant-krateo/*.yaml
+  PROFILE_SCHEMA="$ROOT/child-platform-profile/values.schema.json" python3 -I "$HACK/crdgen-cases.py" "$schema" "$crd" "$dir" "$ROOT"/examples/tenant-krateo/*.yaml
   crdname="$(python3 -I -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["metadata"]["name"])' "$crd")"
   kubectl delete crd "$crdname" --ignore-not-found --wait=true >/dev/null
   kubectl apply -f "$crd" >/dev/null
   kubectl wait --for=condition=Established "crd/$crdname" --timeout=60s >/dev/null
   while IFS=$'\t' read -r kind file label message; do
+    if [ "$kind" = pruned ]; then
+      # A key the CRD does not carry: admitted (no strict field validation, as the portal's writes) and pruned from the stored object.
+      if out="$(kubectl create --dry-run=server --validate=false -o json -f "$dir/$file" 2>&1)"; then
+        if python3 -I -c '
+import json, sys
+o = json.load(sys.stdin).get("spec", {})
+for k in sys.argv[1].split("."):
+    if not isinstance(o, dict) or k not in o:
+        sys.exit(0)
+    o = o[k]
+sys.exit(1)' "$message" <<<"$out"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL  $label: admitted, but spec.$message was NOT pruned"; fi
+      else
+        fail=$((fail + 1)); echo "FAIL  $label: refused, expected admission with the key pruned"; echo "      $out"
+      fi
+      continue
+    fi
     if out="$(kubectl create --dry-run=server -f "$dir/$file" 2>&1)"; then
       if [ "$kind" = accept ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL  $label: ADMITTED, expected refusal"; fi
     elif [ "$kind" = refuse ]; then
@@ -124,30 +142,17 @@ log "planted control 1: a schema default under a forbidden property (must fail t
 # The generator takes defaults from values.yaml (a schema default with no values.yaml key is dropped), so the plant sets
 # both, as a real change to the chart would.
 python3 -I - "$SCHEMA" "$CHART/values.yaml" "$WORK/planted-default.json" "$WORK/planted-values.yaml" <<'P'
-import json, re, sys, yaml
+import json, sys, yaml
 s = json.load(open(sys.argv[1]))
 v = yaml.safe_load(open(sys.argv[2])) or {}
-def forbidden(n, path):
-    for r in n.get("x-kubernetes-validations", []) or []:
-        m = re.match(r"^\s*!has\(self\.(\w+)\)\s*$", r.get("rule", ""))
-        if m and path and n["properties"][m.group(1)].get("properties"):
-            return path + [m.group(1)]
-    for k, c in (n.get("properties") or {}).items():
-        r = forbidden(c, path + [k])
-        if r:
-            return r
-p = forbidden(s, [])
-node = s
-for k in p:
-    node = node["properties"][k]
-name, leaf = next((k, c) for k, c in node["properties"].items() if c.get("type") != "object")
-val = True if leaf.get("type") == "boolean" else (leaf.get("enum") or ["probe"])[0]
-leaf["default"] = val
-d = v
-for k in p:
-    d = d.setdefault(k, {})
-d[name] = val
-print("planted a default under " + ".".join(p) + "." + name, file=sys.stderr)
+# No `!has(self.X)` rule is left in the shipped schema (the platform-owned keys moved to the ChildPlatformProfile), so the plant adds
+# one, on childKrateo.vertexAI, and a default under it: the API server applies the default first, so the rule then refuses every CR.
+ck = s["properties"]["childKrateo"]
+ck["x-kubernetes-validations"] = (ck.get("x-kubernetes-validations") or []) + [
+    {"rule": "!has(self.vertexAI)", "message": "planted: childKrateo.vertexAI is forbidden"}]
+ck["properties"]["vertexAI"]["properties"]["enabled"]["default"] = False
+v.setdefault("childKrateo", {}).setdefault("vertexAI", {})["enabled"] = False
+print("planted a default under childKrateo.vertexAI, forbidden by a planted rule", file=sys.stderr)
 json.dump(s, open(sys.argv[3], "w"))
 yaml.safe_dump(v, open(sys.argv[4], "w"))
 P
@@ -211,6 +216,79 @@ if static planted-ifthen "$WORK/planted-ifthen.json" >"$WORK/pi.out" 2>&1; then
 fi
 sed 's/^/  /' "$WORK/pi.out"
 echo "planted control 3 failed as it should"
+
+log "the ChildPlatformProfile CRD (child-platform-profile): applied, the default CR admitted whole, invalid ones refused, and the blueprint's lookup reads it"
+PROFILE_DIR="$WORK/profile-chart"
+cp -R "$ROOT/child-platform-profile" "$PROFILE_DIR"
+sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' "$PROFILE_DIR/Chart.yaml" && rm -f "$PROFILE_DIR/Chart.yaml.bak"
+helm template p "$PROFILE_DIR" -s templates/crd.yaml >"$WORK/profile-crd.yaml"
+helm template p "$PROFILE_DIR" -s templates/profile.yaml >"$WORK/profile-cr.yaml"
+kubectl apply -f "$WORK/profile-crd.yaml" >/dev/null
+kubectl wait --for=condition=Established crd/childplatformprofiles.selfservice.krateo.io --timeout=60s >/dev/null
+# The default CR is admitted and comes back with every key it was sent: the CRD prunes unknown keys silently, so a CRD that is
+# missing part of the schema would lose settings without a word. Compare what the API server stored with the chart's values.
+kubectl apply -f "$WORK/profile-cr.yaml" >/dev/null || die "the default ChildPlatformProfile was refused by its own CRD"
+kubectl get childplatformprofile default -o json >"$WORK/profile-stored.json"
+python3 -I - "$PROFILE_DIR/values.yaml" "$WORK/profile-stored.json" <<'P'
+import json, sys, yaml
+want = yaml.safe_load(open(sys.argv[1])); want.pop("global", None)
+got = json.load(open(sys.argv[2]))["spec"]
+def lost(w, g, path):
+    if isinstance(w, dict):
+        for k, v in w.items():
+            if not isinstance(g, dict) or k not in g:
+                yield path + [k]
+            else:
+                yield from lost(v, g[k], path + [k])
+    elif isinstance(w, list) and isinstance(g, list):
+        for i, v in enumerate(w):
+            if i < len(g):
+                yield from lost(v, g[i], path + [str(i)])
+    elif w != g and not (isinstance(w, (int, float)) and isinstance(g, (int, float)) and w == g):
+        yield path + [f"(sent {w!r}, stored {g!r})"]
+miss = ["spec." + ".".join(p) for p in lost(want, got, [])]
+if miss:
+    print("FAIL  the API server stored less than the chart rendered:", *miss[:20], sep="\n  ")
+    sys.exit(1)
+print("the default profile is stored whole (%d top-level keys)" % len(want))
+P
+# Invalid profiles are refused by the CRD, each with the field it is about.
+refuse_profile() { # label, python snippet editing the spec `s`, text the refusal must carry
+  python3 -I - "$WORK/profile-cr.yaml" "$WORK/profile-bad.json" "$2" <<'P'
+import json, sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); s = d["spec"]
+exec(sys.argv[3])
+json.dump(d, open(sys.argv[2], "w"))
+P
+  if out="$(kubectl apply --dry-run=server -f "$WORK/profile-bad.json" 2>&1)"; then die "profile with $1 was ADMITTED"; fi
+  grep -qF -- "$3" <<<"$out" || die "profile with $1 was refused, but not about $3: $out"
+  echo "refused: $1"
+}
+refuse_profile "childAccess.rotationDays 0" 's["childAccess"]["rotationDays"] = 0' "rotationDays"
+refuse_profile "a log shipper version without v" 's["logShipper"]["compositionVersion"] = "0.1.43"' "compositionVersion"
+refuse_profile "an unknown exposure type" 's["childKrateo"]["exposure"]["type"] = "Nonsense"' "exposure"
+refuse_profile "gated entry modes Warn then Audit" 's["childKrateo"]["gatedActions"]["entryValidationActions"] = ["Warn", "Audit"]' "entryValidationActions"
+refuse_profile "an unpinned settle image" 's["childKrateo"]["agents"]["kagentSettle"]["image"] = "docker.io/alpine/k8s:latest"' "latest"
+
+# The blueprint reads it: with the profile in the cluster, `helm template --dry-run=server` (lookups answered by the API server)
+# renders the chart; with it deleted the same render fails with the profile message. Every other lookup is empty here, as on a
+# cluster with no platform ConfigMaps. The API server only answers the lookup: nothing is created.
+CHART_COPY="$WORK/blueprint-chart"
+cp -R "$CHART" "$CHART_COPY"
+sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' "$CHART_COPY/Chart.yaml" && rm -f "$CHART_COPY/Chart.yaml.bak"
+ARGS=(--set instanceName=acme --set childAdmin.username=a --set childAdmin.password=render-only)
+if helm template acme "$CHART_COPY" "${ARGS[@]}" --dry-run=server -s templates/vcluster.yaml >"$WORK/live-render.yaml" 2>"$WORK/live-render.err"; then
+  grep -q '^kind: Vcluster' "$WORK/live-render.yaml" || die "the live render produced no Vcluster"
+  echo "live lookup: the blueprint renders from the stored profile"
+else
+  cat "$WORK/live-render.err"; die "the blueprint did not render against the cluster that holds the profile"
+fi
+kubectl delete childplatformprofile default >/dev/null
+if helm template acme "$CHART_COPY" "${ARGS[@]}" --dry-run=server -s templates/vcluster.yaml >/dev/null 2>"$WORK/live-render-absent.err"; then
+  die "the blueprint rendered with no ChildPlatformProfile in the cluster"
+fi
+grep -qF 'the ChildPlatformProfile named "default"' "$WORK/live-render-absent.err" || { cat "$WORK/live-render-absent.err"; die "no profile: the render failed, but not with the profile message"; }
+echo "live lookup: with the profile deleted the render fails and names it"
 
 echo
 echo "crdgen-live: OK (generator core-provider $VERSION)"

@@ -56,7 +56,7 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `composition-images` | yes | `operators` |
 | `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
 | `contract-fixture-conforming`, `contract-fixture-bad-contract`, `contract-fixture-not-ready`, `contract-fixture-metered` (test fixtures for blueprint-contract and blueprint-sandbox conformance; a sandbox run pulls its chart anonymously, so these packages must be public) | yes, public (see below) | not indexed (channel none) |
-| `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
+| `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `child-platform-profile`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
 A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added
@@ -86,7 +86,7 @@ The `SelfServiceKrateo` CRD version is derived from the chart's own version, whi
 `templates/vcluster.yaml` emits `composition.krateo.io/v0-36-0` for the vcluster substrate
 independently.
 
-> The child installer version placeholder in `chart/values.yaml` is **not** rewritten by
+> The child installer version in `child-platform-profile/values.yaml` is **not** rewritten by
 > the release workflow. It must already point at a released installer version (≥ 0.3.25)
 > that honours `registerOnly`/`tier` before this blueprint can provision a working child.
 

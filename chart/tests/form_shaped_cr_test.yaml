@@ -1,0 +1,69 @@
+# A composition carries tenant inputs only. The portal builds its create form from values.schema.json and submits empty arrays and
+# empty objects for the fields it shows and the user leaves blank; before the ChildPlatformProfile the schema also held the platform
+# subtrees (childKrateo.gatedActions, installer, operators, ...), so the form submitted those too (gatedActions.actions: [] ...)
+# and the CRD refused every new child. The schema no longer has them.
+suite: a form-shaped composition validates against the tenant-only schema
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+tests:
+  - it: renders a CR shaped like the portal form, every blank field an empty array or object
+    set:
+      instanceName: acme
+      datastore: etcd
+      openstackScope: identity
+      childAdmin:
+        username: a
+        password: not-a-credential
+        displayName: ""
+      childKrateo:
+        features: {}
+        vertexAI: {}
+        agents:
+          budgetAlert:
+            gatewayServiceNames: []
+          builderGate:
+            instances: []
+          registryPull: {}
+          kagentSettle: {}
+        serviceDesk:
+          requesterGroups: []
+        sleep: {}
+        ingress: {}
+        ssoFederation: {}
+      tenantIsolation:
+        allowedNamespaces: []
+        podCIDRs: []
+        serviceCIDRs: []
+        nodeCIDRs: []
+        apiServerCIDRs: []
+        dnsCIDRs: []
+        nodeResolverCIDRs: []
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - isKind: {of: Vcluster}
+
+  - it: refuses a CR that still carries a platform subtree, the empty ones a stale form submits (the closed schema; the CRD prunes them)
+    set:
+      instanceName: acme
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+      childKrateo:
+        gatedActions:
+          actions: []
+          entryValidationActions: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "childKrateo"
+
+  - it: refuses each platform-wide key at the top level
+    set:
+      instanceName: acme
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+      etcdSnapshots: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: "etcdSnapshots"
