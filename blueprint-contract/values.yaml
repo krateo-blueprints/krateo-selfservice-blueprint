@@ -70,3 +70,9 @@ podIdentity:
     resource: compositiondefinitions
   validationActions:
     - Audit
+
+# The resource requests policy: every container of a workload rendered by a blueprint's composition should set
+# resources.requests.cpu and resources.requests.memory. Always Audit: it reports and blocks nothing, and has no action
+# value. Rendered only when record.enabled is true as well (same lookup as the pod identity policy above).
+resourceRequests:
+  enabled: true

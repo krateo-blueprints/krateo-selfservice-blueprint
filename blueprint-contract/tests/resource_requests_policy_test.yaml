@@ -1,0 +1,81 @@
+suite: blueprint-contract resource requests policy
+templates:
+  - templates/resource-requests-policy.yaml
+tests:
+  - it: renders one Kyverno ValidatingPolicy that only audits, with background scans on
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - isAPIVersion: {of: policies.kyverno.io/v1}
+      - equal: {path: metadata.name, value: krateo-blueprint-resource-requests}
+      - equal: {path: spec.validationActions, value: [Audit]}
+      - equal: {path: spec.failurePolicy, value: Ignore}
+      - equal: {path: spec.evaluation.background.enabled, value: true}
+      - equal: {path: spec.evaluation.admission.enabled, value: true}
+
+  - it: has no way to deny, whatever the other policies are set to
+    set:
+      podIdentity.validationActions: [Deny]
+      descriptor.validationActions: [Deny]
+      registration.validationActions: [Deny]
+    asserts:
+      - equal: {path: spec.validationActions, value: [Audit]}
+      - equal: {path: spec.failurePolicy, value: Ignore}
+
+  - it: renders nothing when it is off, or when there is no record to read
+    set:
+      resourceRequests.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: renders nothing with record.enabled=false (no grant to read CompositionDefinitions)
+    set:
+      record.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: matches CREATE and UPDATE of Deployments, StatefulSets, DaemonSets and Jobs only, that a composition rendered
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [apps]
+              apiVersions: ["*"]
+              operations: [CREATE, UPDATE]
+              resources: [deployments, statefulsets, daemonsets]
+            - apiGroups: [batch]
+              apiVersions: ["*"]
+              operations: [CREATE, UPDATE]
+              resources: [jobs]
+      - equal:
+          path: spec.matchConstraints.objectSelector
+          value:
+            matchExpressions:
+              - {key: krateo.io/composition-id, operator: Exists}
+
+  - it: judges only the Kinds of blueprints, and follows a relocated blueprint kind
+    set:
+      podIdentity.blueprints.apiVersion: v1
+      podIdentity.blueprints.resource: namespaces
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "kinds")].expression
+          pattern: "resource\\.List\\('v1', 'namespaces', ''\\)"
+      - matchRegex:
+          path: spec.variables[?(@.name == "kinds")].expression
+          pattern: "krateo\\.io/blueprint-contract.*== 'true'.*status\\.kind"
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "^!variables\\.isBlueprint \\|\\|"
+
+  - it: asks for cpu and memory requests on every container, and names its rule in the message
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "missing")].expression
+          pattern: "spec\\.template\\.spec\\.containers"
+      - matchRegex:
+          path: spec.variables[?(@.name == "missing")].expression
+          pattern: "requests.*cpu.*requests.*memory"
+      - matchRegex:
+          path: spec.validations[0].messageExpression
+          pattern: "^'blueprint-contract\\[resource-requests\\]: "

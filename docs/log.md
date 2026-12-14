@@ -11,6 +11,12 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-14 — blueprint contract: resource requests check (Audit only)
+
+- New `krateo-blueprint-resource-requests` policy in the blueprint-contract chart: every container of a blueprint's workload
+  should set `resources.requests.cpu` and `resources.requests.memory`. Audit only, with no Deny value; switched by
+  `resourceRequests.enabled`.
+
 ## 2026-12-13 — platform image index follows the platform's running images (BREAKING values change)
 
 - The platform entry of the image index guard is no longer checked against `status.chartImages.chartDigest` of a
