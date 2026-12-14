@@ -40,8 +40,6 @@ kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" -
 for f in "$root"/chart/ci/crds/*.yaml; do K apply -f "$f" >/dev/null; done
 K wait --for=condition=Established crd --all --timeout=120s >/dev/null
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
-# chart/ci declares a stand-in default StorageClass (no provisioner behind it) for the render gate; kind's own `standard` provisions volumes.
-K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 K create namespace "$ns" >/dev/null
 
 echo "STEP 1: render the child vcluster values from this chart"
@@ -63,6 +61,8 @@ PY
 pass "STEP 1: values rendered by the chart carry sync.fromHost.configMaps /tenant-credit -> krateo-system/tenant-credit"
 
 echo "STEP 2: install vcluster 0.36.0 with those values"
+# chart/ci declares a stand-in default StorageClass (no provisioner behind it) for the render gate (used above); kind's own `standard` provisions volumes.
+K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/values.yaml" --wait --timeout 4m \
   || die "vcluster did not install"
 K -n "$ns" wait --for=condition=Ready "pod/$name-0" --timeout=300s >/dev/null || die "vcluster pod not ready"
