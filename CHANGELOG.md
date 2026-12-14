@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- New, OFF by default: the platform delivers a short-lived GitHub token into each child's `github-provider-kog-config`. A new platform
+  chart `git-provider-token` (installed once on the parent; every identifier is a value with no default and the render names a missing
+  one) pulls a GitHub App's private key from Google Secret Manager with External Secrets Operator, mints a one-hour installation token
+  every 50 minutes (permissions `administration: write`, `metadata: read`) and serves **only the token** through a ClusterSecretStore usable
+  only from namespaces labelled `krateo.io/tenant=true`, whose ServiceAccount can `get` that one Secret and nothing else (not the key). Two
+  new `selfservice-platform` keys, `git-provider-token-store` and `git-provider-token-secret` (set together), make selfservice-krateo
+  render the ExternalSecret `<cluster>-git-provider` (`refreshInterval: 50m`) in the tenant's host namespace and add a
+  `sync.fromHost.secrets.mappings.byName` entry to `<childKrateo.namespace>/git-provider-credentials`, beside the registry-pull one. With
+  the keys unset the render is byte-identical. A ClusterGenerator was rejected: ESO reads the generator's private key from the referencing
+  ExternalSecret's namespace and a ClusterGenerator has no namespace restriction, so it would have copied the App's key into every
+  tenant namespace. Add `git-provider-token` to the platform installer's pins, with the values in its README. See docs/configuration.md.
 - New, OFF by default: the voice UI in every child. A new `ChildPlatformProfile` node `childKrateo.voiceUi`
   (`enabled`, `chartVersion`, `provider`, `routePath`, `maxSessionSeconds`, optional `voice`; no defaults for the last three) makes the child installer install the
   private `krateo-voice-ui` chart, pulled with the agent fleet's registry credential and served under the portal host at `/voice/` by a host-side route on the tenant edge (alias Service and HTTPRoute in `ingress.yaml`, as for the other components; the chart's own route and NetworkPolicy are off, the host's tenant-isolation policy applies). The relay URL is derived

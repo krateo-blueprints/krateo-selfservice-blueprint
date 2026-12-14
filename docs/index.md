@@ -48,6 +48,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   ClickHouse, with one stock otel-collector DaemonSet per child in a shared namespace; off by default
 - [service-desk](./service-desk.md): support requests from a child portal to Krateo's Zendesk as the tenant's own support contact: what `childKrateo.serviceDesk` renders, the token Secret contract; off by default
 - [service-desk-demo-runbook](./service-desk-demo-runbook.md): the order to bring the child service desk up for one tenant: Zendesk setup, CR edit, wait, the run-once authorization script, first test request
+- [git-provider-token](../git-provider-token/README.md): the `git-provider-token` platform chart, which mints a one-hour GitHub App token with External Secrets Operator and serves only the token to tenant namespaces; the platform keys that deliver it into each child are in [configuration](./configuration.md).
 - [tenant-capacity](./tenant-capacity.md): the `tenant-capacity` platform chart, which refuses a
   new `SelfserviceKrateo` once the platform runs the admin-configured maximum (`max-children`).
 - [blueprint-contract](./blueprint-contract.md): the `blueprint-contract` platform chart, two Kyverno ValidatingPolicies: a descriptor check (contract

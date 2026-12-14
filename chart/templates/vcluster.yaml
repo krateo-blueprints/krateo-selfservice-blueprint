@@ -114,6 +114,27 @@ GONE under vcluster's syncer.
 {{- $pullSecret := "agentiko-registry-credential" -}}
 {{- $pullHostSecret := printf "%s-registry-pull" (include "selfservice-krateo.clusterName" .) -}}
 {{- $pullToken := "" -}}
+{{/* GitHub token for the child's github-provider-kog (opt-in via the platform keys git-provider-token-store and
+     git-provider-token-secret, set together). The parent's git-provider-token chart mints a one-hour GitHub App
+     installation token into Secret <git-provider-token-secret> and serves it through the ClusterSecretStore
+     <git-provider-token-store>, which only namespaces labelled krateo.io/tenant=true may use. The ExternalSecret rendered at the
+     end of this file copies the token into the tenant's HOST namespace as $gitHostSecret, refreshed every 50m (under the hour), and
+     vcluster syncs that one Secret into the child (sync.fromHost.secrets.mappings.byName, below) as $gitChildSecret in
+     the child's namespace, where github-provider-kog-config's Configurations expect it (installer 0.3.806: Secret git-provider-credentials,
+     key token, in the release namespace krateo-system). The App's private key never reaches a tenant namespace, and no token enters the
+     Vcluster CR's spec. Unset: nothing below renders and the output is unchanged (which is why the comment on githubProviderKogConfig in
+     the installer values still says the tenant supplies the Secret: it describes the unset case, and a rendered comment cannot change). */}}
+{{- $gitStore := "" -}}
+{{- $gitSecret := "" -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
+{{-   $gitStore = include "selfservice-krateo.platformKey" (list $ .data "git-provider-token-store") | trim -}}
+{{-   $gitSecret = include "selfservice-krateo.platformKey" (list $ .data "git-provider-token-secret") | trim -}}
+{{- end -}}
+{{- if and (or $gitStore $gitSecret) (not (and $gitStore $gitSecret)) -}}
+{{-   fail "selfservice-platform keys git-provider-token-store (the ClusterSecretStore) and git-provider-token-secret (the Secret it serves) must be set together: one is set without the other" -}}
+{{- end -}}
+{{- $gitHostSecret := printf "%s-git-provider" (include "selfservice-krateo.clusterName" .) -}}
+{{- $gitChildSecret := "git-provider-credentials" -}}
 {{- $registryAuthYaml := "" -}}
 {{- if and $coreAgents $pull.secretName -}}
 {{-   $pullNs := $pull.secretNamespace | default $brokerNs -}}
@@ -834,10 +855,13 @@ adminTokenSecret:
      read-only; the mapping names one object, so nothing else in the host namespace is exposed.
      loft/vcluster 0.36 sync.fromHost.secrets (values.schema.json: EnableSwitchWithResourcesMappings,
      FromHostMappings.byName "/my-object": "ns/my-object"). Own-namespace mappings need no extra RBAC. */}}
-{{- if $pullToken -}}
+{{- if or $pullToken $gitStore -}}
 {{-   $sync := $spec.sync | default dict -}}
 {{-   $fromHost := $sync.fromHost | default dict -}}
-{{-   $_ := set $fromHost "secrets" (dict "enabled" true "mappings" (dict "byName" (dict (printf "/%s" $pullHostSecret) (printf "%s/%s" $childNs $pullSecret)))) -}}
+{{-   $byName := dict -}}
+{{-   if $pullToken -}}{{- $_ := set $byName (printf "/%s" $pullHostSecret) (printf "%s/%s" $childNs $pullSecret) -}}{{- end -}}
+{{-   if $gitStore -}}{{- $_ := set $byName (printf "/%s" $gitHostSecret) (printf "%s/%s" $childNs $gitChildSecret) -}}{{- end -}}
+{{-   $_ := set $fromHost "secrets" (dict "enabled" true "mappings" (dict "byName" $byName)) -}}
 {{-   $_ := set $sync "fromHost" $fromHost -}}
 {{-   $_ := set $spec "sync" $sync -}}
 {{- end -}}
@@ -1007,6 +1031,31 @@ metadata:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 data:
   token: {{ $pullToken | quote }}
+{{- end }}
+{{/* The GitHub token's host copy (see $gitHostSecret above): an ExternalSecret reading the parent's token Secret through the
+     tenant-only ClusterSecretStore. The Secret it makes is key `token` only. A tenant has no Secret verbs here. */}}
+{{- if $gitStore }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $gitHostSecret }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  refreshInterval: 50m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $gitStore }}
+  target:
+    name: {{ $gitHostSecret }}
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef:
+        key: {{ $gitSecret }}
+        property: token
 {{- end }}
 {{/* Parent-side LLM broker client key. Emitted in the PARENT broker namespace
      ($brokerNs, default krateo-system — NOT the child's host namespace), labelled so the

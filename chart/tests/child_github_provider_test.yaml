@@ -32,12 +32,16 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].chart.version
           value: "0.3.806"
 
-  - it: ships no GitHub credential in the child
+  # Never in the child's manifests, which the tenant can read: with no platform keys the tenant supplies the Secret inside the child, and
+  # with git-provider-token-store/-secret set the platform syncs it from the host instead (child_git_provider_token_on_test.yaml).
+  - it: ships no GitHub credential in the child manifests and syncs none from the host without the platform keys
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "git-provider-credentials"
+      - notExists:
+          path: spec.sync.fromHost.secrets
 
   - it: lists every feature it sets as owned by values (installer 0.3.784 refuses an unlisted one that differs from its default)
     documentSelector: {path: kind, value: Vcluster}

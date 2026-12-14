@@ -1,0 +1,21 @@
+# Every identifier below is deployment configuration and has NO default: the render fails, naming the value, when one is missing.
+# No secret material is ever a value: the App's private key is read from Google Secret Manager by External Secrets Operator.
+#
+# privateKeyStore:            # the ClusterSecretStore (Google Secret Manager provider) the private key is read through
+#   name: <ClusterSecretStore name>
+#   remoteKey: <the Secret Manager secret holding the App's PEM private key>
+# github:
+#   appID: "<the GitHub App's ID>"
+#   installID: "<the installation's ID on the one organization>"
+# tokenSecretName: <name of the Secret holding the minted token, key `token`, in this release's namespace>
+# tokenStoreName: <name of the ClusterSecretStore this chart creates; tenants' ExternalSecrets read the token through it>
+#
+# Optional (defaults below):
+#   permissions            the installation token is narrowed to these; the schema allows only these two keys, at these levels
+#   tokenRefreshInterval   how often the token is re-minted; GitHub tokens last 60 minutes, so keep it under that
+#   privateKeyRefreshInterval  how often the private key is re-read from Secret Manager
+permissions:
+  administration: write
+  metadata: read
+tokenRefreshInterval: 50m
+privateKeyRefreshInterval: 1h

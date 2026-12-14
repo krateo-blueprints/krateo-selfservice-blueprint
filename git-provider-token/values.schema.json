@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "description": "Injected by Helm and by the Composition Dynamic Controller. Platform-owned.",
+      "additionalProperties": true
+    },
+    "privateKeyStore": {
+      "type": "object",
+      "description": "Where the GitHub App's private key lives. Required; no defaults.",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "description": "Name of the ClusterSecretStore (Google Secret Manager provider) the private key is read through.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
+        "remoteKey": {"type": "string", "description": "The Secret Manager secret that holds the App's PEM private key.", "minLength": 1}
+      }
+    },
+    "github": {
+      "type": "object",
+      "description": "The GitHub App and its installation. Required; no defaults.",
+      "additionalProperties": false,
+      "properties": {
+        "appID": {"type": "string", "description": "The GitHub App's numeric ID, as a string.", "pattern": "^[0-9]+$"},
+        "installID": {"type": "string", "description": "The numeric ID of the App's installation on the one organization, as a string.", "pattern": "^[0-9]+$"}
+      }
+    },
+    "tokenSecretName": {"type": "string", "description": "Name of the Secret, in this release's namespace, that holds the minted token under key `token`. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+    "tokenStoreName": {"type": "string", "description": "Name of the ClusterSecretStore this chart creates, through which tenant namespaces read that one Secret. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
+    "permissions": {
+      "type": "object",
+      "description": "The permissions the installation token is narrowed to. Only these two keys, at these levels.",
+      "additionalProperties": false,
+      "properties": {
+        "administration": {"type": "string", "enum": ["write"]},
+        "metadata": {"type": "string", "enum": ["read"]}
+      }
+    },
+    "tokenRefreshInterval": {"type": "string", "description": "How often the token is re-minted. GitHub installation tokens last 60 minutes.", "pattern": "^[0-9]+(s|m|h)$"},
+    "privateKeyRefreshInterval": {"type": "string", "description": "How often the private key is re-read from Secret Manager.", "pattern": "^[0-9]+(s|m|h)$"}
+  }
+}

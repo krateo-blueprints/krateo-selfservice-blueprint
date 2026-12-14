@@ -1,0 +1,64 @@
+{{- include "git-provider-token.cfg" . -}}
+{{- $v := .Values -}}
+{{- $ns := .Release.Namespace -}}
+{{/* The only door tenants have to the token: a ClusterSecretStore (kubernetes provider) that reads THIS namespace as its own ServiceAccount.
+        - conditions: only namespaces labelled krateo.io/tenant=true may use the store; ESO refuses any other namespace's ExternalSecret.
+        - the ServiceAccount's Role grants `get` on the one token Secret (resourceNames) and nothing else: not the private key Secret,
+          not list/watch, no other kind. */}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "git-provider-token.reader" . }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "git-provider-token.reader" . }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $v.tokenSecretName | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "git-provider-token.reader" . }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "git-provider-token.reader" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "git-provider-token.reader" . }}
+    namespace: {{ $ns }}
+---
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: {{ $v.tokenStoreName }}
+  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+spec:
+  conditions:
+    - namespaceSelector:
+        matchLabels:
+          krateo.io/tenant: "true"
+  provider:
+    kubernetes:
+      remoteNamespace: {{ $ns }}
+      server:
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+          namespace: {{ $ns }}
+      auth:
+        serviceAccount:
+          name: {{ include "git-provider-token.reader" . }}
+          namespace: {{ $ns }}

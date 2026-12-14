@@ -1,0 +1,90 @@
+suite: git-provider-token renders the minting chain and the tenant door
+templates:
+  - templates/token.yaml
+  - templates/store.yaml
+release:
+  name: gpt
+  namespace: token-ns
+set:
+  privateKeyStore.name: gsm-store
+  privateKeyStore.remoteKey: gsm-key-placeholder
+  github.appID: "1000"
+  github.installID: "2000"
+  tokenSecretName: git-token
+  tokenStoreName: git-token-store
+tests:
+  - it: pulls the private key from the Secret Manager store into this namespace
+    template: templates/token.yaml
+    documentSelector: {path: metadata.name, value: git-token-app-key}
+    asserts:
+      - isKind: {of: ExternalSecret}
+      - equal: {path: metadata.namespace, value: token-ns}
+      - equal: {path: spec.secretStoreRef, value: {kind: ClusterSecretStore, name: gsm-store}}
+      - equal: {path: "spec.data[0].remoteRef.key", value: gsm-key-placeholder}
+      - equal: {path: "spec.data[0].secretKey", value: privateKey}
+      - equal: {path: spec.target.name, value: git-token-app-key}
+
+  - it: renders a namespaced GithubAccessToken with the ids, the key Secret ref and the two permissions
+    template: templates/token.yaml
+    documentSelector: {path: kind, value: GithubAccessToken}
+    asserts:
+      - equal: {path: apiVersion, value: generators.external-secrets.io/v1alpha1}
+      - equal: {path: metadata.namespace, value: token-ns}
+      - equal: {path: spec.appID, value: "1000"}
+      - equal: {path: spec.installID, value: "2000"}
+      - equal: {path: spec.permissions, value: {administration: write, metadata: read}}
+      - equal: {path: spec.auth.privateKey.secretRef, value: {name: git-token-app-key, key: privateKey}}
+
+  - it: mints the token every 50m into a Secret templated as `token`
+    template: templates/token.yaml
+    documentSelector: {path: metadata.name, value: git-token}
+    asserts:
+      - isKind: {of: ExternalSecret}
+      - equal: {path: spec.refreshInterval, value: 50m}
+      - equal: {path: spec.target.name, value: git-token}
+      - equal: {path: spec.target.template.data.token, value: "{{ .token }}"}
+      - equal:
+          path: "spec.dataFrom[0].sourceRef.generatorRef"
+          value: {apiVersion: generators.external-secrets.io/v1alpha1, kind: GithubAccessToken, name: git-token-generator}
+
+  - it: serves the token through a store only tenant namespaces may use
+    template: templates/store.yaml
+    documentSelector: {path: kind, value: ClusterSecretStore}
+    asserts:
+      - equal: {path: metadata.name, value: git-token-store}
+      - equal: {path: spec.conditions, value: [{namespaceSelector: {matchLabels: {krateo.io/tenant: "true"}}}]}
+      - equal: {path: spec.provider.kubernetes.remoteNamespace, value: token-ns}
+      - equal: {path: spec.provider.kubernetes.auth.serviceAccount, value: {name: git-token-reader, namespace: token-ns}}
+
+  - it: lets the store's ServiceAccount get exactly the token Secret and nothing else
+    template: templates/store.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [secrets]
+              resourceNames: [git-token]
+              verbs: [get]
+      - notContains:
+          path: "rules[0].resourceNames"
+          content: git-token-app-key
+
+  - it: binds only that ServiceAccount, with a namespaced Role (no ClusterRole)
+    template: templates/store.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: roleRef.kind, value: Role}
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: git-token-reader, namespace: token-ns}]}
+
+  - it: renders no Secret, so no secret material is ever in the chart
+    asserts:
+      - notMatchRegex: {path: kind, pattern: "^Secret$"}
+
+  - it: a refresh interval is a value, never above the token's hour by default
+    set: {tokenRefreshInterval: 30m}
+    template: templates/token.yaml
+    documentSelector: {path: metadata.name, value: git-token}
+    asserts:
+      - equal: {path: spec.refreshInterval, value: 30m}

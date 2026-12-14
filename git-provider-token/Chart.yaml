@@ -1,0 +1,16 @@
+apiVersion: v2
+# git-provider-token: a PLATFORM singleton, installed once on the parent (not per tenant). It mints a short-lived GitHub App
+# installation token with External Secrets Operator and serves ONLY that token to tenant namespaces; the App's private key never
+# leaves this chart's namespace. selfservice-krateo (platform keys git-provider-token-store / git-provider-token-secret) then copies
+# the token into each tenant child as the Secret github-provider-kog-config expects. See README.md and docs/configuration.md.
+name: git-provider-token
+description: Mints a one-hour GitHub App installation token on the parent with External Secrets Operator and serves only the token to tenant namespaces; the App private key stays here.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - github
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

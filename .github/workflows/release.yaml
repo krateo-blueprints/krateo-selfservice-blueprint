@@ -145,7 +145,7 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          charts="blueprint-contract blueprint-rollout blueprint-sandbox child-parent-sso child-platform-profile child-platform-profile-crd child-platform-status composition-images contract-fixture-bad-contract contract-fixture-conforming contract-fixture-metered contract-fixture-not-ready fixture-invalid-defaults fixture-valid-blueprint selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
+          charts="blueprint-contract blueprint-rollout blueprint-sandbox child-parent-sso child-platform-profile child-platform-profile-crd child-platform-status composition-images contract-fixture-bad-contract contract-fixture-conforming contract-fixture-metered contract-fixture-not-ready fixture-invalid-defaults fixture-valid-blueprint git-provider-token selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
           want=""
           for c in ${charts}; do want="${want}${c}-${VERSION}.tgz "; done
           want="${want% }"
