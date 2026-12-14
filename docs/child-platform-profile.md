@@ -46,8 +46,10 @@ platform key the chart needs is missing from it, naming the path (`has no spec.c
 default for it`). There are no defaults to fall back to: a chart that guessed would give every child a setting nobody
 chose. `lookup` is empty in a plain `helm template` as well, which is refused the same way.
 
-The profile's `childAccess` is not merged into `.Values`; a template that needs it reads it with
-`include "selfservice-krateo.profileSpec"`, which returns the spec as JSON through the same lookup and the same failure.
+The profile's `childAccess` is not merged into `.Values`. The child access templates ([child-access](./child-access.md))
+read `.spec.childAccess` of the same object with their own lookup, guarded by what the cluster serves, so the feature is
+off where there is no profile; a template that wants the strict behaviour reads it with
+`include "selfservice-krateo.profileSpec"`, which returns the spec as JSON through the same lookup and the failure.
 
 ## Which keys moved
 
