@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fix: `child-platform-profile-crd` (0.2.136) shipped no `values.schema.json`, so core-provider's crdgen (which builds the composition CRD from
+  the chart's root schema) could not register it as a CompositionDefinition and the platform installer refused it. The chart now ships the
+  closed no-values schema (declaring only `global`, which Helm and core-provider inject). `hack/check-package-contents.sh` now requires the
+  standard furniture set (`Chart.yaml`, `values.yaml`, `values.schema.json`) in every published chart's package and lists every missing file;
+  `hack/schema-global-check.sh` also refuses a root `required` key that root `properties` does not declare (it wedges the umbrella render).
+  Both have planted controls (`--self-test`, run in CI): a chart without `values.schema.json`, a closed root without `global`, an undeclared
+  root `required`. The four `contract-fixture-*` charts, also published, gain an open `values.schema.json`.
 - New, OFF by default: the voice UI in every child. A new `ChildPlatformProfile` node `childKrateo.voiceUi`
   (`enabled`, `chartVersion`, `provider`, `routePath`, `maxSessionSeconds`, optional `voice`; no defaults for the last three) makes the child installer install the
   private `krateo-voice-ui` chart, pulled with the agent fleet's registry credential and served under the portal host at `/voice/` by a host-side route on the tenant edge (alias Service and HTTPRoute in `ingress.yaml`, as for the other components; the chart's own route and NetworkPolicy are off, the host's tenant-isolation policy applies). The relay URL is derived
