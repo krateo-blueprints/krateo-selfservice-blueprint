@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema",
+  "type": "object",
+  "title": "contract-fixture-conforming",
+  "description": "Test fixture values; open on purpose so a conformance run may pass any value.",
+  "properties": {
+    "image": {
+      "type": "string",
+      "title": "Image"
+    },
+    "global": {
+      "type": "object",
+      "title": "Global values"
+    }
+  }
+}
