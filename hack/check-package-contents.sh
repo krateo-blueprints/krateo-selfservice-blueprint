@@ -7,7 +7,7 @@
 # CHART_VERSION or SOURCE_REF survives in any other member outside templates/. This repeats both halves on a
 # copy of each chart: stamp those files, `helm package`, then read the archive back. It also refuses tests/
 # and hack/ inside the archive, because they ship by omission (a missing .helmignore) before they ever carry a
-# placeholder.
+# placeholder. Every package must also carry a values.yaml (the installer's gate refuses a chart without one).
 #
 # Run from the repository root. Needs helm. Writes only under a temporary directory.
 set -euo pipefail
@@ -43,6 +43,9 @@ for chart_yaml in */Chart.yaml; do
   checked=$((checked + 1))
 
   bad=""
+  # The platform installer's gate fails closed on a chart without a values.yaml, so every published chart ships one
+  # (an empty or comment-only file when the chart has no values), and a .helmignore must not drop it.
+  grep -qx "${name}/values.yaml" <<< "${members}" || bad="${bad} values.yaml(missing)"
   while IFS= read -r member; do
     case "${member}" in
       "${name}/tests/"*|"${name}/hack/"*) bad="${bad} ${member#"${name}/"}(CI-only)" ;;
@@ -56,7 +59,7 @@ for chart_yaml in */Chart.yaml; do
   done <<< "${members}"
 
   if [ -n "${bad}" ]; then
-    echo "::error::${dir}: the package would ship:${bad}. Add tests/ and hack/ to ${dir}/.helmignore, or stamp the placeholder."
+    echo "::error::${dir}: the package would ship:${bad}. Add tests/ and hack/ to ${dir}/.helmignore, stamp the placeholder, or add the missing values.yaml (an empty one is fine)."
     fail=1
   else
     echo "${dir}: ok"

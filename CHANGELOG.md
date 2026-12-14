@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: `child-platform-profile-crd` (0.2.135) shipped no `values.yaml`, and the platform installer's gate fails closed on a chart
+  without one. The chart now ships a comment-only `values.yaml` (it has no values and no `values.schema.json`).
+  `hack/check-package-contents.sh` now refuses any published chart (every `*/Chart.yaml`) whose package lacks `values.yaml`.
+
 - Fix (unreleased cost sources `kind: interval`): the unpriced alert no longer applies the `gen_ai.usage.input_tokens > 0` clause
   to interval sources, which carry no tokens and so never counted. An interval source now counts the first record of each
   session with `cost_status = 'unpriced'` and `seq = '0'`, excluding the relay's `event.name = 'relay.heartbeat'` rows. The
