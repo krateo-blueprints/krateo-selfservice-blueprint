@@ -1,0 +1,5 @@
+# The required tenant inputs and nothing else: the chart's (and the profile's) defaults for everything platform-wide.
+instanceName: acme
+childAdmin:
+  username: acme-admin
+  password: render-only-placeholder

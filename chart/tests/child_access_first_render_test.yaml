@@ -16,9 +16,11 @@ release:
   namespace: tenant-acme
 set:
   instanceName: dev
-  childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: not-a-credential
+profile:
+  childKrateo.platformStatus.enabled: false
+  childAccess.enabled: true
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet":
@@ -34,10 +36,6 @@ kubernetesProvider:
       namespaced: false
   objects:
     - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
-    - apiVersion: selfservice.krateo.io/v1alpha1
-      kind: ChildPlatformProfile
-      metadata: {name: default}
-      spec: {childAccess: {enabled: true}}
     - {apiVersion: v1, kind: Secret, metadata: {name: unrelated, namespace: elsewhere}}
     - {apiVersion: v1, kind: ConfigMap, metadata: {name: unrelated, namespace: elsewhere}}
     - apiVersion: showback.krateo.io/v1alpha1

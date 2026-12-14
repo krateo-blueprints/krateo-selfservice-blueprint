@@ -6,10 +6,18 @@ name: crdgen-kind
 # generates a CRD that refuses every CR. Runs on a disposable kind cluster that the script creates and deletes.
 # A separate workflow: it needs the network and a Go build, and a live run must not hold release.yaml's lint gate.
 # The weekly run catches the generator pin falling behind the version the platform runs.
+#
+# HELM. The job runs the helm the shared image gate runs: v3.19.0, the version krateo-platformops/.github chart-images.yaml pins (read at the
+# SHA lint.yaml pins that workflow to), downloaded and checked against its sha256, so both measure the same thing. The runner's preinstalled
+# helm is newer, and a newer helm maps every rendered kind against the cluster in `helm template --dry-run=server`. The stand-in CRDs in
+# chart/ci/crds (rendered-kinds.yaml, vcluster.yaml, volumesnapshotclass.yaml) are needed only under a helm that maps rendered kinds
+# (later than 3.19) and are inert under the gate's pin: they only make kinds known that a 3.19 render never looks up. They stay, so a
+# gate that bumps helm keeps rendering.
 on:
   pull_request:
     paths:
       - "chart/**"
+      - "child-platform-profile/**"
       - "examples/**"
       - "hack/crdgen*"
       - "hack/check-generated-crd.py"
@@ -34,6 +42,19 @@ jobs:
         with:
           install_only: true
 
+      - name: Install helm v3.19.0, the gate's pin, by sha256
+        env:
+          HELM_VERSION: v3.19.0
+          HELM_SHA256: a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496
+        run: |
+          set -euo pipefail
+          f="helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://get.helm.sh/$f"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/helm-bin"
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/helm-bin" --strip-components=1 linux-amd64/helm
+          echo "$RUNNER_TEMP/helm-bin" >> "$GITHUB_PATH"
+
       - name: Read the pinned core-provider version
         id: pin
         run: echo "version=$(grep -v '^[[:space:]]*#' hack/crdgen/core-provider.version | head -1 | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
@@ -50,4 +71,9 @@ jobs:
       - name: Generated CRD against the schema and a kube-apiserver (hack/crdgen-live.sh)
         env:
           CORE_PROVIDER_DIR: ${{ runner.temp }}/core-provider
-        run: bash hack/crdgen-live.sh
+        run: |
+          set -euo pipefail
+          command -v helm
+          helm version
+          [ "$(helm version --short | cut -d+ -f1)" = v3.19.0 ] || { echo "::error::helm is not the gate's v3.19.0"; exit 1; }
+          bash hack/crdgen-live.sh

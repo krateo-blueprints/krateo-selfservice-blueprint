@@ -21,19 +21,13 @@ tests:
           pattern: "(?m)^        cpu: 250m$"
 
   - it: takes the CPU request from the chart value
-    set:
+    profile:
       childKrateo.snowplow.requests.cpu: 300m
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
           pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: 300m\n        memory: 1Gi"
-
-  - it: refuses a memory request, which is not settable
-    set:
-      childKrateo.snowplow.requests.memory: 2Gi
-    asserts:
-      - failedTemplate: {}
 
   - it: sets requests and limits together
     documentSelector:

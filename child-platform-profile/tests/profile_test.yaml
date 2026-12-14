@@ -1,0 +1,66 @@
+# The `default` ChildPlatformProfile: cluster-scoped, its spec exactly the chart's values (global, injected, left out), and the
+# defaults are what the selfservice-krateo values.yaml carried before the profile existed.
+suite: the default ChildPlatformProfile
+templates:
+  - templates/profile.yaml
+tests:
+  - it: renders one cluster-scoped ChildPlatformProfile named default
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ChildPlatformProfile}
+      - isAPIVersion: {of: selfservice.krateo.io/v1alpha1}
+      - equal: {path: metadata.name, value: default}
+      - notExists: {path: metadata.namespace}
+
+  - it: carries the platform-wide defaults the blueprint shipped
+    asserts:
+      - equal: {path: spec.childKrateo.releaseName, value: installer}
+      - equal: {path: spec.childKrateo.namespace, value: krateo-system}
+      - equal: {path: spec.childKrateo.openstack.chart, value: openstack}
+      - equal: {path: spec.childKrateo.authBasic.chart, value: krateo-auth-basic}
+      - equal: {path: spec.childKrateo.snowplow.requests.cpu, value: 250m}
+      - equal: {path: spec.childKrateo.coreProvider.requests.cpu, value: 250m}
+      - equal: {path: spec.childKrateo.platformStatus.enabled, value: true}
+      - equal: {path: spec.childKrateo.gatedActions.enabled, value: false}
+      - equal: {path: spec.childKrateo.blueprintRollout.enabled, value: false}
+      - equal: {path: spec.childKrateo.telemetryGateway.enabled, value: false}
+      - equal: {path: spec.childKrateo.nodes.mode, value: fake}
+      - equal: {path: spec.childKrateo.exposure.type, value: LoadBalancer}
+      - equal: {path: spec.childKrateo.exposure.edgeType, value: Gateway}
+      - equal: {path: spec.childKrateo.serviceDesk.platform.baseUrl, value: "https://krateo.zendesk.com"}
+      - equal: {path: spec.childKrateo.agents.registryPull.username, value: krateo}
+      - equal: {path: spec.etcdSnapshots.keep, value: 7}
+      - exists: {path: spec.vcluster.controlPlane}
+      - exists: {path: spec.childKrateo.operators.keycloak}
+
+  - it: carries the child access switch, off, with its rotation period
+    asserts:
+      - equal: {path: spec.childAccess.enabled, value: false}
+      - equal: {path: spec.childAccess.rotationDays, value: 90}
+      - equal: {path: spec.childAccess.rotationEpoch, value: 0}
+      - equal: {path: spec.childAccess.collectorServiceAccount.name, value: cmp-usage-collector}
+      - equal: {path: spec.childAccess.collectorServiceAccount.namespace, value: krateo-system}
+      - equal: {path: spec.childAccess.pluralOverrides, value: {}}
+
+  - it: leaves out global, which Helm and the Composition Dynamic Controller inject
+    set:
+      global.compositionName: acme
+    asserts:
+      - notExists: {path: spec.global}
+
+  - it: takes a value change into the spec
+    set:
+      childKrateo.gatedActions.enabled: true
+      childAccess.enabled: true
+      childAccess.rotationDays: 30
+    asserts:
+      - equal: {path: spec.childKrateo.gatedActions.enabled, value: true}
+      - equal: {path: spec.childAccess.enabled, value: true}
+      - equal: {path: spec.childAccess.rotationDays, value: 30}
+
+  - it: takes plural overrides keyed by group/Kind
+    set:
+      childAccess.pluralOverrides:
+        "composition.krateo.io/Openstack": openstacks
+    asserts:
+      - equal: {path: spec.childAccess.pluralOverrides, value: {"composition.krateo.io/Openstack": openstacks}}

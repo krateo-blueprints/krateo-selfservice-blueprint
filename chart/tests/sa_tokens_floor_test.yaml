@@ -22,7 +22,7 @@ tests:
   - it: refuses to let a chart value turn it off
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
-    set:
+    profile:
       vcluster.sync.toHost.pods.useSecretsForSATokens: false
     asserts:
       - equal: {path: spec.sync.toHost.pods.useSecretsForSATokens, value: true}
@@ -30,7 +30,7 @@ tests:
   - it: keeps other sync.toHost.pods keys a value sets
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
-    set:
+    profile:
       vcluster.sync.toHost.pods.priorityClassName: tenant-low
       vcluster.sync.toHost.pods.useSecretsForSATokens: false
     asserts:
@@ -40,7 +40,7 @@ tests:
   - it: keeps sibling sync.toHost keys
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
-    set:
+    profile:
       vcluster.sync.toHost.secrets.all: true
     asserts:
       - equal: {path: spec.sync.toHost.secrets.all, value: true}

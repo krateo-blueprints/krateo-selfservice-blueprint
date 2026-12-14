@@ -10,6 +10,7 @@ set:
   instanceName: acme
   childAdmin.username: a
   childAdmin.password: not-a-credential
+profile:
   childKrateo.installer.version: "0.3.751"
   childKrateo.blueprintRollout.enabled: true
 kubernetesProvider:

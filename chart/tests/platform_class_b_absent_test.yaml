@@ -12,13 +12,14 @@ release:
   namespace: tenant-acme
 set:
   instanceName: acme
-  childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: p
   childKrateo.ingress.domain: evil.example
   childKrateo.ingress.gatewayClassName: evil-class
   childKrateo.ingress.clusterIssuer: evil-issuer
   childKrateo.agents.llmGatewayUrl: https://evil.example/v1
+profile:
+  childKrateo.platformStatus.enabled: false
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet":

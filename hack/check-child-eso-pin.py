@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The blueprint's External Secrets Operator must be the child installer's.
 
-usage: check-child-eso-pin.py <unpacked-installer-chart-dir> <chart-values.yaml>
+usage: check-child-eso-pin.py <unpacked-installer-chart-dir> <child-platform-profile-values.yaml>
 
-A federated child gets ESO twice: from this chart (childKrateo.operators.eso, an init-helm release
+A federated child gets ESO twice: from this chart (the ChildPlatformProfile's childKrateo.operators.eso, an init-helm release
 `external-secrets` in krateo-system) and, with features.serviceDesk, from the child installer's
 `external-secrets` component, which installs the release of the same name in the same namespace. Two
 writers at two versions swap ESO back and forth on every re-apply, so the chart's entry must be the

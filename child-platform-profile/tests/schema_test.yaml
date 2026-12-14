@@ -1,0 +1,72 @@
+# The values schema is the profile's contract (the CRD is generated from it): what the selfservice-krateo composition schema used
+# to refuse with a CEL rule, or by closing an object, is refused here, where the key now lives.
+suite: the profile values schema
+templates:
+  - templates/profile.yaml
+tests:
+  - it: accepts the defaults
+    asserts:
+      - isKind: {of: ChildPlatformProfile}
+
+  - it: refuses an unknown top-level key
+    set:
+      typo: 1
+    asserts:
+      - failedTemplate: {errorPattern: "typo"}
+
+  - it: refuses a memory request on the child snowplow, which is not settable
+    set:
+      childKrateo.snowplow.requests.memory: 2Gi
+    asserts:
+      - failedTemplate: {errorPattern: "memory"}
+
+  - it: refuses a memory request on the child core-provider, which is not settable
+    set:
+      childKrateo.coreProvider.requests.memory: 2Gi
+    asserts:
+      - failedTemplate: {errorPattern: "memory"}
+
+  - it: refuses a CPU request on the pages pool, which is not settable
+    set:
+      childKrateo.coreProvider.cdcPool.pages.requests.cpu: 500m
+    asserts:
+      - failedTemplate: {errorPattern: "cpu"}
+
+  - it: refuses an unknown pool name
+    set:
+      childKrateo.coreProvider.cdcPool.other.workers: 4
+    asserts:
+      - failedTemplate: {errorPattern: "other"}
+
+  - it: refuses a global validationActions (the installer default Deny must apply to its built-in entry)
+    set:
+      childKrateo.gatedActions.validationActions: [Audit, Warn]
+    asserts:
+      - failedTemplate: {errorPattern: "validationActions"}
+
+  - it: refuses a gated verb the gate does not know (get)
+    set:
+      childKrateo.gatedActions.actions:
+        - capability: x.read
+          acr: gold
+          match: {group: "", resource: secrets, verbs: [get]}
+    asserts:
+      - failedTemplate: {errorPattern: "verbs"}
+
+  - it: refuses a service desk base URL with a path
+    set:
+      childKrateo.serviceDesk.platform.baseUrl: https://krateo.zendesk.com/api
+    asserts:
+      - failedTemplate: {errorPattern: "baseUrl"}
+
+  - it: refuses a log shipper composition version that is not v<major>-<minor>-<patch>
+    set:
+      logShipper.compositionVersion: "0.1.43"
+    asserts:
+      - failedTemplate: {errorPattern: "compositionVersion"}
+
+  - it: refuses a child access rotation period below one day
+    set:
+      childAccess.rotationDays: 0
+    asserts:
+      - failedTemplate: {errorPattern: "rotationDays"}

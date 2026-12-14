@@ -10,11 +10,12 @@ release:
   namespace: tenant-acme
 set:
   instanceName: acme
-  childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: not-a-credential
   childKrateo.ingress.domain: example.test
   childKrateo.ingress.clusterIssuer: issuer
+profile:
+  childKrateo.platformStatus.enabled: false
 tests:
   - it: installs ESO from the installer's source as the release external-secrets in krateo-system, with no values
     documentSelector: {path: kind, value: Vcluster}

@@ -179,6 +179,7 @@ set:
   instanceName: acme
   childAdmin.username: a
   childAdmin.password: not-a-credential
+profile:
   childKrateo.telemetryGateway.enabled: true
 kubernetesProvider:
   scheme:

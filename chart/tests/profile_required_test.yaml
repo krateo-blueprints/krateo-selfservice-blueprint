@@ -1,0 +1,65 @@
+# The chart reads every platform-wide setting from the ChildPlatformProfile named `default` and refuses to render without it: no
+# silent defaults. hack/unittest-chart.sh fakes the cluster; `profile: absent` leaves the profile out of it, and a key set to
+# __unset__ is removed from the spec the fake holds (see hack/unittest-chart-profile.py).
+suite: the ChildPlatformProfile is required
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: renders with the profile the platform ships
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - isKind: {of: Vcluster}
+
+  - it: fails, naming the profile, when it is absent from the cluster
+    profile: absent
+    asserts:
+      - failedTemplate:
+          errorPattern: 'the ChildPlatformProfile named "default" \(selfservice.krateo.io/v1alpha1, cluster-scoped\) is absent or empty'
+
+  - it: fails, naming the profile, when its spec is empty
+    profile:
+      childKrateo: {}
+      etcdSnapshots: __unset__
+      logShipper: __unset__
+      vcluster: __unset__
+      childAccess: __unset__
+    asserts:
+      - failedTemplate:
+          errorPattern: 'ChildPlatformProfile "default" has no spec\.'
+
+  - it: fails, naming the missing path, when the profile lacks the child installer
+    profile:
+      childKrateo.installer: __unset__
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has no spec\.childKrateo\.installer; this chart has no default for it'
+
+  - it: fails, naming the missing path, when the profile lacks the vcluster substrate
+    profile:
+      vcluster: __unset__
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has no spec\.vcluster; this chart has no default for it'
+
+  - it: fails, naming the missing path, when the profile lacks a nested platform key
+    profile:
+      childKrateo.ssoFederation.identityChart: __unset__
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has no spec\.childKrateo\.ssoFederation\.identityChart'
+
+  - it: reads the profile's value where the chart used to read its own
+    profile:
+      childKrateo.snowplow.requests.cpu: 321m
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: 321m\n"

@@ -3,14 +3,22 @@
 
 Every case comes from chart/values.schema.json, so a rule or key added to it is covered with no edit here:
   refuse  one CR per `!has(self.X)` rule, at any depth, setting X; the API server must refuse it with that rule's message
+          (none is left in the shipped schema: the platform-owned keys moved to the ChildPlatformProfile; the code stays so a
+          rule added later is covered)
   refuse  one CR missing each key an `oldSelf.hasValue() || has(self.K)` rule requires on create
   accept  a CR with only the required keys (no childKrateo)
   accept  a CR setting `childKrateo.agents.enabled: false` and a minimal `childKrateo.serviceDesk`
   accept  one CR per tenant-choosable leaf (every scalar or scalar-list property not at or under a forbidden one)
   accept  one CR setting all of those leaves at once
   accept  every SelfServiceKrateo in examples/ (what the docs tell a tenant to apply)
+  accept  a CR shaped like the portal form: every array property [] and every object property {} (a blank form)
+  pruned  with PROFILE_SCHEMA (child-platform-profile/values.schema.json): a CR that still carries a key of the
+          ChildPlatformProfile (the profile's properties the composition schema lacks), empty the way a stale form submits it
+          (childKrateo.gatedActions: {actions: []} ...), one key per CR and all at once. The server must admit it and PRUNE the subtree (kubectl --validate=false, server-side dry run), so
+          the CRD no longer refuses a new child because of keys it does not carry. Before the profile every one of them was
+          refused by a `!has` rule.
 
-Usage: crdgen-cases.py SCHEMA.json CRD.yaml OUTDIR [EXAMPLE.yaml ...]
+Usage: [PROFILE_SCHEMA=profile.schema.json] crdgen-cases.py SCHEMA.json CRD.yaml OUTDIR [EXAMPLE.yaml ...]
 Writes OUTDIR/cases.tsv (kind, file, label, message) and the CR files.
 """
 import copy, json, os, re, sys
@@ -148,14 +156,69 @@ def main():
             if isinstance(doc, dict) and str(doc.get("kind", "")).lower() == kind.lower():
                 emit("accept", f"example {ex}", doc["spec"])
 
+    # A blank portal form: the fields it shows and the user leaves empty arrive as [] and {}. An array the schema gives a minItems
+    # cannot be blank (a field the user must fill), so it is left out: the form has to send something for it.
+    SKIP = object()
+
+    def blank(node):
+        if node.get("type") == "array":
+            return SKIP if node.get("minItems", 0) > 0 else []
+        if node.get("type") == "object" and node.get("properties"):
+            out = {k: blank(c) for k, c in node["properties"].items() if isinstance(c, dict) and c.get("type") in ("array", "object")}
+            return {k: v for k, v in out.items() if v is not SKIP}
+        if node.get("type") == "object":
+            return {}
+        return None
+
+    form = copy.deepcopy(base)
+    for name, sub in (schema.get("properties") or {}).items():
+        if name in base or not isinstance(sub, dict) or sub.get("type") not in ("array", "object"):
+            continue
+        b = blank(sub)
+        if b is not SKIP:
+            form[name] = b
+    emit("accept", "blank portal form: every array [] and every object {}", form)
+
+    pschema = os.environ.get("PROFILE_SCHEMA")
+    if pschema:
+        pnode = json.load(open(pschema))
+
+        def moved(node, path):
+            """The profile's properties the composition schema does not have, outermost first."""
+            for name, sub in (node.get("properties") or {}).items():
+                if not isinstance(sub, dict) or name == "global":
+                    continue
+                if at(schema, path + [name]) is None:
+                    yield path + [name], sub
+                elif sub.get("type") == "object":
+                    yield from moved(sub, path + [name])
+
+        def stale_value(sub):
+            b = blank(sub)
+            b = None if b is SKIP else b
+            return b if b is not None else (sample(sub) if sample(sub) is not None else "probe")
+
+        stale, n = copy.deepcopy(form), 0
+        for p, sub in moved(pnode, []):
+            val = stale_value(sub)
+            s = copy.deepcopy(base)
+            put(s, p, val)
+            emit("pruned", f"stale form keeps platform key {'.'.join(p)}", s, ".".join(p))
+            put(stale, p, val)
+            n += 1
+        # The same, all at once; checked on the first moved path.
+        first = next(moved(pnode, []))[0]
+        emit("pruned", "stale form keeps every platform key at once", stale, ".".join(first))
+        print(f"{n} platform keys of the ChildPlatformProfile, each sent the way a stale form would, and all at once")
+
     with open(os.path.join(out, "cases.tsv"), "w") as f:
         for c in cases:
             f.write("\t".join(c) + "\n")
-    n = {k: sum(1 for c in cases if c[0] == k) for k in ("accept", "refuse")}
-    print(f"{n['refuse']} refusal cases ({len(forbidden)} platform-owned keys, {len(creates)} required on create), "
-          f"{n['accept']} admission cases; leaves with no derivable sample (skipped): {skipped or 'none'}")
-    if not forbidden:
-        sys.exit("no `!has(self.X)` rule found in the schema: the refusal cases would be vacuous")
+    n = {k: sum(1 for c in cases if c[0] == k) for k in ("accept", "refuse", "pruned")}
+    print(f"{n['refuse']} refusal cases ({len(forbidden)} forbidden keys, {len(creates)} required on create), "
+          f"{n['accept']} admission cases, {n['pruned']} pruning cases; leaves with no derivable sample (skipped): {skipped or 'none'}")
+    if not creates:
+        sys.exit("no `oldSelf.hasValue() || has(self.K)` rule found in the schema: the refusal cases would be vacuous")
 
 
 main()

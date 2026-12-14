@@ -13,7 +13,7 @@ it is Ready, and which of the child's compositions are not. It is read **inside 
 snowplow: there is no collector, no credential that crosses clusters, and no change to core-provider or snowplow.
 
 On by default (`childKrateo.platformStatus.enabled: true`). With it set to false the `Vcluster` CR is byte-identical to a render
-without this feature. Platform-owned: a `SelfserviceKrateo` that sets it is refused at admission.
+without this feature. Platform-wide: it is part of the `ChildPlatformProfile`.
 
 ## The chain
 

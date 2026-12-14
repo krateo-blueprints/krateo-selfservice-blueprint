@@ -180,7 +180,7 @@ tests:
   - it: takes the composition's version from one value
     template: templates/log-shipper.yaml
     documentIndex: 7
-    set:
+    profile:
       logShipper.compositionVersion: v0-2-0
     asserts:
       - equal: {path: apiVersion, value: composition.krateo.io/v0-2-0}

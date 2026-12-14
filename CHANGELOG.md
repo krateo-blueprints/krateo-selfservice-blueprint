@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- BREAKING (installer values): platform features no longer belong to the blueprint. New platform chart `child-platform-profile`
+  ships the cluster-scoped CRD `selfservice.krateo.io/v1alpha1` `ChildPlatformProfile` and the profile `default`, rendered from its
+  values. `selfservice-krateo` reads it with `lookup` and fails to render without it; the platform-wide keys (`vcluster`,
+  `nameOverride`, `logShipper`, `etcdSnapshots`, and under `childKrateo` `releaseName`, `namespace`, `installer`, `openstack`,
+  `authBasic`, `operators`, `exposure`, `nodes`, `coreProvider`, `snowplow`, `blueprintRollout`, `platformStatus`,
+  `telemetryGateway`, `gatedActions`, `agents.registryPull.{repo,username}`, `agents.kagentSettle.image`, `serviceDesk.platform`,
+  `ssoFederation.{chart,identityChart,keystoneImage}`) and the 26 `!has` platform-owned CEL rules are gone from its values and
+  schema. The composition CRD and the portal form carry tenant inputs only. The rendered child is unchanged
+  (`hack/render-diff.sh`). See docs/child-platform-profile.md.
 - **BREAKING** blueprint-rollout no longer has the image index feature: the `imageIndex` value (`prefix`, `tenantPrefix`,
   `writers`, `platformName`, `platformAnchor`, `platformAnchorRbac`), the `krateo-blueprint-image-index` policy, the anchor
   Role and RoleBinding, and the reservation of the platform index name by the record guard are removed. Nothing writes or

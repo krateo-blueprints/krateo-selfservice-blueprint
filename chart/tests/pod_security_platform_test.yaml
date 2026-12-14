@@ -12,6 +12,7 @@ set:
   childAdmin.username: a
   childAdmin.password: p
   # A hostile CR still cannot keep baseline when the platform asked for restricted, nor lower it.
+profile:
   vcluster.policies.podSecurityStandard: privileged
 kubernetesProvider:
   scheme:

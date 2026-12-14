@@ -20,7 +20,7 @@ tests:
           pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: 250m\n  chartInspector:\n    resources:\n      requests:\n        cpu: 250m\n  cdc:\n"
 
   - it: takes both values from the chart
-    set:
+    profile:
       childKrateo.coreProvider.requests.cpu: 300m
       childKrateo.coreProvider.chartInspector.requests.cpu: 400m
     documentSelector: {path: kind, value: Vcluster}
@@ -28,12 +28,6 @@ tests:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
           pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: 300m\n  chartInspector:\n    resources:\n      requests:\n        cpu: 400m\n"
-
-  - it: refuses a memory request, which is not settable
-    set:
-      childKrateo.coreProvider.requests.memory: 2Gi
-    asserts:
-      - failedTemplate: {}
 
   - it: sizes the pages CDC pool in the same core-provider key, memory only
     documentSelector: {path: kind, value: Vcluster}
@@ -46,7 +40,7 @@ tests:
           pattern: "(?s)^core-provider:.*\ncore-provider:"
 
   - it: takes the pool sizing from the chart
-    set:
+    profile:
       childKrateo.coreProvider.cdcPool.pages.workers: 8
       childKrateo.coreProvider.cdcPool.pages.requests.memory: 512Mi
       childKrateo.coreProvider.cdcPool.pages.limits.memory: 1Gi
@@ -55,15 +49,3 @@ tests:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
           pattern: "(?m)^        pages:\n          workers: 8\n          resources:\n            requests:\n              memory: 512Mi\n            limits:\n              memory: 1Gi\n"
-
-  - it: refuses a CPU request or limit on the pool, which is not settable
-    set:
-      childKrateo.coreProvider.cdcPool.pages.requests.cpu: 500m
-    asserts:
-      - failedTemplate: {}
-
-  - it: refuses an unknown pool name
-    set:
-      childKrateo.coreProvider.cdcPool.other.workers: 4
-    asserts:
-      - failedTemplate: {}

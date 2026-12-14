@@ -15,7 +15,7 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$here" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 # Drift guard: the surge cap (values.yaml resourceQuota.etcdSurge.max) must not be lower than what the
-# selfservice chart asks for the control plane (chart/values.yaml, vcluster.controlPlane.statefulSet
+# selfservice chart asks for the control plane (child-platform-profile/values.yaml, vcluster.controlPlane.statefulSet
 # .resources.requests), or every etcd child's surge would be cut short. Fails loudly if either moved.
 python3 - "$here" <<'PY'
 import re, sys
@@ -25,9 +25,9 @@ def q(v):
     assert m, f"unparsable quantity {v!r}"
     n, u = float(m.group(1)), m.group(2)
     return n * {"m": 0.001, None: 1, "Ki": 1024, "Mi": 1024**2, "Gi": 1024**3}[u]
-chart = open(root + "/chart/values.yaml").read()
+chart = open(root + "/child-platform-profile/values.yaml").read()
 m = re.search(r"statefulSet:.*?resources:\s*\n\s*requests:\s*\n\s*cpu: (\S+)\s*\n\s*memory: (\S+)", chart, re.S)
-assert m, "control-plane requests not found in chart/values.yaml: update this guard"
+assert m, "control-plane requests not found in child-platform-profile/values.yaml: update this guard"
 vals = open(root + "/tenant-onboarding/values.yaml").read()
 c = re.search(r"max:\s*\n\s*cpu: (\S+)\s*\n\s*memory: (\S+)", vals)
 assert c, "etcdSurge.max not found in tenant-onboarding/values.yaml"

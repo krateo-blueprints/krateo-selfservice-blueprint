@@ -30,6 +30,10 @@ tar -tzf "${tgz}" | grep -qx "${name}/${path}" || { echo "::error::krateo.io/ren
 
 mkdir "${work}/unpacked"
 tar -xzf "${tgz}" -C "${work}/unpacked"
+# The chart reads the ChildPlatformProfile with `lookup` and refuses to render without it, and `helm template` has no cluster: the
+# unpacked copy gets the default profile stubbed (hack/profile-shim.sh swaps only the lookup), so what is proven here is what it
+# was before: the preview file is packaged, schema-valid, and instanceName stays required.
+bash "${root}/hack/profile-shim.sh" "${work}/unpacked/${name}"
 # Rendered from the package, as core-provider sees it.
 helm template check "${work}/unpacked/${name}" -f "${work}/unpacked/${name}/${path}" >/dev/null \
   || { echo "::error::the packaged chart does not render with ${path} (schema-invalid or incomplete)"; exit 1; }

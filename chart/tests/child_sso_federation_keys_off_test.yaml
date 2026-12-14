@@ -11,11 +11,12 @@ chart:
   version: 9.8.7
 set:
   instanceName: dev
-  childKrateo.platformStatus.enabled: false
   childAdmin.username: user-one
   childAdmin.password: not-a-credential
   childKrateo.ingress.domain: cmp.example.test
   childKrateo.ingress.clusterIssuer: issuer
+profile:
+  childKrateo.platformStatus.enabled: false
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet":

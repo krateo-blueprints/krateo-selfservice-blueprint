@@ -51,7 +51,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@da911869c0e7b4ce69978354e7902755297c5289 # main 2026-12-05
+    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@1a21d77e24c99acc51b42bcf8f252275e885cb65 # 3.10.5
     with:
       chart_version: ${{ needs.latest-release.outputs.version }}
       app_version: ${{ needs.latest-release.outputs.version }}
@@ -74,7 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           gate="$RUNNER_TEMP/chart-images.yaml"
-          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=da911869c0e7b4ce69978354e7902755297c5289" --jq .content | base64 -d > "$gate"
+          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=1a21d77e24c99acc51b42bcf8f252275e885cb65" --jq .content | base64 -d > "$gate"
           bash hack/gate-control.sh "$gate"
 
   lint-docs:
@@ -240,7 +240,10 @@ jobs:
         run: |
           set -euo pipefail
           helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1
-          helm unittest chart
+          # chart/ reads the ChildPlatformProfile with lookup and refuses to render without it: the runner fakes the profile in
+          # every test (hack/unittest-chart.sh). A plain `helm unittest chart` fails every suite, by design.
+          bash hack/unittest-chart.sh
+          helm unittest child-platform-profile
           helm unittest test/charts/host-name-test
           helm unittest tenant-access
           helm unittest tenant-admission
@@ -290,6 +293,32 @@ jobs:
       # additionalProperties inside anyOf/oneOf/allOf/not (the generator drops the junctor). Two planted controls must fail.
       - name: values.schema.json survives CRD generation
         run: bash hack/check-schema-crd-safe.sh
+
+      # Authoritative. The ChildPlatformProfile CRD template is generated from child-platform-profile/values.schema.json.
+      - name: the profile CRD is what its schema generates (hack/gen-child-platform-profile-crd.py --check)
+        run: python3 hack/gen-child-platform-profile-crd.py --check
+
+      # Authoritative. chart/ci/crds/childplatformprofile.yaml is the CRD the child-platform-profile chart renders, and
+      # chart/ci/profile-objects.yaml the platform the release image gate renders against, both generated from that chart.
+      - name: chart/ci is what the child-platform-profile chart generates (hack/gen-chart-ci.sh --check)
+        run: bash hack/gen-chart-ci.sh --check
+
+      # Authoritative. The krateo.io/images declaration of chart/ (the Keystone image, a key the image gate's plain scan does not read)
+      # equals the profile's keystoneImage and the rendered one; planted controls must fail.
+      - name: the declared Keystone image is the profile's and the render's (hack/check-declared-images.sh)
+        run: bash hack/check-declared-images.sh
+
+      # Authoritative on pull requests. The platform-wide settings moved out of the blueprint into the ChildPlatformProfile, and the
+      # rendered child must not change: the chart before the move (the base branch), with its own values, against the chart now with the
+      # default profile stubbed, byte for byte, for the default, a realistic and a full set of tenant values. Planted controls must fail.
+      - name: render-diff against the base branch (hack/render-diff.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          bash hack/render-diff.sh
 
 
       # Authoritative. tenant-onboarding's GeneratingPolicy, as rendered, against the kyverno CLI of

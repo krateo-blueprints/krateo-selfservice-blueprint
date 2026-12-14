@@ -1,0 +1,38 @@
+# Every optional tenant feature on, so the platform-wide subtrees that only render then are compared too: agents (with a
+# fixed key, so the render is deterministic), the tenant edge, SSO federation, the service desk.
+instanceName: acme
+childAdmin:
+  username: acme-admin
+  password: render-only-placeholder
+datastore: etcd
+openstackScope: identity
+childKrateo:
+  features:
+    coreAgents: true
+    specialistAgents: true
+  vertexAI:
+    enabled: true
+  agents:
+    enabled: true
+    llmGatewayUrl: https://llm.example.test/v1
+    clientKey: render-only-placeholder
+    budgetAlert:
+      gatewayServiceNames:
+        - krateo-gateway
+    builderGate:
+      instances:
+        - name: portal-builder
+          builders: [portal-builder]
+        - name: blueprint-builder
+          builders: [blueprint-builder]
+        - name: controller-builder
+          builders: [controller-builder]
+  ingress:
+    domain: example.test
+    clusterIssuer: render-only
+  ssoFederation:
+    enabled: true
+    username: acme-admin
+  serviceDesk:
+    enabled: true
+    oauthClientId: render-only

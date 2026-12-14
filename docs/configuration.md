@@ -35,8 +35,8 @@ validation.
 
 These values are spread verbatim onto the rendered `Vcluster` CR's `spec` (merged with
 the per-tenant `experimental.deploy` block the template builds), so they map 1:1 to
-loft/vcluster 0.36 chart values. **Platform-owned:** a SelfserviceKrateo CR that sets
-`vcluster` is refused at admission (see below).
+loft/vcluster 0.36 chart values. **Platform-wide:** `vcluster` is part of the `ChildPlatformProfile`
+(`spec.vcluster`, see [child-platform-profile](./child-platform-profile.md)), not of the composition.
 
 | key | default | effect |
 |---|---|---|
@@ -53,8 +53,8 @@ omitted below `childKrateo`):
 
 | group | keys | in a CR |
 |---|---|---|
-| **platform-owned (top level)** | `vcluster`, `nameOverride`, `global` | **refused at admission** by CEL rules on `spec`. `vcluster` is free-form loft/vcluster values spread onto the child's Vcluster CR; `global` is injected by Helm and the Composition Dynamic Controller at install time, never written in the CR. |
-| **platform-owned** | `releaseName`, `namespace`, `installer`, `openstack`, `authBasic`, `operators`, `exposure`, `nodes`, `ssoFederation.chart` / `.identityChart` / `.keystoneImage`, `agents.registryPull.repo` / `.username`, `agents.kagentSettle.image` | **refused at admission** (CEL `x-kubernetes-validations` in the schema, copied into the generated CRD). They are properties of the blueprint release and come only from its `values.yaml`: the child installer version, for example, changes by releasing the blueprint, never per composition. |
+| **platform-wide (top level)** | `vcluster`, `nameOverride`, `logShipper`, `etcdSnapshots` | **not in the composition schema**: they are the `ChildPlatformProfile`'s spec ([child-platform-profile](./child-platform-profile.md)). `vcluster` is free-form loft/vcluster values spread onto the child's Vcluster CR; `global` is injected by Helm and the Composition Dynamic Controller at install time, never written in the CR. |
+| **platform-wide** | `releaseName`, `namespace`, `installer`, `openstack`, `authBasic`, `operators`, `exposure`, `nodes`, `coreProvider`, `snowplow`, `blueprintRollout`, `platformStatus`, `telemetryGateway`, `gatedActions`, `ssoFederation.chart` / `.identityChart` / `.keystoneImage`, `agents.registryPull.repo` / `.username`, `agents.kagentSettle.image`, `serviceDesk.platform` | **not in the composition schema**: the `ChildPlatformProfile`'s spec, at the same paths. Change them there, in the installer's `componentValues['child-platform-profile']`. |
 | **per-deployment (top level)** | `tenantIsolation` | accepted, but **ignored on a platform**: there it is the `tenant-isolation` JSON merged over the chart defaults, never over the CR. |
 | **per-deployment** | `ingress.domain` / `.gatewayClassName` / `.clusterIssuer`, `agents.llmGatewayUrl` / `.clientKey` / `.keySecretName` / `.parentBrokerNamespace` / `.plan`, `agents.registryPull.secretName` / `.secretNamespace` / `.secretKey` | accepted, but **ignored on a platform**: there each takes the `selfservice-platform` key (below), else the chart default. Only a standalone install (no platform ConfigMaps in `krateo-system`) takes them from the CR. |
 | **tenant-choosable** | `features.*`, `vertexAI.enabled`, `agents.enabled`, `agents.kagentSettle.enabled`, `ssoFederation.enabled`, `ssoFederation.username`, `ssoFederation.adminGroup`, `ssoFederation.openstackProject` | honoured (the platform may still force `agents.enabled` and `ssoFederation.enabled`, see below). |
@@ -64,7 +64,8 @@ omitted below `childKrateo`):
 `templates/vcluster.yaml` folds these into `spec.experimental.deploy.vcluster.helm[]`
 (the installer chart) and `.manifests` (the `krateo-system` namespace + admin Secret).
 Every key in this section, the catalog blueprints, `exposure`, `nodes` and the prereq
-operators is platform-owned: change it in `chart/values.yaml` and release the blueprint.
+operators is platform-wide: it is part of the `ChildPlatformProfile`, change it in the installer's
+`componentValues['child-platform-profile']`.
 
 | key | default | effect |
 |---|---|---|
@@ -72,9 +73,9 @@ operators is platform-owned: change it in `chart/values.yaml` and release the bl
 | `childKrateo.namespace` | `krateo-system` | the child namespace the installer + admin Secret land in. |
 | `childKrateo.installer.name` | `installer` | the installer chart name (vcluster init-helm addressing: name + OCI repo). |
 | `childKrateo.installer.repo` | `oci://ghcr.io/krateo-platformops/charts` | the SAME installer lineage as the parent platform. |
-| `childKrateo.installer.version` | see `chart/values.yaml` | must match the parent platform's installer, and **must be ≥ 0.3.25** — the release where `.Values.components` began honouring `registerOnly`/`tier` for a pinned component (before it, only version was read and the catalog registration was silently ignored). |
-| `childKrateo.snowplow.requests.cpu` | `250m` | the CPU request of the child's snowplow (it measured 0.04 to 0.08 CPU in use against the installer's 500m default). Platform-owned: a resource that sets `childKrateo.snowplow` is refused at admission. Memory (`1Gi`) and the limits (4 CPU, `8Gi`) are fixed in `templates/vcluster.yaml`. It changes the child's snowplow only. |
-| `childKrateo.coreProvider.cdcPool.pages.{workers, requests.memory, limits.memory}` | `16`, `832Mi`, `1344Mi` | sizes the child's "pages" CDC pool (`core-provider.cdc.pool.overrides.pages` in the child installer values) for when the portal page definitions join it; pool membership is set by the child installer's pins, not here. Memory only: CPU keeps the chart default. Platform-owned: a resource that sets `childKrateo.coreProvider` is refused at admission. |
+| `childKrateo.installer.version` | see `child-platform-profile/values.yaml` | must match the parent platform's installer, and **must be ≥ 0.3.25** — the release where `.Values.components` began honouring `registerOnly`/`tier` for a pinned component (before it, only version was read and the catalog registration was silently ignored). |
+| `childKrateo.snowplow.requests.cpu` | `250m` | the CPU request of the child's snowplow (it measured 0.04 to 0.08 CPU in use against the installer's 500m default). Platform-wide: part of the `ChildPlatformProfile`. Memory (`1Gi`) and the limits (4 CPU, `8Gi`) are fixed in `templates/vcluster.yaml`. It changes the child's snowplow only. |
+| `childKrateo.coreProvider.cdcPool.pages.{workers, requests.memory, limits.memory}` | `16`, `832Mi`, `1344Mi` | sizes the child's "pages" CDC pool (`core-provider.cdc.pool.overrides.pages` in the child installer values) for when the portal page definitions join it; pool membership is set by the child installer's pins, not here. Memory only: CPU keeps the chart default. Platform-wide: part of the `ChildPlatformProfile`. |
 
 ### Catalog blueprints (registerOnly)
 
@@ -315,7 +316,7 @@ the objects rendered: [per-tenant log shipper](log-shipper.md).
 
 | Value | Default | Meaning |
 |---|---|---|
-| `logShipper.compositionVersion` | `v0-1-43` | served version of the `OtelCollectorDaemonset` composition (`composition.krateo.io/<version>`) the shipper is created from. Platform-owned: a resource that sets it is refused. |
+| `logShipper.compositionVersion` | `v0-1-43` | served version of the `OtelCollectorDaemonset` composition (`composition.krateo.io/<version>`) the shipper is created from. Platform-wide: part of the `ChildPlatformProfile`. |
 
 ## Child access
 
@@ -332,8 +333,7 @@ Read from the cluster-scoped `ChildPlatformProfile` `default` (`selfservice.krat
 ## Telemetry gateway
 
 A child can forward its metrics to the parent's telemetry gateway (the Service `krateo-otel-gateway` in
-`krateo-system`, chart `otel-collector-gateway`). It is platform-owned: a resource that sets
-`childKrateo.telemetryGateway` is refused at admission. It is off unless the blueprint release's
+`krateo-system`, chart `otel-collector-gateway`). It is platform-wide: part of the `ChildPlatformProfile`. It is off unless the profile's
 `childKrateo.telemetryGateway.enabled` is true, or the platform turns it on with the key below. Off, the
 render is unchanged. Needs an installer release whose schema declares `opentelemetry-collector.config.krateoGateway` for the
 collector: that key is on the installer's main branch but in no release through 0.3.759, which refuse it, so keep it off until one ships. On, three things render:
@@ -366,7 +366,7 @@ The keys are read from the ConfigMap `krateo-system/selfservice-platform`, as th
 
 ## Blueprints from the rollout (`childKrateo.blueprintRollout.*`)
 
-Platform-owned (a resource that sets it is refused), off by default. On, each child's catalog gets the
+Platform-wide (part of the `ChildPlatformProfile`), off by default. On, each child's catalog gets the
 blueprints the admin exposed through the blueprint-rollout chart, resolved per tenant by the
 `krateo.io/tenant-user` label of the tenant's namespace. Needs a child installer of `0.3.751` or later, and a
 live render fails if the rollout ConfigMap is missing. See [blueprint rollout](blueprint-rollout.md#the-consumer-exposed-blueprints-in-a-tenants-child-catalog).
@@ -379,7 +379,7 @@ live render fails if the rollout ConfigMap is missing. See [blueprint rollout](b
 
 ## Step-up gating in the children (`childKrateo.gatedActions.*`)
 
-Platform-owned (a resource that sets it is refused), off by default, one setting for every child. On, each
+Platform-wide (part of the `ChildPlatformProfile`), off by default, one setting for every child. On, each
 child Krateo's installer gets `componentValues.gatedActions`: one ValidatingAdmissionPolicy per entry,
 denying the listed write unless the caller carries the group of the entry's `acr` level. The installer adds
 its own built-in entries itself; the 15 entries in `values.yaml` (deleting a composition, namespace or

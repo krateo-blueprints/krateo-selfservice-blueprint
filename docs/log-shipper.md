@@ -59,8 +59,7 @@ tenant-admission policy refuses it there, and the shipper's host paths live in `
 
 **The composition is addressed by an explicit version**: `apiVersion: composition.krateo.io/<v>`, with `<v>`
 the single value `logShipper.compositionVersion` in `values.yaml` (for example `v0-1-43`). It is bumped
-there, in one place, when the shipper chart's version moves. It is platform-owned: a resource that sets
-it is refused at admission.
+there, in one place, when the shipper chart's version moves. It is platform-wide: part of the `ChildPlatformProfile`.
 
 **The Service selects on two labels:** `clickhouse.com/role=clickhouse-server` and
 `vcluster.loft.sh/managed-by=<c>`. The child's version-probe Job pod carries only the second, so selecting

@@ -12,6 +12,7 @@ chart:
   version: 9.8.7
 set:
   instanceName: dev
+profile:
   childKrateo.platformStatus.enabled: false
 kubernetesProvider:
   scheme:

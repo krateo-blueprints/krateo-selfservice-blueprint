@@ -37,6 +37,9 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   `values.schema.json`) and the `CompositionDefinition` that registers this blueprint.
 - [examples](./examples.md) — the runnable example under `examples/`.
 - [release](./release.md) — how a tag ships the chart to GHCR.
+- [child-platform-profile](./child-platform-profile.md): the `child-platform-profile` platform chart, the cluster-scoped
+  `ChildPlatformProfile` named `default` that holds every platform-wide setting of a child; the blueprint reads it with
+  `lookup` and refuses to render without it, so its schema holds tenant inputs only.
 - [tenant-access](./tenant-access.md): the `tenant-access` platform chart, which lets a tenant
   read (own namespace only, never Secrets) the resources its composition manages.
 - [llm-credits](./llm-credits.md): USD LLM credits: the trial-reaper computes each tenant's spend against its plan allowance, writes llm-credit-state, and the gateway key carries the suspension (HTTP 402).

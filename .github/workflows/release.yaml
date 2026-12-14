@@ -15,7 +15,7 @@
 # runs (job `image`).
 #
 # This file supplies the trigger, our OCI path, the channel rule and three things the shared workflow does
-# not do: the commit being released passed lint (rule 10), the packages are exactly our twenty-one charts, and the
+# not do: the commit being released passed lint (rule 10), the packages are exactly our twenty-two charts, and the
 # stamped CompositionDefinition is attached to the GitHub release (release-oci is contents: read, so that is
 # a top-level job of the caller).
 #
@@ -110,7 +110,7 @@ jobs:
 
   release-oci:
     needs: [preflight, image]
-    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@459315be46c3bfbb95639cfd6c6063ee90d08dd5 # main 2026-12-05
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@1a21d77e24c99acc51b42bcf8f252275e885cb65 # 3.10.5
     permissions:
       contents: read
       packages: write
@@ -124,7 +124,7 @@ jobs:
   # release-oci discovers what to publish from the repository layout and checks the index against the set it
   # discovered, so a chart that discovery missed (or an extra one, such as a fixture chart) would be missing
   # from, or added to, both and nothing would fail. This names the set: the packages it built (the
-  # release-oci-charts artifact) must be exactly these twenty-one charts at the release version. It runs after the
+  # release-oci-charts artifact) must be exactly these twenty-two charts at the release version. It runs after the
   # push, so it reports a wrong set rather than preventing it. The previous release workflow packaged every
   # Chart.yaml it found and pushed them all; this keeps the set explicit.
   packages-are-our-charts:
@@ -140,12 +140,12 @@ jobs:
         with:
           name: release-oci-charts
           path: built
-      - name: The packages are exactly our twenty-one charts at this version
+      - name: The packages are exactly our twenty-two charts at this version
         env:
           VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          charts="blueprint-contract blueprint-rollout blueprint-sandbox child-parent-sso child-platform-status composition-images contract-fixture-bad-contract contract-fixture-conforming contract-fixture-metered contract-fixture-not-ready fixture-invalid-defaults fixture-valid-blueprint selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
+          charts="blueprint-contract blueprint-rollout blueprint-sandbox child-parent-sso child-platform-profile child-platform-status composition-images contract-fixture-bad-contract contract-fixture-conforming contract-fixture-metered contract-fixture-not-ready fixture-invalid-defaults fixture-valid-blueprint selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
           want=""
           for c in ${charts}; do want="${want}${c}-${VERSION}.tgz "; done
           want="${want% }"

@@ -316,7 +316,7 @@ The guard above only records how far a blueprint is rolled out. The `selfservice
 `chart/templates/vcluster.yaml`) reads that record and appends one entry per exposed blueprint to the
 `components` of the child installer, so the blueprint appears in that tenant's child catalog.
 
-**The switch.** `childKrateo.blueprintRollout.enabled`, default `false`. It is platform-owned, like the other
+**The switch.** `childKrateo.blueprintRollout.enabled`, default `false`. It is platform-wide (the `ChildPlatformProfile`), like the other
 `childKrateo` platform fields: a SelfserviceKrateo that sets `childKrateo.blueprintRollout` is refused at
 admission. Off, nothing is read and the component list is exactly the fixed one. `configNamespace`,
 `configName`, `recordNamespace` and `recordPrefix` default to the `blueprint-rollout` chart's values

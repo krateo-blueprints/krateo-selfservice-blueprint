@@ -54,6 +54,8 @@ wait_for() { # description, tries, command...
 # --- 1. render the chart the way a federated child with the desk on gets it ---------------------
 cp -R "$here/chart" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"; rm -f "$work/chart/Chart.yaml.bak"
+# The platform-wide settings are the ChildPlatformProfile's (a lookup, empty in `helm template`): stub the default profile.
+bash "$here/hack/profile-shim.sh" "$work/chart"
 base=(--set instanceName=acme --set childAdmin.username=a --set childAdmin.password=render-only
       --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only)
 helm template acme "$work/chart" "${base[@]}" > "$work/off.yaml"

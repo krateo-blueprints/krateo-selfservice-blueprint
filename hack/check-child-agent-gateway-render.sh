@@ -12,7 +12,10 @@ trap 'rm -rf "$tmp"' EXIT
 stamped="$tmp/selfservice"
 cp -r chart "$stamped"
 sed -i.bak 's/CHART_VERSION/0.0.1/' "$stamped/Chart.yaml" && rm "$stamped/Chart.yaml.bak"
-ver="$(helm show values "$stamped" | python3 -I -c 'import sys,yaml;print(yaml.safe_load(sys.stdin)["childKrateo"]["installer"]["version"])')"
+# The platform-wide settings are the ChildPlatformProfile's: render with the default profile stubbed, read the pin from it.
+. hack/lib-profile.sh
+bash hack/profile-shim.sh "$stamped"
+ver="$(profile_value childKrateo.installer.version)"
 tok="$(curl -fsS "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
 auth=(-H "Authorization: Bearer $tok")
 digest="$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.oci.image.manifest.v1+json" \

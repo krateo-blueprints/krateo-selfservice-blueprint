@@ -20,7 +20,7 @@ tests:
           pattern: "gatedActions"
 
   - it: renders nothing when set to false explicitly
-    set:
+    profile:
       childKrateo.gatedActions.enabled: false
     documentSelector: {path: kind, value: Vcluster}
     asserts:
@@ -29,7 +29,7 @@ tests:
           pattern: "gatedActions"
 
   - it: renders 15 entries, each with validationActions Audit then Warn, and no global validationActions
-    set:
+    profile:
       childKrateo.gatedActions.enabled: true
     documentSelector: {path: kind, value: Vcluster}
     asserts:
@@ -62,7 +62,7 @@ tests:
           pattern: "group: \"\"\n        resource: pods/attach\n        verbs:\n        - connect"
 
   - it: the flip, an empty entryValidationActions, leaves no validationActions anywhere
-    set:
+    profile:
       childKrateo.gatedActions.enabled: true
       childKrateo.gatedActions.entryValidationActions: []
     documentSelector: {path: kind, value: Vcluster}
@@ -75,7 +75,7 @@ tests:
           pattern: "validationActions"
 
   - it: the flip, a null entryValidationActions, leaves no validationActions anywhere
-    set:
+    profile:
       childKrateo.gatedActions.enabled: true
       childKrateo.gatedActions.entryValidationActions: null
     documentSelector: {path: kind, value: Vcluster}
@@ -85,7 +85,7 @@ tests:
           pattern: "validationActions"
 
   - it: writes Deny on every entry when asked for
-    set:
+    profile:
       childKrateo.gatedActions.enabled: true
       childKrateo.gatedActions.entryValidationActions: [Deny]
     documentSelector: {path: kind, value: Vcluster}
@@ -97,35 +97,20 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "(?m)^    validationActions:"
 
-  - it: refuses a global validationActions (the installer default Deny must apply to its built-in entry)
-    set:
-      childKrateo.gatedActions.validationActions: [Audit, Warn]
-    asserts:
-      - failedTemplate: {}
-
   - it: refuses Warn before Audit
-    set:
+    profile:
       childKrateo.gatedActions.entryValidationActions: [Warn, Audit]
     asserts:
       - failedTemplate: {}
 
   - it: refuses Deny with Warn
-    set:
+    profile:
       childKrateo.gatedActions.entryValidationActions: [Deny, Warn]
     asserts:
       - failedTemplate: {}
 
-  - it: refuses a verb the gate does not know (get)
-    set:
-      childKrateo.gatedActions.actions:
-        - capability: x.read
-          acr: gold
-          match: {group: "", resource: secrets, verbs: [get]}
-    asserts:
-      - failedTemplate: {}
-
   - it: refuses an empty reader group while on
-    set:
+    profile:
       childKrateo.gatedActions.enabled: true
       childKrateo.gatedActions.readerGroup: ""
     asserts:

@@ -22,10 +22,10 @@ This blueprint is a Krateo composition. core-provider derives its CRD from
 - **Schema** from `values.schema.json`: `spec` mirrors the schema's `properties`, with
   only `instanceName` required (`childAdmin` is required by the template unless parent SSO is
   on, see [Tenants with parent SSO](./configuration.md#tenants-with-parent-sso)). The top level is closed
-  (`additionalProperties: false`): unknown keys are pruned, and CEL
-  `x-kubernetes-validations` rules on `spec` refuse a CR that sets `vcluster`,
-  `nameOverride` or `global`, which are platform-owned (the blueprint release's values,
-  and Helm / Composition Dynamic Controller injection for `global`).
+  (`additionalProperties: false`): unknown keys are pruned. The platform-wide settings (`vcluster`,
+  `nameOverride`, the child installer lineage, ...) are not in the schema: they are the spec of the
+  `ChildPlatformProfile` (see [child-platform-profile](./child-platform-profile.md)). `global` is declared
+  because Helm and the Composition Dynamic Controller inject it.
 
 ### `spec` fields
 
@@ -44,15 +44,13 @@ This blueprint is a Krateo composition. core-provider derives its CRD from
 | `childKrateo.ssoFederation.username` | string | no | The tenant's login username: the portal (basic-auth) user and the step-up user. Empty = the `krateo.io/tenant-username` annotation on the composition's namespace, then `childAdmin.username`; none of them = the render fails. |
 | `childKrateo.ssoFederation.adminGroup` | string | no | Keycloak group allowed to delete Compositions after a step-up. Empty = the parent SSO instance group, else `<instanceName>-admins`. |
 | `childKrateo.ssoFederation.openstackProject` | string | no | Keystone project the tenant's federated users are provisioned into. Empty = `instanceName`. |
-| `childKrateo.operators` | object | refused | Platform-owned (prereq operator charts installed before SSO federation); a CR that sets it is rejected. |
 
 The full surface below `childKrateo` is in [configuration](./configuration.md). The schema
 types every `childKrateo` key and closes every object below it (`additionalProperties:
-false`, so unknown keys are pruned). Platform-owned keys (installer lineage, catalog
+false`, so unknown keys are pruned). The platform-wide keys (installer lineage, catalog
 blueprints, operators, exposure, nodes, the SSO chart coordinates and Keystone image, the
-agent registry `repo`/`username`, the settle image) are declared but refused by CEL
-`x-kubernetes-validations` rules: a CR that sets one is rejected with a message naming the
-field. Per-deployment keys (`ingress.*`, the agents broker and key settings, and the
+agent registry `repo`/`username`, the settle image, ...) are not declared: they are the
+`ChildPlatformProfile`'s ([child-platform-profile](./child-platform-profile.md)). Per-deployment keys (`ingress.*`, the agents broker and key settings, and the
 top-level `tenantIsolation`) are accepted but ignored on a platform.
 
 ### Creating a CR
