@@ -369,6 +369,19 @@ childKrateo:
   # no entry renders and the Vcluster CR is byte-identical to a render without this key. Platform-owned: a CR that sets it is refused.
   platformStatus:
     enabled: true
+  # The voice UI in every child (docs/child-platform-profile.md): the private krateo-voice-ui chart, installed by the child installer
+  # with the agent fleet's registry credential and served under the child's portal host at /voice/. OFF by default, and then nothing
+  # it adds renders. Platform-owned: a CR that sets it is refused (the composition has no input for it). On, it needs the agents (the
+  # tenant client key), the tenant edge (the portal host) and the llm-gateway-url platform key (the realtime relay is on that host).
+  # provider, routePath and maxSessionSeconds have NO default: enabled true without them fails the render, naming the missing one.
+  #   provider            vertex-live | openai-realtime: the native realtime protocol the parent LLM gateway speaks upstream.
+  #   routePath           the path prefix of the parent gateway's realtime relay route, e.g. /live/v1. The chart derives
+  #                       live.upstreamUrl = wss://<host of llm-gateway-url><routePath>.
+  #   maxSessionSeconds   hard cap on one voice session, an integer of at least 60: voice is billed per second.
+  #   voice               optional voice name; unset is the provider's built-in voice.
+  voiceUi:
+    enabled: false
+    chartVersion: "0.1.2"
   # Step-up gating inside every child Krateo (componentValues.gatedActions of the child installer).
   # ONE setting for all children: platform-owned, a CR that sets it is refused. OFF by default, and
   # then nothing it adds renders. On, the child installer renders one ValidatingAdmissionPolicy per
