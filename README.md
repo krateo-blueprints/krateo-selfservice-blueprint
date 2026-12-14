@@ -82,7 +82,7 @@ catalog blueprints, per-tenant ingress, SSO federation, and its prereq operators
 - **Platform-wide settings are not part of the composition.** The vcluster substrate, the child installer lineage
   (it must match the parent's installer and be **≥ 0.3.25**), the catalog blueprints, the operators, exposure, nodes, the
   gated actions and the rest (the list is in [docs/child-platform-profile.md](docs/child-platform-profile.md)) are the spec
-  of the cluster-scoped `ChildPlatformProfile` named `default`, shipped by the `child-platform-profile` chart. The
+  of the cluster-scoped `ChildPlatformProfile` named `default`, shipped by the `child-platform-profile` chart (its CRD by `child-platform-profile-crd`, deployed first). The
   blueprint reads it with `lookup` and **fails to render without it**; its schema holds tenant inputs only, so the portal
   form cannot send a platform key.
 - **Per-deployment fields are ignored on a platform.** `tenantIsolation`,

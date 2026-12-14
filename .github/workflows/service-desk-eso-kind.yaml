@@ -14,6 +14,7 @@ on:
     paths:
       - "chart/**"
       - "child-platform-profile/**"
+      - "child-platform-profile-crd/**"
       - "hack/profile-shim.sh"
       - "hack/kind-service-desk-eso.sh"
       - "docs/service-desk.md"

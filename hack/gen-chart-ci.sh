@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Generates the cluster-side inputs the release image gate applies before it renders chart/ (chart/ci/crds/*.yaml first, then
-# chart/ci/*-objects.yaml, then `helm template --dry-run=server`), from the child-platform-profile chart, so they cannot drift from it:
-#   chart/ci/crds/childplatformprofile.yaml   the CRD, byte-identical to the one the child-platform-profile chart renders
+# chart/ci/*-objects.yaml, then `helm template --dry-run=server`), from the child-platform-profile-crd and child-platform-profile charts, so they cannot drift from it:
+#   chart/ci/crds/childplatformprofile.yaml   the CRD, byte-identical to the one the child-platform-profile-crd chart renders
 #   chart/ci/profile-objects.yaml             the platform for the render: the profile `default` with every switch that gates an
 #                                              image-bearing component on, and what the chart reads around it (platform ConfigMap,
 #                                              rollout ConfigMap, a default StorageClass and a VolumeSnapshotClass of the same driver)
@@ -14,7 +14,7 @@ sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' "$tmp/profile/Chart.yaml"; rm -f "$tmp/p
 
 # The CRD is a static template (generated from the schema by hack/gen-child-platform-profile-crd.py): the file itself, minus its
 # generated-file header, is what the chart renders, whatever the helm version.
-cp child-platform-profile/templates/crd.yaml "$tmp/crd.yaml"
+cp child-platform-profile-crd/templates/crd.yaml "$tmp/crd.yaml"
 # The profile is rendered by helm and written back canonically (parsed, sorted, dumped), so the helm version cannot change a byte.
 # The switches: each gates an image-bearing component of the chart (docs/child-platform-profile.md, "The image union").
 helm template child-platform-profile "$tmp/profile" -s templates/profile.yaml \
@@ -86,7 +86,7 @@ HDR
 
 if [ "${1:-}" = "--check" ]; then
   fail=0
-  cmp -s "$tmp/crd.yaml" chart/ci/crds/childplatformprofile.yaml || { echo "::error::chart/ci/crds/childplatformprofile.yaml is not the CRD the child-platform-profile chart renders: run hack/gen-chart-ci.sh"; fail=1; }
+  cmp -s "$tmp/crd.yaml" chart/ci/crds/childplatformprofile.yaml || { echo "::error::chart/ci/crds/childplatformprofile.yaml is not the CRD the child-platform-profile-crd chart renders: run hack/gen-chart-ci.sh"; fail=1; }
   cmp -s "$tmp/objects.yaml" chart/ci/profile-objects.yaml || { echo "::error::chart/ci/profile-objects.yaml is not what hack/gen-chart-ci.sh generates: run it"; fail=1; }
   [ "$fail" = 0 ] && echo "chart/ci matches the child-platform-profile chart"
   exit "$fail"

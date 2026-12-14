@@ -18,6 +18,7 @@ on:
     paths:
       - "chart/**"
       - "child-platform-profile/**"
+      - "child-platform-profile-crd/**"
       - "examples/**"
       - "hack/crdgen*"
       - "hack/check-generated-crd.py"

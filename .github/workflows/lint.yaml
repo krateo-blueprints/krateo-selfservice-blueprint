@@ -275,6 +275,7 @@ jobs:
           # every test (hack/unittest-chart.sh). A plain `helm unittest chart` fails every suite, by design.
           bash hack/unittest-chart.sh
           helm unittest child-platform-profile
+          helm unittest child-platform-profile-crd
           helm unittest test/charts/host-name-test
           helm unittest tenant-access
           helm unittest tenant-admission
@@ -325,11 +326,11 @@ jobs:
       - name: values.schema.json survives CRD generation
         run: bash hack/check-schema-crd-safe.sh
 
-      # Authoritative. The ChildPlatformProfile CRD template is generated from child-platform-profile/values.schema.json.
+      # Authoritative. The ChildPlatformProfile CRD template (child-platform-profile-crd) is generated from child-platform-profile/values.schema.json.
       - name: the profile CRD is what its schema generates (hack/gen-child-platform-profile-crd.py --check)
         run: python3 hack/gen-child-platform-profile-crd.py --check
 
-      # Authoritative. chart/ci/crds/childplatformprofile.yaml is the CRD the child-platform-profile chart renders, and
+      # Authoritative. chart/ci/crds/childplatformprofile.yaml is the CRD the child-platform-profile-crd chart renders, and
       # chart/ci/profile-objects.yaml the platform the release image gate renders against, both generated from that chart.
       - name: chart/ci is what the child-platform-profile chart generates (hack/gen-chart-ci.sh --check)
         run: bash hack/gen-chart-ci.sh --check
