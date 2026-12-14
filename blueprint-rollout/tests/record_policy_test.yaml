@@ -232,3 +232,27 @@ tests:
       - notMatchRegex:
           path: spec.variables[?(@.name == "appAny")].expression
           pattern: 'contract'
+
+  - it: tells the two chart pin shapes by the url scheme, with strict url and digest patterns, and no plain http
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "pinUrlOk")].expression
+          pattern: 'matches\("\^oci://\[A-Za-z0-9\.-\]\+\(:\[0-9\]\{1,5\}\)\?\(/\[A-Za-z0-9\._-\]\+\)\+\$"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "pinUrlOk")].expression
+          pattern: 'matches\("\^https://\[A-Za-z0-9\.-\]\+\(:\[0-9\]\{1,5\}\)\?\(/\[A-Za-z0-9\._~-\]\+\)\+\$"\)'
+      - equal:
+          path: spec.variables[?(@.name == "pinDigestOk")].expression
+          value: 'variables.pin.matches("^sha256:[0-9a-f]{64}$")'
+      - equal:
+          path: spec.variables[?(@.name == "pin")].expression
+          value: 'variables.pinShape == "repo" ? variables.new["chart.archiveDigest"] : variables.new["chart.digest"]'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "pinUrlOk")].expression
+          pattern: 'http://'
+
+  - it: a new archive digest is a new submission, like a new chart.digest (rules 8 to 10)
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verChanged")].expression
+          pattern: '\["chart\.version","chart\.digest","chart\.archiveDigest"\]'

@@ -42,7 +42,11 @@ var acceptManifests = strings.Join([]string{
 
 // Result is a chart that passed step 1.
 type Result struct {
-	Archive        []byte // the chart layer, verified against its digest
+	Archive []byte // the chart archive (.tgz), verified against its digest
+	// ArchiveDigest is the sha256 of Archive, sha256:<64 hex>. For an OCI pin it is the layer digest; for a Helm
+	// repository pin it is the digest the pin names.
+	ArchiveDigest string
+	// ManifestDigest is the OCI manifest digest; empty for a Helm repository pin, which has no manifest.
 	ManifestDigest string
 	LayerDigest    string
 	// TagResolvedTo is the digest the version tag resolved to, which equals ManifestDigest. Empty if the registry
@@ -153,7 +157,7 @@ func (f *Fetcher) Pull(ctx context.Context, chartURL, version, digest string) (*
 		return nil, reason.Moved(fmt.Errorf("chart layer %s hashes to %s", layer.Digest, got))
 	}
 	// 4. Tag drift. Helm turns '+' into '_' in a tag.
-	res := &Result{Archive: archive, ManifestDigest: digest, LayerDigest: layer.Digest}
+	res := &Result{Archive: archive, ArchiveDigest: layer.Digest, ManifestDigest: digest, LayerDigest: layer.Digest}
 	tag := strings.ReplaceAll(version, "+", "_")
 	resolved, err := c.resolveTag(ctx, tag)
 	if err != nil {
@@ -273,7 +277,10 @@ func (c *client) get(ctx context.Context, path, accept string, limit int64) ([]b
 
 // retry runs fn up to attempts times while it reports a transient failure.
 func (c *client) retry(ctx context.Context, fn func() (retry bool, err error)) error {
-	sleep, backoff := c.f.Sleep, c.f.Backoff
+	return retry(ctx, c.f.Sleep, c.f.Backoff, fn)
+}
+
+func retry(ctx context.Context, sleep func(context.Context, time.Duration) error, backoff time.Duration, fn func() (bool, error)) error {
 	if sleep == nil {
 		sleep = func(ctx context.Context, d time.Duration) error {
 			t := time.NewTimer(d)

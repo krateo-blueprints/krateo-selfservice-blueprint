@@ -1,7 +1,9 @@
 # The real runner, live (blueprint-sandbox/hack/kind-l3.sh): the runner image built here from blueprint-sandbox-runner/Dockerfile
 # (loaded into a disposable kind cluster, never pushed) installing real test charts served by digest from a registry pod, with
 # Kyverno 3.9.2, blueprint-rollout from the registry and the platform's ClickHouse fixture. Passed (install-only), Passed (adapter
-# rows planted), Failed (never Ready), a preflight refusal, and the teardown after each. Not run on a developer machine.
+# rows planted), Failed (never Ready), a preflight refusal, and the teardown after each; and the Helm-repository pin shape (an
+# in-cluster HTTPS repository, the .tgz digest verified; altered bytes, a disagreeing index digest and a mixed record each refused,
+# step 14 of the script). Not run on a developer machine.
 name: blueprint-sandbox-runner-live
 
 on:
@@ -9,6 +11,7 @@ on:
     paths:
       - "blueprint-sandbox/**"
       - "blueprint-sandbox-runner/**"
+      - "blueprint-rollout/**"
       - "contract-fixture-*/**"
       - ".github/workflows/blueprint-sandbox-runner-live.yaml"
   workflow_dispatch:

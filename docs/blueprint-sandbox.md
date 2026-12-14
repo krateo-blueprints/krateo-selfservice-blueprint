@@ -206,7 +206,7 @@ the record cannot be edited into the request, because the request's stamps are t
 
 The run namespace carries `krateo.io/chart-digest: sha256:<64 hex>`: the digest of the chart the run installs. Whoever
 needs to know which chart a run installed reads it here. It is taken from the blueprint record's
-`chart.digest` by the platform's stamp of the request (a request is refused unless the record's digest is
+`chart.digest` (`chart.archiveDigest` for an `https://` chart, see [the chart pin](blueprint-rollout.md#the-chart-pin)) by the platform's stamp of the request (a request is refused unless the record's digest is
 `sha256:<64 lowercase hex>` and its current version is validated) and set by Kyverno's background controller when it
 creates the namespace. Nobody else can create, change or remove it: the namespace guard refuses it for everyone
 else (the runner, any workload of this chart, a tenant, an approver, cluster-admin), and the annotation is also what
@@ -533,7 +533,7 @@ malformed.
 |---|---|
 | `RUN_ID`, `RUN_NAMESPACE` | `r<12 hex>`, `<runNamespacePrefix>r<12 hex>` |
 | `BLUEPRINT` | the record name; also the Helm release name |
-| `CHART_URL`, `CHART_VERSION`, `CHART_DIGEST` | the request's stamped `krateo.io/chart-url`, `chart-version`, `chart-digest`; the digest is the OCI manifest digest |
+| `CHART_URL`, `CHART_VERSION`, `CHART_DIGEST` | the request's stamped `krateo.io/chart-url`, `chart-version`, `chart-digest`; the URL is `oci://` or `https://` (never `http://`), and the digest is the OCI manifest digest for the first, the sha256 of the `.tgz` (the record's `chart.archiveDigest`) for the second |
 | `POD`, `POD_NAMESPACE` | downward API: the pod to annotate |
 | `COLLECTOR_CHART`, `COLLECTOR_VERSION`, `COLLECTOR_DIGEST` | values `collector.chart`, `version`, `digest`; the collector is pulled by digest and the runner refuses a digest that is not `sha256:` plus 64 hex |
 | `GATEWAY_ENDPOINT` | value `collector.gatewayEndpoint` |
@@ -545,7 +545,7 @@ malformed.
 
 Nothing is written to the cluster before step 4.
 
-1. **Pull by digest, anonymously.** The manifest is fetched by the stamped digest and its bytes must hash to it
+1. **Pull by digest, anonymously.** (This is the `oci://` shape; for `https://` see the next paragraph.) The manifest is fetched by the stamped digest and its bytes must hash to it
    (otherwise `preflight:digest-moved`); the chart must be one Helm chart layer, whose bytes must hash to the manifest's
    layer digest (otherwise `preflight:digest-moved`). The version tag is then looked up and must still resolve to the
    same digest (otherwise `preflight:digest-moved`): tenants install by the approved version, so a tag that moved means
@@ -554,6 +554,15 @@ Nothing is written to the cluster before step 4.
    `preflight:not-a-chart`. 404, 401 and 403 are
    `preflight:pull:digest-not-found` (an anonymous client cannot tell a missing package from a private one). A timeout,
    429 or 5xx is retried three times and then ends the run with no reason (`runner-failed`): it says nothing about the chart.
+   **A Helm repository chart** (`https://<repository>/<chart>`) is fetched in this order, and nothing is unpacked before the fourth
+   check: (a) `<repository>/index.yaml` is fetched (at most 32 MiB) and the entry for the chart and version is located (none:
+   `preflight:pull:digest-not-found`); (b) the entry's `digest` (bare hex, or with a `sha256:` prefix, any case) must equal the pin,
+   otherwise `preflight:digest-moved` naming both; (c) the entry's first `urls` item is resolved against the repository URL when
+   relative and downloaded (at most 64 MiB, 60 s a request; only `https` is followed, a redirect or an absolute `http://` url is
+   refused); (d) the sha256 of the downloaded bytes must equal the pin, otherwise `preflight:digest-moved` with the expected and the
+   actual digest. The pin is authoritative: the index digest is only cross-checked, never trusted alone. No credential is ever sent;
+   a 401 or 403 is `preflight:pull:digest-not-found` with an error saying private Helm repositories are not supported yet. The
+   runner's egress is TCP 443 only, so a repository or archive host on another port is not reachable.
 2. **Identity, values, render, classify.** `Chart.yaml` must name the last segment of the URL, at the stamped version,
    (`preflight:name-mismatch`; the token means only that, so a reader of it knows it is the registered name or version that
    is wrong), and be an application chart, not a library chart (`preflight:not-a-chart`, which is also what an archive that
@@ -744,7 +753,13 @@ sets it, see [Runner](#runner).
   subresource, a second address, a hostname-only ingress, a type change, a delete, a deletion of the
   NetworkPolicy, a change of values, the run gate, and a planted control (policy deleted, address absent). It proves the object,
   not the traffic: kind's default CNI enforces no NetworkPolicy. CI job `blueprint-sandbox-egress-kind`.
-* `blueprint-sandbox/hack/kind-l3.sh`: the REAL runner, live. The runner image is built in CI from
+* `blueprint-sandbox/hack/kind-l3.sh`: the REAL runner, live.
+  Step 14 is the Helm-repository pin shape: an nginx pod serves three repositories over HTTPS on 443 (a certificate signed by a throwaway CA
+  generated in the run), `rpass` (a good chart: `Passed (install-only)`, the archive digest verified), `rtamper` (the served `.tgz` altered after
+  the index was written: `preflight:digest-moved`, the runner's log names the actual and the pinned digest) and `rbadidx` (the index's digest is
+  not the pin: `preflight:digest-moved`, and the repository's access log shows the archive was never requested), plus a record that mixes the
+  shapes, refused by the record guard. The runner's trust is not relaxed: the throwaway CA is appended to the CA bundle of a local copy of the
+  runner image (never pushed), so there is no runner option, variable or chart value to leave on in production. The runner image is built in CI from
   `blueprint-sandbox-runner/Dockerfile` (loaded into kind, never pushed) and installs real test charts that a `registry:2` pod
   serves by digest, with the per-run collector pulled by its pinned digest from ghcr.io, the ClickHouse fixture and the
   verdict Job. Four runs go at once and each result is read from the rollout ConfigMap: a host-metered chart whose

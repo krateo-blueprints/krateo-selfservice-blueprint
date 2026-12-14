@@ -87,7 +87,7 @@ expect() {
 }
 # chart.metering through the record guard.
 rec() { local j="$1"; shift; printf '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"blueprint-record-m1","namespace":"%s"},"data":%s}' "$ns" "$j" | K -n "$ns" --as reg-user "$@"; }
-mk() { rec "{\"chart.url\":\"oci://x\",\"chart.version\":\"1\",\"chart.digest\":\"sha256:$A\",\"registered.by\":\"reg-user\",\"registered.at\":\"t0\",\"chart.by\":\"reg-user\",\"chart.at\":\"t0\",\"chart.metering\":\"$1\"}" create -f -; }
+mk() { rec "{\"chart.url\":\"oci://x/web\",\"chart.version\":\"1\",\"chart.digest\":\"sha256:$A\",\"registered.by\":\"reg-user\",\"registered.at\":\"t0\",\"chart.by\":\"reg-user\",\"chart.at\":\"t0\",\"chart.metering\":\"$1\"}" create -f -; }
 expect "deny:chart.metering must be adapter or host" "registrant cannot register an invalid chart.metering" -- mk both
 expect allow "registrant registers chart.metering host" -- mk host
 expect "deny:chart.at must be set to the time" "chart.metering cannot change without a new submission" -- K -n "$ns" --as reg-user patch configmap blueprint-record-m1 --type merge -p '{"data":{"chart.metering":"adapter"}}'
