@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds and runs the kyverno CLI cases for the blueprint-contract policies.
 
-usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <sandbox-policy.yaml> <registration-policy.yaml> <pod-identity-policy.yaml> <workdir>
+usage: kyverno_cases.py <cases.json> <descriptor-policy.yaml> <sandbox-policy.yaml> <registration-policy.yaml> <pod-identity-policy.yaml> <resource-requests-policy.yaml> <workdir>
 
 One kyverno test directory per case. A descriptor case starts from a valid descriptor (base "v2" in cases.json, written as block
 YAML), applies its edits (`set`: dotted path -> value, `del`: dotted paths; a number in a path indexes a list), and says
@@ -30,10 +30,14 @@ webhook's objectSelector excludes), `podLabel` the pod template's krateo.io/comp
 same as `id`), `group` the workload's krateo.io/composition-group (default composition.krateo.io; null leaves it off), `podKind` and
 `podGroup` the pod template's krateo.io/composition-kind and -group (absent when null; default the workload's own). The context holds the CompositionDefinitions `defs` ([{name, kind, blueprint}]; default one blueprint
 that generates Web), and always a decoy that is not a blueprint, because the CLI's list of a kind with no object is an error.
+
+A case with `"policy": "resourcerequests"` is the same Deployment `web` judged by the resource requests policy (Audit only, so a
+violation is reported as a fail result): `containers` is the pod template's container list (default one container with cpu and memory
+requests), and `id`, `kind` and `defs` are as for pod identity.
 """
 import copy, json, os, re, subprocess, sys
 
-cases_file, policy_descriptor, policy_sandbox, policy_registration, policy_podidentity, work = sys.argv[1:7]
+cases_file, policy_descriptor, policy_sandbox, policy_registration, policy_podidentity, policy_resreq, work = sys.argv[1:8]
 spec = json.load(open(cases_file))
 os.makedirs(work)
 failures = []
@@ -116,6 +120,8 @@ for c in spec["cases"]:
         runs.append((c, "registration", policy_registration, "krateo-blueprint-contract-registration", None))
     elif c.get("policy") == "podidentity":
         runs.append((c, "podidentity", policy_podidentity, "krateo-blueprint-pod-identity", None))
+    elif c.get("policy") == "resourcerequests":
+        runs.append((c, "resourcerequests", policy_resreq, "krateo-blueprint-resource-requests", None))
     elif c.get("only") == "descriptor":
         runs.append((c, "descriptor", policy_descriptor, "krateo-blueprint-descriptor", c["ns"]))
     elif c.get("only") == "sandbox":
@@ -129,14 +135,14 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
     os.makedirs(d)
     reg = kind_of == "registration"
     values = None
-    if kind_of == "podidentity":
+    if kind_of in ("podidentity", "resourcerequests"):
         uid = c.get("id", "11111111-2222-3333-4444-555555555555")
         labels = {}
         if c.get("kind", "Web") is not None:
             labels = {"krateo.io/composition-id": uid, "krateo.io/composition-kind": c.get("kind", "Web")}
             if c.get("group", "composition.krateo.io") is not None:
                 labels["krateo.io/composition-group"] = c.get("group", "composition.krateo.io")
-        tmpl = {"metadata": {"labels": {"app.kubernetes.io/instance": "web-1a2b3c4d"}}, "spec": {"containers": [{"name": "main", "image": "nginx"}]}}
+        tmpl = {"metadata": {"labels": {"app.kubernetes.io/instance": "web-1a2b3c4d"}}, "spec": {"containers": c.get("containers", [{"name": "main", "image": "nginx", "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}}}])}}
         pod = c.get("podLabel", uid)
         if pod is not None:
             tmpl["metadata"]["labels"]["krateo.io/composition-id"] = pod
@@ -226,7 +232,7 @@ for i, (c, kind_of, pol, polname, nsk) in enumerate(runs):
         problems.append("an object outside the policy's selectors was evaluated: %r" % message)
     elif want == "pass" and message != "success":
         problems.append("an admitted case did not report success: %r" % message)
-    label = c["name"] if kind_of in ("registration", "podidentity") or "only" in c else "%s [%s]" % (c["name"], kind_of)
+    label = c["name"] if kind_of in ("registration", "podidentity", "resourcerequests") or "only" in c else "%s [%s]" % (c["name"], kind_of)
     print("%s %-62s %s%s" % ("FAIL" if problems else "ok  ", label, {"pass": "allow", "skip": "skip ", "fail": "deny ", "error": "error"}[want],
                              ("" if "msg" not in c else "  " + c["msg"])))
     for p in problems:

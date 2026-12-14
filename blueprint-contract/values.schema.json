@@ -201,6 +201,18 @@
           }
         }
       }
+    },
+    "resourceRequests": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The resource requests policy (Audit only; rendered only when record.enabled is true).",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Render the resource requests policy",
+          "default": true
+        }
+      }
     }
   }
 }

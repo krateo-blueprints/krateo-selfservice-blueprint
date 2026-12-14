@@ -1,0 +1,82 @@
+{{- /*
+Blueprint resource requests check (docs/blueprint-contract.md, "Resource requests").
+
+One Kyverno ValidatingPolicy on CREATE and UPDATE of the workloads a composition renders: Deployments, StatefulSets and
+DaemonSets (apps) and Jobs (batch), and in background scans. General Kubernetes hygiene: every container of the pod
+template sets resources.requests.cpu and resources.requests.memory, so the scheduler can place the pods and the
+cluster's capacity can be planned.
+
+Rule id, in the message as blueprint-contract[<id>]:
+  resource-requests   every container (spec.template.spec.containers) of a workload rendered by a blueprint's composition
+                      sets resources.requests.cpu and resources.requests.memory.
+
+Which workloads: the same as the pod identity policy (templates/pod-identity-policy.yaml): those labelled
+krateo.io/composition-id and krateo.io/composition-kind whose kind is the Kind of a CompositionDefinition labelled
+krateo.io/blueprint-contract=true, read from its status.kind. Any other workload is not judged.
+
+Audit only: this check never blocks. validationActions is not a value; it is always [Audit], and the failure policy is
+Ignore. Rendered under the same conditions as the pod identity policy (record.enabled, for the grant to read
+CompositionDefinitions) and switched by resourceRequests.enabled. The lookup follows podIdentity.blueprints.
+*/}}
+{{- if and .Values.record.enabled .Values.resourceRequests.enabled }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-blueprint-resource-requests
+  annotations:
+    policies.kyverno.io/title: Blueprint resource requests
+    policies.kyverno.io/description: >-
+      Every container of a workload rendered by a blueprint's composition should set resources.requests.cpu and
+      resources.requests.memory. Reported only; nothing is blocked.
+spec:
+  validationActions: ["Audit"]
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: true
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+    # Scoped at the webhook: only what a composition rendered.
+    objectSelector:
+      matchExpressions:
+        - key: krateo.io/composition-id
+          operator: Exists
+  matchConditions:
+    - name: rendered-by-a-composition
+      expression: >-
+        has(object.metadata.labels) && 'krateo.io/composition-id' in object.metadata.labels &&
+        'krateo.io/composition-kind' in object.metadata.labels
+  variables:
+    # The Kinds the blueprints (CompositionDefinitions labelled krateo.io/blueprint-contract=true) generate.
+    - name: kinds
+      expression: >-
+        dyn(resource.List('{{ .Values.podIdentity.blueprints.apiVersion }}', '{{ .Values.podIdentity.blueprints.resource }}', '')).items.filter(i,
+        has(i.metadata.labels) && 'krateo.io/blueprint-contract' in i.metadata.labels &&
+        i.metadata.labels['krateo.io/blueprint-contract'] == 'true' && has(i.status) && has(i.status.kind)).map(i, i.status.kind)
+    - name: isBlueprint
+      expression: >-
+        object.metadata.labels['krateo.io/composition-kind'] in variables.kinds
+    # The containers that lack a cpu or a memory request.
+    - name: missing
+      expression: >-
+        object.?spec.template.spec.containers.orValue([]).filter(c,
+        !(c.?resources.requests.orValue({}).?cpu.hasValue() && c.?resources.requests.orValue({}).?memory.hasValue())).map(c, c.name)
+  validations:
+    - expression: >-
+        !variables.isBlueprint || size(variables.missing) == 0
+      messageExpression: >-
+        'blueprint-contract[resource-requests]: ' + object.metadata.name + ' has containers without resources.requests.cpu and resources.requests.memory: ' + variables.missing.join(', ') + '. Set both on every container.'
+{{- end }}
