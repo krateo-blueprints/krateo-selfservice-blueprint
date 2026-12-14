@@ -233,13 +233,16 @@
             },
             "cdcPool": {
               "type": "object",
-              "description": "Sizing of the child core-provider's named CDC pools, keyed by pool name (installer core-provider.cdc.pool.overrides.<name>); \"pages\" is the one shipped. A pool name is a DNS label of at most 54 characters. Pool membership is set by the child installer's pins, not here.",
+              "description": "Sizing of the child core-provider's named CDC pools, keyed by pool name (installer core-provider.cdc.pool.overrides.<name>); \"pages\" is the one shipped and is required: the parent installer always puts its page definitions in that pool, and without a sizing override the pool falls back to core-provider's default (sized for 10 idle members). A pool name is a DNS label of at most 54 characters. Pool membership is set by the child installer's pins, not here.",
               "propertyNames": {
                 "type": "string",
                 "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
                 "maxLength": 54
               },
               "maxProperties": 16,
+              "required": [
+                "pages"
+              ],
               "additionalProperties": {
                 "type": "object",
                 "additionalProperties": false,

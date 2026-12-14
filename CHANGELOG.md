@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `childKrateo.coreProvider.cdcPool.pages` is now REQUIRED in the `child-platform-profile` values (and so in the `ChildPlatformProfile`
+  CRD, which carries `required: [pages]` on the pool map). The parent installer's pins always put about 17 page CompositionDefinitions
+  in the `pages` pool; without a sizing override the pool falls back to core-provider's default (660Mi/1Gi, sized for 10 idle members),
+  which is silently undersized. The shipped default already carries `pages`, so only a profile that deleted it is now refused. The map
+  shape and the pool-name rule are unchanged. `hack/crdgen-live.sh` proves on a real API server that a profile whose `cdcPool` lacks
+  `pages` is refused and one with `pages` is admitted.
 - **BREAKING (new instances)** New tenant children are etcd-only. `spec.datastore` must be `etcd` on create: a create with `sqlite`, or
   with no `datastore`, is refused. The SQLite (kine) store is measured to be chronically slow: writes to the kine table average 1.7 s,
   the control plane crashes when it loses its lease, and a SQLite child uses about 1.7 CPU cores more than the same child on etcd.
