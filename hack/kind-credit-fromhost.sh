@@ -25,7 +25,7 @@ cleanup() { kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 
 trap cleanup EXIT
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
-die() { echo "FAIL: $1"; K -n "$ns" get pods -o wide 2>&1 | head -20; K -n "$ns" logs "statefulset/$name" --tail=60 2>&1 | tail -60 || true; exit 1; }
+die() { echo "FAIL: $1"; K -n "$ns" get pods,pvc -o wide 2>&1 | head -20; K -n "$ns" describe pod "$name-0" 2>&1 | tail -30; K -n "$ns" get events 2>&1 | tail -15; echo "values used:"; head -c 3000 "$work/values.yaml" 2>/dev/null; K -n "$ns" logs "statefulset/$name" --tail=60 2>&1 | tail -60 || true; exit 1; }
 pass() { echo "PASS: $1"; }
 # the child, through the probe pod
 C() { K -n "$ns" exec probe -- kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" "$@"; }
