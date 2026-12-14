@@ -4,7 +4,7 @@
 #
 # What is real: the vcluster values are the Vcluster CR spec rendered by THIS chart (chart/, helm template --dry-run=server against the
 # chart/ci platform), so the real sync.fromHost.configMaps mapping is used, not a copy. Only experimental.deploy (the nested Krateo
-# installer) and the control plane's resource requests / etcd sidecar are dropped, to fit a CI node; the `sync` section is untouched.
+# installer), the control plane's resource requests / etcd sidecar and the step-up authentication-config volume are dropped, to fit a CI node; the `sync` section is untouched.
 # The composition controller passes the CR spec to the loft/vcluster chart as its values, which is what `helm install -f` does here.
 # OSS vcluster 0.36.0 (chart loft/vcluster): sync.fromHost.configMaps is an OSS feature; this is the chart version the platform pins
 # (selfservice-status/hack/kind-live.sh), so it is the same sync engine the children run.
@@ -54,6 +54,11 @@ spec.get("experimental", {}).pop("deploy", None)
 cp = spec.setdefault("controlPlane", {})
 cp.get("statefulSet", {}).pop("resources", None)
 cp.setdefault("backingStore", {}).setdefault("etcd", {}).setdefault("deploy", {})["enabled"] = False
+# the child apiserver's step-up authentication-config (a host ConfigMap this test does not create) is not under test
+api = cp.get("distro", {}).get("k8s", {}).get("apiServer", {})
+api["extraArgs"] = [a for a in api.get("extraArgs", []) if "authentication-config" not in a]
+per = cp.get("statefulSet", {}).get("persistence", {})
+per.pop("addVolumes", None); per.pop("addVolumeMounts", None)
 for k in ("sleep",): spec.pop(k, None)
 yaml.safe_dump(spec, open(sys.argv[2], "w"))
 print("fromHost:", json.dumps(spec["sync"]["fromHost"], sort_keys=True))
