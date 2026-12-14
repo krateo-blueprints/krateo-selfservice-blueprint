@@ -27,7 +27,7 @@ pass=0
 ok() { pass=$((pass + 1)); echo "PASS: $1"; }
 die() { echo "FAIL: $1"; K -n kyverno logs deploy/kyverno-background-controller --tail=60 2>/dev/null || true
         K get generatingpolicy trial-reaper-credit-sync -o jsonpath='{.status}{"\n"}' 2>/dev/null || true; K get cm -A -l app.kubernetes.io/component=credit-sync -o yaml 2>/dev/null | head -80 || true; exit 1; }
-cmdata() { K -n "$1" get cm tenant-credit -o json 2>/dev/null | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["data"], sort_keys=True))'; }
+cmdata() { K -n "$1" get cm tenant-credit -o json 2>/dev/null | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["data"], sort_keys=True, separators=(",", ":")))'; }
 field() { K -n "$1" get cm tenant-credit -o jsonpath="{.data.$2}" 2>/dev/null; }
 wait_for() { local t=$1; shift; local i; for i in $(seq 1 "$t"); do if eval "$*" >/dev/null 2>&1; then return 0; fi; sleep 2; done; die "timed out: $*"; }
 
