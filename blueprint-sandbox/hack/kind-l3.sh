@@ -197,12 +197,12 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout "$CA/ca.key" -out "$CA/ca.crt"
   && pass "a throwaway CA and a server certificate for $HELM_HOST (one day, generated in this run)" || { tail -5 "$S/ca.log"; fail "CA"; exit 1; }
 docker create --name "$NAME-bundle" "$RUNNER_IMAGE" > /dev/null \
   && docker cp "$NAME-bundle:/etc/ssl/certs/ca-certificates.crt" "$CA/bundle.crt" \
-  && cat "$CA/ca.crt" >> "$CA/bundle.crt" && chmod 644 "$CA/bundle.crt" \
+  && chmod 644 "$CA/bundle.crt" && cat "$CA/ca.crt" >> "$CA/bundle.crt" \
   && docker cp "$CA/bundle.crt" "$NAME-bundle:/etc/ssl/certs/ca-certificates.crt" \
   && docker commit "$NAME-bundle" "$RUNNER_IMAGE" > /dev/null \
   && docker rm "$NAME-bundle" > /dev/null \
   && pass "the local copy of $RUNNER_IMAGE trusts the throwaway CA (its bundle is the base bundle plus that CA; the runner's code, its https-only rule and its certificate verification are unchanged)" \
-  || { fail "could not build the test-trust copy of the runner image"; exit 1; }
+  || { docker rm -f "$NAME-bundle" >/dev/null 2>&1; fail "could not build the test-trust copy of the runner image"; exit 1; }
 
 step "0. The cluster, Kyverno 3.9.2, blueprint-rollout (working tree), the real runner image"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
