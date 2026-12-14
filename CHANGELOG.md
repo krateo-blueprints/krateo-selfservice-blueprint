@@ -13,6 +13,19 @@
   that create with sqlite is refused, create with etcd is accepted, an update of an existing sqlite instance is accepted, and
   etcd to sqlite is refused. See docs/configuration.md.
 
+
+- Child installer 0.3.806 -> 0.3.822 (the parent installer tag, which children follow). The children's core-provider moves 2.13.172 ->
+  2.13.173, which fixes core-provider#900 (the cdc's CPU grows with process uptime; the pages pool measured 1.1 cores after about 39 h on
+  demo children), and, from installer 0.3.808, `access-requests-page` is emitted only with `features.identityLifecycle`, which children
+  do not run, so their pages pool stops failing every ~15 s on `namespaces "krateo-access-requests" not found`. No key this chart writes is
+  removed or retyped in the installer's schema. It ships with child gating, so each child restarts once.
+- **Intended removal (product owner's decision).** On children, installer 0.3.822 no longer emits `access-requests-page` (pin 1.8.302,
+  `requiresFeatures: [identityLifecycle]`). The installer then prunes its CompositionDefinition, core-provider uninstalls the
+  AccessRequestsPage instance, and the CRD is deleted. This is safe by derivation, not by measurement: this chart's child feature list
+  (`chart/templates/vcluster.yaml`) never sets `identityLifecycle`, so it takes the installer default `false`; the page's RBAC never applied in
+  children (`namespaces "krateo-access-requests" not found`), so no data and no PVC are lost. Nothing was read from a child; the staged
+  rollout is the measurement, and a child whose AccessRequestsPage instance had RBAC applied would contradict it. Nothing is added to the
+  installer's `files/allowed-component-removals.yaml`, which does not govern pinned components.
 - The child CDC pool sizing generalises from `pages` alone to any pool name. In the `child-platform-profile` values,
   `childKrateo.coreProvider.cdcPool` is a map keyed by pool name, each entry `{workers, requests.memory, limits.memory}` (the
   field names `pages` already used; `pages` keeps its values), and `selfservice-krateo` renders `core-provider.cdc.pool.overrides.<name>`

@@ -11,6 +11,26 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-14 — child installer 0.3.822
+
+- The child installer moves 0.3.806 -> 0.3.822, the parent installer tag, which children follow (`childKrateo.installer.version` in the
+  child-platform-profile values). Measured on the two values.schema.json files: nothing this chart writes is removed or retyped, and the root
+  `required` list is unchanged. The only keys 0.3.822 drops are under `componentValues.cmp-usage-collector.hostMeter` (`indexWriter`, `rollout`,
+  `platformBlueprint`, `platformFootprint`), which this chart does not set. `check-child-installer-schema.sh`, `check-child-installer-render.sh`
+  and `check-child-gated-actions-schema.sh` pass against it (gated actions on and off, the pages `cdcPool` override).
+- core-provider and core-provider-crds move 2.13.172 -> 2.13.173; the cdc image tracks the chart appVersion, so each child's cdc moves too.
+  This fixes core-provider#900 (cdc CPU grows with process uptime; the pages pool measured 1.1 cores after about 39 hours on demo children).
+- From 0.3.808 the installer gates `access-requests-page` on `features.identityLifecycle` (`requiresFeatures`). Children do not run
+  identity-lifecycle, so their pages pool no longer fails every ~15 s on `namespaces "krateo-access-requests" not found`.
+- It ships in the same release as child gating, so each child restarts once.
+- Intended removal (product owner's decision). On children, installer 0.3.822 no longer emits `access-requests-page` (pin 1.8.302,
+  `requiresFeatures: [identityLifecycle]`). The installer then prunes its CompositionDefinition, core-provider uninstalls the
+  AccessRequestsPage instance, and the CRD is deleted. This is safe by derivation, not by measurement: this chart's child feature list
+  (`chart/templates/vcluster.yaml`) never sets `identityLifecycle`, so it takes the installer default `false`; the page's RBAC never applied in
+  children (`namespaces "krateo-access-requests" not found`), so no data and no PVC are lost. Nothing was read from a child; the staged
+  rollout is the measurement, and a child whose AccessRequestsPage instance had RBAC applied would contradict it. Nothing is added to the
+  installer's `files/allowed-component-removals.yaml`, which does not govern pinned components.
+
 ## 2026-12-14 — children enforce gated actions like the parent (profile key change)
 
 - The ChildPlatformProfile's `childKrateo.gatedActions` now has the global `validationActions: [Deny]` and a per-entry `validationActions` on
