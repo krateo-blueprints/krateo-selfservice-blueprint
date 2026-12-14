@@ -174,4 +174,29 @@ done
 check "portal stage path unchanged" \
   "$(yq '.spec.api[] | select(.name == "portal") | .path' "$work/rendered.yaml")" \
   '${ "/apis/gateway.networking.k8s.io/v1/namespaces/" + (.compositionNamespace // "") + "/httproutes?labelSelector=krateo.io%2Fportal-route%3Dtrue%2Ckrateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
+
+# childAccess (docs/child-access.md): the stage exists only with childAccess.enabled; its filter and the statusDataTemplate expression.
+helm template selfservice-status "$work/chart" --namespace krateo-system --set childAccess.enabled=true > "$work/rendered-ca.yaml"
+check "childAccess: off, no stage is rendered" "$(yq '.spec.api[] | select(.name == "childAccess") | .name' "$work/rendered.yaml")" ''
+ca_filter=$(yq '.spec.api[] | select(.name == "childAccess") | .filter' "$work/rendered-ca.yaml")
+[ -n "$ca_filter" ] && [ "$ca_filter" != null ] || { echo "FAIL: no childAccess stage filter rendered with childAccess.enabled"; exit 1; }
+cm() { # name observedAt secretName
+  jq -nc --arg n "$1" --arg o "$2" --arg s "$3" '{metadata:{name:$n},data:({version:"v1",identity:"showback-reader",secretKey:"kubeconfig",secretName:$s,observedAt:$o})}'
+}
+ca_items() { jq -nc --argjson i "$1" '{childAccess:{items:$i}}'; }
+check "childAccess: one installed credential -> the contract object" \
+  "$(ca_items "[$(cm acme-child-access-state 2026-12-14T08:00:00Z acme-child-access)]" | jq -c "$ca_filter")" \
+  '{"version":"v1","secretRef":{"name":"acme-child-access","key":"kubeconfig"},"identity":"showback-reader","observedAt":"2026-12-14T08:00:00Z"}'
+check "childAccess: state written but no credential installed yet (observedAt empty) -> null" \
+  "$(ca_items "[$(cm acme-child-access-state '' acme-child-access)]" | jq -c "$ca_filter")" 'null'
+check "childAccess: no ConfigMap -> null" "$(ca_items '[]' | jq -c "$ca_filter")" 'null'
+check "childAccess: stage absent from the input -> null" "$(echo '{}' | jq -c "$ca_filter")" 'null'
+caexpr() { local out; out=$(jq -nc --argjson a "$1" '{api:$a}' | jq -c "$(cat "$here/child-access-expression.jq")"); printf '%s' "${out:-<no output>}"; }
+check "childAccess expr: an object is projected" "$(caexpr "{\"childAccess\":$(ca_items "[$(cm a 2026-12-14T08:00:00Z s)]" | jq -c "$ca_filter")}" | jq -c .identity)" '"showback-reader"'
+check "childAccess expr: null (no credential yet) -> no output, never a false value" "$(caexpr '{"childAccess":null}')" '<no output>'
+check "childAccess expr: the stage failed (only its errorKey) -> no output" "$(caexpr '{"childAccessError":{"message":"forbidden"}}')" '<no output>'
+check "childAccess expr: .api missing -> no output" "$(caexpr '{}')" '<no output>'
+cadoc="$repo/docs/child-access.md"
+if grep -qF "$(norm < "$here/child-access-expression.jq")" <(norm < "$cadoc"); then echo "ok   docs/child-access.md carries the tested expression"
+else echo "FAIL docs/child-access.md does not contain tests/child-access-expression.jq verbatim"; fail=1; fi
 exit $fail

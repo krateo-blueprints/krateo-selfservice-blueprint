@@ -11,6 +11,14 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-14 — child access (off by default)
+
+- `childAccess` (a platform setting read from the `ChildPlatformProfile` `default`, off when absent) gives each child a read-only identity `showback-reader` (ServiceAccount, ClusterRole,
+  ClusterRoleBinding and a long-lived token Secret in the child's `krateo-system`), a parent Secret `<instance>-child-access` with key
+  `kubeconfig` readable only by the collector's ServiceAccount, and `status.childAccess` on the composition. The ClusterRole's extra
+  `(group, kind)` grants are rendered from a `lookup` of the MeterDefinitions on the parent. Rotation is `rotationDays` (default 90)
+  or a raised `rotationEpoch`. With it off the render is byte-identical to before. See [child-access](./child-access.md).
+
 ## 2026-12-14 — blueprint contract: resource requests check (Audit only)
 
 - New `krateo-blueprint-resource-requests` policy in the blueprint-contract chart: every container of a blueprint's workload

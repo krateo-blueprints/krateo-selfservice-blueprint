@@ -1,0 +1,64 @@
+# The child's token Secret copy is gone (the tenant deleted it in the child, or the child is restarting): the parent Secret
+# is re-rendered from its own content, the state is unchanged, and observedAt does not move.
+suite: child access on, the synced copy is missing, the parent Secret is kept
+chart:
+  version: 0.0.0
+templates:
+  - templates/vcluster.yaml
+  - templates/child-access.yaml
+capabilities:
+  apiVersions:
+    - selfservice.krateo.io/v1alpha1/ChildPlatformProfile
+    - showback.krateo.io/v1alpha1/MeterDefinition
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childKrateo.platformStatus.enabled: false
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Secret": {gvr: {version: "v1", resource: "secrets"}, namespaced: true}
+    "selfservice.krateo.io/v1alpha1/ChildPlatformProfile":
+      gvr: {group: selfservice.krateo.io, version: v1alpha1, resource: childplatformprofiles}
+      namespaced: false
+    "showback.krateo.io/v1alpha1/MeterDefinition":
+      gvr: {group: showback.krateo.io, version: v1alpha1, resource: meterdefinitions}
+      namespaced: false
+  objects:
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - apiVersion: selfservice.krateo.io/v1alpha1
+      kind: ChildPlatformProfile
+      metadata: {name: default}
+      spec: {childAccess: {enabled: true}}
+    - apiVersion: showback.krateo.io/v1alpha1
+      kind: MeterDefinition
+      metadata: {name: pods}
+      spec: {metric: pod.count, unit: count, match: {resource: {group: "", kind: Pod}}, quantity: {path: status.size}}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: dev-child-access, namespace: tenant-acme}
+      data: {kubeconfig: a2VlcC1tZQ==}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: dev-child-access-state, namespace: tenant-acme}
+      data: {version: v1, identity: showback-reader, secretName: dev-child-access, secretKey: kubeconfig, generation: "1", rotatedAt: "2999-01-01T00:00:00Z", epoch: "0", observedGeneration: "1", observedAt: "2026-12-01T00:00:00Z"}
+tests:
+  - it: keeps the kubeconfig it has
+    template: templates/child-access.yaml
+    documentSelector: {path: kind, value: Secret}
+    asserts:
+      - equal: {path: data.kubeconfig, value: a2VlcC1tZQ==}
+  - it: does not bump observedAt, and keeps the generation
+    template: templates/child-access.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal: {path: data.observedAt, value: "2026-12-01T00:00:00Z"}
+      - equal: {path: data.generation, value: "1"}
+      - equal: {path: data.rotatedAt, value: "2999-01-01T00:00:00Z"}

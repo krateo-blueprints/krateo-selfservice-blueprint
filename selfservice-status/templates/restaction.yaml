@@ -121,3 +121,24 @@ spec:
                           | .[:64] | add // {}) } }
       continueOnError: true
       errorKey: childFleetError
+{{- if .Values.childAccess.enabled }}
+    # childAccess (docs/child-access.md): the state ConfigMap selfservice-krateo renders next to the Vcluster when
+    # childAccess.enabled is on. It holds no secret material, only the name of the kubeconfig Secret and when the
+    # credential was last installed; the filter yields nothing until a credential has been installed
+    # (observedAt set), so status.childAccess is never published for a child that has none. Namespaced, the namespace
+    # from the composition's extras, like every stage above. Absent from the action unless childAccess.enabled.
+    - name: childAccess
+      path: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/configmaps?labelSelector=krateo.io%2Fchild-access%3Dtrue%2Ckrateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
+      filter: |
+        (.childAccess.items // [])
+        | map(select((.data.observedAt // "") != "" and (.data.secretName // "") != ""))
+        | sort_by(.metadata.name)
+        | if length == 0 then null
+          else .[0].data | { version: (.version // "v1"),
+                             secretRef: { name: .secretName, key: (.secretKey // "kubeconfig") },
+                             identity: (.identity // "showback-reader"),
+                             observedAt: .observedAt }
+          end
+      continueOnError: true
+      errorKey: childAccessError
+{{- end }}
