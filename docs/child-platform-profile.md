@@ -85,6 +85,31 @@ they never carried these keys, and the render reads the profile.
 The composition's Composition Dynamic Controller reads the profile through `lookup`, so its service account needs `get` on
 `childplatformprofiles.selfservice.krateo.io`.
 
+## The image union (the release image gate)
+
+The shared image gate renders `chart/` with `helm template --dry-run=server` after applying `chart/ci/crds/*.yaml` and
+`chart/ci/*-objects.yaml` to a cluster. They live in `chart/ci/` (kept out of the package by `.helmignore`):
+
+| file | what |
+|---|---|
+| `ci/crds/childplatformprofile.yaml` | the ChildPlatformProfile CRD, byte-identical to the one `child-platform-profile` renders |
+| `ci/crds/vcluster.yaml`, `ci/crds/volumesnapshotclass.yaml` | stand-in kinds the render maps or lists (the Vcluster composition, the snapshot class) |
+| `ci/profile-objects.yaml` | the platform: the profile `default` with the image-gating switches on (gated actions, blueprint rollout, telemetry gateway, platform status), the `selfservice-platform` ConfigMap (agents, SSO federation, tenant edge, etcd snapshots, telemetry gateway), the rollout ConfigMap, a default StorageClass and a VolumeSnapshotClass of the same driver |
+| `ci/render-values.yaml` | the tenant side: etcd datastore, agents with the settle CronJob, SSO federation, service desk |
+
+`hack/gen-chart-ci.sh` generates the CRD and the profile document from the profile chart (CI runs `--check`), so they cannot
+drift. **One platform reaches every image the chart can emit.** The chart emits two image refs from three places: the settle
+image (`childKrateo.agents.kagentSettle.image`, the settle CronJob in the child) and the etcd snapshot image (`etcdSnapshots.image`,
+the snapshot CronJob) are both `docker.io/alpine/k8s:1.36.5` by default and are separate profile fields, and the Keystone image
+(`childKrateo.ssoFederation.keystoneImage`) is passed to the federation chart as `keystoneImage:`, not `image:`. No two profile
+fields are mutually exclusive for images: exposure modes, node modes and the other platform fields change no image, and a
+standalone install (no platform ConfigMap) reaches the same refs from the composition. One coupling, not a second set of images: the
+telemetry gateway switch needs the platform key `telemetry-gateway-dns-ip`, so the profile in `chart/ci` does not render without the
+ConfigMap. `hack/crdgen-live.sh` proves it on a real
+API server: the refs the render emits equal `hack/image-refs.py possible` (every image-valued profile key and registry literal in
+the templates). What no render can reach: the images inside the charts the child pulls at run time (the installer, the SSO and
+status charts, the operators); the chart names them by chart reference, not by image.
+
 ## Checks
 
 - `helm unittest child-platform-profile`: the CR, the defaults, the schema's refusals, the CRD.

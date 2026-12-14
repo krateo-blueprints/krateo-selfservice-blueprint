@@ -307,5 +307,45 @@ fi
 grep -qF 'the ChildPlatformProfile named "default"' "$WORK/live-render-absent.err" || { cat "$WORK/live-render-absent.err"; die "no profile: the render failed, but not with the profile message"; }
 echo "live lookup: with the profile deleted the render fails and names it"
 
+log "the release image gate's cluster inputs (chart/ci): applied as the gate applies them, one platform reaches every image the chart can emit"
+bash "$ROOT/hack/gen-chart-ci.sh" --check || die "chart/ci is not what the child-platform-profile chart generates"
+for f in "$ROOT"/chart/ci/crds/*.yaml; do kubectl apply -f "$f" >/dev/null || die "cannot apply $f"; done
+for f in "$ROOT"/chart/ci/crds/*.yaml; do
+  python3 -I -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["metadata"]["name"])' "$f" | while read -r n; do kubectl wait --for=condition=Established "crd/$n" --timeout=60s >/dev/null; done
+done
+kubectl apply -f "$ROOT/chart/ci/profile-objects.yaml" >/dev/null || die "cannot apply chart/ci/profile-objects.yaml"
+gate_render() { # out [extra helm args]
+  local out="$1"; shift
+  helm template verify "$CHART_COPY" --dry-run=server -f "$ROOT/chart/ci/render-values.yaml" "$@" >"$out" 2>"$out.err" || { cat "$out.err"; die "the gate's render failed: $out"; }
+}
+gate_render "$WORK/ci-world.yaml"
+python3 -I "$HACK/image-refs.py" rendered "$WORK/ci-world.yaml" >"$WORK/ci-world.refs"
+python3 -I "$HACK/image-refs.py" possible >"$WORK/possible.refs"
+echo "image refs the chart can emit:"; sed 's/^/  /' "$WORK/possible.refs"
+echo "image refs the gate's render emits:"; sed 's/^/  /' "$WORK/ci-world.refs"
+diff -u "$WORK/possible.refs" "$WORK/ci-world.refs" || die "the one platform in chart/ci does not reach every image the chart can emit"
+# Where each ref comes from, and what each platform switch changes (the render-diff evidence for the union answer).
+for ref in $(cat "$WORK/ci-world.refs"); do echo "  $(grep -cF -- "$ref" "$WORK/ci-world.yaml") occurrence(s) of $ref"; done
+# World 2: the platform without etcd snapshots. The etcd snapshot Job's image leaves the render; that ref is still reached through the settle CronJob.
+kubectl -n krateo-system patch configmap selfservice-platform --type=json -p '[{"op":"remove","path":"/data/etcd-snapshot-class"}]' >/dev/null
+gate_render "$WORK/no-snap-world.yaml"
+echo "without etcd-snapshot-class: $(grep -c 'kind: CronJob' "$WORK/ci-world.yaml") -> $(grep -c 'kind: CronJob' "$WORK/no-snap-world.yaml") CronJobs"
+python3 -I "$HACK/image-refs.py" rendered "$WORK/no-snap-world.yaml" | diff -q - "$WORK/ci-world.refs" >/dev/null && echo "  the set of refs is unchanged (the settle CronJob carries the same ref)"
+# World 3: no platform ConfigMap (a standalone install). Not every profile switch holds there: the telemetry gateway needs the platform key
+# telemetry-gateway-dns-ip, so the same profile does NOT render without the ConfigMap. That is a coupling between the profile and the platform
+# ConfigMap, not a second set of images.
+kubectl -n krateo-system delete configmap selfservice-platform >/dev/null
+SA=(--set childKrateo.ingress.domain=ci.example.test --set childKrateo.ingress.clusterIssuer=ci-issuer --set childKrateo.agents.llmGatewayUrl=https://llm.ci.example.test/v1)
+if helm template verify "$CHART_COPY" --dry-run=server -f "$ROOT/chart/ci/render-values.yaml" "${SA[@]}" >/dev/null 2>"$WORK/standalone-tg.err"; then
+  die "the profile with the telemetry gateway on rendered without the platform ConfigMap"
+fi
+grep -q "telemetry-gateway-dns-ip" "$WORK/standalone-tg.err" || die "standalone with the telemetry gateway on failed, but not about telemetry-gateway-dns-ip"
+echo "standalone, profile as in chart/ci: refused (telemetry gateway needs the platform ConfigMap key telemetry-gateway-dns-ip)"
+kubectl patch childplatformprofile default --type=merge -p '{"spec":{"childKrateo":{"telemetryGateway":{"enabled":false}}}}' >/dev/null
+gate_render "$WORK/standalone-world.yaml" "${SA[@]}"
+echo "standalone with the telemetry gateway off, refs:"; python3 -I "$HACK/image-refs.py" rendered "$WORK/standalone-world.yaml" | sed 's/^/  /'
+python3 -I "$HACK/image-refs.py" rendered "$WORK/standalone-world.yaml" | diff -q - "$WORK/ci-world.refs" >/dev/null || die "the standalone world reaches a different set of image refs"
+echo "  the same set of refs as the platform world"
+
 echo
 echo "crdgen-live: OK (generator core-provider $VERSION)"

@@ -298,6 +298,11 @@ jobs:
       - name: the profile CRD is what its schema generates (hack/gen-child-platform-profile-crd.py --check)
         run: python3 hack/gen-child-platform-profile-crd.py --check
 
+      # Authoritative. chart/ci/crds/childplatformprofile.yaml is the CRD the child-platform-profile chart renders, and
+      # chart/ci/profile-objects.yaml the platform the release image gate renders against, both generated from that chart.
+      - name: chart/ci is what the child-platform-profile chart generates (hack/gen-chart-ci.sh --check)
+        run: bash hack/gen-chart-ci.sh --check
+
       # Authoritative on pull requests. The platform-wide settings moved out of the blueprint into the ChildPlatformProfile, and the
       # rendered child must not change: the chart before the move (the base branch), with its own values, against the chart now with the
       # default profile stubbed, byte for byte, for the default, a realistic and a full set of tenant values. Planted controls must fail.
