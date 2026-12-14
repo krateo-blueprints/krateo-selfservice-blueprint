@@ -75,6 +75,23 @@
         }
       }
     },
+    "tenantRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "compositionResources": {
+          "type": "array",
+          "description": "Plural names of the composition.krateo.io kinds a tenant may create, update, patch and delete in its own namespace. An explicit allow-list: no wildcard, no duplicates.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 63,
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+          }
+        }
+      }
+    },
     "limitRange": {
       "type": "object",
       "additionalProperties": false,
