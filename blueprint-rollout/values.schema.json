@@ -89,59 +89,6 @@
       "uniqueItems": true,
       "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
     },
-    "imageIndex": {
-      "type": "object",
-      "title": "Blueprint image index",
-      "description": "The per-blueprint image index ConfigMaps (<prefix><name> in recordNamespace) and who may write them.",
-      "additionalProperties": false,
-      "required": ["prefix", "tenantPrefix", "writers", "platformName", "platformAnchor", "platformAnchorRbac"],
-      "properties": {
-        "prefix": {"type": "string", "title": "Image index prefix", "default": "blueprint-images-", "pattern": "^[a-z0-9]([-.a-z0-9]*)?$", "maxLength": 100},
-        "tenantPrefix": {"type": "string", "title": "Tenant image index prefix", "description": "Prefix of the per-tenant image index ConfigMap (<tenantPrefix><tenant>, in recordNamespace). Neither prefix may start with the other.", "default": "blueprint-tenant-images-", "pattern": "^[a-z0-9]([-.a-z0-9]*)?$", "maxLength": 100},
-        "writers": {
-          "type": "array",
-          "title": "Image index writers",
-          "description": "Full usernames that alone may create or update an image index.",
-          "default": ["system:serviceaccount:krateo-system:cmp-usage-collector-index-writer"],
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-_.:@/a-zA-Z0-9]+$"}
-        },
-        "platformName": {"type": "string", "title": "Platform index name", "description": "The index <prefix><platformName> is the platform entry: no blueprint record, its image digests are checked against platformAnchor.", "default": "platform", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 100},
-        "platformAnchor": {
-          "type": "object",
-          "title": "Platform anchor",
-          "description": "The object whose status.platformImages.digests lists the images the platform runs; the platform entry's image digests must be among them. version, namespace and name are required and have no default: Required, no default: the platform's served version changes every release, so every renderer (including CI and image-lock builds) must supply placeholder values. See docs/blueprint-rollout.md (The platform entry).",
-          "additionalProperties": false,
-          "required": ["group", "version", "resource", "namespace", "name"],
-          "properties": {
-            "group": {"type": "string", "title": "API group", "default": "composition.krateo.io", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "maxLength": 253},
-            "version": {"type": "string", "title": "API version", "description": "API version the platform serves the anchor at. Required, no default: the platform's served version changes every release, so every renderer (including CI and image-lock builds) must supply placeholder values. See docs/blueprint-rollout.md (The platform entry).", "pattern": "^v[0-9]+((alpha|beta)[0-9]+)?([-.][a-z0-9]+)*$", "minLength": 1, "maxLength": 63},
-            "resource": {"type": "string", "title": "Resource (plural)", "default": "installers", "pattern": "^[a-z0-9]+$", "maxLength": 63},
-            "namespace": {"type": "string", "title": "Namespace", "description": "Namespace of the anchor. Required, no default: the platform's served version changes every release, so every renderer (including CI and image-lock builds) must supply placeholder values. See docs/blueprint-rollout.md (The platform entry).", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "minLength": 1, "maxLength": 63},
-            "name": {"type": "string", "title": "Name", "description": "Name of the anchor. Required, no default: the platform's served version changes every release, so every renderer (including CI and image-lock builds) must supply placeholder values. See docs/blueprint-rollout.md (The platform entry).", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "minLength": 1, "maxLength": 253}
-          }
-        },
-        "platformAnchorRbac": {
-          "type": "object",
-          "title": "Platform anchor read access",
-          "additionalProperties": false,
-          "required": ["enabled", "kyvernoServiceAccount"],
-          "properties": {
-            "enabled": {"type": "boolean", "default": true},
-            "kyvernoServiceAccount": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["namespace", "name"],
-              "properties": {
-                "namespace": {"type": "string", "default": "kyverno", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
-                "name": {"type": "string", "default": "kyverno-admission-controller", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", "maxLength": 253}
-              }
-            }
-          }
-        }
-      }
-    },
     "backgroundController": {
       "type": "object",
       "title": "Kyverno background controller",
