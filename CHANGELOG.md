@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The LLM budget and unpriced alerts select a list of cost sources, each `{serviceName, scopeName}`, so a new cost emitter is
+  configuration, not a chart change. Platform: new `selfservice-platform` key `llm-cost-sources` (a JSON list); standalone: new
+  value `childKrateo.agents.budgetAlert.costSources`. An emitter must write `cost_usd` / `cost_status` with the broker's
+  semantics. DEPRECATED: the key `llm-gateway-service-names` and the value `budgetAlert.gatewayServiceNames`; each name maps to
+  `{name, agentgateway.access}` and renders the same filter as before. Setting the old and the new in the same scope fails the
+  render. The default is unchanged (`[{krateo-gateway, agentgateway.access}]`). The `gatewayServiceNames` value no longer
+  defaults to `[krateo-gateway]` (the template default is the same), so that "set" can be told from "unset"; a duplicated name
+  in the deprecated list is now refused.
 - BREAKING (installer values): platform features no longer belong to the blueprint. New platform chart `child-platform-profile`
   ships the cluster-scoped CRD `selfservice.krateo.io/v1alpha1` `ChildPlatformProfile` and the profile `default`, rendered from its
   values. `selfservice-krateo` reads it with `lookup` and fails to render without it; the platform-wide keys (`vcluster`,

@@ -123,16 +123,29 @@
             "budgetAlert": {
               "type": "object",
               "title": "LLM budget alert",
-              "description": "Settings of the per-tenant LLM budget and unpriced alerts. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key llm-gateway-service-names, else the default, applies.",
+              "description": "Settings of the per-tenant LLM budget and unpriced alerts. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key llm-cost-sources (else the deprecated llm-gateway-service-names), else the default, applies.",
               "additionalProperties": false,
               "properties": {
+                "costSources": {
+                  "type": "array",
+                  "title": "Cost sources",
+                  "description": "Cost emitters (ClickHouse otel_logs ServiceName and ScopeName) the alerts select. An emitter must write cost_usd / cost_status with the broker's semantics. No pair may repeat. An empty list means the default, [{krateo-gateway, agentgateway.access}]. Cannot be set together with gatewayServiceNames.",
+                  "default": [],
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["serviceName", "scopeName"],
+                    "properties": {
+                      "serviceName": {"type": "string", "pattern": "^[a-z0-9-]{1,63}$"},
+                      "scopeName": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$"}
+                    }
+                  }
+                },
                 "gatewayServiceNames": {
                   "type": "array",
-                  "title": "Gateway service names",
-                  "description": "Gateway service names (ClickHouse otel_logs ServiceName) the alerts select. Each must match ^[a-z0-9-]{1,63}$. An empty list means the default.",
-                  "default": [
-                    "krateo-gateway"
-                  ],
+                  "title": "Gateway service names (deprecated)",
+                  "description": "DEPRECATED: use costSources. Gateway service names (ClickHouse otel_logs ServiceName) the alerts select, each with ScopeName agentgateway.access. Each must match ^[a-z0-9-]{1,63}$. An empty list means unset. Cannot be set together with costSources.",
+                  "default": [],
                   "items": {
                     "type": "string",
                     "pattern": "^[a-z0-9-]{1,63}$"
