@@ -1,7 +1,8 @@
 apiVersion: v2
 # Child platform profile: a PLATFORM singleton, installed once on the parent (not per tenant).
-# Ships the ChildPlatformProfile CRD (selfservice.krateo.io/v1alpha1, cluster-scoped) and the
-# profile named `default`, rendered from this chart's values. The selfservice-krateo blueprint reads
+# Ships the profile named `default` (kind ChildPlatformProfile, selfservice.krateo.io/v1alpha1, cluster-scoped), rendered
+# from this chart's values. The CRD is the sibling chart child-platform-profile-crd, deployed BEFORE this one (chart-inspector
+# refuses a chart whose kind is not served yet). The selfservice-krateo blueprint reads
 # that profile at render time for every platform-wide setting of a child Krateo (the vcluster
 # substrate, the child installer lineage, the catalog blueprints, the prereq operators, the gated
 # actions, ...) and refuses to render without it. A blueprint's values schema holds only what a

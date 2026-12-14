@@ -217,12 +217,23 @@ fi
 sed 's/^/  /' "$WORK/pi.out"
 echo "planted control 3 failed as it should"
 
-log "the ChildPlatformProfile CRD (child-platform-profile): applied, the default CR admitted whole, invalid ones refused, and the blueprint's lookup reads it"
+log "the ChildPlatformProfile CRD (child-platform-profile-crd) then the default CR (child-platform-profile): applied, the default CR admitted whole, invalid ones refused, and the blueprint's lookup reads it"
 PROFILE_DIR="$WORK/profile-chart"
 cp -R "$ROOT/child-platform-profile" "$PROFILE_DIR"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' "$PROFILE_DIR/Chart.yaml" && rm -f "$PROFILE_DIR/Chart.yaml.bak"
-helm template p "$PROFILE_DIR" -s templates/crd.yaml >"$WORK/profile-crd.yaml"
-helm template p "$PROFILE_DIR" -s templates/profile.yaml >"$WORK/profile-cr.yaml"
+PROFILE_CRD_DIR="$WORK/profile-crd-chart"
+cp -R "$ROOT/child-platform-profile-crd" "$PROFILE_CRD_DIR"
+sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' "$PROFILE_CRD_DIR/Chart.yaml" && rm -f "$PROFILE_CRD_DIR/Chart.yaml.bak"
+# The platform installs two charts, the CRD chart first: one chart carrying both is refused by chart-inspector (422 UnservedKind).
+helm template p "$PROFILE_CRD_DIR" >"$WORK/profile-crd.yaml"
+helm template p "$PROFILE_DIR" >"$WORK/profile-cr.yaml"
+# The profile chart renders no CustomResourceDefinition at all (it cannot regress to carrying its own CRD), and the CRD chart renders only one.
+[ "$(grep -Ec '^[[:space:]]*"?kind"?:[[:space:]]*"?CustomResourceDefinition' "$WORK/profile-cr.yaml" || true)" = 0 ] || die "child-platform-profile renders a CustomResourceDefinition"
+[ "$(grep -Ec '^[[:space:]]*"?kind"?:[[:space:]]*"?CustomResourceDefinition' "$WORK/profile-crd.yaml")" = 1 ] || die "child-platform-profile-crd does not render exactly one CustomResourceDefinition"
+# The CRD is not served before its chart is installed: the CR is refused until then.
+kubectl get crd childplatformprofiles.selfservice.krateo.io >/dev/null 2>&1 && die "the ChildPlatformProfile CRD is already served before child-platform-profile-crd is installed"
+if kubectl apply -f "$WORK/profile-cr.yaml" >/dev/null 2>"$WORK/profile-nocrd.err"; then die "the profile CR was admitted with no CRD"; fi
+echo "profile CR before the CRD chart: refused ($(head -c 120 "$WORK/profile-nocrd.err" | tr '\n' ' '))"
 kubectl apply -f "$WORK/profile-crd.yaml" >/dev/null
 kubectl wait --for=condition=Established crd/childplatformprofiles.selfservice.krateo.io --timeout=60s >/dev/null
 # The default CR is admitted and comes back with every key it was sent: the CRD prunes unknown keys silently, so a CRD that is

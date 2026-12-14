@@ -1,0 +1,21 @@
+apiVersion: v2
+# Child platform profile CRD: the cluster-scoped ChildPlatformProfile CustomResourceDefinition
+# (selfservice.krateo.io/v1alpha1), and nothing else. A PLATFORM singleton, installed once on the parent, BEFORE the
+# child-platform-profile chart that ships the profile `default`: the installer deploys charts through chart-inspector,
+# which refuses a chart that references a kind the cluster does not serve yet (HTTP 422 UnservedKind), so the CRD
+# and the CR cannot share a chart. The same split every Krateo component uses (a sibling -crd chart pinned and
+# deployed before the app chart). The template is generated from child-platform-profile/values.schema.json by
+# hack/gen-child-platform-profile-crd.py (checked in CI).
+# Released by this repo's release workflow alongside selfservice-krateo, at the same version.
+name: child-platform-profile-crd
+description: The cluster-scoped ChildPlatformProfile CustomResourceDefinition (selfservice.krateo.io/v1alpha1), deployed before the child-platform-profile chart.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - profile
+  - crd
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- BREAKING (installer pins): `child-platform-profile` no longer ships its CRD. The installer deploys charts through chart-inspector,
+  which refuses a chart that references a kind the cluster does not serve yet (HTTP 422 UnservedKind), so a chart carrying a CRD
+  and its CR could never render. New chart `child-platform-profile-crd` (the CRD `childplatformprofiles.selfservice.krateo.io`
+  only, published at the same version) follows the ecosystem's sibling `-crd` convention; `child-platform-profile` keeps the CR
+  `default`, rendered from its values, and renders no CustomResourceDefinition (asserted in `helm unittest`, `hack/check-default-render.sh`
+  and `hack/crdgen-live.sh`). Add `child-platform-profile-crd` to the installer pins at the same version and deploy it before
+  `child-platform-profile`, which goes before any SelfserviceKrateo. `hack/gen-child-platform-profile-crd.py` and `hack/gen-chart-ci.sh`
+  read and write the new chart; the CRD unit tests moved with it. See docs/child-platform-profile.md.
+
 - The LLM budget and unpriced alerts select a list of cost sources, each `{serviceName, scopeName}`, so a new cost emitter is
   configuration, not a chart change. Platform: new `selfservice-platform` key `llm-cost-sources` (a JSON list); standalone: new
   value `childKrateo.agents.budgetAlert.costSources`. An emitter must write `cost_usd` / `cost_status` with the broker's

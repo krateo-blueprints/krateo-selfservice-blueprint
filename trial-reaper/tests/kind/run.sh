@@ -29,12 +29,12 @@ wait_for(){ local t=$1; shift; local i; for i in $(seq 1 "$t"); do if eval "$*" 
 
 # --- stamp the placeholder, work on copies
 cp -R "$ROOT/trial-reaper" "$WORK/reaper"; cp -R "$ROOT/chart" "$WORK/chart"
-cp -R "$ROOT/child-platform-profile" "$WORK/profile"
-sed -i "s/CHART_VERSION/0.0.0-ci/" "$WORK/reaper/Chart.yaml" "$WORK/chart/Chart.yaml" "$WORK/profile/Chart.yaml"
+cp -R "$ROOT/child-platform-profile" "$WORK/profile"; cp -R "$ROOT/child-platform-profile-crd" "$WORK/profile-crd"
+sed -i "s/CHART_VERSION/0.0.0-ci/" "$WORK/reaper/Chart.yaml" "$WORK/chart/Chart.yaml" "$WORK/profile/Chart.yaml" "$WORK/profile-crd/Chart.yaml"
 
 # --- the selfservice chart reads the platform-wide settings from the ChildPlatformProfile `default` (a lookup) and refuses to render
-# without it: install the CRD and the default CR the child-platform-profile chart ships, as the platform does.
-helm template profile "$WORK/profile" -s templates/crd.yaml | kubectl apply -f -
+# without it: install the CRD (child-platform-profile-crd) and then the default CR (child-platform-profile), as the platform does.
+helm template profile-crd "$WORK/profile-crd" | kubectl apply -f -
 kubectl wait --for=condition=Established crd/childplatformprofiles.selfservice.krateo.io --timeout=60s
 helm template profile "$WORK/profile" -s templates/profile.yaml | kubectl apply -f -
 

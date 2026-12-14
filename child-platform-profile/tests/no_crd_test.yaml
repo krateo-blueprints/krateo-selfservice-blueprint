@@ -1,0 +1,12 @@
+# The profile chart ships the CR `default` only. The CRD is the sibling chart child-platform-profile-crd, installed before it:
+# chart-inspector refuses a chart that references a kind the cluster does not serve yet (422 UnservedKind), so a CRD and
+# its CR in one chart can never render on the platform. Every template of this chart, whatever its name, must not be a CRD.
+suite: the profile chart renders no CustomResourceDefinition
+templates:
+  - "templates/*.yaml"
+tests:
+  - it: renders no CustomResourceDefinition
+    asserts:
+      - isKind: {of: ChildPlatformProfile}
+      - isKind: {of: CustomResourceDefinition}
+        not: true
