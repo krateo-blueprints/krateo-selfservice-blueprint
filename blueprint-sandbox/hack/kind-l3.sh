@@ -183,7 +183,7 @@ for d in kyverno-admission-controller kyverno-background-controller kyverno-clea
 done
 waitFor 90 policy_probe && pass "Kyverno policy webhook answers" || { fail "the Kyverno policy-validation webhook did not answer within 180s: $(policy_probe | head -c 300)"; exit 1; }
 k create ns krateo-system >/dev/null 2>&1   # the rollout chart installs into it and does not create it
-h upgrade --install blueprint-rollout "$S/rollout" --set imageIndex.platformAnchor.version=v0-1-0 --set imageIndex.platformAnchor.namespace=krateo-system --set imageIndex.platformAnchor.name=installer -n kyverno --wait > "$S/rollout.log" 2>&1 \
+h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout (working tree)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
 k -n krateo-system get cm blueprint-rollout >/dev/null 2>&1 || k -n krateo-system create cm blueprint-rollout >/dev/null
 

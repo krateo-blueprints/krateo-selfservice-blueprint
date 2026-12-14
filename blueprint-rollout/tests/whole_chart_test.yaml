@@ -1,9 +1,4 @@
 suite: blueprint-rollout whole chart
-# The platform anchor has no default version, namespace or name (required values).
-set:
-  imageIndex.platformAnchor.version: v0-1-0
-  imageIndex.platformAnchor.namespace: krateo-system
-  imageIndex.platformAnchor.name: installer
 # No templates list: every template of the chart is rendered.
 tests:
   - it: renders no ClusterRole and no ClusterRoleBinding (a tenant must never get one)

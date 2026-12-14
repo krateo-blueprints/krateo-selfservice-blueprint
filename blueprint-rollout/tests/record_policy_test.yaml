@@ -1,9 +1,4 @@
 suite: blueprint-rollout record guard
-# The platform anchor has no default version, namespace or name (required values).
-set:
-  imageIndex.platformAnchor.version: v0-1-0
-  imageIndex.platformAnchor.namespace: krateo-system
-  imageIndex.platformAnchor.name: installer
 templates:
   - templates/record-policy.yaml
 tests:
@@ -74,19 +69,11 @@ tests:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: '"18\\u0001blueprint-rollout: " \+ variables\.name \+ ": this blueprint has opted in to the blueprint contract \(contract\.version v2\) and the sandbox test did not prove it for this digest \(tested-contract v2 is required\)\."'
 
-  - it: reserves only the platform image index name by default
+  - it: reserves nothing by default
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '\["platform"\]\.exists\(r, r == variables\.name\)'
-
-  - it: reserves the platform image index name wherever it is moved to
-    set:
-      imageIndex.platformName: base
-    asserts:
-      - matchRegex:
-          path: spec.variables[?(@.name == "violations")].expression
-          pattern: '\["base"\]\.exists\(r, r == variables\.name\)'
+          pattern: '\(variables\.isCreate && \[\]\.exists\(r, r == variables\.name\)'
 
   - it: renders the reserved names it is given
     set:
@@ -94,7 +81,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '\["snowplow","authn","platform"\]\.exists\(r, r == variables\.name\)'
+          pattern: '\["snowplow","authn"\]\.exists\(r, r == variables\.name\)'
 
   - it: carries each refusal message word for word
     asserts:

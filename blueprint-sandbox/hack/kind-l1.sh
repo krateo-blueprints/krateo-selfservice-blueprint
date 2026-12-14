@@ -100,7 +100,7 @@ h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2
   && pass "Kyverno chart 3.9.2 (app $(k -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://'))" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
 kyverno_ready || exit 1
 k create ns krateo-system >/dev/null 2>&1   # the rollout chart installs into it and does not create it
-h upgrade --install blueprint-rollout "$S/rollout" --set imageIndex.platformAnchor.version=v0-1-0 --set imageIndex.platformAnchor.namespace=krateo-system --set imageIndex.platformAnchor.name=installer -n kyverno --wait > "$S/rollout.log" 2>&1 \
+h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout (working tree)" || { tail -5 "$S/rollout.log"; fail "rollout install"; exit 1; }
 k -n krateo-system get cm blueprint-rollout >/dev/null 2>&1 || k -n krateo-system create cm blueprint-rollout >/dev/null
 # Teardown is OFF for steps 1-6 and ON again at step 7: teardown deletes a request, and with it the run namespace, as soon as the

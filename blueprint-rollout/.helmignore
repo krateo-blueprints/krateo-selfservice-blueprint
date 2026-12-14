@@ -2,6 +2,5 @@
 tests/
 hack/
 
-# ci/ (render values for the release image gate) and .helmignore are not part of the package
-ci/
+# .helmignore is not part of the package
 .helmignore
