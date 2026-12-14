@@ -126,13 +126,18 @@ childKrateo:
     # tenant-plans[<namespace>] and tenant-onboarding default-llm-plan, else trial
     # (docs/trial-lifecycle.md).
     plan: trial
-    # Gateway service names (ClickHouse otel_logs ServiceName) the per-tenant LLM budget and unpriced
-    # alerts select, so a tenant's cost counts whichever gateway door it came through. Each name must match
-    # ^[a-z0-9-]{1,63}$. An empty list means the default list. Read ONLY by a standalone install: on a
-    # platform the key llm-gateway-service-names of selfservice-platform applies (tenants author this CR).
+    # Cost sources the per-tenant LLM budget and unpriced alerts select: a list of {serviceName, scopeName}
+    # (ClickHouse otel_logs ServiceName and ScopeName), so a tenant's cost counts whichever emitter it came
+    # through. An emitter must write cost_usd / cost_status with the broker's semantics. serviceName must match
+    # ^[a-z0-9-]{1,63}$, scopeName ^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$; no pair may repeat. An empty list
+    # means the default, [{krateo-gateway, agentgateway.access}]. A source may carry kind: request (the default, one
+    # row per call) or interval (one row per interval of a session, only a session's first record, seq 0, counts when unpriced). Read ONLY by a standalone install: on a
+    # platform the key llm-cost-sources of selfservice-platform applies (tenants author this CR).
+    # gatewayServiceNames is DEPRECATED: each name maps to {name, agentgateway.access}. Setting it together
+    # with costSources fails the render, so neither has a default here.
     budgetAlert:
-      gatewayServiceNames:
-        - krateo-gateway
+      costSources: []
+      gatewayServiceNames: []
     # The authoring-agent gates the child's builder-gate chart installs, one per entry (each needs
     # `name` and a non-empty `builders` list). Rendered into the child installer's
     # componentValues.builder-gate.instances, and only when agents.enabled. builder-gate 1.8.132
