@@ -70,15 +70,27 @@ spec:
     - name: recordData
       expression: >-
         variables.record != null && has(variables.record.data) ? dyn(variables.record.data) : dyn({})
-    - name: digest
-      expression: >-
-        "chart.digest" in variables.recordData ? string(variables.recordData["chart.digest"]) : ""
-    - name: version
-      expression: >-
-        "chart.version" in variables.recordData ? string(variables.recordData["chart.version"]) : ""
     - name: url
       expression: >-
         "chart.url" in variables.recordData ? string(variables.recordData["chart.url"]) : ""
+    # The pin has two shapes, told by the url's scheme (the record guard enforces them): oci:// is pinned by chart.digest
+    # (the manifest digest), https:// (a Helm repository) by chart.archiveDigest (the sha256 of the .tgz). `digest` is the
+    # pin digest of whichever shape the record has: it is what the run is validated, stamped and tested against. A record
+    # that carries the other shape's key as well is not a consistent pin and is never validated.
+    - name: isRepo
+      expression: >-
+        variables.url.startsWith("https://")
+    - name: mixedPin
+      expression: >-
+        variables.isRepo ? "chart.digest" in variables.recordData : "chart.archiveDigest" in variables.recordData
+    - name: digest
+      expression: >-
+        variables.isRepo
+        ? ("chart.archiveDigest" in variables.recordData ? string(variables.recordData["chart.archiveDigest"]) : "")
+        : ("chart.digest" in variables.recordData ? string(variables.recordData["chart.digest"]) : "")
+    - name: version
+      expression: >-
+        "chart.version" in variables.recordData ? string(variables.recordData["chart.version"]) : ""
     # The blueprint's opt-in to the contract check, from its record (contract.version): v2, or "" for a blueprint that has
     # not opted in. The run policy turns it into the run namespace's contract stamp.
     - name: contract
@@ -172,15 +184,27 @@ spec:
       expression: >-
         variables.record != null && has(variables.record.data) ? dyn(variables.record.data) : dyn({})
     # The record's values by key, "" when absent.
-    - name: digest
-      expression: >-
-        "chart.digest" in variables.recordData ? string(variables.recordData["chart.digest"]) : ""
-    - name: version
-      expression: >-
-        "chart.version" in variables.recordData ? string(variables.recordData["chart.version"]) : ""
     - name: url
       expression: >-
         "chart.url" in variables.recordData ? string(variables.recordData["chart.url"]) : ""
+    # The pin has two shapes, told by the url's scheme (the record guard enforces them): oci:// is pinned by chart.digest
+    # (the manifest digest), https:// (a Helm repository) by chart.archiveDigest (the sha256 of the .tgz). `digest` is the
+    # pin digest of whichever shape the record has: it is what the run is validated, stamped and tested against. A record
+    # that carries the other shape's key as well is not a consistent pin and is never validated.
+    - name: isRepo
+      expression: >-
+        variables.url.startsWith("https://")
+    - name: mixedPin
+      expression: >-
+        variables.isRepo ? "chart.digest" in variables.recordData : "chart.archiveDigest" in variables.recordData
+    - name: digest
+      expression: >-
+        variables.isRepo
+        ? ("chart.archiveDigest" in variables.recordData ? string(variables.recordData["chart.archiveDigest"]) : "")
+        : ("chart.digest" in variables.recordData ? string(variables.recordData["chart.digest"]) : "")
+    - name: version
+      expression: >-
+        "chart.version" in variables.recordData ? string(variables.recordData["chart.version"]) : ""
 {{- if $real }}
     - name: metering
       expression: >-
@@ -194,7 +218,7 @@ spec:
         "contract.version" in variables.recordData && string(variables.recordData["contract.version"]) == "v2" ? "v2" : ""
     - name: validated
       expression: >-
-        variables.digest.matches("^sha256:[a-f0-9]{64}$") && variables.version != ""
+        variables.digest.matches("^sha256:[a-f0-9]{64}$") && !variables.mixedPin && variables.version != ""
         && "validated.digest" in variables.recordData && string(variables.recordData["validated.digest"]) == variables.digest
         && "validated.version" in variables.recordData && string(variables.recordData["validated.version"]) == variables.version
     - name: labels

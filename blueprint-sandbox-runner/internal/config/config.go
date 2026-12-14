@@ -27,9 +27,13 @@ type Config struct {
 	RunNamespace string
 	Blueprint    string
 
-	ChartURL     string // oci://host/path/name
+	// ChartURL is the chart pin's source, one of two shapes (see Shape): oci://host/path/name, or
+	// https://host/path/name where https://host/path is a Helm repository and name the chart in its index.yaml.
+	ChartURL     string
 	ChartVersion string
-	ChartDigest  string
+	// ChartDigest is the digest the pin is verified against: the OCI manifest digest for an oci:// URL, the sha256 of
+	// the .tgz for an https:// URL (the record's chart.archiveDigest). Both are rendered sha256:<64 lowercase hex>.
+	ChartDigest string
 
 	Pod          string
 	PodNamespace string
@@ -103,12 +107,23 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		return v
 	}
+	pinURL := func(key string) string {
+		v := req(key)
+		if v == "" {
+			return ""
+		}
+		if !validOCIURL(v) && !validRepoURL(v) {
+			errs = append(errs, fmt.Errorf("%s must be oci://<host>/<path>/<name> or https://<host>/<path>/<name> (never http://)", key))
+			return ""
+		}
+		return v
+	}
 
 	c := Config{
 		RunID:            match("RUN_ID", runIDRe),
 		RunNamespace:     match("RUN_NAMESPACE", nameRe),
 		Blueprint:        match("BLUEPRINT", nameRe),
-		ChartURL:         chartURL("CHART_URL"),
+		ChartURL:         pinURL("CHART_URL"),
 		ChartVersion:     match("CHART_VERSION", versionRe),
 		ChartDigest:      match("CHART_DIGEST", digestRe),
 		Pod:              match("POD", nameRe),
@@ -179,7 +194,53 @@ func validOCIURL(s string) bool {
 	return p != "" && !strings.Contains(p, "//") && !strings.Contains(u.Path, "..") && !strings.HasSuffix(u.Path, "/")
 }
 
-// ChartName is the last path segment of an oci:// chart URL.
+// The two shapes of a chart pin.
+const (
+	ShapeOCI  = "oci"
+	ShapeRepo = "repo"
+)
+
+// Shape is ShapeOCI for an oci:// chart URL, ShapeRepo for an https:// one, "" for anything else (http:// included).
+func Shape(chartURL string) string {
+	switch {
+	case validOCIURL(chartURL):
+		return ShapeOCI
+	case validRepoURL(chartURL):
+		return ShapeRepo
+	}
+	return ""
+}
+
+// validRepoURL accepts https://<host[:port]>/<path>/<name>: a Helm repository URL followed by the chart's name, with at
+// least one path segment and no query, userinfo or fragment. Plain http is never accepted.
+func validRepoURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	p := strings.Trim(u.Path, "/")
+	return p != "" && !strings.Contains(p, "//") && !strings.Contains(u.Path, "..") && !strings.HasSuffix(u.Path, "/")
+}
+
+// RepoBase is the Helm repository URL of an https:// chart URL: the URL without its last path segment, which is the
+// chart's name. The repository's index is <RepoBase>/index.yaml.
+func RepoBase(chartURL string) (string, error) {
+	if !validRepoURL(chartURL) {
+		return "", fmt.Errorf("not an https:// chart URL: %q", chartURL)
+	}
+	u, _ := url.Parse(chartURL)
+	p := strings.Trim(u.Path, "/")
+	i := strings.LastIndex(p, "/")
+	base := ""
+	if i >= 0 {
+		base = p[:i]
+	}
+	u.Path = "/" + base
+	u.RawPath = ""
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
+// ChartName is the last path segment of an oci:// or https:// chart URL.
 func ChartName(chartURL string) string {
 	u, err := url.Parse(chartURL)
 	if err != nil {

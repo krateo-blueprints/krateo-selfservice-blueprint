@@ -50,9 +50,13 @@ type Descriptor struct {
 }
 
 type Chart struct {
-	URL                  string `json:"url"`
-	Version              string `json:"version"`
-	Digest               string `json:"digest"`
+	URL     string `json:"url"`
+	Version string `json:"version"`
+	Digest  string `json:"digest"`
+	// Shape is oci or repo. For repo, Digest is the sha256 of the .tgz, ArchiveDigest repeats what was verified, and
+	// PulledManifestDigest, LayerDigest and TagResolvedTo are empty.
+	Shape                string `json:"shape"`
+	ArchiveDigest        string `json:"archiveDigest"`
 	PulledManifestDigest string `json:"pulledManifestDigest"`
 	LayerDigest          string `json:"layerDigest"`
 	TagResolvedTo        string `json:"tagResolvedTo"`
