@@ -46,43 +46,6 @@ backgroundController:
   namespace: kyverno
   name: kyverno-background-controller
 
-# The blueprint image index guard (templates/image-index-policy.yaml). The index is the per-blueprint ConfigMap
-# <prefix><name> in recordNamespace that maps each approved chart digest to the image digests it carries, so billing
-# can attribute host pods to a blueprint. See docs/blueprint-rollout.md, "The image index" for the data shape.
-imageIndex:
-  prefix: blueprint-images-
-  # The per-tenant index <tenantPrefix><tenant> in recordNamespace: the images a tenant's own compositions reported
-  # running, a claim that only that tenant's billing reads. Same writers; <tenant> is the namespace's
-  # krateo.io/tenant-user. Must not overlap prefix (neither may start with the other).
-  tenantPrefix: blueprint-tenant-images-
-  # The identities that alone may create or update an index (full usernames, system:serviceaccount:<ns>:<name>).
-  # Nobody else, cluster-admin included. Set this to the usage collector's service account.
-  writers:
-    - system:serviceaccount:krateo-system:cmp-usage-collector-index-writer
-  # The platform entry: the index <prefix><platformName> holds the images the platform itself runs. It has no
-  # blueprint record and must not have one. A write to it is admitted only while the anchor reports the platform's
-  # image digests at status.platformImages.digests (a non-empty list of "sha256:<64 hex>"), and an image digest
-  # added by a request must be one of them. Its chart-digest key is only required to look like sha256-<64 hex>.
-  # Every other rule applies to it as to any index, and its metering is host. A missing anchor, or one with no
-  # digests, refuses the write.
-  platformName: platform
-  # The anchor: the object that carries status.platformImages.digests (the path is fixed, not a value). version,
-  # namespace and name have no default and are required: the version changes with every release of the platform
-  # that serves the object, so whoever installs this chart sets it. group "" is the core group.
-  platformAnchor:
-    group: composition.krateo.io
-    version: ""
-    resource: installers
-    namespace: ""
-    name: ""
-  # Role and RoleBinding (never a ClusterRole) in the anchor's namespace: get and list on the anchor's resource for
-  # Kyverno's admission controller, which evaluates the guard. Turn off when the platform grants that itself.
-  platformAnchorRbac:
-    enabled: true
-    kyvernoServiceAccount:
-      namespace: kyverno
-      name: kyverno-admission-controller
-
 # Roles and RoleBindings (never a ClusterRole) that let each group in approverGroups use the portal's Approve step.
 # For EACH group, a RoleBinding to these Roles:
 #   recordNamespace      configmaps get, patch (unnamed: record names vary; the record guard decides every write)

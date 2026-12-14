@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-14 — blueprint-rollout: the image index is removed (BREAKING values change)
+
+- Nothing writes or reads the blueprint image index any more, so blueprint-rollout drops it: the `imageIndex` value, the
+  `krateo-blueprint-image-index` ValidatingPolicy, the platform anchor Role and RoleBinding, and their tests and docs.
+  The record guard no longer reserves the platform index name (`platform`); `reservedNames` alone decides.
+- **BREAKING** a release whose values carry `imageIndex` (any key under it) fails the closed schema: remove `imageIndex`
+  before upgrading. The chart renders with its defaults, so `ci/default-values.yaml` is gone. Existing
+  `blueprint-images-*` ConfigMaps are no longer guarded and can be deleted by hand.
+
 ## 2026-12-14 — child access (off by default)
 
 - `childAccess` (a platform setting read from the `ChildPlatformProfile` `default`, off when absent) gives each child a read-only identity `showback-reader` (ServiceAccount, ClusterRole,

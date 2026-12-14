@@ -42,9 +42,7 @@ Keys (all strings):
                                          approval nor invalidates one
 
 Rules, in the order a violation is reported (the first wins):
-   1  CREATE: the name is not in reservedNames, and is not imageIndex.platformName (the platform image index entry,
-      which has no record and is admitted by the platform anchor; a blueprint of that name would launder its
-      images into it)
+   1  CREATE: the name is not in reservedNames
    2  CREATE: registered.by is the requester
    3  CREATE: registered.at is present
    4  CREATE: chart.by equals registered.by
@@ -280,7 +278,7 @@ spec:
       expression: >-
         (
         []
-        + (variables.isCreate && {{ concat .Values.reservedNames (list .Values.imageIndex.platformName) | toJson }}.exists(r, r == variables.name)
+        + (variables.isCreate && {{ .Values.reservedNames | toJson }}.exists(r, r == variables.name)
         ? ["01\u0001blueprint-rollout: " + variables.name + ": the name is used by a platform component and cannot be registered as a blueprint; register it under another name."] : [])
         + (variables.isCreate && variables.new["registered.by"] != variables.user
         ? ["02\u0001blueprint-rollout: " + variables.name + ": registered.by must be the username of the person registering."] : [])

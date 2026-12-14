@@ -23,8 +23,6 @@ NAME=${NAME:-bpscope}
 KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
 k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
 h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
-# The platform anchor has no default version, namespace or name (they are required values).
-ANCHOR="--set imageIndex.platformAnchor.version=v0-1-0 --set imageIndex.platformAnchor.namespace=krateo-system --set imageIndex.platformAnchor.name=installer"
 ADM() { k --as=admin-a --as-group=admins --as-group=system:masters "$@"; }   # an approver that may write ConfigMaps
 BG() { k --as=system:serviceaccount:kyverno:kyverno-background-controller --as-group=system:masters "$@"; }
 N=0 FAILS=0
@@ -108,7 +106,7 @@ k create ns probe-in >/dev/null; k label ns probe-in probe-scope=yes >/dev/null
 k create ns bp-sbx-old >/dev/null; k label ns bp-sbx-old krateo.io/sandbox-run-id=r1 >/dev/null
 
 step "1. Install the guards (this tree) and the probe policies"
-h upgrade --install blueprint-rollout "$S/blueprint-rollout" $ANCHOR -n kyverno --wait --timeout 5m > "$S/rollout.log" 2>&1 \
+h upgrade --install blueprint-rollout "$S/blueprint-rollout" -n kyverno --wait --timeout 5m > "$S/rollout.log" 2>&1 \
   && pass "blueprint-rollout from this tree" || { tail -8 "$S/rollout.log"; fail "rollout install"; exit 1; }
 h template sandbox "$S/blueprint-sandbox" --show-only templates/namespace-guard.yaml | k apply -f - >/dev/null \
   && pass "blueprint-sandbox namespace guard from this tree" || { fail "namespace guard apply"; exit 1; }
@@ -226,7 +224,7 @@ try "an approver writes web.stage through the guard" allow -- ADM -n krateo-syst
 try "the platform identity writes web.last-test through the guard" allow -- BG -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.last-test":"Failed;r1;2026-12-08T00:00:00Z"}}'
 data_of() { k -n krateo-system get cm blueprint-rollout -o jsonpath="{.data.$1}"; }
 [ "$(data_of web\\.stage)" = platform ] && [ "$(data_of web\\.last-test)" = "Failed;r1;2026-12-08T00:00:00Z" ] && pass "both keys are written" || fail "keys not written"
-h upgrade blueprint-rollout "$S/blueprint-rollout" $ANCHOR -n kyverno --wait --timeout 5m > "$S/up1.log" 2>&1 && pass "helm upgrade (same values)" || { tail -5 "$S/up1.log"; fail "helm upgrade"; }
+h upgrade blueprint-rollout "$S/blueprint-rollout" -n kyverno --wait --timeout 5m > "$S/up1.log" 2>&1 && pass "helm upgrade (same values)" || { tail -5 "$S/up1.log"; fail "helm upgrade"; }
 h upgrade blueprint-rollout "$S/blueprint-rollout" -n kyverno --reuse-values --set 'reservedNames={x}' --wait --timeout 5m > "$S/up2.log" 2>&1 && pass "helm upgrade (changed values)" || { tail -5 "$S/up2.log"; fail "helm upgrade 2"; }
 echo "data after the upgrades: $(k -n krateo-system get cm blueprint-rollout -o jsonpath='{.data}')"
 [ "$(data_of web\\.stage)" = platform ] && [ "$(data_of web\\.last-test)" = "Failed;r1;2026-12-08T00:00:00Z" ] \

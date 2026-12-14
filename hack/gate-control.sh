@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Planted control for the pull-request image gate. Runs the release gate's OWN script (the step
 # "Verify chart-referenced images exist" of krateo-platformops/.github chart-images.yaml, fetched at the pinned
-# SHA, not reimplemented) on a temp copy of blueprint-rollout, a chart that cannot render with its default values:
+# SHA, not reimplemented) on a temp copy of child-parent-sso, a chart whose required values (issuer, clientID, redirectURI, allowedGroups) have no
+# default, so it cannot render with its defaults:
 #   1. without its ci/ values the gate MUST fail, naming the chart as unrenderable;
 #   2. with them it MUST pass.
 # A gate that passes case 1, or fails case 2, is not checking what the release will check.
@@ -24,16 +25,16 @@ run_gate() { # <chart_root> <log>
 }
 
 mkdir -p "$work/without" "$work/with"
-cp -R blueprint-rollout "$work/without/blueprint-rollout"
-cp -R blueprint-rollout "$work/with/blueprint-rollout"
-rm -rf "$work/without/blueprint-rollout/ci"
-[ -f "$work/with/blueprint-rollout/ci/default-values.yaml" ] || { echo "::error::blueprint-rollout ships no ci values"; exit 1; }
+cp -R child-parent-sso "$work/without/child-parent-sso"
+cp -R child-parent-sso "$work/with/child-parent-sso"
+rm -rf "$work/without/child-parent-sso/ci"
+[ -f "$work/with/child-parent-sso/ci/render-values.yaml" ] || { echo "::error::child-parent-sso ships no ci values"; exit 1; }
 
 if run_gate "$work/without" "$work/without.log"; then
   cat "$work/without.log"; echo "::error::the gate PASSED a chart that needs values and ships no ci file"; exit 1
 fi
-grep -q "blueprint-rollout did not render" "$work/without.log" || { cat "$work/without.log"; echo "::error::the gate failed, but not for the planted reason"; exit 1; }
-echo "control 1 ok: without ci/ values the gate fails (blueprint-rollout did not render)"
+grep -q "child-parent-sso did not render" "$work/without.log" || { cat "$work/without.log"; echo "::error::the gate failed, but not for the planted reason"; exit 1; }
+echo "control 1 ok: without ci/ values the gate fails (child-parent-sso did not render)"
 
-run_gate "$work/with" "$work/with.log" || { cat "$work/with.log"; echo "::error::the gate failed on blueprint-rollout WITH its ci values"; exit 1; }
+run_gate "$work/with" "$work/with.log" || { cat "$work/with.log"; echo "::error::the gate failed on child-parent-sso WITH its ci values"; exit 1; }
 echo "control 2 ok: with ci/ values the gate passes"

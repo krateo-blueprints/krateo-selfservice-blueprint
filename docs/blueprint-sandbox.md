@@ -205,7 +205,7 @@ the record cannot be edited into the request, because the request's stamps are t
 ### The chart digest of a run: `krateo.io/chart-digest`
 
 The run namespace carries `krateo.io/chart-digest: sha256:<64 hex>`: the digest of the chart the run installs. Whoever
-indexes what a run installed (the image index writer) reads it here. It is taken from the blueprint record's
+needs to know which chart a run installed reads it here. It is taken from the blueprint record's
 `chart.digest` by the platform's stamp of the request (a request is refused unless the record's digest is
 `sha256:<64 lowercase hex>` and its current version is validated) and set by Kyverno's background controller when it
 creates the namespace. Nobody else can create, change or remove it: the namespace guard refuses it for everyone

@@ -57,7 +57,7 @@ jobs:
       app_version: ${{ needs.latest-release.outputs.version }}
 
   # Planted control for the job above: the gate's own script, fetched at the same pinned SHA, must FAIL on a temp
-  # copy of blueprint-rollout without its ci/ values and PASS with them (hack/gate-control.sh).
+  # copy of child-parent-sso without its ci/ values and PASS with them (hack/gate-control.sh).
   chart-images-control:
     runs-on: ubuntu-latest
     permissions:
@@ -373,23 +373,20 @@ jobs:
           # The checksum-verified CLI the tenant-onboarding step extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-contract/hack/kyverno-test.sh
       # Authoritative. blueprint-rollout: strict lint, and a plain render that yields exactly the
-      # three ValidatingPolicies, the settings ConfigMap, the record Namespace and the approver RBAC (2 Roles and 2
+      # two ValidatingPolicies, the settings ConfigMap, the record Namespace and the approver RBAC (2 Roles and 2
       # RoleBindings for the one default group, none in a namespace the chart does not create), and never a ClusterRole or ClusterRoleBinding. RBAC for Kyverno's
       # controllers is not this chart's job.
       - name: blueprint-rollout helm lint --strict and render
-        env:
-          # The platform anchor's version, namespace and name have no default.
-          BP_ANCHOR: --set imageIndex.platformAnchor.version=v0-1-0 --set imageIndex.platformAnchor.namespace=krateo-system --set imageIndex.platformAnchor.name=installer
         run: |
           set -euo pipefail
-          helm lint --strict blueprint-rollout $BP_ANCHOR
-          helm template blueprint-rollout blueprint-rollout $BP_ANCHOR > "$RUNNER_TEMP/blueprint-rollout.yaml"
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 12 ]
+          helm lint --strict blueprint-rollout
+          helm template blueprint-rollout blueprint-rollout > "$RUNNER_TEMP/blueprint-rollout.yaml"
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 9 ]
           [ "$(grep -cx 'kind: ConfigMap' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
-          [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 3 ]
-          [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 3 ]
+          [ "$(grep -cx 'kind: Role' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
+          [ "$(grep -cx 'kind: RoleBinding' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           if grep -qE '^kind: ClusterRole(Binding)?$' "$RUNNER_TEMP/blueprint-rollout.yaml"; then echo "::error::blueprint-rollout must not render a ClusterRole or ClusterRoleBinding"; exit 1; fi
-          [ "$(grep -cx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 3 ]
+          [ "$(grep -cx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml")" = 2 ]
           grep -qx 'kind: ValidatingPolicy' "$RUNNER_TEMP/blueprint-rollout.yaml"
           grep -qx 'kind: Namespace' "$RUNNER_TEMP/blueprint-rollout.yaml"
       # Authoritative. blueprint-rollout's ValidatingPolicy, as rendered, against the same kyverno CLI: one case
