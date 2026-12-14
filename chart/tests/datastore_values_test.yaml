@@ -1,0 +1,33 @@
+# The values schema of a tenant CR. A new child is etcd-only (the CRD's create rule, proven on a real API server in
+# hack/crdgen-live.sh); helm cannot evaluate CEL, so here the part helm does see: the value domain, and that an instance that
+# already runs on sqlite, or has no datastore, still renders exactly as before.
+suite: datastore, values schema and existing instances
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: a store that is neither etcd nor sqlite is refused
+    set: {datastore: postgres}
+    asserts:
+      - failedTemplate:
+          errorPattern: "datastore"
+  - it: an existing sqlite instance still validates and renders on sqlite
+    set: {datastore: sqlite}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: false}
+  - it: an instance with no datastore (it predates the field) still validates and renders on sqlite
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: false}
+  - it: a new instance on etcd renders etcd
+    set: {datastore: etcd}
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.controlPlane.backingStore.etcd.deploy.enabled, value: true}

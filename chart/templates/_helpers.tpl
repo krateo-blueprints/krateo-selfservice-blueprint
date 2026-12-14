@@ -529,7 +529,9 @@ field, prunes it. So:
   - <child>-etcd exists                 -> etcd;
   - <child> exists as a StatefulSet     -> sqlite (a child on etcd has a Deployment instead);
   - both exist                          -> refuse to render: one of them would be deleted;
-  - neither                             -> the CR's datastore, sqlite when it has none.
+  - neither                             -> the CR's datastore, sqlite when it has none (the CRD admits
+                                           no new CR on sqlite or without a datastore; this keeps a render
+                                           with no cluster, and older CRs, as they were).
 A CR without `datastore` follows what exists. A CR that names the OTHER store is refused, so that it
 never says one thing while the child runs another: the render fails and nothing in the child changes.
 A COLLECTION read, like the node and policy lookups in vcluster.yaml and for their reason (a named
