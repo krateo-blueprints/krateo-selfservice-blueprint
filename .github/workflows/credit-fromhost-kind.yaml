@@ -1,0 +1,32 @@
+name: credit-fromhost-kind
+
+# Live proof of the credit sync's vcluster half: a real vcluster 0.36.0 on kind, installed with the values THIS chart renders
+# (hack/kind-credit-fromhost.sh). A host ConfigMap tenant-credit appears in the child, follows updates, is overwritten when edited in the
+# child, and the vcluster config never changes. The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "chart/templates/vcluster.yaml"
+      - "chart/ci/**"
+      - "hack/kind-credit-fromhost.sh"
+      - ".github/workflows/credit-fromhost-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: vcluster fromHost configMaps on kind (hack/kind-credit-fromhost.sh)
+        run: bash hack/kind-credit-fromhost.sh
