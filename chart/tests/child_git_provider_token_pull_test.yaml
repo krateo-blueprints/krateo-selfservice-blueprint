@@ -1,0 +1,52 @@
+# The GitHub token the platform delivers into a child: platform keys git-provider-token-store and git-provider-token-secret.
+# With both set, the tenant's HOST namespace gets an ExternalSecret <cluster>-git-provider (a copy of the one-hour token the parent's
+# git-provider-token chart mints, read through the tenant-only ClusterSecretStore, refreshed every 50m) and vcluster syncs that one Secret
+# into the child as git-provider-credentials in the child's namespace. A faked parent cluster: the ConfigMap is read with `lookup`.
+suite: the GitHub token mapping is added beside the registry pull mapping, not over it
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        git-provider-token-store: git-token-store
+        git-provider-token-secret: git-token
+        registry-pull-secret: pull-src
+        agents-enabled: "true"
+        llm-gateway-url: https://llm.platform.test/v1
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: pull-src, namespace: krateo-system}
+      data: {token: c2VudGluZWw=}
+
+tests:
+  - it: keeps both mappings
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.sync.fromHost.secrets.mappings.byName
+          value:
+            "/acme-registry-pull": "krateo-system/agentiko-registry-credential"
+            "/acme-git-provider": "krateo-system/git-provider-credentials"

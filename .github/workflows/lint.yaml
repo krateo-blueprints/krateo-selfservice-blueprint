@@ -282,6 +282,7 @@ jobs:
           helm unittest tenant-access
           helm unittest tenant-admission
           helm unittest tenant-capacity
+          helm unittest git-provider-token
           helm unittest blueprint-contract
           helm unittest blueprint-rollout
           helm unittest blueprint-sandbox

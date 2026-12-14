@@ -25,6 +25,9 @@ declare -A EXPECT_FAIL=(
   # Set by selfservice-krateo from the platform settings; "no meaningful default, and the render fails without them"
   # (values.yaml). The message is the template's own.
   [child-parent-sso]="issuer is required"
+  # Every identifier (the Secret Manager store and key, the GitHub App and installation IDs, the Secret and store names) has no
+  # default, so the render fails naming the first missing one.
+  [git-provider-token]="privateKeyStore.name is required"
   # A test fixture whose defaults violate its own schema ON PURPOSE (its README); the portal's Register/Validate pages need it.
   [fixture-invalid-defaults]="missing property 'message'"
 )

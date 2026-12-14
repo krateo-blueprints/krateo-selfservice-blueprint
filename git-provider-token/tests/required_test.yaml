@@ -1,0 +1,72 @@
+suite: git-provider-token refuses a missing identifier, naming it
+templates:
+  - templates/token.yaml
+  - templates/store.yaml
+release:
+  name: gpt
+  namespace: token-ns
+tests:
+  - it: refuses a render with no values at all
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "privateKeyStore.name is required"}
+  - it: refuses a missing privateKeyStore.name
+    set:
+      privateKeyStore.remoteKey: gsm-key-placeholder
+      github.appID: "1000"
+      github.installID: "2000"
+      tokenSecretName: git-token
+      tokenStoreName: git-token-store
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "privateKeyStore.name is required"}
+  - it: refuses a missing privateKeyStore.remoteKey
+    set:
+      privateKeyStore.name: gsm-store
+      github.appID: "1000"
+      github.installID: "2000"
+      tokenSecretName: git-token
+      tokenStoreName: git-token-store
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "privateKeyStore.remoteKey is required"}
+  - it: refuses a missing github.appID
+    set:
+      privateKeyStore.name: gsm-store
+      privateKeyStore.remoteKey: gsm-key-placeholder
+      github.installID: "2000"
+      tokenSecretName: git-token
+      tokenStoreName: git-token-store
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "github.appID is required"}
+  - it: refuses a missing github.installID
+    set:
+      privateKeyStore.name: gsm-store
+      privateKeyStore.remoteKey: gsm-key-placeholder
+      github.appID: "1000"
+      tokenSecretName: git-token
+      tokenStoreName: git-token-store
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "github.installID is required"}
+  - it: refuses a missing tokenSecretName
+    set:
+      privateKeyStore.name: gsm-store
+      privateKeyStore.remoteKey: gsm-key-placeholder
+      github.appID: "1000"
+      github.installID: "2000"
+      tokenStoreName: git-token-store
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "tokenSecretName is required"}
+  - it: refuses a missing tokenStoreName
+    set:
+      privateKeyStore.name: gsm-store
+      privateKeyStore.remoteKey: gsm-key-placeholder
+      github.appID: "1000"
+      github.installID: "2000"
+      tokenSecretName: git-token
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "tokenStoreName is required"}

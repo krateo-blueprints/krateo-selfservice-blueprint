@@ -1,0 +1,66 @@
+{{- include "git-provider-token.cfg" . -}}
+{{- $v := .Values -}}
+{{- $ns := .Release.Namespace -}}
+{{/* 1. The App's private key, from Google Secret Manager, into a Secret in THIS namespace only. Nothing else here reads it except the
+        generator below. The tenant store's Role names the token Secret alone, so it cannot read this one. */}}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ include "git-provider-token.keySecret" . }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+spec:
+  refreshInterval: {{ $v.privateKeyRefreshInterval }}
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $v.privateKeyStore.name }}
+  target:
+    name: {{ include "git-provider-token.keySecret" . }}
+    creationPolicy: Owner
+  data:
+    - secretKey: privateKey
+      remoteRef:
+        key: {{ $v.privateKeyStore.remoteKey | quote }}
+---
+{{/* 2. The generator: a namespaced GithubAccessToken (ESO resolves its private key Secret in the namespace of the ExternalSecret that
+        references it, which is why a ClusterGenerator cannot serve tenants without copying the key into each of them). */}}
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: {{ include "git-provider-token.generator" . }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+spec:
+  appID: {{ $v.github.appID | quote }}
+  installID: {{ $v.github.installID | quote }}
+  {{- with $v.permissions }}
+  permissions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  auth:
+    privateKey:
+      secretRef:
+        name: {{ include "git-provider-token.keySecret" . }}
+        key: privateKey
+---
+{{/* 3. The minted token: a one-hour installation token, re-minted every tokenRefreshInterval (under the hour), templated as `token`. */}}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.tokenSecretName }}
+  namespace: {{ $ns }}
+  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+spec:
+  refreshInterval: {{ $v.tokenRefreshInterval }}
+  target:
+    name: {{ $v.tokenSecretName }}
+    creationPolicy: Owner
+    template:
+      data:
+        token: {{ "{{ .token }}" | quote }}
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: GithubAccessToken
+          name: {{ include "git-provider-token.generator" . }}

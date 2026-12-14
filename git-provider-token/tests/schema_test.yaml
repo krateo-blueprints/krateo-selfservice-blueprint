@@ -1,0 +1,30 @@
+suite: git-provider-token schema
+templates:
+  - templates/token.yaml
+  - templates/store.yaml
+release:
+  name: gpt
+  namespace: token-ns
+set:
+  privateKeyStore.name: gsm-store
+  privateKeyStore.remoteKey: gsm-key-placeholder
+  github.appID: "1000"
+  github.installID: "2000"
+  tokenSecretName: git-token
+  tokenStoreName: git-token-store
+tests:
+  - it: refuses a permission other than administration and metadata
+    set: {permissions.contents: write}
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: refuses a wider level on a permitted permission
+    set: {permissions.administration: read}
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: refuses a numeric app id (a YAML number loses precision; write it as a string)
+    set: {github.appID: 1000}
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {}

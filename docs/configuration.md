@@ -158,6 +158,8 @@ Some settings belong to the platform, not to a tenant: the domain, the certifica
 | `sso-federation` | `childKrateo.ssoFederation.enabled` (`"true"` / `"false"`) |
 | `registry-pull-secret` | `childKrateo.agents.registryPull.secretName` |
 | `registry-pull-secret-key` | `childKrateo.agents.registryPull.secretKey`: the data key in that Secret (default `token`) |
+| `git-provider-token-store` | the ClusterSecretStore (created by the `git-provider-token` chart) through which the tenant's host namespace reads the GitHub token. Set together with `git-provider-token-secret`: one without the other refuses the render. See [GitHub token for the child's github-provider-kog](#github-token-for-the-childs-github-provider-kog). |
+| `git-provider-token-secret` | the Secret, in the `git-provider-token` chart's namespace, that holds the minted token under key `token` (the chart's `tokenSecretName`). |
 | `tenant-isolation` | a JSON object merged over the chart's `tenantIsolation` defaults; the CR's `tenantIsolation` is ignored on a platform (e.g. `enabled`, `podCIDRs`, `serviceCIDRs`, `nodeCIDRs`, `apiServerCIDRs`, `dnsCIDRs`) |
 | `tenant-isolation` key `internetEgressTCPPorts` | TCP ports tenant pods may use towards the internet. Default `[443]`: HTTPS only, plus the separate rules for DNS, the parent gateway and the API server. `[]` allows every port. Image pulls go through the node and aren't affected. |
 | `tenant-isolation` key `nodeResolverCIDRs` | The resolver the cluster's nodes use, allowed on port 53 only. A child's CoreDNS forwards there, not to kube-dns, so it's **required** with any port limit and the render fails without it. GKE: `169.254.169.254/32`. Set it before bumping to a version that requires it: a render failure stops reconciling every tenant on the platform. |
@@ -167,6 +169,16 @@ Some settings belong to the platform, not to a tenant: the domain, the certifica
 ### Registry pull credential: never in a spec
 
 The private-registry token is read from the platform Secret named by `registry-pull-secret` at render time and rendered only as the host Secret `<clusterName>-registry-pull` in the tenant's host namespace, where a tenant has no Secret verbs. The Vcluster composition's spec sets `sync.fromHost.secrets.mappings.byName` to sync that one Secret into the child as `krateo-system/agentiko-registry-credential`, and the child installer's `registryAuth` `passwordRef` names it. No composition spec or chart value carries the token. The Secret is readable by the tenant's admin inside the child (it is their cluster), so use a dedicated read-only token and rotate it independently. Upgrading an existing child removes the old `agentiko-registry-pull` init-manifest Secret from the child; rotate the token it held.
+
+### GitHub token for the child's github-provider-kog
+
+A child's `github-provider-kog-config` (the child installer releases it into the child's `krateo-system`) reads its credential from the Secret `git-provider-credentials`, key `token`. With both keys `git-provider-token-store` and `git-provider-token-secret` set, the platform delivers a short-lived token there without a tenant supplying anything:
+
+1. The `git-provider-token` platform chart (installed once on the parent, see its README) mints a one-hour GitHub App installation token with External Secrets Operator, every 50 minutes, and serves **only that token** through a ClusterSecretStore that only namespaces labelled `krateo.io/tenant=true` can use. The App's private key stays in the chart's own namespace.
+2. This chart renders, in the tenant's host namespace, an ExternalSecret `<clusterName>-git-provider` (`refreshInterval: 50m`) reading that Secret through the store. A tenant has no Secret verbs there.
+3. The Vcluster composition's `sync.fromHost.secrets.mappings.byName` gains `/<clusterName>-git-provider` -> `<childKrateo.namespace>/git-provider-credentials` beside the registry-pull mapping. The token itself is never in a composition spec or a chart value; the child's admin can read it inside their own cluster, and it expires within the hour.
+
+Unset, nothing renders and the output is byte-identical to before; a tenant then supplies `git-provider-credentials` inside the child as before. A ClusterGenerator is deliberately not used: ESO resolves a generator's private key Secret in the namespace of the ExternalSecret that references it and a ClusterGenerator has no namespace restriction, so it could not serve tenants without copying the long-lived key into each of their namespaces.
 
 With the ConfigMap in place, a tenant request needs only `instanceName` and `childAdmin`, and with parent SSO on only `instanceName`.
 

@@ -1,0 +1,39 @@
+name: git-provider-token-kind
+
+# hack/kind-git-provider-token.sh: the git-provider-token chart on a disposable kind cluster that the script creates and deletes itself,
+# with External Secrets Operator at the version the platform pins and the `Fake` generator standing in for GitHub (GitHub is never called).
+# It proves a tenant-labelled namespace gets the token, the token is refreshed, a non-tenant namespace is refused by the store, and the
+# store's ServiceAccount cannot read the private key Secret. The script's header says exactly what is real and what is a stand-in.
+# A separate workflow rather than a lint job, for the reason child-readiness-kind gives: it needs the network and images.
+on:
+  pull_request:
+    paths:
+      - "git-provider-token/**"
+      - "chart/templates/vcluster.yaml"
+      - "hack/kind-git-provider-token.sh"
+      - ".github/workflows/git-provider-token-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Token delivery on kind (hack/kind-git-provider-token.sh)
+        run: bash hack/kind-git-provider-token.sh
