@@ -113,6 +113,30 @@ tests:
             - expression: 'generator.Apply("", variables.owned ? variables.namespace : [])'
             - expression: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
 
+  - it: the default Role writes composition.krateo.io for selfservicekrateoes only, and only reads the rest
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"rules": dyn\(\[\{"apiGroups":\["composition.krateo.io"\],"resources":\["\*"\],"verbs":\["get","list","watch"\]\}'
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '\{"apiGroups":\["composition.krateo.io"\],"resources":\["selfservicekrateoes"\],"verbs":\["create","update","patch","delete"\]\}'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"resources":\["\*"\],"verbs":\[[^]]*"(create|update|patch|delete)"'
+
+  - it: a custom tenantRole.compositionResources list is the only write grant
+    set:
+      tenantRole:
+        compositionResources: [selfservicekrateoes, webapps]
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '\{"apiGroups":\["composition.krateo.io"\],"resources":\["selfservicekrateoes","webapps"\],"verbs":\["create","update","patch","delete"\]\}'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '"resources":\["\*"\],"verbs":\[[^]]*"(create|update|patch|delete)"'
+
   - it: renders the quota from values
     set:
       enabled: true

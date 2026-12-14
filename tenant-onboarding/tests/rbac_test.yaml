@@ -51,7 +51,7 @@ tests:
               verbs: [get, list, watch]
             - apiGroups: [composition.krateo.io]
               resources: ["*"]
-              verbs: [create, get, list, watch, delete, update, patch]
+              verbs: [get, list, watch]
             - apiGroups: [templates.krateo.io]
               resources: ["*"]
               verbs: [get, list, watch]
@@ -61,6 +61,9 @@ tests:
             - apiGroups: [zendesk.ogen.krateo.io]
               resources: [zendeskrequestconfigurations]
               verbs: [get, list, watch]
+            - apiGroups: [composition.krateo.io]
+              resources: [selfservicekrateoes]
+              verbs: [create, update, patch, delete]
 
   - it: reads Deployments and StatefulSets only while the etcd surge is on
     set:
@@ -82,3 +85,21 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+
+  - it: holds the composition write verbs for a custom allow-list too (escalation prevention), and never for "*"
+    set:
+      tenantRole.compositionResources: [selfservicekrateoes, webapps]
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [composition.krateo.io]
+            resources: [selfservicekrateoes, webapps]
+            verbs: [create, update, patch, delete]
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [composition.krateo.io]
+            resources: ["*"]
+            verbs: [create, update, patch, delete]

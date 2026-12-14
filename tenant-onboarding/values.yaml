@@ -20,9 +20,13 @@ tenantGroups:
 # The generated tenant namespace's objects. Same content as demo's tenant-namespace-on-login.
 role:
   rules:
+    # Read-only on every composition kind (a tenant sees its own compositions in its own namespace).
+    # The WRITE verbs on composition.krateo.io are not here: they are granted only for the kinds in
+    # tenantRole.compositionResources below, rendered as a second rule. A rule here that writes to
+    # composition.krateo.io with resources "*" is refused by the render.
     - apiGroups: [composition.krateo.io]
       resources: ["*"]
-      verbs: [create, get, list, watch, delete, update, patch]
+      verbs: [get, list, watch]
     - apiGroups: [templates.krateo.io]
       resources: ["*"]
       verbs: [get, list, watch]
@@ -36,6 +40,19 @@ role:
     - apiGroups: [zendesk.ogen.krateo.io]
       resources: [zendeskrequestconfigurations]
       verbs: [get, list, watch]
+
+# The composition kinds (resource plurals in composition.krateo.io) a tenant may create, update, patch and
+# delete in its own namespace on the parent. Platform-owned: an explicit allow-list, never "*". A kind is
+# tenant-launchable only because it is listed here, and it is listed only after confirming that every
+# resource its composition creates stays inside the tenant's namespace and counts against the tenant's
+# quota and limits (a blueprint whose resources land outside the namespace escapes both). Today the only
+# kind tenants create on the parent is the SelfserviceKrateo; the vcluster compositions beside it are created
+# by the composition controller, not by tenants. Rendered into the same Role as role.rules, so editing it
+# changes existing tenants' Roles on their next sign-in or background scan (docs/tenant-onboarding.md).
+# Validated: non-empty, unique, DNS-1123 plural names, no "*".
+tenantRole:
+  compositionResources:
+    - selfservicekrateoes
 
 # A default request for containers that declare none (the quota rejects such pods otherwise).
 limitRange:
