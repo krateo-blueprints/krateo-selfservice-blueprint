@@ -117,8 +117,10 @@ status charts, the operators); the chart names them by chart reference, not by i
 - `helm unittest child-platform-profile`: the CR, the defaults, the schema's refusals, the CRD.
 - `bash hack/unittest-chart.sh`: the blueprint's suites with the profile faked in the cluster (`kubernetesProvider`); a test file
   names only what differs from the default in a `profile:` map. `profile: absent` leaves it out.
-- `bash hack/render-diff.sh`: the chart before the move (the base branch) and now, with the default profile, rendered byte for
-  byte identical for the default, a realistic and a full set of tenant values; planted controls must fail.
+- Byte identity of the move: the chart before the move and after it, rendered with the default profile, were proven byte for byte
+  identical for the default, a realistic and a full set of tenant values (with planted controls that had to fail) when the
+  move was made, in pull request #130. That one-time comparison needs the pre-move chart as its base, so it was retired after the
+  merge; it is not a standing check.
 - `bash hack/crdgen-live.sh` (CI, kind): the generated composition CRD admits a blank portal form and a stale one with the
   platform keys pruned; the profile CRD admits the default CR whole and refuses invalid ones; a live `lookup` renders the
   blueprint, and fails without the profile.

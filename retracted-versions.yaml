@@ -41,3 +41,12 @@ retracted:
       - user-layouts
     reason: >-
       release failed at verify-images; never published; superseded by 0.2.132.
+  - versions: [0.2.132, 0.2.133]
+    charts:
+      - blueprint-rollout
+    use: 0.2.134
+    reason: >-
+      The chart cannot render from its own default values. Its values.yaml ships imageIndex.platformAnchor with an
+      empty version, namespace and name, which its own values.schema.json refuses (minLength 1), so any install that
+      does not supply them fails with ValuesSchemaViolation. Measured: a bare helm template of the chart fails on the
+      schema. Superseded by 0.2.134, which removes the imageIndex node.
