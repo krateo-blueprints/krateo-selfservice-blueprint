@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix (unreleased cost sources `kind: interval`): the unpriced alert no longer applies the `gen_ai.usage.input_tokens > 0` clause
+  to interval sources, which carry no tokens and so never counted. An interval source now counts the first record of each
+  session with `cost_status = 'unpriced'` and `seq = '0'`, excluding the relay's `event.name = 'relay.heartbeat'` rows. The
+  request part is unchanged; the budget alert is unchanged (heartbeats carry no `cost_status = 'priced'`).
 - The LLM budget and unpriced alerts select a list of cost sources, each `{serviceName, scopeName}`, so a new cost emitter is
   configuration, not a chart change. Platform: new `selfservice-platform` key `llm-cost-sources` (a JSON list); standalone: new
   value `childKrateo.agents.budgetAlert.costSources`. An emitter must write `cost_usd` / `cost_status` with the broker's

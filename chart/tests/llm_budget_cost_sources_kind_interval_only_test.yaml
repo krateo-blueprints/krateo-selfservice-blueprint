@@ -34,8 +34,17 @@ tests:
   - it: the unpriced alert counts only the first record of each session
     documentIndex: 1
     asserts:
-      - equal: {path: spec.where, value: "ServiceName IN ('krateo-llm-relay') AND ScopeName = 'krateo.llm.relay' AND LogAttributes['tenant'] = 'acme' AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0 AND LogAttributes['seq'] = '0'"}
+      - equal: {path: spec.where, value: "ServiceName IN ('krateo-llm-relay') AND ScopeName = 'krateo.llm.relay' AND LogAttributes['tenant'] = 'acme' AND LogAttributes['cost_status'] = 'unpriced' AND LogAttributes['seq'] = '0' AND LogAttributes['event.name'] != 'relay.heartbeat'"}
       - notExists: {path: spec.aggregation}
   - it: two alerts only
     asserts:
       - hasDocuments: {count: 2}
+  - it: the interval WHERE carries no input_tokens clause and no heartbeat can match it
+    documentIndex: 1
+    asserts:
+      - notMatchRegex: {path: spec.where, pattern: "input_tokens"}
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['event.name'\\] != 'relay.heartbeat'$"}
+  - it: the budget WHERE has no interval-specific term, so heartbeats (no cost_status) cannot affect it
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.where, value: "ServiceName IN ('krateo-llm-relay') AND ScopeName = 'krateo.llm.relay' AND LogAttributes['tenant'] = 'acme' AND LogAttributes['cost_status'] = 'priced'"}
