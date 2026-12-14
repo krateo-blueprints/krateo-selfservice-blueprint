@@ -38,9 +38,9 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "other"}
 
-  - it: refuses a global validationActions (the installer default Deny must apply to its built-in entry)
+  - it: refuses a validationActions outside the three modes, global and per entry
     set:
-      childKrateo.gatedActions.validationActions: [Audit, Warn]
+      childKrateo.gatedActions.validationActions: [Block]
     asserts:
       - failedTemplate: {errorPattern: "validationActions"}
 

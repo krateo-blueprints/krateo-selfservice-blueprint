@@ -278,7 +278,8 @@ P
 refuse_profile "childAccess.rotationDays 0" 's["childAccess"]["rotationDays"] = 0' "rotationDays"
 refuse_profile "a log shipper version without v" 's["logShipper"]["compositionVersion"] = "0.1.43"' "compositionVersion"
 refuse_profile "an unknown node mode" 's["childKrateo"]["nodes"]["mode"] = "Nonsense"' "mode"
-refuse_profile "gated entry modes Warn then Audit" 's["childKrateo"]["gatedActions"]["entryValidationActions"] = ["Warn", "Audit"]' "entryValidationActions"
+refuse_profile "gated global mode Warn then Audit" 's["childKrateo"]["gatedActions"]["validationActions"] = ["Warn", "Audit"]' "validationActions"
+refuse_profile "gated entry mode Warn then Audit" 's["childKrateo"]["gatedActions"]["actions"][0]["validationActions"] = ["Warn", "Audit"]' "validationActions"
 refuse_profile "an unpinned settle image" 's["childKrateo"]["agents"]["kagentSettle"]["image"] = "docker.io/alpine/k8s:latest"' "latest"
 
 # The blueprint reads it: with the profile in the cluster, `helm template --dry-run=server` (lookups answered by the API server)

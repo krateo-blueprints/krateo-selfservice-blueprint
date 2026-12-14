@@ -54,7 +54,7 @@ tests:
       childKrateo:
         gatedActions:
           actions: []
-          entryValidationActions: []
+          validationActions: []
     asserts:
       - failedTemplate:
           errorPattern: "childKrateo"

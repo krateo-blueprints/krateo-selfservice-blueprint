@@ -394,12 +394,13 @@ childKrateo:
     # Group bound to read the list in the child. Required by the installer when on; the group that
     # signed-in people carry (never system:authenticated, which includes every ServiceAccount).
     readerGroup: krateo:principal:human
-    # Roll-out mode of every entry below, written on each entry as its own validationActions. The global
-    # validationActions of the child's gatedActions node is never set, so the installer default [Deny]
-    # applies to what it renders itself (its built-in access-request gate stays enforcing). Set this to
-    # null or [] once the entries have run in audit: the entries then carry no key and inherit [Deny].
+    # Enforcement mode, the same split as the parent platform: the GLOBAL mode is [Deny] and every entry below inherits
+    # it, except the two admission-object entries, which carry their own [Audit, Warn] (see them). It is written on the
+    # child's gatedActions node, so it also applies to the installer's built-in access-request gate, which stays enforcing:
+    # do not set it to an Audit mode here. One entry can still be rolled out in audit on its own with a validationActions
+    # of its own; it wins for that entry's binding only.
     # ORDER MATTERS: [Deny], [Audit], [Warn] or [Audit, Warn]; [Warn, Audit] and [Deny, Warn] are refused.
-    entryValidationActions: [Audit, Warn]
+    validationActions: [Deny]
     # Labels are gerunds on purpose: the portal uses one as the subject of a sentence.
     actions:
     - capability: compositions.delete
@@ -474,6 +475,10 @@ childKrateo:
         resource: validatingadmissionpolicies
         verbs: [create, update, patch, delete, deletecollection]
       condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      # Stays [Audit, Warn] BY DESIGN, do not "fix" it to Deny: this entry cannot enforce. The apiserver never evaluates
+      # admission policies against ValidatingAdmissionPolicy or ValidatingAdmissionPolicyBinding objects, so a Deny here
+      # would never refuse anything. The real control is RBAC on who may write these objects.
+      validationActions: [Audit, Warn]
     - capability: admission.vapbindings.write
       acr: gold
       label: Changing an admission policy binding
@@ -482,6 +487,10 @@ childKrateo:
         resource: validatingadmissionpolicybindings
         verbs: [create, update, patch, delete, deletecollection]
       condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
+      # Stays [Audit, Warn] BY DESIGN, do not "fix" it to Deny: this entry cannot enforce. The apiserver never evaluates
+      # admission policies against ValidatingAdmissionPolicy or ValidatingAdmissionPolicyBinding objects, so a Deny here
+      # would never refuse anything. The real control is RBAC on who may write these objects.
+      validationActions: [Audit, Warn]
     - capability: admission.webhooks.validating.write
       acr: gold
       label: Changing a validating webhook
