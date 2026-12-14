@@ -303,6 +303,11 @@ jobs:
       - name: chart/ci is what the child-platform-profile chart generates (hack/gen-chart-ci.sh --check)
         run: bash hack/gen-chart-ci.sh --check
 
+      # Authoritative. The krateo.io/images declaration of chart/ (the Keystone image, a key the image gate's plain scan does not read)
+      # equals the profile's keystoneImage and the rendered one; planted controls must fail.
+      - name: the declared Keystone image is the profile's and the render's (hack/check-declared-images.sh)
+        run: bash hack/check-declared-images.sh
+
       # Authoritative on pull requests. The platform-wide settings moved out of the blueprint into the ChildPlatformProfile, and the
       # rendered child must not change: the chart before the move (the base branch), with its own values, against the chart now with the
       # default profile stubbed, byte for byte, for the default, a realistic and a full set of tenant values. Planted controls must fail.

@@ -101,7 +101,9 @@ The shared image gate renders `chart/` with `helm template --dry-run=server` aft
 drift. **One platform reaches every image the chart can emit.** The chart emits two image refs from three places: the settle
 image (`childKrateo.agents.kagentSettle.image`, the settle CronJob in the child) and the etcd snapshot image (`etcdSnapshots.image`,
 the snapshot CronJob) are both `docker.io/alpine/k8s:1.36.5` by default and are separate profile fields, and the Keystone image
-(`childKrateo.ssoFederation.keystoneImage`) is passed to the federation chart as `keystoneImage:`, not `image:`. No two profile
+(`childKrateo.ssoFederation.keystoneImage`) is passed to the federation chart as `keystoneImage:`, not `image:`: the gate's plain scan
+would miss it, so `chart/Chart.yaml` declares it in the `krateo.io/images` annotation (verified present in the render and in the registry),
+and `hack/check-declared-images.sh` keeps the declaration equal to the profile key. No two profile
 fields are mutually exclusive for images: exposure modes, node modes and the other platform fields change no image, and a
 standalone install (no platform ConfigMap) reaches the same refs from the composition. One coupling, not a second set of images: the
 telemetry gateway switch needs the platform key `telemetry-gateway-dns-ip`, so the profile in `chart/ci` does not render without the
