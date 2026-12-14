@@ -29,7 +29,7 @@ metadata:
       Every container of a workload rendered by a blueprint's composition should set resources.requests.cpu and
       resources.requests.memory. Reported only; nothing is blocked.
 spec:
-  validationActions: [Audit]
+  validationActions: ["Audit"]
   failurePolicy: Ignore
   evaluation:
     admission:
