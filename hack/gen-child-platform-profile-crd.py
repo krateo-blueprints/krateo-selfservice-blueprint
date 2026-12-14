@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate child-platform-profile/templates/crd.yaml from child-platform-profile/values.schema.json.
+"""Generate child-platform-profile-crd/templates/crd.yaml from child-platform-profile/values.schema.json.
 
 The profile's values ARE its spec, so the CRD's spec schema is the values schema with what a CRD cannot carry removed:
 `$schema`, the injected `global`, and `additionalProperties: false` (a structural schema cannot say it; an unknown key is
@@ -12,8 +12,8 @@ Run from the repository root.
 """
 import json, pathlib, sys
 
-root = pathlib.Path(__file__).resolve().parent.parent / "child-platform-profile"
-schema = json.loads((root / "values.schema.json").read_text())
+repo = pathlib.Path(__file__).resolve().parent.parent
+schema = json.loads((repo / "child-platform-profile" / "values.schema.json").read_text())
 
 
 def convert(node):
@@ -66,7 +66,7 @@ header = ("# GENERATED from values.schema.json by hack/gen-child-platform-profil
 text = header + json.dumps(crd, indent=2, ensure_ascii=False) + "\n"
 # Helm would evaluate a `{{` inside a description.
 assert "{{" not in text, "the schema carries a template delimiter"
-target = root / "templates" / "crd.yaml"
+target = repo / "child-platform-profile-crd" / "templates" / "crd.yaml"
 if "--check" in sys.argv:
     if not target.is_file() or target.read_text() != text:
         print(f"::error::{target} is not what values.schema.json generates; run hack/gen-child-platform-profile-crd.py")

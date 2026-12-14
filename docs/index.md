@@ -37,7 +37,7 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
   `values.schema.json`) and the `CompositionDefinition` that registers this blueprint.
 - [examples](./examples.md) — the runnable example under `examples/`.
 - [release](./release.md) — how a tag ships the chart to GHCR.
-- [child-platform-profile](./child-platform-profile.md): the `child-platform-profile` platform chart, the cluster-scoped
+- [child-platform-profile](./child-platform-profile.md): the `child-platform-profile` platform chart (and its sibling `child-platform-profile-crd`, deployed first), the cluster-scoped
   `ChildPlatformProfile` named `default` that holds every platform-wide setting of a child; the blueprint reads it with
   `lookup` and refuses to render without it, so its schema holds tenant inputs only.
 - [tenant-access](./tenant-access.md): the `tenant-access` platform chart, which lets a tenant

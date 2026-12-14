@@ -9,7 +9,7 @@ timestamp: 2026-12-14T00:00:00Z
 
 Platform features never belong to a blueprint. A blueprint's values schema holds only what a tenant may set per
 composition; everything that is the platform's, one setting for every child, lives in one cluster-scoped object, the
-**ChildPlatformProfile** named `default`, shipped by the `child-platform-profile` chart.
+**ChildPlatformProfile** named `default`, shipped by the `child-platform-profile` chart; its CRD ships in the sibling `child-platform-profile-crd` chart.
 
 ## Why
 
@@ -19,18 +19,25 @@ portal builds its create form from that schema: it submitted them (for instance 
 lists) and the CRD refused every new child. The schema now holds tenant inputs only; the platform keys are not in the
 composition CRD at all, so a form cannot send them and a stale one has them pruned.
 
-## The two charts
+## The three charts
 
 | chart | what it ships | who owns its values |
 |---|---|---|
-| `child-platform-profile` | the CRD `selfservice.krateo.io/v1alpha1` `ChildPlatformProfile` (cluster-scoped) and the CR `default`, rendered from the chart's values | the installer, as `componentValues['child-platform-profile']` |
+| `child-platform-profile-crd` | the CRD `selfservice.krateo.io/v1alpha1` `ChildPlatformProfile` (cluster-scoped), and nothing else | nobody: it has no values; the template is generated from the profile chart's `values.schema.json` |
+| `child-platform-profile` | the CR `default` (kind `ChildPlatformProfile`), rendered from the chart's values; no CRD | the installer, as `componentValues['child-platform-profile']` |
 | `selfservice-krateo` (`chart/`) | the per-tenant composition | the tenant, through the portal form |
 
 The profile chart's values **are** the profile: the CR's `spec` is the values (Helm's injected `global` left out), with
 the same names and structure the blueprint values had, plus `childAccess: {enabled, rotationDays}`. The defaults are the
 values `selfservice-krateo` shipped, so a child renders as it did. The CRD's spec schema is generated from the chart's
-`values.schema.json` (`hack/gen-child-platform-profile-crd.py`; CI checks the template is up to date), so the cluster
+`values.schema.json` (`hack/gen-child-platform-profile-crd.py` writes `child-platform-profile-crd/templates/crd.yaml`; CI checks it is up to date), so the cluster
 refuses what `helm` refuses.
+
+The CRD and the CR are two charts because the installer deploys charts through chart-inspector, which refuses a chart that
+references a kind the cluster does not serve yet (`HTTP 422 UnservedKind`): one chart carrying both can never render. This is the
+Krateo convention, a sibling `-crd` chart pinned and deployed before the app chart. Install order: `child-platform-profile-crd`,
+then `child-platform-profile`, then any `SelfserviceKrateo`. `child-platform-profile` renders no CustomResourceDefinition, and
+CI (`hack/check-default-render.sh`, `helm unittest child-platform-profile`, `hack/crdgen-live.sh`) fails if it ever does.
 
 ## How the blueprint reads it
 
@@ -78,8 +85,8 @@ key settings, `registryPull.secretName` / `.secretNamespace` / `.secretKey`, `ka
 In the installer's Installer CR, the `componentValues` keys for the platform-wide settings move from the
 `selfservice-krateo` component to the new `child-platform-profile` component, at the same paths (the `child-platform-profile`
 values are the whole profile, so the path under it is the `spec` path above, for example
-`childKrateo.gatedActions.enabled`). Pin `child-platform-profile` at the same version as `selfservice-krateo` and order it
-before it: a `SelfserviceKrateo` created while the profile is absent fails to render. Existing compositions are not affected:
+`childKrateo.gatedActions.enabled`). Add the sibling component `child-platform-profile-crd` too. Pin `child-platform-profile-crd` and `child-platform-profile` at the
+same version as `selfservice-krateo` and order them `child-platform-profile-crd`, `child-platform-profile`, `selfservice-krateo`: a `SelfserviceKrateo` created while the profile is absent fails to render. Existing compositions are not affected:
 they never carried these keys, and the render reads the profile.
 
 The composition's Composition Dynamic Controller reads the profile through `lookup`, so its service account needs `get` on
@@ -92,7 +99,7 @@ The shared image gate renders `chart/` with `helm template --dry-run=server` aft
 
 | file | what |
 |---|---|
-| `ci/crds/childplatformprofile.yaml` | the ChildPlatformProfile CRD, byte-identical to the one `child-platform-profile` renders |
+| `ci/crds/childplatformprofile.yaml` | the ChildPlatformProfile CRD, byte-identical to the one `child-platform-profile-crd` renders |
 | `ci/crds/vcluster.yaml`, `ci/crds/volumesnapshotclass.yaml`, `ci/crds/rendered-kinds.yaml` | stand-in kinds the render maps or lists (the Vcluster composition, the snapshot class, and the kinds it renders that no cluster serves by default: Certificate, Gateway, HTTPRoute, Alert, GroupMembership, the Keycloak kinds, ExternalSecret, SecretStore, the log shipper's composition); some helm versions map every rendered kind against the cluster, others only the ones they must |
 | `ci/profile-objects.yaml` | the platform: the profile `default` with the image-gating switches on (gated actions, blueprint rollout, telemetry gateway, platform status), the `selfservice-platform` ConfigMap (agents, SSO federation, tenant edge, etcd snapshots, telemetry gateway), the rollout ConfigMap, a default StorageClass and a VolumeSnapshotClass of the same driver |
 | `ci/render-values.yaml` | the tenant side: etcd datastore, agents with the settle CronJob, SSO federation, service desk |
@@ -114,7 +121,8 @@ status charts, the operators); the chart names them by chart reference, not by i
 
 ## Checks
 
-- `helm unittest child-platform-profile`: the CR, the defaults, the schema's refusals, the CRD.
+- `helm unittest child-platform-profile`: the CR, the defaults, the schema's refusals, and that no CustomResourceDefinition is rendered.
+- `helm unittest child-platform-profile-crd`: the CRD.
 - `bash hack/unittest-chart.sh`: the blueprint's suites with the profile faked in the cluster (`kubernetesProvider`); a test file
   names only what differs from the default in a `profile:` map. `profile: absent` leaves it out.
 - Byte identity of the move: the chart before the move and after it, rendered with the default profile, were proven byte for byte

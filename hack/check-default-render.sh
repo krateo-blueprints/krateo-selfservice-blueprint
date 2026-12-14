@@ -66,6 +66,17 @@ run_all() { # <repo-relative chart dirs...>; echoes outcomes, returns 1 if any c
       check_one "chart (render-values.yaml, profile shimmed)" "$s" "" -f "$s/render-values.yaml" || fail=1
     fi
   done
+  # The profile chart ships the CR only; the CRD is the sibling child-platform-profile-crd, installed before it (chart-inspector
+  # refuses a chart whose kind is not served yet). Neither may regress into the other.
+  if [ -f child-platform-profile/Chart.yaml ] && [ -f child-platform-profile-crd/Chart.yaml ]; then
+    local n
+    n="$(helm template ci "$(stage child-platform-profile cpp-assert)" | grep -Ec '^[[:space:]]*"?kind"?:[[:space:]]*"?CustomResourceDefinition' || true)"
+    if [ "$n" != 0 ]; then echo "::error::child-platform-profile renders $n CustomResourceDefinition(s); it must render none (the CRD is child-platform-profile-crd)"; fail=1
+    else echo "ok    child-platform-profile renders no CustomResourceDefinition"; fi
+    n="$(helm template ci "$(stage child-platform-profile-crd cppcrd-assert)" | grep -Ec '^[[:space:]]*"?kind"?:[[:space:]]*"?CustomResourceDefinition' || true)"
+    if [ "$n" != 1 ]; then echo "::error::child-platform-profile-crd renders $n CustomResourceDefinition(s); it must render exactly one"; fail=1
+    else echo "ok    child-platform-profile-crd renders exactly one CustomResourceDefinition"; fi
+  else echo "::error::child-platform-profile and child-platform-profile-crd must both exist"; fail=1; fi
   return "$fail"
 }
 

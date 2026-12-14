@@ -9,6 +9,7 @@ on:
       - "chart/templates/_helpers.tpl"
       - "chart/templates/_profile.tpl"
       - "child-platform-profile/**"
+      - "child-platform-profile-crd/**"
       - "chart/templates/vcluster.yaml"
       - ".github/workflows/trial-reaper-credits.yaml"
   workflow_dispatch:
