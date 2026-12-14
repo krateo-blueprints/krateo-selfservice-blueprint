@@ -66,7 +66,7 @@ path under `spec`:
 `vcluster`, `nameOverride`, `logShipper`, `etcdSnapshots`, `childKrateo.releaseName`, `childKrateo.namespace`,
 `childKrateo.installer`, `childKrateo.openstack`, `childKrateo.authBasic`, `childKrateo.operators`,
 `childKrateo.exposure`, `childKrateo.nodes`, `childKrateo.coreProvider`, `childKrateo.snowplow`,
-`childKrateo.blueprintRollout`, `childKrateo.platformStatus`, `childKrateo.telemetryGateway`,
+`childKrateo.blueprintRollout`, `childKrateo.platformStatus`, `childKrateo.voiceUi`, `childKrateo.telemetryGateway`,
 `childKrateo.gatedActions`, `childKrateo.agents.registryPull.repo`, `childKrateo.agents.registryPull.username`,
 `childKrateo.agents.kagentSettle.image`, `childKrateo.serviceDesk.platform`, `childKrateo.ssoFederation.chart`,
 `childKrateo.ssoFederation.identityChart`, `childKrateo.ssoFederation.keystoneImage`.
@@ -79,6 +79,19 @@ Every tenant input is unchanged: `instanceName`, `datastore`, `childAdmin`, `ope
 key settings, `registryPull.secretName` / `.secretNamespace` / `.secretKey`, `kagentSettle.enabled`), `serviceDesk`
 (`enabled`, `oauthClientId`, `tokenRotation`, `requesterGroups`) and `ssoFederation` (`enabled`, `username`, `adminGroup`,
 `openstackProject`).
+
+## The voice UI node (`childKrateo.voiceUi`)
+
+```
+voiceUi: {enabled: false, chartVersion: "0.1.2", provider, routePath, maxSessionSeconds, voice?}
+```
+
+`enabled` and `chartVersion` have defaults (`false`, the pinned chart version). `provider` (`vertex-live` | `openai-realtime`), `routePath`
+(`^/[A-Za-z0-9._~/-]*$`, no query string) and `maxSessionSeconds` (integer, at least 60) have **none**, `voice` (`^[A-Za-z0-9_.-]{1,64}$`) is optional, and the object is closed.
+On, with one of the three missing, the render fails naming it, and a CEL rule on the node refuses the object at the API server. The composition has no input for it:
+its schema does not declare the key, so a CR that sets it is refused. What the render does with it, and what it derives, is in
+[configuration](./configuration.md#voice-ui-in-the-children-childkrateovoiceui). The node is optional for the chart (a profile written before it renders as before), and
+the generated CRD and `chart/ci` follow the schema (`hack/gen-child-platform-profile-crd.py --check`, `hack/gen-chart-ci.sh --check`).
 
 ## Moving a deployment
 
@@ -117,7 +130,7 @@ telemetry gateway switch needs the platform key `telemetry-gateway-dns-ip`, so t
 ConfigMap. `hack/crdgen-live.sh` proves it on a real
 API server: the refs the render emits equal `hack/image-refs.py possible` (every image-valued profile key and registry literal in
 the templates). What no render can reach: the images inside the charts the child pulls at run time (the installer, the SSO and
-status charts, the operators); the chart names them by chart reference, not by image.
+status charts, the operators); the chart names them by chart reference, not by image. The voice UI is one of those: its private chart is named by reference and version (`childKrateo.voiceUi.chartVersion`) and carries its own image, so it adds no ref to `hack/image-refs.py` and nothing to the union; the image gate renders with the node off.
 
 ## Checks
 

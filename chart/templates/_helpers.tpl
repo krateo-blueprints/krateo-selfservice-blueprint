@@ -71,6 +71,28 @@ key that file does not list. Empty when the ConfigMap has no such key.
 {{- index (index . 1 | default dict) $key | default "" | toString -}}
 {{- end -}}
 
+{{/*
+The tenant edge's names, in ONE place: ingress.yaml renders the Gateway and the portal route from them, vcluster.yaml pins the
+child frontend's URLs on the host, and the voice feature (childKrateo.voiceUi) attaches its route to the same Gateway on the
+same host. Both read childKrateo.ingress.domain, so call them after applyPlatform.
+  portalHost    <instanceName>.<ingress.domain>, the portal's host (every other tenant host is <component>.<portalHost>)
+  edgeGateway   <instanceName>-edge, the per-tenant Gateway in the tenant's host namespace
+*/}}
+{{- define "selfservice-krateo.portalHost" -}}
+{{- printf "%s.%s" (required "instanceName is required for ingress.domain" .Values.instanceName) .Values.childKrateo.ingress.domain -}}
+{{- end -}}
+{{- define "selfservice-krateo.edgeGateway" -}}
+{{- printf "%s-edge" (required "instanceName is required when childKrateo.ingress.domain is set" .Values.instanceName) -}}
+{{- end -}}
+
+{{/*
+The child's authn: the Service name (the pod label the tenant edge's alias selects on is the same) and its port, in the child's
+own namespace. ingress.yaml routes authn.<portalHost> to it and the voice feature reads its JWKS from it.
+*/}}
+{{- define "selfservice-krateo.childAuthn" -}}
+{{- dict "name" "authn" "port" 8082 | toJson -}}
+{{- end -}}
+
 {{- define "selfservice-krateo.brokerNamespace" -}}
 {{- if include "selfservice-krateo.onPlatform" . -}}krateo-system{{- else -}}{{ (.Values.childKrateo.agents | default dict).parentBrokerNamespace | default "krateo-system" }}{{- end -}}
 {{- end -}}

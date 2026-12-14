@@ -6,7 +6,8 @@
   image-refs.py possible        every ref the chart can emit: the image-valued keys of child-platform-profile/values.yaml, and
                                 every registry-shaped literal in chart/templates
 
-A ref is registry/path:tag or registry/path@sha256:...; a chart reference (oci://...) is not an image.
+A ref is registry/path:tag or registry/path@sha256:...; a chart reference (oci://...) is not an image. The private voice UI chart
+(childKrateo.voiceUi) is one: the chart names it by reference and version, so it adds no ref here.
 """
 import re, sys, pathlib, yaml
 

@@ -330,6 +330,9 @@ spec:
       keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
     telemetryGateway:
       enabled: true
+    voiceUi:
+      chartVersion: 0.1.2
+      enabled: false
   etcdSnapshots:
     image: docker.io/alpine/k8s:1.36.5
     keep: 7

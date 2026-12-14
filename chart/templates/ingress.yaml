@@ -39,7 +39,7 @@ Original note: under vcluster the host-side pod
 {{- $issuer := required "childKrateo.ingress.clusterIssuer is required when ingress.domain is set" $.Values.childKrateo.ingress.clusterIssuer -}}
 {{- $gwClass := $.Values.childKrateo.ingress.gatewayClassName -}}
 {{- $ns := $.Release.Namespace -}}
-{{- $base := printf "%s.%s" $tenant $domain -}}
+{{- $base := include "selfservice-krateo.portalHost" $ -}}
 {{- $wild := printf "*.%s" $base -}}
 {{- $certSecret := printf "%s-ingress-tls" $tenant -}}
 {{- $labels := include "selfservice-krateo.labels" $ -}}
@@ -61,7 +61,7 @@ spec:
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
-  name: {{ $tenant }}-edge
+  name: {{ include "selfservice-krateo.edgeGateway" $ }}
   namespace: {{ $ns }}
   labels: {{- $labels | nindent 4 }}
 spec:
@@ -109,9 +109,10 @@ spec:
       (dict "name" "horizon"  "host" (printf "horizon.%s" $base)  "appName" "horizon"  "port" 80   "target" 80 "xfp" true)
       (dict "name" "sso-bridge" "host" (printf "sso-bridge.%s" $base) "appName" "openstack-sso-bridge" "port" 80 "target" 8080 "xfp" true)
       (dict "name" "skyline"  "host" (printf "skyline.%s" $base)  "appName" "skyline"  "port" 9999 "target" 9999 "xfp" true) }}
+{{- $authn := include "selfservice-krateo.childAuthn" $ | fromJson -}}
 {{- $components := list
       (dict "name" "frontend" "host" $base                     "appName" "frontend"        "port" 80   "target" "http")
-      (dict "name" "authn"    "host" (printf "authn.%s" $base)  "appName" "authn"           "port" 8082 "target" "http")
+      (dict "name" "authn"    "host" (printf "authn.%s" $base)  "appName" $authn.name "port" (int $authn.port) "target" "http")
       (dict "name" "snowplow" "host" (printf "snowplow.%s" $base) "appName" "snowplow"      "port" 8081 "target" "http")
       (dict "name" "sse"      "host" (printf "sse.%s" $base)    "appName" "krateo-sse-proxy" "port" 8080 "target" 8080) }}
 {{- /* The child's own agent gateway (features.agentGateway, on with the agent fleet): its proxy pods carry the
@@ -154,7 +155,7 @@ metadata:
 {{- end }}
 spec:
   parentRefs:
-    - name: {{ $tenant }}-edge
+    - name: {{ include "selfservice-krateo.edgeGateway" $ }}
   hostnames:
     - {{ $c.host | quote }}
   rules:
@@ -169,5 +170,65 @@ spec:
               - name: X-Forwarded-Proto
                 value: https
 {{- end }}
+{{- end }}
+{{- /* The voice UI (childKrateo.voiceUi, vcluster.yaml): served under the portal host at /voice/, like the other components a route on
+       the tenant edge to an alias Service over the child's synced pods (the voice-ui pods carry app.kubernetes.io/name=krateo-voice-ui,
+       the Service is on 8080). Unlike them it shares the portal host, so it has its own path: /voice redirects to /voice/, and /voice/
+       goes to the Service with the prefix stripped (the chart's own route does the same). Its filters are the other routes': none (the
+       pod verifies the portal token itself against the child's authn JWKS). The child's own HTTPRoute is off. */}}
+{{- if (($.Values.childKrateo.voiceUi | default dict).enabled) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $tenant }}-voice
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: krateo-voice-ui
+    vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" $ }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $tenant }}-voice
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ include "selfservice-krateo.edgeGateway" $ }}
+  hostnames:
+    - {{ $base | quote }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /voice
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /voice/
+            statusCode: 301
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /voice/
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      backendRefs:
+        - name: {{ $tenant }}-voice
+          port: 8080
 {{- end }}
 {{- end }}
