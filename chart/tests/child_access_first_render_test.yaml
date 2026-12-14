@@ -1,0 +1,56 @@
+# Child access ON on a cluster whose only MeterDefinition names a kind the base role already covers (the role stays the base
+# role; with no showback at all, Helm's lookup answers empty and a plain `helm template`, which has no cluster, takes that path) and where the child has not synced its token Secret yet (a first render): the
+# parent gets no Secret and no state, so status.childAccess is not published for a child that has no credential.
+suite: child access on, first render, a MeterDefinition the base role covers, nothing synced
+chart:
+  version: 0.0.0
+templates:
+  - templates/vcluster.yaml
+  - templates/child-access.yaml
+capabilities:
+  apiVersions:
+    - selfservice.krateo.io/v1alpha1/ChildPlatformProfile
+    - showback.krateo.io/v1alpha1/MeterDefinition
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childKrateo.platformStatus.enabled: false
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Secret": {gvr: {version: "v1", resource: "secrets"}, namespaced: true}
+    "selfservice.krateo.io/v1alpha1/ChildPlatformProfile":
+      gvr: {group: selfservice.krateo.io, version: v1alpha1, resource: childplatformprofiles}
+      namespaced: false
+    "showback.krateo.io/v1alpha1/MeterDefinition":
+      gvr: {group: showback.krateo.io, version: v1alpha1, resource: meterdefinitions}
+      namespaced: false
+  objects:
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - apiVersion: selfservice.krateo.io/v1alpha1
+      kind: ChildPlatformProfile
+      metadata: {name: default}
+      spec: {childAccess: {enabled: true}}
+    - {apiVersion: v1, kind: Secret, metadata: {name: unrelated, namespace: elsewhere}}
+    - {apiVersion: v1, kind: ConfigMap, metadata: {name: unrelated, namespace: elsewhere}}
+    - apiVersion: showback.krateo.io/v1alpha1
+      kind: MeterDefinition
+      metadata: {name: pods}
+      spec: {metric: pod.count, unit: count, match: {resource: {group: "", kind: Pod}}, quantity: {path: status.size}}
+tests:
+  - it: renders the base role only, and the child's token Secret as generation 1
+    template: templates/vcluster.yaml
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: showback-reader-token-1\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '  - nodes\n  verbs:\n  - get\n  - list\n  - watch\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding'}
+  - it: renders nothing on the parent until the child's copy exists
+    template: templates/child-access.yaml
+    asserts:
+      - hasDocuments: {count: 0}

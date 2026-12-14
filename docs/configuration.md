@@ -318,6 +318,18 @@ the objects rendered: [per-tenant log shipper](log-shipper.md).
 |---|---|---|
 | `logShipper.compositionVersion` | `v0-1-43` | served version of the `OtelCollectorDaemonset` composition (`composition.krateo.io/<version>`) the shipper is created from. Platform-wide: part of the `ChildPlatformProfile`. |
 
+## Child access
+
+Read from the cluster-scoped `ChildPlatformProfile` `default` (`selfservice.krateo.io/v1alpha1`), not from values: a platform setting is never a composition value (docs/child-access.md). Absent profile or `childAccess`: off.
+
+| Profile field | Default | Meaning |
+|---|---|---|
+| `spec.childAccess.enabled` | off | the read-only identity in each child, the kubeconfig Secret for it on the parent and `status.childAccess` |
+| `spec.childAccess.rotationDays` | `90` | the child's token Secret and the parent Secret are re-created after this many days |
+| `spec.childAccess.rotationEpoch` | `0` | raise it to rotate at once |
+| `spec.childAccess.collectorServiceAccount.{name,namespace}` | `cmp-usage-collector`, `krateo-system` | the only principal the parent Secret's Role admits |
+| `spec.childAccess.pluralOverrides` | `{}` | resource plural for a MeterDefinition kind whose plural is not the Kubernetes default, keyed `<group>/<Kind>` |
+
 ## Telemetry gateway
 
 A child can forward its metrics to the parent's telemetry gateway (the Service `krateo-otel-gateway` in

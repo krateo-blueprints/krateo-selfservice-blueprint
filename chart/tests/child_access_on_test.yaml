@@ -1,0 +1,163 @@
+# Child access ON (docs/child-access.md), switched on by the ChildPlatformProfile `default` (a platform setting, never a
+# composition value), against a FAKED parent cluster: the MeterDefinition lookup, the host copy of the
+# child's token Secret and the state ConfigMap are all lookups, which a plain render turns off.
+#
+# The cluster holds three MeterDefinitions for kinds the child must be able to read (a plain one, one whose plural ends in
+# y, one in a group the base role already covers), a malformed one (a wildcard kind), one for the core group's Secret
+# (never granted) and a MeterDefinition for the Pod the base role has. The host copy of the child's token Secret
+# (what vcluster's syncer writes) is present with a token and a CA, so the parent Secret renders.
+suite: child access on
+chart:
+  version: 0.0.0
+templates:
+  - templates/vcluster.yaml
+  - templates/child-access.yaml
+capabilities:
+  apiVersions:
+    - selfservice.krateo.io/v1alpha1/ChildPlatformProfile
+    - showback.krateo.io/v1alpha1/MeterDefinition
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childKrateo.platformStatus.enabled: false
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Secret": {gvr: {version: "v1", resource: "secrets"}, namespaced: true}
+    "selfservice.krateo.io/v1alpha1/ChildPlatformProfile":
+      gvr: {group: selfservice.krateo.io, version: v1alpha1, resource: childplatformprofiles}
+      namespaced: false
+    "showback.krateo.io/v1alpha1/MeterDefinition":
+      gvr: {group: showback.krateo.io, version: v1alpha1, resource: meterdefinitions}
+      namespaced: false
+  objects:
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - apiVersion: selfservice.krateo.io/v1alpha1
+      kind: ChildPlatformProfile
+      metadata: {name: default}
+      spec: {childAccess: {enabled: true}}
+    - apiVersion: showback.krateo.io/v1alpha1
+      kind: MeterDefinition
+      metadata: {name: repos}
+      spec: {metric: repo.count, unit: count, match: {resource: {group: github.example.test, kind: Repository}}, quantity: {path: status.size}}
+    - apiVersion: showback.krateo.io/v1alpha1
+      kind: MeterDefinition
+      metadata: {name: policies}
+      spec: {metric: policy.count, unit: count, match: {resource: {group: github.example.test, kind: Policy}}, quantity: {path: status.size}}
+    - apiVersion: showback.krateo.io/v1alpha1
+      kind: MeterDefinition
+      metadata: {name: buckets}
+      spec: {metric: bucket.gib, unit: GiB, match: {resource: {group: storage.example.test, kind: Bucket}}, quantity: {path: status.size}}
+    - apiVersion: showback.krateo.io/v1alpha1
+      kind: MeterDefinition
+      metadata: {name: wildcard}
+      spec: {metric: bad.wild, unit: count, match: {resource: {group: storage.example.test, kind: "*"}}, quantity: {path: status.size}}
+    - apiVersion: showback.krateo.io/v1alpha1
+      kind: MeterDefinition
+      metadata: {name: secrets}
+      spec: {metric: bad.secret, unit: count, match: {resource: {group: "", kind: Secret}}, quantity: {path: status.size}}
+    - apiVersion: showback.krateo.io/v1alpha1
+      kind: MeterDefinition
+      metadata: {name: pods}
+      spec: {metric: pod.count, unit: count, match: {resource: {group: "", kind: Pod}}, quantity: {path: status.size}}
+    - apiVersion: v1
+      kind: Secret
+      metadata:
+        name: dev-synced-token-1
+        namespace: tenant-acme
+        labels: {vcluster.loft.sh/managed-by: dev}
+        annotations: {vcluster.loft.sh/object-name: showback-reader-token-1, vcluster.loft.sh/object-namespace: krateo-system}
+      data: {token: dG9rZW4tb25l, ca.crt: Y2EtZGF0YQ==}
+    # Another child's copy of a token of the same name: another managed-by, never used.
+    - apiVersion: v1
+      kind: Secret
+      metadata:
+        name: other-synced-token-1
+        namespace: tenant-acme
+        labels: {vcluster.loft.sh/managed-by: other}
+        annotations: {vcluster.loft.sh/object-name: showback-reader-token-1, vcluster.loft.sh/object-namespace: krateo-system}
+      data: {token: b3RoZXI=, ca.crt: b3RoZXItY2E=}
+tests:
+  - it: seeds the identity in the child, with a token Secret vcluster copies to the host
+    template: templates/vcluster.yaml
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ServiceAccount\nmetadata:\n  name: showback-reader\n  namespace: krateo-system'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ClusterRoleBinding\nmetadata:\n  name: showback-reader\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: showback-reader\nsubjects:\n  - kind: ServiceAccount\n    name: showback-reader\n    namespace: krateo-system'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'type: kubernetes.io/service-account-token\nmetadata:\n  name: showback-reader-token-1\n  namespace: krateo-system\n  annotations:\n    kubernetes.io/service-account.name: showback-reader\n    vcluster.loft.sh/force-sync: "true"'}
+
+  - it: adds the Service host to the serving certificate's names, and nothing else under controlPlane.proxy
+    template: templates/vcluster.yaml
+    asserts:
+      - equal: {path: spec.controlPlane.proxy.extraSANs, value: [dev.tenant-acme.svc]}
+
+  - it: the role is read-only, with the base grants and the MeterDefinition kinds, sorted, without Secrets or wildcards
+    template: templates/vcluster.yaml
+    asserts:
+      - matchRegex:
+          path: 'spec.experimental.deploy.vcluster.manifests'
+          pattern: 'rules:\n- apiGroups:\n  - ""\n  resources:\n  - pods\n  - persistentvolumeclaims\n  - namespaces\n  - services\n  verbs:\n  - get\n  - list\n  - watch\n- apiGroups:\n  - composition.krateo.io\n  resources:\n  - ''\*''\n  verbs:\n  - get\n  - list\n  - watch\n- apiGroups:\n  - metrics.k8s.io\n  resources:\n  - pods\n  - nodes\n  verbs:\n  - get\n  - list\n  - watch\n- apiGroups:\n  - github.example.test\n  resources:\n  - policies\n  - repositories\n  verbs:\n  - get\n  - list\n  - watch\n- apiGroups:\n  - storage.example.test\n  resources:\n  - buckets\n  verbs:\n  - get\n  - list\n  - watch\n---'
+      # no write verb, no secrets, configmaps, exec or log, anywhere in the child's manifests of this feature
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '(?s)kind: ClusterRole\nmetadata:\n  name: showback-reader.*?(create|update|patch|delete|deletecollection|escalate|bind|impersonate|\*\n  verbs)'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '(?s)kind: ClusterRole\nmetadata:\n  name: showback-reader.*?(secrets|configmaps|pods/exec|pods/log|serviceaccounts/token)'}
+
+  - it: renders the parent Secret with a kubeconfig for the child's Service, the CA and the token
+    template: templates/child-access.yaml
+    documentSelector: {path: kind, value: Secret}
+    asserts:
+      - equal: {path: metadata.name, value: dev-child-access}
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal: {path: type, value: Opaque}
+      # Decodes to a v1 Config: the one cluster https://dev.tenant-acme.svc:443 with certificate-authority-data Y2EtZGF0YQ== (the
+      # synced Secret's ca.crt, as is), the one user showback-reader with token: token-one (the synced Secret's token, decoded).
+      - equal:
+          path: data.kubeconfig
+          value: YXBpVmVyc2lvbjogdjEKY2x1c3RlcnM6Ci0gY2x1c3RlcjoKICAgIGNlcnRpZmljYXRlLWF1dGhvcml0eS1kYXRhOiBZMkV0WkdGMFlRPT0KICAgIHNlcnZlcjogaHR0cHM6Ly9kZXYudGVuYW50LWFjbWUuc3ZjOjQ0MwogIG5hbWU6IGNoaWxkCmNvbnRleHRzOgotIGNvbnRleHQ6CiAgICBjbHVzdGVyOiBjaGlsZAogICAgdXNlcjogc2hvd2JhY2stcmVhZGVyCiAgbmFtZTogc2hvd2JhY2stcmVhZGVyCmN1cnJlbnQtY29udGV4dDogc2hvd2JhY2stcmVhZGVyCmtpbmQ6IENvbmZpZwp1c2VyczoKLSBuYW1lOiBzaG93YmFjay1yZWFkZXIKICB1c2VyOgogICAgdG9rZW46IHRva2VuLW9uZQ==
+
+  - it: lets only the collector's ServiceAccount read that one Secret
+    template: templates/child-access.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["secrets"]
+              resourceNames: ["dev-child-access"]
+              verbs: ["get"]
+
+  - it: binds that Role to the collector ServiceAccount and to nothing else
+    template: templates/child-access.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: cmp-usage-collector, namespace: krateo-system}
+      - equal: {path: roleRef.name, value: dev-child-access}
+
+  - it: renders no tenant-facing grant (only one Role and one RoleBinding, both for the collector)
+    template: templates/child-access.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+
+  - it: carries the state the status is projected from, with no secret material
+    template: templates/child-access.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal: {path: metadata.name, value: dev-child-access-state}
+      - equal: {path: 'metadata.labels["krateo.io/child-access"]', value: "true"}
+      - equal: {path: data.version, value: v1}
+      - equal: {path: data.identity, value: showback-reader}
+      - equal: {path: data.secretName, value: dev-child-access}
+      - equal: {path: data.secretKey, value: kubeconfig}
+      - equal: {path: data.generation, value: "1"}
+      - equal: {path: data.observedGeneration, value: "1"}
+      - matchRegex: {path: data.observedAt, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'}
+      - notMatchRegex: {path: data.observedAt, pattern: 'token'}
