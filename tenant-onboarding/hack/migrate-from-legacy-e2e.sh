@@ -355,6 +355,36 @@ waitFor 180 sh -c "[ \"\$(kubectl --kubeconfig '$KC' auth can-i create fixturewi
 expect "$(uid -n tenant-zz-c roles.rbac.authorization.k8s.io tenant-composition-role)" "$role_uid" "the Role was updated in place (same UID), not recreated"
 expect "$(can create selfservicekrateoes)" "yes" "after the update the tenant still creates selfservicekrateoes"
 
+step "9c. Audit records: a tenant reads its own namespace's audit rows, and no other namespace's"
+# The platform's audit views include a namespace's rows only if the caller may list auditrecords.audit.krateo.io there
+# (one access review per caller). A fixture CRD stands in for the audit store's, so the check is a real API object.
+k apply -f - >/dev/null <<'EOF2'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: auditrecords.audit.krateo.io
+spec:
+  group: audit.krateo.io
+  scope: Namespaced
+  names: {plural: auditrecords, singular: auditrecord, kind: AuditRecord, listKind: AuditRecordList}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+EOF2
+waitFor 60 sh -c "kubectl --kubeconfig '$KC' get crd auditrecords.audit.krateo.io -o jsonpath='{.status.conditions[?(@.type==\"Established\")].status}' | grep -q True" \
+  && pass "fixture auditrecords CRD established" || fail "fixture auditrecords CRD not established"
+audit() { k auth can-i "$1" auditrecords.audit.krateo.io -n "$2" --as zz-c 2>/dev/null; }
+for v in get list; do expect "$(audit $v tenant-zz-c)" "yes" "tenant zz-c may $v auditrecords in its own namespace"; done
+for ns in tenant-zz-d krateo-system; do
+  for v in get list; do expect "$(audit $v $ns)" "no" "tenant zz-c may NOT $v auditrecords in $ns"; done
+done
+for v in watch create update patch delete; do expect "$(audit $v tenant-zz-c)" "no" "tenant zz-c may NOT $v auditrecords in its own namespace (read-only: get, list)"; done
+
 step "10. Self-heal"
 # synchronize is off by design: a deleted object comes back on the user's next sign-in (an UPDATE of the session
 # Secret) or the next background scan, not instantly. The sign-in is what this asserts.

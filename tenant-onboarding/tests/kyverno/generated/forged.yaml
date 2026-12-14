@@ -48,6 +48,13 @@ rules:
   - list
   - watch
 - apiGroups:
+  - audit.krateo.io
+  resources:
+  - auditrecords
+  verbs:
+  - get
+  - list
+- apiGroups:
   - composition.krateo.io
   resources:
   - selfservicekrateoes

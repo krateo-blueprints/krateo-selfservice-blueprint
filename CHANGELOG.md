@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `tenant-onboarding`: the per-tenant Role now grants `get` and `list` on `auditrecords` in `audit.krateo.io`, in the tenant's own namespace
+  only (default `role.rules`; the Kyverno background controller is granted the same rule, as for every Role rule). The platform's audit
+  views include a namespace's rows only if the caller may list `auditrecords.audit.krateo.io` there, so without it a tenant's "Recent
+  changes" card is empty. Read-only, no `watch`. Existing tenants' Roles are rewritten in place on their next sign-in or background scan.
+  See docs/tenant-onboarding.md.
+
 - Security (BREAKING for any install that relied on the wildcard): `tenant-onboarding` no longer lets a tenant write every composition kind.
   The per-tenant Role granted `create, get, list, watch, delete, update, patch` on `composition.krateo.io` `*`, so a tenant could create any
   composition kind an admin registers, including blueprints whose resources land outside its namespace and escape the tenant quota

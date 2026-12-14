@@ -125,6 +125,12 @@ tests:
           path: spec.variables[?(@.name == "inNamespace")].expression
           pattern: '"resources":\["\*"\],"verbs":\[[^]]*"(create|update|patch|delete)"'
 
+  - it: the default Role reads auditrecords.audit.krateo.io (get, list, namespace-scoped), nothing more
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "inNamespace")].expression
+          pattern: '\{"apiGroups":\["audit.krateo.io"\],"resources":\["auditrecords"\],"verbs":\["get","list"\]\}'
+
   - it: a custom tenantRole.compositionResources list is the only write grant
     set:
       tenantRole:

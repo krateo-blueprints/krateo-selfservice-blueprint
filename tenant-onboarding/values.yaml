@@ -40,6 +40,13 @@ role:
     - apiGroups: [zendesk.ogen.krateo.io]
       resources: [zendeskrequestconfigurations]
       verbs: [get, list, watch]
+    # The audit store's rows for the tenant's own namespace. The platform's audit views include a
+    # namespace's rows only if the caller may list auditrecords.audit.krateo.io in it (one access review
+    # per caller), so without this a tenant's "Recent changes" card is empty. Namespace-scoped: a tenant
+    # sees only its own namespace's rows. Read-only, and no watch: the views query, they do not stream.
+    - apiGroups: [audit.krateo.io]
+      resources: [auditrecords]
+      verbs: [get, list]
 
 # The composition kinds (resource plurals in composition.krateo.io) a tenant may create, update, patch and
 # delete in its own namespace on the parent. Platform-owned: an explicit allow-list, never "*". A kind is
