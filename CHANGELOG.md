@@ -14,6 +14,14 @@
   ExternalSecret's namespace and a ClusterGenerator has no namespace restriction, so it would have copied the App's key into every
   tenant namespace. Add `git-provider-token` to the platform installer's pins, with the values in its README. See docs/configuration.md.
 
+- Fix: `child-platform-profile-crd` (0.2.136) shipped no `values.schema.json`, so core-provider's crdgen (which builds the composition CRD from
+  the chart's root schema) could not register it as a CompositionDefinition and the platform installer refused it. The chart now ships the
+  closed no-values schema (declaring only `global`, which Helm and core-provider inject). `hack/check-package-contents.sh` now requires the
+  standard furniture set (`Chart.yaml`, `values.yaml`, `values.schema.json`) in every published chart's package and lists every missing file;
+  `hack/schema-global-check.sh` also refuses a root `required` key that root `properties` does not declare (it wedges the umbrella render).
+  Both have planted controls (`--self-test`, run in CI): a chart without `values.schema.json`, a closed root without `global`, an undeclared
+  root `required`. The four `contract-fixture-*` charts, also published, gain an open `values.schema.json`.
+
 - Security (BREAKING for any install that relied on the wildcard): `tenant-onboarding` no longer lets a tenant write every composition kind.
   The per-tenant Role granted `create, get, list, watch, delete, update, patch` on `composition.krateo.io` `*`, so a tenant could create any
   composition kind an admin registers, including blueprints whose resources land outside its namespace and escape the tenant quota

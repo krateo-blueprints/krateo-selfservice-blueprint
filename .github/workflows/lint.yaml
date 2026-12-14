@@ -246,7 +246,9 @@ jobs:
 
       # Gating. Packages every chart as the release does and refuses CI-only files (tests/, hack/) or a surviving
       # CHART_VERSION/SOURCE_REF in the archive, so a chart without a .helmignore fails here, not at release.
-      - name: Packages carry no CI-only files or unstamped placeholder (hack/check-package-contents.sh)
+      - name: The package check refuses a chart without values.schema.json (planted control)
+        run: bash hack/check-package-contents.sh --self-test
+      - name: Packages carry the standard furniture set, no CI-only files and no unstamped placeholder (hack/check-package-contents.sh)
         run: bash hack/check-package-contents.sh
 
       # Gating. The root chart's krateo.io/render-values annotation names a file the package must carry, that must render
@@ -510,7 +512,9 @@ jobs:
 
       # Authoritative. A closed values.schema.json must declare `global`: Helm and chart-inspector
       # inject it at install time, which no offline render of values.yaml ever exercises.
-      - name: closed schemas declare global (install-shaped render)
+      - name: root schema rules refuse a closed root without global and an undeclared required (planted controls)
+        run: hack/schema-global-check.sh --self-test
+      - name: closed schemas declare global, root required keys are declared (install-shaped render)
         run: hack/schema-global-check.sh
 
       # Authoritative. A platform-component chart's composition spec can be empty and `global` is injected, so its
