@@ -131,7 +131,7 @@ childKrateo:
     # through. An emitter must write cost_usd / cost_status with the broker's semantics. serviceName must match
     # ^[a-z0-9-]{1,63}$, scopeName ^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$; no pair may repeat. An empty list
     # means the default, [{krateo-gateway, agentgateway.access}]. A source may carry kind: request (the default, one
-    # row per call) or interval (one row per interval of a session, counted distinct by session_id when unpriced). Read ONLY by a standalone install: on a
+    # row per call) or interval (one row per interval of a session, only a session's first record, seq 0, counts when unpriced). Read ONLY by a standalone install: on a
     # platform the key llm-cost-sources of selfservice-platform applies (tenants author this CR).
     # gatewayServiceNames is DEPRECATED: each name maps to {name, agentgateway.access}. Setting it together
     # with costSources fails the render, so neither has a default here.

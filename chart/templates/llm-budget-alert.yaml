@@ -173,13 +173,24 @@ spec:
   description: {{ printf "Tenant %s spent at least %s USD of LLM in a day (plan %s). Unpriced calls add nothing here: see llm-unpriced-%s." $tenant (toString $limit) $plan $tenant | quote }}
 ---
 {{-     $unpriced := " AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0" -}}
-{{/*    Unpriced calls. request sources: one row is one call, count rows (as it always was). interval
-        sources: a session writes one row per interval, so count DISTINCT sessions
-        (uniqExact(session_id)). The two counts are added by two alerts that each fire on the first
-        (threshold 1): the one below for the request sources and, only when there are interval
-        sources, llm-unpriced-sessions-<instanceName>. A config with request sources only renders
-        exactly the one alert it always did. */}}
-{{-     if index $byKind "request" }}
+{{/*    Unpriced calls, ONE alert counting rows (the default aggregation). request sources: one row is
+        one call, every unpriced row counts. interval sources: a session writes one row per interval,
+        so only its first record (seq = '0') counts: each unpriced session is counted once, as the usage
+        writer counts it. A config with request sources only renders no seq term. */}}
+{{-     $reqPart := "" -}}
+{{-     $intPart := "" -}}
+{{-     if index $byKind "request" -}}
+{{-       $reqPart = printf "%s%s%s" (include "selfservice-krateo.costSourceFilter" (index $byKind "request")) $tenantFilter $unpriced -}}
+{{-     end -}}
+{{-     if index $byKind "interval" -}}
+{{-       $intPart = printf "%s%s%s AND LogAttributes['seq'] = '0'" (include "selfservice-krateo.costSourceFilter" (index $byKind "interval")) $tenantFilter $unpriced -}}
+{{-     end -}}
+{{-     $unpricedWhere := $reqPart -}}
+{{-     if and $reqPart $intPart -}}
+{{-       $unpricedWhere = printf "(%s) OR (%s)" $reqPart $intPart -}}
+{{-     else if $intPart -}}
+{{-       $unpricedWhere = $intPart -}}
+{{-     end }}
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
 metadata:
@@ -192,33 +203,9 @@ spec:
   displayName: {{ printf "Unpriced LLM calls of tenant %s" $tenant | quote }}
   description: {{ printf "Tenant %s made LLM calls the gateway could not price (cost_status not priced) in the last day, so llm-budget-%s under-reports its spend." $tenant $tenant | quote }}
   where: >-
-    {{ include "selfservice-krateo.costSourceFilter" (index $byKind "request") }}{{ $tenantFilter }}{{ $unpriced }}
+    {{ $unpricedWhere }}
   interval: 1d
   threshold: 1
   thresholdType: above
-{{-     end }}
-{{-     if index $byKind "interval" }}
-{{-       if index $byKind "request" }}
----
-{{-       end }}
-apiVersion: observability.krateo.io/v1alpha1
-kind: Alert
-metadata:
-  name: llm-unpriced-sessions-{{ $tenant }}
-  namespace: {{ $brokerNs }}
-  labels:
-    krateo.io/tenant: {{ $tenant | quote }}
-    llm.krateo.io/plan: {{ $plan | quote }}
-spec:
-  displayName: {{ printf "Unpriced LLM sessions of tenant %s" $tenant | quote }}
-  description: {{ printf "Tenant %s had LLM sessions (interval cost sources) with unpriced usage in the last day, counted once per session, so llm-budget-%s under-reports its spend." $tenant $tenant | quote }}
-  where: >-
-    {{ include "selfservice-krateo.costSourceFilter" (index $byKind "interval") }}{{ $tenantFilter }}{{ $unpriced }}
-  value: LogAttributes['session_id']
-  aggregation: uniqExact
-  interval: 1d
-  threshold: 1
-  thresholdType: above
-{{-     end }}
 {{-   end -}}
 {{- end -}}

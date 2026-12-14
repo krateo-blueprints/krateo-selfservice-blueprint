@@ -138,7 +138,7 @@
                     "properties": {
                       "serviceName": {"type": "string", "pattern": "^[a-z0-9-]{1,63}$"},
                       "scopeName": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$"},
-                      "kind": {"type": "string", "enum": ["request", "interval"], "default": "request", "description": "request (default): one row per call. interval: one row per interval of a long-lived session, each carrying its own interval's cost; the unpriced check counts distinct sessions (LogAttributes['session_id'])."}
+                      "kind": {"type": "string", "enum": ["request", "interval"], "default": "request", "description": "request (default): one row per call. interval: one row per interval of a long-lived session, each carrying its own interval's cost; the unpriced check counts only the first record of each session (LogAttributes['seq'] = '0')."}
                     }
                   }
                 },
