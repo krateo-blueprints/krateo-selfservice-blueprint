@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- New, OFF by default: the voice UI in every child. A new `ChildPlatformProfile` node `childKrateo.voiceUi`
+  (`enabled`, `chartVersion`, `provider`, `routePath`, `maxSessionSeconds`, optional `voice`; no defaults for the last three) makes the child installer install the
+  private `krateo-voice-ui` chart, pulled with the agent fleet's registry credential and served under the portal host at `/voice/`. The relay URL is derived
+  from the `llm-gateway-url` platform key and `routePath`; the client key Secret, the child's authn, the tenant edge Gateway and the portal host are the ones the chart already computes. It needs agents
+  on, the tenant edge and the registry credential, and `enabled: true` without a required setting fails the render naming it. The composition gains no input. The child installer must declare the
+  component and its values before the feature is turned on. The tenant edge's names and the child's authn moved into shared helpers; the render is unchanged. See docs/child-platform-profile.md.
 - Fix (unreleased cost sources `kind: interval`): the unpriced alert no longer applies the `gen_ai.usage.input_tokens > 0` clause
   to interval sources, which carry no tokens and so never counted. An interval source now counts the first record of each
   session with `cost_status = 'unpriced'` and `seq = '0'`, excluding the relay's `event.name = 'relay.heartbeat'` rows. The

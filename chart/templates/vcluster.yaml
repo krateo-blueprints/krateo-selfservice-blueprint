@@ -65,7 +65,7 @@ GONE under vcluster's syncer.
 {{- $exposureType := $ck.exposure.type -}}
 {{- if $ck.ingress.domain -}}{{- $exposureType = $ck.exposure.edgeType | default "Gateway" -}}{{- end -}}
 {{- with $ck.ingress.domain -}}
-{{- $h := printf "%s.%s" (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
+{{- $h := include "selfservice-krateo.portalHost" $ -}}
 {{- $frontendConfig = printf "\n    config:\n      AUTHN_API_BASE_URL: https://authn.%s\n      SNOWPLOW_API_BASE_URL: https://snowplow.%s\n      EVENTS_API_BASE_URL: https://sse.%s\n      EVENTS_PUSH_API_BASE_URL: https://sse.%s" $h $h $h $h -}}
 {{/* The Autopilot rail's backend: the child's own agent gateway, on its own tenant host (agent.<owner>.<domain>,
      routed by templates/ingress.yaml). Without it the rail posts to the frontend's default /autopilot, which
@@ -275,6 +275,86 @@ GONE under vcluster's syncer.
 {{-   end -}}
 {{-   $gaNode := dict "enabled" true "readerGroup" $ga.readerGroup "actions" $gaActions -}}
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "gatedActions" $gaNode | toYaml | indent 2) -}}
+{{- end -}}
+{{/* Voice UI in the child (childKrateo.voiceUi, docs/child-platform-profile.md). OFF by default: both fragments stay empty and
+     the child installer values are byte-identical to a render without it. The settings are the PLATFORM's (the profile's
+     voiceUi node: enabled, chartVersion, provider, routePath, maxSessionSeconds, voice); the composition has no input for it.
+     On, the child installer gets one component, the private krateo-voice-ui chart from the same registry the agent fleet comes
+     from (agents.registryPull.repo), pulled with the SAME registryAuth entry built above from agents.registryPull, and its
+     values. Everything else is what this chart already computes for the agent fleet, the tenant edge and the child's authn:
+       live.upstreamUrl          wss://<host of the llm-gateway-url platform key> + routePath: asked for once
+       llmClientKey              the child Secret seeded for the fleet (agents.keySecretName, data key apiKey)
+       authn.jwksUrl             the child's authn Service (selfservice-krateo.childAuthn) in the child namespace
+       httpRoute                 the tenant edge Gateway (selfservice-krateo.edgeGateway), on the portal host
+                                 (selfservice-krateo.portalHost), under /voice/
+     It needs the tenant client key, so it needs agents, and a browser-facing portal host, so it needs the tenant edge. */}}
+{{- $vu := $ck.voiceUi | default dict -}}
+{{- $voiceComponent := "" -}}
+{{- $voiceValues := "" -}}
+{{- if $vu.enabled -}}
+{{-   $vuProvider := $vu.provider | default "" -}}
+{{-   $vuRoute := $vu.routePath | default "" -}}
+{{-   $vuMax := int ($vu.maxSessionSeconds | default 0) -}}
+{{-   $vuVersion := $vu.chartVersion | default "" -}}
+{{-   $vuVoice := $vu.voice | default "" -}}
+{{-   if not (has $vuProvider (list "vertex-live" "openai-realtime")) -}}
+{{-     fail (printf "childKrateo.voiceUi.provider is required while childKrateo.voiceUi.enabled is true: vertex-live or openai-realtime, the protocol the parent LLM gateway speaks upstream (this chart has no default for it), got %q" $vuProvider) -}}
+{{-   end -}}
+{{-   if not (regexMatch "^/[A-Za-z0-9._~/-]*$" $vuRoute) -}}
+{{-     fail (printf "childKrateo.voiceUi.routePath is required while childKrateo.voiceUi.enabled is true: the path prefix of the parent LLM gateway's realtime relay route (for instance /live/v1), starting with /, no query string (this chart has no default for it), got %q" $vuRoute) -}}
+{{-   end -}}
+{{-   if lt $vuMax 60 -}}
+{{-     fail (printf "childKrateo.voiceUi.maxSessionSeconds is required while childKrateo.voiceUi.enabled is true: the hard cap on one voice session, an integer of at least 60 (this chart has no default for it), got %d" $vuMax) -}}
+{{-   end -}}
+{{-   if not $vuVersion -}}
+{{-     fail "childKrateo.voiceUi.chartVersion is required while childKrateo.voiceUi.enabled is true: the version of the krateo-voice-ui chart the child installs" -}}
+{{-   end -}}
+{{-   if and $vuVoice (not (regexMatch "^[A-Za-z0-9_.-]{1,64}$" $vuVoice)) -}}
+{{-     fail (printf "childKrateo.voiceUi.voice must match ^[A-Za-z0-9_.-]{1,64}$ (or be left out for the provider's built-in voice), got %q" $vuVoice) -}}
+{{-   end -}}
+{{-   if not $coreAgents -}}
+{{-     fail "childKrateo.voiceUi.enabled needs the agents: the voice UI presents the tenant's client key to the parent LLM gateway, and that key exists only while childKrateo.agents.enabled is true. Enable the agents (platform key agents-enabled, or childKrateo.agents.enabled on a standalone install), or turn childKrateo.voiceUi.enabled off." -}}
+{{-   end -}}
+{{/*  An unset llm-gateway-url is already refused above for any child with agents on ("childKrateo.agents.llmGatewayUrl is required"), and the voice UI needs agents. */}}
+{{-   $gw := urlParse $agents.llmGatewayUrl -}}
+{{-   if or (ne (toString $gw.scheme) "https") (not $gw.host) -}}
+{{-     fail (printf "llm-gateway-url must be an https:// URL with a host to derive the voice relay from, got %q" $agents.llmGatewayUrl) -}}
+{{-   end -}}
+{{-   if not $ck.ingress.domain -}}
+{{-     fail "childKrateo.voiceUi.enabled needs the tenant edge: the voice UI is served under the portal host (<instanceName>.<ingress.domain>), and childKrateo.ingress.domain (platform key ingress-domain) is unset." -}}
+{{-   end -}}
+{{-   if not $registryAuthYaml -}}
+{{-     fail "childKrateo.voiceUi.enabled needs the agent registry credential: krateo-voice-ui is a private chart in the registry of childKrateo.agents.registryPull.repo, pulled with the same credential as the agent fleet, and none is set (platform key registry-pull-secret)." -}}
+{{-   end -}}
+{{-   $gwPort := regexFind "[0-9]+$" (toString $gw.host) | default "443" -}}
+{{-   $vuAuthn := include "selfservice-krateo.childAuthn" . | fromJson -}}
+{{-   $vuEdge := include "selfservice-krateo.edgeGateway" . -}}
+{{-   $vuLive := dict "provider" $vuProvider "upstreamUrl" (printf "wss://%s%s" $gw.host $vuRoute) "maxSessionSeconds" $vuMax -}}
+{{-   if $vuVoice -}}{{- $_ := set $vuLive "voice" $vuVoice -}}{{- end -}}
+{{-   $vuNode := dict
+        "live" $vuLive
+        "llmClientKey" (dict "secretName" $keySecret "key" "apiKey")
+        "authn" (dict "jwksUrl" (printf "http://%s.%s.svc:%d/.well-known/jwks.json" $vuAuthn.name $childNs (int $vuAuthn.port)) "issuer" "krateo.io")
+        "agentiko" (dict "enabled" false)
+        "httpRoute" (dict "enabled" true "parentRefs" (list (dict "name" $vuEdge "namespace" .Release.Namespace)) "hostnames" (list (include "selfservice-krateo.portalHost" .)) "pathPrefix" "/voice/" "filters" (list))
+        "networkPolicy" (dict
+          "enabled" true
+          "ingress" (dict "from" (list (dict
+            "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Release.Namespace))
+            "podSelector" (dict "matchLabels" (dict "gateway.networking.k8s.io/gateway-name" $vuEdge)))))
+          "egress" (dict
+            "dns" (dict "peers" (list (dict
+              "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system"))
+              "podSelector" (dict "matchLabels" (dict "k8s-app" "kube-dns")))) "ports" (list 53 1053))
+            "llmGateway" (dict "peers" (list (dict "ipBlock" (dict "cidr" "0.0.0.0/0"))) "ports" (list (int $gwPort)))
+            "authn" (dict "peers" (list (dict
+              "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $childNs))
+              "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" $vuAuthn.name)))) "ports" (list (int $vuAuthn.port)))
+            "a2a" (dict "peers" (list) "ports" (list)))) -}}
+{{-   $voiceComponent = printf "\n  - name: voice-ui\n    kind: KrateoVoiceUi\n    version: %q\n    tier: platform\n    repo: %s\n    chart: krateo-voice-ui" $vuVersion ($pull.repo | default "oci://ghcr.io/krateo-agentiko/charts") -}}
+{{-   $voiceValues = printf "\n%s" (dict "voice-ui" $vuNode | toYaml | indent 2) -}}
+{{-   $rolloutComponents = printf "%s%s" $rolloutComponents $voiceComponent -}}
+{{-   $serviceDeskValues = printf "%s%s" $serviceDeskValues $voiceValues -}}
 {{- end -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:

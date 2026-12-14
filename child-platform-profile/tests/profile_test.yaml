@@ -24,6 +24,8 @@ tests:
       - equal: {path: spec.childKrateo.gatedActions.enabled, value: false}
       - equal: {path: spec.childKrateo.blueprintRollout.enabled, value: false}
       - equal: {path: spec.childKrateo.telemetryGateway.enabled, value: false}
+      # Off, with the pinned chart version and no default for the settings it needs once on.
+      - equal: {path: spec.childKrateo.voiceUi, value: {enabled: false, chartVersion: "0.1.2"}}
       - equal: {path: spec.childKrateo.nodes.mode, value: fake}
       - equal: {path: spec.childKrateo.exposure.type, value: LoadBalancer}
       - equal: {path: spec.childKrateo.exposure.edgeType, value: Gateway}

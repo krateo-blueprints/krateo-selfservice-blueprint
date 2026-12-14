@@ -54,7 +54,7 @@ omitted below `childKrateo`):
 | group | keys | in a CR |
 |---|---|---|
 | **platform-wide (top level)** | `vcluster`, `nameOverride`, `logShipper`, `etcdSnapshots` | **not in the composition schema**: they are the `ChildPlatformProfile`'s spec ([child-platform-profile](./child-platform-profile.md)). `vcluster` is free-form loft/vcluster values spread onto the child's Vcluster CR; `global` is injected by Helm and the Composition Dynamic Controller at install time, never written in the CR. |
-| **platform-wide** | `releaseName`, `namespace`, `installer`, `openstack`, `authBasic`, `operators`, `exposure`, `nodes`, `coreProvider`, `snowplow`, `blueprintRollout`, `platformStatus`, `telemetryGateway`, `gatedActions`, `ssoFederation.chart` / `.identityChart` / `.keystoneImage`, `agents.registryPull.repo` / `.username`, `agents.kagentSettle.image`, `serviceDesk.platform` | **not in the composition schema**: the `ChildPlatformProfile`'s spec, at the same paths. Change them there, in the installer's `componentValues['child-platform-profile']`. |
+| **platform-wide** | `releaseName`, `namespace`, `installer`, `openstack`, `authBasic`, `operators`, `exposure`, `nodes`, `coreProvider`, `snowplow`, `blueprintRollout`, `platformStatus`, `voiceUi`, `telemetryGateway`, `gatedActions`, `ssoFederation.chart` / `.identityChart` / `.keystoneImage`, `agents.registryPull.repo` / `.username`, `agents.kagentSettle.image`, `serviceDesk.platform` | **not in the composition schema**: the `ChildPlatformProfile`'s spec, at the same paths. Change them there, in the installer's `componentValues['child-platform-profile']`. |
 | **per-deployment (top level)** | `tenantIsolation` | accepted, but **ignored on a platform**: there it is the `tenant-isolation` JSON merged over the chart defaults, never over the CR. |
 | **per-deployment** | `ingress.domain` / `.gatewayClassName` / `.clusterIssuer`, `agents.llmGatewayUrl` / `.clientKey` / `.keySecretName` / `.parentBrokerNamespace` / `.plan`, `agents.registryPull.secretName` / `.secretNamespace` / `.secretKey` | accepted, but **ignored on a platform**: there each takes the `selfservice-platform` key (below), else the chart default. Only a standalone install (no platform ConfigMaps in `krateo-system`) takes them from the CR. |
 | **tenant-choosable** | `features.*`, `vertexAI.enabled`, `agents.enabled`, `agents.kagentSettle.enabled`, `ssoFederation.enabled`, `ssoFederation.username`, `ssoFederation.adminGroup`, `ssoFederation.openstackProject` | honoured (the platform may still force `agents.enabled` and `ssoFederation.enabled`, see below). |
@@ -401,6 +401,30 @@ would demote that gate to log-only. The roll-out mode is per entry instead (`ent
 | `readerGroup` | `krateo:principal:human` | group bound to read the list in the child; required while on |
 | `entryValidationActions` | `[Audit, Warn]` | roll-out mode, written on every entry as its own `validationActions`: `[Deny]`, `[Audit]`, `[Warn]` or `[Audit, Warn]`, in that order; `[Warn, Audit]` and `[Deny, Warn]` are refused. `null` or `[]`: the entries carry no key and inherit `[Deny]` (the flip, once they have run in audit) |
 | `actions` | the 15 entries | `capability`, `acr`, `label` (a gerund, the portal uses it as a sentence subject), `match` (`group`, `resource`, `verbs`) and `condition`. `group: ""` is the core group; a subresource is named (`pods/exec`), `*` does not match it |
+
+## Voice UI in the children (`childKrateo.voiceUi.*`)
+
+A child can run the voice UI (the private `krateo-voice-ui` chart), served under the child's portal host at `/voice/`. It is
+platform-wide: a node of the `ChildPlatformProfile`, never a composition input, and it is **off** unless the profile's
+`childKrateo.voiceUi.enabled` is true. Off, the render is byte-identical to one without the feature. On, the child installer
+gets one more component and its values; the table says where each value comes from, and what the chart does not ask for twice.
+
+| profile key | default | effect |
+|---|---|---|
+| `enabled` | `false` | render the component and its values; off renders nothing. |
+| `chartVersion` | `0.1.2` | version of `krateo-voice-ui` the child installs. |
+| `provider` | none | `vertex-live` or `openai-realtime`: the realtime protocol the parent LLM gateway speaks upstream. Required when on. |
+| `routePath` | none | the path prefix of the parent gateway's realtime relay route, for instance `/live/v1`. Required when on. |
+| `maxSessionSeconds` | none | hard cap on one voice session, an integer of at least 60. Required when on. |
+| `voice` | unset | optional voice name; unset is the provider's built-in voice. |
+
+`enabled: true` without `provider`, `routePath` or `maxSessionSeconds` fails the render naming the missing key, and the profile's CRD
+refuses the object. It also needs, and fails naming each, the agents (the tenant client key), the tenant edge (`ingress.domain`), the
+`llm-gateway-url` and the agent registry credential. Derived, never set: `live.upstreamUrl` is `wss://<host of llm-gateway-url><routePath>`;
+`llmClientKey` is the child Secret the agent fleet's key is seeded in (`agents.keySecretName`, data key `apiKey`); `authn.jwksUrl` is the child's authn Service
+in the child namespace; the HTTPRoute attaches to the tenant edge Gateway `<instanceName>-edge` on the portal host `<instanceName>.<ingress.domain>`. The chart
+is pulled with the agent fleet's own pull credential (the same `registryAuth` entry, see [Registry pull credential](#registry-pull-credential-never-in-a-spec)).
+The child installer must declare the `voice-ui` component and `componentValues.voice-ui`; an installer that does not refuses the key, so keep the feature off until one does.
 
 ## Injected values
 

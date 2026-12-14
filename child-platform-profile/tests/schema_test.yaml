@@ -70,3 +70,37 @@ tests:
       childAccess.rotationDays: 0
     asserts:
       - failedTemplate: {errorPattern: "rotationDays"}
+
+  - it: accepts the voice UI with its settings
+    set:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+      childKrateo.voiceUi.voice: Aoede
+    asserts:
+      - isKind: {of: ChildPlatformProfile}
+
+  - it: refuses an unknown voice UI provider
+    set:
+      childKrateo.voiceUi.provider: whisper
+    asserts:
+      - failedTemplate: {errorPattern: "provider"}
+
+  - it: refuses a voice UI route path with a query string
+    set:
+      childKrateo.voiceUi.routePath: /live/v1?key=x
+    asserts:
+      - failedTemplate: {errorPattern: "routePath"}
+
+  - it: refuses a voice UI session cap below 60 seconds
+    set:
+      childKrateo.voiceUi.maxSessionSeconds: 59
+    asserts:
+      - failedTemplate: {errorPattern: "maxSessionSeconds"}
+
+  - it: refuses an unknown voice UI key
+    set:
+      childKrateo.voiceUi.agentiko.enabled: true
+    asserts:
+      - failedTemplate: {errorPattern: "agentiko"}
