@@ -1,0 +1,1 @@
+{"$schema":"http://json-schema.org/draft-07/schema","type":"object","title":"Child platform profile CRD","description":"Dedicated CRD chart for the ChildPlatformProfile kind (golden rule: CRDs in a separate chart, separate lifecycle). No tunable values.","additionalProperties":false,"properties":{"global":{"type":"object","title":"Global values"}}}

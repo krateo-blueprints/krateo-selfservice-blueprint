@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema",
+  "type": "object",
+  "title": "contract-fixture-metered",
+  "description": "Test fixture values; open on purpose so a conformance run may pass any value.",
+  "properties": {
+    "image": {
+      "type": "string",
+      "title": "Image"
+    },
+    "collectorEndpoint": {
+      "type": "string"
+    },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        }
+      }
+    },
+    "global": {
+      "type": "object",
+      "title": "Global values"
+    }
+  }
+}
