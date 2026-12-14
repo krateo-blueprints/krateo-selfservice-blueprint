@@ -365,11 +365,11 @@
           "type": "object",
           "additionalProperties": false,
           "title": "Step-up gated actions",
-          "description": "Step-up gating inside every child Krateo: the child installer renders one ValidatingAdmissionPolicy per entry of actions, denying the write unless the caller carries the group of the entry's acr level. Off by default, and then nothing it adds renders. Needs a child installer that declares componentValues.gatedActions.",
+          "description": "Step-up gating inside every child Krateo: the child installer renders one ValidatingAdmissionPolicy per entry of actions, denying the write unless the caller carries the group of the entry's acr level. On by default. Off writes componentValues.gatedActions: {enabled: false} to every child installer, which removes the policies, also in children that had it on. Needs a child installer that declares componentValues.gatedActions.",
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Default false. On, the child installer gets componentValues.gatedActions."
+              "description": "Default true. On, the child installer gets componentValues.gatedActions with the list. Off, it gets {enabled: false} alone and renders no policy."
             },
             "readerGroup": {
               "type": "string",

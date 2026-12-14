@@ -18,7 +18,6 @@ cp child-platform-profile-crd/templates/crd.yaml "$tmp/crd.yaml"
 # The profile is rendered by helm and written back canonically (parsed, sorted, dumped), so the helm version cannot change a byte.
 # The switches: each gates an image-bearing component of the chart (docs/child-platform-profile.md, "The image union").
 helm template child-platform-profile "$tmp/profile" -s templates/profile.yaml \
-  --set childKrateo.gatedActions.enabled=true \
   --set childKrateo.blueprintRollout.enabled=true \
   --set childKrateo.telemetryGateway.enabled=true \
   --set childKrateo.platformStatus.enabled=true \

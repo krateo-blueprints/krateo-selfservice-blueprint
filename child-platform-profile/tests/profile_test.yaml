@@ -21,7 +21,7 @@ tests:
       - equal: {path: spec.childKrateo.snowplow.requests.cpu, value: 250m}
       - equal: {path: spec.childKrateo.coreProvider.requests.cpu, value: 250m}
       - equal: {path: spec.childKrateo.platformStatus.enabled, value: true}
-      - equal: {path: spec.childKrateo.gatedActions.enabled, value: false}
+      - equal: {path: spec.childKrateo.gatedActions.enabled, value: true}
       - equal: {path: spec.childKrateo.blueprintRollout.enabled, value: false}
       - equal: {path: spec.childKrateo.telemetryGateway.enabled, value: false}
       # Off, with the pinned chart version and no default for the settings it needs once on.
@@ -74,11 +74,11 @@ tests:
 
   - it: takes a value change into the spec
     set:
-      childKrateo.gatedActions.enabled: true
+      childKrateo.gatedActions.enabled: false
       childAccess.enabled: true
       childAccess.rotationDays: 30
     asserts:
-      - equal: {path: spec.childKrateo.gatedActions.enabled, value: true}
+      - equal: {path: spec.childKrateo.gatedActions.enabled, value: false}
       - equal: {path: spec.childAccess.enabled, value: true}
       - equal: {path: spec.childAccess.rotationDays, value: 30}
 

@@ -95,7 +95,7 @@ the generated CRD and `chart/ci` follow the schema (`hack/gen-child-platform-pro
 
 ## Step-up gating in the children (`childKrateo.gatedActions`)
 
-The profile's `childKrateo.gatedActions` is passed into each child installer as `componentValues.gatedActions` (off by default; the
+The profile's `childKrateo.gatedActions` is passed into each child installer as `componentValues.gatedActions` (ON by default; the
 render and the full value table are in [configuration](./configuration.md#step-up-gating-in-the-children-childkrateogatedactions)).
 It enforces the way the parent platform does:
 
@@ -109,6 +109,20 @@ The per-entry key is `actions[].validationActions`, the shape of the installer c
 mode on its binding and the global one on every entry that omits it. This replaces the chart value `entryValidationActions`, which wrote one
 mode on every entry and left the global unset. `hack/check-child-gated-actions-schema.sh` renders the node and validates it against the
 installer's schema, and fails if an entry other than the two is not inheriting `[Deny]`.
+
+### On by default, and how to turn it off
+
+Gating is on in every tenant child platform. Child admins therefore need step-up (MFA) for the 13 gated actions that enforce; ServiceAccounts
+are unaffected: each policy's `condition` fires only for callers in the group `krateo:principal:human`, which a ServiceAccount does not carry.
+
+To turn it off for all children, set `childKrateo.gatedActions.enabled: false` in the `child-platform-profile` values
+(`componentValues['child-platform-profile']` of the platform's Installer CR). Off is not "render nothing": each child installer's
+componentValues then carries `gatedActions: {enabled: false}`. The child installer applies componentValues as an RFC-7386 merge patch, in
+which an omitted key is preserved, so a child that once received `enabled: true` would keep it if the key simply disappeared. The explicit
+node reaches existing children on their next reconcile, and the child installer's `templates/gated-actions.yaml` renders nothing when
+`enabled` is false, so its ValidatingAdmissionPolicies, bindings, ConfigMap `krateo-gated-actions` and Role go away. The installer's
+`componentValuesUnset` is not used: it takes `<component>.<key>` of a pinned component, and `gatedActions` is not one. The installer's schema
+node is closed and has no required key, so `{enabled: false}` alone validates (`hack/check-child-gated-actions-schema.sh` renders the off case, validates it and plants controls).
 
 ## Moving a deployment
 

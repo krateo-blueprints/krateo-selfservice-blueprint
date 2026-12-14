@@ -383,14 +383,15 @@ childKrateo:
     enabled: false
     chartVersion: "0.1.2"
   # Step-up gating inside every child Krateo (componentValues.gatedActions of the child installer).
-  # ONE setting for all children: platform-owned, a CR that sets it is refused. OFF by default, and
-  # then nothing it adds renders. On, the child installer renders one ValidatingAdmissionPolicy per
+  # ONE setting for all children: platform-owned, a CR that sets it is refused. ON by default. Off
+  # renders the explicit node gatedActions: {enabled: false} in every child installer (never nothing, so
+  # children that already had it on are switched off too) and the child installer removes the policies. On, the child installer renders one ValidatingAdmissionPolicy per
   # entry below, denying the write unless the caller carries the group of the entry's acr level, and
   # the list the child's portal reads. The installer renders its own built-in entries itself; this
   # list is appended to them. Needs a child installer that declares gatedActions (a key it does not
   # declare is pruned or fails the render): see docs/configuration.md.
   gatedActions:
-    enabled: false
+    enabled: true
     # Group bound to read the list in the child. Required by the installer when on; the group that
     # signed-in people carry (never system:authenticated, which includes every ServiceAccount).
     readerGroup: krateo:principal:human

@@ -417,7 +417,7 @@ so keep the global at `[Deny]`; a single entry that needs a roll-out in audit ta
 
 | Value | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | render `componentValues.gatedActions`; off renders nothing at all |
+| `enabled` | `true` | render `componentValues.gatedActions` with the list; `false` renders the explicit node `gatedActions: {enabled: false}` (never nothing: the installer merge-patches componentValues, so only an explicit false switches an existing child off) |
 | `readerGroup` | `krateo:principal:human` | group bound to read the list in the child; required while on |
 | `validationActions` | `[Deny]` | the global mode, written on the child's `gatedActions` node: `[Deny]`, `[Audit]`, `[Warn]` or `[Audit, Warn]`, in that order; `[Warn, Audit]` and `[Deny, Warn]` are refused. `null` or `[]`: not written, and the installer default `[Deny]` applies |
 | `actions` | the 15 entries | `capability`, `acr`, `label` (a gerund, the portal uses it as a sentence subject), `match` (`group`, `resource`, `verbs`), `condition` and an optional `validationActions` (same four combinations; wins over the global for that entry only; absent means inherit). `group: ""` is the core group; a subresource is named (`pods/exec`), `*` does not match it |

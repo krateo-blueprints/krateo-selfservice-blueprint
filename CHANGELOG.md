@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **BREAKING (behaviour for child admins)** Step-up gated actions are ON in every tenant child platform: `childKrateo.gatedActions.enabled`
+  defaults to `true` in the `child-platform-profile` values (the product owner's decision). A child admin now needs step-up (MFA) to perform
+  the 13 gated actions that enforce (the two admission-object entries stay `[Audit, Warn]`); ServiceAccounts are unaffected. Turning it off
+  now reaches existing children: instead of rendering nothing, the child installer's componentValues carries `gatedActions: {enabled: false}`,
+  because the installer applies componentValues as an RFC-7386 merge patch and an omitted key would leave a child that once got `true` enforcing.
+  The child installer renders no policy for `enabled: false`, so its ValidatingAdmissionPolicies are removed. The generated profile CRD and
+  `chart/ci` follow; five "renders as before" snapshots record the new default (additive gatedActions node only). See
+  docs/child-platform-profile.md.
+
 - **BREAKING (profile values)** Child step-up gating now enforces like the parent platform. In the `child-platform-profile` values the
   global `childKrateo.gatedActions.validationActions` is `[Deny]` and each entry of `actions` may carry its own `validationActions`
   (the shape of the installer chart's gated-actions template). By default 13 of the 15 entries inherit `[Deny]` (they were `[Audit, Warn]`),

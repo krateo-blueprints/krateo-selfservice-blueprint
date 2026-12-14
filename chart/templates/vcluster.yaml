@@ -270,8 +270,14 @@ GONE under vcluster's syncer.
 {{- $pagesWorkers := int ($pages.workers | default 16) -}}
 {{- $pagesMemReq := (($pages.requests | default dict).memory | default "832Mi") -}}
 {{- $pagesMemLim := (($pages.limits | default dict).memory | default "1344Mi") -}}
-{{/* Step-up gating in the child (childKrateo.gatedActions). OFF by default: nothing is rendered, not even an
-     empty node. On, componentValues.gatedActions carries enabled, readerGroup, the global validationActions (when
+{{/* Step-up gating in the child (childKrateo.gatedActions). ON by default. Off renders the explicit node
+     gatedActions: {enabled: false}, never nothing: the child installer's self-bootstrap applies componentValues as an
+     RFC-7386 merge patch (installer chart/templates/self-bootstrap.yaml, `--type merge --patch-file components-patch.json`),
+     where an omitted key is preserved, so a child that once got enabled: true would keep it. The installer's schema node
+     is closed with no required key, so {enabled: false} validates alone, and its templates/gated-actions.yaml renders
+     nothing under `if and $ga.enabled`, so the child's policies, ConfigMap and Role are removed on its next release.
+     (componentValuesUnset cannot do this: it takes <component>.<key> of a pinned component and gatedActions is not one.)
+     On, componentValues.gatedActions carries enabled, readerGroup, the global validationActions (when
      set) and the chart's list; an entry's own validationActions passes through untouched and wins for its binding.
      The installer adds its own built-in entries in front of it, and they follow the global mode. */}}
 {{- $ga := $ck.gatedActions | default dict -}}
@@ -294,6 +300,8 @@ GONE under vcluster's syncer.
 {{-     $_ := set $gaNode "validationActions" $ga.validationActions -}}
 {{-   end -}}
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "gatedActions" $gaNode | toYaml | indent 2) -}}
+{{- else -}}
+{{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "gatedActions" (dict "enabled" false) | toYaml | indent 2) -}}
 {{- end -}}
 {{/* Voice UI in the child (childKrateo.voiceUi, docs/child-platform-profile.md). OFF by default: both fragments stay empty and
      the child installer values are byte-identical to a render without it. The settings are the PLATFORM's (the profile's
