@@ -279,15 +279,19 @@ class StateContract(unittest.TestCase):
         self.assertEqual(lits, doc)
         self.assertEqual({e["reason"] for e in self.entries() if "reason" in e}, {"trial_exhausted", "monthly_limit"})
 
-    def run_reconcile(self, rows, namespaces, prior=None):
+    def run_reconcile(self, rows, namespaces, prior=None, with_input=True, read_fails=False):
         """One real reconcile() with kubectl replaced; returns (the ConfigMap it applied or None, apply count)."""
         applied = []
+        self.verbs = []
 
         def fake(*args, stdin=None):
             class R: returncode, stdout, stderr = 0, "", ""
             r = R()
+            self.verbs.append(args[0])
             if args[0] == "get":
-                if prior is None:
+                if read_fails:
+                    r.returncode, r.stderr = 1, "Forbidden: connection refused"
+                elif prior is None:
                     r.returncode, r.stderr = 1, "NotFound"
                 else:
                     r.stdout = json.dumps({"data": prior})
@@ -296,7 +300,9 @@ class StateContract(unittest.TestCase):
             return r
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        json.dump({"rows": rows, "namespaces": namespaces, "allowances": {}}, open(os.path.join(tmp.name, "credit-in.json"), "w"))
+        if with_input:
+            with open(os.path.join(tmp.name, "credit-in.json"), "w") as f:
+                json.dump({"rows": rows, "namespaces": namespaces, "allowances": {}}, f)
         old = c.kubectl
         c.kubectl = fake
         try:
@@ -319,6 +325,32 @@ class StateContract(unittest.TestCase):
         gone = json.dumps(c.evaluate(self.row("tenant-gone"), None, self.NOW, ALLOW, spender(1.0)))
         cm = self.run_reconcile([self.row("tenant-example")], ["tenant-example"], prior={"tenant-gone": gone})
         self.assertEqual(list(cm["data"]), ["tenant-example"])
+
+    def test_the_state_is_one_apply_of_one_object_never_a_delete_and_create(self):
+        cm = self.run_reconcile([self.row("tenant-example")], ["tenant-example"], prior={})
+        self.assertEqual(self.verbs, ["get", "apply"])  # one read, one write of one object; no delete/create/replace
+        self.assertEqual(cm["kind"], "ConfigMap")
+        src = open(os.path.join(HERE, "..", "files", "llm-credit.py")).read()
+        for verb in ("delete", "replace", "create"):
+            self.assertNotIn('kubectl("%s"' % verb, src)
+
+    def test_the_last_tenant_going_writes_an_empty_map_in_place(self):
+        # a healthy empty ConfigMap: other namespaces exist, no tenant is left
+        gone = json.dumps(c.evaluate(self.row("tenant-gone"), None, self.NOW, ALLOW, spender(1.0)))
+        cm = self.run_reconcile([], ["kube-system", "krateo-system"], prior={"tenant-gone": gone})
+        self.assertEqual(cm["data"], {})
+        self.assertEqual(self.verbs, ["get", "apply"])
+
+    def test_a_failed_listing_or_unreadable_state_never_writes(self):
+        gone = json.dumps(c.evaluate(self.row("tenant-gone"), None, self.NOW, ALLOW, spender(1.0)))
+        # the reaper writes no input when listing namespaces fails: nothing is applied, nothing removed
+        self.assertIsNone(self.run_reconcile([], [], prior={"tenant-gone": gone}, with_input=False))
+        self.assertNotIn("apply", self.verbs)
+        # an empty namespace list removes nothing
+        self.assertIsNone(self.run_reconcile([], [], prior={"tenant-gone": gone}))
+        # the current state cannot be read: change nothing
+        self.assertIsNone(self.run_reconcile([self.row("tenant-example")], ["tenant-example"], read_fails=True))
+        self.assertNotIn("apply", self.verbs)
 
     def test_a_namespace_that_still_exists_keeps_its_key(self):
         kept = json.dumps(c.evaluate(self.row("tenant-kept"), None, self.NOW, ALLOW, spender(1.0)))

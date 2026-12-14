@@ -5,7 +5,7 @@
 - The `llm-credit-state` ConfigMap written by trial-reaper is now a documented, tested public interface
   (docs/llm-credit-state-contract.md): name, namespace and key format, every field with its type, the complete `state` list
   (`active`, `suspended`), the consumer rule (only `active` serves; anything else, including an unknown value, is suspended),
-  `owner` as the join key to the client key, the evaluation cadence, when a tenant's key is removed, and the reader RBAC.
+  `owner` as the join key to the client key, the evaluation cadence, when a tenant's key is removed, in-place single-object writes, the legitimate empty map, and the reader RBAC.
   Compatibility promise: fields and states are only added; renaming or removing one is a BREAKING change with a CHANGELOG
   entry. `trial-reaper/tests/test_credit.py` (`StateContract`) fails when the written JSON and the page disagree. No behaviour change.
 - BREAKING (installer values): platform features no longer belong to the blueprint. New platform chart `child-platform-profile`

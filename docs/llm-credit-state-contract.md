@@ -82,6 +82,20 @@ The complete set of values the reaper can write:
   fails closed on suspending and restoring: it neither suspends nor restores on an unknown. A reader that needs freshness
   can compare `checkedAt` with the clock; it is not part of the serve/suspended decision.
 
+## Writes and the empty map
+
+* The reaper writes the ConfigMap with one `kubectl apply` of the whole object per pass: an in-place update of the one
+  object, a single API write. It never deletes and re-creates it, so a reader never sees a missing or half-written
+  ConfigMap during an update. The ConfigMap is created by the first write; before that it does not exist (a reader must
+  tolerate NotFound). Nothing in the chart deletes it on a normal pass.
+* A pass writes only when the data changed, and never when it cannot trust its inputs. If the reaper cannot list
+  namespaces or read its config, or cannot read the current state, the pass aborts and writes nothing. A failed listing
+  never produces an empty map.
+* An **empty `data` map is legitimate and healthy**: it is written when the last metered tenant is removed or moves
+  to an unmetered plan while other namespaces still exist. The reaper then keeps the empty ConfigMap rather than
+  deleting it. A reader can therefore see an empty map after a bulk removal; it is the result of real removals, not of
+  an error.
+
 ## `owner` is the join key
 
 `owner` equals the `owner` metadata the gateway client key carries (the selfservice chart renders it from the same
