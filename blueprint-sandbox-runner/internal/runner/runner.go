@@ -149,7 +149,7 @@ func (e *Env) prepare(ctx context.Context, a prepareArgs, caps *chartutil.Capabi
 	if err != nil {
 		return nil, err
 	}
-	e.Log.Info("pulled", "chart", a.url, "version", a.version, "manifest", res.ManifestDigest, "layer", res.LayerDigest, "tag", res.TagResolvedTo)
+	e.Log.Info("pulled", "chart", a.url, "version", a.version, "manifest", res.ManifestDigest, "layer", res.LayerDigest, "archive", res.ArchiveDigest, "tag", res.TagResolvedTo)
 
 	c, err := chart.Load(res.Archive)
 	if err != nil {

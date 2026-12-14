@@ -753,7 +753,13 @@ sets it, see [Runner](#runner).
   subresource, a second address, a hostname-only ingress, a type change, a delete, a deletion of the
   NetworkPolicy, a change of values, the run gate, and a planted control (policy deleted, address absent). It proves the object,
   not the traffic: kind's default CNI enforces no NetworkPolicy. CI job `blueprint-sandbox-egress-kind`.
-* `blueprint-sandbox/hack/kind-l3.sh`: the REAL runner, live. The runner image is built in CI from
+* `blueprint-sandbox/hack/kind-l3.sh`: the REAL runner, live.
+  Step 14 is the Helm-repository pin shape: an nginx pod serves three repositories over HTTPS on 443 (a certificate signed by a throwaway CA
+  generated in the run), `rpass` (a good chart: `Passed (install-only)`, the archive digest verified), `rtamper` (the served `.tgz` altered after
+  the index was written: `preflight:digest-moved`, the runner's log names the actual and the pinned digest) and `rbadidx` (the index's digest is
+  not the pin: `preflight:digest-moved`, and the repository's access log shows the archive was never requested), plus a record that mixes the
+  shapes, refused by the record guard. The runner's trust is not relaxed: the throwaway CA is appended to the CA bundle of a local copy of the
+  runner image (never pushed), so there is no runner option, variable or chart value to leave on in production. The runner image is built in CI from
   `blueprint-sandbox-runner/Dockerfile` (loaded into kind, never pushed) and installs real test charts that a `registry:2` pod
   serves by digest, with the per-run collector pulled by its pinned digest from ghcr.io, the ClickHouse fixture and the
   verdict Job. Four runs go at once and each result is read from the rollout ConfigMap: a host-metered chart whose
