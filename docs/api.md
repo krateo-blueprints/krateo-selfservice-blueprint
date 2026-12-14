@@ -36,7 +36,7 @@ This blueprint is a Krateo composition. core-provider derives its CRD from
 | `childAdmin.username` | string | yes, unless parent SSO is on | Login username, retained for records (portal login is always `admin`). |
 | `childAdmin.password` | string | yes, unless parent SSO is on; then refused | Login password; seeded into the child `admin-password` Secret. |
 | `childAdmin.displayName` | string | no | Human-friendly name (defaults to the username). |
-| `datastore` | string enum(`etcd`,`sqlite`) | on create only | Where the child's control plane keeps its data. Required when the instance is created, refused if changed or removed later; an instance older than the field has none and runs on SQLite. |
+| `datastore` | string (`etcd`; `sqlite` only on an existing instance) | on create only | Where the child's control plane keeps its data. A create accepts `etcd` only; changing, adding or removing it later is refused. An instance that already has `sqlite`, or none (older than the field, it runs on SQLite), keeps working and can be updated. |
 | `openstackScope` | string enum(`identity`,`full`) | no (`identity`) | Default OpenStack scope offered to the child admin. |
 | `childKrateo.ingress.domain` | string | no | External DNS domain for the child's per-tenant hostnames; when set, renders the Gateway/HTTPRoutes/Certificate and pins the frontend `config.json`. |
 | `childKrateo.ingress.clusterIssuer` | string | no | cert-manager ClusterIssuer for the per-tenant wildcard cert (required when `domain` is set). |

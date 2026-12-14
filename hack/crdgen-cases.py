@@ -6,6 +6,8 @@ Every case comes from chart/values.schema.json, so a rule or key added to it is 
           (none is left in the shipped schema: the platform-owned keys moved to the ChildPlatformProfile; the code stays so a
           rule added later is covered)
   refuse  one CR missing each key an `oldSelf.hasValue() || has(self.K)` rule requires on create
+          (the form `oldSelf.hasValue() || (has(self.K) && self.K == 'V')` also fixes the one value V a create accepts; the
+          base CR then carries V, and one more CR carries a different value and is refused: for datastore, sqlite)
   accept  a CR with only the required keys (no childKrateo)
   accept  a CR setting `childKrateo.agents.enabled: false` and a minimal `childKrateo.serviceDesk`
   accept  one CR per tenant-choosable leaf (every scalar or scalar-list property not at or under a forbidden one)
@@ -25,7 +27,9 @@ import copy, json, os, re, sys
 import yaml
 
 FORBID = re.compile(r"^\s*!has\(self\.([A-Za-z_][A-Za-z0-9_]*)\)\s*$")
-CREATE = re.compile(r"^\s*oldSelf\.hasValue\(\)\s*\|\|\s*has\(self\.([A-Za-z_][A-Za-z0-9_]*)\)\s*$")
+CREATE = re.compile(r"^\s*oldSelf\.hasValue\(\)\s*\|\|\s*(?:\(\s*has\(self\.([A-Za-z_][A-Za-z0-9_]*)\)\s*&&\s*self\.\1\s*==\s*'([^']*)'\s*\)|has\(self\.([A-Za-z_][A-Za-z0-9_]*)\))\s*$")
+# What a create refuses when the rule fixes the value: the store this chart used to offer beside etcd.
+REFUSED_VALUE = "sqlite"
 # Tried in order against a property's pattern; the first that matches is the sample.
 STRINGS = ["probe", "probe-", "probe.probe", "probe1", "10.0.0.0/8", "https://probe.invalid", "1m", "1Mi", "v1-2-3",
            "probe:1", "probe-probe:1", "0"]
@@ -76,7 +80,7 @@ def walk(node, path, forbidden, creates, leaves):
             forbidden.append((path + [m.group(1)], r["message"]))
         m = CREATE.match(r.get("rule", ""))
         if m:
-            creates.append((path + [m.group(1)], r["message"]))
+            creates.append((path + [m.group(1) or m.group(3)], r["message"], m.group(2)))
     for name, sub in (node.get("properties") or {}).items():
         if isinstance(sub, dict):
             walk(sub, path + [name], forbidden, creates, leaves)
@@ -92,16 +96,16 @@ def main():
     v = next(x for x in crd["spec"]["versions"] if x.get("served", True))
     api, kind = f"{crd['spec']['group']}/{v['name']}", crd["spec"]["names"]["kind"]
 
-    forbidden, creates, leaves = [], [], []
+    forbidden, creates, leaves = [], [], []  # creates: (path, message, the one value a create accepts or None)
     walk(schema, [], forbidden, creates, leaves)
     fpaths = [p for p, _ in forbidden]
 
     base = {}
     for k in schema.get("required", []):
         put(base, [k], sample(schema["properties"][k]) or "probe")
-    for p, _ in creates:
-        put(base, p, sample(at(schema, p)))
-    root_create = {tuple(p) for p, _ in creates}
+    for p, _, only in creates:
+        put(base, p, only if only is not None else sample(at(schema, p)))
+    root_create = {tuple(p) for p, _, _ in creates}
 
     cases = []
 
@@ -120,13 +124,17 @@ def main():
     put(s, ["childKrateo", "serviceDesk", "enabled"], True)
     emit("accept", "childKrateo.agents.enabled=false + minimal serviceDesk", s)
 
-    for p, msg in creates:
+    for p, msg, only in creates:
         s = copy.deepcopy(base)
         d = s
         for k in p[:-1]:
             d = d[k]
         del d[p[-1]]
         emit("refuse", f"{'.'.join(p)} missing on create", s, msg)
+        if only is not None:
+            s = copy.deepcopy(base)
+            put(s, p, REFUSED_VALUE)
+            emit("refuse", f"{'.'.join(p)}={REFUSED_VALUE} on create", s, msg)
 
     for p, msg in forbidden:
         node = at(schema, p)

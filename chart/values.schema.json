@@ -6,9 +6,9 @@
   "additionalProperties": false,
   "x-kubernetes-validations": [
     {
-      "rule": "oldSelf.hasValue() || has(self.datastore)",
+      "rule": "oldSelf.hasValue() || (has(self.datastore) && self.datastore == 'etcd')",
       "optionalOldSelf": true,
-      "message": "choose datastore for a new instance: etcd (recommended) or sqlite. It can't be changed later."
+      "message": "a new instance runs on etcd: set datastore to etcd (sqlite is no longer offered for new instances). Instances that already run on sqlite keep working and can be updated."
     },
     {
       "rule": "has(self.datastore) == has(oldSelf.datastore) && (!has(self.datastore) || self.datastore == oldSelf.datastore)",
@@ -31,10 +31,11 @@
       "type": "string",
       "title": "Datastore",
       "x-krateo-required-on-create": true,
-      "description": "Where the child's control plane keeps its data: etcd (recommended) or sqlite. Chosen when the instance is created and never changed. An instance created before this field existed has none and runs on sqlite.",
-      "enum": [
-        "etcd",
-        "sqlite"
+      "description": "Where the child's control plane keeps its data. A new instance is created on etcd, the only value accepted on create. Never changed afterwards. An instance created earlier keeps what it has: sqlite, or no value at all (it predates the field and runs on sqlite); it can still be updated, until it is re-created.",
+      "pattern": "^(etcd|sqlite)$",
+      "default": "etcd",
+      "examples": [
+        "etcd"
       ]
     },
     "childAdmin": {

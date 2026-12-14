@@ -138,6 +138,86 @@ cat "$WORK/real/warnings.txt"
 static real "$SCHEMA" || die "the generated CRD does not carry the schema"
 admit real "$SCHEMA" || die "the API server's verdicts on the generated CRD are wrong"
 
+log "datastore: new instances are etcd-only, and instances created before that keep working (update ratcheting)"
+# A create is refused unless it says etcd (admit real, above, sends: no datastore, datastore sqlite, datastore etcd). What it cannot send is an
+# instance that already exists: the API server now refuses to create one on sqlite, or with no datastore. So the CRD is applied once WITHOUT
+# the create rule (what the previous chart's CRD allowed), the old instances are created, and the real CRD is applied over them, as a chart
+# upgrade does. Then every update that follows must be judged by the real rules: a legacy sqlite instance and one that predates the field are
+# updated and accepted; etcd cannot become sqlite, sqlite cannot become etcd, a datastore cannot be added to or removed from an instance.
+crdname="$(python3 -I -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["metadata"]["name"])' "$WORK/real/crd.yaml")"
+python3 -I - "$WORK/real/crd.yaml" "$WORK/real/crd-legacy.yaml" <<'P'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+n = 0
+for v in d["spec"]["versions"]:
+    spec = v["schema"]["openAPIV3Schema"]["properties"]["spec"]
+    keep = [r for r in spec.get("x-kubernetes-validations", []) if not r["rule"].startswith("oldSelf.hasValue() ||")]
+    n += len(spec.get("x-kubernetes-validations", [])) - len(keep)
+    spec["x-kubernetes-validations"] = keep
+if n != 1:
+    sys.exit(f"expected to strip exactly one create rule, stripped {n}")
+yaml.safe_dump(d, open(sys.argv[2], "w"))
+P
+# The CRD carries no default for datastore: a default would hand a store to every instance that predates the field (and name etcd for one that runs sqlite).
+python3 -I - "$WORK/real/crd.yaml" <<'P'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+for v in d["spec"]["versions"]:
+    ds = v["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]["datastore"]
+    if "default" in ds:
+        sys.exit("FAIL  the CRD defaults datastore to " + repr(ds["default"]))
+    if "enum" in ds:
+        sys.exit("FAIL  the CRD still enumerates datastore: " + repr(ds["enum"]))
+print("the CRD has no default and no enum on datastore")
+P
+ds_cr() { # name, datastore ("" = none): a CR as the legacy CRD allowed
+  python3 -I - "$WORK/real/cases/case-000.json" "$1" "$2" <<'P'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["metadata"]["name"] = sys.argv[2]
+d["spec"].pop("datastore", None)
+if sys.argv[3]:
+    d["spec"]["datastore"] = sys.argv[3]
+print(json.dumps(d))
+P
+}
+kubectl apply -f "$WORK/real/crd-legacy.yaml" >/dev/null
+kubectl wait --for=condition=Established "crd/$crdname" --timeout=60s >/dev/null
+ds_cr legacy-sqlite sqlite | kubectl apply -f - >/dev/null || die "cannot create the legacy sqlite instance"
+ds_cr legacy-bare "" | kubectl apply -f - >/dev/null || die "cannot create the legacy instance with no datastore"
+ds_cr fresh-etcd etcd | kubectl apply -f - >/dev/null || die "cannot create the etcd instance"
+kubectl apply -f "$WORK/real/crd.yaml" >/dev/null
+kubectl wait --for=condition=Established "crd/$crdname" --timeout=60s >/dev/null
+SCOPE='{"spec":{"openstackScope":"full"}}'
+ds_ok() { # label, name, patch
+  kubectl patch "$crdname" "$2" --type=merge -p "$3" >/dev/null 2>"$WORK/ds.err" || { cat "$WORK/ds.err"; die "datastore: $1 was REFUSED, expected accepted"; }
+  echo "accepted: $1"
+}
+ds_no() { # label, name, patch, message
+  if kubectl patch "$crdname" "$2" --type=merge -p "$3" >/dev/null 2>"$WORK/ds.err"; then die "datastore: $1 was ADMITTED, expected refused"; fi
+  grep -qF -- "$4" "$WORK/ds.err" || { cat "$WORK/ds.err"; die "datastore: $1 was refused, but not with the rule's message"; }
+  echo "refused: $1"
+}
+CHANGED="datastore can't be changed after creation"
+ds_ok "update of an existing sqlite instance (openstackScope)" "legacy-sqlite" "$SCOPE"
+ds_ok "update of an instance that predates the field" "legacy-bare" "$SCOPE"
+ds_ok "update of an etcd instance" "fresh-etcd" "$SCOPE"
+ds_no "etcd -> sqlite" "fresh-etcd" '{"spec":{"datastore":"sqlite"}}' "$CHANGED"
+ds_no "sqlite -> etcd" "legacy-sqlite" '{"spec":{"datastore":"etcd"}}' "$CHANGED"
+ds_no "no datastore -> etcd" "legacy-bare" '{"spec":{"datastore":"etcd"}}' "$CHANGED"
+ds_no "datastore removed from an etcd instance" "fresh-etcd" '{"spec":{"datastore":null}}' "$CHANGED"
+# The create rule, against the real CRD, by a real create (not only the dry run of the cases): sqlite and none are refused, etcd is created.
+if ds_cr new-sqlite sqlite | kubectl apply -f - >/dev/null 2>"$WORK/ds.err"; then die "datastore: a NEW sqlite instance was created"; fi
+grep -qF "a new instance runs on etcd" "$WORK/ds.err" || { cat "$WORK/ds.err"; die "datastore: new sqlite refused, but not with the rule's message"; }
+echo "refused: create with sqlite"
+if ds_cr new-bare "" | kubectl apply -f - >/dev/null 2>"$WORK/ds.err"; then die "datastore: a NEW instance with no datastore was created"; fi
+grep -qF "a new instance runs on etcd" "$WORK/ds.err" || { cat "$WORK/ds.err"; die "datastore: new bare refused, but not with the rule's message"; }
+echo "refused: create with no datastore"
+ds_cr new-etcd etcd | kubectl apply -f - >/dev/null || die "datastore: a new etcd instance was refused"
+echo "accepted: create with etcd"
+kubectl delete "$crdname" --all >/dev/null
+echo "datastore: sqlite create refused, etcd create accepted, existing sqlite and pre-field instances updated, store changes refused"
+
 log "planted control 1: a schema default under a forbidden property (must fail the static check and the API server)"
 # The generator takes defaults from values.yaml (a schema default with no values.yaml key is dropped), so the plant sets
 # both, as a real change to the chart would.
