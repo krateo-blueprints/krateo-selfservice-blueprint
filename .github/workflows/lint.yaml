@@ -77,6 +77,37 @@ jobs:
           gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=1a21d77e24c99acc51b42bcf8f252275e885cb65" --jq .content | base64 -d > "$gate"
           bash hack/gate-control.sh "$gate"
 
+  # Every published chart renders with a bare `helm template` from its own default values (hack/check-default-render.sh).
+  # A chart that legitimately needs more is listed there with the exact message it refuses with; none is skipped, and each
+  # chart's outcome is in the log. The planted control proves the check catches defaults that violate their schema.
+  # helm is the version the shared image gate runs, installed by sha256 as in crdgen-kind.yaml.
+  default-render:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install helm v3.19.0, the gate's pin, by sha256
+        env:
+          HELM_VERSION: v3.19.0
+          HELM_SHA256: a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496
+        run: |
+          set -euo pipefail
+          f="helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://get.helm.sh/$f"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/helm-bin"
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/helm-bin" --strip-components=1 linux-amd64/helm
+          echo "$RUNNER_TEMP/helm-bin" >> "$GITHUB_PATH"
+
+      - name: The check catches a chart whose defaults violate its schema (planted control)
+        run: bash hack/check-default-render.sh --self-test
+
+      - name: Every chart renders from its default values
+        run: bash hack/check-default-render.sh
+
   lint-docs:
     uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
 
