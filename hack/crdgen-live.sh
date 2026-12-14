@@ -273,6 +273,23 @@ refuse_profile "an unpinned settle image" 's["childKrateo"]["agents"]["kagentSet
 # The blueprint reads it: with the profile in the cluster, `helm template --dry-run=server` (lookups answered by the API server)
 # renders the chart; with it deleted the same render fails with the profile message. Every other lookup is empty here, as on a
 # cluster with no platform ConfigMaps. The API server only answers the lookup: nothing is created.
+# Some helm versions also map the rendered kinds against the cluster, so the Vcluster kind (core-provider generates it from loft's
+# chart on a real platform) is served by a permissive stand-in CRD here.
+kubectl apply -f - >/dev/null <<'CRD'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: vclusters.composition.krateo.io}
+spec:
+  group: composition.krateo.io
+  scope: Namespaced
+  names: {kind: Vcluster, listKind: VclusterList, plural: vclusters, singular: vcluster}
+  versions:
+    - name: v0-36-0
+      served: true
+      storage: true
+      schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+CRD
+kubectl wait --for=condition=Established crd/vclusters.composition.krateo.io --timeout=60s >/dev/null
 CHART_COPY="$WORK/blueprint-chart"
 cp -R "$CHART" "$CHART_COPY"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' "$CHART_COPY/Chart.yaml" && rm -f "$CHART_COPY/Chart.yaml.bak"
