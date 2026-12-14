@@ -45,8 +45,9 @@ cannot switch the identity off, point the Secret's reader at another ServiceAcco
 no `pods/exec`, no `pods/log`, no write verb. Rules the chart will not render whatever a `MeterDefinition` says: the core
 group's `secrets` and `configmaps`, a kind that is not a plain identifier, a group that is not a DNS name.
 
-The `MeterDefinition` list is a cluster-scoped collection `lookup`. When the kind is not served (showback not installed),
-or there is no object, the list is empty and the render succeeds with the base rules. A change to a `MeterDefinition`
+The `MeterDefinition` list is a cluster-scoped collection `lookup`, guarded by `.Capabilities.APIVersions` because Helm turns a lookup
+of a kind the cluster does not serve into a render error (the profile lookup is guarded the same way). When the kind is not served
+(showback not installed), or there is no object, the list is empty and the render succeeds with the base rules. A change to a `MeterDefinition`
 reaches the role at the composition's next render.
 
 A `MeterDefinition` names a kind and an RBAC rule names a resource, and the chart cannot ask the child's API for the

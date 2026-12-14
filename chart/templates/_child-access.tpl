@@ -26,7 +26,11 @@ required of the profile; the others are optional and default as shown (rotationE
 krateo-system, pluralOverrides empty).
 */}}
 {{- define "selfservice-krateo.childAccessConfig" -}}
-{{- $p := lookup "selfservice.krateo.io/v1alpha1" "ChildPlatformProfile" "" "default" | default dict -}}
+{{- /* A lookup of a kind the API server does not serve is an error in a real install, not an empty answer, so it is guarded by what the cluster serves. */ -}}
+{{- $p := dict -}}
+{{- if .Capabilities.APIVersions.Has "selfservice.krateo.io/v1alpha1/ChildPlatformProfile" -}}
+{{-   $p = lookup "selfservice.krateo.io/v1alpha1" "ChildPlatformProfile" "" "default" | default dict -}}
+{{- end -}}
 {{- $ca := (($p.spec | default dict).childAccess | default dict) -}}
 {{- $sa := $ca.collectorServiceAccount | default dict -}}
 {{- dict "enabled" (eq (toString $ca.enabled) "true") "days" (int ($ca.rotationDays | default 90)) "epoch" (int ($ca.rotationEpoch | default 0)) "saName" ($sa.name | default "cmp-usage-collector") "saNamespace" ($sa.namespace | default "krateo-system") "pluralOverrides" ($ca.pluralOverrides | default dict) | toJson -}}
@@ -97,14 +101,18 @@ differs is listed in the profile's childAccess.pluralOverrides as "<group>/<Kind
 {{/*
 The extra read grants, as a YAML list of ClusterRole rules: one rule per API group, the resources sorted.
 They come from the MeterDefinition resources on the parent (showback.krateo.io/v1alpha1, cluster-scoped),
-read with a lookup, which is an empty list when the kind is not served (showback not installed) or has no
-object. Only a well-formed group and kind count; the core group's secrets and configmaps are never granted,
+read with a lookup, guarded by Capabilities (a lookup of a kind the cluster does not serve is an error, not an empty answer), so
+the list is empty when the kind is not served (showback not installed) or has no object. Only a well-formed group and kind count; the core group's secrets and configmaps are never granted,
 whatever a MeterDefinition says; what the base rules already cover is not repeated.
 */}}
 {{- define "selfservice-krateo.childAccessMeterRules" -}}
 {{- $byGroup := dict -}}
 {{- $base := dict "" (list "pods" "persistentvolumeclaims" "namespaces" "services") "metrics.k8s.io" (list "pods" "nodes") -}}
-{{- range (lookup "showback.krateo.io/v1alpha1" "MeterDefinition" "" "").items | default list -}}
+{{- $meters := list -}}
+{{- if $.Capabilities.APIVersions.Has "showback.krateo.io/v1alpha1/MeterDefinition" -}}
+{{-   $meters = (lookup "showback.krateo.io/v1alpha1" "MeterDefinition" "" "").items | default list -}}
+{{- end -}}
+{{- range $meters -}}
 {{-   $res := ((.spec | default dict).match | default dict).resource | default dict -}}
 {{-   $g := $res.group | default "" | toString -}}
 {{-   $k := $res.kind | default "" | toString -}}
