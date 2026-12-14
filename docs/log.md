@@ -23,6 +23,13 @@ Curated history; release notes live in GitHub Releases.
 - From 0.3.808 the installer gates `access-requests-page` on `features.identityLifecycle` (`requiresFeatures`). Children do not run
   identity-lifecycle, so their pages pool no longer fails every ~15 s on `namespaces "krateo-access-requests" not found`.
 - It ships in the same release as child gating, so each child restarts once.
+- Intended removal (product owner's decision). On children, installer 0.3.822 no longer emits `access-requests-page` (pin 1.8.302,
+  `requiresFeatures: [identityLifecycle]`). The installer then prunes its CompositionDefinition, core-provider uninstalls the
+  AccessRequestsPage instance, and the CRD is deleted. This is safe by derivation, not by measurement: this chart's child feature list
+  (`chart/templates/vcluster.yaml`) never sets `identityLifecycle`, so it takes the installer default `false`; the page's RBAC never applied in
+  children (`namespaces "krateo-access-requests" not found`), so no data and no PVC are lost. Nothing was read from a child; the staged
+  rollout is the measurement, and a child whose AccessRequestsPage instance had RBAC applied would contradict it. Nothing is added to the
+  installer's `files/allowed-component-removals.yaml`, which does not govern pinned components.
 
 ## 2026-12-14 — children enforce gated actions like the parent (profile key change)
 
