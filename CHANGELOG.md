@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **BREAKING (new instances)** New tenant children are etcd-only. `spec.datastore` must be `etcd` on create: a create with `sqlite`, or
+  with no `datastore`, is refused. The SQLite (kine) store is measured to be chronically slow: writes to the kine table average 1.7 s,
+  the control plane crashes when it loses its lease, and a SQLite child uses about 1.7 CPU cores more than the same child on etcd.
+  Instances that already exist are unchanged: one that carries `datastore: sqlite`, or none because it predates the field, still
+  validates and can be updated (the CRD drops the `enum` and expresses the create rule in CEL with `oldSelf`, so a stored `sqlite` is
+  never invalid on update), and keeps rendering byte for byte as before; the store of an existing instance still cannot be changed,
+  added or removed. The portal create form (built from `values.schema.json`) no longer offers sqlite and fills in `etcd`; the default
+  is in the schema only, as a CRD default would give a store to older instances. `hack/crdgen-live.sh` proves, on a real API server,
+  that create with sqlite is refused, create with etcd is accepted, an update of an existing sqlite instance is accepted, and
+  etcd to sqlite is refused. See docs/configuration.md.
+
+
 - Child installer 0.3.806 -> 0.3.822 (the parent installer tag, which children follow). The children's core-provider moves 2.13.172 ->
   2.13.173, which fixes core-provider#900 (the cdc's CPU grows with process uptime; the pages pool measured 1.1 cores after about 39 h on
   demo children), and, from installer 0.3.808, `access-requests-page` is emitted only with `features.identityLifecycle`, which children

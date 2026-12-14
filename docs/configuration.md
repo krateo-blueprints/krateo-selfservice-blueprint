@@ -25,11 +25,39 @@ enforces that, since a schema cannot read the platform's settings (see
 | `childAdmin.username` | yes, unless parent SSO is on | `""` | Login username, retained for records — the child portal admin login is always `admin`. |
 | `childAdmin.password` | yes, unless parent SSO is on; then it must be left out | `""` | Login password; seeded into the child's `admin-password` Secret, which the portal's built-in admin reuses. |
 | `childAdmin.displayName` | no | `""` | Human-friendly name (defaults to the username). |
-| `datastore` | on create | none | `etcd` (recommended) or `sqlite`: the store of the child's control plane, chosen once. What the namespace already holds wins over this field, so a child never switches: a switch would delete its data. |
+| `datastore` | on create | none | The store of the child's control plane, chosen once. A new instance is created on `etcd`, the only value a create accepts (the portal form fills it in). An instance created earlier keeps what it has, `sqlite` or no value (it predates the field and runs on SQLite), and can still be updated until it is re-created. It can't be changed, added or removed on an existing instance. What the namespace already holds wins over this field, so a child never switches: a switch would delete its data. See [Datastore](#datastore-etcd-only-for-new-children). |
 | `openstackScope` | no | `identity` | Default OpenStack scope offered to the child admin (`identity` = identity tier, `full` = compute tier too). The child admin picks the final scope in their own portal. |
 
 `childAdmin` is `additionalProperties: false` — an unknown key under it fails schema
 validation.
+
+## Datastore: etcd only for new children
+
+New tenant children run their control plane on etcd. `datastore: etcd` is required when an
+instance is created, and `sqlite` (kine on SQLite) is refused on create. SQLite is measured
+to be chronically slow here: writes to the kine table average 1.7 s, the control plane
+crashes when it loses its lease, and a SQLite child uses about 1.7 CPU cores more than the
+same child on etcd.
+
+Existing instances are not touched:
+
+- An instance that already carries `datastore: sqlite`, or has no `datastore` because it
+  predates the field, keeps validating and rendering exactly as before, and its other fields
+  can still be updated. Moving it to etcd means creating a new instance: the store is chosen
+  once, because a switch would delete the child's data.
+- The CRD expresses this with two CEL rules on the composition (no `enum`, so a
+  stored `sqlite` is never an invalid value on update):
+  `oldSelf.hasValue() || (has(self.datastore) && self.datastore == 'etcd')` (a create must say
+  etcd; an update is not asked) and
+  `has(self.datastore) == has(oldSelf.datastore) && (!has(self.datastore) || self.datastore == oldSelf.datastore)`
+  (an existing instance keeps its store, neither adding, removing nor changing it). A schema
+  `pattern` of `^(etcd|sqlite)$` keeps the value domain closed.
+- The chart's template helper `selfservice-krateo.etcd` is unchanged: what the namespace
+  already holds still decides, so a sqlite child renders byte for byte as before.
+- The portal create form is built from `values.schema.json`: `datastore` is a required
+  field that defaults to `etcd`, and sqlite is no longer offered. The default lives only in
+  the schema the form reads; the CRD carries none, because a CRD default would give a store
+  to every older instance that has none.
 
 ## The vcluster substrate (`vcluster.*`)
 
