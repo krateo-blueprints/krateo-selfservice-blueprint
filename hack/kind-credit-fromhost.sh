@@ -61,7 +61,7 @@ PY
 pass "STEP 1: values rendered by the chart carry sync.fromHost.configMaps /tenant-credit -> krateo-system/tenant-credit"
 
 echo "STEP 2: install vcluster 0.36.0 with those values"
-H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/values.yaml" --wait --timeout 8m \
+H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/values.yaml" --wait --timeout 4m \
   || die "vcluster did not install"
 K -n "$ns" wait --for=condition=Ready "pod/$name-0" --timeout=300s >/dev/null || die "vcluster pod not ready"
 K -n "$ns" apply -f - >/dev/null <<YAML
