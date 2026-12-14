@@ -422,8 +422,18 @@ gets one more component and its values; the table says where each value comes fr
 refuses the object. It also needs, and fails naming each, the agents (the tenant client key), the tenant edge (`ingress.domain`), the
 `llm-gateway-url` and the agent registry credential. Derived, never set: `live.upstreamUrl` is `wss://<host of llm-gateway-url><routePath>`;
 `llmClientKey` is the child Secret the agent fleet's key is seeded in (`agents.keySecretName`, data key `apiKey`); `authn.jwksUrl` is the child's authn Service
-in the child namespace; the HTTPRoute attaches to the tenant edge Gateway `<instanceName>-edge` on the portal host `<instanceName>.<ingress.domain>`. The chart
-is pulled with the agent fleet's own pull credential (the same `registryAuth` entry, see [Registry pull credential](#registry-pull-credential-never-in-a-spec)).
+in the child namespace. The chart is pulled with the agent fleet's own pull credential (the same `registryAuth` entry, see [Registry pull credential](#registry-pull-credential-never-in-a-spec)).
+
+**The route is on the host**, like every other browser-facing route: `templates/ingress.yaml` renders an alias Service `<instanceName>-voice` over the synced voice-ui pods
+(`app.kubernetes.io/name=krateo-voice-ui`, `vcluster.loft.sh/managed-by=<cluster>`, port 8080) and an HTTPRoute `<instanceName>-voice` on the tenant edge Gateway `<instanceName>-edge`
+for the portal host: `/voice` redirects to `/voice/`, and `/voice/` goes to the Service with the prefix stripped. It adds no filter: the pod verifies the portal token itself against the
+child's authn JWKS. The child's own `httpRoute` is off (`enabled: false`), since a route created inside the child cannot attach to a Gateway in the host namespace.
+
+**Isolation is the host's.** A NetworkPolicy created inside the child is never applied: vcluster 0.36's `sync.toHost.networkPolicies.enabled` defaults to false and this
+chart does not set it, so the voice chart's own policy is off (`networkPolicy.enabled: false`) rather than shipped inert. The synced pod is a pod of the tenant's host namespace and is
+covered by `<cluster>-tenant-isolation` (`templates/networkpolicy.yaml`, which selects every pod there): ingress from pods of the namespace (the edge proxy runs there) and from the
+allowed namespaces; egress, in full isolation mode, to the namespace (the child's authn, CoreDNS), DNS, the parent gateway pods, and the internet on the listed TCP ports (443 by default,
+so a relay on another port needs `internetEgressTCPPorts` to list it). In legacy mode (no `podCIDRs`) egress is open.
 The child installer must declare the `voice-ui` component and `componentValues.voice-ui`; an installer that does not refuses the key, so keep the feature off until one does.
 
 ## Injected values

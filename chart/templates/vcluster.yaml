@@ -285,8 +285,7 @@ GONE under vcluster's syncer.
        live.upstreamUrl          wss://<host of the llm-gateway-url platform key> + routePath: asked for once
        llmClientKey              the child Secret seeded for the fleet (agents.keySecretName, data key apiKey)
        authn.jwksUrl             the child's authn Service (selfservice-krateo.childAuthn) in the child namespace
-       httpRoute                 the tenant edge Gateway (selfservice-krateo.edgeGateway), on the portal host
-                                 (selfservice-krateo.portalHost), under /voice/
+       route                     host side, templates/ingress.yaml: <instance>-voice on the tenant edge, portal host, /voice/
      It needs the tenant client key, so it needs agents, and a browser-facing portal host, so it needs the tenant edge. */}}
 {{- $vu := $ck.voiceUi | default dict -}}
 {{- $voiceComponent := "" -}}
@@ -326,31 +325,22 @@ GONE under vcluster's syncer.
 {{-   if not $registryAuthYaml -}}
 {{-     fail "childKrateo.voiceUi.enabled needs the agent registry credential: krateo-voice-ui is a private chart in the registry of childKrateo.agents.registryPull.repo, pulled with the same credential as the agent fleet, and none is set (platform key registry-pull-secret)." -}}
 {{-   end -}}
-{{-   $gwPort := regexFind "[0-9]+$" (toString $gw.host) | default "443" -}}
 {{-   $vuAuthn := include "selfservice-krateo.childAuthn" . | fromJson -}}
-{{-   $vuEdge := include "selfservice-krateo.edgeGateway" . -}}
 {{-   $vuLive := dict "provider" $vuProvider "upstreamUrl" (printf "wss://%s%s" $gw.host $vuRoute) "maxSessionSeconds" $vuMax -}}
 {{-   if $vuVoice -}}{{- $_ := set $vuLive "voice" $vuVoice -}}{{- end -}}
+{{/*  httpRoute and networkPolicy are OFF in the child, deliberately:
+        - the route is on the HOST, like every other browser-facing route: ingress.yaml renders <instance>-voice on the tenant edge
+          (a Gateway in the host namespace cannot take a route created inside the child);
+        - a NetworkPolicy created inside the child is never synced to the host (vcluster 0.36 sync.toHost.networkPolicies.enabled is
+          false and this chart does not set it), so the chart's own would be inert. The isolation is the host-side tenant-isolation
+          policy (networkpolicy.yaml), which selects every pod of the child. */}}
 {{-   $vuNode := dict
         "live" $vuLive
         "llmClientKey" (dict "secretName" $keySecret "key" "apiKey")
         "authn" (dict "jwksUrl" (printf "http://%s.%s.svc:%d/.well-known/jwks.json" $vuAuthn.name $childNs (int $vuAuthn.port)) "issuer" "krateo.io")
         "agentiko" (dict "enabled" false)
-        "httpRoute" (dict "enabled" true "parentRefs" (list (dict "name" $vuEdge "namespace" .Release.Namespace)) "hostnames" (list (include "selfservice-krateo.portalHost" .)) "pathPrefix" "/voice/" "filters" (list))
-        "networkPolicy" (dict
-          "enabled" true
-          "ingress" (dict "from" (list (dict
-            "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Release.Namespace))
-            "podSelector" (dict "matchLabels" (dict "gateway.networking.k8s.io/gateway-name" $vuEdge)))))
-          "egress" (dict
-            "dns" (dict "peers" (list (dict
-              "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system"))
-              "podSelector" (dict "matchLabels" (dict "k8s-app" "kube-dns")))) "ports" (list 53 1053))
-            "llmGateway" (dict "peers" (list (dict "ipBlock" (dict "cidr" "0.0.0.0/0"))) "ports" (list (int $gwPort)))
-            "authn" (dict "peers" (list (dict
-              "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $childNs))
-              "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" $vuAuthn.name)))) "ports" (list (int $vuAuthn.port)))
-            "a2a" (dict "peers" (list) "ports" (list)))) -}}
+        "httpRoute" (dict "enabled" false)
+        "networkPolicy" (dict "enabled" false) -}}
 {{-   $voiceComponent = printf "\n  - name: voice-ui\n    kind: KrateoVoiceUi\n    version: %q\n    tier: platform\n    repo: %s\n    chart: krateo-voice-ui" $vuVersion ($pull.repo | default "oci://ghcr.io/krateo-agentiko/charts") -}}
 {{-   $voiceValues = printf "\n%s" (dict "voice-ui" $vuNode | toYaml | indent 2) -}}
 {{-   $rolloutComponents = printf "%s%s" $rolloutComponents $voiceComponent -}}

@@ -171,4 +171,64 @@ spec:
                 value: https
 {{- end }}
 {{- end }}
+{{- /* The voice UI (childKrateo.voiceUi, vcluster.yaml): served under the portal host at /voice/, like the other components a route on
+       the tenant edge to an alias Service over the child's synced pods (the voice-ui pods carry app.kubernetes.io/name=krateo-voice-ui,
+       the Service is on 8080). Unlike them it shares the portal host, so it has its own path: /voice redirects to /voice/, and /voice/
+       goes to the Service with the prefix stripped (the chart's own route does the same). Its filters are the other routes': none (the
+       pod verifies the portal token itself against the child's authn JWKS). The child's own HTTPRoute is off. */}}
+{{- if (($.Values.childKrateo.voiceUi | default dict).enabled) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $tenant }}-voice
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: krateo-voice-ui
+    vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" $ }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $tenant }}-voice
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ include "selfservice-krateo.edgeGateway" $ }}
+  hostnames:
+    - {{ $base | quote }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /voice
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /voice/
+            statusCode: 301
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /voice/
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      backendRefs:
+        - name: {{ $tenant }}-voice
+          port: 8080
+{{- end }}
 {{- end }}
