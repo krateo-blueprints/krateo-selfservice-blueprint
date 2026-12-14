@@ -1,0 +1,9 @@
+# Placeholder identifiers so the release image gate can render the chart (every identifier has no default). Not part of the package.
+privateKeyStore:
+  name: gsm-placeholder
+  remoteKey: placeholder-key
+github:
+  appID: "1000"
+  installID: "2000"
+tokenSecretName: git-token
+tokenStoreName: git-token-store
