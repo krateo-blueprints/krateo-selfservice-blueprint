@@ -1,0 +1,43 @@
+# The switch is the ChildPlatformProfile `default`, never a composition value: with the profile's childAccess.enabled false
+# (or the profile without childAccess) nothing child-access renders, and a composition value of that name is refused by the
+# closed schema.
+suite: child access off by the profile
+chart:
+  version: 0.0.0
+templates:
+  - templates/vcluster.yaml
+  - templates/child-access.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childKrateo.platformStatus.enabled: false
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "selfservice.krateo.io/v1alpha1/ChildPlatformProfile":
+      gvr: {group: selfservice.krateo.io, version: v1alpha1, resource: childplatformprofiles}
+      namespaced: false
+  objects:
+    - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - {apiVersion: v1, kind: ConfigMap, metadata: {name: unrelated, namespace: elsewhere}}
+    - apiVersion: selfservice.krateo.io/v1alpha1
+      kind: ChildPlatformProfile
+      metadata: {name: default}
+      spec: {childAccess: {enabled: false, rotationDays: 30.0}}
+tests:
+  - it: renders no parent object
+    template: templates/child-access.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: seeds nothing in the child
+    template: templates/vcluster.yaml
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'showback-reader'}
+      - notExists: {path: spec.controlPlane.proxy}

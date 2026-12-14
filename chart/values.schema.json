@@ -18,10 +18,6 @@
       "message": "global is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
     },
     {
-      "rule": "!has(self.childAccess)",
-      "message": "childAccess is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
-    },
-    {
       "rule": "!has(self.logShipper)",
       "message": "logShipper is platform-owned: it is set by the blueprint release, not per composition. Remove it from the CR."
     },
@@ -75,38 +71,6 @@
           "minimum": 1,
           "description": "How many ready snapshots are kept."
         }
-      }
-    },
-    "childAccess": {
-      "type": "object",
-      "title": "Child access",
-      "description": "Platform-owned: refused on a composition. The read-only identity in each child and the kubeconfig Secret for it on the parent.",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {"type": "boolean", "description": "Render the identity, the parent Secret and status.childAccess. Off by default."},
-        "rotation": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "days": {"type": "integer", "minimum": 1, "description": "Days between rotations of the child's token Secret and the parent Secret."},
-            "epoch": {"type": "integer", "minimum": 0, "description": "Raise it to rotate at once."}
-          }
-        },
-        "collector": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "serviceAccount": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "name": {"type": "string", "minLength": 1},
-                "namespace": {"type": "string", "minLength": 1}
-              }
-            }
-          }
-        },
-        "pluralOverrides": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Resource plural for a MeterDefinition kind, keyed <group>/<Kind>."}
       }
     },
     "logShipper": {

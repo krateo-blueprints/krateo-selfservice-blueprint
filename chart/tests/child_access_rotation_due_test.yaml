@@ -15,7 +15,6 @@ set:
   childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: not-a-credential
-  childAccess.enabled: true
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet":
@@ -23,11 +22,18 @@ kubernetesProvider:
       namespaced: true
     "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
     "v1/Secret": {gvr: {version: "v1", resource: "secrets"}, namespaced: true}
+    "selfservice.krateo.io/v1alpha1/ChildPlatformProfile":
+      gvr: {group: selfservice.krateo.io, version: v1alpha1, resource: childplatformprofiles}
+      namespaced: false
     "showback.krateo.io/v1alpha1/MeterDefinition":
       gvr: {group: showback.krateo.io, version: v1alpha1, resource: meterdefinitions}
       namespaced: false
   objects:
     - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - apiVersion: selfservice.krateo.io/v1alpha1
+      kind: ChildPlatformProfile
+      metadata: {name: default}
+      spec: {childAccess: {enabled: true}}
     - apiVersion: showback.krateo.io/v1alpha1
       kind: MeterDefinition
       metadata: {name: pods}

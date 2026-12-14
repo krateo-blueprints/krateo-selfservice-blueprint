@@ -13,11 +13,11 @@ Curated history; release notes live in GitHub Releases.
 
 ## 2026-12-14 — child access (off by default)
 
-- `childAccess.enabled` (default false, platform-owned) gives each child a read-only identity `showback-reader` (ServiceAccount, ClusterRole,
+- `childAccess` (a platform setting read from the `ChildPlatformProfile` `default`, off when absent) gives each child a read-only identity `showback-reader` (ServiceAccount, ClusterRole,
   ClusterRoleBinding and a long-lived token Secret in the child's `krateo-system`), a parent Secret `<instance>-child-access` with key
   `kubeconfig` readable only by the collector's ServiceAccount, and `status.childAccess` on the composition. The ClusterRole's extra
-  `(group, kind)` grants are rendered from a `lookup` of the MeterDefinitions on the parent. Rotation is `childAccess.rotation.days` (default 90)
-  or a raised `rotation.epoch`. With it off the render is byte-identical to before. See [child-access](./child-access.md).
+  `(group, kind)` grants are rendered from a `lookup` of the MeterDefinitions on the parent. Rotation is `rotationDays` (default 90)
+  or a raised `rotationEpoch`. With it off the render is byte-identical to before. See [child-access](./child-access.md).
 
 ## 2026-12-13 — platform image index follows the platform's running images (BREAKING values change)
 

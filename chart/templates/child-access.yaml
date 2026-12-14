@@ -1,6 +1,6 @@
 {{/*
 Child access, parent side (docs/child-access.md; helpers in _child-access.tpl). Renders nothing unless
-childAccess.enabled.
+the profile's childAccess.enabled.
 
   - Secret <cluster>-child-access, key kubeconfig: server, CA and token of the child's showback-reader.
     Built from the host copy of the child's token Secret (see _child-access.tpl). If that copy is not
@@ -15,7 +15,8 @@ The server is the child's in-cluster Service, <cluster>.<namespace>.svc:443, whi
 reaches without leaving the cluster; vcluster.yaml adds that host to the serving certificate's names.
 */}}
 {{- include "selfservice-krateo.applyPlatform" . -}}
-{{- if .Values.childAccess.enabled }}
+{{- if (include "selfservice-krateo.childAccessConfig" . | fromJson).enabled }}
+{{- $cfg := include "selfservice-krateo.childAccessConfig" . | fromJson -}}
 {{- $cluster := include "selfservice-krateo.clusterName" . -}}
 {{- $ns := .Release.Namespace -}}
 {{- $st := include "selfservice-krateo.childAccessState" . | fromJson -}}
@@ -86,8 +87,8 @@ roleRef:
   name: {{ $st.secretName }}
 subjects:
   - kind: ServiceAccount
-    name: {{ .Values.childAccess.collector.serviceAccount.name | quote }}
-    namespace: {{ .Values.childAccess.collector.serviceAccount.namespace | quote }}
+    name: {{ $cfg.saName | quote }}
+    namespace: {{ $cfg.saNamespace | quote }}
 ---
 apiVersion: v1
 kind: ConfigMap

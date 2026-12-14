@@ -592,7 +592,7 @@ stringData:
 {{- end -}}
 {{/* Child access (docs/child-access.md): the read-only identity showback-reader and its token Secret, seeded in the
      child. Plain RBAC kinds and a Secret, so they apply before any helm[] entry. Off (default) => nothing added. */}}
-{{- if .Values.childAccess.enabled -}}
+{{- if (include "selfservice-krateo.childAccessConfig" . | fromJson).enabled -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.childAccessManifests" (list . $childNs)) -}}
 {{- end -}}
 {{/* Child-side LLM broker key. The RAW per-tenant client key, seeded INSIDE the
@@ -774,7 +774,7 @@ adminTokenSecret:
 {{/* Child access: the parent reaches the child's API through its Service, <cluster>.<namespace>.svc. vcluster 0.36's serving
      certificate carries the Service name and <name>.<namespace> but not the .svc form (pkg/server/cert/cert.go @v0.36.4), so the
      host the kubeconfig names (child-access.yaml) is added through controlPlane.proxy.extraSANs. */}}
-{{- if .Values.childAccess.enabled -}}
+{{- if (include "selfservice-krateo.childAccessConfig" . | fromJson).enabled -}}
 {{-   $accessHost := printf "%s.%s.svc" (include "selfservice-krateo.clusterName" .) .Release.Namespace -}}
 {{-   $cp := $spec.controlPlane | default dict -}}
 {{-   $proxy := $cp.proxy | default dict -}}

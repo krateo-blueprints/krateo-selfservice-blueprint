@@ -319,13 +319,15 @@ the objects rendered: [per-tenant log shipper](log-shipper.md).
 
 ## Child access
 
-| Value | Default | Meaning |
+Read from the cluster-scoped `ChildPlatformProfile` `default` (`selfservice.krateo.io/v1alpha1`), not from values: a platform setting is never a composition value (docs/child-access.md). Absent profile or `childAccess`: off.
+
+| Profile field | Default | Meaning |
 |---|---|---|
-| `childAccess.enabled` | `false` | the read-only identity in each child, the kubeconfig Secret for it on the parent and `status.childAccess` (docs/child-access.md). Off renders nothing. Platform-owned: a resource that sets `childAccess` is refused. |
-| `childAccess.rotation.days` | `90` | the child's token Secret and the parent Secret are re-created after this many days |
-| `childAccess.rotation.epoch` | `0` | raise it to rotate at once |
-| `childAccess.collector.serviceAccount.{name,namespace}` | `cmp-usage-collector`, `krateo-system` | the only principal the parent Secret's Role admits |
-| `childAccess.pluralOverrides` | `{}` | resource plural for a MeterDefinition kind whose plural is not the Kubernetes default, keyed `<group>/<Kind>` |
+| `spec.childAccess.enabled` | off | the read-only identity in each child, the kubeconfig Secret for it on the parent and `status.childAccess` |
+| `spec.childAccess.rotationDays` | `90` | the child's token Secret and the parent Secret are re-created after this many days |
+| `spec.childAccess.rotationEpoch` | `0` | raise it to rotate at once |
+| `spec.childAccess.collectorServiceAccount.{name,namespace}` | `cmp-usage-collector`, `krateo-system` | the only principal the parent Secret's Role admits |
+| `spec.childAccess.pluralOverrides` | `{}` | resource plural for a MeterDefinition kind whose plural is not the Kubernetes default, keyed `<group>/<Kind>` |
 
 ## Telemetry gateway
 

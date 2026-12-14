@@ -1,4 +1,4 @@
-# Child access is off unless childAccess.enabled (default false): every template this chart renders is then byte-identical
+# Child access is off unless the ChildPlatformProfile default enables it (absent profile: off): every template this chart renders is then byte-identical
 # to the chart before the feature existed.
 #
 # The snapshots in __snapshot__/ were recorded from main at f27ccb4, BEFORE child access was added, and are committed

@@ -1,4 +1,5 @@
-# Child access ON (docs/child-access.md), against a FAKED parent cluster: the MeterDefinition lookup, the host copy of the
+# Child access ON (docs/child-access.md), switched on by the ChildPlatformProfile `default` (a platform setting, never a
+# composition value), against a FAKED parent cluster: the MeterDefinition lookup, the host copy of the
 # child's token Secret and the state ConfigMap are all lookups, which a plain render turns off.
 #
 # The cluster holds three MeterDefinitions for kinds the child must be able to read (a plain one, one whose plural ends in
@@ -19,7 +20,6 @@ set:
   childKrateo.platformStatus.enabled: false
   childAdmin.username: a
   childAdmin.password: not-a-credential
-  childAccess.enabled: true
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet":
@@ -27,11 +27,18 @@ kubernetesProvider:
       namespaced: true
     "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
     "v1/Secret": {gvr: {version: "v1", resource: "secrets"}, namespaced: true}
+    "selfservice.krateo.io/v1alpha1/ChildPlatformProfile":
+      gvr: {group: selfservice.krateo.io, version: v1alpha1, resource: childplatformprofiles}
+      namespaced: false
     "showback.krateo.io/v1alpha1/MeterDefinition":
       gvr: {group: showback.krateo.io, version: v1alpha1, resource: meterdefinitions}
       namespaced: false
   objects:
     - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
+    - apiVersion: selfservice.krateo.io/v1alpha1
+      kind: ChildPlatformProfile
+      metadata: {name: default}
+      spec: {childAccess: {enabled: true}}
     - apiVersion: showback.krateo.io/v1alpha1
       kind: MeterDefinition
       metadata: {name: repos}
@@ -130,18 +137,6 @@ tests:
           value:
             - {kind: ServiceAccount, name: cmp-usage-collector, namespace: krateo-system}
       - equal: {path: roleRef.name, value: dev-child-access}
-
-  - it: names the collector ServiceAccount from a value
-    template: templates/child-access.yaml
-    documentSelector: {path: kind, value: RoleBinding}
-    set:
-      childAccess.collector.serviceAccount.name: other-collector
-      childAccess.collector.serviceAccount.namespace: other-ns
-    asserts:
-      - equal:
-          path: subjects
-          value:
-            - {kind: ServiceAccount, name: other-collector, namespace: other-ns}
 
   - it: renders no tenant-facing grant (only one Role and one RoleBinding, both for the collector)
     template: templates/child-access.yaml

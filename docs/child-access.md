@@ -29,10 +29,13 @@ status:
     observedAt: <RFC3339>
 ```
 
-Off by default: `childAccess.enabled: false` renders nothing, and the chart is byte-identical to a render without the
-feature (`chart/tests/child_access_off_test.yaml` holds snapshots recorded before the feature). It is **platform-owned**
-(set in the blueprint release's `values.yaml`, refused on a SelfserviceKrateo CR), like `logShipper`: a tenant must not be
-able to switch the identity off, point the Secret's reader at another ServiceAccount, or widen the role.
+Off by default. The switch and the rotation period are a platform setting, never a composition value: they are read at render from the
+cluster-scoped `ChildPlatformProfile` named `default` (`selfservice.krateo.io/v1alpha1`), `.spec.childAccess.enabled` (bool) and
+`.spec.childAccess.rotationDays` (int, default 90). With no profile, or no `childAccess` in it, or `enabled` not true, nothing is rendered
+and the chart is byte-identical to a render without the feature (`chart/tests/child_access_off_test.yaml` holds snapshots recorded before the
+feature). Optional keys of the same object, defaulted when absent: `rotationEpoch` (0), `collectorServiceAccount` (`{name, namespace}`,
+default `cmp-usage-collector` in `krateo-system`), `pluralOverrides`. The chart's values and its schema carry none of it, so a tenant
+cannot switch the identity off, point the Secret's reader at another ServiceAccount or widen the role.
 
 ## The ClusterRole
 
@@ -48,7 +51,7 @@ reaches the role at the composition's next render.
 
 A `MeterDefinition` names a kind and an RBAC rule names a resource, and the chart cannot ask the child's API for the
 mapping, so it applies the Kubernetes default plural (lower case; `es` after s, x, z, ch, sh; `ies` after a consonant and
-y; `s` otherwise). A kind whose plural differs goes in `childAccess.pluralOverrides` (`"<group>/<Kind>": "<plural>"`).
+y; `s` otherwise). A kind whose plural differs goes in the profile's `childAccess.pluralOverrides` (`"<group>/<Kind>": "<plural>"`).
 
 ## How the token reaches the parent
 
@@ -66,7 +69,7 @@ no Secret and no `status.childAccess`.
 
 ## Rotation
 
-`childAccess.rotation.days` (default 90) is the age at which the credential is rotated; `childAccess.rotation.epoch` (default
+`rotationDays` (default 90) is the age at which the credential is rotated; `rotationEpoch` (default
 0) rotates it at once when raised. The generation, the time it last changed and the epoch it was computed for are kept in the
 state ConfigMap `<instance>-child-access-state` (no secret material). On a rotation the generation steps, which names a new
 child token Secret (`showback-reader-token-<generation>`); vcluster deletes the old one when it leaves the init manifests,
@@ -76,14 +79,14 @@ generation's credential has been installed in the parent Secret, not before. No 
 ## Who may read the parent Secret
 
 A Role in the composition's namespace with `get` on that one Secret by `resourceNames`, bound to the ServiceAccount named by
-`childAccess.collector.serviceAccount` (default `cmp-usage-collector` in `krateo-system`). The chart grants the tenant
+`collectorServiceAccount` (default `cmp-usage-collector` in `krateo-system`). The chart grants the tenant
 roles nothing; the tenant roles (`tenant-access`) hold no Secret verb in a host namespace. The same holds for the synced copy
 of the child's token Secret, which sits in the same namespace.
 
 ## status.childAccess
 
 The status is projected the way `status.childPlatform` is (`docs/child-composition-status.md`): the CompositionDefinition's
-`apiRef` RESTAction, `selfservice-status`, gains a stage `childAccess` (only when its own `childAccess.enabled` is on) that
+`apiRef` RESTAction, `selfservice-status`, gains a stage `childAccess` (only when that chart's own `childAccess.enabled` is on; it is a platform chart, not a composition) that
 reads the state ConfigMap by label in the composition's namespace and yields the object above only once a credential has been
 installed; the installer declares one `statusDataTemplate` entry for it, beside the others (the CompositionDefinition is the
 installer's, not this chart's):

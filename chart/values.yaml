@@ -48,25 +48,6 @@ etcdSnapshots:
 logShipper:
   compositionVersion: v0-1-43
 
-# Child access (docs/child-access.md). On, each child gets a read-only identity (showback-reader) and the parent a
-# kubeconfig Secret for it, published as status.childAccess on the composition. Off (default): nothing is rendered,
-# the chart is byte-identical to a render without the feature. Platform-owned: a CR that sets it is refused.
-childAccess:
-  enabled: false
-  rotation:
-    # The child's token Secret and the parent Secret are re-created every <days> days.
-    days: 90
-    # Raise it to rotate at once: a changed epoch is a rotation.
-    epoch: 0
-  # The only principal that may read the parent Secret (a Role with resourceNames, bound to it).
-  collector:
-    serviceAccount:
-      name: cmp-usage-collector
-      namespace: krateo-system
-  # kind -> resource plural for a MeterDefinition kind whose plural is not the Kubernetes default.
-  # Key "<group>/<Kind>", value the plural, for example "example.io/Mesh": "meshes".
-  pluralOverrides: {}
-
 # Default OpenStack instantiation scope (identity | full). The child admin picks
 # the final scope in their own portal when installing OpenStack.
 openstackScope: identity

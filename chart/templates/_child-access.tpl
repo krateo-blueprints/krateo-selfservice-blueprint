@@ -19,6 +19,20 @@ and writes the kubeconfig Secret from it.
 */}}
 
 {{/*
+The platform's child access settings, as JSON: (include "selfservice-krateo.childAccessConfig" .) | fromJson. They are the platform's, never
+the composition's: they come from the cluster-scoped ChildPlatformProfile named default (selfservice.krateo.io/v1alpha1),
+.spec.childAccess. With no profile, or no childAccess in it, or enabled not true, the feature is off. Only enabled and rotationDays are
+required of the profile; the others are optional and default as shown (rotationEpoch 0, collectorServiceAccount cmp-usage-collector in
+krateo-system, pluralOverrides empty).
+*/}}
+{{- define "selfservice-krateo.childAccessConfig" -}}
+{{- $p := lookup "selfservice.krateo.io/v1alpha1" "ChildPlatformProfile" "" "default" | default dict -}}
+{{- $ca := (($p.spec | default dict).childAccess | default dict) -}}
+{{- $sa := $ca.collectorServiceAccount | default dict -}}
+{{- dict "enabled" (eq (toString $ca.enabled) "true") "days" (int ($ca.rotationDays | default 90)) "epoch" (int ($ca.rotationEpoch | default 0)) "saName" ($sa.name | default "cmp-usage-collector") "saNamespace" ($sa.namespace | default "krateo-system") "pluralOverrides" ($ca.pluralOverrides | default dict) | toJson -}}
+{{- end -}}
+
+{{/*
 The rotation and identity state, as JSON: (include "selfservice-krateo.childAccessState" .) | fromJson.
   generation   names the child's token Secret (showback-reader-token-<generation>); a new one is a new
                Secret, and vcluster deletes the old one when it leaves the init manifests, which also
@@ -29,9 +43,9 @@ It reads the state ConfigMap this release wrote, so it is stable between renders
 render, or a CI render with no cluster) the generation is 1.
 */}}
 {{- define "selfservice-krateo.childAccessState" -}}
-{{- $ca := .Values.childAccess -}}
-{{- $days := int (($ca.rotation | default dict).days | default 90) -}}
-{{- $epoch := int (($ca.rotation | default dict).epoch | default 0) -}}
+{{- $ca := include "selfservice-krateo.childAccessConfig" . | fromJson -}}
+{{- $days := int $ca.days -}}
+{{- $epoch := int $ca.epoch -}}
 {{- $cluster := include "selfservice-krateo.clusterName" . -}}
 {{- $now := dateInZone "2006-01-02T15:04:05Z" now "UTC" -}}
 {{- $gen := 1 -}}
@@ -61,13 +75,13 @@ render, or a CI render with no cluster) the generation is 1.
 The kind -> resource plural the reader role needs. A MeterDefinition names a kind, an RBAC rule names a
 resource, and the chart cannot ask the child's API for the mapping, so it applies the Kubernetes default
 (lower case; es after s, x, z, ch, sh; ies after a consonant and y; s otherwise). A kind whose plural
-differs is listed in childAccess.pluralOverrides as "<group>/<Kind>": "<plural>".
+differs is listed in the profile's childAccess.pluralOverrides as "<group>/<Kind>": "<plural>".
 */}}
 {{- define "selfservice-krateo.childAccessPlural" -}}
 {{- $root := index . 0 -}}
 {{- $group := index . 1 -}}
 {{- $kind := index . 2 -}}
-{{- $over := ($root.Values.childAccess.pluralOverrides | default dict) -}}
+{{- $over := ((include "selfservice-krateo.childAccessConfig" $root | fromJson).pluralOverrides) -}}
 {{- $l := lower $kind -}}
 {{- if hasKey $over (printf "%s/%s" $group $kind) -}}
 {{- index $over (printf "%s/%s" $group $kind) -}}
