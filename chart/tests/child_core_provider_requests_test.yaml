@@ -49,3 +49,32 @@ tests:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
           pattern: "(?m)^        pages:\n          workers: 8\n          resources:\n            requests:\n              memory: 512Mi\n            limits:\n              memory: 1Gi\n"
+
+  - it: renders one override per pool, in sorted name order, each with the shape of the pages block
+    profile:
+      childKrateo.coreProvider.cdcPool.observability.workers: 4
+      childKrateo.coreProvider.cdcPool.observability.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.observability.limits.memory: 512Mi
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^      overrides:\n        observability:\n          workers: 4\n          resources:\n            requests:\n              memory: 256Mi\n            limits:\n              memory: 512Mi\n        pages:\n          workers: 16\n          resources:\n            requests:\n              memory: 832Mi\n            limits:\n              memory: 1344Mi\ncomponentValues:"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?s)^core-provider:.*\ncore-provider:"
+
+  - it: refuses a pool name that is not a DNS label, rather than rendering it into YAML
+    profile:
+      childKrateo.coreProvider.cdcPool.Bad_Name.workers: 4
+      childKrateo.coreProvider.cdcPool.Bad_Name.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.Bad_Name.limits.memory: 512Mi
+    asserts:
+      - failedTemplate: {errorPattern: "is not a pool name"}
+
+  - it: refuses a pool with no workers
+    profile:
+      childKrateo.coreProvider.cdcPool.observability.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.observability.limits.memory: 512Mi
+    asserts:
+      - failedTemplate: {errorPattern: "cdcPool.observability.workers is required"}

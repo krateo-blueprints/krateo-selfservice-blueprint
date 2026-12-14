@@ -262,14 +262,25 @@ GONE under vcluster's syncer.
 {{/* The child core-provider's CPU requests (childKrateo.coreProvider.*, platform-owned): the controller and the chart inspector.
      Installer 0.3.786+ declares spec.core-provider.resources and .chartInspector.resources; core-provider is a dependency of the
      installer, so these sit at the top level of the values, not under componentValues. Requests.cpu only: memory and limits keep
-     the chart defaults. The "pages" CDC pool (childKrateo.coreProvider.cdcPool.pages) merges into the same core-provider key:
+     the chart defaults. The CDC pools (childKrateo.coreProvider.cdcPool.<name>, "pages" shipped) merge into the same core-provider key:
      a second one would silently drop one of the two. */}}
 {{- $coreProviderCPU := ((($ck.coreProvider | default dict).requests | default dict).cpu | default "250m") -}}
 {{- $inspectorCPU := (((($ck.coreProvider | default dict).chartInspector | default dict).requests | default dict).cpu | default "250m") -}}
-{{- $pages := (($ck.coreProvider | default dict).cdcPool | default dict).pages | default dict -}}
-{{- $pagesWorkers := int ($pages.workers | default 16) -}}
-{{- $pagesMemReq := (($pages.requests | default dict).memory | default "832Mi") -}}
-{{- $pagesMemLim := (($pages.limits | default dict).memory | default "1344Mi") -}}
+{{/* Every pool named in childKrateo.coreProvider.cdcPool (a map keyed by pool name) is sized under core-provider.cdc.pool.overrides.<name>, in
+     sorted name order (range over a map is sorted). The profile's schema and CRD bound the name (a DNS label of at most 54 characters) and
+     require all three values per pool; the checks below keep a hand-made object that bypassed them from rendering broken YAML. */}}
+{{- $cdcPools := (($ck.coreProvider | default dict).cdcPool | default dict) -}}
+{{- $cdcOverrides := " {}" -}}
+{{- range $poolName, $pool := $cdcPools -}}
+{{-   if eq $cdcOverrides " {}" -}}{{- $cdcOverrides = "" -}}{{- end -}}
+{{-   if or (gt (len $poolName) 54) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $poolName)) -}}
+{{-     fail (printf "childKrateo.coreProvider.cdcPool: %q is not a pool name (a DNS label of at most 54 characters)" $poolName) -}}
+{{-   end -}}
+{{-   $poolWorkers := int (required (printf "childKrateo.coreProvider.cdcPool.%s.workers is required" $poolName) $pool.workers) -}}
+{{-   $poolMemReq := required (printf "childKrateo.coreProvider.cdcPool.%s.requests.memory is required" $poolName) (($pool.requests | default dict).memory) -}}
+{{-   $poolMemLim := required (printf "childKrateo.coreProvider.cdcPool.%s.limits.memory is required" $poolName) (($pool.limits | default dict).memory) -}}
+{{-   $cdcOverrides = printf "%s\n        %s:\n          workers: %d\n          resources:\n            requests:\n              memory: %s\n            limits:\n              memory: %s" $cdcOverrides $poolName $poolWorkers $poolMemReq $poolMemLim -}}
+{{- end -}}
 {{/* Step-up gating in the child (childKrateo.gatedActions). ON by default. Off renders the explicit node
      gatedActions: {enabled: false}, never nothing: the child installer's self-bootstrap applies componentValues as an
      RFC-7386 merge patch (installer chart/templates/self-bootstrap.yaml, `--type merge --patch-file components-patch.json`),
@@ -444,14 +455,7 @@ core-provider:
         cpu: %s
   cdc:
     pool:
-      overrides:
-        pages:
-          workers: %d
-          resources:
-            requests:
-              memory: %s
-            limits:
-              memory: %s
+      overrides:%s
 componentValues:
   # Child mode (see the components entry above). The installer's schema prunes an undeclared
   # key silently, so the keys here must all be declared there.
@@ -499,7 +503,7 @@ componentValues:
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   $rolloutComponents
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
-  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $pagesWorkers $pagesMemReq $pagesMemLim
+  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides
   $telemetryGatewayValues
   $snowplowCPU
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
