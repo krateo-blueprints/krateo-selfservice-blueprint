@@ -13,6 +13,16 @@
   that create with sqlite is refused, create with etcd is accepted, an update of an existing sqlite instance is accepted, and
   etcd to sqlite is refused. See docs/configuration.md.
 
+- The child CDC pool sizing generalises from `pages` alone to any pool name. In the `child-platform-profile` values,
+  `childKrateo.coreProvider.cdcPool` is a map keyed by pool name, each entry `{workers, requests.memory, limits.memory}` (the
+  field names `pages` already used; `pages` keeps its values), and `selfservice-krateo` renders `core-provider.cdc.pool.overrides.<name>`
+  for every entry, sorted by name. With only `pages` set the child installer values are byte-identical to before (checked by render diff
+  in the default, agents-on and overridden-pages shapes). The pool name is a DNS label of at most 54 characters and all three values
+  are required per pool (before, a partial `pages` fell back to the chart's defaults; the shipped profile and the CRD both carry all three).
+  A CRD cannot carry `propertyNames`, so the values schema keeps it for helm and the generated profile CRD drops it and carries the same
+  check as a CEL rule on the map (with `maxProperties: 16`); the per-pool object stays a closed `additionalProperties` schema, which the
+  CRD keeps (it prunes an unknown field, as before). Pool membership is still the child installer's pins. See docs/configuration.md.
+
 - **BREAKING (behaviour for child admins)** Step-up gated actions are ON in every tenant child platform: `childKrateo.gatedActions.enabled`
   defaults to `true` in the `child-platform-profile` values (the product owner's decision). A child admin now needs step-up (MFA) to perform
   the 13 gated actions that enforce (the two admission-object entries stay `[Audit, Warn]`); ServiceAccounts are unaffected. Turning it off

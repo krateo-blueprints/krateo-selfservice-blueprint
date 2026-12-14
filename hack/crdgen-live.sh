@@ -361,6 +361,20 @@ refuse_profile "an unknown node mode" 's["childKrateo"]["nodes"]["mode"] = "Nons
 refuse_profile "gated global mode Warn then Audit" 's["childKrateo"]["gatedActions"]["validationActions"] = ["Warn", "Audit"]' "validationActions"
 refuse_profile "gated entry mode Warn then Audit" 's["childKrateo"]["gatedActions"]["actions"][0]["validationActions"] = ["Warn", "Audit"]' "validationActions"
 refuse_profile "an unpinned settle image" 's["childKrateo"]["agents"]["kagentSettle"]["image"] = "docker.io/alpine/k8s:latest"' "latest"
+# The CDC pool sizing is a map keyed by pool name. A CRD cannot carry propertyNames, so a CEL rule on the map carries the name check:
+# a second well-named pool is admitted, a badly named one (upper case, underscore, 55 characters) is refused with the rule's message,
+# and a pool without its memory limit is refused by `required`.
+python3 -I - "$WORK/profile-cr.yaml" "$WORK/profile-pool-ok.json" <<'P'
+import json, sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); pools = d["spec"]["childKrateo"]["coreProvider"]["cdcPool"]
+pools["observability"] = {"workers": 4, "requests": {"memory": "256Mi"}, "limits": {"memory": "512Mi"}}
+json.dump(d, open(sys.argv[2], "w"))
+P
+kubectl apply --dry-run=server -f "$WORK/profile-pool-ok.json" >/dev/null || die "a profile with a second, well-named CDC pool was refused"
+echo "admitted: a second CDC pool named observability"
+refuse_profile "a CDC pool named Bad_Name" 'p = s["childKrateo"]["coreProvider"]["cdcPool"]; p["Bad_Name"] = dict(p["pages"])' "CDC pool name"
+refuse_profile "a 55-character CDC pool name" 'p = s["childKrateo"]["coreProvider"]["cdcPool"]; p["a" * 55] = dict(p["pages"])' "CDC pool name"
+refuse_profile "a CDC pool with no memory limit" 'p = s["childKrateo"]["coreProvider"]["cdcPool"]; p["observability"] = {"workers": 4, "requests": {"memory": "256Mi"}, "limits": {}}' "memory"
 
 # The blueprint reads it: with the profile in the cluster, `helm template --dry-run=server` (lookups answered by the API server)
 # renders the chart; with it deleted the same render fails with the profile message. Every other lookup is empty here, as on a
