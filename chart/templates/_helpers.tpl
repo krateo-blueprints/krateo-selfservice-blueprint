@@ -661,3 +661,32 @@ Needs a child installer that stamps helm.sh/resource-policy: keep on appended re
 {{-   end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The ClickHouse source filter for a non-empty list of validated cost sources ({serviceName, scopeName}). Sources are
+grouped by scope in order of first appearance. One scope renders "ServiceName IN (...) AND ScopeName = '...'", several are
+ORed in parentheses. Values are escaped (backslash, then quote) on top of the caller's validation.
+*/}}
+{{- define "selfservice-krateo.costSourceFilter" -}}
+{{- $scopes := list -}}
+{{- $byScope := dict -}}
+{{- range . -}}
+{{-   $scp := .scopeName -}}
+{{-   if not (hasKey $byScope $scp) -}}
+{{-     $scopes = append $scopes $scp -}}
+{{-     $_ := set $byScope $scp list -}}
+{{-   end -}}
+{{-   $_ := set $byScope $scp (append (index $byScope $scp) (printf "'%s'" (.serviceName | replace "\\" "\\\\" | replace "'" "''"))) -}}
+{{- end -}}
+{{- $groups := list -}}
+{{- range $scopes -}}
+{{-   $groups = append $groups (printf "ServiceName IN (%s) AND ScopeName = '%s'" (join ", " (index $byScope .)) (. | replace "\\" "\\\\" | replace "'" "''")) -}}
+{{- end -}}
+{{- if gt (len $groups) 1 -}}
+{{-   $wrapped := list -}}
+{{-   range $groups -}}{{- $wrapped = append $wrapped (printf "(%s)" .) -}}{{- end -}}
+{{- printf "(%s)" (join " OR " $wrapped) -}}
+{{- else -}}
+{{- first $groups -}}
+{{- end -}}
+{{- end -}}

@@ -117,47 +117,41 @@
 {{-     else -}}
 {{-       $sources = list (dict "serviceName" "krateo-gateway" "scopeName" "agentgateway.access") -}}
 {{-     end -}}
-{{/*    Validate, then group by scope in order of first appearance. One scope renders as the filter
-        always has ("ServiceName IN (...) AND ScopeName = '...'"); several are ORed in parentheses.
-        Each (serviceName, scopeName) pair is selected exactly once. Names and scopes are validated
-        and also escaped (backslash, then quote), so nothing can break out of the quoted string. */}}
-{{-     $scopes := list -}}
-{{-     $byScope := dict -}}
+{{/*    Validate every source. A source is {serviceName, scopeName, kind?}: kind is request (the
+        default: one row per call) or interval (one row per interval of a long-lived session, each
+        carrying its own interval's cost). A (serviceName, scopeName) pair is listed once. */}}
 {{-     $seen := dict -}}
+{{-     $byKind := dict "request" list "interval" list -}}
+{{-     $ordered := list -}}
 {{-     range $sources -}}
 {{-       if not (kindIs "map" .) -}}
 {{-         fail (printf "LLM budget alert cost source %v must be an object with serviceName and scopeName" .) -}}
 {{-       end -}}
 {{-       $svc := (.serviceName | default "" | toString) -}}
 {{-       $scp := (.scopeName | default "" | toString) -}}
+{{-       $kind := (.kind | default "request" | toString) -}}
 {{-       if not (regexMatch "^[a-z0-9-]{1,63}$" $svc) -}}
 {{-         fail (printf "LLM budget alert cost source serviceName %q must match ^[a-z0-9-]{1,63}$" $svc) -}}
 {{-       end -}}
 {{-       if not (regexMatch "^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$" $scp) -}}
 {{-         fail (printf "LLM budget alert cost source scopeName %q must match ^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$" $scp) -}}
 {{-       end -}}
+{{-       if not (has $kind (list "request" "interval")) -}}
+{{-         fail (printf "LLM budget alert cost source kind %q must be request or interval" $kind) -}}
+{{-       end -}}
 {{-       $id := printf "%s|%s" $svc $scp -}}
 {{-       if hasKey $seen $id -}}
 {{-         fail (printf "LLM budget alert cost source {serviceName: %s, scopeName: %s} is listed twice" $svc $scp) -}}
 {{-       end -}}
 {{-       $_ := set $seen $id true -}}
-{{-       if not (hasKey $byScope $scp) -}}
-{{-         $scopes = append $scopes $scp -}}
-{{-         $_ := set $byScope $scp list -}}
-{{-       end -}}
-{{-       $_ := set $byScope $scp (append (index $byScope $scp) (printf "'%s'" ($svc | replace "\\" "\\\\" | replace "'" "''"))) -}}
+{{-       $one := dict "serviceName" $svc "scopeName" $scp -}}
+{{-       $ordered = append $ordered $one -}}
+{{-       $_ := set $byKind $kind (append (index $byKind $kind) $one) -}}
 {{-     end -}}
-{{-     $groups := list -}}
-{{-     range $scopes -}}
-{{-       $groups = append $groups (printf "ServiceName IN (%s) AND ScopeName = '%s'" (join ", " (index $byScope .)) (. | replace "\\" "\\\\" | replace "'" "''")) -}}
-{{-     end -}}
-{{-     $source := first $groups -}}
-{{-     if gt (len $groups) 1 -}}
-{{-       $wrapped := list -}}
-{{-       range $groups -}}{{- $wrapped = append $wrapped (printf "(%s)" .) -}}{{- end -}}
-{{-       $source = printf "(%s)" (join " OR " $wrapped) -}}
-{{-     end -}}
-{{-     $rows := printf "%s AND LogAttributes['tenant'] = '%s'" $source $tenant }}
+{{-     $tenantFilter := printf " AND LogAttributes['tenant'] = '%s'" $tenant -}}
+{{/*    The budget sums cost_usd over every source, whatever its kind: an interval record carries its
+        own interval's cost. */}}
+{{-     $rows := printf "%s%s" (include "selfservice-krateo.costSourceFilter" $ordered) $tenantFilter }}
 
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
@@ -178,6 +172,14 @@ spec:
   thresholdType: above
   description: {{ printf "Tenant %s spent at least %s USD of LLM in a day (plan %s). Unpriced calls add nothing here: see llm-unpriced-%s." $tenant (toString $limit) $plan $tenant | quote }}
 ---
+{{-     $unpriced := " AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0" -}}
+{{/*    Unpriced calls. request sources: one row is one call, count rows (as it always was). interval
+        sources: a session writes one row per interval, so count DISTINCT sessions
+        (uniqExact(session_id)). The two counts are added by two alerts that each fire on the first
+        (threshold 1): the one below for the request sources and, only when there are interval
+        sources, llm-unpriced-sessions-<instanceName>. A config with request sources only renders
+        exactly the one alert it always did. */}}
+{{-     if index $byKind "request" }}
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
 metadata:
@@ -190,9 +192,33 @@ spec:
   displayName: {{ printf "Unpriced LLM calls of tenant %s" $tenant | quote }}
   description: {{ printf "Tenant %s made LLM calls the gateway could not price (cost_status not priced) in the last day, so llm-budget-%s under-reports its spend." $tenant $tenant | quote }}
   where: >-
-    {{ $rows }} AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0
+    {{ include "selfservice-krateo.costSourceFilter" (index $byKind "request") }}{{ $tenantFilter }}{{ $unpriced }}
   interval: 1d
   threshold: 1
   thresholdType: above
+{{-     end }}
+{{-     if index $byKind "interval" }}
+{{-       if index $byKind "request" }}
+---
+{{-       end }}
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: llm-unpriced-sessions-{{ $tenant }}
+  namespace: {{ $brokerNs }}
+  labels:
+    krateo.io/tenant: {{ $tenant | quote }}
+    llm.krateo.io/plan: {{ $plan | quote }}
+spec:
+  displayName: {{ printf "Unpriced LLM sessions of tenant %s" $tenant | quote }}
+  description: {{ printf "Tenant %s had LLM sessions (interval cost sources) with unpriced usage in the last day, counted once per session, so llm-budget-%s under-reports its spend." $tenant $tenant | quote }}
+  where: >-
+    {{ include "selfservice-krateo.costSourceFilter" (index $byKind "interval") }}{{ $tenantFilter }}{{ $unpriced }}
+  value: LogAttributes['session_id']
+  aggregation: uniqExact
+  interval: 1d
+  threshold: 1
+  thresholdType: above
+{{-     end }}
 {{-   end -}}
 {{- end -}}

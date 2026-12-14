@@ -9,7 +9,9 @@
   `{name, agentgateway.access}` and renders the same filter as before. Setting the old and the new in the same scope fails the
   render. The default is unchanged (`[{krateo-gateway, agentgateway.access}]`). The `gatewayServiceNames` value no longer
   defaults to `[krateo-gateway]` (the template default is the same), so that "set" can be told from "unset"; a duplicated name
-  in the deprecated list is now refused.
+  in the deprecated list is now refused. A source may carry `kind`: `request` (the default) or `interval` (one row per
+  interval of a session); unpriced interval sessions are counted distinct by `session_id` in a second alert,
+  `llm-unpriced-sessions-<instanceName>`, and request-only configs render as before.
 - The `llm-credit-state` ConfigMap written by trial-reaper is now a documented, tested public interface
   (docs/llm-credit-state-contract.md): name, namespace and key format, every field with its type, the complete `state` list
   (`active`, `suspended`), the consumer rule (only `active` serves; anything else, including an unknown value, is suspended),
