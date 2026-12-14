@@ -1,5 +1,5 @@
-# Step-up gating in the child (childKrateo.gatedActions). OFF by default, and then nothing it adds
-# renders: the other suites and their snapshots are the byte-identity proof. On, the child installer's
+# Step-up gating in the child (childKrateo.gatedActions). ON by default. Off renders the explicit node
+# gatedActions: {enabled: false} (a merge patch keeps an omitted key, so nothing would not switch an existing child off). On, the child installer's
 # componentValues carries gatedActions with the global validationActions [Deny] and the chart's 15 entries: 13 inherit it, the two admission entries carry [Audit, Warn].
 suite: child gated actions
 templates:
@@ -12,21 +12,43 @@ set:
   childAdmin.username: a
   childAdmin.password: not-a-credential
 tests:
-  - it: renders no gatedActions by default
+  - it: renders the 15 entries and enabled true by default, with no profile override
     documentSelector: {path: kind, value: Vcluster}
     asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?m)^    enabled: true\n    readerGroup: krateo:principal:human\n    validationActions:\n    - Deny\n"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(    - acr: gold.*){15}"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?s)(validationActions:.*){3}"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "gatedActions"
+          pattern: "(?s)(validationActions:.*){4}"
 
-  - it: renders nothing when set to false explicitly
+  - it: disabled renders the explicit off node and nothing else of gatedActions, never nothing
     profile:
       childKrateo.gatedActions.enabled: false
     documentSelector: {path: kind, value: Vcluster}
     asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?m)^  gatedActions:\n    enabled: false\n"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "gatedActions"
+          pattern: "enabled: true\n    readerGroup"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "readerGroup|capability|acr:|validationActions"
+
+  - it: PLANTED CONTROL, the off node is what the guard requires; a render of nothing would fail it (the default render has no off node)
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?m)^  gatedActions:\n    enabled: false\n"
 
   - it: renders the 15 entries, the global Deny, 13 entries with no mode of their own and the two admission entries at Audit, Warn
     profile:

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Validate the rendered componentValues.gatedActions node against the installer's declared node.
 
-usage: check-child-gated-actions-schema.py <installer-values.schema.json> <default.yaml> <noglobal.yaml>
+usage: check-child-gated-actions-schema.py <installer-values.schema.json> <default.yaml> <noglobal.yaml> <off.yaml>
 
-Files are `helm template` output with childKrateo.gatedActions.enabled: the default profile, and one with the global
-validationActions unset. Besides schema validity it asserts the enforcement contract of the parent platform: the global
+Files are `helm template` output: the default profile (gating on), one with the global validationActions unset, and one
+with childKrateo.gatedActions.enabled=false, whose node must be exactly {enabled: false} and valid for the installer
+schema (the installer merge-patches componentValues, so an omitted node would leave an existing child enforcing). Besides schema validity it asserts the enforcement contract of the parent platform: the global
 mode is [Deny] (absent in the second file, where the installer default [Deny] applies), there are 15 entries, the two
 admission-object entries (which the apiserver never evaluates admission policies against, so they cannot enforce) carry
 [Audit, Warn] and the other 13 carry no mode of their own and inherit. Controls: [Warn, Audit] and [Deny, Warn] on an entry
@@ -46,12 +47,16 @@ def contract(n, global_mode, label):
     return bad
 
 
+def off_ok(n):
+    return n == {"enabled": False}
+
+
 def main():
     schema = json.load(open(sys.argv[1]))
     sub = schema["properties"]["componentValues"]["properties"]["gatedActions"]
     jsonschema.Draft7Validator.check_schema(sub)
     v = jsonschema.Draft7Validator(sub)
-    default_path, noglobal_path = sys.argv[2:4]
+    default_path, noglobal_path, off_path = sys.argv[2:5]
     bad = 0
     for path, global_mode in ((default_path, ["Deny"]), (noglobal_path, None)):
         n = node(path)
@@ -64,6 +69,21 @@ def main():
             print(f"::error::{m}")
         bad += len(viol)
         print(f"{path}: {len(n['actions'])} entries, global {global_mode}, {len(errs)} schema violations, {len(viol)} contract violations")
+    # off: the explicit node, valid alone for the installer's schema
+    off = node(off_path)
+    errs = list(v.iter_errors(off))
+    for e in errs:
+        print(f"::error::{off_path}: {e.message[:300]}")
+    bad += len(errs)
+    if not off_ok(off):
+        print(f"::error::{off_path}: off node is {off!r}, want {{'enabled': False}}")
+        bad += 1
+    print(f"{off_path}: off node {off!r}, {len(errs)} schema violations")
+    # planted controls: a "render nothing" off ({} or the on node) must fail the off contract
+    for ctl in ({}, {"enabled": True}, copy.deepcopy(node(default_path))):
+        if off_ok(ctl):
+            print(f"::error::control: off node {str(ctl)[:60]!r} passed the off contract")
+            bad += 1
     for control in (["Warn", "Audit"], ["Deny", "Warn"]):
         n = copy.deepcopy(node(default_path))
         n["actions"][0]["validationActions"] = control
