@@ -89,8 +89,8 @@ for ns in tenant-acme tenant-globex tenant-none tenant-prefixonly; do echo "  $n
 [ "$(cmdata tenant-none)" = '{"allowanceUsd":"","metered":"false","reason":"","state":"active","suspendedUntil":"","windowEnd":""}' ] || die "a tenant with no entry: $(cmdata tenant-none)"
 [ "$(cmdata tenant-prefixonly)" = "$(cmdata tenant-none)" ] || die "the prefix-only tenant differs from an unmetered one"
 ok "acme (suspended, trial_exhausted, 7.5) and globex (active, 40, window end) hold only their own entry; a tenant without an entry is metered=false, active"
-if cmdata tenant-acme | grep -q '2026-12-12\|40'; then die "acme's ConfigMap carries globex's values"; fi
-if cmdata tenant-globex | grep -q 'trial_exhausted\|7.5\|suspended'; then die "globex's ConfigMap carries acme's values"; fi
+if cmdata tenant-acme | grep -q '2026-12-12\|"40"'; then die "acme's ConfigMap carries globex's values"; fi
+if cmdata tenant-globex | grep -q '"trial_exhausted"\|"7.5"\|"suspended"'; then die "globex's ConfigMap carries acme's values"; fi
 ok "no tenant's ConfigMap carries another tenant's value"
 K -n other get cm tenant-credit >/dev/null 2>&1 && die "a non-tenant namespace got tenant-credit"
 K get ns tenant-ghost >/dev/null 2>&1 && die "the key of a namespace that does not exist created a namespace"
