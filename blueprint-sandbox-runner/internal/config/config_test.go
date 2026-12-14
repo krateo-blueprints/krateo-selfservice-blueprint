@@ -58,7 +58,7 @@ func TestLoadRefuses(t *testing.T) {
 		{"uppercase digest", "CHART_DIGEST", "sha256:" + strings.Repeat("A", 64), "CHART_DIGEST is malformed"},
 		{"collector digest missing", "COLLECTOR_DIGEST", "", "COLLECTOR_DIGEST is not set"},
 		{"collector by tag", "COLLECTOR_DIGEST", "0.1.48", "COLLECTOR_DIGEST is malformed"},
-		{"http chart url", "CHART_URL", "https://ghcr.io/x/y", "CHART_URL must be oci://"},
+		{"plain http chart url", "CHART_URL", "http://ghcr.io/x/y", "CHART_URL must be oci://"},
 		{"chart url without path", "CHART_URL", "oci://ghcr.io", "CHART_URL must be oci://"},
 		{"chart url with query", "CHART_URL", "oci://ghcr.io/x/y?a=b", "CHART_URL must be oci://"},
 		{"chart url with userinfo", "CHART_URL", "oci://u:p@ghcr.io/x/y", "CHART_URL must be oci://"},
@@ -137,5 +137,44 @@ func TestContractVersion(t *testing.T) {
 		if _, err = load(env); err == nil || !strings.Contains(err.Error(), "CONTRACT_VERSION must be v2 or empty") {
 			t.Errorf("%q: %v", bad, err)
 		}
+	}
+}
+
+func TestPinShapes(t *testing.T) {
+	good := map[string]string{
+		"oci://ghcr.io/krateo-blueprints/charts/web": ShapeOCI,
+		"https://charts.example.com/web":             ShapeRepo,
+		"https://charts.example.com:8443/a/b/web":    ShapeRepo,
+	}
+	for u, want := range good {
+		env := goodEnv()
+		env["CHART_URL"] = u
+		c, err := load(env)
+		if err != nil || Shape(c.ChartURL) != want || ChartName(c.ChartURL) != "web" {
+			t.Errorf("%s: %v %q", u, err, Shape(u))
+		}
+	}
+	if b, err := RepoBase("https://charts.example.com:8443/a/b/web"); err != nil || b != "https://charts.example.com:8443/a/b" {
+		t.Errorf("base %q %v", b, err)
+	}
+	if b, err := RepoBase("https://charts.example.com/web"); err != nil || b != "https://charts.example.com" {
+		t.Errorf("base %q %v", b, err)
+	}
+	for _, u := range []string{"http://charts.example.com/web", "https://charts.example.com", "https://charts.example.com/", "https://u:p@charts.example.com/web",
+		"https://charts.example.com/web?x=1", "https://charts.example.com/a/../web", "ftp://h/web", "charts.example.com/web"} {
+		env := goodEnv()
+		env["CHART_URL"] = u
+		if _, err := load(env); err == nil || !strings.Contains(err.Error(), "CHART_URL must be") {
+			t.Errorf("%s was accepted: %v", u, err)
+		}
+		if Shape(u) != "" {
+			t.Errorf("%s has shape %q", u, Shape(u))
+		}
+	}
+	// The collector stays OCI only.
+	env := goodEnv()
+	env["COLLECTOR_CHART"] = "https://charts.example.com/otel"
+	if _, err := load(env); err == nil || !strings.Contains(err.Error(), "COLLECTOR_CHART must be oci://") {
+		t.Errorf("collector over https: %v", err)
 	}
 }

@@ -58,7 +58,7 @@ func run() int {
 	}
 	e := &runner.Env{
 		Cfg:        cfg,
-		Puller:     &pull.Fetcher{PlainHTTP: cfg.PlainHTTPRegistries},
+		Puller:     pull.Router{OCI: &pull.Fetcher{PlainHTTP: cfg.PlainHTTPRegistries}, Repo: &pull.RepoFetcher{}},
 		Cluster:    live,
 		Installer:  live.Installer(),
 		Ready:      checker,

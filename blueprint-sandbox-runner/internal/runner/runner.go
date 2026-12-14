@@ -149,7 +149,7 @@ func (e *Env) prepare(ctx context.Context, a prepareArgs, caps *chartutil.Capabi
 	if err != nil {
 		return nil, err
 	}
-	e.Log.Info("pulled", "chart", a.url, "version", a.version, "manifest", res.ManifestDigest, "layer", res.LayerDigest, "tag", res.TagResolvedTo)
+	e.Log.Info("pulled", "chart", a.url, "version", a.version, "manifest", res.ManifestDigest, "layer", res.LayerDigest, "archive", res.ArchiveDigest, "tag", res.TagResolvedTo)
 
 	c, err := chart.Load(res.Archive)
 	if err != nil {
@@ -458,7 +458,7 @@ func (e *Env) writeDescriptor(ctx context.Context, bp *prepared, probes []images
 	cfg := e.Cfg
 	d := descriptor.Descriptor{
 		Schema: descriptor.Schema, RunID: cfg.RunID, Blueprint: cfg.Blueprint,
-		Chart: descriptor.Chart{URL: cfg.ChartURL, Version: cfg.ChartVersion, Digest: cfg.ChartDigest,
+		Chart: descriptor.Chart{URL: cfg.ChartURL, Version: cfg.ChartVersion, Digest: cfg.ChartDigest, Shape: config.Shape(cfg.ChartURL), ArchiveDigest: bp.pull.ArchiveDigest,
 			PulledManifestDigest: bp.pull.ManifestDigest, LayerDigest: bp.pull.LayerDigest, TagResolvedTo: bp.pull.TagResolvedTo},
 		Collector: descriptor.Collector{Chart: cfg.CollectorChart, Version: cfg.CollectorVersion, Digest: cfg.CollectorDigest},
 		Values:    descriptor.Values{SandboxValuesPresent: bp.sandboxFile, MergedSha256: bp.values.Sha256},

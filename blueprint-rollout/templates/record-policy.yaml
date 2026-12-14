@@ -8,7 +8,17 @@ rollout guard and the child catalog trust `approved.*`.
 
 Keys (all strings):
   chart.url                              the pin's source; immutable
-  chart.version chart.digest             the version being submitted; mutable (a new version updates them)
+  chart.version chart.digest chart.archiveDigest
+                                         the version being submitted; mutable (a new version updates them). A chart pin has
+                                         one of two shapes, told by chart.url's scheme (rules 27 to 29):
+                                           oci://<host>/<path>/<chart>    OCI: chart.digest is the manifest digest,
+                                                                          sha256:<64 lowercase hex>; no chart.archiveDigest
+                                           https://<host>/<path>/<chart>  Helm repository: <host>/<path> is the repository
+                                                                          (its index.yaml), <chart> the chart's name;
+                                                                          chart.archiveDigest is the sha256 of the .tgz,
+                                                                          sha256:<64 lowercase hex> (index.yaml renders bare
+                                                                          hex; it is written with the prefix and lowercase);
+                                                                          no chart.digest. http:// is never accepted
   chart.metering                         adapter | host (absent means host): the chart's declared metering mode
                                          (Chart.yaml annotation krateo.io/metering), written by the registrar with the
                                          other chart.* keys; a record without it is host; treated exactly like
@@ -58,7 +68,9 @@ Rules, in the order a violation is reported (the first wins):
   14  the requester is in approverGroups
   15  approved.by is the requester
   16  approved.by differs from chart.by (four-eyes: the approver did not submit the version approved)
-  17  approved.version = validated.version, approved.digest = validated.digest = chart.digest
+  17  approved.version = validated.version, approved.digest = validated.digest = the chart's pin digest (chart.digest for an
+      OCI pin, chart.archiveDigest for a Helm repository pin; the chain keys validated.digest, approved.digest and
+      <name>.tested-digest carry the pin digest of either shape)
   19  chart.metering and approved.metering, when present, are adapter or host
   20  approved.metering changes only together with an approval
   21  an approval carries the submission's metering: approved.metering = chart.metering (absent means host on both
@@ -72,6 +84,12 @@ Rules, in the order a violation is reported (the first wins):
       approved.digest = chart.digest. A later change to chart.usage is a new submission (rules 8 to 10) that leaves
       approved.usage as it was until a new approval, as for approved.metering
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
+  27  chart.url is oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (never http://)
+  28  the pin is not a mix: an https:// url carries chart.archiveDigest and no chart.digest, an oci:// url the reverse
+  29  the pin's digest, chart.digest or chart.archiveDigest, is sha256:<64 lowercase hex>
+      Rules 27 to 29 are checked on CREATE and when chart.url, chart.digest or chart.archiveDigest changes, so a record
+      written before them is not refused for an unrelated update; rule 7 keeps chart.url from changing, so for an existing
+      record only a new version's digest is checked.
   18  the sandbox test passed: rollout ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} has
       <name>.last-test Passed and <name>.tested-digest = approved.digest. When the record has opted in
       (contract.version v2), the approval also needs <name>.tested-contract = v2 in that ConfigMap: the sandbox
@@ -97,8 +115,12 @@ templates/approver-rbac.yaml, and Kyverno's admission controller needs `get` on 
 unbounded counts, then the bounds on each entry (split at "},{": a comma is not in any allowed unit character) */ -}}
 {{- $usageEntry := `\{"name":"[a-z0-9._-]+","unit":"[A-Za-z0-9._/%{}-]+","kind":"(gauge|capacity|counter)"\}` }}
 {{- $usageRe := printf `^\[%s(,%s)*\]$` $usageEntry $usageEntry }}
+{{- /* The two pin shapes (rules 27 to 29). */ -}}
+{{- $ociUrlRe := `^oci://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)+$` }}
+{{- $repoUrlRe := `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$` }}
+{{- $pinDigestRe := `^sha256:[0-9a-f]{64}$` }}
 {{- $usagePiece := `^\{?"name":"[a-z0-9._-]{1,128}","unit":"[A-Za-z0-9._/%{}-]{1,32}","kind":"(gauge|capacity|counter)"\}?$` }}
-{{- $all := concat (list "chart.version" "chart.digest" "chart.by" "chart.at" "chart.metering" "chart.usage" "approved.metering" "approved.usage" "contract.version") $regKeys $valKeys $appKeys }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.archiveDigest" "chart.by" "chart.at" "chart.metering" "chart.usage" "approved.metering" "approved.usage" "contract.version") $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -177,6 +199,26 @@ spec:
         {{ $k | quote }}: {{ $k | quote }} in variables.newData ? string(variables.newData[{{ $k | quote }}]) : "",
 {{- end }}
         })
+    # The pin: its shape by the url's scheme, and the digest that shape carries.
+    - name: pinShape
+      expression: >-
+        variables.new["chart.url"].startsWith("oci://") ? "oci" : variables.new["chart.url"].startsWith("https://") ? "repo" : ""
+    - name: pin
+      expression: >-
+        variables.pinShape == "repo" ? variables.new["chart.archiveDigest"] : variables.new["chart.digest"]
+    - name: pinTouched
+      expression: >-
+        variables.isCreate || ["chart.url","chart.digest","chart.archiveDigest"].exists(k, variables.old[k] != variables.new[k])
+    - name: pinUrlOk
+      expression: >-
+        variables.pinShape == "oci" ? variables.new["chart.url"].matches({{ $ociUrlRe | quote }})
+        : variables.pinShape == "repo" ? variables.new["chart.url"].matches({{ $repoUrlRe | quote }}) : false
+    - name: pinMixed
+      expression: >-
+        (variables.pinShape == "repo" && variables.new["chart.digest"] != "") || (variables.pinShape == "oci" && variables.new["chart.archiveDigest"] != "")
+    - name: pinDigestOk
+      expression: >-
+        variables.pin.matches({{ $pinDigestRe | quote }})
     - name: usageShape
       expression: >-
         {{ $usageRe | quote }}
@@ -218,7 +260,7 @@ spec:
         {{ $regKeys | toJson }}.exists(k, variables.old[k] != variables.new[k])
     - name: verChanged
       expression: >-
-        ["chart.version","chart.digest"].exists(k, variables.old[k] != variables.new[k])
+        ["chart.version","chart.digest","chart.archiveDigest"].exists(k, variables.old[k] != variables.new[k])
         || (variables.old["chart.metering"] == "" ? "host" : variables.old["chart.metering"])
         != (variables.new["chart.metering"] == "" ? "host" : variables.new["chart.metering"])
         || variables.old["chart.usage"] != variables.new["chart.usage"]
@@ -327,12 +369,18 @@ spec:
         + (variables.appChanged && !variables.appMissing && (variables.new["chart.by"] == "" || variables.new["approved.by"] == variables.new["chart.by"])
         ? ["16\u0001blueprint-rollout: " + variables.name + ": a version must be approved by a second admin, not the one who submitted it."] : [])
         + (variables.appChanged && !variables.appMissing
-        && !(variables.new["approved.version"] == variables.new["validated.version"] && variables.new["approved.digest"] == variables.new["validated.digest"] && variables.new["validated.digest"] == variables.new["chart.digest"])
+        && !(variables.new["approved.version"] == variables.new["validated.version"] && variables.new["approved.digest"] == variables.new["validated.digest"] && variables.new["validated.digest"] == variables.pin)
         ? ["17\u0001blueprint-rollout: " + variables.name + ": the approved version and digest must be the validated ones, and the validated digest must be the record's chart digest."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.tested
         ? ["18\u0001blueprint-rollout: " + variables.name + ": the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required)."] : [])
         + (variables.appChanged && !variables.appMissing && variables.tested && !variables.contractTested
         ? ["18\u0001blueprint-rollout: " + variables.name + ": this blueprint has opted in to the blueprint contract (contract.version v2) and the sandbox test did not prove it for this digest (tested-contract v2 is required)."] : [])
+        + (variables.pinTouched && !variables.pinUrlOk
+        ? ["27\u0001blueprint-rollout: " + variables.name + ": chart.url must be oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (a Helm repository URL and the chart's name); plain http:// is not accepted."] : [])
+        + (variables.pinTouched && variables.pinUrlOk && variables.pinMixed
+        ? ["28\u0001blueprint-rollout: " + variables.name + ": an oci:// chart is pinned by chart.digest (the manifest digest) and an https:// chart by chart.archiveDigest (the sha256 of its .tgz); the two are never mixed."] : [])
+        + (variables.pinTouched && variables.pinUrlOk && !variables.pinMixed && !variables.pinDigestOk
+        ? ["29\u0001blueprint-rollout: " + variables.name + ": the chart's pin digest (chart.digest for oci://, chart.archiveDigest for https://) must be sha256: followed by 64 lowercase hex characters."] : [])
         + (variables.contractBad
         ? ["26\u0001blueprint-rollout: " + variables.name + ": contract.version must be v2, or absent for a blueprint that has not opted in."] : [])
         ).sort()

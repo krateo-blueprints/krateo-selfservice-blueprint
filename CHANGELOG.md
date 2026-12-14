@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Blueprint onboarding accepts non-OCI Helm-repository charts pinned by their `.tgz` digest**, alongside OCI charts (product decision).
+  A chart pin is one of two shapes told by the scheme of `chart.url`: `oci://host/path/chart` pinned by `chart.digest` (the manifest
+  digest, unchanged), or `https://host/path/chart` (the repository URL plus the chart's name) pinned by the new record key
+  `chart.archiveDigest`, the sha256 of the `.tgz`; both render `sha256:<64 lowercase hex>` (the index's bare hex is written with
+  the prefix, lowercased). `blueprint-rollout`'s record guard gains rules 27 to 29 (url shape, never `http://`; no mix of the two shapes;
+  strict digest format), checked on CREATE and when the pin changes, so existing records are not refused for unrelated updates; a
+  new `chart.archiveDigest` is a new submission (rules 8 to 10) and `validated.digest`/`approved.digest`/`tested-digest` carry the pin
+  digest of either shape. `blueprint-sandbox` stamps the pin digest of either shape and refuses a record that carries both keys. The
+  runner (`blueprint-sandbox-runner`) fetches a repository chart anonymously: it reads `index.yaml`, requires the entry's digest to equal
+  the pin, downloads the `.tgz` (relative urls resolved, 64 MiB cap, 60 s timeout, https only) and verifies its sha256 against the pin
+  before anything is unpacked. Breaking-ish: the record guard now refuses a CREATE whose `chart.url` or digest is malformed
+  (previously unchecked there), so a registrar writing a short digest or `oci://host` without a chart path is refused. core-provider's
+  `spec.chart.archiveDigest` (core-provider#929) is the consumer; the child catalog still renders only `oci://` records. See
+  docs/blueprint-rollout.md "The chart pin".
+
 - **BREAKING (new instances)** New tenant children are etcd-only. `spec.datastore` must be `etcd` on create: a create with `sqlite`, or
   with no `datastore`, is refused. The SQLite (kine) store is measured to be chronically slow: writes to the kine table average 1.7 s,
   the control plane crashes when it loses its lease, and a SQLite child uses about 1.7 CPU cores more than the same child on etcd.
