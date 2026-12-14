@@ -70,7 +70,7 @@
                   },
                   "vcluster": {
                     "type": "object",
-                    "description": "The static loft/vcluster values spread onto the rendered Vcluster CR spec (see chart/values.yaml). Free-form: it maps 1:1 to the loft/vcluster chart values.",
+                    "description": "The static loft/vcluster values spread onto the rendered Vcluster CR spec (see child-platform-profile/values.yaml). Free-form: it maps 1:1 to the loft/vcluster chart values.",
                     "x-kubernetes-preserve-unknown-fields": true
                   },
                   "childKrateo": {

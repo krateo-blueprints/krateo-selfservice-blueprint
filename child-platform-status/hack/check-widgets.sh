@@ -17,7 +17,7 @@ pull() { # repository path, tag, destination directory
   curl -fsSL -H "Authorization: Bearer $tok" "https://ghcr.io/v2/$1/blobs/$digest" | tar -xz -C "$3"
 }
 
-inst="$(helm show values chart | python3 -I -c 'import sys,yaml;print(yaml.safe_load(sys.stdin)["childKrateo"]["installer"]["version"])')"
+inst="$(helm show values child-platform-profile | python3 -I -c 'import sys,yaml;print(yaml.safe_load(sys.stdin)["childKrateo"]["installer"]["version"])')"
 pull krateo-platformops/charts/installer "$inst" "$tmp/installer"
 fe="$(python3 -I -c 'import sys,yaml;print(next(c["version"] for c in yaml.safe_load(open(sys.argv[1]))["components"] if c["name"]=="frontend-crd"))' \
   "$tmp/installer/installer/files/component-pins.min.yaml")"

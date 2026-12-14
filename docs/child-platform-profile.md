@@ -1,3 +1,10 @@
+---
+type: Decision
+title: The ChildPlatformProfile (platform-wide child settings, outside the blueprint)
+description: Why platform features never belong to a blueprint, the child-platform-profile chart that ships the cluster-scoped ChildPlatformProfile, how selfservice-krateo reads it and fails without it, and which keys moved.
+tags: [platform, profile, selfservice, installer, schema]
+timestamp: 2026-12-14T00:00:00Z
+---
 # The ChildPlatformProfile
 
 Platform features never belong to a blueprint. A blueprint's values schema holds only what a tenant may set per
