@@ -61,6 +61,9 @@ tests:
             - apiGroups: [zendesk.ogen.krateo.io]
               resources: [zendeskrequestconfigurations]
               verbs: [get, list, watch]
+            - apiGroups: [audit.krateo.io]
+              resources: [auditrecords]
+              verbs: [get, list]
             - apiGroups: [composition.krateo.io]
               resources: [selfservicekrateoes]
               verbs: [create, update, patch, delete]
@@ -103,3 +106,13 @@ tests:
             apiGroups: [composition.krateo.io]
             resources: ["*"]
             verbs: [create, update, patch, delete]
+
+  - it: grants the controller read on auditrecords (get, list, no watch), as the tenant Role carries it
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [audit.krateo.io]
+            resources: [auditrecords]
+            verbs: [get, list]

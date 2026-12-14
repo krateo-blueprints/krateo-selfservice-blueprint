@@ -68,7 +68,7 @@ legacy tenant before the derived name can be claimed.
 | Object | Content |
 |---|---|
 | Namespace `tenant-<username-label>` | label `krateo.io/tenant=true`; label `krateo.io/tenant-user=<username>` when it fits (≤63); annotation `krateo.io/tenant-username=<username>` (the source of truth) |
-| Role `tenant-composition-role` | `role.rules` (composition.krateo.io read on every kind, templates.krateo.io read, and the service desk: create/read `zendeskrequests`, read `zendeskrequestconfigurations`), plus one rule that writes (create, update, patch, delete) `composition.krateo.io` only for the kinds in `tenantRole.compositionResources` (default `selfservicekrateoes`; see [Which composition kinds a tenant may launch](#which-composition-kinds-a-tenant-may-launch)) |
+| Role `tenant-composition-role` | `role.rules` (composition.krateo.io read on every kind, templates.krateo.io read, and the service desk: create/read `zendeskrequests`, read `zendeskrequestconfigurations`, and `get`, `list` on `auditrecords.audit.krateo.io`, see [Audit records](#audit-records)), plus one rule that writes (create, update, patch, delete) `composition.krateo.io` only for the kinds in `tenantRole.compositionResources` (default `selfservicekrateoes`; see [Which composition kinds a tenant may launch](#which-composition-kinds-a-tenant-may-launch)) |
 | RoleBinding `tenant-composition-rolebinding` | subject `User <exact username>` |
 | LimitRange `tenant-default-requests` | `limitRange.defaultRequest` |
 | ResourceQuota `tenant-quota` | `resourceQuota.hard` (requests only) |
@@ -107,6 +107,16 @@ outside its namespace, escaping the tenant quota and isolation.
   scan (`generateExisting`). The Role is rewritten in place (same UID), not recreated; `hack/migrate-from-legacy-e2e.sh`
   puts a tenant back on the old wildcard Role and checks it is narrowed that way. Until a tenant's next sign-in or
   scan, its Role still carries the old wildcard.
+
+### Audit records
+
+A tenant Role grants `get` and `list` on `auditrecords` in `audit.krateo.io`, in the tenant's own namespace only
+(a rule of `role.rules`, so Kyverno's background controller holds it too). **Why:** the platform's audit views read
+the audit store and include a namespace's rows if and only if the caller may `list auditrecords.audit.krateo.io` in
+that namespace (one access review per caller). Without the grant a tenant's "Recent changes" card is empty. The grant
+is read-only (no `watch`: the views query, they do not stream), and it is namespace-scoped, so a tenant sees no other
+namespace's rows. The migration e2e asserts it: yes in the tenant's namespace, no in another tenant's and in
+`krateo-system`.
 
 ### Base quota size
 

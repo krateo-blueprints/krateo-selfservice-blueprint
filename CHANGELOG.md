@@ -14,6 +14,12 @@
   ExternalSecret's namespace and a ClusterGenerator has no namespace restriction, so it would have copied the App's key into every
   tenant namespace. Add `git-provider-token` to the platform installer's pins, with the values in its README. See docs/configuration.md.
 
+- `tenant-onboarding`: the per-tenant Role now grants `get` and `list` on `auditrecords` in `audit.krateo.io`, in the tenant's own namespace
+  only (default `role.rules`; the Kyverno background controller is granted the same rule, as for every Role rule). The platform's audit
+  views include a namespace's rows only if the caller may list `auditrecords.audit.krateo.io` there, so without it a tenant's "Recent
+  changes" card is empty. Read-only, no `watch`. Existing tenants' Roles are rewritten in place on their next sign-in or background scan.
+  See docs/tenant-onboarding.md.
+
 - Fix: `child-platform-profile-crd` (0.2.136) shipped no `values.schema.json`, so core-provider's crdgen (which builds the composition CRD from
   the chart's root schema) could not register it as a CompositionDefinition and the platform installer refused it. The chart now ships the
   closed no-values schema (declaring only `global`, which Helm and core-provider inject). `hack/check-package-contents.sh` now requires the
