@@ -51,7 +51,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@da911869c0e7b4ce69978354e7902755297c5289 # main 2026-12-05
+    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@1a21d77e24c99acc51b42bcf8f252275e885cb65 # 3.10.5
     with:
       chart_version: ${{ needs.latest-release.outputs.version }}
       app_version: ${{ needs.latest-release.outputs.version }}
@@ -74,7 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           gate="$RUNNER_TEMP/chart-images.yaml"
-          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=da911869c0e7b4ce69978354e7902755297c5289" --jq .content | base64 -d > "$gate"
+          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=1a21d77e24c99acc51b42bcf8f252275e885cb65" --jq .content | base64 -d > "$gate"
           bash hack/gate-control.sh "$gate"
 
   lint-docs:
