@@ -339,19 +339,6 @@ jobs:
       - name: the declared Keystone image is the profile's and the render's (hack/check-declared-images.sh)
         run: bash hack/check-declared-images.sh
 
-      # Authoritative on pull requests. The platform-wide settings moved out of the blueprint into the ChildPlatformProfile, and the
-      # rendered child must not change: the chart before the move (the base branch), with its own values, against the chart now with the
-      # default profile stubbed, byte for byte, for the default, a realistic and a full set of tenant values. Planted controls must fail.
-      - name: render-diff against the base branch (hack/render-diff.sh)
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-          bash hack/render-diff.sh
-
-
       # Authoritative. tenant-onboarding's GeneratingPolicy, as rendered, against the kyverno CLI of
       # the Kyverno the platform runs (who is onboarded, what is generated, the ownership guard).
       - name: tenant-onboarding kyverno test

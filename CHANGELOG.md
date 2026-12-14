@@ -10,7 +10,7 @@
   `telemetryGateway`, `gatedActions`, `agents.registryPull.{repo,username}`, `agents.kagentSettle.image`, `serviceDesk.platform`,
   `ssoFederation.{chart,identityChart,keystoneImage}`) and the 26 `!has` platform-owned CEL rules are gone from its values and
   schema. The composition CRD and the portal form carry tenant inputs only. The rendered child is unchanged
-  (`hack/render-diff.sh`). See docs/child-platform-profile.md.
+  (proved byte for byte in #130). See docs/child-platform-profile.md.
 - **BREAKING** blueprint-rollout no longer has the image index feature: the `imageIndex` value (`prefix`, `tenantPrefix`,
   `writers`, `platformName`, `platformAnchor`, `platformAnchorRbac`), the `krateo-blueprint-image-index` policy, the anchor
   Role and RoleBinding, and the reservation of the platform index name by the record guard are removed. Nothing writes or
