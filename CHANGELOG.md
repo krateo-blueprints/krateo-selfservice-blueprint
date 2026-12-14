@@ -11,12 +11,11 @@
   read by `list.dashboard-trial` and by the frontend's Agentiko rail, `api.TENANT_CREDIT`) must read the credit state from showback `/v1/credit`
   instead of the `credit*` keys, until then a suspended tenant's "credit used up" row is not shown (the gateway still enforces the suspension: the
   key's `suspended` metadata is a parent Secret and is unchanged).
-- **Fix: a render can no longer replace an existing LLM client key.** When `<cluster>-llm-client` is not found, the render now fails closed if
+- **Fix: a render can no longer replace an existing LLM client key.** When `<cluster>-llm-client` is not found, an upgrade now fails closed if
   the gateway's hash Secret `<cluster>-llm-client-key` exists (a key was issued before: a lookup miss used to mint a fresh `randAlphaNum` key into
   the config, a roll, that the next render replaced with the old one, A, B, A), and on an upgrade it fails if the composition's own namespace
   cannot be read (lookups are not answering). With neither, agents are being enabled for the first time (an install, or an upgrade of a
-  composition that never had agents) and the key is generated once: that is the one legitimate change of the vcluster config. If a first install
-  failed part-way after writing the hash Secret, delete that Secret and the next render issues a key.
+  composition that never had agents) and the key is generated once: that is the one legitimate change of the vcluster config.
 - New CI check `hack/vcluster-config-determinism.sh`: renders the Vcluster spec with different `llm-credit-state` and other runtime objects and requires
   byte-identical output, with planted controls (a random value, the old credit view) that must differ and a detection arm (a spec field) that must change.
 

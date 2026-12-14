@@ -217,16 +217,18 @@ mutates .Values in place and is idempotent, so file render order does not matter
 {{/*    A render never replaces a key that exists. The key is part of the vcluster config (seeded into the child), so a key
         minted by a lookup miss would roll the child's control plane, and the next render would restore the old key (A, B,
         A). A missing key Secret is told apart by two independent facts, neither of which is helm's release phase:
-          - EVIDENCE a key was issued before: the parent's hash Secret <cluster>-llm-client-key (rendered by this same
-            release, in the broker namespace) exists. Then the missing <cluster>-llm-client is an anomaly: FAIL CLOSED.
+          - EVIDENCE a key was issued before: on an UPGRADE, the parent's hash Secret <cluster>-llm-client-key (rendered
+            by this same release, in the broker namespace) exists. Then the missing <cluster>-llm-client is an anomaly:
+            FAIL CLOSED. An install never fails on it: no child holds a key yet, so generating cannot desynchronise one
+            (this also lets a failed first install be retried).
           - SENTINEL that lookup works at all: the composition's own namespace is readable. On an upgrade it always
             exists, so if it is not seen the lookups are not answering: FAIL CLOSED, whatever else they said.
         Neither: agents are being enabled for the first time (an install, or an upgrade of a composition that never
         had agents), and the key is generated ONCE. That is the one legitimate change of the vcluster config; every
         later render finds the Secret and reuses it. */}}
 {{-     if not $key -}}
-{{-       if lookup "v1" "Secret" $brokerNs (printf "%s-llm-client-key" (include "selfservice-krateo.clusterName" .)) -}}
-{{-         fail (printf "refusing to generate a new LLM client key: the Secret %s/%s (key apiKey) is missing, but this composition was issued a key before (the gateway's hash Secret %s/%s-llm-client-key exists). A new key would be written into the vcluster config and restart the child's control plane while the child keeps the old one. If the lookup failed transiently, the next resync renders again. If the Secret was deleted, restore it with the key the child holds (the child's Secret %s in its own namespace has it); if the first install failed part-way and the child was never created, delete that hash Secret and the next render issues a key." .Release.Namespace $name $brokerNs (include "selfservice-krateo.clusterName" .) ($agents.keySecretName | default "llm-gateway-key")) -}}
+{{-       if and .Release.IsUpgrade (lookup "v1" "Secret" $brokerNs (printf "%s-llm-client-key" (include "selfservice-krateo.clusterName" .))) -}}
+{{-         fail (printf "refusing to generate a new LLM client key: the Secret %s/%s (key apiKey) is missing, but this composition was issued a key before (the gateway's hash Secret %s/%s-llm-client-key exists). A new key would be written into the vcluster config and restart the child's control plane while the child keeps the old one. If the lookup failed transiently, the next resync renders again. If the Secret was deleted, restore it with the key the child holds (the child's Secret %s in its own namespace has it)" .Release.Namespace $name $brokerNs (include "selfservice-krateo.clusterName" .) ($agents.keySecretName | default "llm-gateway-key")) -}}
 {{-       end -}}
 {{-       if and .Release.IsUpgrade (not (lookup "v1" "Namespace" "" .Release.Namespace)) -}}
 {{-         fail (printf "refusing to generate a new LLM client key: this is an upgrade and the namespace %s cannot be read, so lookups are not answering and a missing Secret %s proves nothing. The next resync renders again." .Release.Namespace $name) -}}
