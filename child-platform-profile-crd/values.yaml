@@ -1,0 +1,2 @@
+# This chart has no values: it ships only the ChildPlatformProfile CustomResourceDefinition.
+# The file exists because the platform installer refuses a chart without a values.yaml.
