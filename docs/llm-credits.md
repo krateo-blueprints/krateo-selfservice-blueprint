@@ -197,6 +197,11 @@ The amount spent is deliberately not copied: it changes on every reaper pass and
 spec, so it would re-apply the child's manifests every pass. A tenant with no entry in the state gets no
 ConfigMap unless it is a trial with an expiry. The ConfigMap is display-only.
 
+**Replacement route.** Pushing this view through the vcluster config re-rolls the child's control plane on every credit change. The state
+now also travels as data: the `trial-reaper` chart keeps `tenant-credit` in each tenant's host namespace and vcluster copies it to the child
+ConfigMap `krateo-system/tenant-credit` (keys `metered`, `state`, `reason`, `allowanceUsd`, `windowEnd`, `suspendedUntil`). See
+[trial-lifecycle](./trial-lifecycle.md), "Credit state in the child". The portal reads that object instead of the `credit*` keys above.
+
 The dashboard card is in the portal repository (krateo-platformops/portal): `helm/dashboard-page/templates/restaction.tenant-trial.yaml`
 (its jq filter currently returns only `expiresAt`, `warnFrom` and `plan`) and `helm/dashboard-page/templates/list.dashboard-trial.yaml`
 (the card). To show a 402 it must also read these keys and render a card for `creditState == "suspended"`

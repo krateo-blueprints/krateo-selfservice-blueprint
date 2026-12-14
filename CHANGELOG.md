@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Credit state reaches the child as data, not through the vcluster config.** New in `trial-reaper` (`creditSync.enabled`, default on, with `credits.enabled`; needs
+  Kyverno): the GeneratingPolicy `trial-reaper-credit-sync` keeps ConfigMap `tenant-credit` in every tenant host namespace (`krateo.io/tenant=true` or the `tenant-` prefix),
+  holding only that tenant's own entry of `llm-credit-state` (keys `metered`, `state`, `reason`, `allowanceUsd`, `windowEnd`, `suspendedUntil`, all strings, all always present;
+  an absent entry renders `metered: "false"`, `state: "active"`). New in `selfservice-krateo`: a STATIC `sync.fromHost.configMaps` mapping `/tenant-credit` -> `krateo-system/tenant-credit`,
+  so the child has the object and the vcluster config never depends on the credit state. The mapping adds a key to every child's vcluster config once, so each existing child's control plane
+  restarts once with this release. The `renders as before` snapshots carry the new key. The child's `tenant-trial` `credit*` keys are untouched here; their removal (and the portal reading `tenant-credit`)
+  is separate. Tests: kyverno CLI suites, helm-unittest, and the kind job `trial-reaper-credit-sync`. The kind job of `trial-reaper-credits` runs with `creditSync.enabled=false` (it has no Kyverno).
+  See docs/trial-lifecycle.md.
+
 - **BREAKING (new instances)** New tenant children are etcd-only. `spec.datastore` must be `etcd` on create: a create with `sqlite`, or
   with no `datastore`, is refused. The SQLite (kine) store is measured to be chronically slow: writes to the kine table average 1.7 s,
   the control plane crashes when it loses its lease, and a SQLite child uses about 1.7 CPU cores more than the same child on etcd.

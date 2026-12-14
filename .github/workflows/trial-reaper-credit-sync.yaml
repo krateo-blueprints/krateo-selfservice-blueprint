@@ -1,0 +1,36 @@
+name: trial-reaper-credit-sync
+
+# End-to-end test of the per-tenant credit sync on a throw-away kind cluster with the real Kyverno the platform runs (chart 3.9.2 = v1.19.2):
+# the GeneratingPolicy as rendered by the trial-reaper chart keeps ConfigMap tenant-credit in each tenant namespace, each holding only its own
+# entry of llm-credit-state, and the selfservice chart's vcluster config does not change when the state does. The cluster lives and dies
+# inside the script (trial-reaper/tests/kind/credit-sync.sh). The offline tests are in lint.yaml (helm unittest, kyverno CLI).
+on:
+  pull_request:
+    paths:
+      - "trial-reaper/**"
+      - "chart/templates/vcluster.yaml"
+      - "chart/templates/_helpers.tpl"
+      - "chart/templates/_profile.tpl"
+      - "chart/ci/**"
+      - "child-platform-profile/**"
+      - ".github/workflows/trial-reaper-credit-sync.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Credit sync on kind with Kyverno v1.19.2
+        run: bash trial-reaper/tests/kind/credit-sync.sh
