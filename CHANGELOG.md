@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Child installer 0.3.806 -> 0.3.822 (the parent installer tag, which children follow). The children's core-provider moves 2.13.172 ->
+  2.13.173, which fixes core-provider#900 (the cdc's CPU grows with process uptime; the pages pool measured 1.1 cores after about 39 h on
+  demo children), and, from installer 0.3.808, `access-requests-page` is emitted only with `features.identityLifecycle`, which children
+  do not run, so their pages pool stops failing every ~15 s on `namespaces "krateo-access-requests" not found`. No key this chart writes is
+  removed or retyped in the installer's schema. It ships with child gating, so each child restarts once.
+
 - **BREAKING (behaviour for child admins)** Step-up gated actions are ON in every tenant child platform: `childKrateo.gatedActions.enabled`
   defaults to `true` in the `child-platform-profile` values (the product owner's decision). A child admin now needs step-up (MFA) to perform
   the 13 gated actions that enforce (the two admission-object entries stay `[Audit, Warn]`); ServiceAccounts are unaffected. Turning it off
