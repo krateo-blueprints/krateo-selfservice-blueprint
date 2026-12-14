@@ -1,0 +1,49 @@
+# Every rendered Alert uses an aggregation the Alert CRD allows.
+suite: Every rendered Alert uses an aggregation the Alert CRD allows.
+# The enum below is spec.aggregation of the Alert CRD alerts.observability.krateo.io v1alpha1 (alert-provider), read
+# on a live cluster: avg|max|min|sum|p95|increase. An aggregation outside it is refused by the API server. It is
+# written once, as the anchor.
+allowedAggregation: &allowedAggregation "^(avg|max|min|sum|p95|increase)$"
+templates:
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        llm-budget-daily-usd-trial: "11"
+        llm-cost-sources: '[{"serviceName":"krateo-gateway","scopeName":"agentgateway.access"},{"serviceName":"krateo-llm-relay","scopeName":"krateo.llm.relay","kind":"interval"}]'
+tests:
+  - it: the budget alert (mixed config) aggregates within the CRD enum
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: spec.aggregation, pattern: *allowedAggregation}
+  - it: the unpriced alert (mixed config) sets no aggregation, or one within the enum
+    documentIndex: 1
+    asserts:
+      - notExists: {path: spec.aggregation}
+  - it: control - the enum refuses the aggregation that was once rendered
+    documentIndex: 0
+    asserts:
+      - notMatchRegex: {path: spec.aggregation, pattern: "^(uniqExact|count_distinct)$"}

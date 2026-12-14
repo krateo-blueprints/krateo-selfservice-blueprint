@@ -5,7 +5,7 @@
      holds no rights there, cannot edit or delete them.
 
      Source: the platform LLM broker's access log exported over OTLP, in ClickHouse otel_logs
-     (ServiceName in the gateway service names below, ScopeName 'agentgateway.access'). The rows are
+     (the cost sources below, by default the broker: ServiceName krateo-gateway, ScopeName 'agentgateway.access'). The rows are
      grouped by LogAttributes['tenant'], the client key's metadata.tenant, which is the instanceName
      (the key Secret <instanceName>-llm-client-key is named by it, so it is unique in the broker
      namespace). It is not keyed on LogAttributes['owner'] (the tenant USER): one user can run
@@ -35,11 +35,18 @@
      selfservice-krateo.plan, the same resolution that sets the gateway key's credit bucket, so
      the alert always matches the bucket the tenant is metered against.
 
-     The gateway service names are a list (default: 'krateo-gateway', the broker's service name). On a platform the list is the platform key
-     llm-gateway-service-names (comma-separated), else the default list: tenants author the CR and
-     must not be able to narrow their own budget alert. A standalone install reads
-     childKrateo.agents.budgetAlert.gatewayServiceNames; an empty list means the default. Every
-     name must match ^[a-z0-9-]{1,63}$, so nothing can break out of the quoted SQL string.
+     The cost sources are a list of {serviceName, scopeName} pairs: any emitter that writes the same
+     cost_usd / cost_status semantics to otel_logs is configuration, never a chart change. On a
+     platform the list is the selfservice-platform key llm-cost-sources (a JSON list), else the
+     default: tenants author the CR and must not be able to narrow their own budget alert. A
+     standalone install reads childKrateo.agents.budgetAlert.costSources; an empty list means unset.
+     The default is [{krateo-gateway, agentgateway.access}]. DEPRECATED: the llm-gateway-service-names
+     key and childKrateo.agents.budgetAlert.gatewayServiceNames; each name maps to
+     {name, agentgateway.access} and renders the filter it always did. Setting both the deprecated
+     and the new one in the same scope (platform or standalone) fails the render. Every serviceName
+     must match ^[a-z0-9-]{1,63}$ and every scopeName ^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$, the
+     list may not repeat a pair, and values are also SQL-escaped, so nothing can break out of the
+     quoted string.
 
      Needs alert-provider >= 0.2.51 (value + aggregation on log alerts). */}}
 {{- $agents := .Values.childKrateo.agents | default dict -}}
@@ -82,22 +89,70 @@
 {{-       fail (printf "%s/selfservice-platform llm-budget-daily-usd-%s must be greater than 0, got %q" $brokerNs $plan (toString $limit)) -}}
 {{-     end }}
 {{/*    The row filter shared by both alerts: the broker's access-log rows of this instance. */}}
-{{-     $names := list -}}
+{{-     $legacy := list -}}
+{{-     $listed := list -}}
+{{-     $setting := "" -}}
 {{-     if include "selfservice-krateo.onPlatform" . -}}
-{{-       $names = compact (splitList "," (include "selfservice-krateo.platformKey" (list $ $platform "llm-gateway-service-names"))) -}}
+{{-       $legacy = compact (splitList "," (include "selfservice-krateo.platformKey" (list $ $platform "llm-gateway-service-names"))) -}}
+{{-       $raw := include "selfservice-krateo.platformKey" (list $ $platform "llm-cost-sources") | trim -}}
+{{-       if $raw -}}{{- $listed = fromJsonArray $raw -}}{{- end -}}
+{{-       $setting = "the selfservice-platform keys llm-gateway-service-names and llm-cost-sources" -}}
 {{-     else -}}
-{{-       $names = (($agents.budgetAlert | default dict).gatewayServiceNames | default list) -}}
+{{-       $legacy = (($agents.budgetAlert | default dict).gatewayServiceNames | default list) -}}
+{{-       $listed = (($agents.budgetAlert | default dict).costSources | default list) -}}
+{{-       $setting = "childKrateo.agents.budgetAlert.gatewayServiceNames and costSources" -}}
 {{-     end -}}
-{{-     if not $names -}}{{- $names = list "krateo-gateway" -}}{{- end -}}
-{{-     $quoted := list -}}
-{{-     range $names -}}
-{{-       $n := toString . | trim -}}
-{{-       if not (regexMatch "^[a-z0-9-]{1,63}$" $n) -}}
-{{-         fail (printf "LLM budget alert gateway service name %q must match ^[a-z0-9-]{1,63}$" $n) -}}
+{{-     if and $legacy $listed -}}
+{{-       fail (printf "LLM budget alert: %s are both set. Set only the cost sources list (llm-cost-sources / costSources); the gateway service names are deprecated." $setting) -}}
+{{-     end -}}
+{{/*    The sources, each {serviceName, scopeName}. The deprecated names list maps every name to the
+        agentgateway.access scope; with neither set the default is the broker alone. */}}
+{{-     $sources := list -}}
+{{-     if $listed -}}
+{{-       $sources = $listed -}}
+{{-     else if $legacy -}}
+{{-       range $legacy -}}
+{{-         $sources = append $sources (dict "serviceName" (toString . | trim) "scopeName" "agentgateway.access") -}}
 {{-       end -}}
-{{-       $quoted = append $quoted (printf "'%s'" $n) -}}
+{{-     else -}}
+{{-       $sources = list (dict "serviceName" "krateo-gateway" "scopeName" "agentgateway.access") -}}
 {{-     end -}}
-{{-     $rows := printf "ServiceName IN (%s) AND ScopeName = 'agentgateway.access' AND LogAttributes['tenant'] = '%s'" (join ", " $quoted) $tenant }}
+{{/*    Validate every source. A source is {serviceName, scopeName, kind?}: kind is request (the
+        default: one row per call) or interval (one row per interval of a long-lived session, each
+        carrying its own interval's cost). A (serviceName, scopeName) pair is listed once. */}}
+{{-     $seen := dict -}}
+{{-     $byKind := dict "request" list "interval" list -}}
+{{-     $ordered := list -}}
+{{-     range $sources -}}
+{{-       if not (kindIs "map" .) -}}
+{{-         fail (printf "LLM budget alert cost source %v must be an object with serviceName and scopeName" .) -}}
+{{-       end -}}
+{{-       $svc := (.serviceName | default "" | toString) -}}
+{{-       $scp := (.scopeName | default "" | toString) -}}
+{{-       $kind := (.kind | default "request" | toString) -}}
+{{-       if not (regexMatch "^[a-z0-9-]{1,63}$" $svc) -}}
+{{-         fail (printf "LLM budget alert cost source serviceName %q must match ^[a-z0-9-]{1,63}$" $svc) -}}
+{{-       end -}}
+{{-       if not (regexMatch "^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$" $scp) -}}
+{{-         fail (printf "LLM budget alert cost source scopeName %q must match ^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$" $scp) -}}
+{{-       end -}}
+{{-       if not (has $kind (list "request" "interval")) -}}
+{{-         fail (printf "LLM budget alert cost source kind %q must be request or interval" $kind) -}}
+{{-       end -}}
+{{-       $id := printf "%s|%s" $svc $scp -}}
+{{-       if hasKey $seen $id -}}
+{{-         fail (printf "LLM budget alert cost source {serviceName: %s, scopeName: %s} is listed twice" $svc $scp) -}}
+{{-       end -}}
+{{-       $_ := set $seen $id true -}}
+{{-       $one := dict "serviceName" $svc "scopeName" $scp -}}
+{{-       $ordered = append $ordered $one -}}
+{{-       $_ := set $byKind $kind (append (index $byKind $kind) $one) -}}
+{{-     end -}}
+{{-     $tenantFilter := printf " AND LogAttributes['tenant'] = '%s'" $tenant -}}
+{{/*    The budget sums cost_usd over every source, whatever its kind: an interval record carries its
+        own interval's cost. */}}
+{{-     $rows := printf "%s%s" (include "selfservice-krateo.costSourceFilter" $ordered) $tenantFilter }}
+
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
 metadata:
@@ -117,6 +172,25 @@ spec:
   thresholdType: above
   description: {{ printf "Tenant %s spent at least %s USD of LLM in a day (plan %s). Unpriced calls add nothing here: see llm-unpriced-%s." $tenant (toString $limit) $plan $tenant | quote }}
 ---
+{{-     $unpriced := " AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0" -}}
+{{/*    Unpriced calls, ONE alert counting rows (the default aggregation). request sources: one row is
+        one call, every unpriced row counts. interval sources: a session writes one row per interval,
+        so only its first record (seq = '0') counts: each unpriced session is counted once, as the usage
+        writer counts it. A config with request sources only renders no seq term. */}}
+{{-     $reqPart := "" -}}
+{{-     $intPart := "" -}}
+{{-     if index $byKind "request" -}}
+{{-       $reqPart = printf "%s%s%s" (include "selfservice-krateo.costSourceFilter" (index $byKind "request")) $tenantFilter $unpriced -}}
+{{-     end -}}
+{{-     if index $byKind "interval" -}}
+{{-       $intPart = printf "%s%s%s AND LogAttributes['seq'] = '0'" (include "selfservice-krateo.costSourceFilter" (index $byKind "interval")) $tenantFilter $unpriced -}}
+{{-     end -}}
+{{-     $unpricedWhere := $reqPart -}}
+{{-     if and $reqPart $intPart -}}
+{{-       $unpricedWhere = printf "(%s) OR (%s)" $reqPart $intPart -}}
+{{-     else if $intPart -}}
+{{-       $unpricedWhere = $intPart -}}
+{{-     end }}
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
 metadata:
@@ -129,7 +203,7 @@ spec:
   displayName: {{ printf "Unpriced LLM calls of tenant %s" $tenant | quote }}
   description: {{ printf "Tenant %s made LLM calls the gateway could not price (cost_status not priced) in the last day, so llm-budget-%s under-reports its spend." $tenant $tenant | quote }}
   where: >-
-    {{ $rows }} AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0
+    {{ $unpricedWhere }}
   interval: 1d
   threshold: 1
   thresholdType: above

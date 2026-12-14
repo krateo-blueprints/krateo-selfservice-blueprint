@@ -1,0 +1,37 @@
+# Cost sources invalid: quote in scopeName.
+suite: Cost sources invalid - quote in scopeName.
+templates:
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        llm-budget-daily-usd-trial: "11"
+        llm-cost-sources: '[{"serviceName":"a","scopeName":"x'' OR 1=1 --"}]'
+tests:
+  - it: quote in scopeName
+    asserts:
+      - failedTemplate:
+          errorPattern: "scopeName .* must match"

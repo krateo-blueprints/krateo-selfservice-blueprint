@@ -1,0 +1,45 @@
+# Cost sources, standalone - childKrateo.agents.budgetAlert.costSources.
+suite: Cost sources, standalone - childKrateo.agents.budgetAlert.costSources.
+templates:
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.parentBrokerNamespace: broker
+  childKrateo.agents.budgetAlert.costSources:
+    - {serviceName: krateo-gateway, scopeName: agentgateway.access}
+    - {serviceName: krateo-llm-relay, scopeName: krateo.llm.relay}
+    - {serviceName: second-gw, scopeName: agentgateway.access}
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: broker}
+      data:
+        llm-budget-daily-usd-trial: "11"
+tests:
+  - it: sources are grouped by scope, in order of first appearance (budget alert)
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.where, value: "((ServiceName IN ('krateo-gateway', 'second-gw') AND ScopeName = 'agentgateway.access') OR (ServiceName IN ('krateo-llm-relay') AND ScopeName = 'krateo.llm.relay')) AND LogAttributes['tenant'] = 'acme' AND LogAttributes['cost_status'] = 'priced'"}
+  - it: sources are grouped by scope, in order of first appearance (unpriced alert)
+    documentIndex: 1
+    asserts:
+      - equal: {path: spec.where, value: "((ServiceName IN ('krateo-gateway', 'second-gw') AND ScopeName = 'agentgateway.access') OR (ServiceName IN ('krateo-llm-relay') AND ScopeName = 'krateo.llm.relay')) AND LogAttributes['tenant'] = 'acme' AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0"}
