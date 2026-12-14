@@ -32,11 +32,69 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "cpu"}
 
-  - it: refuses an unknown pool name
+  - it: accepts a second CDC pool beside pages
     set:
-      childKrateo.coreProvider.cdcPool.other.workers: 4
+      childKrateo.coreProvider.cdcPool.observability.workers: 4
+      childKrateo.coreProvider.cdcPool.observability.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.observability.limits.memory: 512Mi
     asserts:
-      - failedTemplate: {errorPattern: "other"}
+      - isKind: {of: ChildPlatformProfile}
+      - equal: {path: spec.childKrateo.coreProvider.cdcPool.pages.workers, value: 16}
+      - equal: {path: spec.childKrateo.coreProvider.cdcPool.observability.workers, value: 4}
+
+  - it: refuses a pool name that is not a DNS label (upper case)
+    set:
+      childKrateo.coreProvider.cdcPool.Bad.workers: 4
+      childKrateo.coreProvider.cdcPool.Bad.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.Bad.limits.memory: 512Mi
+    asserts:
+      - failedTemplate: {errorPattern: "Bad"}
+
+  - it: refuses a pool name with an underscore
+    set:
+      childKrateo.coreProvider.cdcPool.my_pool.workers: 4
+      childKrateo.coreProvider.cdcPool.my_pool.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.my_pool.limits.memory: 512Mi
+    asserts:
+      - failedTemplate: {errorPattern: "my_pool"}
+
+  - it: refuses a pool name of 55 characters
+    set:
+      childKrateo.coreProvider.cdcPool.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.workers: 4
+      childKrateo.coreProvider.cdcPool.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.limits.memory: 512Mi
+    asserts:
+      - failedTemplate: {errorPattern: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+
+  - it: accepts a pool name of exactly 54 characters
+    set:
+      childKrateo.coreProvider.cdcPool.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.workers: 4
+      childKrateo.coreProvider.cdcPool.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.limits.memory: 512Mi
+    asserts:
+      - isKind: {of: ChildPlatformProfile}
+
+  - it: refuses an unknown field on a pool
+    set:
+      childKrateo.coreProvider.cdcPool.observability.workers: 4
+      childKrateo.coreProvider.cdcPool.observability.requests.memory: 256Mi
+      childKrateo.coreProvider.cdcPool.observability.limits.memory: 512Mi
+      childKrateo.coreProvider.cdcPool.observability.priority: 1
+    asserts:
+      - failedTemplate: {errorPattern: "priority"}
+
+  - it: refuses a pool without its memory limit
+    set:
+      childKrateo.coreProvider.cdcPool.observability.workers: 4
+      childKrateo.coreProvider.cdcPool.observability.requests.memory: 256Mi
+    asserts:
+      - failedTemplate: {errorPattern: "limits"}
+
+  - it: refuses zero workers on a pool
+    set:
+      childKrateo.coreProvider.cdcPool.pages.workers: 0
+    asserts:
+      - failedTemplate: {errorPattern: "workers"}
 
   - it: refuses a validationActions outside the three modes, global and per entry
     set:
