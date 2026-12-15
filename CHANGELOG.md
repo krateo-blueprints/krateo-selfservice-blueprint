@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The per-tenant Alerts `llm-budget-<tenant>` and `llm-unpriced-<tenant>` carry `spec.severity` (alert-provider 0.2.94 or later): `Medium` and `Low`. An incident they open copies it. Rendered by the chart, no new value and no schema change (tenants author the CR and do not pick it).
+
 - **Credit state reaches the child as data, not through the vcluster config.** New in `trial-reaper` (`creditSync.enabled`, default on, with `credits.enabled`; needs
   Kyverno): the GeneratingPolicy `trial-reaper-credit-sync` keeps ConfigMap `tenant-credit` in every tenant host namespace (`krateo.io/tenant=true` or the `tenant-` prefix),
   holding only that tenant's own entry of `llm-credit-state` (keys `metered`, `state`, `reason`, `allowanceUsd`, `windowEnd`, `suspendedUntil`, all strings, all always present;
