@@ -484,6 +484,11 @@ renders the Vcluster as before:
         podSecurityStandard: baseline
       sync:
         fromHost:
+          configMaps:
+            enabled: true
+            mappings:
+              byName:
+                /tenant-credit: krateo-system/tenant-credit
           nodes:
             enabled: false
         toHost:
