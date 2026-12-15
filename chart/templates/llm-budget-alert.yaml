@@ -170,6 +170,8 @@ spec:
   interval: 1d
   threshold: {{ $limit }}
   thresholdType: above
+  {{- /* spec.severity (alert-provider >= 0.2.94), copied to the incident the alert opens. Medium: a tenant over its daily budget needs attention within a day. Set here, not by a CR value: tenants author the CR and must not pick the severity of the platform's alert on them. */}}
+  severity: Medium
   description: {{ printf "Tenant %s spent at least %s USD of LLM in a day (plan %s). Unpriced calls add nothing here: see llm-unpriced-%s." $tenant (toString $limit) $plan $tenant | quote }}
 ---
 {{-     $unpriced := " AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0" -}}
@@ -216,5 +218,7 @@ spec:
   interval: 1d
   threshold: 1
   thresholdType: above
+  {{- /* Low: calls the gateway could not price under-report spend; hygiene, nothing is lost. */}}
+  severity: Low
 {{-   end -}}
 {{- end -}}
