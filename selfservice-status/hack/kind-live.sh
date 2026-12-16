@@ -29,10 +29,10 @@
 #      then one NotReady, then Ready again, with ready:true only when all three are Ready.
 #
 # Needs kind, kubectl, helm, docker, jq, yq (mikefarah v4), curl and openssl on PATH.
-# Env: KIND_NODE_IMAGE (default kindest/node:v1.36.4).
+# Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.36.4, pinned by digest).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-kindest/node:v1.36.4}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
 cluster="child-ready-e2e-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 pids=()

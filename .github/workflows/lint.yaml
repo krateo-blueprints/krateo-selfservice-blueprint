@@ -23,6 +23,23 @@ jobs:
       contents: read
     uses: krateo-blueprints/charts/.github/workflows/pinned-uses.yaml@70095ab05f1c5dc6c8dd39d0b1fdbbc7382a841c # 1.4.3
 
+  # Docker Hub's anonymous pull limit answers 429 on shared runner IPs. Every image CI pulls is written as
+  # mirror.gcr.io/<hub path>:<tag>@sha256:<digest> (Google's public mirror, the digest Docker Hub serves for the tag), which also
+  # covers images that containerd inside a kind node pulls. This job refuses a bare or docker.io reference. The chart-images
+  # job below is a reusable workflow of krateo-platformops/.github and is not covered here.
+  hub-images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: No Docker Hub reference in CI
+        run: |
+          python3 .github/scripts/check-hub-images.py --self-test
+          python3 .github/scripts/check-hub-images.py
+
   # The release image gate, at pull-request time. release-oci runs this same reusable workflow (chart-images.yaml,
   # same SHA) just before it publishes, so a chart that cannot render with its default values, or that references an
   # image that does not exist, used to be found only after the tag was pushed. chart_version is the latest release
@@ -51,7 +68,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@1a21d77e24c99acc51b42bcf8f252275e885cb65 # 3.10.5
+    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@8057cfba7e08f3cd13063be6c7775b69a44f9b17 # main 2026-12-16
     with:
       chart_version: ${{ needs.latest-release.outputs.version }}
       app_version: ${{ needs.latest-release.outputs.version }}
@@ -74,7 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           gate="$RUNNER_TEMP/chart-images.yaml"
-          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=1a21d77e24c99acc51b42bcf8f252275e885cb65" --jq .content | base64 -d > "$gate"
+          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=8057cfba7e08f3cd13063be6c7775b69a44f9b17" --jq .content | base64 -d > "$gate"
           bash hack/gate-control.sh "$gate"
 
   # Every published chart renders with a bare `helm template` from its own default values (hack/check-default-render.sh).
@@ -126,6 +143,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: blueprint-sandbox live run (hack/kind-l1.sh)
         run: |
@@ -151,6 +169,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: Guard scope and outage live run (blueprint-rollout/hack/kind-scope.sh)
         run: |
@@ -176,6 +195,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: Tenant isolation live run (tenant-access/hack/kind-live.sh)
         run: bash tenant-access/hack/kind-live.sh
@@ -191,7 +211,7 @@ jobs:
       contents: read
     env:
       FIXTURE_SHA: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
-      CLICKHOUSE_IMAGE: clickhouse/clickhouse-server:26.10.3.7
+      CLICKHOUSE_IMAGE: mirror.gcr.io/clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce
       # A local repository name: the stand-in is loaded into kind, never pulled or pushed.
       STANDIN_REPO: bpsbx-runner-standin
     steps:
@@ -210,6 +230,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: Build the stand-in runner image (not pushed)
         run: |

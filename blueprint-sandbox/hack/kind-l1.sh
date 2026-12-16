@@ -94,7 +94,7 @@ kyverno_ready() {
   out=$(policy_probe INVALID); contains "$out" "denied the request" "the same probe with an invalid policy is refused by Kyverno's webhook (it validates, it does not just answer)"
 }
 step "0. The cluster and what is installed (no local build: charts from the registry and this tree)"
-kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+kind create cluster --name "$NAME" --kubeconfig "$KC" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
 [ "$(k config current-context)" = "$CTX" ] && pass "context $CTX, kubeconfig $KC" || fail "context"
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2 (app $(k -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://'))" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }

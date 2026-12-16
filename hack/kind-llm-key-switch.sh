@@ -7,7 +7,7 @@
 # covered here: see the pull request.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-kindest/node:v1.36.4}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
 cluster="llmswitch-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"; ns=tenant-vc; name=vc; cns=krateo-system
 cleanup() { kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
@@ -68,7 +68,7 @@ metadata: {name: probe}
 spec:
   containers:
     - name: kubectl
-      image: alpine/k8s:1.36.5
+      image: mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
       command: [sleep, "7200"]
       volumeMounts: [{name: kc, mountPath: /kc, readOnly: true}]
   volumes:
@@ -96,7 +96,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: c
-          image: busybox:1.37
+          image: mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
           command: [sh, -c, "while true; do sleep 5; done"]
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           $envblk
