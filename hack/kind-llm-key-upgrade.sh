@@ -225,6 +225,9 @@ PY2
 )" = 0 ] || die "while the child API answered there were samples with neither the old nor the new Secret"
 pass "STEP 6: old name gone, new name present (timings above)"
 
+echo "the syncer's own log of the order (the child API is down while the control plane restarts, so the samples above can only see the state after it):"
+K -n "$ns" logs "$name-0" --timestamps 2>&1 | grep -E "delete non existing init object|llm-client-credential|llm-gateway-key|got [0-9]+ objs to be applied|[Aa]pplied.*manifests" | sed 's/^/GAPLOG /' | cut -c1-260 | head -30 || true
+
 echo "STEP 7: consumers on the old name during and after the gap"
 [ "$(C -n "$cns" get pod -l app=consumer-env -o jsonpath='{.items[0].metadata.uid}')" = "$envpod0" ] || echo "NOTE: the env consumer pod was replaced during the upgrade"
 echo "GAP consumer-env pod phase after the old Secret was deleted: $(C -n "$cns" get pod -l app=consumer-env -o jsonpath='{.items[0].status.phase}')"
