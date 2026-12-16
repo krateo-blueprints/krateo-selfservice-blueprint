@@ -164,7 +164,7 @@ for i in $(seq 1 60); do got="$(CT get nodes -o jsonpath='{range .items[*]}{.met
 echo "trusted child nodes: [$got]"
 [ "$got" = "$A " ] || die "trusted child must list EXACTLY worker A ($A), got [$got]"
 pass "trusted child lists exactly worker A: [$got]"
-case "$got" in *"$B"*) die "decoy node $B visible in trusted child";; esac
+for n in $got; do [ "$n" != "$B" ] || die "decoy node $B visible in trusted child"; done
 pass "decoy worker B ($B, label krateo.io/trusted-tenant=$decoy) is absent from the trusted child"
 if CT get nodes -l "krateo.io/trusted-tenant=$decoy" -o name | grep -q .; then die "a node labelled $decoy is visible in the trusted child"; fi
 pass "no node labelled krateo.io/trusted-tenant=$decoy is visible in the trusted child"
@@ -198,7 +198,7 @@ for kv in "krateo.io/trusted-tenant" $WORKER_A_LABELS; do
   case "$nlabels" in *"\"$k\""*) die "label key $k is visible on a node in the normal child";; esac
   pass "label key $k is NOT visible on any node in the normal child"
 done
-case "$nn" in *"$A"*) die "worker A ($A, the trusted pool) is visible in the normal child";; esac
+for n in $nn; do [ "$n" != "$A" ] || die "worker A ($A, the trusted pool) is visible in the normal child"; done   # exact match: "$A" is a prefix of "$B"
 pass "the trusted pool's worker A ($A) is not among the normal child's nodes"
 
 echo "STEP 7: privileged pod, TRUSTED child"
