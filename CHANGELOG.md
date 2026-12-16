@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The chart declares itself an outcome for the Marketplace.** `chart/Chart.yaml` now carries `krateo.io/kind: outcome`, `krateo.io/category: environment`
+  (was `application`, which is outside the closed vocabulary) and `krateo.io/requires-crd: vclusters.composition.krateo.io`, the CRD of the Vcluster the
+  chart renders. `krateo.io/creates` is not authored: the release stamps it from the render. The description still says the child carries the OpenStack
+  catalog, which a default render confirms (an `openstack` registerOnly entry), so it is unchanged.
 - **Fix: an unknown key in an LLM cost source now fails the render.** The platform `llm-cost-sources` list was checked value by value, so a misspelled
   key such as `"knd":"interval"` was ignored and the source was treated as kind `request`, and the unpriced-usage alert then judged a session source
   wrongly. A source may now carry only `serviceName`, `scopeName` and `kind`; the message names the unknown key and the allowed ones. The standalone
