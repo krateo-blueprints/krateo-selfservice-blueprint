@@ -228,7 +228,7 @@ step "10. An upgrade from the previous chart: the annotation the policy fills su
 #  - DEFECT_REF: the negative control. It must be a version KNOWN to contain the defect (the chart rendered krateo.io/lb-addresses as "",
 #    so each Helm upgrade reset the live value through its three-way merge). It is pinned on purpose and never follows the base branch:
 #    the base branch has the fix, so a control that ran against it could never show the defect. It must stay a version from before
-#    commit $FIX_COMMIT; the guard below fails the run if it ever contains that commit.
+#    commit c4293432; the guard below fails the run if it ever contains that commit.
 #  - UPGRADE_FROM: the chart before this change (CI: the base branch of a pull request, else the previous commit). This is the real
 #    upgrade under test: previous chart -> this branch.
 DEFECT_REF=${DEFECT_REF:-0.2.145}
