@@ -591,6 +591,20 @@ jobs:
             echo "::error::the packaged fixture-invalid-defaults contains ci/ or .helmignore"; exit 1
           fi
 
+      # Authoritative. The two sandbox-values fixtures must lint strictly, render at their defaults and ship their
+      # sandbox-values.yaml in the package (the oversize one is over the runner's 64 KiB cap on purpose; the Go test in
+      # blueprint-sandbox-runner proves each is refused for the right reason).
+      - name: sandbox-values fixture charts (render, and package sandbox-values.yaml)
+        run: |
+          set -euo pipefail
+          for c in fixture-sandbox-values-oversize fixture-sandbox-values-not-a-map; do
+            helm lint --strict "$c"
+            helm template fixture "$c" | grep -qx 'kind: ConfigMap'
+            pkg="$(mktemp -d)"
+            helm package "$c" -d "$pkg" --version 0.0.0 > /dev/null
+            tar tzf "$pkg"/"$c"-*.tgz | grep -qx "$c/sandbox-values.yaml" || { echo "::error::the packaged $c lost sandbox-values.yaml"; exit 1; }
+          done
+
       # Authoritative. The four contract-fixture charts are what the sandbox's live test and a demo verification install:
       # a conforming blueprint, one whose descriptor breaks the contract (no ticketing queue), one that never becomes Ready,
       # and an adapter-metered one that sends its declared metrics. Each must lint strictly; the descriptor of the first two
