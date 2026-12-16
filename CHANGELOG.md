@@ -7,6 +7,8 @@
   wrongly. A source may now carry only `serviceName`, `scopeName` and `kind`; the message names the unknown key and the allowed ones. The standalone
   `childKrateo.agents.budgetAlert.costSources` already closes its items in `values.schema.json` (`additionalProperties: false`), so it is unchanged.
   Tests: `llm_budget_cost_sources_unknown_key`, `llm_budget_cost_sources_known_keys`.
+- **LLM client key rotation, per tenant, declarative.** A platform admin steps the host-namespace annotation `krateo.io/llm-key-rotation` through `overlap`, `switch`, `done` (docs/llm-key-rotation.md). `overlap` adds a Password generator and ExternalSecret (External Secrets, `refreshInterval: "0"`) that make the next key in the tenant's host namespace, and a SECOND accepted-hash Secret (`<cluster>-llm-client-key-b`) with the same tenant, owner and plan metadata; `switch` puts the new key in the host Secret the child is synced from, with no config change; `done` stops rendering the old hash. A hash is never replaced in place; a skipped or reversed phase, a missing or changed next key and a hash that does not match the host key all fail the render, and no render ever generates a key. Nothing changes for a tenant that is never rotated.
+
 - CI: the generator pin for the live CRD check (`hack/crdgen/core-provider.version`) moves 2.13.175 -> 2.13.177, the core-provider the installer chart pins. No chart change.
 
 - **Security fix: the tenant's raw LLM client key is no longer written into the Vcluster spec.** It used to be appended as a Secret to
