@@ -802,6 +802,7 @@ renders the edge as before:
           port: 5000
           targetPort: 5000
       selector:
+        app.kubernetes.io/component: api
         app.kubernetes.io/name: keystone
         vcluster.loft.sh/managed-by: dev
       type: ClusterIP
@@ -848,6 +849,7 @@ renders the edge as before:
           port: 80
           targetPort: 80
       selector:
+        app.kubernetes.io/component: server
         app.kubernetes.io/name: horizon
         vcluster.loft.sh/managed-by: dev
       type: ClusterIP
