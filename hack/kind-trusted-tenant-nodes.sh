@@ -224,18 +224,13 @@ echo "host pod (node privileged): $hp"
 pass "the privileged pod runs on worker A on the host (node=$A privileged=True)"
 
 echo "STEP 8: privileged pod, NORMAL child"
-priv | CN apply -f - >/dev/null || die "could not create the pod object in the normal child"
-sleep 45
-if K -n "$nns" get pods -l "vcluster.loft.sh/managed-by=$nname" -o name | grep -q privpod-x-default; then die "the privileged pod was synced to the host in the normal tenant"; fi
-pass "the privileged pod never reached the host namespace $nns"
-ev="$(CN -n default get events -o json | python3 -I -c 'import json,sys
-for e in json.load(sys.stdin)["items"]:
-    if e.get("involvedObject",{}).get("name")=="privpod": print(e.get("reason"),"|",e.get("message"))')"
-echo "normal child events for privpod: $ev"
-echo "$ev" | grep -qi -E "privileged|violat|forbidden|security" || die "no refusal event for the privileged pod in the normal child: [$ev]"
-pass "the privileged pod is REFUSED in the normal child: $(echo "$ev" | head -1)"
-[ "$(CN -n default get pod privpod -o jsonpath='{.status.phase}')" = "Pending" ] || die "the refused pod is not Pending"
-pass "the refused pod stays Pending in the normal child"
+# the child's apiserver enforces the baseline floor (policies.podSecurityStandard) at admission
+out="$(priv | CN apply -f - 2>&1 || true)"
+echo "normal child answer: $out"
+echo "$out" | grep -q 'violates PodSecurity "baseline' || die "the privileged pod was not refused with a PodSecurity baseline violation in the normal child: [$out]"
+pass "the privileged pod is REFUSED in the normal child: $(echo "$out" | head -1 | cut -c1-300)"
+if K -n "$nns" get pods -o name | grep -q privpod; then die "a privpod exists on the host in the normal tenant"; fi
+pass "no privileged pod exists on the host in $nns"
 
 echo "STEP 9: a non-root lister in the trusted child can list nodes"
 CT apply -f - >/dev/null <<YAML
