@@ -46,7 +46,25 @@ tests:
           value: 'request.userInfo.username == "system:serviceaccount:sbx:sandbox-runner" && request.userInfo.?extra[?"authentication.kubernetes.io/pod-name"].orValue([]) == [object.metadata.name]'
       - equal:
           path: spec.validations[0].expression
-          value: variables.newReason == variables.oldReason || variables.ownPod
+          value: (variables.newReason == variables.oldReason && variables.newPhase == variables.oldPhase && variables.newPhaseAt == variables.oldPhaseAt) || variables.ownPod
       - equal:
           path: spec.validations[0].message
           value: "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+
+  - it: guards the phase and its time like the reason, and admits only the closed set
+    set:
+      sandboxNamespace: sbx
+      runner.mode: real
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "runnerAnnotations")].expression
+          value: '["krateo.io/sandbox-reason", "krateo.io/sandbox-phase", "krateo.io/sandbox-phase-at"]'
+      - equal:
+          path: spec.validations[2].expression
+          value: 'variables.newPhase in ["", "installing", "testing"] && (variables.newPhaseAt == "" || variables.newPhaseAt.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))'
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: 'filter\(k, !\(k in variables.runnerAnnotations\)\)'
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: 'all\(k, k in variables.runnerAnnotations \|\|'

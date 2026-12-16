@@ -393,7 +393,7 @@ tests:
             verbs: [get, list, watch, create, update, patch, delete]
 
   # ---- the reason guard
-  - it: in real mode lets only the run's own account, from its own pod, change the reason
+  - it: in real mode lets only the run's own account, from its own pod, change the reason or the phase
     template: templates/reason-guard.yaml
     set:
       sandboxNamespace: sbx
@@ -406,10 +406,10 @@ tests:
           value: 'variables.runId != "" && request.userInfo.username == "system:serviceaccount:sbx:sandbox-runner-" + variables.runId && request.userInfo.?extra[?"authentication.kubernetes.io/pod-name"].orValue([]) == [object.metadata.name]'
       - equal:
           path: spec.validations[0].expression
-          value: variables.newReason == variables.oldReason || variables.ownPod
+          value: (variables.newReason == variables.oldReason && variables.newPhase == variables.oldPhase && variables.newPhaseAt == variables.oldPhaseAt) || variables.ownPod
       - lengthEqual:
           path: spec.validations
-          count: 2
+          count: 3
       - equal:
           path: spec.validations[1].message
           value: "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
@@ -426,11 +426,11 @@ tests:
           path: spec.variables[?(@.name == "isRunnerAccount")].expression
           value: 'request.userInfo.username.startsWith("system:serviceaccount:sbx:sandbox-runner")'
 
-  - it: in stub mode keeps the one validation
+  - it: in stub mode has the ownership validation and the phase's closed set, and not the real-mode narrowing
     template: templates/reason-guard.yaml
     set:
       runner.mode: stub
     asserts:
       - lengthEqual:
           path: spec.validations
-          count: 1
+          count: 2

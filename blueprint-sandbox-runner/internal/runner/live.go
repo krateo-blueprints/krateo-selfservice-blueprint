@@ -2,13 +2,16 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"helm.sh/helm/v3/pkg/action"
 	helmchart "helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -116,4 +119,28 @@ func (l *Live) Checker() (*ready.Checker, error) {
 			return m.Resource, nil
 		},
 	}, nil
+}
+
+// Annotations of the runner's own pod that record where the run is. They sit beside krateo.io/sandbox-reason and are
+// protected by the same guard (the runner of the run, on its own pod, only).
+const (
+	PhaseAnnotation   = "krateo.io/sandbox-phase"
+	PhaseAtAnnotation = "krateo.io/sandbox-phase-at"
+)
+
+// PodPhase records the phase on the runner's own pod.
+type PodPhase struct {
+	Kube           kubernetes.Interface
+	Namespace, Pod string
+}
+
+// SetPhase implements Phaser: one merge patch of the two annotations, the time in UTC (RFC 3339).
+func (p PodPhase) SetPhase(ctx context.Context, phase string, at time.Time) error {
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{
+		PhaseAnnotation: phase, PhaseAtAnnotation: at.UTC().Format(time.RFC3339)}}})
+	if err != nil {
+		return err
+	}
+	_, err = p.Kube.CoreV1().Pods(p.Namespace).Patch(ctx, p.Pod, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
 }
