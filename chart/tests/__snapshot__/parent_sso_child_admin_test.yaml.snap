@@ -656,7 +656,7 @@ has no password anywhere in the rendered output (every document of every templat
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.834
+                  version: 0.3.844
                 release:
                   name: installer
                   namespace: krateo-system

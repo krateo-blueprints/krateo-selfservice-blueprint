@@ -11,6 +11,41 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-16 — child installer 0.3.844
+
+- The child installer moves 0.3.834 -> 0.3.844 (`childKrateo.installer.version`), to be merged once 0.3.844 has settled on the parent platform. Measured on the two
+  values.schema.json files (published charts, pulled anonymously): the root `required` list is unchanged, no path is removed and none is retyped. Added: `features.gitProviderToken`
+  (an opt-in feature, off), `componentValues.git-provider-token`, `componentValues.blueprint-onboarding-page`, `componentValues.keycloak-config-kog.admission`,
+  `componentValues.search-page.destinationPages`, `componentValues.portal.{adminReadDenyGroups,adminReadDenyCoreResources,licence}`, `componentValues.tenant-onboarding.tenantRole`,
+  `componentValues.showback.tenantView.exportJwtEndpoints`, `componentValues.cmp-usage-collector.childReader.platformNamespaces`, `componentValues.audit-page.serviceDeskNamespace`,
+  `componentValues.reviews-page.docsNamespace`, `selfservicePlatform.git-provider-token-{store,secret}`. The only newly required keys sit inside optional new blocks
+  (`search-page.destinationPages.*` needs namespace and root; `keycloak-config-kog.admission.namespaceSelector.matchExpressions[]` needs key and operator). This chart writes none of them.
+- Every shape `hack/check-child-installer-schema.sh` renders (default, agents, agents with edge, edge, no SSO, rollout, service desk) validates against the 0.3.844 schema with 0 violations,
+  and `hack/check-child-installer-render.sh` renders the installer chart at 0.3.844 with the child's values in all four agents x edge shapes (both the child's own install and the composition render).
+- Components whose pin moves (`files/component-pins.min.yaml`, 0.3.834 -> 0.3.844). In a child (features portal, githubProviderKogConfig and the defaults; this chart sets no other feature):
+  core-provider and core-provider-crds 2.13.175 -> 2.13.177 (the installer's own dependency, not a pin); portal and its 15 page charts 1.8.303 -> 1.8.305; frontend, frontend-crd and builder-gate 1.8.215 -> 1.8.218 (0.3.844 over 0.3.843: only these three pins move, the schema is identical); new page chart blueprint-onboarding-page 1.8.305
+  (pool `pages`, creates its own namespace, no object outside it); blueprint-render-service 0.5.0 -> 0.8.0 (the chart differs only in the image tag; no values change). Moved but not deployed in a child
+  (their features are off): showback 0.12.3, cmp-usage-collector 0.8.2, keycloak-config-kog 0.21.1, identity-lifecycle(-crd) 0.11.0, krateo-tag-governance 0.7.16, tenant-onboarding, selfservice-status and
+  child-platform-profile(-crd) 0.2.145, and the new git-provider-token 0.2.144 (behind `features.gitProviderToken`, off). Unchanged: authn 0.69.0, snowplow 1.12.93,
+  krateo-observability 0.1.107, otel-collector-daemonset 0.1.52, github-provider-kog 0.22.1, git-provider 0.17.0, incident-provider 0.19.0, alert-provider 0.2.94.
+- Floors: every floor this chart asserts (installer 0.3.800, 0.3.751, 0.3.738, 0.3.786; otel-collector-daemonset 0.1.44; authn 0.36.0) is met. The `krateo.io/requires-*` annotations of the 1.8.305 charts
+  that a child deploys are met by the 0.3.844 pins (frontend and frontend-crd >= 1.8.215 (pinned 1.8.218), snowplow and snowplow-crd >= 1.12.92 (1.12.93), krateo-observability >= 0.1.57 (0.1.107),
+  blueprint-render-service >= 0.7.0 (0.8.0), core-provider >= 2.13.156 (2.13.177)).
+- The portal 1.8.305 admins-read role is now computed by a Kyverno ClusterPolicy, but only when `componentValues.portal.adminGroupReadAccess` is true. That key defaults false in the portal chart and
+  in the installer, this chart never sets it, and the child has no Kyverno: nothing of it is rendered in a child. The installer's `features.adminAuditRead` is off by default and is not set either.
+  The portal's `rbac.admins-write` ClusterRole and the new `portal-docs-links` ConfigMap, Role and RoleBinding are plain RBAC and ConfigMap kinds, which every cluster serves.
+- What the core-provider move means for an EXISTING child (read from the chart and from the core-provider 2.13.175...2.13.177 comparison, not run): the installer helm release changes version, so the child's
+  control plane restarts once, then core-provider and its chart inspector roll to 2.13.177, then every composition controller (the cdc image follows the chart appVersion) rolls once.
+  2.13.176 derives the composition controllers' RBAC with `resourceNames` for named objects (create stays unscoped); the new removal of rules a derived role no longer needs is behind two switches that
+  both default off (`rbacGranter.prune`, the controller's `COMPOSITION_CONTROLLER_RBAC_PRUNE`), and the RBAC granter itself is off (`rbacGranter.mode: "off"`), so existing grants are only added to, never pruned.
+  The generated composition CRDs gain three status fields (`firstInstallStartedTime`, `firstInstalledTime`, `rbacDeployedDigest`), so each composition CRD is updated once.
+- Quota: the pins that matter for requests are identical in both versions (portal 50m/96Mi, the child's own core-provider and chart-inspector 250m, the pages pool memory 832Mi, the chart defaults of
+  blueprint-render-service), so the steady-state requests do not change. The new page joins the existing `pages` pool, which adds no pod. Pool membership in a child is now 15 against `workers: 16`
+  (service-desk-page would make it 16); the next page added to the pool needs that value looked at.
+- Headroom a tenant needs for this upgrade. Measured on two running children: 48 pods run the composition-dynamic-controller image (41 x 128Mi, 2 x 144Mi, 2 x 160Mi, 1 x 224Mi, 1 x 96Mi and the pages pool 832Mi: 7008Mi in all; CPU 47 x 50m and the pool 500m: 2.85 CPU). Each Deployment has no strategy (one replica, maxSurge 1, maxUnavailable 0), so the new pod starts beside the old one and the new image rolls all of them. If every controller rolled at once the upgrade would need about 6.8 GiB of requests.memory, 2.85 CPU and 48 pods above steady state (with the blueprint-render-service, whose image also changes: about 7.0 GiB, 2.95 CPU, 49 pods). A tenant whose quota is mostly in use does not have that room.
+- What this means in practice: the quota may refuse some of the surge pods, and the roll then goes in waves. core-provider handles 5 definitions at a time and means to wait for each rollout, but the wait is satisfied by the old pod, so on an image change it ends at once (a paced roll is proposed in krateo-platformops/core-provider#949), a new pod is Ready in about 10 to 20 s, and the old pod then drains (up to 45 s) while it still counts against the quota. How many controllers really overlap is not measured. No roll waits for another, so a refused pod waits until finished rolls return what they borrowed and cannot deadlock the roll; a tenant needs at least about 0.85 GiB of requests.memory free for it to finish at all (the pages pool's 832Mi pod is the largest). The first upgrade is measured on a throwaway tenant before any other, and a roll paced by core-provider itself (a few controllers at a time, stopping when one does not become ready) is proposed in core-provider#949.
+- The version is part of the vcluster Helm deploy entry, so each child's control plane restarts once.
+
 ## 2026-12-16 — child installer 0.3.834
 
 - The child installer moves 0.3.832 -> 0.3.834 (`childKrateo.installer.version`), to be merged once 0.3.834 has settled on the demo parent. Measured on the two
