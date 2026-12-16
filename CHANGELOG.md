@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- CI: `hack/crdgen-live.sh` prints `REFUSED key=... msg=...` for each refusal case and now fails if any `!has(self.X)` rule in the schema (today `renderPreview`) has no refusal case refused with that rule's own message, so a rule the generator drops fails loudly. No chart change.
+- CI: `hack/crdgen-live.sh` prints `REFUSED key=... msg=...` for each refusal case and now fails if any `!has(self.X)` rule in the schema (today `renderPreview`) has no refusal case refused with that rule's own message, so a rule the generator drops fails loudly; a planted control (a CRD generated with the `!has` rules removed) proves that assertion fails and names the key. No chart change.
 - **core-provider's two non-True conditions on this chart are cleared at their cause.**
   - `SchemaDefaultsMatchValues`: the array item default `childKrateo.agents.budgetAlert.costSources[].kind: request` has no `values.yaml`
     path (core-provider flags every default below `items` by design), applied to the portal form only, and the template already treats an

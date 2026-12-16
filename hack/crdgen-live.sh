@@ -308,6 +308,39 @@ fi
 sed 's/^/  /' "$WORK/pi.out"
 echo "planted control 3 failed as it should"
 
+log "planted control 4: a CRD that lost a \`!has(self.X)\` rule the schema declares (must fail the admission cases and the forbidden-key assertion)"
+# The schema keeps every rule; the CRD is generated from a copy with them removed, as if the generator had dropped them. Without the rule
+# the platform-owned key is admitted, so the refusal case fails and the coverage assertion names the key.
+python3 -I - "$SCHEMA" "$WORK/planted-dropped.json" <<'P'
+import json, re, sys
+s = json.load(open(sys.argv[1]))
+n = 0
+def strip(node):
+    global n
+    v = node.get("x-kubernetes-validations")
+    if v:
+        keep = [r for r in v if not re.match(r"^!has\(self\.[A-Za-z0-9_]+\)$", r.get("rule", ""))]
+        n += len(v) - len(keep)
+        node["x-kubernetes-validations"] = keep
+    for c in (node.get("properties") or {}).values():
+        if isinstance(c, dict):
+            strip(c)
+strip(s)
+assert n > 0, "no `!has(self.X)` rule in the schema to drop: the control would be vacuous"
+print(f"dropped {n} `!has` rule(s) from the CRD's schema copy", file=sys.stderr)
+json.dump(s, open(sys.argv[2], "w"))
+P
+gen planted-dropped "$WORK/planted-dropped.json"
+if admit planted-dropped "$SCHEMA" >"$WORK/pdrop.out" 2>&1; then
+  cat "$WORK/pdrop.out"; die "planted control 4 was NOT caught by the admission cases"
+fi
+while IFS=$'\t' read -r fkey _; do
+  grep -qF "FAIL  forbidden key $fkey: no refusal case was refused with the rule's own message" "$WORK/pdrop.out" \
+    || { cat "$WORK/pdrop.out"; die "planted control 4 failed, but the forbidden-key assertion did not name $fkey"; }
+done <"$WORK/planted-dropped/cases/forbidden.tsv"
+grep -E '^FAIL  (forbidden key|platform-owned)' "$WORK/pdrop.out" | cut -c1-260 | sed 's/^/  /'
+echo "planted control 4 failed as it should"
+
 log "the ChildPlatformProfile CRD (child-platform-profile-crd) then the default CR (child-platform-profile): applied, the default CR admitted whole, invalid ones refused, and the blueprint's lookup reads it"
 PROFILE_DIR="$WORK/profile-chart"
 cp -R "$ROOT/child-platform-profile" "$PROFILE_DIR"
