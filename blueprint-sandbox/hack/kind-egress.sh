@@ -47,7 +47,7 @@ S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/hel
 cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
 cp -R "$HERE/../blueprint-rollout" "$S/rollout"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/rollout/Chart.yaml"
 STATIC='10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16'
-sbx() { h upgrade --install blueprint-sandbox "$S/chart" -n kyverno --wait -f "$S/chart/ci/render-values.yaml" --set ttl=3h --set teardownSchedule="0 0 1 1 *" "$@" > "$S/sbx.log" 2>&1 || { tail -5 "$S/sbx.log"; return 1; }; }
+sbx() { h upgrade --install blueprint-sandbox "${CHART:-$S/chart}" -n kyverno --wait -f "$S/chart/ci/render-values.yaml" --set ttl=3h --set teardownSchedule="0 0 1 1 *" "$@" > "$S/sbx.log" 2>&1 || { tail -5 "$S/sbx.log"; return 1; }; }
 
 # The except list of the 0.0.0.0/0 block of the generated NetworkPolicy, one CIDR per line, in order.
 excepts() { k -n $SBX get networkpolicy $NP -o jsonpath='{range .spec.egress[0].to[0].ipBlock.except[*]}{@}{"\n"}{end}' 2>/dev/null; }
@@ -118,7 +118,9 @@ waitFor 60 k -n $SBX get networkpolicy $NP && pass "NetworkPolicy $NP was genera
 waitFor 30 excepts_is "$STATIC" && pass "its except list is the static CIDRs, in order, and nothing else" || { fail "except list: $(excepts | tr '\n' ' ')"; dump; }
 expect "$(k -n $SBX get networkpolicy $NP -o jsonpath='{.spec.egress[0].to[0].ipBlock.cidr} {.spec.egress[0].ports[0].port} {.spec.policyTypes[*]}')" "0.0.0.0/0 443 Egress" "it is the 0.0.0.0/0 block on TCP 443, egress only"
 expect "$(k -n $SBX get networkpolicy sandbox-runner -o json | python3 -c "import json,sys;d=json.load(sys.stdin);print(sum(1 for r in d['spec']['egress'] for t in r.get('to',[]) if t.get('ipBlock',{}).get('cidr')=='0.0.0.0/0'))")" 0 "NetworkPolicy sandbox-runner holds no 0.0.0.0/0 block any more (the chart does not render the 443 rule)"
-expect "$(ann)" "" "the anchor ConfigMap's annotation krateo.io/lb-addresses starts empty"
+# The live object may already carry the key (the trigger policy writes it), so read what the chart renders: the release manifest.
+expect "$(h -n kyverno get manifest blueprint-sandbox | grep -c 'krateo.io/lb-addresses:')" 0 "the chart does not render krateo.io/lb-addresses on the anchor ConfigMap (the trigger policy owns it)"
+expect "$(k -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/trigger-for}')" krateo-sandbox-runner-egress "the anchor keeps an annotation of its own, so the trigger's JSONPatch add finds an annotations map"
 UID1=$(k -n $SBX get networkpolicy $NP -o jsonpath='{.metadata.uid}')
 
 step "2. A LoadBalancer Service: its address appears as a /32; a second Service, a second address, a hostname-only ingress"
@@ -220,3 +222,43 @@ sbx && pass "helm upgrade recreated the policies" || fail "upgrade"
 waitFor 60 has_addr 203.0.113.88/32 && pass "the rebuilt NetworkPolicy lists 203.0.113.88/32" || { fail "list: $(excepts | tr '\n' ' ')"; dump; }
 record stale2; mkreq stale2 && pass "a request for stale2 is created"
 waitFor 60 bash -c "[ \$(kubectl --kubeconfig $KC --context $CTX get ns -o name | grep -c '^namespace/bp-sbx-r') -gt $before ]" && pass "a run namespace was added: with the live address in place the gate lets the run start" || { fail "no run namespace after the rebuild"; dump; }
+
+step "10. An upgrade from the previous chart: the annotation the policy fills survives an identical upgrade, and no address leaves the deny list"
+# UPGRADE_FROM is a git ref whose blueprint-sandbox is the chart as released before this change (CI: the base branch). The old chart
+# rendered krateo.io/lb-addresses as "", so each Helm upgrade reset the live value through its three-way merge.
+if [ -z "${UPGRADE_FROM:-}" ]; then echo "      (UPGRADE_FROM not set: step 10 skipped)"; else
+  OLD="$S/old"; mkdir -p "$OLD"
+  git -C "$HERE" archive "$UPGRADE_FROM" . | tar -x -C "$OLD" && sed -i.bak 's/CHART_VERSION/0.0.0-prev/' "$OLD/Chart.yaml" && pass "the previous chart ($UPGRADE_FROM) is extracted"
+  lb_ips() { k get svc -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{range .status.loadBalancer.ingress[*]}{.ip}{"\n"}{end}{end}' | grep -v '^$' | sort -u; }
+  cm_rv() { k -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.resourceVersion}'; }
+  # Control: with the PREVIOUS chart, an identical upgrade resets the annotation, so the assertion below can fail.
+  CHART="$OLD" sbx && pass "helm upgrade to the previous chart"
+  k -n tenant-up create svc loadbalancer web-up --tcp=443:443 >/dev/null 2>&1 || { k create ns tenant-up >/dev/null; k -n tenant-up create svc loadbalancer web-up --tcp=443:443 >/dev/null; }
+  setip web-up tenant-up 203.0.113.61
+  waitFor 60 bash -c "[ -n \"\$(kubectl --kubeconfig $KC --context $CTX -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/lb-addresses}')\" ]" && pass "the policy filled krateo.io/lb-addresses (previous chart)" || { fail "annotation not filled"; dump; }
+  CHART="$OLD" sbx
+  expect "$(ann)" "" "control: an identical upgrade with the PREVIOUS chart resets the annotation to empty (this is the defect)"
+  # Now the upgrade under test: previous chart -> this branch, sampling the NetworkPolicy the whole time.
+  setip web-up tenant-up 203.0.113.62
+  waitFor 60 bash -c "[ -n \"\$(kubectl --kubeconfig $KC --context $CTX -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/lb-addresses}')\" ]" && pass "the annotation is filled again before the upgrade to this branch"
+  lb_ips > "$S/expect.txt"; : > "$S/missing.txt"; rm -f "$S/stop"
+  ( while [ ! -e "$S/stop" ]; do
+      ex="$(excepts)"
+      while read -r ip; do printf '%s\n' "$ex" | grep -qx "$ip/32" || echo "$ip" >> "$S/missing.txt"; done < "$S/expect.txt"
+      echo x >> "$S/ticks.txt"; sleep 0.3
+    done ) &
+  SAMPLER=$!
+  sbx && pass "helm upgrade: previous chart -> this branch"
+  echo "      annotation right after the upgrade (Helm's three-way merge removes the key the old manifest had, once): '$(ann)'"
+  sleep 20; touch "$S/stop"; wait "$SAMPLER" 2>/dev/null
+  expect "$(wc -l < "$S/missing.txt" | tr -d ' ')" 0 "no LoadBalancer address was missing from the deny list in any of $(wc -l < "$S/ticks.txt" | tr -d ' ') samples across the upgrade ($(tr '\n' ' ' < "$S/expect.txt"))"
+  # The next Service event writes the annotation back; the NetworkPolicy never depended on it.
+  setip web-up tenant-up 203.0.113.63
+  waitFor 60 bash -c "kubectl --kubeconfig $KC --context $CTX -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/lb-addresses}' | grep -q 203.0.113.63" && pass "the next Service event fills the annotation again, on the upgraded chart" || { fail "annotation not filled after the upgrade"; dump; }
+  waitFor 30 has_addr 203.0.113.63/32 || fail "203.0.113.63/32 not in the deny list"
+  A1="$(ann)"; RV1="$(cm_rv)"
+  sbx && pass "a second identical helm upgrade of this branch"
+  sleep 10
+  expect "$(ann)" "$A1" "the annotation is untouched by the identical upgrade"
+  expect "$(cm_rv)" "$RV1" "and the ConfigMap was not written at all (same resourceVersion)"
+fi

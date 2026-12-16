@@ -521,7 +521,7 @@ NetworkPolicies that select the same pods are the union of their rules.
   MutatingPolicy `krateo-sandbox-runner-egress-trigger` (`mutateExisting`), moves every Service event onto that ConfigMap: a
   LoadBalancer Service created, updated (its status, where the address is set, is matched as `services/status`), deleted, or
   changed to another type sets the annotation `krateo.io/lb-addresses` on it to the cluster's sorted, comma-joined LoadBalancer
-  IPs. The value is the content, not a counter or a clock, so an event that changes no address changes nothing. Each update of the ConfigMap rebuilds the
+  IPs. The value is the content, not a counter or a clock, so an event that changes no address changes nothing. The chart does not render that annotation (the ConfigMap carries `krateo.io/trigger-for`, its own, so an annotations map always exists for the patch): a rendered empty value was reset on the live object by every Helm upgrade, and the composition controller runs one at each reconcile. An upgrade from a chart that did render it removes the key once; the next Service event writes it back, and nothing reads it in between, because the NetworkPolicy is built from the Services themselves. Each update of the ConfigMap rebuilds the
   whole NetworkPolicy from a fresh list of every Service, so nothing is incremental. `synchronize` is off: the NetworkPolicy is
   applied server-side to the same object. It is not itself a trigger: a deleted or edited copy is rebuilt at the next Service
   event or values change, and until then the gate below refuses runs on it.
