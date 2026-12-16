@@ -7,6 +7,8 @@
   The pin is part of each child's vcluster config (the installer helm chart version), so each existing child's control plane restarts once with this release; core-provider, its chart inspector and
   every composition controller then roll once, and each composition CRD gains three status fields. The portal's Kyverno-computed admins-read policy is off in a child (`adminGroupReadAccess` is not set).
 
+- CI: the generator pin for the live CRD check (`hack/crdgen/core-provider.version`) moves 2.13.175 -> 2.13.177, the core-provider the installer chart pins. No chart change.
+
 - **Security fix: the tenant's raw LLM client key is no longer written into the Vcluster spec.** It used to be appended as a Secret to
   `spec.experimental.deploy.vcluster.manifests`, so it sat in clear text in the Vcluster object (and in vcluster's own last-applied copy of the manifests
   in the child). The key stays in the host Secret `<cluster>-llm-client` (now rendered whenever agents are on, also for a key supplied in a standalone CR)
