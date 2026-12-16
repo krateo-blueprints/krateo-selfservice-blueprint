@@ -137,7 +137,7 @@ owned = {("Secret", bns, cl + "-llm-client-key"), ("Secret", bns, cl + "-llm-cli
 keep = [d for d in docs if (d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]) in owned]
 have = {(d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]) for d in keep}
 yaml.safe_dump_all(keep, open(sys.argv[2], "w"))
-open(sys.argv[3], "w").write("\n".join("%s %s %s" % (k.lower(), n, name) for k, n, name in sorted(owned - have)))
+open(sys.argv[3], "w").write("".join("%s %s %s\n" % (k.lower(), n, name) for k, n, name in sorted(owned - have)))
 PY
   K apply -f "$work/apply.yaml" >/dev/null
   while read -r kind n name; do [ -n "$kind" ] && K -n "$n" delete "$kind" "$name" --ignore-not-found >/dev/null; done < "$work/delete.txt"
