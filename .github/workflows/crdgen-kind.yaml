@@ -21,6 +21,7 @@ on:
       - "child-platform-profile-crd/**"
       - "examples/**"
       - "hack/crdgen*"
+      - "hack/crdgen/**"
       - "hack/check-generated-crd.py"
       - ".github/workflows/crdgen-kind.yaml"
   schedule:
