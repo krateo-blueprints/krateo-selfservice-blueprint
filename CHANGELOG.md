@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CI: the LLM client key upgrade test (`hack/kind-llm-key-upgrade.sh`) now upgrades from the fixed tag `0.2.145`, the last release whose chart still carries the raw key in the Vcluster spec, instead of the newest tag. The key moved out of the spec in 0.2.146 (synced from the host Secret), so from then on the newest tag was already migrated and the test's control failed (`the old render does not carry the key in the spec`). `OLD_REF` still overrides it, and the control fails with a message naming the ref if it points at a migrated chart. No chart change.
 - **`tenant-placement` now declares `kubeVersion: ">=1.36.0-0"`.** The chart renders a MutatingAdmissionPolicy, which Kubernetes serves only from 1.36, so an install on an older cluster now fails at once with a clear version error instead of a missing-kind error. The `-0` lets versions like `v1.36.6-gke.1146000` match. The default-render CI check passes `--kube-version 1.36.0` for this chart.
 - Child installer 0.3.834 -> 0.3.844 (the parent installer tag, which children follow). The tag moves core-provider and core-provider-crds 2.13.175 -> 2.13.177, the portal line 1.8.303 -> 1.8.305
   (it adds the blueprint-onboarding-page chart, a page that creates its own namespace and joins the existing `pages` pool) and the frontend, frontend-crd and builder-gate pins 1.8.215 -> 1.8.218.
