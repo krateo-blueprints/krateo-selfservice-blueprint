@@ -361,7 +361,9 @@ in `krateo-sandbox`, beside the reason:
   already exited. What is observable is the result already written (`last-test` names the run) while the request
   ConfigMap still exists, since `krateo-sandbox-teardown` deletes the request only after the write-back and the run
   namespace goes with it. A consumer that wants to say "cleaning up" derives it from those two facts, not from this
-  annotation.
+  annotation, and says since when: the time the result was written is the third field of `last-test`
+  (`<Passed|Failed>;<runId>;<time>;...`). The teardown looks every `teardownSchedule` (a minute by default), so a request that
+  still exists many schedules after that time is a teardown that is stuck, and the elapsed time shows it.
 - The stub runner does not set it.
 
 ## Runner
