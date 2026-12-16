@@ -49,7 +49,8 @@ python3 -I - "$work/vc-cr.yaml" "$work/values.yaml" <<'PY'
 import sys, yaml, json
 d = [x for x in yaml.safe_load_all(open(sys.argv[1])) if x and x.get("kind") == "Vcluster"][0]
 spec = d["spec"]
-assert spec["sync"]["fromHost"]["configMaps"] == {"enabled": True, "mappings": {"byName": {"/tenant-credit": "krateo-system/tenant-credit"}}}, spec["sync"]
+# the credit mapping, plus the trial-info mapping (hack/kind-trial-info.sh proves that one)
+assert spec["sync"]["fromHost"]["configMaps"] == {"enabled": True, "mappings": {"byName": {"/tenant-credit": "krateo-system/tenant-credit", "/vc-trial-info": "krateo-system/tenant-trial-info"}}}, spec["sync"]
 spec.get("experimental", {}).pop("deploy", None)
 cp = spec.setdefault("controlPlane", {})
 cp.get("statefulSet", {}).pop("resources", None)

@@ -688,14 +688,6 @@ stringData:
 `
   $manifests $childNs $childPass -}}
 {{- end -}}
-{{/* The child's tenant-trial ConfigMap: ONLY the facts that never change after creation (the trial's end and the plan).
-     It is part of the vcluster init manifests, which the vcluster chart hashes into vClusterConfigHash, so nothing
-     read from runtime state may be written here: the LLM credit state (llm-credit-state, rewritten by the
-     trial-reaper) used to be, and every change of it restarted the child's control plane. The credit view is served
-     by showback /v1/credit instead (docs/trial-lifecycle.md). tests/vcluster_config_deterministic_test.yaml pins this. */}}
-{{- if $trialExpires -}}
-{{-   $manifests = printf "%s---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: tenant-trial\n  namespace: %s\ndata:\n  expiresAt: %q\n  plan: %q\n" $manifests $childNs $trialExpires $plan -}}
-{{- end -}}
 {{/* Child access (docs/child-access.md): the read-only identity showback-reader and its token Secret, seeded in the
      child. Plain RBAC kinds and a Secret, so they apply before any helm[] entry. Off (default) => nothing added. */}}
 {{- if (include "selfservice-krateo.childAccessConfig" . | fromJson).enabled -}}
@@ -893,6 +885,11 @@ adminTokenSecret:
 {{- $cmMappings := $cms.mappings | default dict -}}
 {{- $cmByName := $cmMappings.byName | default dict -}}
 {{- $_ := set $cmByName "/tenant-credit" (printf "%s/tenant-credit" $childNs) -}}
+{{/* The trial's end and the plan, by the same route: host ConfigMap <cluster>-trial-info (rendered below, only on a trial) synced into the
+     child as krateo-system/tenant-trial-info. The mapping is static, so a new trial length or plan changes the ConfigMap and not the
+     vcluster config. The child-side name differs from the old init-manifest ConfigMap tenant-trial on purpose: vcluster deletes an
+     init-manifest object when it leaves the manifests, which would race the sync writing the same name. */}}
+{{- $_ := set $cmByName (printf "/%s-trial-info" (include "selfservice-krateo.clusterName" .)) (printf "%s/tenant-trial-info" $childNs) -}}
 {{- $_ := set $cmMappings "byName" $cmByName -}}
 {{- $_ := set $cms "enabled" true -}}
 {{- $_ := set $cms "mappings" $cmMappings -}}
@@ -1113,6 +1110,21 @@ metadata:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 stringData:
   apiKey: {{ $agents.clientKey | quote }}
+{{- end }}
+{{- /* The trial facts the child's portal shows (countdown card), as DATA: synced into the child by the static fromHost mapping above, never
+       part of the vcluster config. Only on a trial; a tenant that is not on one has no object and the child has no card. */}}
+{{- if $trialExpires }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-trial-info
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  expiresAt: {{ $trialExpires | quote }}
+  plan: {{ $plan | quote }}
 {{- end }}
 {{- if $coreAgents }}
 ---

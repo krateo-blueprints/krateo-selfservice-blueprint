@@ -83,9 +83,9 @@ Read a dry pass, then set `dryRun: false`.
 
 ### What the tenant sees
 
-The blueprint writes the same deadline into the child as ConfigMap `krateo-system/tenant-trial` (`expiresAt` in UTC, `plan`). The child portal's dashboard turns it into a countdown card (portal `list.dashboard-trial`, which computes the time left on every view). A tenant that is not on a trial gets no ConfigMap and no card. The ConfigMap is display-only: the reaper never reads it, so editing it inside the child changes nothing.
+The blueprint writes the same deadline into the child as ConfigMap `krateo-system/tenant-trial-info` (`expiresAt` in UTC, `plan`): a host ConfigMap `<cluster>-trial-info` in the tenant's namespace, rendered only while the tenant has a deadline, which a static `sync.fromHost.configMaps` mapping copies into the child (older charts wrote `tenant-trial` through the vcluster init manifests; see "The vcluster config" below). The child portal's dashboard turns it into a countdown card (portal `list.dashboard-trial`, which computes the time left on every view). A tenant that is not on a trial gets no ConfigMap and no card. The ConfigMap is display-only: the reaper never reads it, so editing it inside the child changes nothing.
 
-It carries only facts that never change after creation. It never carries the LLM credit state (`llm-credit-state`, rewritten by the reaper): the ConfigMap is part of the vcluster init manifests that the vcluster chart hashes into `vClusterConfigHash`, so a changing value there restarts the child's control plane. The vcluster config is a pure function of the composition's spec, the ChildPlatformProfile and stable platform settings, which `hack/vcluster-config-determinism.sh` enforces in CI. The credit state reaches the parent gateway key (`selfservice-krateo.creditSuspension`, a parent Secret, not in the vcluster config) and is served to the child by showback `/v1/credit`.
+It never carries the LLM credit state (`llm-credit-state`, rewritten by the reaper; the child gets that as `tenant-credit`). Nothing that an admin or the platform can change during a tenant's life may be part of the vcluster init manifests: the vcluster chart hashes them into `vClusterConfigHash`, so a changing value there restarts the child's control plane. The trial length and plan are such values, so they travel as the synced `tenant-trial-info`. The vcluster config is a pure function of the composition's spec, the ChildPlatformProfile and stable platform settings, which `hack/vcluster-config-determinism.sh` enforces in CI. The credit state reaches the parent gateway key (`selfservice-krateo.creditSuspension`, a parent Secret, not in the vcluster config) and is served to the child by showback `/v1/credit`.
 
 ## Teardown: credential-first, verified by label
 
@@ -192,9 +192,7 @@ child therefore cannot change what the parent holds, and the tenant who is clust
 This is vcluster's documented `fromHost` behaviour (the registry-pull Secret already relies on it, see docs/configuration.md); it is not exercised by the kind
 test, which has no vcluster.
 
-**RBAC in the child.** Nothing is added. The child portal's `tenant-trial` RESTAction reads `/api/v1/namespaces/krateo-system/configmaps/tenant-trial`
-as the caller; no Role in this repository or in the portal chart names `tenant-trial`, so whoever can read ConfigMaps in that namespace reads it. The new object
-sits in the same namespace and is read the same way, by the same verb: reading `tenant-credit` needs `get` on `configmaps` in `krateo-system`, the access that reading `tenant-trial` already needs.
+**RBAC in the child.** The child portal's RESTAction reads `/api/v1/namespaces/krateo-system/configmaps/<name>` as the caller. The new objects sit in the same namespace and are read the same way, by the same verb (`get` on `configmaps`). The portal's page-reader Role names the ConfigMaps a tenant may read (`resourceNames`), so the portal must add `tenant-trial-info` there together with the RESTAction reading it; `tenant-credit` already needs the same access.
 
 **The vcluster config does not change with the credit state.** The mapping names the object and never its content, so it is identical for a suspended, an active
 and an unmetered tenant (helm-unittest `chart/tests/credit_sync_mapping_test.yaml`). The live job `trial-reaper-credit-sync` renders the selfservice chart's `sync` section against a real cluster before
@@ -228,3 +226,30 @@ a removed entry, a suspended state, a non-object entry, and a planted cross-tena
   ("The trial of rex has expired."), and the namespace onboarding still regenerated was torn
   down on the next pass, keeping the first expiry time.
 - 🔒 DNS fallback sweep: needs Cloud DNS zone access.
+
+## The vcluster config and what changes during a tenant's life
+
+The Vcluster spec is hashed by vcluster (`vClusterConfigHash` on the StatefulSet's pod template), so a change of anything in it rolls the child's control plane (about two extra CPUs while it rolls). The reference shape is `tenant-credit`: a STATIC mapping that names a host object, and the data in the object. `tenant-trial-info` follows it: host ConfigMap `<cluster>-trial-info` (keys `expiresAt`, `plan`) -> child `krateo-system/tenant-trial-info`. The child-side name differs from the old `tenant-trial` because vcluster deletes an init-manifest object when it leaves the manifests, and would race a synced object of the same name.
+
+**Upgrade and release order.** The first upgrade of an existing child changes its config once (the `tenant-trial` init manifest leaves, the mapping key arrives), so the control plane rolls once, with the same release as the other changes that do that. The child's portal must read `tenant-trial-info` (the dashboard-page RESTAction and the Role that names the ConfigMap, in the portal repository); a child gets that portal through its child installer, which the same release raises, so both arrive in one roll. For the minutes between vcluster deleting `tenant-trial` and the portal's upgrade the trial strip may be missing in the child. The deadline the gateway and the reaper enforce is on the host and does not depend on it.
+
+**Audit of the values the vcluster config is built from** (read from `chart/templates/vcluster.yaml` and the helpers; "rolls" means a change of the value changes the config hash):
+
+| Value | Changed by | Rolls? | Should it? |
+| --- | --- | --- | --- |
+| trial length (`tenant-trial-durations`, namespace annotation, `tenant-onboarding` default) | admin | no (this change: host ConfigMap `<cluster>-trial-info`) | no |
+| plan (`tenant-plans`, namespace annotation `llm.krateo.io/plan`, onboarding default) | admin | no: only the host key Secret and the host ConfigMap carry it | no |
+| LLM credit state / suspension (`llm-credit-state`) | trial-reaper | no: host key Secret metadata and the `tenant-credit` mapping | no |
+| owner (`krateo.io/tenant-user` label) | onboarding | no: host key Secret metadata only | no |
+| budgets (`llm-budget` alert, caps) | admin | no: host objects only (`llm-budget-alert.yaml`) | no |
+| registry pull and git provider tokens | rotation | no: host Secrets synced by name; no token in the spec | no |
+| LLM client key | generated once | no since the key left the spec (host Secret synced by name) | no |
+| child access token generation (`showback-reader-token-<n>`) | rotation, due by age or epoch | yes, by design: the old token must be invalidated | yes |
+| `krateo.io/tenant-username` annotation (step-up user) | onboarding, once | yes | yes: it is an identity the child is configured with |
+| platform settings (`selfservice-platform` keys: domain, issuer, gateway URL, SSO, telemetry, isolation, pod security level) | platform admin | yes, every child | yes: they are config of the child's installer; rare and deliberate |
+| ChildPlatformProfile (installer pin, component values) | platform admin | yes, every child | yes: same reason |
+| trusted-tenant designation (`tenant-trust`, pool node, policies) | platform admin | yes, for that tenant | yes: it lowers the pod security floor |
+| blueprint rollout (`blueprint-rollout` stage and records, `rolloutComponents`) | admin, per blueprint | yes, for every tenant a stage reaches | **no, but not fixed here**: promoting or approving a blueprint is routine, and the entries are installer values; it needs a child-side data path (the installer reading a synced object instead of values) and an installer change |
+| datastore (existing StatefulSet) | never | no | no |
+
+`hack/vcluster-config-determinism.sh` pins the first three rows, the credit state, unrelated objects and a planted random value; the blueprint rollout row is covered by the `child_rollout_*` suites, which assert the entries in the installer values.

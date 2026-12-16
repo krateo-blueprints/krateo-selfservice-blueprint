@@ -491,6 +491,7 @@ renders the Vcluster as before:
             enabled: true
             mappings:
               byName:
+                /dev-trial-info: krateo-system/tenant-trial-info
                 /tenant-credit: krateo-system/tenant-credit
           nodes:
             enabled: false

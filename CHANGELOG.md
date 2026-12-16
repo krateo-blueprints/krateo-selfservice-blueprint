@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Fix: a change of a tenant's trial length or plan no longer restarts the child's control plane.** The trial's end and the plan used to be written
+  into the child's `krateo-system/tenant-trial` ConfigMap through the vcluster init manifests, which vcluster hashes into `vClusterConfigHash`. An admin editing
+  `tenant-trial-durations` (or moving a tenant between plans) therefore gave the Vcluster release a new revision with a new hash and rolled the control plane,
+  which needs two more CPUs during the roll. They now travel as data, the way `tenant-credit` does: the chart renders the host ConfigMap `<cluster>-trial-info`
+  (keys `expiresAt`, `plan`; only while the tenant has a trial deadline) in the tenant's namespace, and a STATIC `sync.fromHost.configMaps` mapping
+  `/<cluster>-trial-info` -> `krateo-system/tenant-trial-info` copies it into the child. The child-side name is new on purpose: vcluster deletes an init-manifest
+  object when it leaves the manifests, which would race a synced object of the same name. **This chart needs a child installer whose portal reads
+  `tenant-trial-info`** (the dashboard-page RESTAction `tenant-trial`, which reads `tenant-trial` today, and the Role that lets the tenant read it, which names the
+  ConfigMap); the chart does not check the installer version for this, the child installer pin is raised in the same release. The first upgrade of an existing child changes the
+  config once (the init-manifest ConfigMap leaves, a mapping key arrives), so the control plane rolls once, in the same roll as the other changes of this release that do that.
+  For the minutes between vcluster deleting `tenant-trial` and the portal upgrading to the new name, the trial strip may be missing in the child; the gateway's enforcement and the
+  host's deadline do not depend on it. After that, a trial length or plan change reaches the child within the sync interval and moves nothing in the vcluster config. Tests:
+  `trial_info_outside_config_test`, `hack/vcluster-config-determinism.sh` (byte-identical Vcluster spec for two trial lengths and for trial against standard, with a planted
+  control that puts the old ConfigMap back), and the kind job `trial-info-kind` (real vcluster: unchanged StatefulSet generation, pod UID, restart count and config hash across
+  a trial-length change and a plan change; the upgrade from the previous chart; a negative control on the previous chart, which restarts; a real helm install and uninstall for teardown).
+  The audit of every other value in the vcluster config is in docs/trial-lifecycle.md.
+
 - **Security fix: the tenant's raw LLM client key is no longer written into the Vcluster spec.** It used to be appended as a Secret to
   `spec.experimental.deploy.vcluster.manifests`, so it sat in clear text in the Vcluster object (and in vcluster's own last-applied copy of the manifests
   in the child). The key stays in the host Secret `<cluster>-llm-client` (now rendered whenever agents are on, also for a key supplied in a standalone CR)
