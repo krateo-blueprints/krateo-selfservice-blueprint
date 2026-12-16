@@ -61,9 +61,12 @@ run_all() { # <repo-relative chart dirs...>; echoes outcomes, returns 1 if any c
     s="$(stage "$d" "$d")"
     check_one "$d" "$s" "${EXPECT_FAIL[$d]:-}" || fail=1
     if [ "$d" = chart ]; then
-      # The profile gate sits behind the schema: with the preview values (chart/render-values.yaml) given, a bare render must refuse with the
-      # lookup message; with the repo's shim (hack/profile-shim.sh, the way every offline render of chart/ is done) it renders.
-      check_one "chart (render-values.yaml, no profile)" "$s" "is absent or empty" -f "$s/render-values.yaml" || fail=1
+      # The profile gate sits behind the schema. The preview values (chart/render-values.yaml) carry renderPreview, so a render with no cluster
+      # (core-provider's image render) uses the stand-in profile and renders; the same values without the flag must refuse with the lookup
+      # message; with the repo's shim (hack/profile-shim.sh, the way every offline render of chart/ is done) it renders.
+      check_one "chart (render-values.yaml, no cluster)" "$s" "" -f "$s/render-values.yaml" || fail=1
+      sed '/^renderPreview:/d' "$s/render-values.yaml" > "$s/no-preview.yaml"
+      check_one "chart (render-values.yaml without renderPreview, no profile)" "$s" "is absent or empty" -f "$s/no-preview.yaml" || fail=1
       s="$(stage chart chart-shim)"
       bash hack/profile-shim.sh "$s" >/dev/null
       check_one "chart (render-values.yaml, profile shimmed)" "$s" "" -f "$s/render-values.yaml" || fail=1

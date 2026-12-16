@@ -15,6 +15,10 @@
       "message": "datastore can't be changed after creation: the child's control plane would lose its data. Create a new instance instead."
     },
     {
+      "rule": "!has(self.renderPreview)",
+      "message": "renderPreview is for the chart's own image render (render-values.yaml) and can't be set on an instance."
+    },
+    {
       "rule": "!has(oldSelf.instanceName) || (has(self.instanceName) && self.instanceName == oldSelf.instanceName)",
       "message": "instanceName can't be changed after creation: the instance's gateway key, budget alert and hostname are named from it. Create a new instance instead."
     }
@@ -27,13 +31,17 @@
       "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
       "maxLength": 40
     },
+    "renderPreview": {
+      "type": "boolean",
+      "title": "Render preview (never set)",
+      "description": "Set only by render-values.yaml, which core-provider renders the chart with to record its images. It lets a render with no cluster, where the ChildPlatformProfile cannot be read, use the stand-in profile in files/render-profile.yaml. A composition can never set it: the generated CRD refuses it, so an installed instance always reads the real profile."
+    },
     "datastore": {
       "type": "string",
       "title": "Datastore",
       "x-krateo-required-on-create": true,
       "description": "Where the child's control plane keeps its data. A new instance is created on etcd, the only value accepted on create. Never changed afterwards. An instance created earlier keeps what it has: sqlite, or no value at all (it predates the field and runs on sqlite); it can still be updated, until it is re-created.",
       "pattern": "^(etcd|sqlite)$",
-      "default": "etcd",
       "examples": [
         "etcd"
       ]
@@ -139,7 +147,7 @@
                     "properties": {
                       "serviceName": {"type": "string", "pattern": "^[a-z0-9-]{1,63}$"},
                       "scopeName": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-9])?$"},
-                      "kind": {"type": "string", "enum": ["request", "interval"], "default": "request", "description": "request (default): one row per call. interval: one row per interval of a long-lived session, each carrying its own interval's cost; the unpriced check counts only the first record of each session (LogAttributes['seq'] = '0')."}
+                      "kind": {"type": "string", "enum": ["request", "interval"], "description": "request (the default when omitted): one row per call. interval: one row per interval of a long-lived session, each carrying its own interval's cost; the unpriced check counts only the first record of each session (LogAttributes['seq'] = '0')."}
                     }
                   }
                 },

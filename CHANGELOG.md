@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **core-provider's two non-True conditions on this chart are cleared at their cause.**
+  - `SchemaDefaultsMatchValues`: the schema declared two defaults that `values.yaml` cannot carry. `datastore: etcd` could never be a
+    `values.yaml` key (it would hand a store to every instance that predates the field), and an array item default
+    (`childKrateo.agents.budgetAlert.costSources[].kind: request`) has no `values.yaml` path at all. Both applied to the portal form only (the
+    generated CRD already carried neither), and the chart already treats an absent `kind` as `request`. They are removed, so the schema and
+    `values.yaml` agree and nothing about a render, an install or the CRD changes. The create form no longer pre-fills `datastore`; it is
+    still required on create.
+  - `ChartImagesRecorded`: core-provider renders the chart with `render-values.yaml` and no cluster, where `lookup` answers nothing, so the
+    render failed on the absent ChildPlatformProfile. `render-values.yaml` now sets `renderPreview: true`, and only with that flag and no
+    profile found does the chart read the stand-in `files/render-profile.yaml` (the profile chart's default profile, generated and kept in
+    step by `hack/gen-chart-ci.sh --check`). A real profile always wins; without the flag the render fails with the same message as before;
+    the generated CRD refuses `renderPreview` on a composition (`!has(self.renderPreview)`), so no installed instance can run on the
+    stand-in. The render now lists every image the chart can deploy (the settle/snapshot image and the Keystone image).
+    Tests: `render_preview`; checks: `hack/check-render-values.sh`, `hack/check-default-render.sh`.
+
 - CI: the egress kind test's negative control no longer depends on the base branch. It upgraded from the base branch and expected that chart to still reset
   `krateo.io/lb-addresses`; once the base had the fix, the control could never pass. It now runs against the pinned tag `0.2.145` (`DEFECT_REF`), a version known to
   have the defect, and fails if that ref ever contains the fix commit. The real upgrade check (previous chart -> this branch) still uses the base branch. No chart change.
