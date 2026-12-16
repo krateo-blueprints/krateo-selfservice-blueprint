@@ -118,7 +118,8 @@ waitFor 60 k -n $SBX get networkpolicy $NP && pass "NetworkPolicy $NP was genera
 waitFor 30 excepts_is "$STATIC" && pass "its except list is the static CIDRs, in order, and nothing else" || { fail "except list: $(excepts | tr '\n' ' ')"; dump; }
 expect "$(k -n $SBX get networkpolicy $NP -o jsonpath='{.spec.egress[0].to[0].ipBlock.cidr} {.spec.egress[0].ports[0].port} {.spec.policyTypes[*]}')" "0.0.0.0/0 443 Egress" "it is the 0.0.0.0/0 block on TCP 443, egress only"
 expect "$(k -n $SBX get networkpolicy sandbox-runner -o json | python3 -c "import json,sys;d=json.load(sys.stdin);print(sum(1 for r in d['spec']['egress'] for t in r.get('to',[]) if t.get('ipBlock',{}).get('cidr')=='0.0.0.0/0'))")" 0 "NetworkPolicy sandbox-runner holds no 0.0.0.0/0 block any more (the chart does not render the 443 rule)"
-expect "$(k -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations}' | python3 -c "import json,sys;print('krateo.io/lb-addresses' in json.load(sys.stdin))")" False "the chart does not render krateo.io/lb-addresses on the anchor ConfigMap (the trigger policy owns it)"
+# The live object may already carry the key (the trigger policy writes it), so read what the chart renders: the release manifest.
+expect "$(h -n kyverno get manifest blueprint-sandbox | grep -c 'krateo.io/lb-addresses:')" 0 "the chart does not render krateo.io/lb-addresses on the anchor ConfigMap (the trigger policy owns it)"
 expect "$(k -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/trigger-for}')" krateo-sandbox-runner-egress "the anchor keeps an annotation of its own, so the trigger's JSONPatch add finds an annotations map"
 UID1=$(k -n $SBX get networkpolicy $NP -o jsonpath='{.metadata.uid}')
 
