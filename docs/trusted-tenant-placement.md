@@ -272,9 +272,11 @@ cannot be a condition, and a `namespaceSelector` can express neither a pod label
 The old `!variables.isTenant ||` short-circuit in the validation is removed because it is now dead:
 only tenant-originated pods reach it. A pod in none of the arms (platform workloads, `kube-system`)
 is never evaluated. `hack/kind-trusted-tenant-nodes.sh` (STEP 6) proves it live: one case per arm
-with the other two false, non-tenant pods leaving the apiserver's guard-evaluation counter
-unchanged, and the previous guard (`hack/fixtures/tenant-guard-main.yaml`) as a control that decides
-identically but is evaluated for those pods.
+with the other two false (same decisions as before), then the guard's variable is replaced by an
+expression that errors at runtime: the pods of each arm are refused by that error (so they reach
+the guard), while kube-system and plain-namespace pods are still admitted (they never do). The
+previous guard (`hack/fixtures/tenant-guard-main.yaml`) is the control: with the same error planted
+in its `isTenant` variable, the kube-system pod is refused.
 
 ## (historical) the first guard was NOT inert with zero designations
 
