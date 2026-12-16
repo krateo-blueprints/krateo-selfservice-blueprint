@@ -48,6 +48,27 @@ negligible next to 0.5, so the pod's result does not depend on how many containe
 {{- end -}}
 
 {{/*
+One quota resource's value as CEL (a string). Takes (dict "overrides" <resourceQuota.overrides> "key" <resource>
+"lit" <the default, as a JSON literal>). With no override naming this resource it is the default literal,
+character for character. Otherwise it is a lookup of the namespace being generated (variables.ns) in a map
+literal of the overrides that name this resource, falling back to the default: `{"tenant-example": "32Gi"}[?variables.ns].orValue("24Gi")`.
+The result stands wherever the default literal stood, so the etcd surge is added on top of it.
+*/}}
+{{- define "tenant-onboarding.perNamespace" -}}
+{{- $entries := list -}}
+{{- range $ns, $o := .overrides -}}
+{{- if hasKey $o $.key -}}
+{{- $entries = append $entries (printf "%s: %s" ($ns | toJson) (index $o $.key | toJson)) -}}
+{{- end -}}
+{{- end -}}
+{{- if $entries -}}
+{ {{- join ", " $entries -}} }[?variables.ns].orValue({{ .lit }})
+{{- else -}}
+{{ .lit }}
+{{- end -}}
+{{- end -}}
+
+{{/*
 The quota's `hard` map, as a CEL map literal. With no etcd child in the namespace every entry is
 the literal from values, character for character, so a tenant without an etcd child gets the same
 quota it always did. With n etcd children, three keys grow by n surge pods (one per child, each the
@@ -60,7 +81,7 @@ untouched, and a key that values do not set is not added.
 {{- $first := true -}}
 {{- range $k, $v := .Values.resourceQuota.hard -}}
 {{- if not $first }}, {{ end }}{{ $first = false }}
-{{- $lit := $v | toJson -}}
+{{- $lit := include "tenant-onboarding.perNamespace" (dict "overrides" ($.Values.resourceQuota.overrides | default dict) "key" $k "lit" ($v | toJson)) -}}
 {{- if and $surge (eq $k "requests.cpu") -}}
 {{ $k | quote }}: variables.etcdChildren == 0 ? {{ $lit }} : string(int(quantity({{ $lit }}).asApproximateFloat() * 1000.0 + 0.5) + variables.etcdSurgeCpu) + "m"
 {{- else if and $surge (eq $k "requests.memory") -}}
