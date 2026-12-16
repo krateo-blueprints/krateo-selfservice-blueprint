@@ -32,6 +32,12 @@ declare -A EXPECT_FAIL=(
   [fixture-invalid-defaults]="missing property 'message'"
 )
 
+# chart dir -> the --kube-version its bare render needs (a chart whose Chart.yaml kubeVersion is above helm's default).
+declare -A KUBE_VERSION=(
+  # MutatingAdmissionPolicy is served only from Kubernetes 1.36 (Chart.yaml kubeVersion >=1.36.0-0).
+  [tenant-placement]="1.36.0"
+)
+
 stage() { # <chart dir> -> staged copy path, CHART_VERSION stamped as the CI jobs do
   local dir="$1" dest="$work/$2"
   rm -rf "$dest"; mkdir -p "$work"; cp -R "$dir" "$dest"
@@ -57,9 +63,11 @@ check_one() { # <label> <staged dir> <expected-message or empty> [extra helm arg
 
 run_all() { # <repo-relative chart dirs...>; echoes outcomes, returns 1 if any chart is wrong
   local fail=0 d s
+  local -a kv
   for d in "$@"; do
     s="$(stage "$d" "$d")"
-    check_one "$d" "$s" "${EXPECT_FAIL[$d]:-}" || fail=1
+    kv=(); [ -z "${KUBE_VERSION[$d]:-}" ] || kv=(--kube-version "${KUBE_VERSION[$d]}")
+    check_one "$d" "$s" "${EXPECT_FAIL[$d]:-}" ${kv[@]+"${kv[@]}"} || fail=1
     if [ "$d" = chart ]; then
       # The profile gate sits behind the schema. The preview values (chart/render-values.yaml) carry renderPreview, so a render with no cluster
       # (core-provider's image render) uses the stand-in profile and renders; the same values without the flag must refuse with the lookup

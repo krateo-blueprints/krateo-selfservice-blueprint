@@ -7,6 +7,9 @@ apiVersion: v2
 name: tenant-placement
 description: Admission policies that confine an admin-designated tenant's pods to its own node pool and keep other tenants off it.
 type: application
+# MutatingAdmissionPolicy (admissionregistration.k8s.io/v1) is served only from Kubernetes 1.36. The `-0` lets pre-release-shaped
+# versions such as v1.36.6-gke.1146000 match.
+kubeVersion: ">=1.36.0-0"
 version: CHART_VERSION
 home: https://krateo.io
 keywords:

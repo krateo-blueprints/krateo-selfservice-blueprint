@@ -5,7 +5,7 @@
 # Measured: whether and when a new pod appears, whether the agent has a ready pod at every sample, and which key the new pod sends.
 # Run by .github/workflows/llm-key-kagent-kind.yaml.
 set -euo pipefail
-node_image="${KIND_NODE_IMAGE:-kindest/node:v1.36.4}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
 kagent="${KAGENT_VERSION:-0.10.1}"
 cluster="llmkagent-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"; ns=kagent
 cleanup() { [ -n "${pf_pid:-}" ] && kill "$pf_pid" 2>/dev/null || true; kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 2>&1 || true; rm -rf "$work"; }
@@ -69,7 +69,7 @@ spec:
     spec:
       containers:
         - name: c
-          image: python:3.13-alpine
+          image: mirror.gcr.io/library/python:3.13-alpine@sha256:8451adc2cf05f2fb0c76ef80e3a9f9b6866b1d20137f6d39e9dc955c41cb7f56
           command: [python, -I, -u, /s/s.py]
           volumeMounts: [{name: s, mountPath: /s}]
           readinessProbe: {tcpSocket: {port: 8080}}
