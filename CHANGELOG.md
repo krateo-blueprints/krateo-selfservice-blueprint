@@ -2,10 +2,22 @@
 
 ## Unreleased
 
-- Child installer 0.3.834 -> 0.3.843 (the parent installer tag, which children follow). The tag moves core-provider and core-provider-crds 2.13.175 -> 2.13.177 and the portal line 1.8.303 -> 1.8.305
-  (it adds the blueprint-onboarding-page chart, a page that creates its own namespace and joins the existing `pages` pool). Nothing this chart writes is removed, retyped or newly required.
-  The pin is part of each child's vcluster config (the installer helm chart version), so each existing child's control plane restarts once with this release; core-provider, its chart inspector and
-  every composition controller then roll once, and each composition CRD gains three status fields. The portal's Kyverno-computed admins-read policy is off in a child (`adminGroupReadAccess` is not set).
+- Child installer 0.3.834 -> 0.3.844 (the parent installer tag, which children follow). The tag moves core-provider and core-provider-crds 2.13.175 -> 2.13.177, the portal line 1.8.303 -> 1.8.305
+  (it adds the blueprint-onboarding-page chart, a page that creates its own namespace and joins the existing `pages` pool) and the frontend, frontend-crd and builder-gate pins 1.8.215 -> 1.8.218.
+  Nothing this chart writes is removed, retyped or newly required. The pin is part of each child's vcluster config (the installer helm chart version), so each existing child's control plane
+  restarts once with this release; core-provider, its chart inspector and every composition controller then roll once, and each composition CRD gains three status fields. The portal's
+  Kyverno-computed admins-read policy is off in a child (`adminGroupReadAccess` is not set).
+
+- **The chart declares itself an outcome for the Marketplace.** `chart/Chart.yaml` now carries `krateo.io/kind: outcome`, `krateo.io/category: environment`
+  (was `application`, which is outside the closed vocabulary) and `krateo.io/requires-crd: vclusters.composition.krateo.io`, the CRD of the Vcluster the
+  chart renders. `krateo.io/creates` is not authored: the release stamps it from the render. The description still says the child carries the OpenStack
+  catalog, which a default render confirms (an `openstack` registerOnly entry), so it is unchanged.
+- **Fix: an unknown key in an LLM cost source now fails the render.** The platform `llm-cost-sources` list was checked value by value, so a misspelled
+  key such as `"knd":"interval"` was ignored and the source was treated as kind `request`, and the unpriced-usage alert then judged a session source
+  wrongly. A source may now carry only `serviceName`, `scopeName` and `kind`; the message names the unknown key and the allowed ones. The standalone
+  `childKrateo.agents.budgetAlert.costSources` already closes its items in `values.schema.json` (`additionalProperties: false`), so it is unchanged.
+  Tests: `llm_budget_cost_sources_unknown_key`, `llm_budget_cost_sources_known_keys`.
+- **LLM client key rotation, per tenant, declarative.** A platform admin steps the host-namespace annotation `krateo.io/llm-key-rotation` through `overlap`, `switch`, `done` (docs/llm-key-rotation.md). `overlap` adds a Password generator and ExternalSecret (External Secrets, `refreshInterval: "0"`) that make the next key in the tenant's host namespace, and a SECOND accepted-hash Secret (`<cluster>-llm-client-key-b`) with the same tenant, owner and plan metadata; `switch` puts the new key in the host Secret the child is synced from, with no config change; `done` stops rendering the old hash. A hash is never replaced in place; a skipped or reversed phase, a missing or changed next key and a hash that does not match the host key all fail the render, and no render ever generates a key. Nothing changes for a tenant that is never rotated.
 
 - CI: the generator pin for the live CRD check (`hack/crdgen/core-provider.version`) moves 2.13.175 -> 2.13.177, the core-provider the installer chart pins. No chart change.
 

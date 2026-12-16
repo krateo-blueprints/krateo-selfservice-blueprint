@@ -1,0 +1,48 @@
+# LLM key rotation (docs/llm-key-rotation.md): the state is read from the objects the previous render left, the request from the
+# tenant namespace's annotation. Keys are placeholders; the faked cluster is the one in the suite.
+suite: "LLM key rotation: hash Secret present, host Secret missing, on an upgrade: the existing guard fails closed (slot b too)"
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+  upgrade: true
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        agents-enabled: "true"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: acme-llm-client-key-b, namespace: krateo-system}
+      data: {acme: eyJrZXlIYXNoIjogInNoYTI1NjoxMzBiNWVjNjYxYzRjNzQ3YzI4ZWI2ZGM3ZWJhNjhjNmM0NzM2YmMzNjY4ZjU0ZTkxZmE3MGY1M2QwMjVhNjMzIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiYWNtZSIsICJwbGFuIjogInRyaWFsIn19}
+tests:
+  - it: refused
+    asserts:
+      - failedTemplate: {errorPattern: 'refusing to generate a new LLM client key'}

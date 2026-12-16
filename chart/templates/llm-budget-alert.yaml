@@ -127,6 +127,11 @@
 {{-       if not (kindIs "map" .) -}}
 {{-         fail (printf "LLM budget alert cost source %v must be an object with serviceName and scopeName" .) -}}
 {{-       end -}}
+{{-       range $key, $_ := . -}}
+{{-         if not (has $key (list "serviceName" "scopeName" "kind")) -}}
+{{-           fail (printf "LLM budget alert cost source has unknown key %q: the allowed keys are serviceName, scopeName and kind" $key) -}}
+{{-         end -}}
+{{-       end -}}
 {{-       $svc := (.serviceName | default "" | toString) -}}
 {{-       $scp := (.scopeName | default "" | toString) -}}
 {{-       $kind := (.kind | default "request" | toString) -}}

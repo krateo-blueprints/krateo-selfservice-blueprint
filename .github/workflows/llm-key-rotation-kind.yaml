@@ -1,0 +1,33 @@
+name: llm-key-rotation-kind
+
+# Rotation proof for the tenant LLM client key (hack/kind-llm-key-rotation.sh, docs/llm-key-rotation.md): the chart's own renders, applied phase by
+# phase against a real agentgateway proxy at the version the platform runs and a real External Secrets, with a continuous probe of the key the
+# child holds, a negative control (the in-place swap) and a lookup-miss case. The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "chart/templates/**"
+      - "chart/ci/**"
+      - "hack/kind-llm-key-rotation.sh"
+      - "hack/llm_key_rotation_probe.py"
+      - ".github/workflows/llm-key-rotation-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Rotate the LLM key through every phase (hack/kind-llm-key-rotation.sh)
+        run: bash hack/kind-llm-key-rotation.sh

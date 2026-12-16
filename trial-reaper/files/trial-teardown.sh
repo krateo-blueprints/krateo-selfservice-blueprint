@@ -80,9 +80,9 @@ for p in $CHILDREN; do crs+=("${p%%:*}"); clusters+=("${p#*:}"); done
 synced(){ local n=0 c; for c in ${clusters[@]+"${clusters[@]}"}; do
   n=$((n + $("${K[@]}" get pods -A -l "vcluster.loft.sh/managed-by=${c}" --no-headers 2>/dev/null | wc -l))); done; echo "$n"; }
 revoke(){ local c; for c in ${clusters[@]+"${clusters[@]}"}; do
-  "${K[@]}" delete secret "${c}-llm-client-key" -n "$CREDIT_NS" --ignore-not-found >/dev/null; done; }
+  "${K[@]}" delete secret "${c}-llm-client-key" "${c}-llm-client-key-b" -n "$CREDIT_NS" --ignore-not-found >/dev/null; done; }
 keys_left(){ local n=0 c; for c in ${clusters[@]+"${clusters[@]}"}; do
-  "${K[@]}" get secret "${c}-llm-client-key" -n "$CREDIT_NS" >/dev/null 2>&1 && n=$((n+1)); done; echo "$n"; }
+  { "${K[@]}" get secret "${c}-llm-client-key" -n "$CREDIT_NS" >/dev/null 2>&1 || "${K[@]}" get secret "${c}-llm-client-key-b" -n "$CREDIT_NS" >/dev/null 2>&1; } && n=$((n+1)); done; echo "$n"; }
 
 echo "$T START: ${#crs[@]} child(ren) [${CHILDREN:-none}], synced pods (by label) = $(synced)"
 

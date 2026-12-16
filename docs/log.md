@@ -11,25 +11,25 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
-## 2026-12-16 — child installer 0.3.843
+## 2026-12-16 — child installer 0.3.844
 
-- The child installer moves 0.3.834 -> 0.3.843 (`childKrateo.installer.version`), to be merged once 0.3.843 has settled on the parent platform. Measured on the two
+- The child installer moves 0.3.834 -> 0.3.844 (`childKrateo.installer.version`), to be merged once 0.3.844 has settled on the parent platform. Measured on the two
   values.schema.json files (published charts, pulled anonymously): the root `required` list is unchanged, no path is removed and none is retyped. Added: `features.gitProviderToken`
   (an opt-in feature, off), `componentValues.git-provider-token`, `componentValues.blueprint-onboarding-page`, `componentValues.keycloak-config-kog.admission`,
   `componentValues.search-page.destinationPages`, `componentValues.portal.{adminReadDenyGroups,adminReadDenyCoreResources,licence}`, `componentValues.tenant-onboarding.tenantRole`,
   `componentValues.showback.tenantView.exportJwtEndpoints`, `componentValues.cmp-usage-collector.childReader.platformNamespaces`, `componentValues.audit-page.serviceDeskNamespace`,
   `componentValues.reviews-page.docsNamespace`, `selfservicePlatform.git-provider-token-{store,secret}`. The only newly required keys sit inside optional new blocks
   (`search-page.destinationPages.*` needs namespace and root; `keycloak-config-kog.admission.namespaceSelector.matchExpressions[]` needs key and operator). This chart writes none of them.
-- Every shape `hack/check-child-installer-schema.sh` renders (default, agents, agents with edge, edge, no SSO, rollout, service desk) validates against the 0.3.843 schema with 0 violations,
-  and `hack/check-child-installer-render.sh` renders the installer chart at 0.3.843 with the child's values in all four agents x edge shapes (both the child's own install and the composition render).
-- Components whose pin moves (`files/component-pins.min.yaml`, 0.3.834 -> 0.3.843). In a child (features portal, githubProviderKogConfig and the defaults; this chart sets no other feature):
-  core-provider and core-provider-crds 2.13.175 -> 2.13.177 (the installer's own dependency, not a pin); portal and its 15 page charts 1.8.303 -> 1.8.305; new page chart blueprint-onboarding-page 1.8.305
+- Every shape `hack/check-child-installer-schema.sh` renders (default, agents, agents with edge, edge, no SSO, rollout, service desk) validates against the 0.3.844 schema with 0 violations,
+  and `hack/check-child-installer-render.sh` renders the installer chart at 0.3.844 with the child's values in all four agents x edge shapes (both the child's own install and the composition render).
+- Components whose pin moves (`files/component-pins.min.yaml`, 0.3.834 -> 0.3.844). In a child (features portal, githubProviderKogConfig and the defaults; this chart sets no other feature):
+  core-provider and core-provider-crds 2.13.175 -> 2.13.177 (the installer's own dependency, not a pin); portal and its 15 page charts 1.8.303 -> 1.8.305; frontend, frontend-crd and builder-gate 1.8.215 -> 1.8.218 (0.3.844 over 0.3.843: only these three pins move, the schema is identical); new page chart blueprint-onboarding-page 1.8.305
   (pool `pages`, creates its own namespace, no object outside it); blueprint-render-service 0.5.0 -> 0.8.0 (the chart differs only in the image tag; no values change). Moved but not deployed in a child
   (their features are off): showback 0.12.3, cmp-usage-collector 0.8.2, keycloak-config-kog 0.21.1, identity-lifecycle(-crd) 0.11.0, krateo-tag-governance 0.7.16, tenant-onboarding, selfservice-status and
-  child-platform-profile(-crd) 0.2.145, and the new git-provider-token 0.2.144 (behind `features.gitProviderToken`, off). Unchanged: authn 0.69.0, frontend and frontend-crd 1.8.215, snowplow 1.12.93,
+  child-platform-profile(-crd) 0.2.145, and the new git-provider-token 0.2.144 (behind `features.gitProviderToken`, off). Unchanged: authn 0.69.0, snowplow 1.12.93,
   krateo-observability 0.1.107, otel-collector-daemonset 0.1.52, github-provider-kog 0.22.1, git-provider 0.17.0, incident-provider 0.19.0, alert-provider 0.2.94.
 - Floors: every floor this chart asserts (installer 0.3.800, 0.3.751, 0.3.738, 0.3.786; otel-collector-daemonset 0.1.44; authn 0.36.0) is met. The `krateo.io/requires-*` annotations of the 1.8.305 charts
-  that a child deploys are met by the 0.3.843 pins (frontend and frontend-crd >= 1.8.215, snowplow and snowplow-crd >= 1.12.92 (1.12.93), krateo-observability >= 0.1.57 (0.1.107),
+  that a child deploys are met by the 0.3.844 pins (frontend and frontend-crd >= 1.8.215 (pinned 1.8.218), snowplow and snowplow-crd >= 1.12.92 (1.12.93), krateo-observability >= 0.1.57 (0.1.107),
   blueprint-render-service >= 0.7.0 (0.8.0), core-provider >= 2.13.156 (2.13.177)).
 - The portal 1.8.305 admins-read role is now computed by a Kyverno ClusterPolicy, but only when `componentValues.portal.adminGroupReadAccess` is true. That key defaults false in the portal chart and
   in the installer, this chart never sets it, and the child has no Kyverno: nothing of it is rendered in a child. The installer's `features.adminAuditRead` is off by default and is not set either.

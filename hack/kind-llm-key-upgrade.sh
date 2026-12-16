@@ -20,7 +20,7 @@ old_ref="${OLD_REF:-$(git -C "$root" tag --list '0.2.*' --sort=-v:refname | head
 cluster="llmkey-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 ns=tenant-vc; name=vc; cns=krateo-system
-cleanup() { [ -n "${poller:-}" ] && kill "$poller" 2>/dev/null || true; kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 2>&1 || true; git -C "$root" worktree remove --force "$work/old" >/dev/null 2>&1 || true; rm -rf "$work"; }
+cleanup() { [ -n "${poller:-}" ] && kill "$poller" 2>/dev/null || true; [ -n "${filepoller:-}" ] && kill "$filepoller" 2>/dev/null || true; kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 2>&1 || true; git -C "$root" worktree remove --force "$work/old" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
@@ -143,6 +143,11 @@ dep consumer-env llm-gateway-key env; dep consumer-mount llm-gateway-key mount
 C -n "$cns" rollout status deploy/consumer-env --timeout=240s >/dev/null || die "consumer-env not ready on the old name"
 C -n "$cns" rollout status deploy/consumer-mount --timeout=240s >/dev/null || die "consumer-mount not ready on the old name"
 envpod0="$(C -n "$cns" get pod -l app=consumer-env -o jsonpath='{.items[0].metadata.uid}')"
+for app in consumer-env consumer-mount; do
+  v="${app//-/_}"
+  printf -v "uid_$v" %s "$(C -n "$cns" get pod -l app=$app -o jsonpath='{.items[0].metadata.uid}')"
+  printf -v "rc_$v" %s "$(C -n "$cns" get pod -l app=$app -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')"
+done
 mntpod0="$(C -n "$cns" get pod -l app=consumer-mount -o jsonpath='{.items[0].metadata.uid}')"
 [ "$(C -n "$cns" exec deploy/consumer-env -- sh -c 'printf %s "$KEY"' | sha)" = "$KEYHASH" ] || die "consumer-env does not hold the key"
 pass "STEP 3: both consumers are Ready on llm-gateway-key and hold the key"
@@ -198,12 +203,20 @@ echo "STEP 5: upgrade (the release applies the host Secret, the vcluster release
     fi
     sleep 1
   done ) & poller=$!
+# The mounted key file, read from the HOST copy of the pod (the child API is down while the control plane restarts, the node is not): never empty.
+mountpod="$(K -n "$ns" get pods -o name | sed 's|pod/||' | grep '^consumer-mount' | head -1)"
+[ -n "$mountpod" ] || die "no host copy of the mount consumer's pod"
+: > "$work/filesamples"
+( while true; do
+    if K -n "$ns" exec "$mountpod" -- test -s /k/apiKey >/dev/null 2>&1; then echo "$(now) ok" >> "$work/filesamples"; else echo "$(now) EMPTY_OR_UNREADABLE" >> "$work/filesamples"; fi
+    sleep 1
+  done ) & filepoller=$!
 t_upgrade="$(now)"
 K -n "$ns" apply -f "$work/new-host-secret.yaml" >/dev/null
 H upgrade "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/new-values.yaml" --wait --timeout 6m || die "vcluster did not upgrade"
 poll 120 hash_is llm-client-credential || die "the synced Secret llm-client-credential did not appear in the child with the same key hash"
 sleep 5
-kill "$poller" 2>/dev/null || true; poller=""
+kill "$poller" "$filepoller" 2>/dev/null || true; poller=""; filepoller=""
 pass "STEP 5: child Secret llm-client-credential has the same key hash as before"
 
 echo "STEP 6: the old Secret is gone; the order and the gap, measured"
@@ -218,33 +231,46 @@ none = [r[0] for r in rows if r[1] == 0 and r[2] == 0]
 print("GAP samples=%d first_new_present=%s first_old_absent=%s" % (len(rows), "%.1f" % (new_in - t0) if new_in else None, "%.1f" % (old_gone - t0) if old_gone else None))
 print("GAP seconds_with_neither_secret=%d (sampled once a second while the child API answered)" % len(none))
 PY
-[ "$(python3 -I - "$work/samples" "$t_upgrade" <<'PY2'
-import sys
-t0 = float(sys.argv[2]); rows = [tuple(map(float, l.split())) for l in open(sys.argv[1]) if l.strip() and float(l.split()[0]) >= t0]
-print(sum(1 for r in rows if r[1] == 0 and r[2] == 0))
-PY2
-)" = 0 ] || die "while the child API answered there were samples with neither the old nor the new Secret"
-pass "STEP 6: old name gone, new name present (timings above)"
+# The samples above are INFORMATION: vcluster deletes the old init-manifest Secret and creates the synced one in two steps when the control plane starts,
+# so a once-a-second sample can land between them. What is asserted is the syncer's own timestamps (below).
+pass "STEP 6: old name gone, new name present (the samples are printed, not asserted)"
 
 echo "the syncer's own log of the order (the child API is down while the control plane restarts, so the samples above only see the state after it):"
 K -n "$ns" logs "$name-0" --timestamps > "$work/syncer.log" 2>&1 || true
 grep -E "delete non existing init object|from-host-secret.*llm-client-credential" "$work/syncer.log" | sed 's/^/GAPLOG /' | cut -c1-230
-python3 -I - "$work/syncer.log" <<'PY' || die "the syncer log does not show the old Secret deleted and the new one created (or the new one first, then deleted)"
-import sys, re, datetime
+gap_check() { python3 -I - "$1" <<'PY'
+import sys, datetime
 def ts(l): return datetime.datetime.fromisoformat(l.split()[0].rstrip("Z")[:26] + "+00:00")
 L = open(sys.argv[1]).read().splitlines()
 d = [ts(l) for l in L if "delete non existing init object" in l and "llm-gateway-key" in l]
 c = [ts(l) for l in L if "Create virtual object" in l and "llm-client-credential" in l]
-if not d or not c: sys.exit(1)
+if not d or not c:
+    print("GAP syncer: the log lacks the deletion or the creation"); sys.exit(1)
 gap = (c[0] - d[0]).total_seconds()
-print("GAP syncer: old init-manifest Secret deleted, then the synced Secret created in the child %.1fs later (negative = created first)" % gap)
-sys.exit(0 if -60 < gap < 60 else 1)
+print("GAP syncer: old init-manifest Secret deleted, then the synced Secret created in the child %.1fs later (bound: 10s either way)" % gap)
+sys.exit(0 if -10 <= gap <= 10 else 1)
 PY
+}
+gap_check "$work/syncer.log" || die "the syncer log shows no deletion and creation within 10 s of each other"
+# negative control: canned lines 30 s apart must FAIL the same check
+printf '%s\n%s\n' "2026-01-01T00:00:00.000000000Z deploy/helper.go:66 delete non existing init object: {v1 Secret krateo-system llm-gateway-key}" \
+  "2026-01-01T00:00:30.000000000Z patcher/apply.go:313 Create virtual object from-host-secret llm-client-credential" > "$work/canned.log"
+if gap_check "$work/canned.log" >/dev/null; then die "negative control: a 30 s gap passed the bound"; fi
+pass "STEP 6b: the gap bound holds on the real log and fails on canned lines 30 s apart"
 
 echo "STEP 7: consumers on the old name during and after the gap"
-[ "$(C -n "$cns" get pod -l app=consumer-env -o jsonpath='{.items[0].metadata.uid}')" = "$envpod0" ] || echo "NOTE: the env consumer pod was replaced during the upgrade"
-echo "GAP consumer-env pod phase after the old Secret was deleted: $(C -n "$cns" get pod -l app=consumer-env -o jsonpath='{.items[0].status.phase}')"
-echo "GAP consumer-mount can still read the mounted file: $(C -n "$cns" exec deploy/consumer-mount -- sh -c 'test -s /k/apiKey && echo yes || echo no' 2>&1 | tail -1)"
+# Pods that were running before the upgrade: same UID, no container restart, still Running, the mounted file never empty. (A replacement would NOT be
+# legitimate: a control-plane restart does not touch workloads, and a pod does not follow a Secret rename.)
+for app in consumer-env consumer-mount; do
+  v="${app//-/_}"; uidv="uid_$v"; rcv="rc_$v"
+  [ "$(C -n "$cns" get pod -l app=$app -o jsonpath='{.items[0].metadata.uid}')" = "${!uidv}" ] || die "$app was replaced during the upgrade"
+  [ "$(C -n "$cns" get pod -l app=$app -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')" = "${!rcv}" ] || die "$app restarted a container during the upgrade"
+  [ "$(C -n "$cns" get pod -l app=$app -o jsonpath='{.items[0].status.phase}')" = Running ] || die "$app is not Running after the upgrade"
+done
+n_files="$(grep -c . "$work/filesamples")"; n_bad="$(grep -c EMPTY_OR_UNREADABLE "$work/filesamples" || true)"
+echo "GAP the mounted key file was read $n_files times during the upgrade, $n_bad empty or unreadable"
+[ "$n_files" -ge 5 ] && [ "$n_bad" = 0 ] || die "the mounted key file was empty or unreadable at some sample, or too few samples ($n_files)"
+pass "STEP 7a: the running consumers kept their UID and container, and the mounted key was never empty"
 echo "a pod CREATED in the gap (old name, no such Secret):"
 dep gap-a llm-gateway-key env; dep gap-b llm-gateway-key env
 sleep 20
