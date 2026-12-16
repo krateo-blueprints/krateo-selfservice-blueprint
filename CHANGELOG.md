@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Child installer 0.3.822 -> 0.3.832 (the parent installer tag, which children follow; it has rolled on the demo parent). The tag moves model-configs 0.1.5 -> 0.1.6
+  (`flashLow.reasoningEffort: ""` in its defaults), otel-collector-daemonset 0.1.49 -> 0.1.52, authn 0.67.0 -> 0.69.0 and the frontend line to 1.8.215. The pin is part of each
+  child's vcluster config (the installer helm chart version), so each existing child's control plane restarts once with this release. Nothing this chart writes is removed or retyped.
+
 - The per-tenant Alerts `llm-budget-<tenant>` and `llm-unpriced-<tenant>` carry `spec.severity` (alert-provider 0.2.94 or later): `Medium` and `Low`. An incident they open copies it. Rendered by the chart, no new value and no schema change (tenants author the CR and do not pick it).
 
 - **Credit state reaches the child as data, not through the vcluster config.** New in `trial-reaper` (`creditSync.enabled`, default on, with `credits.enabled`; needs
