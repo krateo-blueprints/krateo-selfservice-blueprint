@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Docs: `docs/trusted-tenant-placement.md` no longer says the trusted render sets `sync.toHost.pods.enforceTolerations`. It does not: the render sets `podSecurityStandard: privileged` and syncs the pool's nodes by label, and the pool toleration is added on the host by the `krateo-trusted-tenant-pin` policy. No chart change.
 - Child installer 0.3.834 -> 0.3.844 (the parent installer tag, which children follow). The tag moves core-provider and core-provider-crds 2.13.175 -> 2.13.177, the portal line 1.8.303 -> 1.8.305
   (it adds the blueprint-onboarding-page chart, a page that creates its own namespace and joins the existing `pages` pool) and the frontend, frontend-crd and builder-gate pins 1.8.215 -> 1.8.218.
   Nothing this chart writes is removed, retyped or newly required. The pin is part of each child's vcluster config (the installer helm chart version), so each existing child's control plane
