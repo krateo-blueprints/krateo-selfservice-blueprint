@@ -1,0 +1,73 @@
+# core-provider records the chart's images by rendering it with render-values.yaml and NO cluster, so the ChildPlatformProfile
+# `lookup` is empty. The chart still refuses to render without the profile; only render-values.yaml's renderPreview: true lets a
+# render with no profile use the stand-in (files/render-profile.yaml). `profile: absent` is that no-cluster render.
+suite: render preview, the stand-in profile is for the image render alone
+templates:
+  - templates/vcluster.yaml
+release:
+  name: contents
+  namespace: default
+tests:
+  - it: the image render (render-values.yaml, no profile in the cluster) renders, and lists the settle and Keystone images
+    profile: absent
+    values:
+      - ../render-values.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - isKind: {of: Vcluster}
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: 'image: "[^"]*/k8s:[0-9]'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values
+          pattern: 'keystoneImage: [^ ]*/keystone-oidc:[0-9]'
+
+  - it: negative control, the same values without renderPreview and no profile fail as a real install does
+    profile: absent
+    values:
+      - ../render-values.yaml
+    set:
+      renderPreview: false
+    asserts:
+      - failedTemplate:
+          errorPattern: 'the ChildPlatformProfile named "default" \(selfservice.krateo.io/v1alpha1, cluster-scoped\) is absent or empty. The platform-wide settings of a child Krateo come from it and this chart has no defaults for them: install the child-platform-profile chart'
+
+  - it: negative control, a real install's values (no renderPreview) with no profile fail
+    profile: absent
+    set:
+      instanceName: acme
+      childAdmin.username: a
+      childAdmin.password: not-a-credential
+    asserts:
+      - failedTemplate:
+          errorPattern: 'the ChildPlatformProfile named "default" .* is absent or empty'
+
+  - it: renderPreview does not replace a profile that exists, the cluster's wins
+    profile:
+      childKrateo.snowplow.requests.cpu: 321m
+    values:
+      - ../render-values.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^  snowplow:\n    resources:\n      requests:\n        cpu: 321m\n"
+
+  - it: a profile that exists but is incomplete still fails with renderPreview set, the stand-in does not patch it
+    profile:
+      childKrateo.installer: __unset__
+    values:
+      - ../render-values.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'has no spec\.childKrateo\.installer; this chart has no default for it'
+
+  - it: renderPreview must be a boolean, a string is refused by the schema
+    profile: absent
+    values:
+      - ../render-values.yaml
+    set:
+      renderPreview: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'renderPreview'
