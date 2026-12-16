@@ -67,3 +67,13 @@
 {{- end }}
 {{- end }}
 {{- end }}
+{{- range $ns, $o := (.Values.resourceQuota.overrides | default dict) }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns) }}
+{{- fail (printf "resourceQuota.overrides key %q is not a namespace name (DNS-1123 label: lowercase alphanumerics and '-', at most 63 characters)" $ns) }}
+{{- end }}
+{{- range $k, $_ := $o }}
+{{- if not (hasKey $.Values.resourceQuota.hard $k) }}
+{{- fail (printf "resourceQuota.overrides.%s.%s overrides a resource that resourceQuota.hard does not set: add it to hard first (an override replaces a default, it never adds a resource)" $ns $k) }}
+{{- end }}
+{{- end }}
+{{- end }}
