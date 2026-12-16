@@ -316,8 +316,17 @@ summary "$work/p7.jsonl" "recoveries" | tee "$work/s7.txt" || die "the key the c
 
 echo "STEP 8: Helm's own apply: helm upgrade through every phase with the real chart templates"
 hns=tenant-hv; hc=hv
+# Helm installs the whole chart, so every kind it renders needs a CRD; the stand-ins of the render gate fill in only those the cluster does not have
+python3 -I - "$root/chart/ci/crds/rendered-kinds.yaml" "$work/missing-crds.yaml" "$(K get crd -o name | sed 's|.*/||' | tr '\n' ' ')" <<'PY'
+import sys, yaml
+have = set(sys.argv[3].split())
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["metadata"]["name"] not in have]
+yaml.safe_dump_all(docs, open(sys.argv[2], "w"))
+print("stand-in CRDs for kinds this cluster does not run:", ", ".join(d["metadata"]["name"] for d in docs))
+PY
+K apply -f "$work/missing-crds.yaml" >/dev/null; K wait --for=condition=Established crd --all --timeout=60s >/dev/null
 K create namespace "$hns" >/dev/null
-HU() { H upgrade --install "$hc" "$work/chart" -n "$hns" -f "$work/chart/ci/render-values.yaml" --set instanceName="$hc" >/dev/null; }
+HU() { H upgrade --install "$hc" "$work/chart" -n "$hns" -f "$work/chart/ci/render-values.yaml" --set instanceName="$hc" > "$work/helm.out" 2>&1 || { tail -5 "$work/helm.out" | cut -c1-400; return 1; }; }
 hnames() { K -n "$bns" get secret -l llm.krateo.io/client-keys=true -o name | sed 's|secret/||' | grep "^$hc-" | sort | tr '\n' ' '; }
 hphase() { K annotate namespace "$hns" "krateo.io/llm-key-rotation=$1" --overwrite >/dev/null; }
 HU || die "helm install of the chart failed"
