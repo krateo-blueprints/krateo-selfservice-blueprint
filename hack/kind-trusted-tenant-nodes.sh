@@ -69,7 +69,8 @@ echo "worker B (decoy):        $B  labels: krateo.io/trusted-tenant=$decoy"
 echo "STEP 2: designate the tenant and install the tenant-placement policies"
 K create namespace krateo-system >/dev/null 2>&1 || true
 K -n krateo-system create configmap tenant-trust --from-literal="$tns=" >/dev/null
-H install tenant-placement "$root/tenant-placement" -n krateo-system >/dev/null || die "tenant-placement did not install (MutatingAdmissionPolicy not served?)"
+cp -R "$root/tenant-placement" "$work/tenant-placement"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/tenant-placement/Chart.yaml"
+H install tenant-placement "$work/tenant-placement" -n krateo-system >/dev/null || die "tenant-placement did not install (MutatingAdmissionPolicy not served?)"
 ok=""
 for i in $(seq 1 60); do
   sel="$(K -n "$tns" run polltest --image=registry.k8s.io/pause:3.10 --dry-run=server -o jsonpath='{.spec.nodeSelector}' 2>/dev/null || true)"
