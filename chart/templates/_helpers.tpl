@@ -777,13 +777,21 @@ _rotationGenerator (render the Password generator and its ExternalSecret).
 {{- $active := "a" -}}
 {{- $other := "b" -}}
 {{- if and $secA $secB -}}
-{{-   if not $nextKey -}}
-{{-     fail (printf "LLM key rotation: both hash Secrets exist (%s, %s) but the next key Secret %s/%s-llm-client-next (key apiKey) is missing. Nothing is generated from a lookup miss. If the lookup failed transiently the next resync renders again; if the Secret was deleted the rotation cannot continue: restore it, or remove the hash Secret that is not the child's" $nameA $nameB $ns $c) -}}
+{{/* Both hashes exist but the rotation cannot continue (next key gone or changed): ONE recovery for every such state. The hash Secret that
+     matches the host key stays, the other one is deleted, the annotation is set to done. Names only, never a key or a hash value. */}}
+{{-   $keepSlot := "" -}}
+{{-   if eq $hostHash $hashOf.a -}}{{- $keepSlot = "a" -}}{{- else if eq $hostHash $hashOf.b -}}{{- $keepSlot = "b" -}}{{- end -}}
+{{-   $nextOk := and $nextKey (or (eq $hashOf.a $nextHash) (eq $hashOf.b $nextHash)) -}}
+{{-   if not $nextOk -}}
+{{-     $why := ternary "has changed since the overlap began (a deleted generator Secret is generated again with another value)" "is missing" (not (not $nextKey)) -}}
+{{-     if not $keepSlot -}}
+{{-       fail (printf "LLM key rotation for %s: both hash Secrets exist (%s, %s), the next key Secret %s/%s-llm-client-next %s, and the host Secret %s/%s-llm-client matches neither hash Secret. There is no safe automatic recovery: the key the child holds is not accepted by the gateway through either hash. Nothing is generated or removed" $c $nameA $nameB $ns $c $why $ns $c) -}}
+{{-     end -}}
+{{-     $keepName := ternary $nameA $nameB (eq $keepSlot "a") -}}
+{{-     $dropName := ternary $nameB $nameA (eq $keepSlot "a") -}}
+{{-     fail (printf "LLM key rotation for %s cannot continue: both hash Secrets exist (%s, %s) but the next key Secret %s/%s-llm-client-next %s. Nothing is generated from this. The hash Secret that matches the key in the host Secret %s/%s-llm-client is %s: keep it. Recovery: delete the other hash Secret, %s/%s, and set the annotation krateo.io/llm-key-rotation on namespace %s to done. The next render then finds one matching hash (idle) and the child's key is never refused" $c $nameA $nameB $ns $c $why $ns $c $keepName $brokerNs $dropName $ns) -}}
 {{-   end -}}
-{{-   $newSlot := "" -}}
-{{-   if eq $hashOf.a $nextHash -}}{{- $newSlot = "a" -}}{{- else if eq $hashOf.b $nextHash -}}{{- $newSlot = "b" -}}{{- else -}}
-{{-     fail (printf "LLM key rotation: neither hash Secret matches the next key Secret %s/%s-llm-client-next: it changed since the overlap began (a deleted generator Secret is generated again with another value). The rotation cannot continue safely" $ns $c) -}}
-{{-   end -}}
+{{-   $newSlot := ternary "a" "b" (eq $hashOf.a $nextHash) -}}
 {{-   $oldSlot := ternary "b" "a" (eq $newSlot "a") -}}
 {{-   if eq $hostHash (index $hashOf $newSlot) -}}
 {{-     $state = "switch" -}}
@@ -811,7 +819,7 @@ _rotationGenerator (render the Password generator and its ExternalSecret).
 {{- else if eq $transition "switch+switch" -}}{{- $target = "switch" -}}
 {{- else if eq $transition "switch+done" -}}{{- $target = "idle" -}}
 {{- else -}}
-{{-   fail (printf "LLM key rotation for %s: the rotation is in state %q and the namespace %s asks for %q. Phases only move forward, one at a time (overlap, then switch, then done) and a rotation in progress cannot be undone by this annotation; set the annotation to the next phase or keep the current one" $c $state $ns ($want | default "none (annotation removed)")) -}}
+{{-   fail (printf "LLM key rotation for %s: the rotation is in state %q and the namespace %s asks for %q. Phases only move forward, one at a time (overlap, then switch, then done) and a rotation in progress cannot be undone by this annotation; set the annotation to the next phase or keep the current one. If a rotation just finished or was recovered, set it to done" $c $state $ns ($want | default "none (annotation removed)")) -}}
 {{- end -}}
 {{- $hashes := list -}}
 {{- $generator := false -}}

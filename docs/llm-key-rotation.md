@@ -55,9 +55,41 @@ this chart: the tenant Role (`tenant-onboarding` `role.rules`) must never grant 
 group the tenant belongs to. Verify with `kubectl auth can-i patch namespace/<tenant-namespace> --as <tenant-user> --as-group tenants`
 (expect `no`) after any RBAC change.
 
+## Before `done`: every consumer must be on the new key
+
+An environment variable is read when a container starts, so a consumer that reads the key that way keeps the OLD key after `switch` until its pod
+is restarted; `done` then breaks it. A volume-mounted file follows by itself within seconds. Do not set `done` until no pod in the child that uses
+`krateo-system/llm-client-credential` started before the switch. Note the time the host Secret took the new key (the `switch` render), then, with the
+child's kubeconfig:
+
+    SWITCH=<RFC 3339 time of the switch render>
+    kubectl get pods -A -o json | jq -r --arg t "$SWITCH" '
+      .items[] | select([.spec.containers[].env[]?.valueFrom.secretKeyRef.name, (.spec.volumes[]?.secret.secretName)] | index("llm-client-credential"))
+      | select(any(.status.containerStatuses[]?; .state.running.startedAt < $t)) | .metadata.namespace + "/" + .metadata.name'
+
+An empty answer means every such container started after the switch. Anything listed has not restarted on the new key: restart it (or wait for
+its controller to roll it) and check again. Only then set `done`.
+
+## Recovery: one procedure for every stuck state
+
+If a rotation cannot continue, the render fails and says so; the failure is always one of: the next-key Secret is missing (deleted in `overlap` or
+`switch`, or `done` was applied only partly: the generator and the next-key Secret are gone but the old hash is still there), or the next-key
+Secret changed (External Secrets generated another value after a deletion). Both hash Secrets exist and the rotation cannot go on. The rule is the
+same in every case:
+
+1. The hash Secret that matches the key in the host Secret `<cluster>-llm-client` stays. The failure message names it, and the one to delete
+   (names only; nobody needs to read or hash a Secret).
+2. Delete the other hash Secret in the broker namespace.
+3. Set the annotation `krateo.io/llm-key-rotation` on the tenant namespace to `done`.
+
+The next render then finds one hash that matches the host key: the rotation is idle. The key the child holds is accepted all along, whether it was
+the old or the new one. If the recovery ran during `overlap` the rotation is cancelled (set `overlap` again to start over); during `switch` or a
+partly applied `done` the new key is kept. With the annotation still at `switch` or `overlap` after the recovery, the render refuses and says to
+set `done`. If the host Secret matches NEITHER hash the message says so and offers no recovery: the child's key is then not accepted through
+either hash and needs a decision by a person.
+
 ## External Secrets behaviour that the render relies on (measured on v2.14.0)
 
 With `refreshInterval: "0"` the generated next key is made once and stays unchanged for the whole overlap, including across an External Secrets
 controller restart. If someone deletes the next-key Secret, External Secrets makes ANOTHER value; the render then refuses (the new value matches
-neither hash: "changed since the overlap began") and the gateway keeps accepting both existing keys. Recovery: remove the annotation only after
-`done`; during an overlap, delete the second hash Secret and the next-key ExternalSecret's Secret together and start the overlap again.
+neither hash) and the gateway keeps accepting both existing keys. Use the recovery above.

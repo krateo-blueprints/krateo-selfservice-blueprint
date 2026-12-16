@@ -58,4 +58,4 @@ kubernetesProvider:
 tests:
   - it: refused
     asserts:
-      - failedTemplate: {errorPattern: 'changed since the overlap began'}
+      - failedTemplate: {errorPattern: 'has changed since the overlap began .* The hash Secret that matches the key in the host Secret tenant-acme/acme-llm-client is acme-llm-client-key: keep it\. Recovery: delete the other hash Secret, krateo-system/acme-llm-client-key-b'}

@@ -50,4 +50,4 @@ kubernetesProvider:
 tests:
   - it: refused
     asserts:
-      - failedTemplate: {errorPattern: 'in state "idle".*asks for "switch"'}
+      - failedTemplate: {errorPattern: 'in state "idle".*If a rotation just finished or was recovered, set it to done'}

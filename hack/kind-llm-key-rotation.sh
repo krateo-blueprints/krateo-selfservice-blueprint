@@ -259,4 +259,84 @@ KN3="$(keyof "$ns" "$cl-llm-client-next")"
 echo "External Secrets after the target Secret was deleted made a $([ "$KN3" = "$KN2" ] && echo SAME || echo DIFFERENT) value"
 if apply_render after-delete; then [ "$KN3" = "$KN2" ] || die "the value changed and the render did not refuse"; pass "STEP 6c: the regenerated value is the same: the render proceeds"
 else grep -q "changed since the overlap began" "$work/render.err" || die "wrong failure after the regenerated value: $(cat "$work/render.err")"; [ "$KN3" != "$KN2" ] || die "refused although the value is unchanged"; pass "STEP 6c: the regenerated value differs and the render REFUSES (changed since the overlap began); the gateway still accepts: $(names)"; fi
+
+echo "STEP 7: one recovery for every stuck state, probe running, nothing refused"
+# parse the failure message: names only
+recovery_names() { # prints "<keep> <drop>" from the last render failure
+  python3 -I - "$work/render.err" <<'PY'
+import re, sys
+t = " ".join(open(sys.argv[1]).read().split())
+k = re.search(r"matches the key in the host Secret \S+ is (\S+): keep it", t)
+d = re.search(r"delete the other hash Secret, \S+/(\S+?),", t)
+print(k.group(1), d.group(1)) if k and d else sys.exit(1)
+PY
+}
+recover() { # recover <expected keep> <expected drop>
+  read -r keep drop < <(recovery_names) || die "the failure message does not name the hash Secret to keep and to delete: $(cat "$work/render.err")"
+  [ "$keep $drop" = "$1 $2" ] || die "the message names keep=$keep drop=$drop, expected $1 $2"
+  grep -qE "sha256|$(keyof "$ns" "$cl-llm-client" | cut -c1-12)" "$work/render.err" && die "the failure message carries a key or a hash"
+  K -n "$bns" delete secret "$drop" >/dev/null
+  phase done
+  apply_render recovered || die "the render after the recovery failed"
+  [ "$(names)" = "$keep " ] || die "after the recovery the accepted hashes are: $(names)"
+}
+probe "$work/p7.jsonl"; sleep 2
+# (a) the overlap of rotation 2 is stuck (the next key changed): host key is the one on slot b
+recover "$cl-llm-client-key-b" "$cl-llm-client-key"
+pass "STEP 7a: recovery from a changed next key during overlap: kept $(names)"
+gone_next() { for i in $(seq 1 60); do K -n "$ns" get secret "$cl-llm-client-next" >/dev/null 2>&1 || return 0; sleep 1; done; die "the next-key Secret of the cancelled rotation is still there"; }
+# rotation 3, so the other two cases start from a healthy state
+gone_next
+phase overlap; apply_render r3a || die "rotation 3 overlap failed"
+for i in $(seq 1 60); do [ -n "$(keyof "$ns" "$cl-llm-client-next")" ] && break; sleep 1; done
+apply_render r3b || die "rotation 3 second overlap render failed"
+phase switch; apply_render r3s || die "rotation 3 switch failed"
+# (b) done applied only partly: generator and next-key Secret gone, old hash still there
+K -n "$ns" delete externalsecret "$cl-llm-client-next" >/dev/null; K -n "$ns" delete passwords.generators.external-secrets.io "$cl-llm-client-next" --ignore-not-found >/dev/null; K -n "$ns" delete secret "$cl-llm-client-next" --ignore-not-found >/dev/null
+phase done
+if apply_render partial; then die "a partly applied done was rendered"; fi
+recover "$cl-llm-client-key" "$cl-llm-client-key-b"
+pass "STEP 7b: recovery from a partly applied done: kept $(names)"
+# (c) the next-key Secret deleted during switch
+gone_next
+phase overlap; apply_render r4a || die "rotation 4 overlap failed"
+for i in $(seq 1 60); do [ -n "$(keyof "$ns" "$cl-llm-client-next")" ] && break; sleep 1; done
+apply_render r4b || die "rotation 4 second overlap failed"
+phase switch; apply_render r4s || die "rotation 4 switch failed"
+K -n "$ns" delete externalsecret "$cl-llm-client-next" >/dev/null; K -n "$ns" delete secret "$cl-llm-client-next" --ignore-not-found >/dev/null
+if apply_render sw-miss; then die "a switch without the next-key Secret rendered"; fi
+recover "$cl-llm-client-key-b" "$cl-llm-client-key"
+pass "STEP 7c: recovery from a deleted next key during switch: kept $(names)"
+# annotation left at switch after recovery: refused with the hint
+phase switch; if apply_render idle-switch; then die "idle + switch rendered"; fi
+grep -q "set it to done" "$work/render.err" || die "idle + switch: no hint: $(cat "$work/render.err")"
+phase done; apply_render idle-done || die "idle + done failed"
+sleep 3; probe_stop
+summary "$work/p7.jsonl" "recoveries" | tee "$work/s7.txt" || die "the key the child holds was refused during a recovery"
+
+echo "STEP 8: Helm's own apply: helm upgrade through every phase with the real chart templates"
+hns=tenant-hv; hc=hv
+K create namespace "$hns" >/dev/null
+HU() { H upgrade --install "$hc" "$work/chart" -n "$hns" -f "$work/chart/ci/render-values.yaml" --set instanceName="$hc" >/dev/null; }
+hnames() { K -n "$bns" get secret -l llm.krateo.io/client-keys=true -o name | sed 's|secret/||' | grep "^$hc-" | sort | tr '\n' ' '; }
+hphase() { K annotate namespace "$hns" "krateo.io/llm-key-rotation=$1" --overwrite >/dev/null; }
+HU || die "helm install of the chart failed"
+[ "$(hnames)" = "$hc-llm-client-key " ] || die "helm install: hashes $(hnames)"
+HK1="$(keyof "$hns" "$hc-llm-client")"; wait_status "$HK1" 200 || die "helm install: the gateway does not accept the first key"
+hphase overlap; HU || die "helm upgrade overlap failed"
+for i in $(seq 1 60); do [ -n "$(keyof "$hns" "$hc-llm-client-next")" ] && break; sleep 1; done
+HU || die "helm upgrade overlap 2 failed"
+[ "$(hnames)" = "$hc-llm-client-key $hc-llm-client-key-b " ] || die "helm overlap: hashes $(hnames)"
+HK2="$(keyof "$hns" "$hc-llm-client-next")"; wait_status "$HK2" 200 || die "helm overlap: new key not accepted"
+hphase switch; HU || die "helm upgrade switch failed"
+[ "$(keyof "$hns" "$hc-llm-client")" = "$HK2" ] || die "helm switch: the host Secret does not hold the new key"
+[ "$(status_of "$HK1")" = 200 ] && [ "$(status_of "$HK2")" = 200 ] || die "helm switch: both keys must work"
+hphase done; HU || die "helm upgrade done failed"
+wait_status "$HK1" 401 || die "helm done: the old key still works"
+[ "$(status_of "$HK2")" = 200 ] || die "helm done: the new key does not work"
+[ "$(hnames)" = "$hc-llm-client-key-b " ] || die "helm done: hashes $(hnames)"
+K -n "$hns" get secret "$hc-llm-client-next" >/dev/null 2>&1 && die "helm done: the next-key Secret is still there"
+K -n "$hns" get externalsecret "$hc-llm-client-next" >/dev/null 2>&1 && die "helm done: the ExternalSecret is still there"
+echo "helm history: $(H -n "$hns" history "$hc" -o json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)), "revisions")')"
+pass "STEP 8: helm created and removed the hash Secrets, generator and next-key Secret itself through install, overlap, switch, done (hashes: $(hnames))"
 echo "DONE"
