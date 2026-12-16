@@ -7,7 +7,9 @@
   Nothing this chart writes is removed, retyped or newly required. The pin is part of each child's vcluster config (the installer helm chart version), so each existing child's control plane
   restarts once with this release; core-provider, its chart inspector and every composition controller then roll once, and each composition CRD gains three status fields. The portal's
   Kyverno-computed admins-read policy is off in a child (`adminGroupReadAccess` is not set).
-
+- CI: the egress kind test's negative control no longer depends on the base branch. It upgraded from the base branch and expected that chart to still reset
+  `krateo.io/lb-addresses`; once the base had the fix, the control could never pass. It now runs against the pinned tag `0.2.145` (`DEFECT_REF`), a version known to
+  have the defect, and fails if that ref ever contains the fix commit. The real upgrade check (previous chart -> this branch) still uses the base branch. No chart change.
 - **The chart declares itself an outcome for the Marketplace.** `chart/Chart.yaml` now carries `krateo.io/kind: outcome`, `krateo.io/category: environment`
   (was `application`, which is outside the closed vocabulary) and `krateo.io/requires-crd: vclusters.composition.krateo.io`, the CRD of the Vcluster the
   chart renders. `krateo.io/creates` is not authored: the release stamps it from the render. The description still says the child carries the OpenStack
