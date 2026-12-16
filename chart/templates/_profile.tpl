@@ -10,6 +10,11 @@ child a setting nobody chose. `lookup` returns an empty object both when the pro
 render has no cluster (plain `helm template`), and both are refused the same way, with the same message. The
 render tests therefore stub the profile (helm-unittest kubernetesProvider; hack/render-with-profile.sh for `helm template`).
 
+The one exception is core-provider's image render, which has no cluster by design (its `lookup` is empty) and renders with
+render-values.yaml. That file sets renderPreview: true, and only then, with no profile found, the stand-in in
+files/render-profile.yaml (generated from the child-platform-profile chart by hack/gen-chart-ci.sh) is used. The flag cannot
+reach an installed instance: the generated CRD refuses it (values.schema.json).
+
 The lookup is anchored: kind, apiVersion and the name `default` are literals, never read from a value. It is its own
 named template so that hack/render-with-profile.sh can swap exactly this one for a file read when there is no cluster.
 */}}
@@ -24,6 +29,12 @@ into .Values (childAccess), without a second lookup contract.
 {{- define "selfservice-krateo.profileSpec" -}}
 {{- $cr := include "selfservice-krateo.profileCR" . | fromJson | default dict -}}
 {{- $spec := get $cr "spec" -}}
+{{/* The render-only stand-in. Taken ONLY when the lookup answered nothing AND renderPreview is the boolean true (set by
+     render-values.yaml alone; the CRD refuses it in a composition). A real profile always wins, and a render without the flag
+     fails below exactly as before. */}}
+{{- if and (not (and (kindIs "map" $spec) $spec)) (eq (.Values.renderPreview | default false) true) -}}
+{{-   $spec = get (.Files.Get "files/render-profile.yaml" | fromYaml) "spec" -}}
+{{- end -}}
 {{- if not (and (kindIs "map" $spec) $spec) -}}
 {{-   fail "the ChildPlatformProfile named \"default\" (selfservice.krateo.io/v1alpha1, cluster-scoped) is absent or empty. The platform-wide settings of a child Krateo come from it and this chart has no defaults for them: install the child-platform-profile chart (an installer component) before creating a SelfserviceKrateo." -}}
 {{- end -}}

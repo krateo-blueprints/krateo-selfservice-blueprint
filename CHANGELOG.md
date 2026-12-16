@@ -6,6 +6,20 @@
   `fixture-sandbox-values-oversize` (a valid map `sandbox-values.yaml` of 66560 bytes, 1 KiB over the runner's 64 KiB cap) and `fixture-sandbox-values-not-a-map` (a list).
   Both render at their defaults. A Go test in `blueprint-sandbox-runner` loads each file and asserts the preflight refuses it (`oversize`, `not-a-map`). The release's
   package list and count (twenty-six charts) and `docs/release.md` include them. No change to any shipped chart.
+- CI: `hack/crdgen-live.sh` prints `REFUSED key=... msg=...` for each refusal case and now fails if any `!has(self.X)` rule in the schema (today `renderPreview`) has no refusal case refused with that rule's own message, so a rule the generator drops fails loudly; a planted control (a CRD generated with the `!has` rules removed) proves that assertion fails and names the key. No chart change.
+- **core-provider's two non-True conditions on this chart are cleared at their cause.**
+  - `SchemaDefaultsMatchValues`: the array item default `childKrateo.agents.budgetAlert.costSources[].kind: request` has no `values.yaml`
+    path (core-provider flags every default below `items` by design), applied to the portal form only, and the template already treats an
+    absent `kind` as `request`: it is removed. The `datastore: etcd` schema default STAYS and the condition stays False for it, by
+    design: it is the portal create form's pre-fill, and it cannot be a `values.yaml` key because the CRD must not default older
+    instances (sqlite, or no datastore). It clears when the portal supports form-only initial values.
+  - `ChartImagesRecorded`: core-provider renders the chart with `render-values.yaml` and no cluster, where `lookup` answers nothing, so the
+    render failed on the absent ChildPlatformProfile. `render-values.yaml` now sets `renderPreview: true`, and only with that flag and no
+    profile found does the chart read the stand-in `files/render-profile.yaml` (the profile chart's default profile, generated and kept in
+    step by `hack/gen-chart-ci.sh --check`). A real profile always wins; without the flag the render fails with the same message as before;
+    the generated CRD refuses `renderPreview` on a composition (`!has(self.renderPreview)`), so no installed instance can run on the
+    stand-in. The render now lists every image the chart can deploy (the settle/snapshot image and the Keystone image).
+    Tests: `render_preview`; checks: `hack/check-render-values.sh`, `hack/check-default-render.sh`.
 - **`tenant-onboarding`: per-tenant quota overrides (`resourceQuota.overrides`).** An admin can give named tenant namespaces a different `tenant-quota` (any of `persistentvolumeclaims`, `pods`, `requests.cpu`, `requests.memory`) while every other tenant keeps `resourceQuota.hard`. Each key replaces that default for that namespace only, the etcd surge still applies on top, and an edit or removal reaches existing tenants on their next sign-in or background scan. Default `{}` renders exactly what it did before.
 - Docs: `docs/trusted-tenant-placement.md` no longer says the trusted render sets `sync.toHost.pods.enforceTolerations`. It does not: the render sets `podSecurityStandard: privileged` and syncs the pool's nodes by label, and the pool toleration is added on the host by the `krateo-trusted-tenant-pin` policy. No chart change.
 - CI: the `chart-images` pin (lint, and the gate fetched by `chart-images-control`) and the `release-oci` pin move to krateo-platformops/.github `a4fffc23` (main 2026-12-16), which withdraws the early stop of the image wait that `8057cfba` introduced (a Docker Hub refusal is again reported but the wait keeps its full budget). `component-image-build` stays at `8057cfba`. Inputs, secrets and outputs of both workflows are unchanged. No chart change.

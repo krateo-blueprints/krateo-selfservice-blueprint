@@ -57,7 +57,9 @@ Existing instances are not touched:
 - The portal create form is built from `values.schema.json`: `datastore` is a required
   field that defaults to `etcd`, and sqlite is no longer offered. The default lives only in
   the schema the form reads; the CRD carries none, because a CRD default would give a store
-  to every older instance that has none.
+  to every older instance that has none. For the same reason `values.yaml` has no `datastore`
+  key, so core-provider reports `SchemaDefaultsMatchValues=False` ("datastore: schema default, no
+  values.yaml key"). That is by design and stays until the portal supports form-only initial values.
 
 ## The vcluster substrate (`vcluster.*`)
 
