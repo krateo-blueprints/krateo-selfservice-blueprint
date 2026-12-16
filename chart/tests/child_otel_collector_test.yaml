@@ -27,4 +27,4 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "\\n  otel-collector-daemonset:\\n    opentelemetry-collector:\\n      mode: deployment\\n      presets:\\n        logsCollection: \\{enabled: false\\}\\n        hostMetrics: \\{enabled: false\\}\\n        kubeletMetrics: \\{enabled: false\\}\\n      clusterRole:\\n        rules: \\[\\]\\n"
+          pattern: "\\n  otel-collector-daemonset:\\n    opentelemetry-collector:\\n      mode: deployment\\n(      #[^\\n]*\\n)*      priorityClassName: \"\"\\n      presets:\\n        logsCollection: \\{enabled: false\\}\\n        hostMetrics: \\{enabled: false\\}\\n        kubeletMetrics: \\{enabled: false\\}\\n      clusterRole:\\n        rules: \\[\\]\\n"
