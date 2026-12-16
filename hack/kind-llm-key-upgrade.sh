@@ -152,9 +152,17 @@ import sys, yaml, base64, gzip
 st = yaml.safe_load(sys.stdin.read()) or {}
 l = (st.get("manifests") or {}).get("lastAppliedManifests", "")
 print(gzip.decompress(base64.b64decode(l)).decode() if l else "")'; }
-hostcfg() { K -n "$ns" get secret "vc-config-$name" -o jsonpath='{.data.config\.yaml}' | base64 -d | base64 -d; }   # the vcluster chart base64-encodes the file into a Secret's data
+hostcfg() { K -n "$ns" get secret "vc-config-$name" -o jsonpath='{.data.config\.yaml}' | base64 -d | { cat; echo; } | python3 -I -c '
+import sys, base64
+d = sys.stdin.read().strip()
+try:
+    d2 = base64.b64decode(d, validate=True).decode()   # the file is base64-encoded once more when the chart wrote it
+    d = d2 if "controlPlane" in d2 or "experimental" in d2 else d
+except Exception:
+    pass
+print(d)'; }
 lastapplied | grep -q "$KEY" || die "control: the child's last-applied init manifests do not hold the key before the upgrade"
-hostcfg | grep -q "$KEY" || die "control: vc-config-$name does not hold the key before the upgrade"
+hostcfg | grep -q "$KEY" || { echo "vc-config bytes: $(hostcfg | wc -c), mentions experimental: $(hostcfg | grep -c experimental), data keys: $(K -n "$ns" get secret "vc-config-$name" -o jsonpath='{.data}' | head -c 80 | sed 's/:.*//')"; die "control: vc-config-$name does not hold the key before the upgrade"; }
 pass "STEP 3b: controls: before the upgrade the key is in the child's vcluster-deploy last-applied manifests and in the host vc-config Secret"
 
 echo "STEP 4: render THIS chart as an upgrade; it must reuse the key held in the host Secret"
