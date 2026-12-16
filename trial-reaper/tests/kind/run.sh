@@ -60,7 +60,7 @@ spec:
     spec:
       containers:
         - name: clickhouse
-          image: clickhouse/clickhouse-server:26.8.36.3-alpine
+          image: mirror.gcr.io/clickhouse/clickhouse-server:26.8.36.3-alpine@sha256:f5443f9ffa48f0154cdd50cab39fed732201762574a27f04f1f564bbba81832d
           env:
             - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
           ports: [{containerPort: 8123}, {containerPort: 9000}]
