@@ -1,0 +1,11 @@
+# Test values: tenant-etcdone is sized up; tenant-elsewhere is named so the suite proves another
+# tenant's override does not leak into tenant-example-user's quota.
+resourceQuota:
+  overrides:
+    tenant-etcdone:
+      requests.memory: 32Gi
+      requests.cpu: "20"
+      persistentvolumeclaims: "16"
+      pods: "160"
+    tenant-elsewhere:
+      pods: "999"

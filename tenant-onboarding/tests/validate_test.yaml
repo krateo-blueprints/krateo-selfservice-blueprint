@@ -90,3 +90,40 @@ tests:
             verbs: [get, list, watch, create]
     asserts:
       - failedTemplate: {errorPattern: "wildcard tenantRole.compositionResources replaces"}
+
+  # resourceQuota.overrides (docs/tenant-onboarding.md, "Per-tenant quota")
+  - it: a valid override passes (planted control for the refusals below)
+    set: {resourceQuota: {overrides: {tenant-example: {requests.memory: 32Gi, requests.cpu: "20", persistentvolumeclaims: "16", pods: "160"}}}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: an override for a namespace name that is not DNS-1123 is refused by the schema
+    set: {resourceQuota: {overrides: {Tenant_Example: {pods: "160"}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "overrides"}
+  - it: an override for a name longer than 63 characters is refused by the schema
+    set: {resourceQuota: {overrides: {"tenant-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {pods: "160"}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "overrides"}
+  - it: an override of a resource the quota does not size is refused by the schema
+    set: {resourceQuota: {overrides: {tenant-example: {requests.storage: 1Ti}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "requests.storage"}
+  - it: an override that is not a quantity is refused by the schema
+    set: {resourceQuota: {overrides: {tenant-example: {requests.memory: lots}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "requests.memory"}
+  - it: an override with a number instead of a quantity string is refused by the schema
+    set: {resourceQuota: {overrides: {tenant-example: {pods: 160}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "pods"}
+  - it: an empty override is refused by the schema
+    set: {resourceQuota: {overrides: {tenant-example: {}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "tenant-example"}
+  - it: an override of a resource that hard no longer sets fails the render, naming it
+    set:
+      resourceQuota:
+        hard: {requests.memory: null}
+        overrides: {tenant-example: {requests.memory: 32Gi}}
+    asserts:
+      - failedTemplate: {errorPattern: "resourceQuota.overrides.tenant-example.requests.memory overrides a resource that resourceQuota.hard does not set"}
