@@ -219,6 +219,11 @@ def main():
         emit("pruned", "stale form keeps every platform key at once", stale, ".".join(first))
         print(f"{n} platform keys of the ChildPlatformProfile, each sent the way a stale form would, and all at once")
 
+    # The platform-owned keys (one per `!has(self.X)` rule): the live script asserts each was refused, with the rule's own message.
+    with open(os.path.join(out, "forbidden.tsv"), "w") as f:
+        for p, msg in forbidden:
+            assert msg.strip(), f"the `!has` rule for {'.'.join(p)} carries no message: a refusal could not be told from a schema error"
+            f.write(".".join(p) + "\t" + msg + "\n")
     with open(os.path.join(out, "cases.tsv"), "w") as f:
         for c in cases:
             f.write("\t".join(c) + "\n")
