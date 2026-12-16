@@ -595,7 +595,7 @@ Nothing is written to the cluster before step 4.
    (`preflight:name-mismatch`; the token means only that, so a reader of it knows it is the registered name or version that
    is wrong), and be an application chart, not a library chart (`preflight:not-a-chart`, which is also what an archive that
    does not load as a Helm chart, or has no `Chart.yaml`, is; it is checked first). The values are the chart's `values.yaml` under its
-   optional `sandbox-values.yaml` (at most 64 KiB), plus `global.compositionId` set to the run id, which no chart may
+   optional `sandbox-values.yaml` (at most 64 KiB; the rule is `blueprint-sandbox-runner/contract/sandbox-values.json`, which the runner embeds and other services read at a release tag), plus `global.compositionId` set to the run id, which no chart may
    choose. A failure is `preflight:sandbox-values:<why>`: `not-yaml`, `not-a-map`, `oversize`, or `schema` (the merged
    values fail `values.schema.json`, including the chart's own defaults with no `sandbox-values.yaml`). The chart is
    rendered with the Helm engine against the live API (capabilities, and `lookup` under the runner's own namespaced
