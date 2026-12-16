@@ -20,7 +20,8 @@ object could never carry all their addresses. So the generating policy has ONE t
   Service created, updated (status included) or deleted, or stops being a LoadBalancer
     -> MutatingPolicy krateo-sandbox-runner-egress-trigger (mutateExisting) sets annotation krateo.io/lb-addresses on the
        ConfigMap to the sorted, comma-joined LoadBalancer IPs of the whole cluster (content, not a counter or a clock: an
-       event that changes no address changes nothing, so there is no update storm)
+       event that changes no address changes nothing, so there is no update storm). The chart does not render that
+       annotation: the policy owns it, and a render of it would be reset by every Helm upgrade.
     -> an UPDATE of the ConfigMap
     -> GeneratingPolicy krateo-sandbox-runner-egress rebuilds the whole NetworkPolicy: the static CIDRs from the ConfigMap's
        data, the addresses from a fresh list of every Service, so there is no incremental state to drift.
@@ -52,8 +53,11 @@ metadata:
   labels:
     app.kubernetes.io/part-of: krateo-blueprint-sandbox
   annotations:
-    # Set by krateo-sandbox-runner-egress-trigger; present so the patch only has to replace it.
-    krateo.io/lb-addresses: ""
+    # krateo.io/lb-addresses is NOT rendered here: krateo-sandbox-runner-egress-trigger owns it. Rendering it (as "") made
+    # every Helm upgrade, and the composition controller runs one per reconcile, reset the live value through its three-way
+    # merge. This annotation is the chart's own, and keeps the annotations map present for the trigger's JSONPatch `add`
+    # (which cannot create the map) without relying on the annotations Helm adds.
+    krateo.io/trigger-for: krateo-sandbox-runner-egress
 data:
   # One CIDR per line: networkPolicy.egressDenyCIDRs.
   egressDenyCIDRs: |
