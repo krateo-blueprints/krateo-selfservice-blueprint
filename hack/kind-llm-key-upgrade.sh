@@ -69,7 +69,6 @@ for f in "$root"/chart/ci/crds/*.yaml; do K apply -f "$f" >/dev/null; done
 K wait --for=condition=Established crd --all --timeout=120s >/dev/null
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
 K create namespace "$ns" >/dev/null
-K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 
 echo "STEP 1: render the OLD chart ($old_ref); the key is a manifest Secret in the Vcluster spec"
 cp -R "$work/old/chart" "$work/oldchart"; render "$work/oldchart" "$work/old-render.yaml"
@@ -84,6 +83,8 @@ grep -q "$KEY" "$work/old-values.yaml" || die "control: the old render does not 
 KEYHASH="$(printf %s "$KEY" | sha)"
 pass "STEP 1: the old render carries the key in the Vcluster spec (control for the absence checks)"
 
+# chart/ci declares a stand-in default StorageClass (no provisioner) for the render gate; kind's own `standard` provisions the volumes
+K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 echo "STEP 2: install vcluster 0.36.0 with the old spec; the old release applies its host Secret"
 K -n "$ns" apply -f "$work/old-host-secret.yaml" >/dev/null
 H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/old-values.yaml" --wait --timeout 5m || die "vcluster did not install"
@@ -157,7 +158,9 @@ hostcfg | grep -q "$KEY" || die "control: vc-config-$name does not hold the key 
 pass "STEP 3b: controls: before the upgrade the key is in the child's vcluster-deploy last-applied manifests and in the host vc-config Secret"
 
 echo "STEP 4: render THIS chart as an upgrade; it must reuse the key held in the host Secret"
+K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null   # the render gate's StorageClass back, for the render only
 cp -R "$root/chart" "$work/newchart"; render "$work/newchart" "$work/new-render.yaml" --is-upgrade
+K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 extract "$work/new-render.yaml" "$work/new-values.yaml" "$work/new-host-secret.yaml"
 NEWKEY="$(python3 -I - "$work/new-host-secret.yaml" <<'PY'
 import sys, yaml
