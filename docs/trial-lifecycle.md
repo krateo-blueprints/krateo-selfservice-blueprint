@@ -144,6 +144,68 @@ Measured on a live child named `example-user`: a name grep found **40** pods, th
 (including the tenant name) with a hash, so a name grep reports a clean teardown while 63
 pods are still running.
 
+## Credit state in the child: pushed as data, not baked into the vcluster config
+
+A tenant's child must show why its LLM calls get a 402 and until when (`trial_exhausted`, `monthly_limit`). The child cannot read
+`krateo-system` on the parent, so the parent pushes the tenant's own entry and vcluster copies it in. Nothing about the credit state is in
+the vcluster config: that config is hashed by vcluster, so a value that moves with the credit re-rolls the child's control plane on every change.
+
+```
+<creditNamespace>/llm-credit-state            (trial-reaper; one JSON entry per tenant namespace)
+  -> GeneratingPolicy trial-reaper-credit-sync  (trial-reaper chart, creditSync.enabled, with credits.enabled; needs Kyverno)
+  -> host ConfigMap  tenant-<name>/tenant-credit     (only that tenant's entry)
+  -> vcluster sync.fromHost.configMaps, a STATIC mapping in the selfservice chart
+  -> child ConfigMap krateo-system/tenant-credit
+```
+
+**The contract the child portal reads.** ConfigMap `tenant-credit` in the child's namespace `krateo-system`; every key is always present and a
+string (an empty string means not applicable):
+
+| Key | Value |
+|---|---|
+| `metered` | `"true"` when `llm-credit-state` has an entry for the tenant, `"false"` when it has none |
+| `state` | `active` or `suspended` |
+| `reason` | `trial_exhausted` or `monthly_limit`, only while suspended, else `""` |
+| `allowanceUsd` | the allowance as text (`7.5`, `40`, `0`), `""` when none |
+| `windowEnd` | RFC 3339 UTC end of the standard window, `""` for a trial |
+| `suspendedUntil` | RFC 3339 UTC, only while suspended with `monthly_limit`, else `""` |
+
+The amount spent is deliberately not copied: it changes on every reaper pass.
+
+**Absent entry.** A tenant without an entry in `llm-credit-state` (an unmetered plan, a namespace without an owner, or an entry the reaper removed)
+gets `metered: "false"`, `state: "active"` and empty strings, never its previous values. A missing ConfigMap in the child (credit sync off, or the
+namespace appeared after the last write of `llm-credit-state` and is unmetered) means the same thing, so a reader treats it as active. The
+consumer rule of [llm-credit-state-contract](./llm-credit-state-contract.md) holds on the copy: an entry whose state is anything but `active`, or that is
+not a JSON object, is copied as `suspended`.
+
+**A tenant never sees another tenant's entry.** The policy computes a namespace's ConfigMap from `data[<that namespace's name>]` only and writes
+it only into that namespace; the copy in `tenant-acme` is a function of the `tenant-acme` key alone. Tenants hold no ConfigMap verbs in their host
+namespace. The policy applies server-side in place, never synchronizes and has no delete verb: a removed key rewrites the ConfigMap, a removed
+policy leaves the copies (`orphanDownstreamOnPolicyDelete`). Its single trigger is `llm-credit-state` itself (a generated object is bound to the
+trigger that first generated it), so every write of that ConfigMap refreshes every tenant; the reaper writes it within one `intervalSeconds` of any
+change. A malformed JSON value fails the evaluation (CEL has no try), so nothing is written on that write and the previous copies stay until the next valid write.
+
+**The sync is one way and read-only.** The mapping is `sync.fromHost.configMaps.mappings.byName: {"/tenant-credit": "krateo-system/tenant-credit"}`
+(the `/` prefix is the vcluster's own host namespace, which needs no extra RBAC on the host). vcluster's `fromHost` direction copies a host object into the
+virtual cluster; the syncer never writes it back to the host, and a change made in the child to the synced object is overwritten from the host. The
+child therefore cannot change what the parent holds, and the tenant who is cluster-admin in their own child can edit the copy only for themselves.
+This is vcluster's documented `fromHost` behaviour (the registry-pull Secret already relies on it, see docs/configuration.md); it is not exercised by the kind
+test, which has no vcluster.
+
+**RBAC in the child.** Nothing is added. The child portal's `tenant-trial` RESTAction reads `/api/v1/namespaces/krateo-system/configmaps/tenant-trial`
+as the caller; no Role in this repository or in the portal chart names `tenant-trial`, so whoever can read ConfigMaps in that namespace reads it. The new object
+sits in the same namespace and is read the same way, by the same verb: reading `tenant-credit` needs `get` on `configmaps` in `krateo-system`, the access that reading `tenant-trial` already needs.
+
+**The vcluster config does not change with the credit state.** The mapping names the object and never its content, so it is identical for a suspended, an active
+and an unmetered tenant (helm-unittest `chart/tests/credit_sync_mapping_test.yaml`). The live job `trial-reaper-credit-sync` renders the selfservice chart's `sync` section against a real cluster before
+and after changes of `llm-credit-state` and requires the same hash. It covers the `sync` section only: the rest of the Vcluster spec (the init manifests) still carries the older credit view
+(`selfservice-krateo.creditView`: `creditState`, `creditReason`, `creditWindowEnd` in the child's `tenant-trial`) until it is removed, which is a separate change
+that waits for the portal to read `tenant-credit`; until then a credit change still moves the full config hash.
+Shipping the mapping changes the vcluster config once (a new `sync` key), so each existing child's control plane restarts once with the release that carries it.
+
+Tests: `trial-reaper/tests/credit_sync_policy_test.yaml` (render), `trial-reaper/hack/kyverno-credit-sync-test.sh` (the policy against the kyverno CLI: two tenants,
+a removed entry, a suspended state, a non-object entry, and a planted cross-tenant read that must fail), `trial-reaper/tests/kind/credit-sync.sh` (a real Kyverno).
+
 ## Status
 
 - ✅ Control-plane PVC reclaimed on delete (`selfservice-krateo` 0.2.27).

@@ -654,7 +654,7 @@ has no password anywhere in the rendered output (every document of every templat
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.822
+                  version: 0.3.834
                 release:
                   name: installer
                   namespace: krateo-system
@@ -745,6 +745,9 @@ has no password anywhere in the rendered output (every document of every templat
                     otel-collector-daemonset:
                       opentelemetry-collector:
                         mode: deployment
+                        # The chart refuses its default priorityClassName (krateo-node-agent) in deployment mode,
+                        # where it creates no PriorityClass (templates/priorityclass.yaml). Blank it with the mode.
+                        priorityClassName: ""
                         presets:
                           logsCollection: {enabled: false}
                           hostMetrics: {enabled: false}

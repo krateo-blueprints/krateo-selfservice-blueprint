@@ -73,6 +73,9 @@ RMSG = {
     "app-metering-value": "blueprint-rollout: {name}: approved.metering must be adapter or host.",
     "contract-version": "blueprint-rollout: {name}: contract.version must be v2, or absent for a blueprint that has not opted in.",
     "app-contract": "blueprint-rollout: {name}: this blueprint has opted in to the blueprint contract (contract.version v2) and the sandbox test did not prove it for this digest (tested-contract v2 is required).",
+    "pin-url": "blueprint-rollout: {name}: chart.url must be oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (a Helm repository URL and the chart's name); plain http:// is not accepted.",
+    "pin-mix": "blueprint-rollout: {name}: an oci:// chart is pinned by chart.digest (the manifest digest) and an https:// chart by chart.archiveDigest (the sha256 of its .tgz); the two are never mixed.",
+    "pin-digest": "blueprint-rollout: {name}: the chart's pin digest (chart.digest for oci://, chart.archiveDigest for https://) must be sha256: followed by 64 lowercase hex characters.",
     "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }
 defaults = spec["defaults"]

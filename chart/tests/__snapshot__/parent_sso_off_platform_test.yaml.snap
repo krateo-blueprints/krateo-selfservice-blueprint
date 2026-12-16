@@ -88,7 +88,7 @@ renders the Vcluster as before:
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.822
+                  version: 0.3.834
                 release:
                   name: installer
                   namespace: krateo-system
@@ -179,6 +179,9 @@ renders the Vcluster as before:
                     otel-collector-daemonset:
                       opentelemetry-collector:
                         mode: deployment
+                        # The chart refuses its default priorityClassName (krateo-node-agent) in deployment mode,
+                        # where it creates no PriorityClass (templates/priorityclass.yaml). Blank it with the mode.
+                        priorityClassName: ""
                         presets:
                           logsCollection: {enabled: false}
                           hostMetrics: {enabled: false}
@@ -484,6 +487,11 @@ renders the Vcluster as before:
         podSecurityStandard: baseline
       sync:
         fromHost:
+          configMaps:
+            enabled: true
+            mappings:
+              byName:
+                /tenant-credit: krateo-system/tenant-credit
           nodes:
             enabled: false
         toHost:

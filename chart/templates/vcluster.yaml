@@ -462,6 +462,9 @@ componentValues:
   otel-collector-daemonset:
     opentelemetry-collector:
       mode: deployment
+      # The chart refuses its default priorityClassName (krateo-node-agent) in deployment mode,
+      # where it creates no PriorityClass (templates/priorityclass.yaml). Blank it with the mode.
+      priorityClassName: ""
       presets:
         logsCollection: {enabled: false}
         hostMetrics: {enabled: false}
@@ -872,6 +875,27 @@ adminTokenSecret:
 {{-   $_ := set $sync "fromHost" $fromHost -}}
 {{-   $_ := set $spec "sync" $sync -}}
 {{- end -}}
+{{/* LLM credit state, by DATA not by config: the parent's trial-reaper chart (creditSync) keeps ConfigMap tenant-credit in this host namespace
+     holding only this tenant's entry of llm-credit-state, and vcluster's host-to-virtual sync copies it into the child as
+     krateo-system/tenant-credit (keys: metered, state, reason, allowanceUsd, windowEnd, suspendedUntil; docs/trial-lifecycle.md).
+     The mapping below is STATIC: it names the object and never its content, so a credit change does not change the vcluster config
+     (which vcluster hashes: a changed config re-rolls the child's control plane). fromHost syncs one-way and read-only: the syncer
+     never writes a fromHost object back to the host, and a change made in the child is overwritten from the host.
+     loft/vcluster 0.36 sync.fromHost.configMaps (same shape as secrets above: mappings.byName "/my-object": "ns/my-object", the
+     "/" prefix being the vcluster's own namespace, which needs no extra RBAC). A host namespace without the ConfigMap (credits off,
+     or no entry yet) syncs nothing; the child then has no tenant-credit, which a reader treats as active. */}}
+{{- $sync := $spec.sync | default dict -}}
+{{- $fromHost := $sync.fromHost | default dict -}}
+{{- $cms := $fromHost.configMaps | default dict -}}
+{{- $cmMappings := $cms.mappings | default dict -}}
+{{- $cmByName := $cmMappings.byName | default dict -}}
+{{- $_ := set $cmByName "/tenant-credit" (printf "%s/tenant-credit" $childNs) -}}
+{{- $_ := set $cmMappings "byName" $cmByName -}}
+{{- $_ := set $cms "enabled" true -}}
+{{- $_ := set $cms "mappings" $cmMappings -}}
+{{- $_ := set $fromHost "configMaps" $cms -}}
+{{- $_ := set $sync "fromHost" $fromHost -}}
+{{- $_ := set $spec "sync" $sync -}}
 {{/* Child access: the parent reaches the child's API through its Service, <cluster>.<namespace>.svc. vcluster 0.36's serving
      certificate carries the Service name and <name>.<namespace> but not the .svc form (pkg/server/cert/cert.go @v0.36.4), so the
      host the kubeconfig names (child-access.yaml) is added through controlPlane.proxy.extraSANs. */}}

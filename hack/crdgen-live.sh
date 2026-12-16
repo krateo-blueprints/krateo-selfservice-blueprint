@@ -372,6 +372,9 @@ json.dump(d, open(sys.argv[2], "w"))
 P
 kubectl apply --dry-run=server -f "$WORK/profile-pool-ok.json" >/dev/null || die "a profile with a second, well-named CDC pool was refused"
 echo "admitted: a second CDC pool named observability"
+# `pages` is required: the parent installer always puts its page definitions in that pool, and without a sizing override it falls
+# back to core-provider's default. The CRD carries it as `required: [pages]` on the map (propertyNames does not survive crdgen).
+refuse_profile "a cdcPool with no pages pool" 'p = s["childKrateo"]["coreProvider"]["cdcPool"]; p["observability"] = {"workers": 4, "requests": {"memory": "256Mi"}, "limits": {"memory": "512Mi"}}; del p["pages"]' "pages"
 refuse_profile "a CDC pool named Bad_Name" 'p = s["childKrateo"]["coreProvider"]["cdcPool"]; p["Bad_Name"] = dict(p["pages"])' "CDC pool name"
 refuse_profile "a 55-character CDC pool name" 'p = s["childKrateo"]["coreProvider"]["cdcPool"]; p["a" * 55] = dict(p["pages"])' "CDC pool name"
 refuse_profile "a CDC pool with no memory limit" 'p = s["childKrateo"]["coreProvider"]["cdcPool"]; p["observability"] = {"workers": 4, "requests": {"memory": "256Mi"}, "limits": {}}' "memory"

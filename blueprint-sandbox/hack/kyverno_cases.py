@@ -77,7 +77,11 @@ def record(kind, bp, extra=None):
         d["validated.version"] = "0.9.0"
     elif kind == "unvalidated-missing":
         del d["validated.digest"]
-    d.update(extra or {})
+    for k, v in (extra or {}).items():  # a null value removes the key
+        if v is None:
+            d.pop(k, None)
+        else:
+            d[k] = v
     return d
 
 
@@ -235,7 +239,7 @@ def build(c, d):
     p, bp = c["p"], c.get("bp", "web")
     ctx, extra, res = [], {}, None
     if p in ("request", "stamp", "run"):
-        stamped = {"krateo.io/requested-by": "admin-a", "krateo.io/chart-digest": DIGEST, "krateo.io/chart-version": "1.0.0", "krateo.io/chart-url": "oci://x/" + bp}
+        stamped = {"krateo.io/requested-by": "admin-a", "krateo.io/chart-digest": DIGEST, "krateo.io/chart-version": "1.0.0", "krateo.io/chart-url": c.get("stamp_url", "oci://x/" + bp)}
         stamped["krateo.io/chart-contract"] = c.get("contract", "")
         if c.get("real"):
             stamped.update({"krateo.io/chart-metering": c.get("metering", "host"), "krateo.io/chart-usage": c.get("usage", "")})

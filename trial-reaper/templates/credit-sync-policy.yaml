@@ -1,0 +1,149 @@
+{{- /*
+Per-tenant copy of the USD credit state, in the tenant's own HOST namespace (docs/trial-lifecycle.md, "Credit state in the child").
+Rendered when credits.enabled and creditSync.enabled.
+
+  <creditNamespace>/llm-credit-state            one JSON entry per tenant namespace (docs/llm-credit-state-contract.md)
+    -> GeneratingPolicy trial-reaper-credit-sync
+    -> ConfigMap tenant-credit in EVERY tenant namespace (label {{ .Values.tenantLabel }} or name prefix {{ .Values.tenantNamespacePrefix }}),
+       holding only that namespace's own entry
+    -> the selfservice chart's static vcluster mapping (sync.fromHost.configMaps) shows it in the child as krateo-system/tenant-credit.
+
+Why this and not the vcluster config. The selfservice chart used to render the state into the child's init manifests; those are part of the
+Vcluster spec that vcluster hashes, so every credit change re-rolled the child's control plane. Here the state travels as DATA: the parent
+pushes it into a host ConfigMap and vcluster's host-to-virtual sync copies it. The vcluster config is static (it names the object, never its content).
+
+ONE trigger. A generated object is bound to the trigger that first generated it (measured on Kyverno 1.19.2, see blueprint-sandbox's egress
+policy), so the policy has the single trigger llm-credit-state and generates one ConfigMap per tenant from it:
+generator.Apply(<tenant namespace>, <that tenant's ConfigMap>). Every write of llm-credit-state, including a removed key, regenerates all of them;
+generateExisting builds the first copies when the policy becomes ready. Applied server-side, in place, synchronize off: nothing is ever deleted
+(no delete verb is granted), a policy removal leaves the copies (orphanDownstreamOnPolicyDelete).
+
+A tenant never sees another tenant's entry. The data of a tenant's ConfigMap is computed only from data[<that namespace's name>]; nothing in
+the expression reads another key, and the ConfigMap is written only into that namespace. Tenants hold no ConfigMap verbs in their host namespace.
+
+Data keys, all always present, all strings (an empty string means "not applicable"; SSA drops no key, so no key can go stale):
+
+  metered         "true" when llm-credit-state has an entry for the namespace, "false" when it has none (an unmetered plan, a namespace without an
+                  owner, or an entry the reaper removed). ABSENT ENTRY = state "active", metered "false": never stale data, never a suspension.
+  state           "active" or "suspended". Per the consumer rule of the contract: anything but "active" in an entry is suspended (an unknown
+                  state, a missing state, an entry that is not a JSON object).
+  reason          trial_exhausted | monthly_limit, only while suspended and only when the entry says one of those two; otherwise "".
+  allowanceUsd    the entry's allowanceUsd as text ("7.5", "40", "0"); "" when absent.
+  windowEnd       the entry's windowEnd (RFC 3339 UTC); "" for a trial (its window is its lifetime) or when absent.
+  suspendedUntil  the entry's suspendedUntil, only while suspended with monthly_limit; otherwise "".
+
+The amount spent is deliberately not copied: it moves on every reaper pass.
+
+Not covered. A tenant namespace that appears after the last write of llm-credit-state has no ConfigMap until the next write. The reaper writes
+the key of a metered tenant on its first pass (within intervalSeconds), so that is the metered case; an unmetered tenant never gets one, and a
+reader treats a missing ConfigMap as active, metered false (the same meaning). A value of llm-credit-state that is not valid JSON makes the
+evaluation fail (CEL has no try): nothing is written on that write, and the previous copies stay until the next valid write. The reaper writes sorted-key JSON only.
+*/}}
+{{- if and .Values.credits.enabled .Values.creditSync.enabled }}
+{{- $parts := regexSplit "=" .Values.tenantLabel 2 }}
+{{- $labelKey := index $parts 0 }}
+{{- $labelValue := index $parts 1 }}
+{{- $cm := "tenant-credit" }}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: trial-reaper-credit-sync
+  annotations:
+    policies.kyverno.io/title: Per-tenant credit state
+    policies.kyverno.io/description: >-
+      On every write of {{ .Values.creditNamespace }}/llm-credit-state, applies ConfigMap {{ $cm }} in each tenant namespace holding only
+      that tenant's own entry. Synchronize is off, so it never deletes anything.
+spec:
+  useServerSideApply: true
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: false
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.creditNamespace | quote }}
+  matchConditions:
+    - name: is-credit-state
+      expression: >-
+        object.metadata.name == "llm-credit-state"
+  variables:
+    # The trigger's data: tenant namespace -> JSON text.
+    - name: data
+      expression: >-
+        object.?data.orValue({})
+    # The tenant namespaces, sorted, not being deleted: the label {{ .Values.tenantLabel }} or the name prefix {{ .Values.tenantNamespacePrefix }}
+    # (the same rule the reaper applies).
+    - name: names
+      expression: >-
+        dyn(resource.List("v1", "namespaces", "").items)
+        .filter(n, n.?metadata.deletionTimestamp.orValue("") == "" &&
+          (n.?metadata.labels[?{{ $labelKey | quote }}].orValue("") == {{ $labelValue | quote }} || n.metadata.name.startsWith({{ .Values.tenantNamespacePrefix | quote }})))
+        .map(n, n.metadata.name)
+        .sort()
+    # One row per tenant, from ITS OWN key only. obj is {} when there is no entry.
+    - name: parsed
+      expression: >-
+        variables.names.map(n, {
+          "ns": n,
+          "present": variables.data[?n].orValue("") != "",
+          "obj": dyn(variables.data[?n].orValue("") != "" ? json.unmarshal(variables.data[n]) : {})
+        })
+    # The consumer rule: an entry that is not an object, or whose state is not exactly "active", is suspended. No entry is active.
+    - name: rows
+      expression: >-
+        variables.parsed.map(p, {
+          "ns": p.ns,
+          "present": p.present,
+          "o": dyn(type(p.obj) == map ? p.obj : {}),
+          "suspended": p.present && !(type(p.obj) == map && dyn(p.obj).?state.orValue("") == "active")
+        })
+    - name: configMaps
+      expression: >-
+        variables.rows.map(x, {
+          "apiVersion": dyn("v1"),
+          "kind": dyn("ConfigMap"),
+          "metadata": dyn({
+            "name": dyn({{ $cm | quote }}),
+            "namespace": dyn(x.ns),
+            "labels": dyn({"app.kubernetes.io/managed-by": "trial-reaper", "app.kubernetes.io/component": "credit-sync"})
+          }),
+          "data": dyn({
+            "metered": string(x.present),
+            "state": x.suspended ? "suspended" : "active",
+            "reason": (x.suspended && x.o.?reason.orValue("") in ["trial_exhausted", "monthly_limit"]) ? string(x.o.reason) : "",
+            "allowanceUsd": [x.o.?allowanceUsd.orValue("")].map(v, (type(v) == double || type(v) == int) ? string(v) : "")[0],
+            "windowEnd": [x.o.?windowEnd.orValue("")].map(v, type(v) == string ? v : "")[0],
+            "suspendedUntil": (x.suspended && x.o.?reason.orValue("") == "monthly_limit") ?
+              [x.o.?suspendedUntil.orValue("")].map(v, type(v) == string ? v : "")[0] : ""
+          })
+        })
+  generate:
+    - expression: >-
+        variables.configMaps.all(c, generator.Apply(c.metadata.namespace, [c]))
+{{- if .Values.creditSync.rbac.aggregateToKyverno }}
+---
+# What Kyverno's background controller needs: read the namespaces, write ConfigMaps in them. NO delete verb.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: trial-reaper-credit-sync:kyverno-background
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch, create, update, patch]
+{{- end }}
+{{- end }}

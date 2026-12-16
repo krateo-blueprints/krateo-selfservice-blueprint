@@ -61,6 +61,17 @@ credits:
 reloginPolicy:
   enabled: true
 
+# Per-tenant copy of the USD credit state (templates/credit-sync-policy.yaml; docs/trial-lifecycle.md, "Credit state in the child"). Only with
+# credits.enabled. A Kyverno GeneratingPolicy (policies.kyverno.io/v1; Kyverno chart 3.9.2 = v1.19.2) that, on every write of
+# <creditNamespace>/llm-credit-state, applies ConfigMap tenant-credit in each tenant namespace holding ONLY that namespace's own entry
+# (state, reason, allowanceUsd, windowEnd, suspendedUntil, metered). The selfservice chart's static vcluster sync.fromHost.configMaps mapping
+# copies it into the child, so a credit change never touches the vcluster config. Needs Kyverno: turn it off only on a cluster without it.
+creditSync:
+  enabled: true
+  # Aggregate the grants the policy needs (read namespaces, write ConfigMaps, no delete) into Kyverno's background controller.
+  rbac:
+    aggregateToKyverno: true
+
 # PLATFORM ADMINS are never trials. A user whose <user>-clientconfig Secret carries one of these groups in the annotation
 # authn.krateo.io/groups (written by authn from the client certificate's O=, one group per line, in a namespace tenants hold
 # no rights in) is never reaped, metered or ledgered, is never refused by the policy above, and is removed from the ledger

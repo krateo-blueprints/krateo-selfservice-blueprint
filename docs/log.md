@@ -11,6 +11,27 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-16 — child installer 0.3.834
+
+- The child installer moves 0.3.832 -> 0.3.834 (`childKrateo.installer.version`), to be merged once 0.3.834 has settled on the demo parent. Measured on the two
+  values.schema.json files: the root `required` list is unchanged and no path is removed. Added: `componentValues.dashboard-page.marketplace` (3 leaves) and a `componentValues.demo-pricing` node
+  (a new component behind `features.showback`, which this chart does not set).
+- Floors: every floor this chart asserts (installer 0.3.800, 0.3.751, 0.3.738, 0.3.786; otel-collector-daemonset 0.1.44; authn 0.36.0) is met (0.3.834 pins otel-collector-daemonset 0.1.52, authn 0.69.0).
+  The portal 1.8.303 charts' `requires-*` annotations are met by the pins in 0.3.834: dashboard-page needs frontend and frontend-crd >= 1.8.202 (pinned 1.8.215), snowplow and snowplow-crd >= 1.12.92 (1.12.93),
+  krateo-observability >= 0.1.57 (0.1.107), core-provider >= 2.13.156 (2.13.175); the other portal charts need frontend >= 1.8.214.
+- The installer's `componentValues.otel-collector-daemonset.opentelemetry-collector.priorityClassName` is still a string, so the blank value the child writes is accepted.
+- The version is part of the vcluster Helm deploy entry, so each child's control plane restarts once.
+
+## 2026-12-16 — child installer 0.3.832
+
+- The child installer moves 0.3.822 -> 0.3.832 (`childKrateo.installer.version`), after 0.3.832 rolled on the demo parent. Measured on the two
+  values.schema.json files: the root `required` list is unchanged; the only removals are `cdcPool.pages` as a named node (it is now an
+  `additionalProperties` map, `pages` still accepted) and `gatedActions.entryValidationActions`, neither of which this chart sets. Everything else is additive.
+- Floors: every floor this chart asserts (installer 0.3.800, 0.3.751, 0.3.738, 0.3.786; otel-collector-daemonset 0.1.44; authn 0.36.0) was met at 0.3.822 and still is.
+  otel-collector-daemonset 0.1.49 -> 0.1.52, model-configs 0.1.5 -> 0.1.6 (`flashLow.reasoningEffort: ""` by default), authn 0.67.0 -> 0.69.0, frontend 1.8.213 -> 1.8.215.
+- The installer's `componentValues.otel-collector-daemonset.opentelemetry-collector.priorityClassName` is still a string, so the blank value the child writes is accepted.
+- The version is part of the vcluster Helm deploy entry, so each child's control plane restarts once.
+
 ## 2026-12-14 — child installer 0.3.822
 
 - The child installer moves 0.3.806 -> 0.3.822, the parent installer tag, which children follow (`childKrateo.installer.version` in the

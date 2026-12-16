@@ -286,7 +286,7 @@ spec:
     installer:
       name: installer
       repo: oci://ghcr.io/krateo-platformops/charts
-      version: 0.3.822
+      version: 0.3.834
     namespace: krateo-system
     nodes:
       mode: fake

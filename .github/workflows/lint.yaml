@@ -365,6 +365,13 @@ jobs:
         run: |
           set -euo pipefail
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash trial-reaper/hack/kyverno-test.sh
+      # Authoritative. trial-reaper's credit-sync GeneratingPolicy, as rendered, against the same kyverno CLI: two tenants each get
+      # a ConfigMap tenant-credit holding only their own llm-credit-state entry, a removed entry renders metered=false, a suspended
+      # state is copied, a non-object entry is suspended, and a planted cross-tenant read must fail the suite.
+      - name: trial-reaper credit-sync kyverno test
+        run: |
+          set -euo pipefail
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash trial-reaper/hack/kyverno-credit-sync-test.sh
       # Authoritative. user-layouts' GeneratingPolicy, as rendered, against the same kyverno CLI (the
       # hash vectors, what is generated, and that a non-human or non-canonical Secret generates nothing).
       - name: user-layouts kyverno test

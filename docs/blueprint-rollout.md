@@ -123,6 +123,32 @@ about it, and never learns which tenants exist (rule 3 lists namespaces). Within
 rules, the stage rule comes before the test rule and the test rule before the tenant rule, so the
 message names the first thing to fix.
 
+## The chart pin
+
+A blueprint chart is pinned in one of two shapes, told by the scheme of `chart.url`. The scheme is the discriminator because the
+record, the sandbox and the child catalog already key on it (`oci://`), and a second field could disagree with it.
+
+| shape | `chart.url` | pinned by | digest renders as |
+|---|---|---|---|
+| OCI | `oci://<host>[:port]/<path>/<chart>` | `chart.digest`, the manifest digest | `sha256:<64 lowercase hex>` |
+| Helm repository | `https://<host>[:port]/<path>/<chart>` | `chart.archiveDigest`, the sha256 of the `.tgz` | `sha256:<64 lowercase hex>` |
+
+For a Helm repository the URL is the repository URL followed by the chart's name: the repository's index is
+`<url without its last segment>/index.yaml`, the last segment is the chart name (as for `oci://`, where the repository is the URL
+without its last segment). `chart.version` is the version in that index. The `.tgz` digest is the one the repository publishes in
+the entry's `digest` field of `index.yaml`, which renders it as bare hex; the record keeps it as `sha256:` plus lowercase hex, the
+same rendering as an OCI digest, so the portal writes the prefix and lowercases. Plain `http://` is never accepted. The two shapes are
+never mixed: an `https://` record carries `chart.archiveDigest` and no `chart.digest`, an `oci://` one the reverse (rule 28).
+
+A repository chart is fetched anonymously (public repositories only; credentials are not supported yet). The sandbox runner checks the
+bytes it downloaded against the pin, and the index's `digest` against the pin, before it unpacks anything (see
+[blueprint-sandbox](blueprint-sandbox.md)). The pin is authoritative: an index that disagrees refuses, it is never adopted.
+
+core-provider's CompositionDefinition takes the repository pin as `spec.chart.archiveDigest` (core-provider#929). `spec.chart.digest`
+stays the OCI manifest digest. This repository hands over `chart.archiveDigest` as `spec.chart.archiveDigest` and `chart.digest` as
+`spec.chart.digest`, never one in the other. The child catalog (`rolloutComponents`) still renders only `oci://` records; it skips an
+`https://` record until that field is consumed.
+
 ## The record and its guard
 
 Each blueprint has one record ConfigMap, `<recordPrefix><name>` in `recordNamespace`, written by the portal in
@@ -135,7 +161,7 @@ All values are strings.
 | key | written by | when | changeable afterwards |
 |---|---|---|---|
 | `chart.url` | the registrar (Register) | CREATE | no |
-| `chart.version`, `chart.digest` | whoever submits a version (Register) | CREATE, and later when a new version is registered | yes |
+| `chart.version`, `chart.digest` or `chart.archiveDigest` | whoever submits a version (Register) | CREATE, and later when a new version is registered | yes |
 | `chart.metering` | the same writer, at the same moment as `chart.url`, `chart.version` and `chart.digest` (the registrar writes it from the chart's `Chart.yaml` annotation `krateo.io/metering`): `adapter` or `host`; absent means `host`. Records registered before the registrar writes this field have no `chart.metering` and are therefore `host`: an adapter blueprint approved that way bills as `host` until it is resubmitted with `chart.metering: adapter` and approved again | CREATE, and later with a new version | yes, as `chart.version` and `chart.digest`: a change is a new submission (rules 8 to 10) |
 | `chart.usage` | the same writer, at the same moment as `chart.metering` (the registrar writes it from the chart's default values, `blueprintContract.usage.metrics[]` of contract v2; during the v1 migration window, `serviceContract.usage.metrics[]` is read for a chart whose only contract key is `serviceContract`, and a chart with both keys is refused; projected to `{name, unit, kind}`, sorted by `name` and serialised compactly, which is rule 22): a compact JSON array of `{"name","unit","kind"}` objects, keys in that order, sorted by name, 1 to 200 entries, which the blueprint sandbox stamps on the test request as the metrics the run must find; absent means none declared | CREATE, and later with a new version | yes, as `chart.metering`: a change, or its removal, is a new submission (rules 8 to 10) |
 | `chart.by`, `chart.at` | the submitter of the current `chart.version`, `chart.digest`, `chart.metering` and `chart.usage`, written with them and never alone; `chart.by` is the requester (on CREATE it equals `registered.by`) | CREATE, and each time `chart.version` or `chart.digest` changes | only together with `chart.version` or `chart.digest` |
@@ -156,8 +182,8 @@ The rules, in the order a violation is reported (the first wins):
 5. CREATE: `chart.at` is present.
 6. CREATE: no `approved.*` (a record cannot be created already approved).
 7. UPDATE: `registered.by`, `registered.at` and `chart.url` do not change and are not removed.
-8. UPDATE: when `chart.version`, `chart.digest`, `chart.metering` or `chart.usage` changes (an absent `chart.metering` is `host`), `chart.by` is the requester.
-9. UPDATE: when `chart.version`, `chart.digest`, `chart.metering` or `chart.usage` changes, `chart.at` is set to a new value.
+8. UPDATE: when `chart.version`, `chart.digest`, `chart.archiveDigest`, `chart.metering` or `chart.usage` changes (an absent `chart.metering` is `host`), `chart.by` is the requester.
+9. UPDATE: when `chart.version`, `chart.digest`, `chart.archiveDigest`, `chart.metering` or `chart.usage` changes, `chart.at` is set to a new value.
 10. UPDATE: `chart.by` and `chart.at` change only together with `chart.version`, `chart.digest`, `chart.metering` or `chart.usage`.
 11. `validated.*` is written together: all four present, or none changed.
 12. `validated.by` is the requester.
@@ -165,7 +191,7 @@ The rules, in the order a violation is reported (the first wins):
 14. The requester is in one of the `approverGroups`.
 15. `approved.by` is the requester.
 16. `approved.by` is not `chart.by`: the approver did not submit the version approved (a record with no `chart.by` cannot be approved). This is compared with the submitter of the *current* version, not with `registered.by`: otherwise the approver of version 1 could submit, validate and approve version 2 alone.
-17. `approved.version` equals `validated.version`, and `approved.digest` equals `validated.digest`, which equals `chart.digest`.
+17. `approved.version` equals `validated.version`, and `approved.digest` equals `validated.digest`, which equals the pin digest: `chart.digest` for an `oci://` chart, `chart.archiveDigest` for an `https://` one (see [The chart pin](#the-chart-pin)). `validated.digest`, `approved.digest` and `<name>.tested-digest` carry the pin digest of either shape.
 18. The sandbox test passed for this digest: in the rollout ConfigMap, `<name>.last-test` starts with `Passed` and `<name>.tested-digest` equals `approved.digest`. **For a blueprint that opted in to the blueprint contract** (the record being written has `contract.version: "v2"`), the same approval also needs `<name>.tested-contract` equal to `v2`: the sandbox run that passed was stamped for the contract and the contract's policy denied nothing in it. The two checks are separate and report separate messages: a test that did not pass gets the first message below whatever the record says, and a pass without `tested-contract` v2, for an opted-in blueprint, gets the second. A blueprint without `contract.version` is checked exactly as before. `contract.version` is read from the record as it will be after the write, so setting it to `v2` in the same write as an approval needs the proof, and removing it in the same write is an approver's right under rule 26 and skips this check; opting in after the approval is not an approval, so nothing is checked then: the proof is collected by testing the same approved digest again (no re-approval is needed, the bytes are the same) or at the next version. Rule 18 applies only when an approval is being written.
 19. `chart.metering` and `approved.metering`, when present, are `adapter` or `host`. `chart.metering` has no other rule: it is treated exactly as `chart.version` and `chart.digest` (same writer, same immutability and re-approval model: after an approval, a change to it only moves the record to a new unapproved submission and leaves the approval as it was).
 20. `approved.metering` changes only together with an approval (it cannot be edited, or removed, on its own).
@@ -174,6 +200,12 @@ The rules, in the order a violation is reported (the first wins):
 23. `approved.usage`, when present, has the shape of rule 22.
 24. `approved.usage` changes only together with an approval (it cannot be edited, or removed, on its own).
 25. An approval carries the submission's usage: `approved.usage` equals `chart.usage` (both absent is equal), as `approved.metering` equals `chart.metering` (rule 21). A later change to `chart.usage` is a new submission (rules 8 to 10) that leaves `approved.usage` as it was until a new approval, exactly as for metering.
+
+27. `chart.url` is `oci://<host>/<path>/<chart>` or `https://<host>/<path>/<chart>` (host `[A-Za-z0-9.-]+` with an optional port, then one or more path segments `[A-Za-z0-9._-]+`, `~` also in an `https://` one). No userinfo, query or fragment, and never `http://`.
+28. The pin is not a mix: an `https://` URL has `chart.archiveDigest` and no `chart.digest`, an `oci://` URL has `chart.digest` and no `chart.archiveDigest`.
+29. The pin digest, `chart.digest` for `oci://` or `chart.archiveDigest` for `https://`, is `sha256:` followed by 64 lowercase hex characters (a bare hex string, an uppercase one, a short one or another algorithm is refused).
+
+Rules 27 to 29 are checked on CREATE and when `chart.url`, `chart.digest` or `chart.archiveDigest` changes, so a record written before they existed is not refused for an unrelated update.
 
 26. `contract.version`, when present, is the string `v2`; there are exactly two legal states, absent (not opted in) and `v2`. Any other value, including an empty one, is refused. The check runs on CREATE and when the value changes, so a record is never blocked for an unrelated edit, and removing the key is always allowed. The key takes no part in any other rule: it is not part of a submission (rules 8 to 10), it is not one of the `approved.*` keys, and rule 14 (approvers) is not consulted for it, so changing it neither counts as an approval nor invalidates one: on an approved record an approver may set it to `v2` or remove it, `approved.*` stays as it was and no re-approval is needed. No rule refuses a post-approval change to an unrelated key, so no carve-out was needed. Who may change it is the approver RBAC (`patch` on records), not the policy.
 
@@ -195,6 +227,9 @@ blueprint-rollout: <name>: registered.by, registered.at and chart.url cannot be 
 blueprint-rollout: <name>: chart.by must be the username of the person submitting this version.
 blueprint-rollout: <name>: chart.at must be set to the time this version is submitted.
 blueprint-rollout: <name>: chart.by and chart.at change only together with chart.version, chart.digest, chart.metering or chart.usage.
+blueprint-rollout: <name>: chart.url must be oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (a Helm repository URL and the chart's name); plain http:// is not accepted.
+blueprint-rollout: <name>: an oci:// chart is pinned by chart.digest (the manifest digest) and an https:// chart by chart.archiveDigest (the sha256 of its .tgz); the two are never mixed.
+blueprint-rollout: <name>: the chart's pin digest (chart.digest for oci://, chart.archiveDigest for https://) must be sha256: followed by 64 lowercase hex characters.
 blueprint-rollout: <name>: validated.version, validated.digest, validated.by and validated.at are written together.
 blueprint-rollout: <name>: validated.by must be the username of the person validating.
 blueprint-rollout: <name>: approved.by, approved.at, approved.version and approved.digest are written together and cannot be removed.
@@ -388,7 +423,7 @@ Tests: `chart/tests/child_rollout_*_test.yaml` (helm-unittest with a faked clust
   message word for word, follows relocated values (including a custom record namespace), the record
   Namespace renders on and off, and the schema rejects unsafe values.
 - `blueprint-rollout/hack/kyverno-test.sh` (the Kyverno CLI v1.19.2, run in CI) renders the chart and
-  runs 256 cases for the rollout guard and the record guard (each rule allowed and refused, the exact messages, and requests outside the guarded ConfigMaps), one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The contract cases cover rule 18 for an opted-in blueprint with and without `tested-contract` v2 (including a test that did not pass, a `tested-contract` that is cleared, is not `v2`, belongs to another blueprint or is missing with no rollout ConfigMap to read, and a blueprint that has not opted in), and the platform-only rule for `tested-contract` (the platform writing and removing it, an approver removing it admitted as for `last-test`; an approver, a member and a same-named service account elsewhere refused; a forgery while raising a stage; an unchanged value; a create). The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
+  runs 287 cases for the rollout guard and the record guard (each rule allowed and refused, the exact messages, and requests outside the guarded ConfigMaps), one per outcome of each rule, both ways. The record cases cover every refusal and its allowed counterpart: registering as someone else, a reserved name, a record created approved, changing registered.* or chart.url, partial or removed validated.* and approved.*, an approval by the submitter of the version, by a non-approver, the later-version bypass (the approver of version 1 submitting, validating and approving version 2 alone), a spoofed or unsynchronised chart.by and chart.at and for another user, an approved version or digest that is not the validated and chart ones, a test that is missing, failed, stale or for another blueprint, re-approval of a newer version, and registering a newer version after an approval. The contract cases cover rule 18 for an opted-in blueprint with and without `tested-contract` v2 (including a test that did not pass, a `tested-contract` that is cleared, is not `v2`, belongs to another blueprint or is missing with no rollout ConfigMap to read, and a blueprint that has not opted in), and the platform-only rule for `tested-contract` (the platform writing and removing it, an approver removing it admitted as for `last-test`; an approver, a member and a same-named service account elsewhere refused; a forgery while raising a stage; an unchanged value; a create). The rollout cases add that an approval write does not void a passed test, and that a newer version cannot be raised until it is tested and approved again. The rollout guard cases: the raises, a stale or missing test, the
   lowering and the removal, DELETE with and without a rolled-out blueprint, adding and dropping
   tenants (including a listed tenant whose Namespace is gone), unknown stage values, the background controller writing a test result and an administrator doing the same, a
   record with the right resourceVersion in the guarded ConfigMap's namespace not satisfying rule 2, a

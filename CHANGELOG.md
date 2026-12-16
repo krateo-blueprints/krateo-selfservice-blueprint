@@ -18,6 +18,46 @@
   composition that never had agents) and the key is generated once: that is the one legitimate change of the vcluster config.
 - New CI check `hack/vcluster-config-determinism.sh`: renders the Vcluster spec with different `llm-credit-state` and other runtime objects and requires
   byte-identical output, with planted controls (a random value, the old credit view) that must differ and a detection arm (a spec field) that must change.
+- Child installer 0.3.832 -> 0.3.834 (the parent installer tag, which children follow). The tag moves the portal line 1.8.302 -> 1.8.303 (19 charts; dashboard-page 1.8.303
+  reads the child's `krateo-system/tenant-credit` ConfigMap for the credit row). model-configs 0.1.6, otel-collector-daemonset 0.1.52 and authn 0.69.0 are unchanged. The pin is part of each
+  child's vcluster config (the installer helm chart version), so each existing child's control plane restarts once with this release. Nothing this chart writes is removed or retyped.
+
+- Child installer 0.3.822 -> 0.3.832 (the parent installer tag, which children follow; it has rolled on the demo parent). The tag moves model-configs 0.1.5 -> 0.1.6
+  (`flashLow.reasoningEffort: ""` in its defaults), otel-collector-daemonset 0.1.49 -> 0.1.52, authn 0.67.0 -> 0.69.0 and the frontend line to 1.8.215. The pin is part of each
+  child's vcluster config (the installer helm chart version), so each existing child's control plane restarts once with this release. Nothing this chart writes is removed or retyped.
+
+- The per-tenant Alerts `llm-budget-<tenant>` and `llm-unpriced-<tenant>` carry `spec.severity` (alert-provider 0.2.94 or later): `Medium` and `Low`. An incident they open copies it. Rendered by the chart, no new value and no schema change (tenants author the CR and do not pick it).
+
+- **Credit state reaches the child as data, not through the vcluster config.** New in `trial-reaper` (`creditSync.enabled`, default on, with `credits.enabled`; needs
+  Kyverno): the GeneratingPolicy `trial-reaper-credit-sync` keeps ConfigMap `tenant-credit` in every tenant host namespace (`krateo.io/tenant=true` or the `tenant-` prefix),
+  holding only that tenant's own entry of `llm-credit-state` (keys `metered`, `state`, `reason`, `allowanceUsd`, `windowEnd`, `suspendedUntil`, all strings, all always present;
+  an absent entry renders `metered: "false"`, `state: "active"`). New in `selfservice-krateo`: a STATIC `sync.fromHost.configMaps` mapping `/tenant-credit` -> `krateo-system/tenant-credit`,
+  so the child has the object and the vcluster config never depends on the credit state. The mapping adds a key to every child's vcluster config once, so each existing child's control plane
+  restarts once with this release. The `renders as before` snapshots carry the new key. The child's `tenant-trial` `credit*` keys are untouched here; their removal (and the portal reading `tenant-credit`)
+  is separate. Tests: kyverno CLI suites, helm-unittest, and the kind job `trial-reaper-credit-sync`. The kind job of `trial-reaper-credits` runs with `creditSync.enabled=false` (it has no Kyverno).
+  See docs/trial-lifecycle.md.
+
+- `childKrateo.coreProvider.cdcPool.pages` is now REQUIRED in the `child-platform-profile` values (and so in the `ChildPlatformProfile`
+  CRD, which carries `required: [pages]` on the pool map). The parent installer's pins always put about 17 page CompositionDefinitions
+  in the `pages` pool; without a sizing override the pool falls back to core-provider's default (660Mi/1Gi, sized for 10 idle members),
+  which is silently undersized. The shipped default already carries `pages`, so only a profile that deleted it is now refused. The map
+  shape and the pool-name rule are unchanged. `hack/crdgen-live.sh` proves on a real API server that a profile whose `cdcPool` lacks
+  `pages` is refused and one with `pages` is admitted.
+
+- **Blueprint onboarding accepts non-OCI Helm-repository charts pinned by their `.tgz` digest**, alongside OCI charts (product decision).
+  A chart pin is one of two shapes told by the scheme of `chart.url`: `oci://host/path/chart` pinned by `chart.digest` (the manifest
+  digest, unchanged), or `https://host/path/chart` (the repository URL plus the chart's name) pinned by the new record key
+  `chart.archiveDigest`, the sha256 of the `.tgz`; both render `sha256:<64 lowercase hex>` (the index's bare hex is written with
+  the prefix, lowercased). `blueprint-rollout`'s record guard gains rules 27 to 29 (url shape, never `http://`; no mix of the two shapes;
+  strict digest format), checked on CREATE and when the pin changes, so existing records are not refused for unrelated updates; a
+  new `chart.archiveDigest` is a new submission (rules 8 to 10) and `validated.digest`/`approved.digest`/`tested-digest` carry the pin
+  digest of either shape. `blueprint-sandbox` stamps the pin digest of either shape and refuses a record that carries both keys. The
+  runner (`blueprint-sandbox-runner`) fetches a repository chart anonymously: it reads `index.yaml`, requires the entry's digest to equal
+  the pin, downloads the `.tgz` (relative urls resolved, 64 MiB cap, 60 s timeout, https only) and verifies its sha256 against the pin
+  before anything is unpacked. Breaking-ish: the record guard now refuses a CREATE whose `chart.url` or digest is malformed
+  (previously unchecked there), so a registrar writing a short digest or `oci://host` without a chart path is refused. core-provider's
+  `spec.chart.archiveDigest` (core-provider#929) is the consumer; the child catalog still renders only `oci://` records. See
+  docs/blueprint-rollout.md "The chart pin".
 
 - **BREAKING (new instances)** New tenant children are etcd-only. `spec.datastore` must be `etcd` on create: a create with `sqlite`, or
   with no `datastore`, is refused. The SQLite (kine) store is measured to be chronically slow: writes to the kine table average 1.7 s,
