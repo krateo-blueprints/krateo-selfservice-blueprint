@@ -217,6 +217,12 @@ none = [r[0] for r in rows if r[1] == 0 and r[2] == 0]
 print("GAP samples=%d first_new_present=%s first_old_absent=%s" % (len(rows), "%.1f" % (new_in - t0) if new_in else None, "%.1f" % (old_gone - t0) if old_gone else None))
 print("GAP seconds_with_neither_secret=%d (sampled once a second while the child API answered)" % len(none))
 PY
+[ "$(python3 -I - "$work/samples" "$t_upgrade" <<'PY2'
+import sys
+t0 = float(sys.argv[2]); rows = [tuple(map(float, l.split())) for l in open(sys.argv[1]) if l.strip() and float(l.split()[0]) >= t0]
+print(sum(1 for r in rows if r[1] == 0 and r[2] == 0))
+PY2
+)" = 0 ] || die "while the child API answered there were samples with neither the old nor the new Secret"
 pass "STEP 6: old name gone, new name present (timings above)"
 
 echo "STEP 7: consumers on the old name during and after the gap"
@@ -240,7 +246,9 @@ metadata: {name: llm-gateway-key}
 stringData: {apiKey: "$KEY"}
 YAML
 C -n "$cns" rollout status deploy/gap-b --timeout=240s >/dev/null || die "gap-b did not recover on its own once the Secret existed"
-echo "GAP gap-b Ready $(python3 -c "print('%.1f' % ($(now) - $t))")s after the Secret appeared, with no other action"
+gb="$(python3 -c "print('%.1f' % ($(now) - $t))")"
+echo "GAP gap-b Ready ${gb}s after the Secret appeared, with no other action"
+python3 -c "import sys; sys.exit(0 if $gb < 90 else 1)" || die "a pod stuck on a missing Secret took ${gb}s to recover (limit 90s; measured about 7s)"
 C -n "$cns" delete secret llm-gateway-key >/dev/null
 t=$(now)
 C -n "$cns" patch deploy consumer-env --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/env/0/valueFrom/secretKeyRef/name","value":"llm-client-credential"}]' >/dev/null
@@ -248,8 +256,10 @@ C -n "$cns" patch deploy consumer-mount --type json -p '[{"op":"replace","path":
 C -n "$cns" rollout status deploy/consumer-env --timeout=240s >/dev/null && C -n "$cns" rollout status deploy/consumer-mount --timeout=240s >/dev/null || die "consumers did not become Ready on the new name"
 [ "$(C -n "$cns" exec deploy/consumer-env -- sh -c 'printf %s "$KEY"' | sha)" = "$KEYHASH" ] || die "consumer-env on the new name does not hold the same key"
 [ "$(C -n "$cns" exec deploy/consumer-mount -- cat /k/apiKey | sha)" = "$KEYHASH" ] || die "consumer-mount on the new name does not hold the same key"
-echo "GAP consumers Ready on the new name $(python3 -c "print('%.1f' % ($(now) - $t))")s after they were moved; both pods were REPLACED (a running pod does not follow the rename)"
-[ "$(C -n "$cns" get pod -l app=consumer-env -o jsonpath='{.items[0].metadata.uid}')" != "$envpod0" ] || die "the env consumer was not replaced"
+cn="$(python3 -c "print('%.1f' % ($(now) - $t))")"
+python3 -c "import sys; sys.exit(0 if $cn < 120 else 1)" || die "consumers took ${cn}s to start on the new name (limit 120s; measured under 10s)"
+echo "GAP consumers Ready on the new name ${cn}s after they were moved; both pods were REPLACED (a running pod does not follow the rename)"
+C -n "$cns" get pod -l app=consumer-env -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | grep -qv "^$envpod0$" || die "the env consumer was not replaced by a new pod"
 pass "STEP 7: a pod created in the gap waits and recovers by itself; consumers on the new name start and hold the same key"
 
 echo "STEP 8: leftovers of the raw key"
