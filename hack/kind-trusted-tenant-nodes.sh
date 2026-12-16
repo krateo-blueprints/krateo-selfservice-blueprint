@@ -18,7 +18,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
 # THE label set worker A (the trusted pool) carries besides the pool label; EVERY one must reach the trusted child. One line to extend.
 WORKER_A_LABELS="${WORKER_A_LABELS:-openstack-network-node=enabled openvswitch=enabled openstack-control-plane=enabled}"
-EXPECTED_MIN_ASSERTIONS=24
+EXPECTED_MIN_ASSERTIONS=56
 cluster="trusted-nodes-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 tns=tenant-trusted; tname=tc      # trusted tenant: host namespace, vcluster name
@@ -260,6 +260,94 @@ echo "lister sees: [$ln]"
 pass "a non-root namespaced ServiceAccount ($as) lists exactly worker A"
 [ "$(CT --as "$as" auth can-i create pods -A)" = "no" ] || die "the lister is not unprivileged"
 pass "the lister is non-root (cannot create pods)"
+
+
+echo "STEP 6: the guard sees only tenant-originated pods (one case per arm of the tenant test, and the planted control)"
+# The guard's tenant test has three arms; each case below makes exactly ONE arm true and the other two false:
+#   arm 1: the POD carries vcluster.loft.sh/managed-by      (namespace: no tenant- prefix, no label)
+#   arm 2: the namespace NAME starts with tenant-            (pod unlabelled, namespace unlabelled)   -> $nns
+#   arm 3: the namespace carries label krateo.io/tenant=true (namespace name has no tenant- prefix, pod unlabelled)
+#   none : kube-system, and a plain namespace               (all three false)
+a1ns=guard-arm1; a3ns=guard-arm3; pln=guard-plain
+for n in $a1ns $pln; do K create namespace "$n" >/dev/null; done
+K create namespace "$a3ns" >/dev/null; K label namespace "$a3ns" krateo.io/tenant=true >/dev/null
+blanket='[{"operator":"Exists"}]'
+foreign='[{"key":"krateo.io/trusted-tenant","operator":"Equal","value":"someone-else","effect":"NoSchedule"}]'
+own() { echo '[{"key":"krateo.io/trusted-tenant","operator":"Equal","value":"'"$1"'","effect":"NoSchedule"}]'; }
+# decide <namespace> <tolerations-json> [pod-labels-json] -> prints admitted|refused (server-side dry run, so the real admission chain runs)
+decide() {
+  local ns=$1 tol=$2 lab=${3:-}; local ov
+  if [ -n "$lab" ]; then ov='{"metadata":{"labels":'"$lab"'},"spec":{"tolerations":'"$tol"'}}'; else ov='{"spec":{"tolerations":'"$tol"'}}'; fi
+  if out="$(K -n "$ns" run "d$RANDOM" --image=registry.k8s.io/pause:3.10 --dry-run=server --overrides="$ov" 2>&1)"; then echo admitted
+  elif echo "$out" | grep -q "may tolerate only their own node pool"; then echo refused
+  else echo "ERROR:$out"; fi
+}
+# poison: make the guard's evaluation ERROR for every pod it evaluates (a runtime index out of range; it compiles). Under failurePolicy
+# Fail an evaluation error refuses the pod. It tells "was this pod evaluated by the guard" apart from "the guard admitted it", which the
+# decision of a correct rule cannot. <policy> <variable index> <expression>
+POISON='([1][size(object.spec.containers) + 5] == 1) ? object.spec.containers : object.spec.containers'
+setvar() { K patch validatingadmissionpolicy "$1" --type json -p '[{"op":"replace","path":"/spec/variables/'"$2"'/expression","value":"'"$3"'"}]' >/dev/null; }
+# The probe pod always carries a blanket toleration: for the previous guard, `!variables.isTenant || <rule>` evaluates to true when the
+# rule side is true even if isTenant errors (CEL's || absorbs an error beside a true operand), so only a pod the rule refuses lets the
+# planted error surface. Prints admitted | guard-refused (the rule's own message) | guard-error (the guard erred) | OTHER:...
+denied_or_admitted() { # <ns> [labels]
+  local ov='{"spec":{"tolerations":[{"operator":"Exists"}]}}'
+  [ -z "${2:-}" ] || ov='{"metadata":{"labels":'"$2"'},"spec":{"tolerations":[{"operator":"Exists"}]}}'
+  if out="$(K -n "$1" run "p$RANDOM" --image=registry.k8s.io/pause:3.10 --dry-run=server --overrides="$ov" 2>&1)"; then echo admitted
+  elif echo "$out" | grep -q "may tolerate only their own node pool"; then echo guard-refused
+  elif echo "$out" | grep -q "ValidatingAdmissionPolicy 'krateo-trusted-tenant-guard"; then echo guard-error; else echo "OTHER:$out"; fi
+}
+wait_poisoned() { for i in $(seq 1 40); do [ "$(denied_or_admitted "$nns")" = guard-error ] && return 0; sleep 2; done; die "the poisoned guard never took effect in $nns"; }
+want() { local got; got="$(denied_or_admitted "$2" "${3:-}")"; [ "$got" = "$1" ] || die "$4: expected $1, got [$got]"; pass "$4: $1"; }
+expect() { # <label> <want> <ns> <tol> [labels]
+  local got; got="$(decide "$3" "$4" "${5:-}")"
+  [ "$got" = "$2" ] || die "$1: expected $2, got [$got]"
+  pass "$1: $2"
+}
+guard_cases() { # <mode: new|main>
+  local m=$1
+  # (a) every tenant arm decides the same, with the other two arms false
+  expect "[$m] arm 1 (pod label only), blanket toleration" refused "$a1ns" "$blanket" '{"vcluster.loft.sh/managed-by":"x"}'
+  expect "[$m] arm 1 (pod label only), another tenant's pool" refused "$a1ns" "$foreign" '{"vcluster.loft.sh/managed-by":"x"}'
+  expect "[$m] arm 1 (pod label only), own-namespace value" admitted "$a1ns" "$(own "$a1ns")" '{"vcluster.loft.sh/managed-by":"x"}'
+  expect "[$m] arm 2 (tenant- name only), blanket toleration" refused "$nns" "$blanket"
+  expect "[$m] arm 2 (tenant- name only), another tenant's pool" refused "$nns" "$foreign"
+  expect "[$m] arm 2 (tenant- name only), own-namespace value" admitted "$nns" "$(own "$nns")"
+  expect "[$m] arm 3 (namespace label only), blanket toleration" refused "$a3ns" "$blanket"
+  expect "[$m] arm 3 (namespace label only), another tenant's pool" refused "$a3ns" "$foreign"
+  expect "[$m] arm 3 (namespace label only), own-namespace value" admitted "$a3ns" "$(own "$a3ns")"
+  # (b) all three arms false: the guard does not decide (admitted although the same tolerations are refused for a tenant)
+  expect "[$m] no arm (kube-system), blanket toleration" admitted kube-system "$blanket"
+  expect "[$m] no arm (kube-system), the trusted pool's taint" admitted kube-system "$(own "$tns")"
+  expect "[$m] no arm (plain namespace), another tenant's pool" admitted "$pln" "$foreign"
+}
+guard_cases new
+# (b) a guard whose evaluation errors must still not touch a non-tenant pod; and each arm must still reach it (else the poison proves nothing)
+setvar krateo-trusted-tenant-guard 0 "$POISON"; setvar krateo-trusted-tenant-guard-labelled 0 "$POISON"
+wait_poisoned
+want guard-error "$a1ns" '{"vcluster.loft.sh/managed-by":"x"}' "[new, guard erroring] arm 1 pod reaches the guard (its error refuses it)"
+want guard-error "$nns" "" "[new, guard erroring] arm 2 pod reaches the guard"
+want guard-error "$a3ns" "" "[new, guard erroring] arm 3 pod reaches the guard"
+want admitted kube-system "" "(b) [new, guard erroring] kube-system pod is never evaluated"
+want admitted "$pln" "" "(b) [new, guard erroring] pod in a plain namespace is never evaluated"
+# restore the real expression
+for pol in krateo-trusted-tenant-guard krateo-trusted-tenant-guard-labelled; do setvar "$pol" 0 'has(object.spec.tolerations) ? object.spec.tolerations : []'; done
+for i in $(seq 1 40); do [ "$(denied_or_admitted "$nns")" = guard-refused ] && break; sleep 2; done
+expect "guard restored" refused "$nns" "$blanket"
+
+# planted control: swap in the guard exactly as main had it (hack/fixtures/tenant-guard-main.yaml). Same cases, same decisions; but now
+# the guard IS evaluated for the non-tenant pods, which is what the new scoping removes.
+K delete validatingadmissionpolicybinding krateo-trusted-tenant-guard krateo-trusted-tenant-guard-labelled >/dev/null
+K delete validatingadmissionpolicy krateo-trusted-tenant-guard krateo-trusted-tenant-guard-labelled >/dev/null
+K apply -f "$root/hack/fixtures/tenant-guard-main.yaml" >/dev/null
+sleep 5
+for i in $(seq 1 30); do [ "$(decide "$nns" "$blanket")" = refused ] && break; sleep 2; done
+guard_cases main
+# same poison, on main's own isTenant variable (the first thing its validation evaluates): now kube-system is refused
+setvar krateo-trusted-tenant-guard 0 "$POISON"
+wait_poisoned
+want guard-error kube-system "" "(c) control, main's guard (validation starts '!variables.isTenant ||') erroring: the kube-system pod IS refused"
+want guard-error "$pln" "" "(c) control, main's guard erroring: a pod in a plain namespace IS refused"
 
 echo "assertions run: $npass"
 [ "$npass" -ge "$EXPECTED_MIN_ASSERTIONS" ] || { echo "FAIL: only $npass assertions ran, expected at least $EXPECTED_MIN_ASSERTIONS"; exit 1; }
