@@ -233,7 +233,7 @@ pass "STEP 5: the in-place swap made the key the child holds fail, and the probe
 # put the original hash back (the chart REFUSES to render over a hash that does not match the host key, which is itself the guard against this swap)
 if apply_render refuse-swap; then die "the chart rendered over a swapped hash"; fi
 grep -q "does not match the key in the host Secret" "$work/render.err" || die "wrong refusal over a swapped hash: $(cat "$work/render.err")"
-read -r ek ev < "$work/orig-entry"
+read -r ek ev < "$work/orig-entry" || true
 K -n "$bns" patch secret "$cl-llm-client-key-b" --type merge -p "{\"data\":{\"$ek\":\"$ev\"}}" >/dev/null
 apply_render restore || die "restore render failed"
 wait_status "$K2" 200 || die "the restore did not bring the key back"
