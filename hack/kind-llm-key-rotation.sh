@@ -214,12 +214,13 @@ cat "$work/p1.jsonl.summary"
 echo "STEP 5: negative control: swap the hash IN PLACE (what the design refuses to do); the probe must see the interruption"
 probe "$work/pc.jsonl"; sleep 3
 K3="negctl-$(head -c 24 /dev/urandom | base64 | tr -dc A-Za-z0-9)-0123456789"
-python3 -I - "$K3" "$bns" "$cl-llm-client-key-b" "$kc" "kind-$cluster" <<'PY'
+python3 -I - "$K3" "$bns" "$cl-llm-client-key-b" "$kc" "kind-$cluster" "$work/orig-entry" <<'PY'
 import base64, hashlib, json, subprocess, sys
-k3, bns, name, kc, ctx = sys.argv[1:6]
+k3, bns, name, kc, ctx, keep = sys.argv[1:7]
 raw = subprocess.check_output(["kubectl", "--kubeconfig", kc, "--context", ctx, "-n", bns, "get", "secret", name, "-o", "json"])
 d = json.loads(raw)
 (entry_key, entry), = d["data"].items()
+open(keep, "w").write(entry_key + " " + entry)
 doc = json.loads(base64.b64decode(entry))
 doc["keyHash"] = "sha256:" + hashlib.sha256(k3.encode()).hexdigest()
 d["data"][entry_key] = base64.b64encode(json.dumps(doc).encode()).decode()
@@ -229,7 +230,11 @@ sleep 8; probe_stop
 if summary "$work/pc.jsonl" "negative control (in-place swap)" > "$work/sc.txt"; then cat "$work/sc.txt"; die "the negative control did not interrupt the key the child holds: the probe could not have seen an interruption"; fi
 cat "$work/sc.txt"
 pass "STEP 5: the in-place swap made the key the child holds fail, and the probe saw it (so a clean rotation 1 is a real result)"
-# put the real hash back by rendering (idle on slot b, the host key's hash)
+# put the original hash back (the chart REFUSES to render over a hash that does not match the host key, which is itself the guard against this swap)
+if apply_render refuse-swap; then die "the chart rendered over a swapped hash"; fi
+grep -q "does not match the key in the host Secret" "$work/render.err" || die "wrong refusal over a swapped hash: $(cat "$work/render.err")"
+read -r ek ev < "$work/orig-entry"
+K -n "$bns" patch secret "$cl-llm-client-key-b" --type merge -p "{\"data\":{\"$ek\":\"$ev\"}}" >/dev/null
 apply_render restore || die "restore render failed"
 wait_status "$K2" 200 || die "the restore did not bring the key back"
 
