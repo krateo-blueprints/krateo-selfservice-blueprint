@@ -184,14 +184,16 @@ tests:
           path: spec.mutations[0].jsonPatch.expression
           pattern: 'timestamp|now|counter|duration'
 
-  - it: has the annotation on the anchor from the start, so the patch only replaces it
+  - it: does not render the annotation the trigger policy owns (an upgrade would reset it), and keeps an annotations map of its own
     template: templates/runner-egress-policy.yaml
     documentIndex: 0
     asserts:
+      - notExists:
+          path: 'metadata.annotations["krateo.io/lb-addresses"]'
       - equal:
           path: metadata.annotations
           value:
-            krateo.io/lb-addresses: ""
+            krateo.io/trigger-for: krateo-sandbox-runner-egress
 
   - it: lists every Service of the cluster, keeps IPv4 ingress IPs of LoadBalancers as /32, sorted and unique
     template: templates/runner-egress-policy.yaml

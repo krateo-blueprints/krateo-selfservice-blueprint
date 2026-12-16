@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
       - name: Install Helm
         uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
@@ -27,4 +29,7 @@ jobs:
           version: v3.19.0
 
       - name: Runner deny list on kind with Kyverno chart 3.9.2
-        run: SCRATCH="$(mktemp -d)" bash blueprint-sandbox/hack/kind-egress.sh
+        # UPGRADE_FROM: the chart before the change, for the upgrade step (the base branch of a pull request, else the previous commit).
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          UPGRADE_FROM="${base:-HEAD~1}" SCRATCH="$(mktemp -d)" bash blueprint-sandbox/hack/kind-egress.sh
