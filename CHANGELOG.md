@@ -17,6 +17,11 @@
     stand-in. The render now lists every image the chart can deploy (the settle/snapshot image and the Keystone image).
     Tests: `render_preview`; checks: `hack/check-render-values.sh`, `hack/check-default-render.sh`.
 
+- Child installer 0.3.834 -> 0.3.844 (the parent installer tag, which children follow). The tag moves core-provider and core-provider-crds 2.13.175 -> 2.13.177, the portal line 1.8.303 -> 1.8.305
+  (it adds the blueprint-onboarding-page chart, a page that creates its own namespace and joins the existing `pages` pool) and the frontend, frontend-crd and builder-gate pins 1.8.215 -> 1.8.218.
+  Nothing this chart writes is removed, retyped or newly required. The pin is part of each child's vcluster config (the installer helm chart version), so each existing child's control plane
+  restarts once with this release; core-provider, its chart inspector and every composition controller then roll once, and each composition CRD gains three status fields. The portal's
+  Kyverno-computed admins-read policy is off in a child (`adminGroupReadAccess` is not set).
 - CI: the egress kind test's negative control no longer depends on the base branch. It upgraded from the base branch and expected that chart to still reset
   `krateo.io/lb-addresses`; once the base had the fix, the control could never pass. It now runs against the pinned tag `0.2.145` (`DEFECT_REF`), a version known to
   have the defect, and fails if that ref ever contains the fix commit. The real upgrade check (previous chart -> this branch) still uses the base branch. No chart change.

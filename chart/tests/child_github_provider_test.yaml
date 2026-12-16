@@ -30,7 +30,7 @@ tests:
     asserts:
       - equal:
           path: spec.experimental.deploy.vcluster.helm[0].chart.version
-          value: "0.3.834"
+          value: "0.3.844"
 
   # Never in the child's manifests, which the tenant can read: with no platform keys the tenant supplies the Secret inside the child, and
   # with git-provider-token-store/-secret set the platform syncs it from the host instead (child_git_provider_token_on_test.yaml).
