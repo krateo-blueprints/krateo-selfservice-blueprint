@@ -135,7 +135,9 @@ mutates .Values in place and is idempotent, so file render order does not matter
 
 2. childKrateo.agents.clientKey, when empty and agents are enabled, is generated: 48 random
    characters, kept in the host-namespace Secret <cluster>-llm-client and reused from there
-   on every later render (lookup), so the key is stable for the life of the tenant.
+   on every later render (lookup), so the key is stable for the life of the tenant. It is
+   generated only when nothing shows a key was ever issued (no Secret and no hash Secret in the
+   broker namespace); a missing Secret with that evidence fails the render (see applyPlatform).
    _clientKeyManaged tells vcluster.yaml to emit that Secret.
 */}}
 {{- define "selfservice-krateo.applyPlatform" -}}
@@ -211,6 +213,26 @@ mutates .Values in place and is idempotent, so file render order does not matter
 {{-     $key := "" -}}
 {{-     with (lookup "v1" "Secret" .Release.Namespace $name) -}}
 {{-       $key = (index (.data | default dict) "apiKey") | default "" | b64dec -}}
+{{-     end -}}
+{{/*    A render never replaces a key that exists. The key is part of the vcluster config (seeded into the child), so a key
+        minted by a lookup miss would roll the child's control plane, and the next render would restore the old key (A, B,
+        A). A missing key Secret is told apart by two independent facts, neither of which is helm's release phase:
+          - EVIDENCE a key was issued before: on an UPGRADE, the parent's hash Secret <cluster>-llm-client-key (rendered
+            by this same release, in the broker namespace) exists. Then the missing <cluster>-llm-client is an anomaly:
+            FAIL CLOSED. An install never fails on it: no child holds a key yet, so generating cannot desynchronise one
+            (this also lets a failed first install be retried).
+          - SENTINEL that lookup works at all: the composition's own namespace is readable. On an upgrade it always
+            exists, so if it is not seen the lookups are not answering: FAIL CLOSED, whatever else they said.
+        Neither: agents are being enabled for the first time (an install, or an upgrade of a composition that never
+        had agents), and the key is generated ONCE. That is the one legitimate change of the vcluster config; every
+        later render finds the Secret and reuses it. */}}
+{{-     if not $key -}}
+{{-       if and .Release.IsUpgrade (lookup "v1" "Secret" $brokerNs (printf "%s-llm-client-key" (include "selfservice-krateo.clusterName" .))) -}}
+{{-         fail (printf "refusing to generate a new LLM client key: the Secret %s/%s (key apiKey) is missing, but this composition was issued a key before (the gateway's hash Secret %s/%s-llm-client-key exists). A new key would be written into the vcluster config and restart the child's control plane while the child keeps the old one. If the lookup failed transiently, the next resync renders again. If the Secret was deleted, restore it with the key the child holds (the child's Secret %s in its own namespace has it)" .Release.Namespace $name $brokerNs (include "selfservice-krateo.clusterName" .) ($agents.keySecretName | default "llm-gateway-key")) -}}
+{{-       end -}}
+{{-       if and .Release.IsUpgrade (not (lookup "v1" "Namespace" "" .Release.Namespace)) -}}
+{{-         fail (printf "refusing to generate a new LLM client key: this is an upgrade and the namespace %s cannot be read, so lookups are not answering and a missing Secret %s proves nothing. The next resync renders again." .Release.Namespace $name) -}}
+{{-       end -}}
 {{-     end -}}
 {{-     $_ := set $agents "clientKey" ($key | default (randAlphaNum 48)) -}}
 {{-     $_ := set $agents "_clientKeyManaged" true -}}
@@ -347,38 +369,6 @@ trial-reaper reads spend by the same label, so the two always agree.
 {{- define "selfservice-krateo.keyOwner" -}}
 {{- $o := include "selfservice-krateo.owner" . -}}
 {{- if $o -}}{{- dict "owner" $o | toJson -}}{{- else -}}{}{{- end -}}
-{{- end -}}
-
-{{/*
-What the tenant may see of its USD credit state, as a JSON object of strings for the child ConfigMap
-tenant-trial: {} when krateo-system/llm-credit-state has no entry for this namespace, else
-  creditState (active|suspended), creditAllowanceUsd, creditWindowEnd (standard only),
-  and, only while suspended, creditReason (trial_exhausted|monthly_limit) and, for monthly_limit,
-  creditSuspendedUntil (RFC 3339 UTC).
-The amount spent is deliberately NOT included: it changes on every reaper pass, and these values are
-rendered into the Vcluster spec, so a moving value would re-apply the child's manifests every pass.
-Everything here changes only when the state flips or a window rolls over. Same fail-open reading as
-selfservice-krateo.creditSuspension.
-*/}}
-{{- define "selfservice-krateo.creditView" -}}
-{{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
-{{- $out := dict -}}
-{{- with (lookup "v1" "ConfigMap" $brokerNs "llm-credit-state") -}}
-{{-   $raw := index (.data | default dict) $.Release.Namespace | default "" -}}
-{{-   if $raw -}}
-{{-     $e := fromJson $raw -}}
-{{-     if and (kindIs "map" $e) (has (get $e "state" | default "") (list "active" "suspended")) -}}
-{{-       $_ := set $out "creditState" (get $e "state") -}}
-{{-       if hasKey $e "allowanceUsd" -}}{{- $_ := set $out "creditAllowanceUsd" (printf "%v" (get $e "allowanceUsd")) -}}{{- end -}}
-{{-       if get $e "windowEnd" -}}{{- $_ := set $out "creditWindowEnd" (get $e "windowEnd" | toString) -}}{{- end -}}
-{{-       if and (eq (get $e "state") "suspended") (has (get $e "reason" | default "") (list "trial_exhausted" "monthly_limit")) -}}
-{{-         $_ := set $out "creditReason" (get $e "reason") -}}
-{{-         if and (eq (get $e "reason") "monthly_limit") (get $e "suspendedUntil") -}}{{- $_ := set $out "creditSuspendedUntil" (get $e "suspendedUntil" | toString) -}}{{- end -}}
-{{-       end -}}
-{{-     end -}}
-{{-   end -}}
-{{- end -}}
-{{- toJson $out -}}
 {{- end -}}
 
 {{/*

@@ -276,6 +276,8 @@ jobs:
           # chart/ reads the ChildPlatformProfile with lookup and refuses to render without it: the runner fakes the profile in
           # every test (hack/unittest-chart.sh). A plain `helm unittest chart` fails every suite, by design.
           bash hack/unittest-chart.sh
+          # The vcluster config (what vClusterConfigHash covers) must not depend on runtime state; has its own planted controls.
+          bash hack/vcluster-config-determinism.sh
           helm unittest child-platform-profile
           helm unittest child-platform-profile-crd
           helm unittest test/charts/host-name-test

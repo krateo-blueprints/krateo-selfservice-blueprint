@@ -85,6 +85,8 @@ Read a dry pass, then set `dryRun: false`.
 
 The blueprint writes the same deadline into the child as ConfigMap `krateo-system/tenant-trial` (`expiresAt` in UTC, `plan`). The child portal's dashboard turns it into a countdown card (portal `list.dashboard-trial`, which computes the time left on every view). A tenant that is not on a trial gets no ConfigMap and no card. The ConfigMap is display-only: the reaper never reads it, so editing it inside the child changes nothing.
 
+It carries only facts that never change after creation. It never carries the LLM credit state (`llm-credit-state`, rewritten by the reaper): the ConfigMap is part of the vcluster init manifests that the vcluster chart hashes into `vClusterConfigHash`, so a changing value there restarts the child's control plane. The vcluster config is a pure function of the composition's spec, the ChildPlatformProfile and stable platform settings, which `hack/vcluster-config-determinism.sh` enforces in CI. The credit state reaches the parent gateway key (`selfservice-krateo.creditSuspension`, a parent Secret, not in the vcluster config) and is served to the child by showback `/v1/credit`.
+
 ## Teardown: credential-first, verified by label
 
 `trial-reaper/files/trial-teardown.sh`, per expired trial namespace, in order:

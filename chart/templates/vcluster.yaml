@@ -683,16 +683,13 @@ stringData:
 `
   $manifests $childNs $childPass -}}
 {{- end -}}
-{{/* USD credit view for the tenant (selfservice-krateo.creditView): why a 402, and until when. Seeded for
-     standard tenants too, which have no trial expiry; the portal card keys on expiresAt, so a
-     ConfigMap without it shows no countdown. Display-only, like the trial countdown. */}}
-{{- $creditView := include "selfservice-krateo.creditView" . | fromJson -}}
-{{- if or $trialExpires $creditView -}}
-{{-   $tt := printf "%s---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: tenant-trial\n  namespace: %s\ndata:\n" $manifests $childNs -}}
-{{-   if $trialExpires -}}{{- $tt = printf "%s  expiresAt: %q\n" $tt $trialExpires -}}{{- end -}}
-{{-   $tt = printf "%s  plan: %q\n" $tt $plan -}}
-{{-   range $k := keys $creditView | sortAlpha -}}{{- $tt = printf "%s  %s: %q\n" $tt $k (get $creditView $k) -}}{{- end -}}
-{{-   $manifests = $tt -}}
+{{/* The child's tenant-trial ConfigMap: ONLY the facts that never change after creation (the trial's end and the plan).
+     It is part of the vcluster init manifests, which the vcluster chart hashes into vClusterConfigHash, so nothing
+     read from runtime state may be written here: the LLM credit state (llm-credit-state, rewritten by the
+     trial-reaper) used to be, and every change of it restarted the child's control plane. The credit view is served
+     by showback /v1/credit instead (docs/trial-lifecycle.md). tests/vcluster_config_deterministic_test.yaml pins this. */}}
+{{- if $trialExpires -}}
+{{-   $manifests = printf "%s---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: tenant-trial\n  namespace: %s\ndata:\n  expiresAt: %q\n  plan: %q\n" $manifests $childNs $trialExpires $plan -}}
 {{- end -}}
 {{/* Child access (docs/child-access.md): the read-only identity showback-reader and its token Secret, seeded in the
      child. Plain RBAC kinds and a Secret, so they apply before any helm[] entry. Off (default) => nothing added. */}}

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Fix: the vcluster config no longer carries runtime data, so a change of LLM credit state no longer restarts every tenant child's control
+  plane.** The child's `tenant-trial` ConfigMap, seeded in the vcluster init manifests that `vClusterConfigHash` covers, used to carry
+  `creditState`, `creditAllowanceUsd`, `creditWindowEnd`, `creditReason` and `creditSuspendedUntil` read from `krateo-system/llm-credit-state`
+  (`selfservice-krateo.creditView`, removed). Each change of that state (a suspension, a window rolling over, the reaper rewriting the
+  ConfigMap) therefore restarted the child's control plane for a display value. `tenant-trial` now holds only `expiresAt` and `plan`. **Needs a
+  portal-side change:** the child portal's `tenant-trial` RESTAction (krateo-platformops/portal `helm/dashboard-page/templates/restaction.tenant-trial.yaml`,
+  read by `list.dashboard-trial` and by the frontend's Agentiko rail, `api.TENANT_CREDIT`) must read the credit state from showback `/v1/credit`
+  instead of the `credit*` keys, until then a suspended tenant's "credit used up" row is not shown (the gateway still enforces the suspension: the
+  key's `suspended` metadata is a parent Secret and is unchanged).
+- **Fix: a render can no longer replace an existing LLM client key.** When `<cluster>-llm-client` is not found, an upgrade now fails closed if
+  the gateway's hash Secret `<cluster>-llm-client-key` exists (a key was issued before: a lookup miss used to mint a fresh `randAlphaNum` key into
+  the config, a roll, that the next render replaced with the old one, A, B, A), and on an upgrade it fails if the composition's own namespace
+  cannot be read (lookups are not answering). With neither, agents are being enabled for the first time (an install, or an upgrade of a
+  composition that never had agents) and the key is generated once: that is the one legitimate change of the vcluster config.
+- New CI check `hack/vcluster-config-determinism.sh`: renders the Vcluster spec with different `llm-credit-state` and other runtime objects and requires
+  byte-identical output, with planted controls (a random value, the old credit view) that must differ and a detection arm (a spec field) that must change.
 - Child installer 0.3.832 -> 0.3.834 (the parent installer tag, which children follow). The tag moves the portal line 1.8.302 -> 1.8.303 (19 charts; dashboard-page 1.8.303
   reads the child's `krateo-system/tenant-credit` ConfigMap for the credit row). model-configs 0.1.6, otel-collector-daemonset 0.1.52 and authn 0.69.0 are unchanged. The pin is part of each
   child's vcluster config (the installer helm chart version), so each existing child's control plane restarts once with this release. Nothing this chart writes is removed or retyped.
