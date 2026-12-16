@@ -99,7 +99,7 @@ jobs:
   # contained in main.
   image:
     needs: preflight
-    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@459315be46c3bfbb95639cfd6c6063ee90d08dd5 # main 2026-12-05
+    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@8057cfba7e08f3cd13063be6c7775b69a44f9b17 # main 2026-12-16
     permissions:
       contents: read
       packages: write
@@ -110,7 +110,7 @@ jobs:
 
   release-oci:
     needs: [preflight, image]
-    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@1a21d77e24c99acc51b42bcf8f252275e885cb65 # 3.10.5
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@8057cfba7e08f3cd13063be6c7775b69a44f9b17 # main 2026-12-16
     permissions:
       contents: read
       packages: write
