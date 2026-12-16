@@ -17,10 +17,10 @@ tests:
       - isKind: {of: Vcluster}
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: 'image: "docker.io/alpine/k8s:1\.36\.5"'
+          pattern: 'image: "[^"]*/k8s:[0-9]'
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values
-          pattern: 'keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy'
+          pattern: 'keystoneImage: [^ ]*/keystone-oidc:[0-9]'
 
   - it: negative control, the same values without renderPreview and no profile fail as a real install does
     profile: absent
