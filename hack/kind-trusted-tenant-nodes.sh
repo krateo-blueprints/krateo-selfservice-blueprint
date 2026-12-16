@@ -34,8 +34,8 @@ die() { echo "FAIL: $1"
   for n in "$tns" "$nns"; do echo "--- host $n"; K -n "$n" get pods -o wide 2>&1 | head -20; K -n "$n" get events 2>&1 | tail -12; done
   K get nodes --show-labels 2>&1 | head; exit 1; }
 # the children, through their probe pods (host-side exec; the kubeconfig stays in the pod's volume)
-CT() { K -n "$tns" exec probe -- kubectl --kubeconfig /kc/config --server "https://$tname.$tns:443" "$@"; }
-CN() { K -n "$nns" exec probe -- kubectl --kubeconfig /kc/config --server "https://$nname.$nns:443" "$@"; }
+CT() { K -n "$tns" exec -i probe -- kubectl --kubeconfig /kc/config --server "https://$tname.$tns:443" "$@"; }
+CN() { K -n "$nns" exec -i probe -- kubectl --kubeconfig /kc/config --server "https://$nname.$nns:443" "$@"; }
 # value of one label on one node, as the child reports it
 lbl() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["labels"].get(sys.argv[1],"<absent>"))' "$1"; }
 
@@ -109,6 +109,25 @@ render "$nns" "$nname" "$work/nvalues.yaml" | tee "$work/n.render"
 grep -q "RENDERED podSecurityStandard=baseline " "$work/n.render" || die "normal tenant did not render baseline"
 grep -q 'fromHost.nodes={"enabled": false}' "$work/n.render" || die "normal tenant's nodes block is not fake (enabled:false)"
 pass "normal tenant renders podSecurityStandard=baseline with fromHost.nodes {enabled:false} (fake nodes)"
+
+echo "STEP 3b: fail closed, and the host boundary itself"
+# (2) negative control: with the tenant-trust key removed the SAME chart must render baseline + fake nodes for the SAME namespace
+K -n krateo-system patch configmap tenant-trust --type json -p "[{\"op\":\"remove\",\"path\":\"/data/$tns\"}]" >/dev/null 2>&1 || K -n krateo-system create configmap tenant-trust --from-literal="x=" --dry-run=client -o yaml | K replace -f - >/dev/null
+render "$tns" tcneg "$work/negvalues.yaml" | tee "$work/neg.render"
+K -n krateo-system create configmap tenant-trust --from-literal="$tns=" --dry-run=client -o yaml | K replace -f - >/dev/null   # restore the designation
+grep -q "RENDERED podSecurityStandard=baseline " "$work/neg.render" || die "negative control: without the tenant-trust key the render is not baseline"
+grep -q 'fromHost.nodes={"enabled": false}' "$work/neg.render" || die "negative control: without the tenant-trust key the nodes are not fake"
+pass "negative control: pool node and policies present but $tns NOT in tenant-trust -> baseline + fake nodes (fail closed)"
+# (3) a normal tenant's pod tolerating the pool taint is refused by the guard
+out="$(K -n "$nns" run tolerator --image=registry.k8s.io/pause:3.10 --dry-run=server --overrides='{"spec":{"tolerations":[{"key":"krateo.io/trusted-tenant","operator":"Equal","value":"'"$tns"'","effect":"NoSchedule"}]}}' 2>&1 || true)"
+echo "guard answer: $out"
+echo "$out" | grep -q "may tolerate only their own node pool" || die "a pod in $nns tolerating $tns's pool taint was NOT refused by the guard: [$out]"
+pass "a normal tenant's pod tolerating the trusted pool's taint is REFUSED by the guard: $(echo "$out" | head -1 | cut -c1-300)"
+# (4) a trusted tenant's pod asking for another node gets its nodeSelector overwritten to the pool
+sel="$(K -n "$tns" run mover --image=registry.k8s.io/pause:3.10 --dry-run=server -o jsonpath='{.spec.nodeSelector}' --overrides='{"spec":{"nodeSelector":{"kubernetes.io/hostname":"'"$B"'"}}}')"
+echo "nodeSelector after admission (asked for $B): $sel"
+[ "$sel" = "{\"krateo.io/trusted-tenant\":\"$tns\"}" ] || die "the pod's nodeSelector was not overwritten to the pool: [$sel]"
+pass "a trusted tenant's pod asking for node $B gets nodeSelector overwritten to exactly {krateo.io/trusted-tenant: $tns}"
 
 echo "STEP 4: install both vclusters (vcluster 0.36.0)"
 # the render gate's stand-in default StorageClass (no provisioner) is only needed by the renders above; kind's own `standard` provisions volumes
