@@ -1,0 +1,5 @@
+# The same tenant after an admin edits its override: one resource, the rest back at the defaults.
+resourceQuota:
+  overrides:
+    tenant-etcdone:
+      requests.memory: 40Gi
