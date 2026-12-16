@@ -121,7 +121,7 @@ namespace's rows. The migration e2e asserts it: yes in the tenant's namespace, n
 ### Base quota size
 
 `resourceQuota.hard` is `pods` 120, `requests.cpu` 16, `requests.memory` 24Gi, `persistentvolumeclaims` 10, the same for every
-tenant (there is no per-tenant or per-plan sizing; the policy renders one quota from values).
+tenant unless an admin sets a per-tenant override (next section); the policy renders the quota from values.
 
 Why 120 and 16: a child that runs the agent fleet measured 94 of 100 pods and 12795m of 14 CPU requested. The child agent
 gateway adds 9 pods, 510m and 960Mi, and a rollout needs one more pod of the largest size (1 pod, 1000m, 1Gi) beside the old one.
@@ -136,6 +136,36 @@ gateway adds 9 pods, 510m and 960Mi, and a rollout needs one more pod of the lar
 
 Memory stays at 24Gi: the gateway and a surge pod add under 2Gi, which the existing headroom covers. An etcd child's
 control-plane surge below is added on top of these values, not taken out of them.
+
+### Per-tenant quota
+
+`resourceQuota.overrides` gives named tenant namespaces a different quota; every other tenant keeps `resourceQuota.hard`.
+It is a map from the tenant namespace name (`tenant-<username-label>`) to the resources that namespace gets instead of the
+defaults:
+
+```yaml
+resourceQuota:
+  overrides:
+    tenant-example:
+      requests.memory: 32Gi
+      requests.cpu: "20"
+      persistentvolumeclaims: "16"
+      pods: "160"
+```
+
+- **Partial.** Each key replaces that resource's default for that namespace only. A resource the override does not name keeps
+  the default. The keys are the ones in `hard`: `persistentvolumeclaims`, `pods`, `requests.cpu`, `requests.memory`; values are
+  quantity strings. An override may not be empty, and may not name a resource that `hard` does not set (the render fails).
+- **The etcd surge applies on top**, exactly as for any tenant (see below): an override of `requests.cpu: "20"` with one etcd
+  child grants `20000m` plus the child's surge pod.
+- **Existing tenants follow.** The policy is regenerated from values on every sign-in and background scan, and updates the quota
+  it owns, so changing `overrides` and rolling reaches an existing tenant's `tenant-quota` on its next sign-in or scan, not only
+  new tenants. Removing a namespace from `overrides` brings its quota back to `hard` the same way. A quota lowered below current
+  usage evicts nothing.
+- **Admin-only.** It is a chart value, set through the installer's `componentValues` for this component. A tenant has no verb on
+  it, and the chart adds no RBAC for it.
+- **Validation.** Namespace names must be DNS-1123 labels (at most 63 characters); the schema and the render refuse an unknown
+  resource key, a value that is not a quantity string, and an empty override.
 
 ### Quota for an etcd child's rollout
 

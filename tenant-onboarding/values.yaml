@@ -81,6 +81,18 @@ resourceQuota:
     pods: "120"
     requests.cpu: "16"
     requests.memory: 24Gi
+  # Per-tenant sizes: a map from a tenant NAMESPACE name (tenant-<username-label>) to the resources
+  # that namespace gets instead of the defaults in `hard`. Only the keys named replace the default,
+  # for that namespace only; every other resource and every other tenant keeps `hard`. The etcd
+  # surge below is added on top, as for any tenant. A namespace that is removed from this map is
+  # back at `hard` on its next sign-in or background scan. Admin-only (installer componentValues).
+  # Keys: persistentvolumeclaims, pods, requests.cpu, requests.memory; each override is non-empty.
+  # Example:
+  #   overrides:
+  #     tenant-example:
+  #       requests.memory: 32Gi
+  #       requests.cpu: "20"
+  overrides: {}
   # A child on etcd runs its control plane as a Deployment that vcluster rolls with maxSurge 1 and
   # maxUnavailable 0, so an upgrade needs a second control-plane pod beside the old one. With this on,
   # every etcd child in the namespace adds one such pod to requests.cpu, requests.memory and pods. The
