@@ -68,7 +68,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@8057cfba7e08f3cd13063be6c7775b69a44f9b17 # main 2026-12-16
+    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@a4fffc23a0080f91927ce52c33fb60ae3ac071ff # main 2026-12-16
     with:
       chart_version: ${{ needs.latest-release.outputs.version }}
       app_version: ${{ needs.latest-release.outputs.version }}
@@ -91,7 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           gate="$RUNNER_TEMP/chart-images.yaml"
-          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=8057cfba7e08f3cd13063be6c7775b69a44f9b17" --jq .content | base64 -d > "$gate"
+          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=a4fffc23a0080f91927ce52c33fb60ae3ac071ff" --jq .content | base64 -d > "$gate"
           bash hack/gate-control.sh "$gate"
 
   # Every published chart renders with a bare `helm template` from its own default values (hack/check-default-render.sh).
