@@ -285,7 +285,7 @@ decide() {
 # poison: make the guard's evaluation ERROR for every pod it evaluates (a runtime index out of range; it compiles). Under failurePolicy
 # Fail an evaluation error refuses the pod. It tells "was this pod evaluated by the guard" apart from "the guard admitted it", which the
 # decision of a correct rule cannot. <policy> <variable index> <expression>
-POISON='([1][size(object.spec.containers) + 5] == 1)'
+POISON='([1][size(object.spec.containers) + 5] == 1) ? object.spec.containers : object.spec.containers'
 setvar() { K patch validatingadmissionpolicy "$1" --type json -p '[{"op":"replace","path":"/spec/variables/'"$2"'/expression","value":"'"$3"'"}]' >/dev/null; }
 denied_or_admitted() { # <ns> [labels]
   local ov='{"spec":{"containers":[{"name":"c","image":"registry.k8s.io/pause:3.10"}]}}'
