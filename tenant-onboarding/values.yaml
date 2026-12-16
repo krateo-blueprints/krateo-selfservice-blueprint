@@ -40,6 +40,13 @@ role:
     - apiGroups: [zendesk.ogen.krateo.io]
       resources: [zendeskrequestconfigurations]
       verbs: [get, list, watch]
+    # "Show replies" creates the request's ZendeskRequestComment (same name and namespace as the
+    # ZendeskRequest) as the signed-in person, then reads that one object back by name; the provider
+    # fills the replies into it. So create + get only: no list/watch (never listed), no
+    # update/delete (the provider owns the content).
+    - apiGroups: [zendesk.ogen.krateo.io]
+      resources: [zendeskrequestcomments]
+      verbs: [create, get]
     # The audit store's rows for the tenant's own namespace. The platform's audit views include a
     # namespace's rows only if the caller may list auditrecords.audit.krateo.io in it (one access review
     # per caller), so without this a tenant's "Recent changes" card is empty. Namespace-scoped: a tenant
