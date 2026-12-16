@@ -101,12 +101,15 @@ spec:
        edge. keystone (mod_auth_openidc redirect_uri), horizon (WebSSO callback) and
        the sso-bridge need it. keycloak does NOT: its issuer scheme is forced by the
        full-URL hostname on the Keycloak CR, and it already gets proxyHeaders. */}}
+{{- /* selComponent (optional) adds app.kubernetes.io/component to the Service selector. The name label alone also
+       matches the app's Job pods (db-sync, bootstrap...), which are running or Completed at times and would become
+       endpoints that refuse connections. vcluster keeps the label on pods it syncs to the host. */}}
 {{- /* The SSO hosts exist only when the child runs the federation (ssoFederation.enabled);
        otherwise they would be routes to nothing. */}}
 {{- $sso := list
       (dict "name" "keycloak" "host" (printf "keycloak.%s" $base) "selKey" "app.kubernetes.io/instance" "appName" "keycloak" "port" 8080 "target" 8080)
-      (dict "name" "keystone" "host" (printf "keystone.%s" $base) "appName" "keystone" "port" 5000 "target" 5000 "xfp" true)
-      (dict "name" "horizon"  "host" (printf "horizon.%s" $base)  "appName" "horizon"  "port" 80   "target" 80 "xfp" true)
+      (dict "name" "keystone" "host" (printf "keystone.%s" $base) "appName" "keystone" "selComponent" "api" "port" 5000 "target" 5000 "xfp" true)
+      (dict "name" "horizon"  "host" (printf "horizon.%s" $base)  "appName" "horizon" "selComponent" "server" "port" 80   "target" 80 "xfp" true)
       (dict "name" "sso-bridge" "host" (printf "sso-bridge.%s" $base) "appName" "openstack-sso-bridge" "port" 80 "target" 8080 "xfp" true)
       (dict "name" "skyline"  "host" (printf "skyline.%s" $base)  "appName" "skyline"  "port" 9999 "target" 9999 "xfp" true) }}
 {{- $authn := include "selfservice-krateo.childAuthn" $ | fromJson -}}
@@ -132,6 +135,9 @@ spec:
   type: ClusterIP
   selector:
     {{ $c.selKey | default "app.kubernetes.io/name" }}: {{ $c.appName }}
+{{- with $c.selComponent }}
+    app.kubernetes.io/component: {{ . }}
+{{- end }}
     vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" $ }}
   ports:
     - name: http
