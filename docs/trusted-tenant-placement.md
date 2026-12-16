@@ -224,7 +224,7 @@ trap applies to `namespaceObject`, which is also absent from matchConditions.
 
 The fix is a redesign, not a gate. Job 2 (keep other tenants off a pool) now reads NO ConfigMap:
 the guard constrains only tenant-originated pods (syncer marker, `tenant-*` namespace, or
-`krateo.io/tenant=true`, all computed in a VARIABLE where `namespaceObject` is in scope), and
+`krateo.io/tenant=true`; see "Scope of the guard" below for how each is selected), and
 refuses any pod whose toleration is a blanket `Exists` or names the pool-taint key
 `krateo.io/trusted-tenant` with a value other than the pod's own namespace. A platform pod is not
 tenant-originated, so the guard never evaluates it — the whole DaemonSet-exemption class is gone.
@@ -251,6 +251,30 @@ toleration in their child, trusted or not — it is the escalation vector (it to
 taint) and is refused. Keyed tolerations that ordinary workloads use (`node.kubernetes.io/not-ready`,
 `unreachable`, `kubernetes.io/arch`, etc.) are unaffected, so the blast radius is small, but a
 tenant DaemonSet written with a blanket toleration will be refused; that is deliberate.
+
+## Scope of the guard (admission-time, two policies)
+
+A pod is tenant-originated if any of three arms holds: the pod carries the syncer marker
+`vcluster.loft.sh/managed-by`; its namespace name starts with `tenant-`; or its namespace is
+labelled `krateo.io/tenant=true`. The guard used to match every pod in every namespace and make
+this test inside its validation, so any evaluation error refused pod writes cluster-wide, including
+in `kube-system`. The test now selects which pods reach the guard at all:
+
+| Policy | Arms | Mechanism |
+|---|---|---|
+| `krateo-trusted-tenant-guard` | pod label, `tenant-` name prefix | one `matchConditions` entry (only `object` and `request`) |
+| `krateo-trusted-tenant-guard-labelled` | namespace label | `namespaceSelector` on `matchConstraints` |
+
+Both carry the same rule, both keep `failurePolicy: Fail`, and a pod matching several arms is
+checked by both with the same outcome. The split is forced: `namespaceObject` is not populated in
+`matchConditions` (the apiserver evaluates them without the namespace), so the namespace-label arm
+cannot be a condition, and a `namespaceSelector` can express neither a pod label nor a name prefix.
+The old `!variables.isTenant ||` short-circuit in the validation is removed because it is now dead:
+only tenant-originated pods reach it. A pod in none of the arms (platform workloads, `kube-system`)
+is never evaluated. `hack/kind-trusted-tenant-nodes.sh` (STEP 6) proves it live: one case per arm
+with the other two false, non-tenant pods leaving the apiserver's guard-evaluation counter
+unchanged, and the previous guard (`hack/fixtures/tenant-guard-main.yaml`) as a control that decides
+identically but is evaluated for those pods.
 
 ## (historical) the first guard was NOT inert with zero designations
 

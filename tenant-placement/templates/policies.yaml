@@ -59,13 +59,33 @@ spec:
     namespace: {{ $cm.namespace }}
     parameterNotFoundAction: Allow
 ---
+{{- define "tenant-placement.guardRule" -}}
+!(has(x.operator) && x.operator == "Exists" && (!has(x.key) || x.key == ""))
+&& !(has(x.key) && x.key == "krateo.io/trusted-tenant"
+     && (!has(x.value) || x.value != request.namespace))
+{{- end }}
 # Guard: keeps the pool a single tenant's. It reads NO ConfigMap — it constrains only
 # tenant-originated pods, structurally, so it is inert for everything else and needs no designation
-# to be safe. A pod is tenant-originated if the vcluster syncer wrote it (it sets
-# vcluster.loft.sh/managed-by on every host pod and the tenant cannot remove it), or its namespace
-# is named tenant-*, or the namespace is labelled krateo.io/tenant=true. A platform pod is none of
-# these, so the matchCondition skips it and the guard never looks at a DaemonSet or any other
-# platform workload — no exemptions, no allowlist, no outage class.
+# to be safe. A pod is tenant-originated if ANY of three arms holds:
+#   1. the vcluster syncer wrote it (it sets vcluster.loft.sh/managed-by on every host pod and the
+#      tenant cannot remove it), or
+#   2. its namespace is named tenant-*, or
+#   3. its namespace is labelled krateo.io/tenant=true.
+# A platform pod is none of these, so it is never sent to the guard — no exemptions, no allowlist,
+# no outage class, and an evaluation error in the guard cannot refuse a platform pod.
+#
+# Scoping is done at admission time, not inside the validation. The three arms are split over two
+# policies with the SAME rule, because no single mechanism can carry all three:
+#   - krateo-trusted-tenant-guard: arms 1 and 2, as a matchConditions entry. They need only
+#     `object` and `request`, which matchConditions can see.
+#   - krateo-trusted-tenant-guard-labelled: arm 3, as a namespaceSelector. It cannot be a
+#     matchCondition: `namespaceObject` is NOT populated there (the apiserver passes no namespace
+#     when it evaluates matchConditions; it is bound only for `variables` and `validations`), so
+#     such an entry would silently never match, or error under failurePolicy Fail. And a
+#     namespaceSelector cannot carry arms 1 and 2 (a pod label, and a name prefix).
+# A pod that satisfies several arms is evaluated by both policies; the rule is the same, so the
+# decision is the same. Both keep failurePolicy Fail. The `!isTenant ||` short-circuit the
+# validation used to start with is gone: it is dead now, since only tenant-originated pods reach it.
 #
 # The rule: a tenant's pod may tolerate the pool taint krateo.io/trusted-tenant ONLY with the
 # value equal to its own namespace (its own pool, which the pin policy adds for a designated
@@ -86,26 +106,20 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["pods"]
   failurePolicy: Fail
-  # No matchConditions: params and namespaceObject are NOT in scope there (only object, oldObject,
-  # request, authorizer), so the tenant-originated test — which needs namespaceObject — is a
-  # variable, and an undeclared-variable reference under failurePolicy Fail would deny every pod.
-  variables:
-    - name: isTenant
+  # Arms 1 and 2 of "tenant-originated". Only `object` and `request` are used: namespaceObject and
+  # params are NOT in scope in matchConditions.
+  matchConditions:
+    - name: tenant-originated-by-pod-or-namespace-name
       expression: >-
         (has(object.metadata.labels) && "vcluster.loft.sh/managed-by" in object.metadata.labels)
         || request.namespace.startsWith("tenant-")
-        || (namespaceObject != null && has(namespaceObject.metadata.labels)
-            && "krateo.io/tenant" in namespaceObject.metadata.labels
-            && namespaceObject.metadata.labels["krateo.io/tenant"] == "true")
+  variables:
     - name: tolerations
       expression: "has(object.spec.tolerations) ? object.spec.tolerations : []"
   validations:
     - expression: >-
-        !variables.isTenant
-        || variables.tolerations.all(x,
-             !(has(x.operator) && x.operator == "Exists" && (!has(x.key) || x.key == ""))
-             && !(has(x.key) && x.key == "krateo.io/trusted-tenant"
-                  && (!has(x.value) || x.value != request.namespace)))
+        variables.tolerations.all(x,
+          {{- include "tenant-placement.guardRule" . | nindent 10 }})
       message: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused"
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -114,4 +128,37 @@ metadata:
   name: krateo-trusted-tenant-guard
 spec:
   policyName: krateo-trusted-tenant-guard
+  validationActions: ["Deny"]
+---
+# Arm 3 of "tenant-originated": the namespace label krateo.io/tenant=true, as a namespaceSelector.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-trusted-tenant-guard-labelled
+spec:
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        krateo.io/tenant: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  failurePolicy: Fail
+  variables:
+    - name: tolerations
+      expression: "has(object.spec.tolerations) ? object.spec.tolerations : []"
+  validations:
+    - expression: >-
+        variables.tolerations.all(x,
+          {{- include "tenant-placement.guardRule" . | nindent 10 }})
+      message: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-trusted-tenant-guard-labelled
+spec:
+  policyName: krateo-trusted-tenant-guard-labelled
   validationActions: ["Deny"]
