@@ -224,20 +224,37 @@ record stale2; mkreq stale2 && pass "a request for stale2 is created"
 waitFor 60 bash -c "[ \$(kubectl --kubeconfig $KC --context $CTX get ns -o name | grep -c '^namespace/bp-sbx-r') -gt $before ]" && pass "a run namespace was added: with the live address in place the gate lets the run start" || { fail "no run namespace after the rebuild"; dump; }
 
 step "10. An upgrade from the previous chart: the annotation the policy fills survives an identical upgrade, and no address leaves the deny list"
-# UPGRADE_FROM is a git ref whose blueprint-sandbox is the chart as released before this change (CI: the base branch). The old chart
-# rendered krateo.io/lb-addresses as "", so each Helm upgrade reset the live value through its three-way merge.
-if [ -z "${UPGRADE_FROM:-}" ]; then echo "      (UPGRADE_FROM not set: step 10 skipped)"; else
+# Two refs, two jobs:
+#  - DEFECT_REF: the negative control. It must be a version KNOWN to contain the defect (the chart rendered krateo.io/lb-addresses as "",
+#    so each Helm upgrade reset the live value through its three-way merge). It is pinned on purpose and never follows the base branch:
+#    the base branch has the fix, so a control that ran against it could never show the defect. It must stay a version from before
+#    commit $FIX_COMMIT; the guard below fails the run if it ever contains that commit.
+#  - UPGRADE_FROM: the chart before this change (CI: the base branch of a pull request, else the previous commit). This is the real
+#    upgrade under test: previous chart -> this branch.
+DEFECT_REF=${DEFECT_REF:-0.2.145}
+FIX_COMMIT=c4293432
+if ! git -C "$HERE" rev-parse --verify --quiet "$DEFECT_REF^{commit}" >/dev/null; then
+  fail "DEFECT_REF $DEFECT_REF does not resolve to a commit (a shallow clone or missing tags? fetch the full history and tags)"
+elif git -C "$HERE" merge-base --is-ancestor "$FIX_COMMIT" "$DEFECT_REF"; then
+  fail "DEFECT_REF $DEFECT_REF contains the fix $FIX_COMMIT, so it no longer has the defect and the control proves nothing: pin an older version"
+else
+  pass "the control ref $DEFECT_REF is a version before the fix $FIX_COMMIT (it still has the defect)"
+  DEF="$S/defect"; mkdir -p "$DEF"
+  git -C "$HERE" archive "$DEFECT_REF" . | tar -x -C "$DEF" && sed -i.bak 's/CHART_VERSION/0.0.0-defect/' "$DEF/Chart.yaml" && pass "the defect chart ($DEFECT_REF) is extracted"
+  # Control: with the defect chart, an identical upgrade resets the annotation, so the assertion below can fail.
+  CHART="$DEF" sbx && pass "helm upgrade to the defect chart ($DEFECT_REF)"
+  k create ns tenant-up >/dev/null 2>&1; k -n tenant-up create svc loadbalancer web-up --tcp=443:443 >/dev/null
+  setip web-up tenant-up 203.0.113.61
+  waitFor 60 bash -c "[ -n \"\$(kubectl --kubeconfig $KC --context $CTX -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/lb-addresses}')\" ]" && pass "the policy filled krateo.io/lb-addresses (defect chart)" || { fail "annotation not filled"; dump; }
+  CHART="$DEF" sbx
+  expect "$(ann)" "" "control: an identical upgrade with the DEFECT chart ($DEFECT_REF) resets the annotation to empty (this is the defect)"
+fi
+if [ -z "${UPGRADE_FROM:-}" ]; then echo "      (UPGRADE_FROM not set: the upgrade check is skipped)"; else
   OLD="$S/old"; mkdir -p "$OLD"
   git -C "$HERE" archive "$UPGRADE_FROM" . | tar -x -C "$OLD" && sed -i.bak 's/CHART_VERSION/0.0.0-prev/' "$OLD/Chart.yaml" && pass "the previous chart ($UPGRADE_FROM) is extracted"
   lb_ips() { k get svc -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{range .status.loadBalancer.ingress[*]}{.ip}{"\n"}{end}{end}' | grep -v '^$' | sort -u; }
   cm_rv() { k -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.resourceVersion}'; }
-  # Control: with the PREVIOUS chart, an identical upgrade resets the annotation, so the assertion below can fail.
   CHART="$OLD" sbx && pass "helm upgrade to the previous chart"
-  k -n tenant-up create svc loadbalancer web-up --tcp=443:443 >/dev/null 2>&1 || { k create ns tenant-up >/dev/null; k -n tenant-up create svc loadbalancer web-up --tcp=443:443 >/dev/null; }
-  setip web-up tenant-up 203.0.113.61
-  waitFor 60 bash -c "[ -n \"\$(kubectl --kubeconfig $KC --context $CTX -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/lb-addresses}')\" ]" && pass "the policy filled krateo.io/lb-addresses (previous chart)" || { fail "annotation not filled"; dump; }
-  CHART="$OLD" sbx
-  expect "$(ann)" "" "control: an identical upgrade with the PREVIOUS chart resets the annotation to empty (this is the defect)"
   # Now the upgrade under test: previous chart -> this branch, sampling the NetworkPolicy the whole time.
   setip web-up tenant-up 203.0.113.62
   waitFor 60 bash -c "[ -n \"\$(kubectl --kubeconfig $KC --context $CTX -n $SBX get cm sandbox-runner-egress-deny -o jsonpath='{.metadata.annotations.krateo\.io/lb-addresses}')\" ]" && pass "the annotation is filled again before the upgrade to this branch"
