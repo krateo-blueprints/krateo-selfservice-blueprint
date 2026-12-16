@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Security fix: the tenant's raw LLM client key is no longer written into the Vcluster spec.** It used to be appended as a Secret to
+  `spec.experimental.deploy.vcluster.manifests`, so it sat in clear text in the Vcluster object (and in vcluster's own last-applied copy of the manifests
+  in the child). The key stays in the host Secret `<cluster>-llm-client` (now rendered whenever agents are on, also for a key supplied in a standalone CR)
+  and is synced into the child with `sync.fromHost.secrets.mappings.byName` as `krateo-system/llm-client-credential`, like the registry credential.
+  `model-configs` `apiKeySecret` and the voice UI's `llmClientKey` name the new Secret. **`agents.keySecretName` is deprecated and ignored** (the schema still
+  accepts it): the old default `llm-gateway-key`, or whatever a CR chose, is deleted by vcluster when it leaves the init manifests, so a synced Secret of
+  that name would race the delete. Upgrading rolls each agents-on child's control plane once (the config changes); the key itself is unchanged, so a
+  key that was exposed must still be rotated. Agents off renders as before. Tests: `llm_client_key_not_in_spec`, `llm_client_key_standalone`, `llm_client_key_agents_off`.
+
 - **Fix: the vcluster config no longer carries runtime data, so a change of LLM credit state no longer restarts every tenant child's control
   plane.** The child's `tenant-trial` ConfigMap, seeded in the vcluster init manifests that `vClusterConfigHash` covers, used to carry
   `creditState`, `creditAllowanceUsd`, `creditWindowEnd`, `creditReason` and `creditSuspendedUntil` read from `krateo-system/llm-credit-state`

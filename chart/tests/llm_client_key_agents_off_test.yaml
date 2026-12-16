@@ -1,0 +1,32 @@
+# Agents disabled (the default): no host key Secret, no sync mapping, no key anywhere. The fix changes nothing for a slim child.
+suite: agents disabled renders no LLM client key and no mapping
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.clientKey: must-not-appear
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+tests:
+  - it: no key Secret, no mapping, no key
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'must-not-appear|llm-client|llm-gateway-key'}
+      - isNull: {path: spec.sync.fromHost.secrets}
+
+  - it: only the Vcluster is rendered
+    asserts:
+      - hasDocuments: {count: 1}

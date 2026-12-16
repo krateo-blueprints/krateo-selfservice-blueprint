@@ -276,6 +276,7 @@ has no password anywhere in the rendered output (every document of every templat
           port: 5000
           targetPort: 5000
       selector:
+        app.kubernetes.io/component: api
         app.kubernetes.io/name: keystone
         vcluster.loft.sh/managed-by: dev
       type: ClusterIP
@@ -322,6 +323,7 @@ has no password anywhere in the rendered output (every document of every templat
           port: 80
           targetPort: 80
       selector:
+        app.kubernetes.io/component: server
         app.kubernetes.io/name: horizon
         vcluster.loft.sh/managed-by: dev
       type: ClusterIP

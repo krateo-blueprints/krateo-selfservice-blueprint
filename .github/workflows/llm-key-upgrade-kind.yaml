@@ -1,0 +1,40 @@
+name: llm-key-upgrade-kind
+
+# Upgrade proof for the tenant LLM client key (hack/kind-llm-key-upgrade.sh): a real vcluster 0.36.0 on kind, installed with the Vcluster spec of
+# the last released chart (key in the init manifests), then upgraded to this branch (key synced from the host Secret). It measures the gap
+# between the old init-manifest Secret leaving and consumers running on the new name, and checks the raw key is gone from the Vcluster spec, the
+# child's vcluster-deploy last-applied manifests and every ConfigMap. Three independent runs (separate clusters). The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "chart/templates/**"
+      - "chart/ci/**"
+      - "hack/kind-llm-key-upgrade.sh"
+      - ".github/workflows/llm-key-upgrade-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Upgrade the LLM key from the released chart to this branch (hack/kind-llm-key-upgrade.sh)
+        run: bash hack/kind-llm-key-upgrade.sh

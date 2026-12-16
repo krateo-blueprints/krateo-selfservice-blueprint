@@ -104,7 +104,7 @@ tests:
                   voice: Aoede
                 llmClientKey:
                   key: apiKey
-                  secretName: llm-gateway-key
+                  secretName: llm-client-credential
                 networkPolicy:
                   enabled: false
 

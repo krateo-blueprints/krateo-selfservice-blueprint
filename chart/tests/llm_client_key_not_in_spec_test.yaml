@@ -1,0 +1,90 @@
+# The tenant's raw LLM client key must never be written into the Vcluster spec (which vcluster also stores as the child's
+# last-applied init manifests), nor into any non-Secret object. It lives in the host Secret <cluster>-llm-client and is synced
+# into the child as llm-client-credential (sync.fromHost.secrets.mappings.byName). The sentinel is deliberately not shaped like
+# a real key. Two ways of holding the key are covered: supplied in the CR (standalone) and already kept in the host Secret.
+suite: the LLM client key stays out of the Vcluster spec
+templates:
+  - templates/*.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+  upgrade: true
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: ""
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: platform.test
+        cluster-issuer: platform-issuer
+        llm-gateway-url: https://llm.platform.test/v1
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: acme-llm-client, namespace: tenant-acme}
+      # base64("sentinel-llm-key-not-real-0123456789")
+      data: {apiKey: c2VudGluZWwtbGxtLWtleS1ub3QtcmVhbC0wMTIzNDU2Nzg5}
+tests:
+  - it: no field of the Vcluster spec that can hold text carries the raw key (manifests, every helm values)
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'sentinel-llm-key-not-real-0123456789|c2VudGluZWwtbGxtLWtleS1ub3QtcmVhbC0wMTIzNDU2Nzg5'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'sentinel-llm-key-not-real-0123456789|c2VudGluZWwtbGxtLWtleS1ub3QtcmVhbC0wMTIzNDU2Nzg5'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'sentinel-llm-key-not-real-0123456789|c2VudGluZWwtbGxtLWtleS1ub3QtcmVhbC0wMTIzNDU2Nzg5'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'sentinel-llm-key-not-real-0123456789|c2VudGluZWwtbGxtLWtleS1ub3QtcmVhbC0wMTIzNDU2Nzg5'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'sentinel-llm-key-not-real-0123456789|c2VudGluZWwtbGxtLWtleS1ub3QtcmVhbC0wMTIzNDU2Nzg5'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'sentinel-llm-key-not-real-0123456789|c2VudGluZWwtbGxtLWtleS1ub3QtcmVhbC0wMTIzNDU2Nzg5'}
+
+  - it: the Vcluster spec carries no key, no key Secret and no Secret named by the old default
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'sentinel-llm-key'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'apiKey:'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'llm-gateway-key|llm-client-credential'}
+
+  - it: syncs the host Secret into the child under the new name
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.sync.fromHost.secrets.enabled, value: true}
+      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName./acme-llm-client', value: krateo-system/llm-client-credential}
+
+  - it: the consumers name the new Secret, not the old default
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'llm-gateway-key'}
+
+  - it: keeps the raw key in the host Secret, the only place it is rendered
+    template: templates/vcluster.yaml
+    documentSelector: {path: metadata.name, value: acme-llm-client}
+    asserts:
+      - equal: {path: kind, value: Secret}
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal: {path: stringData.apiKey, value: sentinel-llm-key-not-real-0123456789}
+
+  - it: a CR that names its own key Secret (even the old default) is ignored, so the synced name never meets the old init-manifest name
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.agents.keySecretName: llm-gateway-key
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
+      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName./acme-llm-client', value: krateo-system/llm-client-credential}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'llm-gateway-key'}

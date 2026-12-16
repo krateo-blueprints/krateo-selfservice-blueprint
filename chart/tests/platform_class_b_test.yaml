@@ -92,16 +92,17 @@ tests:
       # SSO is active (platform domain set), so the installer is the 4th init-helm entry.
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[3].release.name', value: installer}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'url: https://llm\.platform\.test/v1'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-gateway-key'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'AUTHN_API_BASE_URL: https://authn\.acme\.platform\.test'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'evil'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'baseHost: acme\.platform\.test'}
 
-  - it: seeds the child key under the default Secret name with a generated key, and the platform's pull token
+  - it: syncs the child key from the host Secret under the new name, writes no key Secret into the manifests, and carries the platform's pull token by sync
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: llm-gateway-key'}
+      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName./acme-llm-client', value: krateo-system/llm-client-credential}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'kind: Secret\n(.*\n)*?  name: (llm-gateway-key|llm-client-credential)'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'AAAAAAAAAAAA'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'evil'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: '////////////'}

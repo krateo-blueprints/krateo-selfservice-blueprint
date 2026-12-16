@@ -167,8 +167,8 @@
             },
             "keySecretName": {
               "type": "string",
-              "title": "Child key Secret name",
-              "description": "Child-side Secret (data key `apiKey`) holding the raw client key, referenced by model-configs agentgateway.modelRoute.apiKeySecret. Default llm-gateway-key. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
+              "title": "Child key Secret name (deprecated, ignored)",
+              "description": "DEPRECATED and ignored, kept so existing compositions still validate. The child-side Secret holding the raw client key is always named llm-client-credential (data key `apiKey`) and is synced from the host Secret <instanceName>-llm-client, so the key is never written into the Vcluster spec."
             },
             "parentBrokerNamespace": {
               "type": "string",

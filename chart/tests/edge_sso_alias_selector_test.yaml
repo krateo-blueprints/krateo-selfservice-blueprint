@@ -1,0 +1,62 @@
+# The alias Services for keystone and horizon select the app by name, and the same name label sits on the app's
+# Job pods (db-sync, bootstrap, ...). A running Job pod would become an endpoint that refuses connections, so these two
+# also select the Deployment pods' component label (horizon "server", keystone "api"; rendered from
+# blueprints/horizon and blueprints/keystone). Every other alias Service keeps its selector unchanged.
+suite: the tenant edge alias Services for keystone and horizon select only the Deployment pods
+templates:
+  - templates/ingress.yaml
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.domain: cmp.example.test
+  childKrateo.ingress.clusterIssuer: issuer
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+tests:
+  - it: the keystone alias Service selects component api
+    template: templates/ingress.yaml
+    documentSelector: {path: "spec.ports[0].port", value: 5000}
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: metadata.name, value: acme-keystone}
+      - equal: {path: spec.selector, value: {app.kubernetes.io/name: keystone, app.kubernetes.io/component: api, vcluster.loft.sh/managed-by: acme}}
+
+  - it: the horizon alias Service selects component server
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: horizon}
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: spec.selector, value: {app.kubernetes.io/name: horizon, app.kubernetes.io/component: server, vcluster.loft.sh/managed-by: acme}}
+
+  - it: the other alias Services get no component selector
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: skyline}
+    asserts:
+      - isKind: {of: Service}
+      - notExists: {path: 'spec.selector["app.kubernetes.io/component"]'}

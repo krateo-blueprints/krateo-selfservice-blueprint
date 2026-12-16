@@ -1,7 +1,7 @@
 # Per-deployment settings (class B) on a platform whose selfservice-platform ConfigMap names only
 # the domain, issuer and broker URL. Every other per-deployment field must take the CHART DEFAULT
 # (values.yaml), never the CR. selfservice-krateo.applyPlatform repeats the two non-empty defaults
-# (gatewayClassName agentgateway, keySecretName llm-gateway-key); standalone_class_b_test.yaml
+# (gatewayClassName agentgateway, child key Secret llm-client-credential); standalone_class_b_test.yaml
 # pins the same literals to values.yaml, so the two cannot drift apart unnoticed.
 suite: a platform without a key falls back to the chart default, never the CR
 templates:
@@ -17,7 +17,7 @@ set:
   childKrateo.agents.enabled: true
   childKrateo.ingress.gatewayClassName: evil-class
   childKrateo.agents.clientKey: evil-key
-  childKrateo.agents.keySecretName: evil-key-secret
+  childKrateo.agents.keySecretName: evil-key-secret   # deprecated, ignored
   childKrateo.agents.parentBrokerNamespace: attacker-ns
   childKrateo.agents.plan: enterprise
   childKrateo.agents.registryPull.secretName: victim
@@ -64,8 +64,8 @@ tests:
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-gateway-key'}
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: llm-gateway-key'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'llm-client-credential|llm-gateway-key|evil-key-secret'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'evil'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'agentiko-registry-pull'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: '////////////'}
