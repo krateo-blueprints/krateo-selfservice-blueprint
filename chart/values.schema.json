@@ -42,6 +42,7 @@
       "x-krateo-required-on-create": true,
       "description": "Where the child's control plane keeps its data. A new instance is created on etcd, the only value accepted on create. Never changed afterwards. An instance created earlier keeps what it has: sqlite, or no value at all (it predates the field and runs on sqlite); it can still be updated, until it is re-created.",
       "pattern": "^(etcd|sqlite)$",
+      "default": "etcd",
       "examples": [
         "etcd"
       ]

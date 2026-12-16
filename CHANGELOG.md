@@ -3,12 +3,11 @@
 ## Unreleased
 
 - **core-provider's two non-True conditions on this chart are cleared at their cause.**
-  - `SchemaDefaultsMatchValues`: the schema declared two defaults that `values.yaml` cannot carry. `datastore: etcd` could never be a
-    `values.yaml` key (it would hand a store to every instance that predates the field), and an array item default
-    (`childKrateo.agents.budgetAlert.costSources[].kind: request`) has no `values.yaml` path at all. Both applied to the portal form only (the
-    generated CRD already carried neither), and the chart already treats an absent `kind` as `request`. They are removed, so the schema and
-    `values.yaml` agree and nothing about a render, an install or the CRD changes. The create form no longer pre-fills `datastore`; it is
-    still required on create.
+  - `SchemaDefaultsMatchValues`: the array item default `childKrateo.agents.budgetAlert.costSources[].kind: request` has no `values.yaml`
+    path (core-provider flags every default below `items` by design), applied to the portal form only, and the template already treats an
+    absent `kind` as `request`: it is removed. The `datastore: etcd` schema default STAYS and the condition stays False for it, by
+    design: it is the portal create form's pre-fill, and it cannot be a `values.yaml` key because the CRD must not default older
+    instances (sqlite, or no datastore). It clears when the portal supports form-only initial values.
   - `ChartImagesRecorded`: core-provider renders the chart with `render-values.yaml` and no cluster, where `lookup` answers nothing, so the
     render failed on the absent ChildPlatformProfile. `render-values.yaml` now sets `renderPreview: true`, and only with that flag and no
     profile found does the chart read the stand-in `files/render-profile.yaml` (the profile chart's default profile, generated and kept in

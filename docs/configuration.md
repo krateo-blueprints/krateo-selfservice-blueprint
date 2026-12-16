@@ -55,10 +55,11 @@ Existing instances are not touched:
 - The chart's template helper `selfservice-krateo.etcd` is unchanged: what the namespace
   already holds still decides, so a sqlite child renders byte for byte as before.
 - The portal create form is built from `values.schema.json`: `datastore` is a required
-  field (`x-krateo-required-on-create`), and sqlite is no longer offered. The schema declares no `default` for it, and
-  neither does `values.yaml`: a default in either place would give a store to every older instance that has none (the
-  CRD never carries one, and core-provider reports a schema default that `values.yaml` lacks as
-  `SchemaDefaultsMatchValues=False`). The create form asks for `etcd`; the refusal message names it.
+  field that defaults to `etcd`, and sqlite is no longer offered. The default lives only in
+  the schema the form reads; the CRD carries none, because a CRD default would give a store
+  to every older instance that has none. For the same reason `values.yaml` has no `datastore`
+  key, so core-provider reports `SchemaDefaultsMatchValues=False` ("datastore: schema default, no
+  values.yaml key"). That is by design and stays until the portal supports form-only initial values.
 
 ## The vcluster substrate (`vcluster.*`)
 
