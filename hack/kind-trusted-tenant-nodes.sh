@@ -282,14 +282,19 @@ decide() {
   elif echo "$out" | grep -q "may tolerate only their own node pool"; then echo refused
   else echo "ERROR:$out"; fi
 }
-# evals: how many times the guard policies were evaluated, from the apiserver's own counter (every decision of a policy is counted)
-evals() { K get --raw /metrics | python3 -I -c '
-import sys,re
-t=0
-for l in sys.stdin:
-    if l.startswith("apiserver_validating_admission_policy_check_total{") and re.search(r"policy=\"krateo-trusted-tenant-guard[a-z-]*\"", l):
-        t+=float(l.rsplit(" ",1)[1])
-print(int(t))'; }
+# poison: make the guard's evaluation ERROR for every pod it evaluates (a runtime index out of range; it compiles). Under failurePolicy
+# Fail an evaluation error refuses the pod. It tells "was this pod evaluated by the guard" apart from "the guard admitted it", which the
+# decision of a correct rule cannot. <policy> <variable index> <expression>
+POISON='([1][size(object.spec.containers) + 5] == 1)'
+setvar() { K patch validatingadmissionpolicy "$1" --type json -p '[{"op":"replace","path":"/spec/variables/'"$2"'/expression","value":"'"$3"'"}]' >/dev/null; }
+denied_or_admitted() { # <ns> [labels]
+  local ov='{"spec":{"containers":[{"name":"c","image":"registry.k8s.io/pause:3.10"}]}}'
+  [ -z "${2:-}" ] || ov='{"metadata":{"labels":'"$2"'},"spec":{"containers":[{"name":"c","image":"registry.k8s.io/pause:3.10"}]}}'
+  if out="$(K -n "$1" run "p$RANDOM" --image=registry.k8s.io/pause:3.10 --dry-run=server --overrides="$ov" 2>&1)"; then echo admitted
+  elif echo "$out" | grep -q "ValidatingAdmissionPolicy 'krateo-trusted-tenant-guard"; then echo guard-error; else echo "OTHER:$out"; fi
+}
+wait_poisoned() { for i in $(seq 1 40); do [ "$(denied_or_admitted "$nns")" = guard-error ] && return 0; sleep 2; done; die "the poisoned guard never took effect in $nns"; }
+want() { local got; got="$(denied_or_admitted "$2" "${3:-}")"; [ "$got" = "$1" ] || die "$4: expected $1, got [$got]"; pass "$4: $1"; }
 expect() { # <label> <want> <ns> <tol> [labels]
   local got; got="$(decide "$3" "$4" "${5:-}")"
   [ "$got" = "$2" ] || die "$1: expected $2, got [$got]"
@@ -312,16 +317,19 @@ guard_cases() { # <mode: new|main>
   expect "[$m] no arm (kube-system), the trusted pool's taint" admitted kube-system "$(own "$tns")"
   expect "[$m] no arm (plain namespace), another tenant's pool" admitted "$pln" "$foreign"
 }
-# instrument check: the counter must move for a pod the guard evaluates, or the zero below proves nothing
-b0="$(evals)"; decide "$nns" "$blanket" >/dev/null; b1="$(evals)"
-[ "$b1" -gt "$b0" ] || die "the guard evaluation counter did not move for a tenant pod ($b0 -> $b1): the metric cannot prove non-evaluation"
-pass "instrument: the guard evaluation counter moves for a tenant pod ($b0 -> $b1)"
 guard_cases new
-n0="$(evals)"
-for t in "kube-system:$blanket" "kube-system:$(own "$tns")" "$pln:$foreign" "$pln:$blanket"; do decide "${t%%:*}" "${t#*:}" >/dev/null; done
-n1="$(evals)"
-[ "$n1" = "$n0" ] || die "the guard was EVALUATED for pods in non-tenant namespaces ($n0 -> $n1)"
-pass "(b) four pods in non-tenant namespaces (kube-system, plain): guard evaluation count unchanged ($n0 -> $n1), i.e. never evaluated"
+# (b) a guard whose evaluation errors must still not touch a non-tenant pod; and each arm must still reach it (else the poison proves nothing)
+setvar krateo-trusted-tenant-guard 0 "$POISON"; setvar krateo-trusted-tenant-guard-labelled 0 "$POISON"
+wait_poisoned
+want guard-error "$a1ns" '{"vcluster.loft.sh/managed-by":"x"}' "[new, guard erroring] arm 1 pod reaches the guard (its error refuses it)"
+want guard-error "$nns" "" "[new, guard erroring] arm 2 pod reaches the guard"
+want guard-error "$a3ns" "" "[new, guard erroring] arm 3 pod reaches the guard"
+want admitted kube-system "" "(b) [new, guard erroring] kube-system pod is never evaluated"
+want admitted "$pln" "" "(b) [new, guard erroring] pod in a plain namespace is never evaluated"
+# restore the real expression
+for pol in krateo-trusted-tenant-guard krateo-trusted-tenant-guard-labelled; do setvar "$pol" 0 'has(object.spec.tolerations) ? object.spec.tolerations : []'; done
+for i in $(seq 1 40); do [ "$(denied_or_admitted "$nns")" = admitted ] && break; sleep 2; done
+expect "guard restored" refused "$nns" "$blanket"
 
 # planted control: swap in the guard exactly as main had it (hack/fixtures/tenant-guard-main.yaml). Same cases, same decisions; but now
 # the guard IS evaluated for the non-tenant pods, which is what the new scoping removes.
@@ -331,11 +339,11 @@ K apply -f "$root/hack/fixtures/tenant-guard-main.yaml" >/dev/null
 sleep 5
 for i in $(seq 1 30); do [ "$(decide "$nns" "$blanket")" = refused ] && break; sleep 2; done
 guard_cases main
-c0="$(evals)"
-for t in "kube-system:$blanket" "kube-system:$(own "$tns")" "$pln:$foreign" "$pln:$blanket"; do decide "${t%%:*}" "${t#*:}" >/dev/null; done
-c1="$(evals)"
-[ "$c1" -gt "$c0" ] || die "control: main's guard was NOT evaluated for non-tenant pods ($c0 -> $c1); the evaluation-count test cannot tell old from new"
-pass "(c) control, main's guard (validation starts '!variables.isTenant ||'): the same four non-tenant pods ARE evaluated ($c0 -> $c1)"
+# same poison, on main's own isTenant variable (the first thing its validation evaluates): now kube-system is refused
+setvar krateo-trusted-tenant-guard 0 "$POISON"
+wait_poisoned
+want guard-error kube-system "" "(c) control, main's guard (validation starts '!variables.isTenant ||') erroring: the kube-system pod IS refused"
+want guard-error "$pln" "" "(c) control, main's guard erroring: a pod in a plain namespace IS refused"
 
 echo "assertions run: $npass"
 [ "$npass" -ge "$EXPECTED_MIN_ASSERTIONS" ] || { echo "FAIL: only $npass assertions ran, expected at least $EXPECTED_MIN_ASSERTIONS"; exit 1; }
