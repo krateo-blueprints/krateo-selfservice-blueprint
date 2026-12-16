@@ -48,6 +48,13 @@ rules:
   - list
   - watch
 - apiGroups:
+  - zendesk.ogen.krateo.io
+  resources:
+  - zendeskrequestcomments
+  verbs:
+  - create
+  - get
+- apiGroups:
   - audit.krateo.io
   resources:
   - auditrecords
