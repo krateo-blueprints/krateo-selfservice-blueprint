@@ -46,3 +46,10 @@ The annotation is trusted because a tenant cannot patch or update its own host n
 this chart: the tenant Role (`tenant-onboarding` `role.rules`) must never grant `update` or `patch` on `namespaces`, directly or through a
 group the tenant belongs to. Verify with `kubectl auth can-i patch namespace/<tenant-namespace> --as <tenant-user> --as-group tenants`
 (expect `no`) after any RBAC change.
+
+## External Secrets behaviour that the render relies on (measured on v2.14.0)
+
+With `refreshInterval: "0"` the generated next key is made once and stays unchanged for the whole overlap, including across an External Secrets
+controller restart. If someone deletes the next-key Secret, External Secrets makes ANOTHER value; the render then refuses (the new value matches
+neither hash: "changed since the overlap began") and the gateway keeps accepting both existing keys. Recovery: remove the annotation only after
+`done`; during an overlap, delete the second hash Secret and the next-key ExternalSecret's Secret together and start the overlap again.
