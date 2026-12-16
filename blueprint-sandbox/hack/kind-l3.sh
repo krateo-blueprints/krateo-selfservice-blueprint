@@ -205,7 +205,7 @@ docker create --name "$NAME-bundle" "$RUNNER_IMAGE" > /dev/null \
   || { docker rm -f "$NAME-bundle" >/dev/null 2>&1; fail "could not build the test-trust copy of the runner image"; exit 1; }
 
 step "0. The cluster, Kyverno 3.9.2, blueprint-rollout (working tree), the real runner image"
-kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+kind create cluster --name "$NAME" --kubeconfig "$KC" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
 kind load docker-image "$RUNNER_IMAGE" --name "$NAME" > "$S/load.log" 2>&1 && pass "runner image $RUNNER_IMAGE loaded into the cluster" || { tail -3 "$S/load.log"; fail "image load"; exit 1; }
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }

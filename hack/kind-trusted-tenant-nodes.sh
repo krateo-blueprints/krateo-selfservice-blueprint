@@ -15,7 +15,7 @@
 # on the first FAIL and, at the end, if fewer than the expected number of assertions ran (no pass-on-absence).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-kindest/node:v1.36.4}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
 # THE label set worker A (the trusted pool) carries besides the pool label; EVERY one must reach the trusted child. One line to extend.
 WORKER_A_LABELS="${WORKER_A_LABELS:-openstack-network-node=enabled openvswitch=enabled openstack-control-plane=enabled}"
 EXPECTED_MIN_ASSERTIONS=24
@@ -142,7 +142,7 @@ metadata: {name: probe}
 spec:
   containers:
     - name: kubectl
-      image: alpine/k8s:1.36.5
+      image: mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
       command: [sleep, "3600"]
       volumeMounts: [{name: kc, mountPath: /kc, readOnly: true}]
   volumes:
