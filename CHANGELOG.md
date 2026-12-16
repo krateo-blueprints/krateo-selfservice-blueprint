@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fix: an unknown key in an LLM cost source now fails the render.** The platform `llm-cost-sources` list was checked value by value, so a misspelled
+  key such as `"knd":"interval"` was ignored and the source was treated as kind `request`, and the unpriced-usage alert then judged a session source
+  wrongly. A source may now carry only `serviceName`, `scopeName` and `kind`; the message names the unknown key and the allowed ones. The standalone
+  `childKrateo.agents.budgetAlert.costSources` already closes its items in `values.schema.json` (`additionalProperties: false`), so it is unchanged.
+  Tests: `llm_budget_cost_sources_unknown_key`, `llm_budget_cost_sources_known_keys`.
+
 - **Security fix: the tenant's raw LLM client key is no longer written into the Vcluster spec.** It used to be appended as a Secret to
   `spec.experimental.deploy.vcluster.manifests`, so it sat in clear text in the Vcluster object (and in vcluster's own last-applied copy of the manifests
   in the child). The key stays in the host Secret `<cluster>-llm-client` (now rendered whenever agents are on, also for a key supplied in a standalone CR)
