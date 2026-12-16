@@ -36,8 +36,8 @@ snap() {
   echo "gen=$(K -n "$ns" get sts "$n" -o jsonpath='{.metadata.generation}') uid=$(K -n "$ns" get pod "$n-0" -o jsonpath='{.metadata.uid}') restarts=$(K -n "$ns" get pod "$n-0" -o jsonpath='{.status.containerStatuses[*].restartCount}' | tr ' ' '+') hash=$(K -n "$ns" get sts "$n" -o jsonpath='{.spec.template.metadata.annotations}' | sha256sum | cut -c1-12) rev=$(H -n "$ns" history "$n" -o json | python3 -I -c 'import sys,json; print(json.load(sys.stdin)[-1]["revision"])')"
 }
 field() { tr ' ' '\n' <<<"$1" | sed -n "s/^$2=//p"; }
-waitfor() { # waitfor <seconds> <description> <command...>: polls once a second; prints nothing, returns 0 when the command succeeds
-  local t=$1; shift 2; local i; for i in $(seq 1 "$t"); do "$@" && return 0; sleep 1; done; return 1
+waitfor() { # waitfor <seconds> <command...>: polls once a second; prints nothing, returns 0 when the command succeeds
+  local t=$1; shift; local i; for i in $(seq 1 "$t"); do "$@" && return 0; sleep 1; done; return 1
 }
 is() { [ "$($1 "$2")" = "$3" ]; }
 childns() { C "$1" get ns "$cns" >/dev/null 2>&1; }
