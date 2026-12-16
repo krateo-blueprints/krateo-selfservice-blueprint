@@ -67,6 +67,7 @@ func run() int {
 		Probe:      images.Anonymous(cfg.PlainHTTPRegistries),
 		Clock:      runner.SystemClock{},
 		Log:        log,
+		Phase:      runner.PodPhase{Kube: live.Kube, Namespace: cfg.PodNamespace, Pod: cfg.Pod},
 	}
 
 	err = runner.Run(ctx, e)

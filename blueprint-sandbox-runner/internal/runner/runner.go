@@ -43,6 +43,18 @@ type Clock interface {
 	Sleep(ctx context.Context, d time.Duration) error
 }
 
+// The phases a run records on its own pod (see Phaser). Closed set: the platform's reason guard admits no other value.
+const (
+	PhaseInstalling = "installing" // from the start: pull and verify, render, the collector, the blueprint, until ready
+	PhaseTesting    = "testing"    // the blueprint is ready and the run holds to the deadline, watching health and telemetry
+)
+
+// Phaser records the phase the run is in and when it began, so that the platform can show where a run is. Display only:
+// the verdict never reads it, and a failure to record it is logged and never fails the run.
+type Phaser interface {
+	SetPhase(ctx context.Context, phase string, at time.Time) error
+}
+
 // Cluster is what the runner reads from the API server before it writes anything.
 type Cluster interface {
 	Capabilities(ctx context.Context) (*chartutil.Capabilities, error)
@@ -69,12 +81,25 @@ type Env struct {
 	Probe    images.Prober
 	Clock    Clock
 	Log      *slog.Logger
+	// Phase is optional: nil records nothing.
+	Phase Phaser
+}
+
+// setPhase records a phase change. Best effort by design: see Phaser.
+func (e *Env) setPhase(ctx context.Context, phase string) {
+	if e.Phase == nil {
+		return
+	}
+	if err := e.Phase.SetPhase(ctx, phase, e.Clock.Now()); err != nil {
+		e.Log.Warn("could not record the phase on the pod (display only)", "phase", phase, "error", err.Error())
+	}
 }
 
 // Run executes steps 1 to 7.
 func Run(ctx context.Context, e *Env) error {
 	cfg := e.Cfg
 	started := e.Clock.Now()
+	e.setPhase(ctx, PhaseInstalling)
 
 	caps, err := e.Cluster.Capabilities(ctx)
 	if err != nil {
@@ -119,6 +144,7 @@ func Run(ctx context.Context, e *Env) error {
 
 	// Step 6: hold to the deadline plus the settle, failing on a workload that stays unready.
 	// Step 7 is the return.
+	e.setPhase(ctx, PhaseTesting)
 	return e.hold(ctx, bp.refs)
 }
 

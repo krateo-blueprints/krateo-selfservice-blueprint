@@ -2,7 +2,7 @@ suite: blueprint-sandbox rbac
 templates:
   - templates/rbac.yaml
 tests:
-  - it: grants the approver groups a namespaced Role to create and read requests, and nothing to change or delete
+  - it: grants the approver groups a namespaced Role to create and read requests, to read the run's Job and pod (its phase), and nothing to change or delete
     documentIndex: 0
     asserts:
       - isKind:
@@ -18,6 +18,9 @@ tests:
               verbs: [create, get, list, watch]
             - apiGroups: [batch]
               resources: [jobs]
+              verbs: [get, list, watch]
+            - apiGroups: [""]
+              resources: [pods]
               verbs: [get, list, watch]
 
   - it: binds the Role to each approver group, by a RoleBinding, never a ClusterRoleBinding

@@ -471,6 +471,9 @@ poll() {
     for n in "$@"; do
       r=${R[$n]}
       k -n krateo-sandbox logs -l "krateo.io/sandbox-run-id=$r" --tail=-1 > "$S/runner-$n.log.new" 2>/dev/null && [ -s "$S/runner-$n.log.new" ] && mv "$S/runner-$n.log.new" "$S/runner-$n.log"
+      # the phases the runner records on its own pod, as an approver group reads them: each distinct "<phase> <time>" once, in the order seen
+      ph=$(A -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$r" -o jsonpath='{range .items[*]}{.metadata.annotations.krateo\.io/sandbox-phase} {.metadata.annotations.krateo\.io/sandbox-phase-at}{"\n"}{end}' 2>/dev/null | head -1)
+      [ -n "${ph// /}" ] && ! grep -qxF "$ph" "$S/phases-$n.txt" 2>/dev/null && echo "$ph" >> "$S/phases-$n.txt"
       k -n "bp-sbx-$r" get cm sandbox-descriptor -o jsonpath='{.data.descriptor\.json}' > "$S/desc-$n.json.new" 2>/dev/null && [ -s "$S/desc-$n.json.new" ] && mv "$S/desc-$n.json.new" "$S/desc-$n.json"
     done
     sleep 3
@@ -497,6 +500,18 @@ step "7. Passed (install-only): a host-metered chart whose Deployment becomes Re
 waitFor 300 filled lt lpass; L=$(lt lpass)
 case "$L" in "Passed (install-only);${R[lpass]};20"*Z) pass "lpass.last-test = $L";; *) fail "lpass.last-test = '$L'"; diag lpass "${R[lpass]}";; esac
 expect "$(rollout lpass.tested-digest)" "$D_lpass" "lpass.tested-digest is the chart digest"
+# The phase, on a real pod: the runner recorded both, in order, each with a UTC RFC 3339 time, and an approver group read them
+# (the polling above reads them AS the approver group, so a missing grant shows up as no phase at all).
+PH=$(cat "$S/phases-lpass.txt" 2>/dev/null)
+contains "$PH" "installing 20" "the runner recorded the phase installing on its pod, with a time"
+contains "$PH" "testing 20" "the runner recorded the phase testing on its pod, with a time"
+expect "$(grep -cE '^(installing|testing) [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' <<<"$PH")" "$(grep -c . <<<"$PH")" "every recorded phase has a UTC RFC 3339 time"
+expect "$(head -1 <<<"$PH" | cut -d' ' -f1)" installing "installing was recorded before testing"
+# What the approver group may do with pods in the sandbox namespace: read them, and nothing that reveals more.
+expect "$(A -n krateo-sandbox auth can-i get pods 2>&1)" yes "the approver group can read pods in the sandbox namespace"
+expect "$(A -n krateo-sandbox auth can-i get pods --subresource=log 2>&1)" no "and cannot read their logs"
+expect "$(A -n krateo-sandbox auth can-i create pods --subresource=exec 2>&1)" no "and cannot exec into them"
+expect "$(A -n krateo-sandbox auth can-i patch pods 2>&1)" no "and cannot change them"
 expect "$(k -n $VNS get cm "sandbox-verdict-${R[lpass]}" -o jsonpath='{.data.verdict}' 2>/dev/null)" install-only "the result ConfigMap says install-only"
 
 step "8. Passed: an adapter-metered chart, the telemetry verdict from the fixture's handler"
