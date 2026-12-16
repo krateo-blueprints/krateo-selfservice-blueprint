@@ -26,7 +26,7 @@ description: Krateo blueprint that provisions an isolated child Krateo in a vclu
 type: application
 # 0.2.0: vcluster substrate (replaces k3k). The release workflow tags this repo;
 # the release tag MUST match this version.
-version: 0.0.0-ci
+version: CHART_VERSION
 home: https://krateo.io
 icon: https://raw.githubusercontent.com/krateoplatformops/krateo/main/docs/media/logo.svg
 # The Marketplace's filter chips (krateo-blueprints/charts PUBLISHING.md rule 3): the domain and the
