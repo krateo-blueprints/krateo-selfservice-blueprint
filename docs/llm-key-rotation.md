@@ -42,6 +42,21 @@ the other slot, and a second rotation starts clean by setting `overlap` again (t
 `overlap` and `done` interrupt nothing on the tenant side. `switch` changes the content of the synced Secret: no control-plane restart, and
 agents roll one at a time. See the measured numbers in the pull request that introduced this document.
 
+## The first upgrade to this version: a window on the old name
+
+The first upgrade of an existing tenant to this version moves the key out of the vcluster config (it is now synced from the host Secret as
+`krateo-system/llm-client-credential`) and restarts that child's control plane once. Vcluster then deletes the old Secret (it left the init
+manifests) and creates the synced one in two steps. Between the control plane's restart and the child installer's own update, the agents still
+reference the OLD name, which no longer exists:
+
+- Running pods are not affected (same pod, no container restart, a mounted key file stays readable; asserted in CI).
+- A pod that starts or restarts in that window waits (`CreateContainerConfigError`) until its spec moves to the new name, or the old name exists
+  again; it then starts by itself.
+- Measured in the kind run (`hack/kind-llm-key-upgrade.sh`, no child installer there): the syncer deleted the old Secret and created the new one
+  2.3 to 3.5 s apart (bounded at 10 s in CI); a pod created in that window stayed in `CreateContainerConfigError` until the script moved its spec
+  to the new name (ready 0.8 to 1.0 s after) or recreated the old Secret (ready 13 to 15 s after). The length of the real window, until the child
+  installer and kagent update the agents, has NOT been measured on a real child yet.
+
 ## Where the old key stays
 
 Helm release Secrets keep the rendered old values until three newer revisions of each release exist (the composition controller's
