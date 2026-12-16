@@ -19,15 +19,17 @@ import (
 	"helm.sh/helm/v3/pkg/releaseutil"
 	"sigs.k8s.io/yaml"
 
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/contract"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/config"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/reason"
 )
 
-const (
+// Both come from contract/sandbox-values.json, the single source of truth for the rule.
+var (
 	// SandboxValuesFile is the file at a chart's root that holds the values the sandbox installs it with.
-	SandboxValuesFile = "sandbox-values.yaml"
-	// MaxSandboxValuesBytes bounds that file.
-	MaxSandboxValuesBytes = 64 << 10
+	SandboxValuesFile = contract.SandboxValuesRule.FileName
+	// MaxSandboxValuesBytes bounds that file; a file of exactly this size is accepted.
+	MaxSandboxValuesBytes = contract.SandboxValuesRule.MaxBytes
 )
 
 // Load opens a chart archive. A chart that does not load is not the chart the record names.

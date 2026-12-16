@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/contract"
 )
 
 // MaxLen is the longest token the platform accepts (1 + 120 characters).
@@ -41,11 +43,12 @@ var ContractRuleIDs = []string{
 }
 
 // The <why> of preflight:sandbox-values:<why>.
-const (
-	ValuesNotYAML  = "not-yaml"
-	ValuesNotAMap  = "not-a-map"
-	ValuesOversize = "oversize"
-	ValuesSchema   = "schema"
+// They come from contract/sandbox-values.json, the single source of truth for the rule.
+var (
+	ValuesNotYAML  = contract.SandboxValuesRule.Reasons["notYaml"].Code
+	ValuesNotAMap  = contract.SandboxValuesRule.Reasons["notAMap"].Code
+	ValuesOversize = contract.SandboxValuesRule.Reasons["oversize"].Code
+	ValuesSchema   = contract.SandboxValuesRule.Reasons["schema"].Code
 )
 
 // Error is a failure the runner reports as a reason: the process exits 1 after annotating its pod with Token. Any
@@ -67,12 +70,14 @@ func (e *Error) Unwrap() error { return e.Cause }
 // New returns an Error whose token is s, sanitized.
 func New(s string, cause error) *Error { return &Error{Token: Sanitize(s), Cause: cause} }
 
-func NotFound(cause error) *Error           { return New(PullDigestNotFound, cause) }
-func Moved(cause error) *Error              { return New(DigestMoved, cause) }
-func Mismatch(cause error) *Error           { return New(NameMismatch, cause) }
-func NotChart(cause error) *Error           { return New(NotAChart, cause) }
-func Helm(cause error) *Error               { return New(HelmFailed, cause) }
-func Values(why string, cause error) *Error { return New("preflight:sandbox-values:"+why, cause) }
+func NotFound(cause error) *Error { return New(PullDigestNotFound, cause) }
+func Moved(cause error) *Error    { return New(DigestMoved, cause) }
+func Mismatch(cause error) *Error { return New(NameMismatch, cause) }
+func NotChart(cause error) *Error { return New(NotAChart, cause) }
+func Helm(cause error) *Error     { return New(HelmFailed, cause) }
+func Values(why string, cause error) *Error {
+	return New(contract.SandboxValuesRule.ReasonPrefix+why, cause)
+}
 
 // Contract is install:contract:<id> for a known rule id, install:contract:unknown for any other.
 func Contract(id string) *Error {
