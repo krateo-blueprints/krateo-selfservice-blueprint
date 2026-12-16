@@ -118,11 +118,22 @@ sys.exit(1)' "$message" <<<"$out"; then pass=$((pass + 1)); else fail=$((fail + 
     if out="$(kubectl create --dry-run=server -f "$dir/$file" 2>&1)"; then
       if [ "$kind" = accept ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL  $label: ADMITTED, expected refusal"; fi
     elif [ "$kind" = refuse ]; then
-      if grep -qF -- "$message" <<<"$out"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL  $label: refused, but not with the rule's message"; echo "      $out"; fi
+      if [ -n "$message" ] && grep -qF -- "$message" <<<"$out"; then
+        pass=$((pass + 1))
+        case "$label" in "platform-owned "*) echo "${label#platform-owned }" >>"$dir/refused-forbidden.txt";; esac
+        echo "REFUSED key=\"${label#platform-owned }\" case=\"$label\" msg=\"$(grep -F -m1 -- "$message" <<<"$out" | tr -s ' ' | cut -c1-300)\""
+      else fail=$((fail + 1)); echo "FAIL  $label: refused, but not with the rule's message"; echo "      $out"; fi
     else
       fail=$((fail + 1)); echo "FAIL  $label: refused, expected admission"; echo "      $out"
     fi
   done <"$dir/cases.tsv"
+  # Every `!has(self.X)` rule in the schema must have been refused by its own message: a rule the generator dropped fails here, loudly.
+  local fkey fmsg nforb=0
+  while IFS=$'\t' read -r fkey fmsg; do
+    nforb=$((nforb + 1))
+    if ! grep -qxF -- "$fkey" "$dir/refused-forbidden.txt" 2>/dev/null; then fail=$((fail + 1)); echo "FAIL  forbidden key $fkey: no refusal case was refused with the rule's own message ($fmsg)"; fi
+  done <"$dir/forbidden.tsv"
+  echo "forbidden keys: $nforb rule(s) in the schema, each needs a refusal with its own message"
   echo "admission: passed $pass, failed $fail"
   [ "$fail" -eq 0 ]
 }
