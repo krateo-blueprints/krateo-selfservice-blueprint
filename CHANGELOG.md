@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Two test fixture charts for the blueprint sandbox's sandbox-values preflight, published by the release and not indexed (channel none), like the other fixtures:
+  `fixture-sandbox-values-oversize` (a valid map `sandbox-values.yaml` of 66560 bytes, 1 KiB over the runner's 64 KiB cap) and `fixture-sandbox-values-not-a-map` (a list).
+  Both render at their defaults. A Go test in `blueprint-sandbox-runner` loads each file and asserts the preflight refuses it (`oversize`, `not-a-map`). The release's
+  package list and count (twenty-six charts) and `docs/release.md` include them. No change to any shipped chart.
 - CI: the egress kind test's negative control no longer depends on the base branch. It upgraded from the base branch and expected that chart to still reset
   `krateo.io/lb-addresses`; once the base had the fix, the control could never pass. It now runs against the pinned tag `0.2.145` (`DEFECT_REF`), a version known to
   have the defect, and fails if that ref ever contains the fix commit. The real upgrade check (previous chart -> this branch) still uses the base branch. No chart change.

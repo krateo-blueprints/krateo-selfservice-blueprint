@@ -1,0 +1,3 @@
+# Valid YAML, but a list at the top level: the sandbox values must be a map.
+- message: not a map
+- replicas: 2
