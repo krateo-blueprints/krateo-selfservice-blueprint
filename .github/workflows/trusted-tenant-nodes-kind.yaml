@@ -11,6 +11,7 @@ on:
       - "chart/ci/**"
       - "tenant-placement/**"
       - "hack/kind-trusted-tenant-nodes.sh"
+      - "hack/fixtures/tenant-guard-main.yaml"
       - ".github/workflows/trusted-tenant-nodes-kind.yaml"
   workflow_dispatch:
 
