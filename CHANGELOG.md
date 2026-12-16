@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`tenant-placement` now declares `kubeVersion: ">=1.36.0-0"`.** The chart renders a MutatingAdmissionPolicy, which Kubernetes serves only from 1.36, so an install on an older cluster now fails at once with a clear version error instead of a missing-kind error. The `-0` lets versions like `v1.36.6-gke.1146000` match. The default-render CI check passes `--kube-version 1.36.0` for this chart.
 - CI: the egress kind test's negative control no longer depends on the base branch. It upgraded from the base branch and expected that chart to still reset
   `krateo.io/lb-addresses`; once the base had the fix, the control could never pass. It now runs against the pinned tag `0.2.145` (`DEFECT_REF`), a version known to
   have the defect, and fails if that ref ever contains the fix commit. The real upgrade check (previous chart -> this branch) still uses the base branch. No chart change.
