@@ -1,3 +1,11 @@
+---
+type: Runbook
+title: Rotating a tenant's LLM client key
+description: The per-tenant overlap, switch, done rotation of the LLM client key, driven by a host-namespace annotation; what each phase does, interrupts and leaves behind.
+tags: [llm, key, rotation, gateway, external-secrets]
+timestamp: 2026-12-16T00:00:00Z
+---
+
 # Rotating a tenant's LLM client key
 
 The tenant's client key has two halves: the raw key in the host Secret `<cluster>-llm-client` (key `apiKey`, synced into the child as
