@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Child installer 0.3.834 -> 0.3.843 (the parent installer tag, which children follow). The tag moves core-provider and core-provider-crds 2.13.175 -> 2.13.177 and the portal line 1.8.303 -> 1.8.305
+  (it adds the blueprint-onboarding-page chart, a page that creates its own namespace and joins the existing `pages` pool). Nothing this chart writes is removed, retyped or newly required.
+  The pin is part of each child's vcluster config (the installer helm chart version), so each existing child's control plane restarts once with this release; core-provider, its chart inspector and
+  every composition controller then roll once, and each composition CRD gains three status fields. The portal's Kyverno-computed admins-read policy is off in a child (`adminGroupReadAccess` is not set).
+
 - **Security fix: the tenant's raw LLM client key is no longer written into the Vcluster spec.** It used to be appended as a Secret to
   `spec.experimental.deploy.vcluster.manifests`, so it sat in clear text in the Vcluster object (and in vcluster's own last-applied copy of the manifests
   in the child). The key stays in the host Secret `<cluster>-llm-client` (now rendered whenever agents are on, also for a key supplied in a standalone CR)
