@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "fileName": "sandbox-values.yaml",
+  "maxBytes": 65536,
+  "limitInclusive": true,
+  "mustBeMap": true,
+  "fileOptional": true,
+  "emptyDocumentAllowed": true,
+  "reasonPrefix": "preflight:sandbox-values:",
+  "reasons": {
+    "notYaml": { "code": "not-yaml", "token": "preflight:sandbox-values:not-yaml" },
+    "notAMap": { "code": "not-a-map", "token": "preflight:sandbox-values:not-a-map" },
+    "oversize": { "code": "oversize", "token": "preflight:sandbox-values:oversize" },
+    "schema": { "code": "schema", "token": "preflight:sandbox-values:schema" }
+  }
+}
