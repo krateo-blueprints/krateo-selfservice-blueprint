@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`tenant-placement` now declares `kubeVersion: ">=1.36.0-0"`.** The chart renders a MutatingAdmissionPolicy, which Kubernetes serves only from 1.36, so an install on an older cluster now fails at once with a clear version error instead of a missing-kind error. The `-0` lets versions like `v1.36.6-gke.1146000` match. The default-render CI check passes `--kube-version 1.36.0` for this chart.
 - Child installer 0.3.834 -> 0.3.844 (the parent installer tag, which children follow). The tag moves core-provider and core-provider-crds 2.13.175 -> 2.13.177, the portal line 1.8.303 -> 1.8.305
   (it adds the blueprint-onboarding-page chart, a page that creates its own namespace and joins the existing `pages` pool) and the frontend, frontend-crd and builder-gate pins 1.8.215 -> 1.8.218.
   Nothing this chart writes is removed, retyped or newly required. The pin is part of each child's vcluster config (the installer helm chart version), so each existing child's control plane
