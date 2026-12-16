@@ -1,0 +1,75 @@
+# LLM key rotation (docs/llm-key-rotation.md): the state is read from the objects the previous render left, the request from the
+# tenant namespace's annotation. Keys are placeholders; the faked cluster is the one in the suite.
+suite: "LLM key rotation: overlap, first render: the generator first, no new hash yet"
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+  upgrade: true
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        agents-enabled: "true"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+        annotations: {krateo.io/llm-key-rotation: overlap}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: acme-llm-client, namespace: tenant-acme}
+      data: {apiKey: a2V5LW9uZS0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1hYg==}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: acme-llm-client-key, namespace: krateo-system}
+      data: {acme: eyJrZXlIYXNoIjogInNoYTI1Njo5NGU0NmY0OGU4NzU4MTU4YTc1YmZmZjMzNWYyMThjOTliMDUwY2RiYjgzOWIyNjgyZTZjOTJmZDc3MTg3NWRmIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiYWNtZSIsICJwbGFuIjogInRyaWFsIn19}
+tests:
+  - it: acme-llm-client-key accepts the hash of key-one
+    documentSelector: {path: metadata.name, value: acme-llm-client-key}
+    asserts:
+      - equal: {path: kind, value: Secret}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - matchRegex: {path: stringData.acme, pattern: 'sha256:94e46f48e8758158a75bfff335f218c99b050cdbb839b2682e6c92fd771875df'}
+      - matchRegex: {path: stringData.acme, pattern: '"tenant":"acme"'}
+  - it: the host Secret holds key-one, the key the child holds
+    documentSelector: {path: metadata.name, value: acme-llm-client}
+    asserts:
+      - equal: {path: stringData.apiKey, value: key-one-0123456789-0123456789-0123456789-ab}
+  - it: the Password generator is rendered, once
+    documentSelector: {path: kind, value: Password}
+    asserts:
+      - equal: {path: metadata.name, value: acme-llm-client-next}
+      - equal: {path: spec.length, value: 48}
+  - it: its ExternalSecret reads it once (refreshInterval 0) into the next-key Secret
+    documentSelector: {path: kind, value: ExternalSecret}
+    asserts:
+      - equal: {path: spec.refreshInterval, value: "0"}
+      - equal: {path: spec.target.name, value: acme-llm-client-next}
+      - equal: {path: spec.target.creationPolicy, value: Owner}
+  - it: renders exactly 6 documents (the Vcluster, the host key Secret, the accepted hashes, the generator pair when rotating, one more that every render has)
+    asserts:
+      - hasDocuments: {count: 6}
