@@ -64,27 +64,35 @@ echo "ok: control generated mallory's 5 objects; with tenant-mallory owned by so
 # edit" is: render the policy from the edited values and generate for the SAME existing namespace. Each
 # suite reuses tests/kyverno's Secrets and namespace context (tenant-etcdone, one etcd child; and
 # tenant-example-user, no override) and the generated files it already pins for the defaults.
-osuite(){ # <suite dir> <policy file>
+osuite(){ # <suite dir> <policy file> [pvc,pods,cpu,memory <expected file name>]
   mkdir -p "$work/$1/generated"
   cp -R "$here/tests/$1/." "$work/$1/"
   cp "$here/tests/kyverno/resources.yaml" "$here/tests/kyverno/context.yaml" "$here/tests/kyverno/values.yaml" "$work/$1/"
   cp "$here/tests/kyverno/generated/etcdone.yaml" "$here/tests/kyverno/generated/example-user.yaml" "$work/$1/generated/"
   cp "$work/$2" "$work/$1/policy.yaml"
+  # The expected objects are tests/kyverno's own, with only the quota's four figures changed ($3: the
+  # four sed substitutions, in order: persistentvolumeclaims, pods, requests.cpu, requests.memory).
+  if [ -n "${3:-}" ]; then
+    IFS=, read -r pvc pods cpu mem <<<"$3"
+    sed -e "s/persistentvolumeclaims: '10'/persistentvolumeclaims: '$pvc'/" -e "s/pods: '121'/pods: '$pods'/" \
+        -e "s/requests.cpu: 18050m/requests.cpu: $cpu/" -e "s/requests.memory: '26105348096'/requests.memory: '$mem'/" \
+        "$here/tests/kyverno/generated/etcdone.yaml" > "$work/$1/generated/$4"
+  fi
   kyverno test "$work/$1" --detailed-results
 }
 helm template tenant-onboarding "$work/chart" -f "$here/tests/kyverno-overrides-a/overrides.yaml" --show-only templates/policy.yaml > "$work/policy-ov-a.yaml"
 helm template tenant-onboarding "$work/chart" -f "$here/tests/kyverno-overrides-b/overrides.yaml" --show-only templates/policy.yaml > "$work/policy-ov-b.yaml"
 # (a) override + etcd surge for tenant-etcdone (cpu 20000m + 2050m, memory 32Gi + 320Mi, pods 160 + 1, pvc 16);
 # the control tenant-example-user, named by no override, gets exactly the defaults.
-osuite kyverno-overrides-a policy-ov-a.yaml
+osuite kyverno-overrides-a policy-ov-a.yaml 16,161,22050m,34695282688 etcdone-override-a.yaml
 # (c) the override is edited and the policy re-rendered: the same existing namespace now gets memory 40Gi
 # and the defaults for everything else.
-osuite kyverno-overrides-b policy-ov-b.yaml
+osuite kyverno-overrides-b policy-ov-b.yaml 10,121,18050m,43285217280 etcdone-override-b.yaml
 # (d) the override is removed (the default render): the same namespace is back at the defaults.
 osuite kyverno-overrides-removed policy.yaml
 # Planted control for (a): the policy as it renders WITHOUT overrides (main's behaviour: it has no such key)
 # must FAIL the (a) expectation, or the suite proves nothing about the override.
-if osuite kyverno-overrides-a policy.yaml >"$work/planted.out" 2>&1; then
+if osuite kyverno-overrides-a policy.yaml 16,161,22050m,34695282688 etcdone-override-a.yaml >"$work/planted.out" 2>&1; then
   cat "$work/planted.out"; echo "FAIL: the override expectation passed against a policy with no override, so the suite does not test overrides"; exit 1
 fi
 echo "ok: the override suite fails against a policy with no overrides (planted control), passes against the override render"
