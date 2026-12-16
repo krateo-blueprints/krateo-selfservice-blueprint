@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The chart declares itself an outcome for the Marketplace.** `chart/Chart.yaml` now carries `krateo.io/kind: outcome`, `krateo.io/category: environment`
+  (was `application`, which is outside the closed vocabulary) and `krateo.io/requires-crd: vclusters.composition.krateo.io`, the CRD of the Vcluster the
+  chart renders. `krateo.io/creates` is not authored: the release stamps it from the render. The description still says the child carries the OpenStack
+  catalog, which a default render confirms (an `openstack` registerOnly entry), so it is unchanged.
+
 - CI: the generator pin for the live CRD check (`hack/crdgen/core-provider.version`) moves 2.13.175 -> 2.13.177, the core-provider the installer chart pins. No chart change.
 
 - **Security fix: the tenant's raw LLM client key is no longer written into the Vcluster spec.** It used to be appended as a Secret to
