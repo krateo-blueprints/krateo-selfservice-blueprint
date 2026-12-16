@@ -42,6 +42,7 @@ Curated history; release notes live in GitHub Releases.
 - Quota: the pins that matter for requests are identical in both versions (portal 50m/96Mi, the child's own core-provider and chart-inspector 250m, the pages pool memory 832Mi, the chart defaults of
   blueprint-render-service), so the steady-state requests do not change. The new page joins the existing `pages` pool, which adds no pod. Pool membership in a child is now 15 against `workers: 16`
   (service-desk-page would make it 16); the next page added to the pool needs that value looked at.
+- Headroom a tenant needs for this upgrade: about 4.7 GiB of requests.memory (and about 1.7 CPU, 32 pods) if every composition controller rolls at once, because each Deployment has no strategy (one replica, maxSurge 1, maxUnavailable 0) and its new pod starts beside the old one. No roll waits for another, so a pod the quota refuses cannot deadlock the roll, but with less than about 0.85 GiB free before the upgrade (the pages pool's 832Mi pod is the largest) it cannot finish at all.
 - The version is part of the vcluster Helm deploy entry, so each child's control plane restarts once.
 
 ## 2026-12-16 — child installer 0.3.834
