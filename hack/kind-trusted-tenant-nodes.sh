@@ -287,10 +287,14 @@ decide() {
 # decision of a correct rule cannot. <policy> <variable index> <expression>
 POISON='([1][size(object.spec.containers) + 5] == 1) ? object.spec.containers : object.spec.containers'
 setvar() { K patch validatingadmissionpolicy "$1" --type json -p '[{"op":"replace","path":"/spec/variables/'"$2"'/expression","value":"'"$3"'"}]' >/dev/null; }
+# The probe pod always carries a blanket toleration: for the previous guard, `!variables.isTenant || <rule>` evaluates to true when the
+# rule side is true even if isTenant errors (CEL's || absorbs an error beside a true operand), so only a pod the rule refuses lets the
+# planted error surface. Prints admitted | guard-refused (the rule's own message) | guard-error (the guard erred) | OTHER:...
 denied_or_admitted() { # <ns> [labels]
-  local ov='{"spec":{"containers":[{"name":"c","image":"registry.k8s.io/pause:3.10"}]}}'
-  [ -z "${2:-}" ] || ov='{"metadata":{"labels":'"$2"'},"spec":{"containers":[{"name":"c","image":"registry.k8s.io/pause:3.10"}]}}'
+  local ov='{"spec":{"tolerations":[{"operator":"Exists"}]}}'
+  [ -z "${2:-}" ] || ov='{"metadata":{"labels":'"$2"'},"spec":{"tolerations":[{"operator":"Exists"}]}}'
   if out="$(K -n "$1" run "p$RANDOM" --image=registry.k8s.io/pause:3.10 --dry-run=server --overrides="$ov" 2>&1)"; then echo admitted
+  elif echo "$out" | grep -q "may tolerate only their own node pool"; then echo guard-refused
   elif echo "$out" | grep -q "ValidatingAdmissionPolicy 'krateo-trusted-tenant-guard"; then echo guard-error; else echo "OTHER:$out"; fi
 }
 wait_poisoned() { for i in $(seq 1 40); do [ "$(denied_or_admitted "$nns")" = guard-error ] && return 0; sleep 2; done; die "the poisoned guard never took effect in $nns"; }
@@ -328,7 +332,7 @@ want admitted kube-system "" "(b) [new, guard erroring] kube-system pod is never
 want admitted "$pln" "" "(b) [new, guard erroring] pod in a plain namespace is never evaluated"
 # restore the real expression
 for pol in krateo-trusted-tenant-guard krateo-trusted-tenant-guard-labelled; do setvar "$pol" 0 'has(object.spec.tolerations) ? object.spec.tolerations : []'; done
-for i in $(seq 1 40); do [ "$(denied_or_admitted "$nns")" = admitted ] && break; sleep 2; done
+for i in $(seq 1 40); do [ "$(denied_or_admitted "$nns")" = guard-refused ] && break; sleep 2; done
 expect "guard restored" refused "$nns" "$blanket"
 
 # planted control: swap in the guard exactly as main had it (hack/fixtures/tenant-guard-main.yaml). Same cases, same decisions; but now
