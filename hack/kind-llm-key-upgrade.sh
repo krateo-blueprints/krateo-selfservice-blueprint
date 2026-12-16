@@ -152,7 +152,7 @@ import sys, yaml, base64, gzip
 st = yaml.safe_load(sys.stdin.read()) or {}
 l = (st.get("manifests") or {}).get("lastAppliedManifests", "")
 print(gzip.decompress(base64.b64decode(l)).decode() if l else "")'; }
-hostcfg() { K -n "$ns" get secret "vc-config-$name" -o jsonpath='{.data.config\.yaml}' | base64 -d; }
+hostcfg() { K -n "$ns" get secret "vc-config-$name" -o jsonpath='{.data.config\.yaml}' | base64 -d | base64 -d; }   # the vcluster chart base64-encodes the file into a Secret's data
 lastapplied | grep -q "$KEY" || die "control: the child's last-applied init manifests do not hold the key before the upgrade"
 hostcfg | grep -q "$KEY" || die "control: vc-config-$name does not hold the key before the upgrade"
 pass "STEP 3b: controls: before the upgrade the key is in the child's vcluster-deploy last-applied manifests and in the host vc-config Secret"
