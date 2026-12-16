@@ -1,0 +1,33 @@
+name: docker-mirror
+description: >
+  Point the runner's Docker daemon at Google's public pull-through mirror of Docker Hub (mirror.gcr.io), so a
+  kind job's anonymous docker.io pulls (the kindest/node image above all) do not count against Docker Hub's
+  per-IP anonymous rate limit, which GitHub-hosted runners share and which answers 429 Too Many Requests.
+  The mirror serves the same manifests (same digests) as Docker Hub; a daemon falls back to Docker Hub for
+  anything the mirror does not have. No credentials are involved. Every workflow that starts a kind cluster
+  uses this action before it does (.github/scripts/check-docker-mirror.py fails lint if one does not).
+runs:
+  using: composite
+  steps:
+    - name: Configure the Docker daemon with the mirror.gcr.io registry mirror
+      shell: bash
+      run: |
+        set -euo pipefail
+        mirror="https://mirror.gcr.io"
+        sudo mkdir -p /etc/docker
+        [ -s /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
+        sudo cat /etc/docker/daemon.json | jq --arg m "$mirror" '."registry-mirrors" = ((."registry-mirrors" // []) + [$m] | unique)' > "$RUNNER_TEMP/daemon.json"
+        sudo install -m 0644 "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
+        sudo systemctl restart docker
+        for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+        docker info --format '{{range .RegistryConfig.Mirrors}}docker registry mirror: {{.}}{{"\n"}}{{end}}' | tee "$RUNNER_TEMP/mirrors.txt"
+        grep -qx "docker registry mirror: ${mirror}/" "$RUNNER_TEMP/mirrors.txt" || { echo "::error::the Docker daemon does not list ${mirror} as a registry mirror"; exit 1; }
+    - name: Pull a Docker Hub image through the mirror (proof the path works)
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Anonymous, from the shared hub: the manifest must come back from the mirror, not from Docker Hub.
+        curl -fsSI -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+          https://mirror.gcr.io/v2/kindest/node/manifests/v1.36.4 | tr -d '\r' | grep -iE '^(HTTP|docker-content-digest)'
+        docker pull -q docker.io/library/hello-world:latest >/dev/null
+        echo "docker.io/library/hello-world:latest pulled with the mirror configured"

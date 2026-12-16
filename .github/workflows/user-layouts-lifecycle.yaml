@@ -25,6 +25,9 @@ jobs:
           # The test installs the previous chart (PREV_REF) from git history to prove the upgrade path.
           fetch-depth: 0
 
+      - name: Docker Hub registry mirror (mirror.gcr.io), before kind pulls kindest/node
+        uses: ./.github/actions/docker-mirror
+
       - name: Install Helm
         uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:

@@ -23,6 +23,23 @@ jobs:
       contents: read
     uses: krateo-blueprints/charts/.github/workflows/pinned-uses.yaml@70095ab05f1c5dc6c8dd39d0b1fdbbc7382a841c # 1.4.3
 
+  # Every job that starts a kind cluster uses ./.github/actions/docker-mirror first, so kindest/node comes through
+  # mirror.gcr.io and not through Docker Hub's anonymous rate limit (429 Too Many Requests on shared runners). A new
+  # kind job without it fails here. The script's own planted controls run first.
+  docker-mirror-guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Every kind job uses the docker-mirror action
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/check-docker-mirror.py --self-test
+          python3 .github/scripts/check-docker-mirror.py
+
   # The release image gate, at pull-request time. release-oci runs this same reusable workflow (chart-images.yaml,
   # same SHA) just before it publishes, so a chart that cannot render with its default values, or that references an
   # image that does not exist, used to be found only after the tag was pushed. chart_version is the latest release
@@ -122,6 +139,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Docker Hub registry mirror (mirror.gcr.io), before kind pulls kindest/node
+        uses: ./.github/actions/docker-mirror
+
       - name: Install kind (no cluster; the script creates its own)
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
@@ -146,6 +166,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Docker Hub registry mirror (mirror.gcr.io), before kind pulls kindest/node
+        uses: ./.github/actions/docker-mirror
 
       - name: Install kind (no cluster; the script creates its own)
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
@@ -172,6 +195,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Docker Hub registry mirror (mirror.gcr.io), before kind pulls kindest/node
+        uses: ./.github/actions/docker-mirror
+
       - name: Install kind (no cluster; the script creates its own)
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
@@ -197,6 +223,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Docker Hub registry mirror (mirror.gcr.io), before kind pulls kindest/node
+        uses: ./.github/actions/docker-mirror
 
       - name: Checkout the ClickHouse fixture at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
