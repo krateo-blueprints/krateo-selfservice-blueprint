@@ -30,6 +30,7 @@ C() { K -n "$ns" exec probe -- kubectl --kubeconfig /kc/config --server "https:/
 Ci() { K -n "$ns" exec -i probe -- kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" "$@"; }
 now() { date +%s.%N; }
 sha() { sha256sum | cut -d' ' -f1; }
+hash_is() { [ "$(child_secret_hash "$1")" = "$KEYHASH" ]; }
 poll() { local t=$1; shift; local i; for i in $(seq 1 "$t"); do "$@" && return 0; sleep 2; done; return 1; }
 child_secret_hash() { C -n "$cns" get secret "$1" -o jsonpath='{.data.apiKey}' 2>/dev/null | base64 -d 2>/dev/null | sha; }
 
@@ -105,7 +106,7 @@ spec:
 YAML
 K -n "$ns" wait --for=condition=Ready pod/probe --timeout=180s >/dev/null || die "probe pod not ready"
 for i in $(seq 1 90); do C get ns "$cns" >/dev/null 2>&1 && break; sleep 3; done
-poll 60 test "$(child_secret_hash llm-gateway-key)" = "$KEYHASH" || die "the old init-manifest Secret llm-gateway-key did not appear in the child with the key"
+poll 60 hash_is llm-gateway-key || die "the old init-manifest Secret llm-gateway-key did not appear in the child with the key"
 pass "STEP 2: the old release's child has Secret llm-gateway-key holding the key"
 
 echo "STEP 3: consumers in the child, on the OLD name (env through secretKeyRef, and a volume mount)"
@@ -200,7 +201,7 @@ echo "STEP 5: upgrade (the release applies the host Secret, the vcluster release
 t_upgrade="$(now)"
 K -n "$ns" apply -f "$work/new-host-secret.yaml" >/dev/null
 H upgrade "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/new-values.yaml" --wait --timeout 6m || die "vcluster did not upgrade"
-poll 120 test "$(child_secret_hash llm-client-credential)" = "$KEYHASH" || die "the synced Secret llm-client-credential did not appear in the child with the same key hash"
+poll 120 hash_is llm-client-credential || die "the synced Secret llm-client-credential did not appear in the child with the same key hash"
 sleep 5
 kill "$poller" 2>/dev/null || true; poller=""
 pass "STEP 5: child Secret llm-client-credential has the same key hash as before"
@@ -225,8 +226,20 @@ PY2
 )" = 0 ] || die "while the child API answered there were samples with neither the old nor the new Secret"
 pass "STEP 6: old name gone, new name present (timings above)"
 
-echo "the syncer's own log of the order (the child API is down while the control plane restarts, so the samples above can only see the state after it):"
-K -n "$ns" logs "$name-0" --timestamps 2>&1 | grep -E "delete non existing init object|llm-client-credential|llm-gateway-key|got [0-9]+ objs to be applied|[Aa]pplied.*manifests" | sed 's/^/GAPLOG /' | cut -c1-260 | head -30 || true
+echo "the syncer's own log of the order (the child API is down while the control plane restarts, so the samples above only see the state after it):"
+K -n "$ns" logs "$name-0" --timestamps > "$work/syncer.log" 2>&1 || true
+grep -E "delete non existing init object|from-host-secret.*llm-client-credential" "$work/syncer.log" | sed 's/^/GAPLOG /' | cut -c1-230
+python3 -I - "$work/syncer.log" <<'PY' || die "the syncer log does not show the old Secret deleted and the new one created (or the new one first, then deleted)"
+import sys, re, datetime
+def ts(l): return datetime.datetime.fromisoformat(l.split()[0].rstrip("Z")[:26] + "+00:00")
+L = open(sys.argv[1]).read().splitlines()
+d = [ts(l) for l in L if "delete non existing init object" in l and "llm-gateway-key" in l]
+c = [ts(l) for l in L if "Create virtual object" in l and "llm-client-credential" in l]
+if not d or not c: sys.exit(1)
+gap = (c[0] - d[0]).total_seconds()
+print("GAP syncer: old init-manifest Secret deleted, then the synced Secret created in the child %.1fs later (negative = created first)" % gap)
+sys.exit(0 if -60 < gap < 60 else 1)
+PY
 
 echo "STEP 7: consumers on the old name during and after the gap"
 [ "$(C -n "$cns" get pod -l app=consumer-env -o jsonpath='{.items[0].metadata.uid}')" = "$envpod0" ] || echo "NOTE: the env consumer pod was replaced during the upgrade"
