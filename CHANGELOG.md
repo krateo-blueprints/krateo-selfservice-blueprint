@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Child installer 0.3.832 -> 0.3.834 (the parent installer tag, which children follow). The tag moves the portal line 1.8.302 -> 1.8.303 (19 charts; dashboard-page 1.8.303
+  reads the child's `krateo-system/tenant-credit` ConfigMap for the credit row). model-configs 0.1.6, otel-collector-daemonset 0.1.52 and authn 0.69.0 are unchanged. The pin is part of each
+  child's vcluster config (the installer helm chart version), so each existing child's control plane restarts once with this release. Nothing this chart writes is removed or retyped.
+
 - Child installer 0.3.822 -> 0.3.832 (the parent installer tag, which children follow; it has rolled on the demo parent). The tag moves model-configs 0.1.5 -> 0.1.6
   (`flashLow.reasoningEffort: ""` in its defaults), otel-collector-daemonset 0.1.49 -> 0.1.52, authn 0.67.0 -> 0.69.0 and the frontend line to 1.8.215. The pin is part of each
   child's vcluster config (the installer helm chart version), so each existing child's control plane restarts once with this release. Nothing this chart writes is removed or retyped.
