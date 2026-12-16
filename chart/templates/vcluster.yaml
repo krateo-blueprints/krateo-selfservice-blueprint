@@ -960,7 +960,8 @@ adminTokenSecret:
        - this tenant's host namespace is designated in the admin-owned krateo-system/tenant-trust
          (the fixed anchor; tenants cannot write there);
        - a node labelled krateo.io/trusted-tenant=<this namespace> exists (its pool);
-       - the tenant-placement chart's pin and guard policies, with their bindings, exist.
+       - the tenant-placement chart's pin, guard and guard-labelled policies, with their bindings,
+         exist (six objects; the guard-labelled pair is the namespace-label arm of the guard).
      Otherwise it stays at the floor above: fail closed, including in a CI render, where lookup is
      disabled. On a cluster that does not serve MutatingAdmissionPolicy (below 1.36), a DESIGNATED
      tenant's render fails loudly rather than silently, which is an admin error there: the
@@ -983,10 +984,10 @@ adminTokenSecret:
 {{-   $found := dict -}}
 {{-   range $kind := list "MutatingAdmissionPolicy" "MutatingAdmissionPolicyBinding" "ValidatingAdmissionPolicy" "ValidatingAdmissionPolicyBinding" -}}
 {{-     range (lookup "admissionregistration.k8s.io/v1" $kind "" "").items | default list -}}
-{{-       if has .metadata.name (list "krateo-trusted-tenant-pin" "krateo-trusted-tenant-guard") -}}{{- $_ := set $found (printf "%s/%s" $kind .metadata.name) true -}}{{- end -}}
+{{-       if has .metadata.name (list "krateo-trusted-tenant-pin" "krateo-trusted-tenant-guard" "krateo-trusted-tenant-guard-labelled") -}}{{- $_ := set $found (printf "%s/%s" $kind .metadata.name) true -}}{{- end -}}
 {{-     end -}}
 {{-   end -}}
-{{-   $enforced := and (hasKey $found "MutatingAdmissionPolicy/krateo-trusted-tenant-pin") (hasKey $found "MutatingAdmissionPolicyBinding/krateo-trusted-tenant-pin") (hasKey $found "ValidatingAdmissionPolicy/krateo-trusted-tenant-guard") (hasKey $found "ValidatingAdmissionPolicyBinding/krateo-trusted-tenant-guard") -}}
+{{-   $enforced := and (hasKey $found "MutatingAdmissionPolicy/krateo-trusted-tenant-pin") (hasKey $found "MutatingAdmissionPolicyBinding/krateo-trusted-tenant-pin") (hasKey $found "ValidatingAdmissionPolicy/krateo-trusted-tenant-guard") (hasKey $found "ValidatingAdmissionPolicyBinding/krateo-trusted-tenant-guard") (hasKey $found "ValidatingAdmissionPolicy/krateo-trusted-tenant-guard-labelled") (hasKey $found "ValidatingAdmissionPolicyBinding/krateo-trusted-tenant-guard-labelled") -}}
 {{-   if and $poolNode $enforced -}}
 {{-     $pss = "privileged" -}}
 {{-   end -}}

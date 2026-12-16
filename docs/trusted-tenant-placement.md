@@ -116,8 +116,10 @@ Pod security inside the trusted child is `privileged` only once the boundary pro
 The render requires **all three**:
 - the tenant is designated in `tenant-trust`;
 - a node labelled for it exists (`lookup` of `v1/Node` by label);
-- **both admission policies exist by name**: the MutatingAdmissionPolicy that pins the pool
-  and the ValidatingAdmissionPolicy that guards it (each with its binding).
+- **all three admission policies exist by name**: the MutatingAdmissionPolicy that pins the pool
+  and the two ValidatingAdmissionPolicies that guard it (`krateo-trusted-tenant-guard` and
+  `krateo-trusted-tenant-guard-labelled`, the namespace-label arm), each with its binding: six
+  objects. A missing labelled guard leaves the floor at `baseline`.
 
 Only then does it set the Vcluster's `podSecurityStandard` to `privileged` and sync the pool's
 real nodes (selected by the label `krateo.io/trusted-tenant=<namespace>`) into the child. The
@@ -207,7 +209,7 @@ real pod for placement.
 | 3 / 8: others tolerating the pool | **pass.** Refused: another tenant's synced pod that tolerates the pool **and** carries the one-node pin; another tenant's pod tolerating everything (`operator: Exists`); an unpinned platform pod tolerating the pool; a pod outside tenant namespaces that carries the syncer marker. Admitted: a platform pod pinned to one named node; a tenant pod with no pool toleration (control). |
 | 4: designated, no pool | **pass.** `baseline`. |
 | 6: policies incomplete | **pass.** With the guard binding removed, the gate renders `baseline`. |
-| gate granted | `privileged` only for the designated tenant with its pool and all four policy objects; an undesignated tenant gets `baseline`. |
+| gate granted | `privileged` only for the designated tenant with its pool and all six policy objects (pin, guard and guard-labelled, each with its binding); an undesignated tenant gets `baseline`. |
 | 7: platform DaemonSets | **first run FAILED, fixed, then pass.** The first guard exempted platform pods only when `spec.nodeName` was set, but the DaemonSet controller creates its pods **unbound**, so all 8 recreated platform DaemonSet pods on the pool node were refused. The designation was removed at once and the cluster recovered to 44/44. With the one-node `matchFields` pin as the exemption, recreating 17 DaemonSet pods across the pool node and a shared node gave 44/44 ready and **0** refusals. |
 
 Still to verify after release: step 1 (re-assert syncer-marker coverage on a child running the gated
