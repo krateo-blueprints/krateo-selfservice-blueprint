@@ -92,10 +92,11 @@ for t in up ctl; do
   render "$work/oldchart" "$t" "$work/old-$t-0.yaml"; extract "$work/old-$t-0.yaml" "$work/old-$t-0.values" "$work/old-$t-0.host"
 done
 render "$work/newchart" up "$work/new-up-0.yaml"; extract "$work/new-up-0.yaml" "$work/new-up-0.values" "$work/new-up-0.host"
-grep -q 'name: tenant-trial$' "$work/old-up-0.values" || die "control: the previous chart's spec does not carry the tenant-trial ConfigMap (the checks below would prove nothing)"
-if grep -q 'tenant-trial$\|expiresAt' "$work/new-up-0.values"; then die "this chart's spec still carries a trial ConfigMap or an expiresAt"; fi
+manifests() { python3 -I -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["experimental"]["deploy"]["vcluster"]["manifests"])' "$1"; }
+manifests "$work/old-up-0.values" | grep -q '^  name: tenant-trial$' || { manifests "$work/old-up-0.values" | grep -n -i 'trial\|expires' | head; K -n krateo-system get cm 2>&1 | head; K get ns tenant-up -o jsonpath='{.metadata.creationTimestamp}' ; die "control: the previous chart's manifests do not carry the tenant-trial ConfigMap (the checks below would prove nothing)"; }
+if manifests "$work/new-up-0.values" | grep -q 'tenant-trial$\|expiresAt'; then die "this chart's init manifests still carry a trial ConfigMap or an expiresAt"; fi
 grep -q 'up-trial-info' "$work/new-up-0.values" || die "this chart's spec has no mapping for the host ConfigMap up-trial-info"
-grep -q 'name: up-trial-info' "$work/new-up-0.host" || die "this chart's render has no host ConfigMap up-trial-info"
+grep -q 'name: up-trial-info' "$work/new-up-0.host" || { head -50 "$work/new-up-0.host"; die "this chart's render has no host ConfigMap up-trial-info"; }
 pass "STEP 1: the previous chart writes the trial into the vcluster config (init manifest tenant-trial); this chart writes a host ConfigMap up-trial-info and a static mapping"
 
 echo "STEP 2: install vcluster 0.36.0 for both tenants from the PREVIOUS chart's spec"
