@@ -51,22 +51,22 @@ kubernetesProvider:
 tests:
   - it: an install with no Secret generates a key
     release: {name: acme, namespace: tenant-acme, upgrade: false}
-    documentSelector: {path: kind, value: Vcluster}
+    documentSelector: {path: metadata.name, value: acme-llm-client}
     asserts:
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'apiKey: [A-Za-z0-9]{48}\n'}
+      - matchRegex: {path: stringData.apiKey, pattern: '^[A-Za-z0-9]{48}$'}
 
   - it: an upgrade that enables agents for the first time (no Secret, nothing issued) generates a key
     release: {name: acme, namespace: tenant-acme, upgrade: true}
-    documentSelector: {path: kind, value: Vcluster}
+    documentSelector: {path: metadata.name, value: acme-llm-client}
     asserts:
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'apiKey: [A-Za-z0-9]{48}\n'}
+      - matchRegex: {path: stringData.apiKey, pattern: '^[A-Za-z0-9]{48}$'}
 
   - it: an install generates a key even when a stale hash Secret exists (a retried first install)
     release: {name: issued, namespace: tenant-issued, upgrade: false}
     set: {instanceName: issued}
-    documentSelector: {path: kind, value: Vcluster}
+    documentSelector: {path: metadata.name, value: issued-llm-client}
     asserts:
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'apiKey: [A-Za-z0-9]{48}\n'}
+      - matchRegex: {path: stringData.apiKey, pattern: '^[A-Za-z0-9]{48}$'}
 
   - it: an upgrade whose key Secret is missing although a key was issued FAILS instead of minting a new one
     release: {name: issued, namespace: tenant-issued, upgrade: true}
@@ -85,6 +85,6 @@ tests:
   - it: an upgrade that finds the Secret keeps its key
     release: {name: present, namespace: tenant-present, upgrade: true}
     set: {instanceName: present}
-    documentSelector: {path: kind, value: Vcluster}
+    documentSelector: {path: metadata.name, value: present-llm-client}
     asserts:
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'apiKey: stable-client-key-0123456789\n'}
+      - matchRegex: {path: stringData.apiKey, pattern: '^stable-client-key-0123456789$'}

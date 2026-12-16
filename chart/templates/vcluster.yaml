@@ -77,15 +77,20 @@ GONE under vcluster's syncer.
 {{/* Child Autopilot + metered LLM. childKrateo.agents.enabled drives
      features.coreAgents AND points the fleet's ModelConfigs at the PARENT broker via
      model-configs' agentgateway.modelRoute (provider OpenAI, baseUrl=agents.llmGatewayUrl,
-     shared key from the child-side Secret agents.keySecretName; the gateway meters per
+     shared key from the child-side Secret named by selfservice-krateo.llmChildSecret; the gateway meters per
      tenant). Setting modelRoute.enabled EXPLICITLY forces the OpenAI route path in
      model-configs regardless of whether the child runs its own gateway (it does not).
-     Both the child-side raw-key Secret and the parent-side hashed client-key Secret are
-     rendered later in this file. Disabled (default) => slim child (coreAgents off, no
+     The raw key lives in a host-namespace Secret and is SYNCED into the child (below, like the
+     registry credential); the parent-side hashed client-key Secret is rendered at the end of
+     this file. The raw key is in no non-Secret object, and not in the Vcluster spec. Disabled (default) => slim child (coreAgents off, no
      LLM egress, byte-identical to 0.2.27). */}}
 {{- $agents := $ck.agents | default dict -}}
 {{- $coreAgents := $agents.enabled | default false -}}
-{{- $keySecret := $agents.keySecretName | default "llm-gateway-key" -}}
+{{/* The child-side name is fixed, and is NOT the name the key had when it sat in the init manifests
+     (llm-gateway-key, or whatever agents.keySecretName held, which is now ignored): vcluster deletes an
+     init-manifest object once it leaves the manifests, and a synced Secret of the old name would race that delete. */}}
+{{- $keySecret := include "selfservice-krateo.llmChildSecret" . -}}
+{{- $keyHostSecret := printf "%s-llm-client" (include "selfservice-krateo.clusterName" .) -}}
 {{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
 {{/* The tenant's LLM credit plan: selfservice-krateo.plan (_helpers.tpl), shared with the
      budget alert so both always agree. */}}
@@ -321,7 +326,7 @@ GONE under vcluster's syncer.
      from (agents.registryPull.repo), pulled with the SAME registryAuth entry built above from agents.registryPull, and its
      values. Everything else is what this chart already computes for the agent fleet, the tenant edge and the child's authn:
        live.upstreamUrl          wss://<host of the llm-gateway-url platform key> + routePath: asked for once
-       llmClientKey              the child Secret seeded for the fleet (agents.keySecretName, data key apiKey)
+       llmClientKey              the child Secret seeded for the fleet (selfservice-krateo.llmChildSecret, data key apiKey)
        authn.jwksUrl             the child's authn Service (selfservice-krateo.childAuthn) in the child namespace
        route                     host side, templates/ingress.yaml: <instance>-voice on the tenant edge, portal host, /voice/
      It needs the tenant client key, so it needs agents, and a browser-facing portal host, so it needs the tenant edge. */}}
@@ -696,13 +701,10 @@ stringData:
 {{- if (include "selfservice-krateo.childAccessConfig" . | fromJson).enabled -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.childAccessManifests" (list . $childNs)) -}}
 {{- end -}}
-{{/* Child-side LLM broker key. The RAW per-tenant client key, seeded INSIDE the
-     virtual cluster as an Opaque Secret (data key `apiKey`) that the child's model-configs
-     ModelConfigs reference via agentgateway.modelRoute.apiKeySecret. The child admin is the
-     tenant, so holding their own key in their own cluster is by design; the parent keeps
-     only its hash (emitted at end of file). Only when agents are enabled. */}}
+{{/* The child-side LLM broker key is NOT seeded here: the raw per-tenant key is synced from the tenant's host
+     Secret $keyHostSecret (sync.fromHost.secrets.mappings.byName, below), so it never enters the Vcluster
+     spec, which vcluster also stores as the child's last-applied init manifests. */}}
 {{- if $coreAgents -}}
-{{-   $manifests = printf "%s---\napiVersion: v1\nkind: Secret\ntype: Opaque\nmetadata:\n  name: %s\n  namespace: %s\nstringData:\n  apiKey: %s\n" $manifests $keySecret $childNs $agents.clientKey -}}
 {{-   $settle := $agents.kagentSettle | default dict -}}
 {{-   if ne (toString $settle.enabled) "false" -}}
 {{-     $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.kagentSettle" (list $childNs ($settle.image | default "docker.io/alpine/k8s:1.36.5"))) -}}
@@ -865,12 +867,13 @@ adminTokenSecret:
      read-only; the mapping names one object, so nothing else in the host namespace is exposed.
      loft/vcluster 0.36 sync.fromHost.secrets (values.schema.json: EnableSwitchWithResourcesMappings,
      FromHostMappings.byName "/my-object": "ns/my-object"). Own-namespace mappings need no extra RBAC. */}}
-{{- if or $pullToken $gitStore -}}
+{{- if or $pullToken $gitStore $coreAgents -}}
 {{-   $sync := $spec.sync | default dict -}}
 {{-   $fromHost := $sync.fromHost | default dict -}}
 {{-   $byName := dict -}}
 {{-   if $pullToken -}}{{- $_ := set $byName (printf "/%s" $pullHostSecret) (printf "%s/%s" $childNs $pullSecret) -}}{{- end -}}
 {{-   if $gitStore -}}{{- $_ := set $byName (printf "/%s" $gitHostSecret) (printf "%s/%s" $childNs $gitChildSecret) -}}{{- end -}}
+{{-   if $coreAgents -}}{{- $_ := set $byName (printf "/%s" $keyHostSecret) (printf "%s/%s" $childNs $keySecret) -}}{{- end -}}
 {{-   $_ := set $fromHost "secrets" (dict "enabled" true "mappings" (dict "byName" $byName)) -}}
 {{-   $_ := set $sync "fromHost" $fromHost -}}
 {{-   $_ := set $spec "sync" $sync -}}
@@ -1096,15 +1099,15 @@ spec:
      presents the raw key as the OpenAI Bearer; the gateway hashes it and matches keyHash.
      Rendered by this release, so deleting the SelfserviceKrateo CR revokes the key on
      teardown (Helm uninstall removes it) — revocation-first by construction. */}}
-{{- if $agents._clientKeyManaged }}
+{{- if $coreAgents }}
 ---
-{{/* The generated client key (selfservice-krateo.applyPlatform), kept in the tenant's host
-     namespace so every later render reuses it. The tenant can read it; it is their key. */}}
+{{/* The tenant's raw client key (generated by selfservice-krateo.applyPlatform, or supplied), kept in the
+     tenant's host namespace so every later render reuses it, and synced into the child as $keySecret. */}}
 apiVersion: v1
 kind: Secret
 type: Opaque
 metadata:
-  name: {{ include "selfservice-krateo.clusterName" . }}-llm-client
+  name: {{ $keyHostSecret }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}

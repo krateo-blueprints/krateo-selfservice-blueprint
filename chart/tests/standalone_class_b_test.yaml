@@ -3,9 +3,10 @@
 # setting the CR names is honoured. Faked cluster as in standalone_test.yaml.
 #
 # The second test also pins the two non-empty chart defaults (gatewayClassName agentgateway,
-# keySecretName llm-gateway-key) to values.yaml. selfservice-krateo.applyPlatform repeats them
-# for the platform branch (platform_class_b_defaults_test.yaml asserts the same literals), so a
-# change to values.yaml that is not carried there fails here.
+# ...) to values.yaml. selfservice-krateo.applyPlatform repeats it
+# for the platform branch (platform_class_b_defaults_test.yaml asserts the same literal), so a
+# change to values.yaml that is not carried there fails here. The child key Secret name is fixed
+# (llm-client-credential): agents.keySecretName is deprecated and ignored.
 suite: a standalone install honours every per-deployment setting from the CR
 templates:
   - templates/vcluster.yaml
@@ -63,13 +64,13 @@ tests:
     asserts:
       - equal: {path: spec.gatewayClassName, value: agentgateway}
 
-  - it: uses the values.yaml default key Secret name when the CR leaves it unset
+  - it: uses the fixed child key Secret name
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-gateway-key'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
 
-  - it: takes the broker URL, key Secret name and pull Secret from the CR
+  - it: takes the broker URL and pull Secret from the CR, and ignores a CR-named key Secret
     template: templates/vcluster.yaml
     set:
       childKrateo.agents.clientKey: cr-key
@@ -80,11 +81,11 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'url: https://llm\.cr\.example/v1'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: cr-key-secret'}
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: cr-key-secret'}
-      - matchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'apiKey: cr-key'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'apiKeySecret: llm-client-credential'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'cr-key-secret'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'cr-key'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'CCCCCCCCCCCC'}
-      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName', value: {"/acme-registry-pull": "krateo-system/agentiko-registry-credential"}}
+      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName', value: {"/acme-registry-pull": "krateo-system/agentiko-registry-credential", "/acme-llm-client": "krateo-system/llm-client-credential"}}
 
   - it: registers the CR's key in the CR's broker namespace on the CR's plan
     template: templates/vcluster.yaml

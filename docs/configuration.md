@@ -347,7 +347,7 @@ A limit of `0` is refused: the alert compares `sum >= threshold`, so `0` would f
 
 **Query cost.** Each alert filters on `ServiceName` and `ScopeName` and then on map lookups in `LogAttributes`, which scan the gateway rows of the day. The cost grows with gateway traffic times the number of tenants. Negligible at a handful of tenants; when onboarding many, check the alert evaluation load on ClickHouse.
 
-**The LLM client key** (`childKrateo.agents.clientKey`) can be left empty. When agents are enabled, the blueprint generates 48 random characters on the first render. It keeps them in the Secret `<instanceName>-llm-client` in the tenant's namespace and reuses them on every later render. The tenant holds the raw key (child + their namespace); the parent keeps only its hash. A value set in the CR is used as given by a standalone install only; on a platform it is ignored and the key is always generated.
+**The LLM client key** (`childKrateo.agents.clientKey`) can be left empty. When agents are enabled, the blueprint generates 48 random characters on the first render. It keeps them in the Secret `<instanceName>-llm-client` in the tenant's namespace and reuses them on every later render. The tenant holds the raw key (child + their namespace); the parent keeps only its hash. A value set in the CR is used as given by a standalone install only; on a platform it is ignored and the key is always generated. The key never enters the Vcluster spec: vcluster syncs the host Secret into the child as `krateo-system/llm-client-credential` (data key `apiKey`, `sync.fromHost.secrets.mappings.byName`), the same way as the registry credential. `agents.keySecretName` is deprecated and ignored (still accepted by the schema): the child-side name is fixed, and is deliberately not a name the key ever had as an init manifest, because vcluster deletes an init-manifest object once it leaves the manifests and a synced Secret of the old name would race that delete.
 
 ## Per-tenant log shipper
 
@@ -469,7 +469,7 @@ gets one more component and its values; the table says where each value comes fr
 `enabled: true` without `provider`, `routePath` or `maxSessionSeconds` fails the render naming the missing key, and the profile's CRD
 refuses the object. It also needs, and fails naming each, the agents (the tenant client key), the tenant edge (`ingress.domain`), the
 `llm-gateway-url` and the agent registry credential. Derived, never set: `live.upstreamUrl` is `wss://<host of llm-gateway-url><routePath>`;
-`llmClientKey` is the child Secret the agent fleet's key is seeded in (`agents.keySecretName`, data key `apiKey`); `authn.jwksUrl` is the child's authn Service
+`llmClientKey` is the child Secret the agent fleet's key is seeded in (`llm-client-credential`, data key `apiKey`, synced from the host Secret `<instanceName>-llm-client`); `authn.jwksUrl` is the child's authn Service
 in the child namespace. The chart is pulled with the agent fleet's own pull credential (the same `registryAuth` entry, see [Registry pull credential](#registry-pull-credential-never-in-a-spec)).
 
 **The route is on the host**, like every other browser-facing route: `templates/ingress.yaml` renders an alias Service `<instanceName>-voice` over the synced voice-ui pods

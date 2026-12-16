@@ -52,7 +52,7 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - equal: {path: 'spec.sync.fromHost.secrets.enabled', value: true}
-      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName', value: {"/acme-registry-pull": "krateo-system/agentiko-registry-credential"}}
+      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName', value: {"/acme-registry-pull": "krateo-system/agentiko-registry-credential", "/acme-llm-client": "krateo-system/llm-client-credential"}}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'passwordRef:\n      name: agentiko-registry-credential\n      namespace: krateo-system\n      key: token'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n    password:'}
 

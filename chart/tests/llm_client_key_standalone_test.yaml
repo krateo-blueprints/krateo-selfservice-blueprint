@@ -1,0 +1,40 @@
+# A STANDALONE install (no selfservice-platform / tenant-onboarding in krateo-system) takes the client key from the CR. It must
+# still reach the child through the host Secret and the sync, never through the Vcluster spec.
+suite: a key supplied in a standalone CR stays out of the Vcluster spec
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.cr.example/v1
+  childKrateo.agents.clientKey: cr-supplied-sentinel-key
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+tests:
+  - it: no key in the manifests or any helm values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'cr-supplied-sentinel-key'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'cr-supplied-sentinel-key'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'cr-supplied-sentinel-key'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'cr-supplied-sentinel-key'}
+      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName./acme-llm-client', value: krateo-system/llm-client-credential}
+
+  - it: the host Secret carries the key
+    documentSelector: {path: metadata.name, value: acme-llm-client}
+    asserts:
+      - equal: {path: kind, value: Secret}
+      - equal: {path: stringData.apiKey, value: cr-supplied-sentinel-key}
