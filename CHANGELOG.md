@@ -7,6 +7,7 @@
   wrongly. A source may now carry only `serviceName`, `scopeName` and `kind`; the message names the unknown key and the allowed ones. The standalone
   `childKrateo.agents.budgetAlert.costSources` already closes its items in `values.schema.json` (`additionalProperties: false`), so it is unchanged.
   Tests: `llm_budget_cost_sources_unknown_key`, `llm_budget_cost_sources_known_keys`.
+- CI: the generator pin for the live CRD check (`hack/crdgen/core-provider.version`) moves 2.13.175 -> 2.13.177, the core-provider the installer chart pins. No chart change.
 
 - **Security fix: the tenant's raw LLM client key is no longer written into the Vcluster spec.** It used to be appended as a Secret to
   `spec.experimental.deploy.vcluster.manifests`, so it sat in clear text in the Vcluster object (and in vcluster's own last-applied copy of the manifests
