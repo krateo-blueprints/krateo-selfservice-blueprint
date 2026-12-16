@@ -9,7 +9,7 @@
 # key the child holds is the host Secret it is synced from; the sync itself is proven in hack/kind-llm-key-switch.sh).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-kindest/node:v1.36.4}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
 gwapi="${GATEWAY_API_VERSION:-v1.7.0}"; agw="${AGENTGATEWAY_VERSION:-v1.8.1}"; eso="${ESO_CHART_VERSION:-2.14.0}"
 cluster="llmrot-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"; ns=tenant-vc; cl=vc; bns=krateo-system; port=18080
 probe_pid=""
@@ -77,7 +77,7 @@ spec:
     spec:
       containers:
         - name: c
-          image: python:3.13-alpine
+          image: mirror.gcr.io/library/python:3.13-alpine@sha256:8451adc2cf05f2fb0c76ef80e3a9f9b6866b1d20137f6d39e9dc955c41cb7f56
           command: [python, -I, -u, /s/s.py]
           volumeMounts: [{name: s, mountPath: /s}]
           readinessProbe: {tcpSocket: {port: 8080}}

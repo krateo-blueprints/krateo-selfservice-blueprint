@@ -21,7 +21,7 @@ check() { # name got want
   if [ "$2" = "$3" ]; then echo "ok   $1"; else fail "$1: got '$2', want '$3'"; fi
 }
 
-kind create cluster --name "$cluster" --kubeconfig "$kc" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 120s >/dev/null
+kind create cluster --name "$cluster" --kubeconfig "$kc" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --wait 120s >/dev/null
 
 # the chart, stamped like CI does
 cp -R "$here" "$work/chart"; rm -rf "$work/chart/hack"

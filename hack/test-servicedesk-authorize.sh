@@ -29,7 +29,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "ok   $*"; }
 check() { if [ "$2" = "$3" ]; then ok "$1"; else fail "$1: got '$2', want '$3'"; fi; }
 
-kind create cluster --name "$cluster" --wait 120s >/dev/null 2>&1 || fail "kind create cluster"
+kind create cluster --name "$cluster" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --wait 120s >/dev/null 2>&1 || fail "kind create cluster"
 for ns in zendesk-acme zendesk-globex zendesk-agentco zendesk-pasteco zendesk-wrongorg zendesk-undet zendesk-endpoint zendesk-reqorg zendesk-scopeex zendesk-scopeau zendesk-custom zendesk-confirm; do
 	kubectl --context "$ctx" create namespace "$ns" >/dev/null
 done
