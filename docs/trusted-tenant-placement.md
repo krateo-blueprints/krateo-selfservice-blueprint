@@ -119,8 +119,10 @@ The render requires **all three**:
 - **both admission policies exist by name**: the MutatingAdmissionPolicy that pins the pool
   and the ValidatingAdmissionPolicy that guards it (each with its binding).
 
-Only then does it set the Vcluster's `podSecurityStandard` to `privileged` and
-`sync.toHost.pods.enforceTolerations` to the pool's taint. Otherwise the child stays at the
+Only then does it set the Vcluster's `podSecurityStandard` to `privileged` and sync the pool's
+real nodes (selected by the label `krateo.io/trusted-tenant=<namespace>`) into the child. The
+chart sets no toleration: the pool's toleration is added on the host by the `krateo-trusted-tenant-pin`
+policy. Otherwise the child stays at the
 `baseline` floor (fail closed). Checking the policies matters most: without that check, a
 cluster where the platform chart was never installed would see a designation and a labelled
 node and grant `privileged` with **no boundary at all**.
