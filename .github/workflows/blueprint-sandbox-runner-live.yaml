@@ -25,15 +25,12 @@ jobs:
     timeout-minutes: 60
     env:
       FIXTURE_SHA: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
-      CLICKHOUSE_IMAGE: clickhouse/clickhouse-server:26.10.3.7
+      CLICKHOUSE_IMAGE: mirror.gcr.io/clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce
       # A local repository name: the image is loaded into kind, never pulled or pushed.
       RUNNER_REPO: bpsbx-runner-real
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Docker Hub registry mirror (mirror.gcr.io), before kind pulls kindest/node
-        uses: ./.github/actions/docker-mirror
 
       - name: Checkout the ClickHouse fixture at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

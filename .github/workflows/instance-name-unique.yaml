@@ -19,9 +19,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Docker Hub registry mirror (mirror.gcr.io), before kind pulls kindest/node
-        uses: ./.github/actions/docker-mirror
-
       - name: Install Helm
         uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:

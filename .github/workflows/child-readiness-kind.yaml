@@ -25,9 +25,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Docker Hub registry mirror (mirror.gcr.io), before kind pulls kindest/node
-        uses: ./.github/actions/docker-mirror
-
       - name: Install kind (no cluster; the script creates its own)
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
