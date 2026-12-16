@@ -1,0 +1,29 @@
+name: llm-key-kagent-kind
+
+# Does the real kagent roll an agent pod by itself when the Secret that holds its model key changes in place (hack/kind-llm-key-kagent.sh)? The model is a
+# stand-in that records a hash of the Authorization header; the cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "hack/kind-llm-key-kagent.sh"
+      - ".github/workflows/llm-key-kagent-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Switch the key under a real kagent agent (hack/kind-llm-key-kagent.sh)
+        run: bash hack/kind-llm-key-kagent.sh
