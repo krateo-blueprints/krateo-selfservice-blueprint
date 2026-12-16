@@ -52,7 +52,6 @@ kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" -
 for f in "$root"/chart/ci/crds/*.yaml; do K apply -f "$f" >/dev/null; done
 K wait --for=condition=Established crd --all --timeout=120s >/dev/null
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
-K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 K create namespace "$tns" >/dev/null; K create namespace "$nns" >/dev/null
 
 echo "STEP 1: label the workers"
@@ -112,6 +111,8 @@ grep -q 'fromHost.nodes={"enabled": false}' "$work/n.render" || die "normal tena
 pass "normal tenant renders podSecurityStandard=baseline with fromHost.nodes {enabled:false} (fake nodes)"
 
 echo "STEP 4: install both vclusters (vcluster 0.36.0)"
+# the render gate's stand-in default StorageClass (no provisioner) is only needed by the renders above; kind's own `standard` provisions volumes
+K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 for t in "$tns:$tname:tvalues" "$nns:$nname:nvalues"; do IFS=: read -r ns name vf <<<"$t"
   H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/$vf.yaml" --wait --timeout 6m || die "vcluster $name did not install"
   K -n "$ns" wait --for=condition=Ready "pod/$name-0" --timeout=300s >/dev/null || die "vcluster pod $name-0 not ready"
