@@ -167,7 +167,8 @@ pass "STEP 3b: controls: before the upgrade the key is in the child's vcluster-d
 
 echo "STEP 4: render THIS chart as an upgrade; it must reuse the key held in the host Secret"
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null   # the render gate's StorageClass back, for the render only
-cp -R "$root/chart" "$work/newchart"; render "$work/newchart" "$work/new-render.yaml" --is-upgrade
+cp -R "$root/chart" "$work/newchart"; # datastore=sqlite: the CI install runs on vcluster's embedded store (etcd.deploy is forced off to fit the node), and the chart refuses a datastore change
+render "$work/newchart" "$work/new-render.yaml" --is-upgrade --set datastore=sqlite
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 extract "$work/new-render.yaml" "$work/new-values.yaml" "$work/new-host-secret.yaml"
 NEWKEY="$(python3 -I - "$work/new-host-secret.yaml" <<'PY'
