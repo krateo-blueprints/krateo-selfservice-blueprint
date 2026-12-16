@@ -61,7 +61,7 @@ global:
 #     agents.kagentSettle.image, serviceDesk.platform, telemetryGateway, blueprintRollout, platformStatus, gatedActions,
 #     snowplow, coreProvider (and, at the top level, vcluster, nameOverride, logShipper, etcdSnapshots). They are the
 #     spec of the ChildPlatformProfile `default`; change them there.
-#   - PER-DEPLOYMENT: ingress.*, agents.{llmGatewayUrl,clientKey,keySecretName,
+#   - PER-DEPLOYMENT: ingress.*, agents.{llmGatewayUrl,clientKey,
 #     parentBrokerNamespace,plan}, agents.registryPull.{secretName,secretNamespace,secretKey}.
 #     Honoured from the CR only by a standalone install; on a platform the selfservice-platform
 #     key, else the default below (selfservice-krateo.applyPlatform).
@@ -92,8 +92,9 @@ childKrateo:
   # the same key's `metadata.tenant`).
   #
   # The blueprint seeds ONE operator-supplied key value (agents.clientKey) in TWO places:
-  #   - CHILD: Secret `agents.keySecretName` (data key `apiKey`, the RAW key) in the child
-  #     krateo-system, referenced by componentValues.model-configs.agentgateway.modelRoute.
+  #   - CHILD: Secret `llm-client-credential` (data key `apiKey`, the RAW key) in the child
+  #     krateo-system, SYNCED from the host Secret <instanceName>-llm-client (never written into the
+  #     Vcluster spec), referenced by componentValues.model-configs.agentgateway.modelRoute.
   #   - PARENT: Secret `<instanceName>-llm-client-key` in agents.parentBrokerNamespace,
   #     labeled `llm.krateo.io/client-keys: "true"`, holding only the sha256 HASH of the key
   #     plus {"metadata":{"tenant":"<instanceName>"}} — the raw key never lands parent-side.
@@ -109,10 +110,6 @@ childKrateo:
     # host-namespace Secret <instanceName>-llm-client and reused on every render. It is
     # stored RAW only with the tenant (child + their namespace) and HASHED on the parent.
     clientKey: ""
-    # Child-side Secret name holding the raw key under data key `apiKey`
-    # (model-configs agentgateway.modelRoute.apiKeySecret points here).
-    # The platform default in selfservice-krateo.applyPlatform repeats this value: change both.
-    keySecretName: llm-gateway-key
     # Parent namespace where the gateway's client-key Secret is created (the broker's ns).
     # Standalone installs only: on a platform (krateo-system holds selfservice-platform or
     # tenant-onboarding) the broker namespace is always krateo-system and this is ignored.

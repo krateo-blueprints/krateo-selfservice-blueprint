@@ -113,7 +113,7 @@ mutates .Values in place and is idempotent, so file render order does not matter
    instanceName and childAdmin are enough (instanceName alone with parent SSO on).
 
    Per-deployment settings (ingress.domain/clusterIssuer/gatewayClassName, agents.llmGatewayUrl/
-   clientKey/keySecretName/parentBrokerNamespace/plan, agents.registryPull.secretName/
+   clientKey/parentBrokerNamespace/plan, agents.registryPull.secretName/
    secretNamespace/secretKey, tenantIsolation). Tenants hold update/patch on this CR, so ON A PLATFORM
    (selfservice-krateo.onPlatform) the CR never supplies them: each takes the platform key when
    present, else the chart default. The chart defaults are repeated here because a template
@@ -138,8 +138,17 @@ mutates .Values in place and is idempotent, so file render order does not matter
    on every later render (lookup), so the key is stable for the life of the tenant. It is
    generated only when nothing shows a key was ever issued (no Secret and no hash Secret in the
    broker namespace); a missing Secret with that evidence fails the render (see applyPlatform).
-   _clientKeyManaged tells vcluster.yaml to emit that Secret.
+   _clientKeyManaged is set when the key was generated or found there (vcluster.yaml emits that Secret whenever
+   agents are on, and syncs it into the child as selfservice-krateo.llmChildSecret).
 */}}
+{{/*
+The child-side name of the tenant's raw LLM client key Secret (data key apiKey), synced from the host Secret
+<cluster>-llm-client. Fixed on purpose: agents.keySecretName is ignored (deprecated). Every name the key ever had as
+an init-manifest object (the default llm-gateway-key, or a CR's own choice) is deleted by vcluster once the object
+leaves the manifests, so a synced Secret of any of those names would race that delete. Do not reuse such a name.
+*/}}
+{{- define "selfservice-krateo.llmChildSecret" -}}llm-client-credential{{- end -}}
+
 {{- define "selfservice-krateo.applyPlatform" -}}
 {{- $v := .Values -}}
 {{- if not (hasKey $v "_platformApplied") -}}
@@ -160,7 +169,6 @@ mutates .Values in place and is idempotent, so file render order does not matter
 {{-     $_ := set $ck.ingress "gatewayClassName" (include "selfservice-krateo.platformKey" (list $ $p "gateway-class") | default "agentgateway") -}}
 {{-     $_ := set $agents "llmGatewayUrl" (include "selfservice-krateo.platformKey" (list $ $p "llm-gateway-url") | default "") -}}
 {{-     $_ := set $agents "clientKey" "" -}}
-{{-     $_ := set $agents "keySecretName" "llm-gateway-key" -}}
 {{-     $_ := set $agents "plan" "trial" -}}
 {{-     $_ := set $agents.registryPull "secretName" (include "selfservice-krateo.platformKey" (list $ $p "registry-pull-secret") | default "") -}}
 {{-     $_ := set $agents.registryPull "secretNamespace" $brokerNs -}}
@@ -228,7 +236,7 @@ mutates .Values in place and is idempotent, so file render order does not matter
         later render finds the Secret and reuses it. */}}
 {{-     if not $key -}}
 {{-       if and .Release.IsUpgrade (lookup "v1" "Secret" $brokerNs (printf "%s-llm-client-key" (include "selfservice-krateo.clusterName" .))) -}}
-{{-         fail (printf "refusing to generate a new LLM client key: the Secret %s/%s (key apiKey) is missing, but this composition was issued a key before (the gateway's hash Secret %s/%s-llm-client-key exists). A new key would be written into the vcluster config and restart the child's control plane while the child keeps the old one. If the lookup failed transiently, the next resync renders again. If the Secret was deleted, restore it with the key the child holds (the child's Secret %s in its own namespace has it)" .Release.Namespace $name $brokerNs (include "selfservice-krateo.clusterName" .) ($agents.keySecretName | default "llm-gateway-key")) -}}
+{{-         fail (printf "refusing to generate a new LLM client key: the Secret %s/%s (key apiKey) is missing, but this composition was issued a key before (the gateway's hash Secret %s/%s-llm-client-key exists). A new key would be written into the vcluster config and restart the child's control plane while the child keeps the old one. If the lookup failed transiently, the next resync renders again. If the Secret was deleted, restore it with the key the child holds (the child's Secret %s in its own namespace has it)" .Release.Namespace $name $brokerNs (include "selfservice-krateo.clusterName" .) (include "selfservice-krateo.llmChildSecret" .)) -}}
 {{-       end -}}
 {{-       if and .Release.IsUpgrade (not (lookup "v1" "Namespace" "" .Release.Namespace)) -}}
 {{-         fail (printf "refusing to generate a new LLM client key: this is an upgrade and the namespace %s cannot be read, so lookups are not answering and a missing Secret %s proves nothing. The next resync renders again." .Release.Namespace $name) -}}
