@@ -1,0 +1,75 @@
+suite: break-glass grant admission policy
+templates:
+  - templates/grant-policy.yaml
+set:
+  pamHop: {serviceAccount: {name: gw-pam-hop}}
+tests:
+  - it: renders a policy that fails closed, and a binding that denies
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+      - equal: {path: spec.policyName, value: krateo-break-glass-grants}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+
+  - it: covers the grant and its status subresource, never a webhook
+    asserts:
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [grants, grants/status]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [CREATE, UPDATE]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: names the controller, the admin group and the step-up group
+    release: {namespace: NAMESPACE}
+    asserts:
+      - contains:
+          path: spec.variables
+          content: {name: isController, expression: 'variables.user == "system:serviceaccount:NAMESPACE:break-glass-controller"'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.variables
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g == "admins")'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.variables
+          content: {name: hasStepUp, expression: 'variables.groups.exists(g, g == "krateo:loa:2")'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: carries each rule of the four-eyes model
+    asserts:
+      - contains:
+          path: spec.validations
+          content: {expression: 'variables.op != "CREATE" || object.spec.requester == variables.user', message: "spec.requester must be the authenticated user filing the grant"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content: {expression: '!variables.isApprove || variables.user != variables.requester0', message: "a requester can never approve their own grant"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "approving needs the step-up group krateo:loa:2: sign in again with the second factor"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content: {expression: '!(variables.isActivate || variables.isExpire) || variables.isController', message: "only the break-glass controller may set a grant's phase to Active or Expired"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content: {expression: 'variables.op == "CREATE" || object.spec == oldObject.spec', message: "a grant's spec is immutable"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: the groups come from values
+    set:
+      adminGroup: ops
+      stepUpGroup: loa:3
+    asserts:
+      - contains:
+          path: spec.variables
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g == "ops")'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.variables
+          content: {name: hasStepUp, expression: 'variables.groups.exists(g, g == "loa:3")'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}

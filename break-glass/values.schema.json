@@ -1,162 +1,79 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
+  "title": "Break-glass",
   "additionalProperties": false,
   "properties": {
-    "global": {
-      "type": "object",
-      "description": "Injected by Helm and by the Composition Dynamic Controller at install time. Platform-owned, never per composition.",
-      "additionalProperties": true
-    },
-    "namespace": {
-      "type": "string",
-      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
-      "maxLength": 63,
-      "default": "krateo-break-glass",
-      "description": "The platform namespace the grants live in."
-    },
-    "requesterGroups": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      },
-      "default": [
-        "admins"
-      ],
-      "description": "Groups whose members may file a grant."
-    },
-    "approverGroups": {
+    "global": {"type": "object", "additionalProperties": true},
+    "adminGroup": {"type": "string", "minLength": 1, "not": {"pattern": "^system:"}},
+    "stepUpGroup": {"type": "string", "minLength": 1, "not": {"pattern": "^system:"}},
+    "defaultDuration": {"type": "string", "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$", "minLength": 2},
+    "scopes": {
       "type": "array",
       "minItems": 1,
       "items": {
-        "type": "string",
-        "minLength": 1
-      },
-      "default": [
-        "admins"
-      ],
-      "description": "Groups whose members may approve or reject a grant, never their own."
-    },
-    "maxDuration": {
-      "type": "string",
-      "pattern": "^([1-9][0-9]*h([1-9][0-9]*m)?|[1-9][0-9]*m)$",
-      "default": "2h",
-      "description": "The longest a grant may last."
-    },
-    "defaultDuration": {
-      "type": "string",
-      "pattern": "^([1-9][0-9]*h([1-9][0-9]*m)?|[1-9][0-9]*m)$",
-      "default": "2h",
-      "description": "The duration a request carries when it names none."
-    },
-    "minReasonLength": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 500,
-      "default": 20,
-      "description": "The shortest reason a grant may carry."
-    },
-    "allowedRoles": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "string",
-        "pattern": "^[a-z0-9]([-a-z0-9.:]*[a-z0-9])?$"
-      },
-      "default": [
-        "cluster-admin",
-        "view"
-      ],
-      "description": "The ClusterRoles a grant may name."
-    },
-    "defaultRole": {
-      "type": "string",
-      "default": "cluster-admin",
-      "description": "The role a request carries when it names none; must be in allowedRoles."
-    },
-    "recordRetention": {
-      "type": "string",
-      "pattern": "^[1-9][0-9]*[hm]$",
-      "default": "24h",
-      "description": "How long a grant object is kept (Kyverno cleanup TTL)."
-    },
-    "bindingPrefix": {
-      "type": "string",
-      "pattern": "^[a-z0-9]([-a-z0-9]*)?-$",
-      "maxLength": 30,
-      "default": "break-glass-",
-      "description": "Prefix of every generated ClusterRoleBinding."
-    },
-    "backgroundController": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "namespace",
-        "name"
-      ],
-      "properties": {
-        "namespace": {
-          "type": "string",
-          "minLength": 1
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+          "clusterRole": {"type": "string", "minLength": 1},
+          "role": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["namespace", "name"],
+            "properties": {
+              "namespace": {"type": "string", "minLength": 1},
+              "name": {"type": "string", "minLength": 1}
+            }
+          }
         },
-        "name": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "default": {
-        "namespace": "kyverno",
-        "name": "kyverno-background-controller"
+        "oneOf": [{"required": ["clusterRole"]}, {"required": ["role"]}]
       }
     },
-    "cleanupController": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "namespace",
-        "name"
-      ],
-      "properties": {
-        "namespace": {
-          "type": "string",
-          "minLength": 1
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "default": {
-        "namespace": "kyverno",
-        "name": "kyverno-cleanup-controller"
-      }
-    },
-    "rbac": {
+    "credentialsNamespace": {"type": "string", "minLength": 1},
+    "pamHop": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "aggregateToKyverno": {
-          "type": "boolean",
-          "default": true
+        "serviceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "description": "Required: the render fails while empty. Expected form <gateway release fullname>-pam-hop."},
+            "namespace": {"type": "string", "minLength": 1}
+          }
         }
-      },
-      "default": {
-        "aggregateToKyverno": true
       }
     },
-    "portal": {
+    "authn": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": {
-          "type": "boolean",
-          "default": false
+        "serviceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "namespace": {"type": "string", "minLength": 1}
+          }
         }
-      },
-      "default": {
-        "enabled": false
       }
+    },
+    "csrApproverUsers": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "controller": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {"type": "string", "pattern": ":[0-9A-Za-z._-]+$", "not": {"pattern": ":latest$"}},
+        "intervalSeconds": {"type": "integer", "minimum": 2},
+        "resources": {"type": "object"}
+      }
+    },
+    "testing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"allowShortDurations": {"type": "boolean"}}
     }
   }
 }

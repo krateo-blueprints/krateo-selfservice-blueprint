@@ -1,103 +1,54 @@
 suite: break-glass CRD
 templates:
   - templates/crd.yaml
+set:
+  pamHop: {serviceAccount: {name: gw-pam-hop}}
 tests:
-  - it: renders one namespaced CRD, v1alpha1, with no status subresource
+  - it: renders one cluster-scoped CRD with a status subresource
     asserts:
-      - hasDocuments:
-          count: 1
-      - isKind:
-          of: CustomResourceDefinition
-      - equal:
-          path: metadata.name
-          value: breakglassgrants.breakglass.krateo.io
-      - equal:
-          path: spec.scope
-          value: Namespaced
-      - equal:
-          path: spec.versions[0].name
-          value: v1alpha1
-      - notExists:
-          path: spec.versions[0].subresources
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: grants.breakglass.krateo.io}
+      - equal: {path: spec.scope, value: Cluster}
+      - equal: {path: "spec.versions[0].subresources.status", value: {}}
 
-  - it: the spec carries the subject, the reason, the duration, the role and the decision
+  - it: the spec requires requester, reason and scope, and is immutable
     asserts:
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.required
-          value: [subject, reason]
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.reason.minLength
-          value: 20
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.decision.default
-          value: Pending
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.decision.enum
-          value: [Pending, Approved, Rejected]
+      - equal: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.required", value: [requester, reason, scope]}
+      - equal: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].rule", value: "self == oldSelf"}
 
-  - it: the duration defaults to 2h and the CRD refuses a longer one
+  - it: the reason may not be blank
     asserts:
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.default
-          value: 2h
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.x-kubernetes-validations[0].rule
-          value: "duration(self) <= duration('2h')"
+      - equal: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.reason.minLength", value: 1}
+      - equal: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.reason.pattern", value: '\S'}
 
-  - it: the role defaults to cluster-admin and is an enum of the allowlist (cluster-admin and view)
+  - it: the duration defaults to 1h and lasts from 1m to 4h
     asserts:
+      - equal: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.default", value: 1h}
       - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.role.default
-          value: cluster-admin
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.role.enum
-          value: [cluster-admin, view]
+          path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.x-kubernetes-validations[0].rule"
+          value: "duration(self) >= duration('60s') && duration(self) <= duration('4h')"
 
-  - it: values drive the max duration, the reason length and the role allowlist
+  - it: the test-only override lowers the floor to 10s, and is off by default
     set:
-      maxDuration: 30m
-      defaultDuration: 15m
-      recordRetention: 2h
-      minReasonLength: 40
-      allowedRoles: [view]
-      defaultRole: view
+      testing: {allowShortDurations: true}
     asserts:
       - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.x-kubernetes-validations[0].rule
-          value: "duration(self) <= duration('30m')"
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.default
-          value: 15m
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.reason.minLength
-          value: 40
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.role.enum
-          value: [view]
+          path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.x-kubernetes-validations[0].rule"
+          value: "duration(self) >= duration('10s') && duration(self) <= duration('4h')"
 
-  - it: nothing but spec.decision changes, and a decision is final
+  - it: the scope is an enum of the declared names
     asserts:
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].message
-          value: only spec.decision may change
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[1].rule
-          value: "oldSelf.decision == 'Pending' || self.decision == oldSelf.decision"
+      - equal: {path: "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.scope.enum", value: [cluster-admin, view]}
 
-  - it: the subject is a person, never a system identity
+  - it: the name must be a DNS-1123 label of at most 63 characters
     asserts:
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.subject.x-kubernetes-validations[0].rule
-          value: "!self.startsWith('system:')"
+      - matchRegex:
+          path: "spec.versions[0].schema.openAPIV3Schema.x-kubernetes-validations[0].rule"
+          pattern: "size\\(\\) <= 63"
 
-  - it: the status holds the phase, the approver and the times
+  - it: the status carries the six phases and who decided
     asserts:
-      - equal:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.phase.enum
-          value: [Pending, Active, Rejected, Expired]
-      - exists:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.approvedBy
-      - exists:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.approvedAt
-      - exists:
-          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.expiresAt
+      - equal: {path: "spec.versions[0].schema.openAPIV3Schema.properties.status.properties.phase.enum", value: [Requested, Approved, Active, Expired, Revoked, Denied]}
+      - exists: {path: "spec.versions[0].schema.openAPIV3Schema.properties.status.properties.approvedBy"}
+      - exists: {path: "spec.versions[0].schema.openAPIV3Schema.properties.status.properties.revokedBy"}
+      - exists: {path: "spec.versions[0].schema.openAPIV3Schema.properties.status.properties.expiresAt"}

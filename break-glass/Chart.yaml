@@ -1,23 +1,22 @@
 apiVersion: v2
-# Break-glass: the one recorded, time-bound, second-person-approved way for a human to hold privileged access to the cluster
-# API. A PLATFORM singleton, installed once on the parent, after Kyverno. Everything routine goes through the portal/API,
-# which is already audited. See README.md. Released by this repo's release workflow.
+# Break-glass: privileged access to the cluster API is presentable ONLY through the PAM gateway route, and only while a Grant is
+# active. A Grant is requested by an admin and approved by a DIFFERENT admin who carries the step-up group; the controller then binds
+# ONLY the group krateo:pam:<grant> and removes the binding (and the gateway's credential Secret) at expiry or revoke. A PLATFORM
+# singleton. See README.md. Released by this repo's release workflow.
 name: break-glass
-description: "Recorded, time-bound, second-person-approved break-glass access to the cluster API: a BreakGlassGrant is requested, approved by a different admin, bound by Kyverno for its duration only, and expires on its own."
+description: "Four-eyes, time-bound privileged access to the cluster API through the PAM gateway: a cluster-scoped Grant, admission policies that decide who may request, approve and revoke it, a controller that binds only the grant's own group for its duration, and the credential namespace the gateway reads."
 type: application
 version: CHART_VERSION
-# Kyverno ValidatingPolicy / MutatingPolicy / GeneratingPolicy (policies.kyverno.io/v1) are served from Kyverno 1.17.
+# ValidatingAdmissionPolicy is GA (admissionregistration.k8s.io/v1) from 1.30.
 kubeVersion: ">=1.30.0-0"
 home: https://krateo.io
 keywords:
   - krateo
   - security
   - break-glass
-  - kyverno
+  - admission-policy
 sources:
   - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
 annotations:
   krateo.io/category: security
   krateo.io/maturity: alpha
-  # Only for portal.enabled=true: the widget kinds and fields the page uses (Flex, PageHeader, Form, Table row actions with target).
-  krateo.io/requires-frontend-crd: ">= 1.8.199"
