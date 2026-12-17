@@ -15,6 +15,21 @@ Curated history; release notes live in GitHub Releases.
 
 - A change of a tenant's trial length or plan no longer rolls the child's control plane: the trial's end and plan travel as the host ConfigMap `<cluster>-trial-info`, mapped by a static `sync.fromHost` entry to `krateo-system/tenant-trial-info`, instead of an init-manifest ConfigMap (hashed into `vClusterConfigHash`). The child portal must read the new name: from the installers' `files/component-pins.yaml` at their tags, installer 0.3.853 pins portal 1.8.305 and 0.3.854 pins portal 1.8.306, the first to read `tenant-trial-info` (falling back to `tenant-trial`). The chart therefore fails the render below `childKrateo.installer.version` 0.3.854 (`trial_info_installer_floor`); the profile's 0.3.858 satisfies it. Tests that used older pins moved to 0.3.854.
 
+## 2026-12-17 — child installer 0.3.861
+
+- The child installer moves 0.3.858 -> 0.3.861 (`childKrateo.installer.version`), to be merged once 0.3.861 has settled on the parent platform (it rolled on the demo parent first). Measured on the two
+  `files/component-pins.yaml`, `Chart.yaml` and values.schema.json files (read from the installer repository at each tag): 6 pins move and none is added or removed (118 components both sides); the two chart
+  dependencies core-provider and core-provider-crds move 2.13.177 -> 2.13.179. The root `required` list is unchanged and no path is removed or retyped. Added, all optional: root `adminsGroups`, `groupsFullPath`,
+  `groupsFullPathTransition`; `exposure.additionalRealmHosts` and `exposure.keycloakPlatformRealmOnly`; `componentValues.kagent.openapi`, `agentgateway-policies.kagent.openapi`,
+  `agentgateway-policies.certReplayHop.audiences`, `krateo-keycloak-realm.groupsFullPath`; `selfservicePlatform.groups-full-path`. The only newly required keys sit inside those optional blocks
+  (`kagent.openapi.serve.imagePullSecrets[]` and `networkPolicy.allowedFrom[]`, `exposure.additionalRealmHosts[]`); this chart writes none of them.
+- Pins that move: frontend, frontend-crd 1.8.220 -> 1.8.221 (active in a child); builder-gate 1.8.220 -> 1.8.221, kagent 0.1.30 -> 0.1.31 and agentgateway-policies 0.8.18 -> 0.8.19 (only with agents on);
+  showback 0.12.6 -> 0.12.7 (feature off in a child). The portal line stays 1.8.306.
+- Floors: every floor this chart asserts (installer 0.3.854 for the tenant-trial path, 0.3.800, 0.3.751, 0.3.738, 0.3.786) is met.
+- From the children's actual baseline, 0.3.834 (neither the 0.3.844 nor the 0.3.858 bump had reached them), the move is 45 pin entries (43 moved, 2 new: blueprint-onboarding-page, git-provider-token) and
+  core-provider and core-provider-crds 2.13.175 -> 2.13.179. Each existing child's composition controllers therefore roll once (the cdc image follows the core-provider chart appVersion), on top of the one
+  control-plane restart; see the 0.3.844 entry for the quota headroom that needs. The upgrade of an installer release interrupted by that restart recovers by rollback and a second upgrade (`hack/kind-vcluster-helm-upgrade-kill.sh`).
+
 ## 2026-12-17 — child installer 0.3.858
 
 - The child installer moves 0.3.844 -> 0.3.858 (`childKrateo.installer.version`), to be merged once 0.3.858 has settled on the parent platform (it has: 89 of 89 definitions Ready). Measured on the two
