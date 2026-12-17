@@ -61,3 +61,31 @@ tests:
     template: templates/restaction-home.yaml
     asserts:
       - failedTemplate: {}
+
+  - it: the service action derives the blueprint from the composition with two reads as the caller, not as snowplow
+    template: templates/restaction-service.yaml
+    asserts:
+      - equal: {path: 'spec.api[1].name', value: disc}
+      - equal: {path: 'spec.api[1].verb', value: GET}
+      - equal: {path: 'spec.api[1].path', value: '${ "/apis/" + .group + "/" + .version }'}
+      - notExists: {path: 'spec.api[1].userAccessFilter'}
+      - equal: {path: 'spec.api[2].name', value: composition}
+      - equal: {path: 'spec.api[2].dependsOn.name', value: disc}
+      - equal: {path: 'spec.api[2].path', value: '${ "/apis/" + .group + "/" + .version + "/namespaces/" + .ns + "/" + .plural + "/" + .name }'}
+      - notExists: {path: 'spec.api[2].userAccessFilter'}
+      - equal: {path: 'spec.api[1].continueOnError', value: true}
+      - equal: {path: 'spec.api[2].continueOnError', value: true}
+      - matchRegex: {path: 'spec.api[2].filter', pattern: 'krateo\.io/composition-definition-name'}
+
+  - it: every extra spliced into a path is validated first
+    template: templates/restaction-service.yaml
+    asserts:
+      - matchRegex: {path: 'spec.api[1].dependsOn.iterator', pattern: 'dns1123'}
+      - matchRegex: {path: 'spec.api[2].dependsOn.iterator', pattern: 'label1123'}
+      - matchRegex: {path: 'spec.api[2].dependsOn.iterator', pattern: 'kindname'}
+      - matchRegex: {path: 'spec.api[2].dependsOn.iterator', pattern: '\[a-z0-9\]\+'}
+
+  - it: the home action reads no composition
+    template: templates/restaction-home.yaml
+    asserts:
+      - lengthEqual: {path: spec.api, count: 1}
