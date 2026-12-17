@@ -1,0 +1,34 @@
+suite: break-glass values must agree with each other
+templates:
+  - templates/crd.yaml
+tests:
+  - it: refuses to render while the gateway's ServiceAccount is not named
+    asserts:
+      - failedTemplate:
+          errorMessage: "break-glass: pamHop.serviceAccount.name is required (the PAM gateway's ServiceAccount, expected form <gateway release fullname>-pam-hop)"
+
+  - it: refuses a default duration over 4h
+    set:
+      pamHop: {serviceAccount: {name: gw-pam-hop}}
+      defaultDuration: 5h
+    asserts:
+      - failedTemplate:
+          errorMessage: "break-glass: defaultDuration is longer than 4h"
+
+  - it: refuses a default duration under the floor
+    set:
+      pamHop: {serviceAccount: {name: gw-pam-hop}}
+      defaultDuration: 30s
+    asserts:
+      - failedTemplate:
+          errorMessage: "break-glass: defaultDuration is shorter than the shortest grant"
+
+  - it: refuses a scope declared twice
+    set:
+      pamHop: {serviceAccount: {name: gw-pam-hop}}
+      scopes:
+        - {name: a, clusterRole: view}
+        - {name: a, clusterRole: edit}
+    asserts:
+      - failedTemplate:
+          errorMessage: "break-glass: scope \"a\" is declared twice"

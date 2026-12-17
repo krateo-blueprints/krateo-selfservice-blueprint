@@ -89,9 +89,12 @@ highlighted; every caption says the same in words.
 ## RBAC
 
 - The page namespace grants each `readerGroups` entry `get` and `list` of the widgets and of `restactions` there. The
-  groups are the child's `admins` and, when parent SSO is on, the instance's parent-SSO group (the same two the
+  groups are the child's admin groups (platform key `admin-groups`, default `admins`) and, when parent SSO is on, the instance's parent-SSO group (the same two the
   service desk uses). The sidebar discovers the namespaces where the caller may list page roots, so a group with no
   binding never sees the entry.
+  The Role and RoleBinding of a group are named `<group>-read-platform-status-page`. A group containing `/`
+  (a full path such as `/acme/dev`) gets `<sanitised>-<first 8 hex of sha256(group)>` in place of `<group>`; the binding's
+  subject is always the group string as given.
 - The data is the caller's own: snowplow lists compositions and compositiondefinitions as its own account and keeps
   only the objects the caller may `list`. The child's admins are cluster-admin inside the child. A caller with no
   grant gets an empty list, which the page words as "No compositions are readable by you", never as "all Ready".
