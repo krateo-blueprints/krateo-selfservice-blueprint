@@ -28,6 +28,8 @@ declare -A EXPECT_FAIL=(
   # Every identifier (the Secret Manager store and key, the GitHub App and installation IDs, the Secret and store names) has no
   # default, so the render fails naming the first missing one.
   [git-provider-token]="privateKeyStore.name is required"
+  # The PAM gateway's ServiceAccount name has no default: the chart renders no guess (values.yaml).
+  [break-glass]="pamHop.serviceAccount.name is required"
   # A test fixture whose defaults violate its own schema ON PURPOSE (its README); the portal's Register/Validate pages need it.
   [fixture-invalid-defaults]="missing property 'message'"
 )

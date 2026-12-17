@@ -1,0 +1,79 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "title": "Break-glass",
+  "additionalProperties": false,
+  "properties": {
+    "global": {"type": "object", "additionalProperties": true},
+    "adminGroup": {"type": "string", "minLength": 1, "not": {"pattern": "^system:"}},
+    "stepUpGroup": {"type": "string", "minLength": 1, "not": {"pattern": "^system:"}},
+    "defaultDuration": {"type": "string", "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$", "minLength": 2},
+    "scopes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+          "clusterRole": {"type": "string", "minLength": 1},
+          "role": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["namespace", "name"],
+            "properties": {
+              "namespace": {"type": "string", "minLength": 1},
+              "name": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "oneOf": [{"required": ["clusterRole"]}, {"required": ["role"]}]
+      }
+    },
+    "credentialsNamespace": {"type": "string", "minLength": 1},
+    "pamHop": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "serviceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "description": "Required: the render fails while empty. Expected form <gateway release fullname>-pam-hop."},
+            "namespace": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "authn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "serviceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "namespace": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "csrApproverUsers": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "controller": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {"type": "string", "pattern": ":[0-9A-Za-z._-]+$", "not": {"pattern": ":latest$"}},
+        "intervalSeconds": {"type": "integer", "minimum": 2},
+        "resources": {"type": "object"}
+      }
+    },
+    "testing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"allowShortDurations": {"type": "boolean"}}
+    }
+  }
+}

@@ -1,0 +1,29 @@
+suite: break-glass CSR approval policy
+templates:
+  - templates/csr-policy.yaml
+set:
+  pamHop: {serviceAccount: {name: gw-pam-hop}}
+tests:
+  - it: guards the approval subresource of the client signer only
+    asserts:
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [certificatesigningrequests/approval]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [UPDATE]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.matchConditions[0].expression", value: 'object.spec.signerName == "kubernetes.io/kube-apiserver-client"'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+
+  - it: only authn's ServiceAccount approves by default
+    asserts:
+      - equal: {path: "spec.validations[0].expression", value: 'request.userInfo.username in ["system:serviceaccount:krateo-system:authn"]'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: extra approvers and another authn ServiceAccount come from values
+    set:
+      authn: {serviceAccount: {name: a2, namespace: ns2}}
+      csrApproverUsers: [ops-bot]
+    asserts:
+      - equal: {path: "spec.validations[0].expression", value: 'request.userInfo.username in ["system:serviceaccount:ns2:a2","ops-bot"]'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}

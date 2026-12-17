@@ -1,0 +1,97 @@
+{{- /*
+Grant: cluster-scoped. What it asks for (a ClusterRole or a namespaced Role) is cluster-wide in effect, the group the controller binds is
+cluster-wide, and the person is a cluster identity; there is no tenant namespace it could belong to.
+
+What the schema enforces on its own: a DNS-1123 label name of at most 63 characters (it names the group krateo:pam:<grant>, the binding
+and the Secret pam-<grant>), a reason with a non-blank character, the scope enum (the scopes declared in values), a duration of h, m and s of
+at least {{ ternary "10s (the test-only override is ON)" "1m" .Values.testing.allowShortDurations }} and at most 4h, and that spec never changes after create. Status is a SUBRESOURCE: a
+write to the main resource can never touch it. WHO may write which status transition is the admission policy's (grant-policy.yaml).
+*/}}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: grants.breakglass.krateo.io
+spec:
+  group: breakglass.krateo.io
+  scope: Cluster
+  names:
+    kind: Grant
+    listKind: GrantList
+    plural: grants
+    singular: grant
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Requester, type: string, jsonPath: .spec.requester}
+        - {name: Scope, type: string, jsonPath: .spec.scope}
+        - {name: Duration, type: string, jsonPath: .spec.duration}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: ApprovedBy, type: string, jsonPath: .status.approvedBy}
+        - {name: Expires, type: string, jsonPath: .status.expiresAt}
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: A request for time-bound privileged access to the cluster API, presentable only through the PAM gateway, decided by a second person.
+          x-kubernetes-validations:
+            - rule: "self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && self.metadata.name.size() <= 63"
+              message: "a grant's name is a DNS-1123 label of at most 63 characters"
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [requester, reason, scope]
+              x-kubernetes-validations:
+                - rule: "self == oldSelf"
+                  message: "a grant's spec is immutable"
+              properties:
+                requester:
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                  pattern: '^[^\s]+$'
+                  description: The Kubernetes username of the person asking. Must equal the authenticated user filing the grant.
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                  pattern: '\S'
+                  description: Why the access is needed. Required, never blank.
+                scope:
+                  type: string
+                  enum: {{ include "break-glass.scopeNames" . }}
+                  description: One of the scopes declared in the chart values.
+                duration:
+                  type: string
+                  minLength: 2
+                  maxLength: 16
+                  default: {{ .Values.defaultDuration | quote }}
+                  pattern: '^([0-9]+h)?([0-9]+m)?([0-9]+s)?$'
+                  description: A Go duration of h, m and s, from {{ ternary "10s" "1m" .Values.testing.allowShortDurations }} to 4h.
+                  x-kubernetes-validations:
+                    - rule: {{ printf "duration(self) >= duration('%ds') && duration(self) <= duration('4h')" (include "break-glass.minSeconds" . | int) | quote }}
+                      message: {{ printf "a grant lasts from %s to 4h" (ternary "10s" "1m" .Values.testing.allowShortDurations) | quote }}
+            status:
+              type: object
+              description: Written by the platform and by deciders through the status subresource, under the admission policy.
+              properties:
+                phase:
+                  type: string
+                  enum: [Requested, Approved, Active, Expired, Revoked, Denied]
+                approvedBy:
+                  type: string
+                  description: The user who approved, recorded from the approver's own write and checked against the authenticated user.
+                approvedAt:
+                  type: string
+                  description: When the controller activated the grant.
+                expiresAt:
+                  type: string
+                  description: When the binding is removed. Set by the controller on activation.
+                revokedBy:
+                  type: string
+                deniedBy:
+                  type: string
+{{- include "break-glass.validate" . -}}

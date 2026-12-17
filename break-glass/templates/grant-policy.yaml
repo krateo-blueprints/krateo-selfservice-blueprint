@@ -1,0 +1,112 @@
+{{- /*
+WHO MAY DO WHAT TO A GRANT, as a ValidatingAdmissionPolicy (CEL, in the API server: no webhook, nothing to be down, nothing a RBAC
+grant, cluster-admin included, can skip).
+
+Approval is recorded in the grant's STATUS SUBRESOURCE by the approver: they set status.phase=Approved and status.approvedBy=<their own
+username>. Why this and not a separate approval object: a policy sees the grant's own spec.requester (oldObject) on the very write that
+approves it, so "the requester can never approve" and "approvedBy is the authenticated user" are decided in ONE admission step against
+trusted data. A separate GrantApproval object would have to name its grant, and a policy cannot read another object: the requester
+check would move into the controller, after the fact. The status subresource also keeps the approval apart from the spec, which is
+immutable. Revoke and deny are written the same way (revokedBy, deniedBy).
+
+The transitions, by who may write them:
+  create               an admin, filing a grant whose requester is themselves
+  Requested -> Approved   a DIFFERENT admin who also carries the step-up group
+  Requested -> Denied     the same
+  Approved|Active -> Revoked   any admin
+  "" -> Requested, Approved -> Active, Active -> Expired   the controller only
+Every other status write is refused, and so is any change of a field the transition does not own.
+*/}}
+{{- $f := list "approvedBy" "approvedAt" "expiresAt" "revokedBy" "deniedBy" }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-break-glass-grants
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [breakglass.krateo.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [grants, grants/status]
+        scope: Cluster
+  variables:
+    - {name: op, expression: "request.operation"}
+    - {name: user, expression: "request.userInfo.username"}
+    - {name: groups, expression: "has(request.userInfo.groups) ? request.userInfo.groups : []"}
+    - {name: isController, expression: {{ printf `variables.user == "%s"` (include "break-glass.controllerUser" .) | quote }}}
+    - {name: isAdmin, expression: {{ printf `variables.groups.exists(g, g == "%s")` .Values.adminGroup | quote }}}
+    - {name: hasStepUp, expression: {{ printf `variables.groups.exists(g, g == "%s")` .Values.stepUpGroup | quote }}}
+    - {name: requester0, expression: 'variables.op == "UPDATE" ? oldObject.spec.requester : ""'}
+    - {name: raw0, expression: 'variables.op == "UPDATE" ? oldObject.?status.?phase.orValue("") : ""'}
+    - {name: ph0, expression: 'variables.raw0 == "" ? "Requested" : variables.raw0'}
+    - {name: raw1, expression: {{ include "break-glass.newField" "phase" | quote }}}
+{{- range $f }}
+    - {name: n_{{ . }}, expression: {{ include "break-glass.newField" . | quote }}}
+    - {name: o_{{ . }}, expression: {{ include "break-glass.oldField" . | quote }}}
+{{- end }}
+    - {name: isApprove, expression: 'variables.op == "UPDATE" && variables.raw1 == "Approved" && variables.raw0 != "Approved"'}
+    - {name: isDeny, expression: 'variables.op == "UPDATE" && variables.raw1 == "Denied" && variables.raw0 != "Denied"'}
+    - {name: isRevoke, expression: 'variables.op == "UPDATE" && variables.raw1 == "Revoked" && variables.raw0 != "Revoked"'}
+    - {name: isStamp, expression: 'variables.op == "UPDATE" && variables.raw0 == "" && variables.raw1 == "Requested"'}
+    - {name: isActivate, expression: 'variables.op == "UPDATE" && variables.raw1 == "Active" && variables.raw0 != "Active"'}
+    - {name: isExpire, expression: 'variables.op == "UPDATE" && variables.raw1 == "Expired" && variables.raw0 != "Expired"'}
+    - {name: noPhaseChange, expression: 'variables.op == "UPDATE" && variables.raw0 == variables.raw1'}
+    # A write that moves no phase changes no status field either.
+    - name: fieldsSame
+      expression: 'variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_revokedBy == variables.o_revokedBy && variables.n_deniedBy == variables.o_deniedBy'
+  validations:
+    # --- create
+    - expression: 'variables.op != "CREATE" || object.spec.requester == variables.user'
+      message: "spec.requester must be the authenticated user filing the grant"
+    - expression: 'variables.op != "CREATE" || variables.isAdmin'
+      message: {{ printf "only a member of the group %s may file a grant" .Values.adminGroup | quote }}
+    # --- the spec never changes after create (the CRD refuses it too)
+    - expression: 'variables.op == "CREATE" || object.spec == oldObject.spec'
+      message: "a grant's spec is immutable"
+    # --- only the controller sets Active or Expired, and it sets nothing else
+    - expression: '!(variables.isActivate || variables.isExpire) || variables.isController'
+      message: "only the break-glass controller may set a grant's phase to Active or Expired"
+    - expression: '!(variables.op == "UPDATE" && variables.isController) || variables.isStamp || variables.isActivate || variables.isExpire || variables.noPhaseChange'
+      message: "the break-glass controller may only stamp Requested and set Active or Expired"
+    - expression: '!variables.isActivate || (variables.ph0 == "Approved" && variables.n_approvedBy != "" && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt != "" && variables.n_expiresAt != "" && variables.n_revokedBy == variables.o_revokedBy && variables.n_deniedBy == variables.o_deniedBy)'
+      message: "a grant is activated only from Approved, keeps its approver, and carries approvedAt and expiresAt"
+    - expression: '!variables.isExpire || (variables.ph0 == "Active" && variables.fieldsSame)'
+      message: "a grant expires only from Active and no other field changes"
+    - expression: '!variables.isStamp || (variables.fieldsSame && variables.n_approvedBy == "")'
+      message: "the Requested stamp carries no other field"
+    # --- approval
+    - expression: '!variables.isApprove || variables.isAdmin'
+      message: {{ printf "approving needs membership of the group %s" .Values.adminGroup | quote }}
+    - expression: '!variables.isApprove || variables.hasStepUp'
+      message: {{ printf "approving needs the step-up group %s: sign in again with the second factor" .Values.stepUpGroup | quote }}
+    - expression: '!variables.isApprove || variables.user != variables.requester0'
+      message: "a requester can never approve their own grant"
+    - expression: '!variables.isApprove || (variables.ph0 == "Requested" && variables.n_approvedBy == variables.user)'
+      message: "only a Requested grant is approved, and status.approvedBy must be the approver's own username"
+    - expression: '!variables.isApprove || (variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_revokedBy == variables.o_revokedBy && variables.n_deniedBy == variables.o_deniedBy)'
+      message: "an approval sets only phase and approvedBy"
+    # --- denial: the same people as approval
+    - expression: '!variables.isDeny || (variables.isAdmin && variables.hasStepUp && variables.user != variables.requester0)'
+      message: "denying needs the admin group and the step-up group, and is not the requester's"
+    - expression: '!variables.isDeny || (variables.ph0 == "Requested" && variables.n_deniedBy == variables.user && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_revokedBy == variables.o_revokedBy)'
+      message: "only a Requested grant is denied, status.deniedBy must be the decider's own username, and nothing else changes"
+    # --- revoke: any admin, the requester included (taking access away is never the dangerous direction)
+    - expression: '!variables.isRevoke || variables.isAdmin'
+      message: {{ printf "revoking needs membership of the group %s" .Values.adminGroup | quote }}
+    - expression: '!variables.isRevoke || ((variables.ph0 == "Approved" || variables.ph0 == "Active") && variables.n_revokedBy == variables.user && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_deniedBy == variables.o_deniedBy)'
+      message: "only an Approved or Active grant is revoked, status.revokedBy must be the revoker's own username, and nothing else changes"
+    # --- nothing else
+    - expression: 'variables.op == "CREATE" || variables.noPhaseChange || variables.isApprove || variables.isDeny || variables.isRevoke || variables.isStamp || variables.isActivate || variables.isExpire'
+      message: "that status transition is not permitted"
+    - expression: '!variables.noPhaseChange || variables.fieldsSame'
+      message: "a status write that moves no phase changes no field"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-break-glass-grants
+spec:
+  policyName: krateo-break-glass-grants
+  validationActions: [Deny]
