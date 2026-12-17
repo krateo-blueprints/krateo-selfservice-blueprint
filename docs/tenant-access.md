@@ -47,7 +47,7 @@ manages in the tenant namespace:
 - **vclusters** (`composition.krateo.io`) are already readable through the onboarding
   Role.
 - **Secrets are never granted.** A tenant namespace holds the TLS private key, the
-  child cluster credentials and the admin password. Two layers enforce this:
+  child cluster credentials and the admin password (`<instance>-admin-password`). Two layers enforce this:
   - this chart's values schema rejects Secrets and wildcards;
   - the tenant reader guard (a Kyverno ValidatingPolicy in `krateo-capability-roles`)
     denies any role aggregated into the tenant reader that grants Secrets, wildcards,

@@ -57,15 +57,14 @@ Per-tenant seeding rides vcluster's init stage, so nothing here needs a Job:
   (`otel-collector-daemonset`) is demoted to `registerOnly` too — its hostPorts are
   node-global and vcluster schedules child pods onto host nodes where the parent's
   agent already holds them.
-- `spec.experimental.deploy.vcluster.manifests` applies the `krateo-system` namespace
-  and the tenant `admin-password` Secret built from `.Values.childAdmin.password`. The
-  child portal always creates a cluster-admin User named `admin` and **reuses** an
-  existing `admin-password` Secret, so seeding that exact Secret makes the portal's
-  built-in admin the tenant admin. The login username is always `admin`;
-  `childAdmin.username` is retained for records.
-
-Because `.Values.childAdmin` interpolates into an ordinary chart template, the
-per-tenant credential needs no post-provision Job.
+- `spec.experimental.deploy.vcluster.manifests` applies the `krateo-system` namespace.
+  The child portal always creates a cluster-admin User named `admin` and **reuses** an
+  existing `admin-password` Secret, so that exact Secret makes the portal's built-in
+  admin the tenant admin. It is synced into the child from the host Secret
+  `<instance>-admin-password` (`sync.fromHost.secrets`), which External Secrets generates
+  in the tenant's namespace: no value of the chart and no field of the composition holds
+  it ([child-admin-password](./child-admin-password.md)). The login username is always
+  `admin`; `childAdmin.username` is retained for records.
 
 ## The substrate: k3k → vcluster (0.2.0)
 

@@ -17,11 +17,11 @@ metadata:
 spec:
   # Derives the Vcluster CR name and the child release names (DNS-1123, <= 40 chars).
   instanceName: tenant-a
-  # The tenant admin. Portal login is always "admin" with this password; username is
-  # retained for records.
+  # The tenant admin. Portal login is always "admin"; username is retained for records.
+  # There is no password to set: it is generated in the tenant's namespace and synced into the
+  # child (docs/child-admin-password.md), so a composition never holds it.
   childAdmin:
     username: tenant-a
-    password: change-me-please
     displayName: Tenant A Admin
   # The child's control-plane store. A new instance is etcd (sqlite is refused on create). Chosen once, at creation.
   datastore: etcd

@@ -27,12 +27,13 @@ GONE under vcluster's syncer.
 {{- include "selfservice-krateo.applyPlatform" . -}}
 {{/* Parent SSO (gate 1): selfservice-krateo.parentSSO (_helpers.tpl), switched on by the platform
      ConfigMap krateo-system/selfservice-platform, never by the CR. Resolved first: it decides
-     whether the CR carries the child admin's password at all.
+     whether the child admin has a password this chart manages at all.
 
      The child admin rule lives HERE, not in values.schema.json, because a JSON schema cannot
      depend on a lookup:
-       - parent SSO off: childAdmin.username and childAdmin.password are required, with the same
-         errors as before parent SSO existed. The password seeds the child portal's built-in admin.
+       - parent SSO off: childAdmin.username is required. The password is NOT an input any more: it is generated in the
+         tenant's host namespace and synced into the child (templates/_child-admin.tpl, docs/child-admin-password.md). The
+         deprecated childAdmin.password of an existing CR is read once, to carry it over, and is never rendered.
        - parent SSO on: the child admin signs in through the parent Keycloak (members of the
          instance's group). childAdmin may be omitted, and a password in it is refused: a
          password lying in the CR spec, readable by anything that reads the CR, is exactly what
@@ -42,14 +43,14 @@ GONE under vcluster's syncer.
 {{- $parentSSO := include "selfservice-krateo.parentSSO" . | fromYaml -}}
 {{- $childAdmin := .Values.childAdmin | default dict -}}
 {{- $childUser := $childAdmin.username | default "" -}}
-{{- $childPass := "" -}}
+{{- $adminPw := dict -}}
 {{- if $parentSSO -}}
 {{-   if $childAdmin.password -}}
 {{-     fail (printf "childAdmin.password must not be set: parent SSO is on, so the child admin signs in through the parent Keycloak (group %s), and the child generates its own break-glass admin password inside the child. Remove childAdmin.password from the SelfserviceKrateo." $parentSSO.group) -}}
 {{-   end -}}
 {{- else -}}
 {{-   $childUser = required "childAdmin.username is required" $childAdmin.username -}}
-{{-   $childPass = required "childAdmin.password is required" $childAdmin.password -}}
+{{-   $adminPw = include "selfservice-krateo.childAdminPassword" . | fromJson -}}
 {{- end -}}
 {{- $ck := .Values.childKrateo -}}
 {{- $childNs := $ck.namespace -}}
@@ -644,9 +645,10 @@ data:
 {{/* Raw manifests applied INSIDE the virtual cluster: the krateo-system namespace
      and the tenant-admin credential. The child portal (portal chart rbac.admin-rbac)
      always creates a cluster-admin User named "admin" and REUSES an existing
-     "admin-password" Secret (Helm lookup) rather than generating a random one, so
-     seeding that exact Secret with the operator-supplied childAdmin.password makes
-     the portal's built-in admin THE tenant admin. The login USERNAME is always
+     "admin-password" Secret (Helm lookup) rather than generating a random one. With parent SSO off that
+     Secret is the host Secret <cluster>-admin-password, synced into the child (templates/child-admin-password.yaml,
+     docs/child-admin-password.md), so the portal's built-in admin is THE tenant admin with a password
+     no CR, value or ConfigMap holds. The login USERNAME is always
      "admin" (portal-hardcoded); childAdmin.username is retained for records.
 
      Parent SSO on: the blueprint seeds NO admin-password Secret. The tenant signs in through the
@@ -673,21 +675,9 @@ metadata:
      from the live object, which this manifest updates before any helm[] entry runs. */}}
 {{- $checksNs := "krateo-incident-checks" -}}
 {{- $manifests = printf "%s---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  annotations:\n    helm.sh/resource-policy: keep\n" $manifests $checksNs -}}
-{{- if not $parentSSO -}}
-{{-   $manifests = printf `%s---
-apiVersion: v1
-kind: Secret
-type: kubernetes.io/basic-auth
-metadata:
-  name: admin-password
-  namespace: %s
-  labels:
-    krateo.io/initial-user: "true"
-stringData:
-  password: %q
-`
-  $manifests $childNs $childPass -}}
-{{- end -}}
+{{/* The child admin's admin-password Secret is NOT seeded here: with parent SSO off it is synced from the host Secret
+     $adminPw.name (sync.fromHost.secrets.mappings.byName, below), so the password never enters the Vcluster spec, which vcluster
+     also stores as the child's last-applied init manifests. */}}
 {{/* The child's tenant-trial ConfigMap: ONLY the facts that never change after creation (the trial's end and the plan).
      It is part of the vcluster init manifests, which the vcluster chart hashes into vClusterConfigHash, so nothing
      read from runtime state may be written here: the LLM credit state (llm-credit-state, rewritten by the
@@ -867,13 +857,14 @@ adminTokenSecret:
      read-only; the mapping names one object, so nothing else in the host namespace is exposed.
      loft/vcluster 0.36 sync.fromHost.secrets (values.schema.json: EnableSwitchWithResourcesMappings,
      FromHostMappings.byName "/my-object": "ns/my-object"). Own-namespace mappings need no extra RBAC. */}}
-{{- if or $pullToken $gitStore $coreAgents -}}
+{{- if or $pullToken $gitStore $coreAgents $adminPw.name -}}
 {{-   $sync := $spec.sync | default dict -}}
 {{-   $fromHost := $sync.fromHost | default dict -}}
 {{-   $byName := dict -}}
 {{-   if $pullToken -}}{{- $_ := set $byName (printf "/%s" $pullHostSecret) (printf "%s/%s" $childNs $pullSecret) -}}{{- end -}}
 {{-   if $gitStore -}}{{- $_ := set $byName (printf "/%s" $gitHostSecret) (printf "%s/%s" $childNs $gitChildSecret) -}}{{- end -}}
 {{-   if $coreAgents -}}{{- $_ := set $byName (printf "/%s" $keyHostSecret) (printf "%s/%s" $childNs $keySecret) -}}{{- end -}}
+{{-   if $adminPw.name -}}{{- $_ := set $byName (printf "/%s" $adminPw.name) (printf "%s/admin-password" $childNs) -}}{{- end -}}
 {{-   $_ := set $fromHost "secrets" (dict "enabled" true "mappings" (dict "byName" $byName)) -}}
 {{-   $_ := set $sync "fromHost" $fromHost -}}
 {{-   $_ := set $spec "sync" $sync -}}

@@ -32,9 +32,9 @@ This blueprint is a Krateo composition. core-provider derives its CRD from
 | field | type | required | description |
 |---|---|---|---|
 | `instanceName` | string | yes | Name of this self-service Krateo instance; derives the `Vcluster` CR name and the child release names. |
-| `childAdmin` | object | yes, unless parent SSO is on | The tenant administrator seeded into the child (`additionalProperties: false`). |
+| `childAdmin` | object | yes, unless parent SSO is on | The tenant administrator of the child (`additionalProperties: false`). A CEL rule refuses `childAdmin.password`. |
 | `childAdmin.username` | string | yes, unless parent SSO is on | Login username, retained for records (portal login is always `admin`). |
-| `childAdmin.password` | string | yes, unless parent SSO is on; then refused | Login password; seeded into the child `admin-password` Secret. |
+| `childAdmin.password` | string | no: deprecated, refused | Refused on a new composition (`childAdmin.password is no longer accepted`). A composition that already carries it keeps working while `childAdmin` is unchanged; the value is read once to carry the password over and is never rendered. The password is generated, see [child-admin-password](./child-admin-password.md). |
 | `childAdmin.displayName` | string | no | Human-friendly name (defaults to the username). |
 | `datastore` | string (`etcd`; `sqlite` only on an existing instance) | on create only | Where the child's control plane keeps its data. A create accepts `etcd` only; changing, adding or removing it later is refused. An instance that already has `sqlite`, or none (older than the field, it runs on SQLite), keeps working and can be updated. |
 | `openstackScope` | string enum(`identity`,`full`) | no (`identity`) | Default OpenStack scope offered to the child admin. |
@@ -65,7 +65,6 @@ spec:
   instanceName: tenant-a
   childAdmin:
     username: tenant-a
-    password: <redacted>
   datastore: etcd
   openstackScope: identity
 ```
@@ -106,8 +105,9 @@ the static vcluster values:
   just the single `installer` entry. Each entry is `{chart:{name,repo,version},
   release:{name,namespace}, values, timeout}`.
 - `spec.experimental.deploy.vcluster.manifests` — a raw manifest string applied inside
-  the child: the `krateo-system` Namespace and the tenant `admin-password` Secret
-  (`type: kubernetes.io/basic-auth`, labelled `krateo.io/initial-user: "true"`).
+  the child: the `krateo-system` Namespace. The tenant `admin-password` Secret is not in it: it is the
+  host Secret `<instance>-admin-password`, synced into the child by `sync.fromHost.secrets`
+  ([child-admin-password](./child-admin-password.md)).
 
 When SSO federation is active the chart also emits a host-namespace `auth-config`
 ConfigMap (the child apiserver's `AuthenticationConfiguration`), mounted onto the

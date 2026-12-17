@@ -20,7 +20,7 @@ curl -fsSL "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/
 tar -xzf "$tmp/installer.tgz" -C "$tmp/installer"
 schema="$tmp/installer/installer/values.schema.json"
 
-base=(--set instanceName=ci --set childAdmin.username=ci-admin --set childAdmin.password=render-only-placeholder)
+base=(--set instanceName=ci --set childAdmin.username=ci-admin)
 # render NAME [profile args ...] [-- chart args ...]: the profile args are --set on child-platform-profile (a platform-wide
 # key), the chart args --set on the blueprint (a tenant key).
 render() {

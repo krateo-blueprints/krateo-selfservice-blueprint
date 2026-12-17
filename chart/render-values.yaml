@@ -10,7 +10,6 @@ renderPreview: true
 instanceName: render-preview
 childAdmin:
   username: render-preview
-  password: preview-not-a-secret
 childKrateo:
   agents:
     enabled: true
