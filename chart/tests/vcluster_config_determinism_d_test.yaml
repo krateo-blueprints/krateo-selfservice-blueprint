@@ -1,0 +1,68 @@
+# Determinism of the vcluster config, side d (see hack/vcluster-config-determinism.sh). Side d differs from side a ONLY in the tenant's plan: the admin's
+# tenant-plans entry moves the tenant from trial to standard, which removes the trial deadline altogether. The Vcluster spec must stay
+# byte-identical to side a.
+# Sides a and b differ ONLY in what the faked cluster holds that is runtime state: the trial-reaper's llm-credit-state and an unrelated
+# StatefulSet. Everything the vcluster config may depend on (spec, profile, platform settings, the tenant's namespace, the client key
+# Secret) is identical. The Vcluster spec, which is what the vcluster chart hashes into vClusterConfigHash, is snapshotted; the script
+# fails unless the two snapshots are byte-identical.
+suite: vcluster config determinism (d)
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+  upgrade: true
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        agents-enabled: "true"
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial, trial-duration-hours: "48"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+        labels: {krateo.io/tenant-user: alice}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: acme-llm-client, namespace: tenant-acme}
+      data: {apiKey: c3RhYmxlLWNsaWVudC1rZXktMDEyMzQ1Njc4OQ==}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: llm-credit-state, namespace: krateo-system}
+      data:
+        tenant-acme: '{"plan":"trial","state":"active","spentUsd":1.2,"allowanceUsd":7.5,"windowEnd":null}'
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-plans, namespace: krateo-system}
+      data: {tenant-acme: standard}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+tests:
+  - it: the Vcluster spec
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchSnapshot: {path: spec}
+  - it: the standard plan has no trial ConfigMap (so the comparison is not vacuous)
+    asserts:
+      - containsDocument: {kind: ConfigMap, apiVersion: v1, name: acme-trial-info, namespace: tenant-acme}
+        not: true
