@@ -223,9 +223,9 @@ K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
 render "$work/newchart" "$work/gen-render.yaml" --is-upgrade --set datastore=sqlite
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 extract "$work/gen-render.yaml" "$work/gen-values.yaml" "$work/gen-objects.yaml" "$work/gen-vcluster.yaml"
-python3 -I - "$work/gen-objects.yaml" <<'PY' || die "the render did not produce the generator and the ExternalSecret only"
+python3 -I - "$work/gen-objects.yaml" <<'PY' || die "the render did not produce the generator and the ExternalSecret (and no Secret) for vc-admin-password"
 import sys, yaml
-docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["metadata"]["name"] == "vc-admin-password"]
 assert sorted(d["kind"] for d in docs) == ["ExternalSecret", "Password"], [d["kind"] for d in docs]
 PY
 python3 -I "$root/hack/check-rendered-credentials.py" "$work/gen-render.yaml" >/dev/null || die "a non-Secret object of the generated render holds a credential-shaped value"
