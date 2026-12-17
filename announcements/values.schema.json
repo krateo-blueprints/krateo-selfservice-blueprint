@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {"type": "object", "additionalProperties": true},
+    "platformNamespace": {
+      "type": "string",
+      "default": "krateo-system",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 63,
+      "description": "The namespace whose Announcements apply to everyone. The RESTActions and the platform Role live here."
+    },
+    "readerGroups": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1, "not": {"enum": ["*"]}},
+      "description": "Groups that may read Announcements in the platform namespace and call the RESTActions."
+    },
+    "adminGroups": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1, "not": {"enum": ["*", "system:authenticated", "system:unauthenticated"]}},
+      "description": "Groups that may create, update, patch and delete Announcements in any namespace."
+    },
+    "tenantCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "aggregateTo": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+          "description": "Aggregating roles the tenant read ClusterRole joins. Empty renders no such ClusterRole."
+        }
+      }
+    },
+    "maxItems": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 50,
+      "description": "The most items one RESTAction returns."
+    }
+  }
+}
