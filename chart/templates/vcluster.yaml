@@ -595,6 +595,16 @@ openstack:
 {{-   if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}
 {{-     $ssoValues = printf "%sgroupsFullPath: true\n" $ssoValues -}}
 {{-   end -}}
+{{/*  groups-dual-form (platform key): the step-up admin group is a membership CHECK, so during the move between bare and full-path
+      groups it is passed as the list [<group>, /<group>] (mfa.adminGroups; the single adminGroup above stays, as the alias the
+      federation chart's earlier versions read). Off (default) => nothing added, the values are byte-identical. A group that is
+      already a path is not prefixed twice. */}}
+{{-   if eq (include "selfservice-krateo.groupsDualForm" .) "true" -}}
+{{-     $dual := list $mfaGroup -}}
+{{-     if hasPrefix "/" $mfaGroup -}}{{- $dual = list (trimPrefix "/" $mfaGroup) $mfaGroup -}}{{- else -}}{{- $dual = list $mfaGroup (printf "/%s" $mfaGroup) -}}{{- end -}}
+{{-     $line := printf "  adminGroup: %s\n" ($mfaGroup | quote) -}}
+{{-     $ssoValues = replace $line (printf "%s  adminGroups: %s\n" $line ($dual | toJson)) $ssoValues -}}
+{{-   end -}}
 {{/*   The AuthenticationConfiguration the child apiserver mounts at
        /etc/krateo/auth-config.yaml. issuer is byte-identical to the child Keycloak
        realm issuer (matches child-sso-federation's OIDCConfig + Keystone RP).
