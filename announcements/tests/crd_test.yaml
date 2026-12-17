@@ -1,0 +1,54 @@
+suite: the Announcement CRD
+templates:
+  - templates/crd.yaml
+tests:
+  - it: is the namespaced Announcement kind in selfservice.krateo.io, one served and stored version
+    asserts:
+      - isKind: {of: CustomResourceDefinition}
+      - equal: {path: metadata.name, value: announcements.selfservice.krateo.io}
+      - equal: {path: spec.group, value: selfservice.krateo.io}
+      - equal: {path: spec.scope, value: Namespaced}
+      - equal: {path: spec.names.kind, value: Announcement}
+      - lengthEqual: {path: spec.versions, count: 1}
+      - equal: {path: 'spec.versions[0].name', value: v1alpha1}
+      - equal: {path: 'spec.versions[0].served', value: true}
+      - equal: {path: 'spec.versions[0].storage', value: true}
+
+  - it: requires severity, title, text, startsAt and endsAt
+    asserts:
+      - equal:
+          path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.required'
+          value: [severity, title, text, startsAt, endsAt]
+
+  - it: limits severity to info, warning, error
+    asserts:
+      - equal:
+          path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.severity.enum'
+          value: [info, warning, error]
+
+  - it: refuses an empty or blank title
+    asserts:
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.title.minLength', value: 1}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.title.pattern', value: '\S'}
+
+  - it: orders the two times with a CEL rule on spec
+    asserts:
+      - equal:
+          path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].rule'
+          value: timestamp(self.endsAt) > timestamp(self.startsAt)
+
+  - it: has no schema default on any spec field, and its one CEL rule does not use has()
+    asserts:
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.default'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.severity.default'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.blueprint.default'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.key.default'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.params.default'}
+      - lengthEqual: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations', count: 1}
+      - notMatchRegex: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].rule', pattern: 'has\('}
+
+  - it: is structural, with a typed additionalProperties for params and no patternProperties
+    asserts:
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.patternProperties'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.params.patternProperties'}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.params.additionalProperties.type', value: string}

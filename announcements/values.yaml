@@ -1,0 +1,23 @@
+# The platform namespace: an Announcement here applies to everyone who may read it; an Announcement in any other
+# namespace applies to the tenant that owns that namespace. The RESTActions and the platform Role are created here too.
+platformNamespace: krateo-system
+
+# Groups that may read (get, list, watch) Announcements in the platform namespace, and call the two RESTActions.
+# system:authenticated is every signed-in user, tenants included.
+readerGroups:
+  - system:authenticated
+
+# Groups that may create, update, patch and delete Announcements in any namespace (the platform namespace and every
+# tenant namespace). Bound with one ClusterRoleBinding: admins already hold cluster-scoped grants.
+adminGroups:
+  - admins
+
+# How a tenant reads Announcements in its OWN namespace. The chart renders one ClusterRole that is never bound; it joins
+# these aggregating roles (rbac.krateo.io/aggregate-to-<role>), as tenant-access does, and a tenant gets it only through
+# the RoleBinding that krateo-capability-roles generates in that tenant's namespace. Empty renders no such ClusterRole.
+tenantCapability:
+  aggregateTo:
+    - tenant-reader
+
+# The most items one RESTAction returns.
+maxItems: 50

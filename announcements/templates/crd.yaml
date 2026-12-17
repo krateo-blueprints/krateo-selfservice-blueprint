@@ -1,0 +1,88 @@
+{{- /*
+The Announcement kind. It lives in templates/ (not crds/) so that an upgrade of the chart updates the schema.
+
+SCOPE IS THE NAMESPACE, not a field: an Announcement in the platform namespace (values.platformNamespace) is the whole
+platform's; one in a tenant namespace is that tenant's. spec.blueprint, when set, narrows either to one service (one
+blueprint name); the RESTActions select on it, so no label is needed.
+
+The schema is structural and plain: no patternProperties, and no default on any field that a rule inspects with has()
+(a defaulted field is always present, so a !has() rule on it can never hold). Nothing here has a default.
+Timestamps are RFC 3339 in UTC with a trailing Z, which keeps the RESTAction's string handling exact; the CEL rule uses the
+API server's own timestamp().
+*/}}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: announcements.selfservice.krateo.io
+spec:
+  group: selfservice.krateo.io
+  scope: Namespaced
+  names:
+    kind: Announcement
+    listKind: AnnouncementList
+    plural: announcements
+    singular: announcement
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: Severity, type: string, jsonPath: .spec.severity}
+        - {name: Blueprint, type: string, jsonPath: .spec.blueprint}
+        - {name: Starts, type: string, jsonPath: .spec.startsAt}
+        - {name: Ends, type: string, jsonPath: .spec.endsAt}
+        - {name: Title, type: string, jsonPath: .spec.title}
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: A notice shown to users on the portal home page and on the page of the service it concerns.
+          required: [spec]
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            spec:
+              type: object
+              required: [severity, title, text, startsAt, endsAt]
+              x-kubernetes-validations:
+                - rule: timestamp(self.endsAt) > timestamp(self.startsAt)
+                  message: endsAt must be after startsAt
+              properties:
+                severity:
+                  type: string
+                  enum: [info, warning, error]
+                  description: How the notice is styled.
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  pattern: '\S'
+                  description: One line, not blank.
+                text:
+                  type: string
+                  maxLength: 4000
+                  description: The body of the notice.
+                startsAt:
+                  type: string
+                  pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
+                  description: RFC 3339, UTC (trailing Z). The notice is shown from this instant.
+                endsAt:
+                  type: string
+                  pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
+                  description: RFC 3339, UTC (trailing Z). The notice is no longer shown from this instant. Must be after startsAt.
+                blueprint:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                  description: The name of one blueprint. When set, the notice concerns that service only and is shown on its page, not on the home page.
+                key:
+                  type: string
+                  maxLength: 128
+                  description: Optional translation key the portal may use instead of title and text.
+                params:
+                  type: object
+                  maxProperties: 16
+                  additionalProperties:
+                    type: string
+                    maxLength: 256
+                  description: Optional values for the translation key.

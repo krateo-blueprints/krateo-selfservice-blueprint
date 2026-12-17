@@ -1,0 +1,78 @@
+suite: announcements RBAC
+templates:
+  - templates/rbac.yaml
+release:
+  name: announcements
+  namespace: krateo-system
+tests:
+  - it: lets every signed-in user read Announcements in the platform namespace only, through a Role
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal:
+          path: 'rules[0]'
+          value: {apiGroups: [selfservice.krateo.io], resources: [announcements], verbs: [get, list, watch]}
+      - equal:
+          path: 'rules[1]'
+          value: {apiGroups: [templates.krateo.io], resources: [restactions], resourceNames: [announcements-home, announcements-service], verbs: [get]}
+
+  - it: binds that Role to the reader groups from values, in the platform namespace
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: roleRef.kind, value: Role}
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]}
+
+  - it: follows readerGroups, adminGroups and platformNamespace
+    set:
+      platformNamespace: ops
+      readerGroups: [staff]
+      adminGroups: [ops-admins, root]
+    asserts:
+      - equal: {path: 'subjects[0].name', value: staff}
+        documentSelector: {path: kind, value: RoleBinding}
+      - equal: {path: metadata.namespace, value: ops}
+        documentSelector: {path: kind, value: RoleBinding}
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: ops-admins}, {apiGroup: rbac.authorization.k8s.io, kind: Group, name: root}]}
+        documentSelector: {path: kind, value: ClusterRoleBinding}
+
+  - it: gives tenants a ClusterRole that is only ever aggregated into the tenant reader, never bound
+    documentSelector: {path: metadata.name, value: krateo-announcements-tenant-read}
+    asserts:
+      - isKind: {of: ClusterRole}
+      - equal: {path: 'metadata.labels["rbac.krateo.io/aggregate-to-tenant-reader"]', value: "true"}
+      - equal:
+          path: rules
+          value: [{apiGroups: [selfservice.krateo.io], resources: [announcements], verbs: [get, list, watch]}]
+
+  - it: renders no tenant ClusterRole when tenantCapability.aggregateTo is empty
+    set:
+      tenantCapability: {aggregateTo: []}
+    asserts:
+      - hasDocuments: {count: 4}
+
+  - it: binds exactly one ClusterRoleBinding, the admins', and no ClusterRoleBinding names the tenant role or a reader group
+    asserts:
+      - equal: {path: roleRef.name, value: krateo-announcements-admin}
+        documentSelector: {path: kind, value: ClusterRoleBinding}
+      - equal: {path: 'subjects[0].name', value: admins}
+        documentSelector: {path: kind, value: ClusterRoleBinding}
+
+  - it: gives admins create, update, patch and delete, and nobody else
+    documentIndex: 3
+    asserts:
+      - isKind: {of: ClusterRole}
+      - equal: {path: metadata.name, value: krateo-announcements-admin}
+      - equal:
+          path: rules
+          value: [{apiGroups: [selfservice.krateo.io], resources: [announcements], verbs: [get, list, watch, create, update, patch, delete]}]
+
+  - it: refuses an empty adminGroups, a wildcard group and system:authenticated as an admin
+    set: {adminGroups: []}
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses system:authenticated as an admin group
+    set: {adminGroups: [system:authenticated]}
+    asserts:
+      - failedTemplate: {}

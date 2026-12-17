@@ -1,0 +1,29 @@
+{{- /*
+announcements-service: the notices for one service's page. Takes the request extra `blueprint` (the blueprint's name, as
+`/call?...&extras={"blueprint":"<name>"}`) and returns what the home page shows (platform-wide and the caller's tenant's) plus
+the service-scoped notices whose spec.blueprint equals it. With no blueprint it returns the same as announcements-home.
+
+The blueprint is matched by exact string equality in the filter, never spliced into a path, so no value of it can change which
+objects are read. Same list, same per-item RBAC filter and same output shape as announcements-home.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: announcements-service
+  namespace: {{ .Values.platformNamespace }}
+spec:
+  api:
+    - name: announcements
+      path: /apis/selfservice.krateo.io/v1alpha1/announcements
+      verb: GET
+      userAccessFilter:
+        verb: get
+        group: selfservice.krateo.io
+        resource: announcements
+        namespaceFrom: .metadata.namespace
+      filter: |
+        {{- include "announcements.stageFilter" . | nindent 8 }}
+      continueOnError: true
+      errorKey: announcementsError
+  filter: |
+    {{- include "announcements.finalFilter" (dict "select" "(bp == \"\" or bp == $bp)" "max" .Values.maxItems "platform" .Values.platformNamespace) | nindent 4 }}
