@@ -316,6 +316,7 @@ jobs:
           helm unittest child-platform-status
           helm unittest child-parent-sso
           helm unittest trial-reaper
+          helm unittest announcements
 
       # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
       # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
@@ -324,6 +325,10 @@ jobs:
       # Authoritative. composition-images' jq filter, rendered, against fixture pod lists: sorted, de-duplicated, bounded.
       - name: composition-images filter tests
         run: bash composition-images/tests/filters.sh
+      # Authoritative. announcements' two RESTAction filters, rendered, against announcement lists built from the current time:
+      # only items active now, none service-scoped on the home list, the requested blueprint's on the service list, stable order, bounded.
+      - name: announcements filter tests
+        run: bash announcements/tests/filters.sh
       # Authoritative. child-platform-status' two jq filters, rendered, against fixture composition lists: the installer's
       # version and Ready, the counts and the not-Ready list, sorted, bounded, the same for the same input in any order.
       - name: child-platform-status filter tests
