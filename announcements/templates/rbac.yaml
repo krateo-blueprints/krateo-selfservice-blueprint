@@ -1,0 +1,89 @@
+{{- /*
+WHO MAY DO WHAT.
+
+  read, platform namespace   every group in readerGroups (default system:authenticated): get, list, watch Announcements in the
+                             platform namespace only, plus get on the two RESTActions that serve them (snowplow's /call needs it).
+                             A Role and RoleBinding, so the grant stops at that namespace.
+  read, own tenant namespace the ClusterRole krateo-announcements-tenant-read below is NEVER bound by this chart. It joins the
+                             tenant reader (the tenant-access convention), and a tenant holds it only through the namespaced
+                             RoleBinding krateo-capability-roles generates in the tenant's own namespace. No ClusterRoleBinding
+                             names a tenant, and no ClusterRole grants a tenant cluster-wide read.
+  write                      adminGroups: create, update, patch, delete (and read) Announcements in every namespace. Admins already
+                             hold cluster-scoped grants, so this is one ClusterRoleBinding.
+
+No Secrets, no wildcard, no verb a tenant could use to write.
+*/}}
+{{- $ns := .Values.platformNamespace }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-announcements-read
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [selfservice.krateo.io]
+    resources: [announcements]
+    verbs: [get, list, watch]
+  - apiGroups: [templates.krateo.io]
+    resources: [restactions]
+    resourceNames: [announcements-home, announcements-service]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-announcements-read
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-announcements-read
+subjects:
+  {{- range .Values.readerGroups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- if .Values.tenantCapability.aggregateTo }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-announcements-tenant-read
+  labels:
+    krateo.io/capability: "true"
+    krateo.io/capability-id: announcements-read
+    {{- range .Values.tenantCapability.aggregateTo }}
+    rbac.krateo.io/aggregate-to-{{ . }}: "true"
+    {{- end }}
+  annotations:
+    krateo.io/title: Read announcements
+    krateo.io/enforcement: rbac
+rules:
+  - apiGroups: [selfservice.krateo.io]
+    resources: [announcements]
+    verbs: [get, list, watch]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-announcements-admin
+rules:
+  - apiGroups: [selfservice.krateo.io]
+    resources: [announcements]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: krateo-announcements-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: krateo-announcements-admin
+subjects:
+  {{- range .Values.adminGroups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}

@@ -56,7 +56,7 @@ cp -R "$here/chart" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"; rm -f "$work/chart/Chart.yaml.bak"
 # The platform-wide settings are the ChildPlatformProfile's (a lookup, empty in `helm template`): stub the default profile.
 bash "$here/hack/profile-shim.sh" "$work/chart"
-base=(--set instanceName=acme --set childAdmin.username=a --set childAdmin.password=render-only
+base=(--set instanceName=acme --set childAdmin.username=a
       --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only)
 helm template acme "$work/chart" "${base[@]}" > "$work/off.yaml"
 helm template acme "$work/chart" "${base[@]}" --set childKrateo.serviceDesk.enabled=true \
@@ -106,7 +106,7 @@ echo "installer $iver installs for serviceDesk: external-secrets $ieso_ver from 
 check "the installer's ESO release has the chart's ESO release name" "external-secrets" "$eso_rel"
 check "and the same namespace as the child installer's krateo namespace" "krateo-system" "$eso_ns"
 
-kind create cluster --name "$cluster" --kubeconfig "$kc" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 120s >/dev/null
+kind create cluster --name "$cluster" --kubeconfig "$kc" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --wait 120s >/dev/null
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 crd_versions() { K get crd "$1" -o json | jq -r '[.spec.versions[] | select(.served) | .name] | sort | join(",")'; }
 
@@ -147,7 +147,7 @@ spec:
     spec:
       containers:
         - name: mock
-          image: python:3.13-alpine
+          image: mirror.gcr.io/library/python:3.13-alpine@sha256:8451adc2cf05f2fb0c76ef80e3a9f9b6866b1d20137f6d39e9dc955c41cb7f56
           command: [python, -u, /mock/mock.py]
           ports: [{containerPort: 8080}]
           volumeMounts: [{name: mock, mountPath: /mock}]

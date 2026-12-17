@@ -1,0 +1,45 @@
+# FROZEN copy of the guard exactly as origin/main had it before it was scoped at admission time (policy + binding, copied verbatim
+# from tenant-placement/templates/policies.yaml, which had no Helm directives in this part). It is the planted control of
+# hack/kind-trusted-tenant-nodes.sh: the SAME cases are run against it and must decide identically, but the guard must be EVALUATED for
+# non-tenant pods, which it no longer is. Do not edit.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-trusted-tenant-guard
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  failurePolicy: Fail
+  # No matchConditions: params and namespaceObject are NOT in scope there (only object, oldObject,
+  # request, authorizer), so the tenant-originated test — which needs namespaceObject — is a
+  # variable, and an undeclared-variable reference under failurePolicy Fail would deny every pod.
+  variables:
+    - name: isTenant
+      expression: >-
+        (has(object.metadata.labels) && "vcluster.loft.sh/managed-by" in object.metadata.labels)
+        || request.namespace.startsWith("tenant-")
+        || (namespaceObject != null && has(namespaceObject.metadata.labels)
+            && "krateo.io/tenant" in namespaceObject.metadata.labels
+            && namespaceObject.metadata.labels["krateo.io/tenant"] == "true")
+    - name: tolerations
+      expression: "has(object.spec.tolerations) ? object.spec.tolerations : []"
+  validations:
+    - expression: >-
+        !variables.isTenant
+        || variables.tolerations.all(x,
+             !(has(x.operator) && x.operator == "Exists" && (!has(x.key) || x.key == ""))
+             && !(has(x.key) && x.key == "krateo.io/trusted-tenant"
+                  && (!has(x.value) || x.value != request.namespace)))
+      message: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-trusted-tenant-guard
+spec:
+  policyName: krateo-trusted-tenant-guard
+  validationActions: ["Deny"]

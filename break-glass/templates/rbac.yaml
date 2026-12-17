@@ -1,0 +1,105 @@
+{{- /*
+Who may do what. NO privileged ClusterRole is bound to a person or a group by this chart: privileged access exists only while a grant
+is Active, through the group krateo:pam:<grant> the CONTROLLER binds. What the admin group gets here is the right to write grants;
+which writes are valid is the admission policy's (grant-policy.yaml).
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-break-glass-grants
+rules:
+  - apiGroups: [breakglass.krateo.io]
+    resources: [grants]
+    verbs: [create, get, list, watch]
+  # Approve, deny and revoke are writes to the status subresource, by an admin; the policy checks who and what.
+  - apiGroups: [breakglass.krateo.io]
+    resources: [grants/status]
+    verbs: [get, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: krateo-break-glass-grants
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: krateo-break-glass-grants
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ .Values.adminGroup | quote }}
+---
+{{- /*
+The controller. It binds a role it does not hold through `bind` on exactly the declared scopes, creates and deletes the bindings, writes
+grant status, and deletes the gateway's Secrets. It cannot read a Secret.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-break-glass-controller
+rules:
+  - apiGroups: [breakglass.krateo.io]
+    resources: [grants]
+    verbs: [get, list, watch]
+  - apiGroups: [breakglass.krateo.io]
+    resources: [grants/status]
+    verbs: [get, update, patch]
+{{- $cr := list }}{{- range .Values.scopes }}{{- if .clusterRole }}{{- $cr = append $cr .clusterRole }}{{- end }}{{- end }}
+{{- if $cr }}
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterrolebindings]
+    verbs: [get, create, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: {{ $cr | uniq | toJson }}
+    verbs: [bind]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: krateo-break-glass-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: krateo-break-glass-controller
+subjects:
+  - kind: ServiceAccount
+    name: break-glass-controller
+    namespace: {{ .Release.Namespace }}
+{{- /* One Role per namespace a Role-scope names: bindings there, and `bind` on those Roles. */}}
+{{- $byNs := dict }}
+{{- range .Values.scopes }}{{- if .role }}
+{{- $cur := get $byNs .role.namespace | default (list) }}
+{{- $_ := set $byNs .role.namespace (append $cur .role.name) }}
+{{- end }}{{- end }}
+{{- range $ns, $roles := $byNs }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-break-glass-controller
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, create, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles]
+    resourceNames: {{ $roles | uniq | toJson }}
+    verbs: [bind]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-break-glass-controller
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-break-glass-controller
+subjects:
+  - kind: ServiceAccount
+    name: break-glass-controller
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

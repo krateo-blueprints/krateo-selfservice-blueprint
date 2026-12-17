@@ -27,12 +27,13 @@ GONE under vcluster's syncer.
 {{- include "selfservice-krateo.applyPlatform" . -}}
 {{/* Parent SSO (gate 1): selfservice-krateo.parentSSO (_helpers.tpl), switched on by the platform
      ConfigMap krateo-system/selfservice-platform, never by the CR. Resolved first: it decides
-     whether the CR carries the child admin's password at all.
+     whether the child admin has a password this chart manages at all.
 
      The child admin rule lives HERE, not in values.schema.json, because a JSON schema cannot
      depend on a lookup:
-       - parent SSO off: childAdmin.username and childAdmin.password are required, with the same
-         errors as before parent SSO existed. The password seeds the child portal's built-in admin.
+       - parent SSO off: childAdmin.username is required. The password is NOT an input any more: it is generated in the
+         tenant's host namespace and synced into the child (templates/_child-admin.tpl, docs/child-admin-password.md). The
+         deprecated childAdmin.password of an existing CR is read once, to carry it over, and is never rendered.
        - parent SSO on: the child admin signs in through the parent Keycloak (members of the
          instance's group). childAdmin may be omitted, and a password in it is refused: a
          password lying in the CR spec, readable by anything that reads the CR, is exactly what
@@ -42,14 +43,14 @@ GONE under vcluster's syncer.
 {{- $parentSSO := include "selfservice-krateo.parentSSO" . | fromYaml -}}
 {{- $childAdmin := .Values.childAdmin | default dict -}}
 {{- $childUser := $childAdmin.username | default "" -}}
-{{- $childPass := "" -}}
+{{- $adminPw := dict -}}
 {{- if $parentSSO -}}
 {{-   if $childAdmin.password -}}
 {{-     fail (printf "childAdmin.password must not be set: parent SSO is on, so the child admin signs in through the parent Keycloak (group %s), and the child generates its own break-glass admin password inside the child. Remove childAdmin.password from the SelfserviceKrateo." $parentSSO.group) -}}
 {{-   end -}}
 {{- else -}}
 {{-   $childUser = required "childAdmin.username is required" $childAdmin.username -}}
-{{-   $childPass = required "childAdmin.password is required" $childAdmin.password -}}
+{{-   $adminPw = include "selfservice-krateo.childAdminPassword" . | fromJson -}}
 {{- end -}}
 {{- $ck := .Values.childKrateo -}}
 {{- $childNs := $ck.namespace -}}
@@ -589,6 +590,11 @@ openstack:
 `
   $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml
   ($mfaUser | quote) ($mfaGroup | quote) ($osProject | quote) -}}
+{{/*  groupsFullPath (platform key groups-full-path) is passed only when true, so the release values of a platform
+      that leaves it unset are byte-identical to before. It must equal the parent realm's. */}}
+{{-   if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}
+{{-     $ssoValues = printf "%sgroupsFullPath: true\n" $ssoValues -}}
+{{-   end -}}
 {{/*   The AuthenticationConfiguration the child apiserver mounts at
        /etc/krateo/auth-config.yaml. issuer is byte-identical to the child Keycloak
        realm issuer (matches child-sso-federation's OIDCConfig + Keystone RP).
@@ -644,9 +650,10 @@ data:
 {{/* Raw manifests applied INSIDE the virtual cluster: the krateo-system namespace
      and the tenant-admin credential. The child portal (portal chart rbac.admin-rbac)
      always creates a cluster-admin User named "admin" and REUSES an existing
-     "admin-password" Secret (Helm lookup) rather than generating a random one, so
-     seeding that exact Secret with the operator-supplied childAdmin.password makes
-     the portal's built-in admin THE tenant admin. The login USERNAME is always
+     "admin-password" Secret (Helm lookup) rather than generating a random one. With parent SSO off that
+     Secret is the host Secret <cluster>-admin-password, synced into the child (templates/child-admin-password.yaml,
+     docs/child-admin-password.md), so the portal's built-in admin is THE tenant admin with a password
+     no CR, value or ConfigMap holds. The login USERNAME is always
      "admin" (portal-hardcoded); childAdmin.username is retained for records.
 
      Parent SSO on: the blueprint seeds NO admin-password Secret. The tenant signs in through the
@@ -673,21 +680,11 @@ metadata:
      from the live object, which this manifest updates before any helm[] entry runs. */}}
 {{- $checksNs := "krateo-incident-checks" -}}
 {{- $manifests = printf "%s---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  annotations:\n    helm.sh/resource-policy: keep\n" $manifests $checksNs -}}
-{{- if not $parentSSO -}}
-{{-   $manifests = printf `%s---
-apiVersion: v1
-kind: Secret
-type: kubernetes.io/basic-auth
-metadata:
-  name: admin-password
-  namespace: %s
-  labels:
-    krateo.io/initial-user: "true"
-stringData:
-  password: %q
-`
-  $manifests $childNs $childPass -}}
-{{- end -}}
+{{/* The child admin's admin-password Secret is NOT seeded here: with parent SSO off it is synced from the host Secret
+     $adminPw.name (sync.fromHost.secrets.mappings.byName, below), so the password never enters the Vcluster spec, which vcluster
+     also stores as the child's last-applied init manifests. */}}
+{{/* The tenant's trial end and plan are NOT written here: they travel as data (the host ConfigMap <cluster>-trial-info and a static
+     sync.fromHost mapping), because the init manifests are hashed into vClusterConfigHash. docs/trial-lifecycle.md. */}}
 {{/* Child access (docs/child-access.md): the read-only identity showback-reader and its token Secret, seeded in the
      child. Plain RBAC kinds and a Secret, so they apply before any helm[] entry. Off (default) => nothing added. */}}
 {{- if (include "selfservice-krateo.childAccessConfig" . | fromJson).enabled -}}
@@ -719,6 +716,12 @@ stringData:
      merged with the per-tenant init payload. mergeOverwrite onto a deepCopy so a
      future .Values.vcluster.experimental is preserved key-by-key. */}}
 {{/* The existing child Krateo installer release (always present). */}}
+{{/* Version floor: the child portal reads the trial's end and plan from the ConfigMap tenant-trial-info (written through sync.fromHost, not
+     through the init manifests). Installer 0.3.854 pins the first portal (1.8.306) that does; 0.3.853 pins 1.8.305, which reads tenant-trial. */}}
+{{- $minInstallerTrialInfo := "0.3.854" -}}
+{{- if semverCompare (printf "<%s" $minInstallerTrialInfo) $ck.installer.version -}}
+{{-   fail (printf "childKrateo.installer.version must be >= %s: the child portal of older installers reads tenant-trial, which this chart no longer writes. It is %s." $minInstallerTrialInfo $ck.installer.version) -}}
+{{- end -}}
 {{- $installerEntry := dict
       "chart" (dict "name" $ck.installer.name "repo" $ck.installer.repo "version" $ck.installer.version)
       "release" (dict "name" $ck.releaseName "namespace" $childNs)
@@ -859,13 +862,14 @@ adminTokenSecret:
      read-only; the mapping names one object, so nothing else in the host namespace is exposed.
      loft/vcluster 0.36 sync.fromHost.secrets (values.schema.json: EnableSwitchWithResourcesMappings,
      FromHostMappings.byName "/my-object": "ns/my-object"). Own-namespace mappings need no extra RBAC. */}}
-{{- if or $pullToken $gitStore $coreAgents -}}
+{{- if or $pullToken $gitStore $coreAgents $adminPw.name -}}
 {{-   $sync := $spec.sync | default dict -}}
 {{-   $fromHost := $sync.fromHost | default dict -}}
 {{-   $byName := dict -}}
 {{-   if $pullToken -}}{{- $_ := set $byName (printf "/%s" $pullHostSecret) (printf "%s/%s" $childNs $pullSecret) -}}{{- end -}}
 {{-   if $gitStore -}}{{- $_ := set $byName (printf "/%s" $gitHostSecret) (printf "%s/%s" $childNs $gitChildSecret) -}}{{- end -}}
 {{-   if $coreAgents -}}{{- $_ := set $byName (printf "/%s" $keyHostSecret) (printf "%s/%s" $childNs $keySecret) -}}{{- end -}}
+{{-   if $adminPw.name -}}{{- $_ := set $byName (printf "/%s" $adminPw.name) (printf "%s/admin-password" $childNs) -}}{{- end -}}
 {{-   $_ := set $fromHost "secrets" (dict "enabled" true "mappings" (dict "byName" $byName)) -}}
 {{-   $_ := set $sync "fromHost" $fromHost -}}
 {{-   $_ := set $spec "sync" $sync -}}
@@ -957,7 +961,8 @@ adminTokenSecret:
        - this tenant's host namespace is designated in the admin-owned krateo-system/tenant-trust
          (the fixed anchor; tenants cannot write there);
        - a node labelled krateo.io/trusted-tenant=<this namespace> exists (its pool);
-       - the tenant-placement chart's pin and guard policies, with their bindings, exist.
+       - the tenant-placement chart's pin, guard and guard-labelled policies, with their bindings,
+         exist (six objects; the guard-labelled pair is the namespace-label arm of the guard).
      Otherwise it stays at the floor above: fail closed, including in a CI render, where lookup is
      disabled. On a cluster that does not serve MutatingAdmissionPolicy (below 1.36), a DESIGNATED
      tenant's render fails loudly rather than silently, which is an admin error there: the
@@ -980,10 +985,10 @@ adminTokenSecret:
 {{-   $found := dict -}}
 {{-   range $kind := list "MutatingAdmissionPolicy" "MutatingAdmissionPolicyBinding" "ValidatingAdmissionPolicy" "ValidatingAdmissionPolicyBinding" -}}
 {{-     range (lookup "admissionregistration.k8s.io/v1" $kind "" "").items | default list -}}
-{{-       if has .metadata.name (list "krateo-trusted-tenant-pin" "krateo-trusted-tenant-guard") -}}{{- $_ := set $found (printf "%s/%s" $kind .metadata.name) true -}}{{- end -}}
+{{-       if has .metadata.name (list "krateo-trusted-tenant-pin" "krateo-trusted-tenant-guard" "krateo-trusted-tenant-guard-labelled") -}}{{- $_ := set $found (printf "%s/%s" $kind .metadata.name) true -}}{{- end -}}
 {{-     end -}}
 {{-   end -}}
-{{-   $enforced := and (hasKey $found "MutatingAdmissionPolicy/krateo-trusted-tenant-pin") (hasKey $found "MutatingAdmissionPolicyBinding/krateo-trusted-tenant-pin") (hasKey $found "ValidatingAdmissionPolicy/krateo-trusted-tenant-guard") (hasKey $found "ValidatingAdmissionPolicyBinding/krateo-trusted-tenant-guard") -}}
+{{-   $enforced := and (hasKey $found "MutatingAdmissionPolicy/krateo-trusted-tenant-pin") (hasKey $found "MutatingAdmissionPolicyBinding/krateo-trusted-tenant-pin") (hasKey $found "ValidatingAdmissionPolicy/krateo-trusted-tenant-guard") (hasKey $found "ValidatingAdmissionPolicyBinding/krateo-trusted-tenant-guard") (hasKey $found "ValidatingAdmissionPolicy/krateo-trusted-tenant-guard-labelled") (hasKey $found "ValidatingAdmissionPolicyBinding/krateo-trusted-tenant-guard-labelled") -}}
 {{-   if and $poolNode $enforced -}}
 {{-     $pss = "privileged" -}}
 {{-   end -}}
@@ -1129,7 +1134,7 @@ data:
 {{- if $coreAgents }}
 {{- /* One accepted-key Secret per hash: one in steady state, two while a key rotation is under way (selfservice-krateo.llmKeyRotation,
        docs/llm-key-rotation.md). A standalone install with a supplied key has no rotation: the single default below. */}}
-{{- $hashes := $agents._rotationHashes | default (list (dict "name" (printf "%s-llm-client-key" (include "selfservice-krateo.clusterName" .)) "hash" (printf "sha256:%s" ($agents.clientKey | sha256sum)))) }}
+{{- $hashes := $agents._rotationHashes | default (list (dict "name" (printf "%s-llm-client-key" (include "selfservice-krateo.clusterName" .)) "hash" (printf "sha256:%s" ($agents.clientKey | sha256sum)) "sup" "")) }}
 {{- range $h := $hashes }}
 ---
 apiVersion: v1
@@ -1141,6 +1146,11 @@ metadata:
   labels:
     llm.krateo.io/client-keys: "true"
     {{- include "selfservice-krateo.labels" $ | nindent 4 }}
+  {{- /* A slot that holds an OLD key carries when it stopped being the current one (epoch seconds); it is rendered until that plus the grace window. */}}
+  {{- with $h.sup }}
+  annotations:
+    krateo.io/superseded-at: {{ . | quote }}
+  {{- end }}
 stringData:
   {{ $.Values.instanceName }}: |
     {{- /* `plan` selects the tenant's LLM credit bucket on the parent gateway (ingress-blueprint
@@ -1150,10 +1160,12 @@ stringData:
     {{- /* Every hash of one tenant carries the SAME metadata (tenant, owner, plan, suspension): the gateway meters both keys in one bucket. */}}
     {{ dict "keyHash" $h.hash "metadata" (merge (dict "tenant" $.Values.instanceName "plan" $plan) (include "selfservice-krateo.creditSuspension" $ | fromJson) (include "selfservice-krateo.keyOwner" $ | fromJson)) | toJson }}
 {{- end }}
-{{- if $agents._rotationGenerator }}
+{{- if $agents._clientKeyManaged }}
 ---
-{{/* The NEXT key of a rotation: generated by External Secrets (the Password generator), once (refreshInterval 0), into the tenant's host
-     namespace. It is never in a spec or a value. Rendered only from `overlap` until `done`; not rendering it deletes the Secret it owns. */}}
+{{/* The NEXT key: generated by External Secrets (the Password generator) every refreshInterval (a platform key, default 720h; 0 = only on
+     demand), and whenever the ExternalSecret carries a new `force-sync` annotation, into a STAGING Secret in the tenant's host namespace
+     (its own name: the host Secret below stays the chart's, so Helm and External Secrets never own the same object). The chart adopts it in
+     two renders, the gateway first (selfservice-krateo.llmKeyRotation). It is never in a spec or a value. */}}
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: Password
 metadata:
@@ -1176,7 +1188,8 @@ metadata:
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 spec:
-  refreshInterval: "0"
+  {{- /* 0 (on demand only) is a very long interval, not "0": External Secrets treats refreshInterval 0 as create-once and then ignores force-sync. */}}
+  refreshInterval: {{ ternary "87600h" $agents._rotationRefresh (eq (toString $agents._rotationRefresh) "0") | quote }}
   target:
     name: {{ include "selfservice-krateo.clusterName" . }}-llm-client-next
     creationPolicy: Owner

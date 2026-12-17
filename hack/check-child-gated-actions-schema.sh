@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 curl -fsSL https://raw.githubusercontent.com/krateo-platformops/installer/main/chart/values.schema.json -o "$tmp/schema.json"
 . "$(dirname "$0")/lib-profile.sh"
 # gatedActions is platform-wide: it is set in the ChildPlatformProfile, the render reads it from there.
-base=(--set instanceName=ci --set childAdmin.username=ci-admin --set childAdmin.password=render-only-placeholder)
+base=(--set instanceName=ci --set childAdmin.username=ci-admin)
 on=(--set childKrateo.gatedActions.enabled=true)
 profile_chart "$tmp/default" "${on[@]}"; helm template ci "$tmp/default" "${base[@]}" > "$tmp/default.yaml"
 profile_chart "$tmp/noglobal" "${on[@]}" --set 'childKrateo.gatedActions.validationActions=null'; helm template ci "$tmp/noglobal" "${base[@]}" > "$tmp/noglobal.yaml"

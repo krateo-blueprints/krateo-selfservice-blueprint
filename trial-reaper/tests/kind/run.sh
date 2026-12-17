@@ -60,7 +60,7 @@ spec:
     spec:
       containers:
         - name: clickhouse
-          image: clickhouse/clickhouse-server:26.8.36.3-alpine
+          image: mirror.gcr.io/clickhouse/clickhouse-server:26.8.36.3-alpine@sha256:f5443f9ffa48f0154cdd50cab39fed732201762574a27f04f1f564bbba81832d
           env:
             - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
           ports: [{containerPort: 8123}, {containerPort: 9000}]
@@ -134,7 +134,7 @@ sfield(){ state "$1" | jq -r ".$2 // empty"; }
 # the key metadata the selfservice chart renders for a tenant, with the cluster's own state via lookup
 keymeta(){ # $1 namespace $2 instanceName
   helm template "$2" "$WORK/chart" --dry-run=server -n "$1" --set instanceName="$2" --set childAdmin.username=a \
-    --set childAdmin.password=p --set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://llm.test/v1 \
+    --set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://llm.test/v1 \
     | grep -F '"keyHash"' | sed 's/^ *//' | jq -c .metadata; }
 num_eq(){ awk -v x="$1" -v y="$2" 'BEGIN{exit !(x != "" && x+0 == y+0)}'; }
 meta_has(){ keymeta "$1" "$2" | jq -e "$3" >/dev/null; }

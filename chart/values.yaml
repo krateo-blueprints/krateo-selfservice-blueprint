@@ -24,15 +24,13 @@
 # default would violate the schema pattern, so the chart's own defaults would be invalid.
 # values.schema.json lists it under `required`, so the CRD and the portal form still demand it.
 
-# Tenant administrator seeded into the child Krateo. Rendered into the child's
-# `admin-password` Secret (the portal's built-in admin reuses it), so NO
-# post-provision Job is needed to carry the per-tenant creds.
-# Required (username + password) unless the platform turns parent SSO on. With parent SSO on
-# the child admin signs in through the parent Keycloak: leave childAdmin out, and never set a
-# password (the render refuses one). Enforced in templates/vcluster.yaml.
+# Tenant administrator of the child Krateo. The username is required unless the platform turns parent SSO on
+# (then the child admin signs in through the parent Keycloak: leave childAdmin out). There is NO password value:
+# it is generated into the host Secret <instance>-admin-password and synced into the child's `admin-password`
+# Secret (the portal's built-in admin reuses it). childAdmin.password is deprecated: refused on a new composition,
+# read once from an existing one to carry it over, never rendered. Enforced in templates/vcluster.yaml.
 childAdmin:
   username: ""
-  password: ""
   displayName: ""
 
 
@@ -106,10 +104,17 @@ childKrateo:
     # REQUIRED when enabled (the render fails loudly otherwise).
     llmGatewayUrl: ""
     # Per-tenant client API key the child presents to the parent broker as the OpenAI
-    # Bearer token. Empty (recommended) => generated once (48 random characters), kept in the
-    # host-namespace Secret <instanceName>-llm-client and reused on every render. It is
-    # stored RAW only with the tenant (child + their namespace) and HASHED on the parent.
+    # Bearer token. Empty (recommended) => the first key is generated once (48 random characters) and kept in the
+    # host-namespace Secret <instanceName>-llm-client; every later key is made by External Secrets (keyRotation below).
+    # It is stored RAW only with the tenant (child + their namespace) and HASHED on the parent.
     clientKey: ""
+    # Client key rotation (docs/llm-key-rotation.md). External Secrets generates a NEW key every refreshInterval into a staging Secret; the chart
+    # has the gateway accept it first, then hands it to the child, and stops accepting the replaced key graceWindow later. refreshInterval "0"
+    # rotates only on demand (annotate the tenant's ExternalSecret with force-sync). Standalone installs only: on a platform the keys
+    # llm-key-refresh-interval and llm-key-grace-window of selfservice-platform apply and this block is ignored (tenants author the CR).
+    keyRotation:
+      refreshInterval: 720h
+      graceWindow: 24h
     # Parent namespace where the gateway's client-key Secret is created (the broker's ns).
     # Standalone installs only: on a platform (krateo-system holds selfservice-platform or
     # tenant-onboarding) the broker namespace is always krateo-system and this is ignored.

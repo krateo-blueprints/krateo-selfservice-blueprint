@@ -23,6 +23,23 @@ jobs:
       contents: read
     uses: krateo-blueprints/charts/.github/workflows/pinned-uses.yaml@70095ab05f1c5dc6c8dd39d0b1fdbbc7382a841c # 1.4.3
 
+  # Docker Hub's anonymous pull limit answers 429 on shared runner IPs. Every image CI pulls is written as
+  # mirror.gcr.io/<hub path>:<tag>@sha256:<digest> (Google's public mirror, the digest Docker Hub serves for the tag), which also
+  # covers images that containerd inside a kind node pulls. This job refuses a bare or docker.io reference. The chart-images
+  # job below is a reusable workflow of krateo-platformops/.github and is not covered here.
+  hub-images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: No Docker Hub reference in CI
+        run: |
+          python3 .github/scripts/check-hub-images.py --self-test
+          python3 .github/scripts/check-hub-images.py
+
   # The release image gate, at pull-request time. release-oci runs this same reusable workflow (chart-images.yaml,
   # same SHA) just before it publishes, so a chart that cannot render with its default values, or that references an
   # image that does not exist, used to be found only after the tag was pushed. chart_version is the latest release
@@ -51,7 +68,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@1a21d77e24c99acc51b42bcf8f252275e885cb65 # 3.10.5
+    uses: krateo-platformops/.github/.github/workflows/chart-images.yaml@a4fffc23a0080f91927ce52c33fb60ae3ac071ff # main 2026-12-16
     with:
       chart_version: ${{ needs.latest-release.outputs.version }}
       app_version: ${{ needs.latest-release.outputs.version }}
@@ -74,7 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           gate="$RUNNER_TEMP/chart-images.yaml"
-          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=1a21d77e24c99acc51b42bcf8f252275e885cb65" --jq .content | base64 -d > "$gate"
+          gh api "repos/krateo-platformops/.github/contents/.github/workflows/chart-images.yaml?ref=a4fffc23a0080f91927ce52c33fb60ae3ac071ff" --jq .content | base64 -d > "$gate"
           bash hack/gate-control.sh "$gate"
 
   # Every published chart renders with a bare `helm template` from its own default values (hack/check-default-render.sh).
@@ -108,6 +125,36 @@ jobs:
       - name: Every chart renders from its default values
         run: bash hack/check-default-render.sh
 
+  # A credential must never sit in a CR spec, a values file or a ConfigMap: every published chart is rendered and every object that is not a
+  # Secret is scanned for credential-shaped values, including inside the YAML text a Vcluster CR carries (hack/check-rendered-credentials.sh).
+  # The planted control proves the scanner finds a literal in a ConfigMap, a CR spec, an init manifest and an installer values string.
+  rendered-credentials:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install helm v3.19.0, the gate's pin, by sha256
+        env:
+          HELM_VERSION: v3.19.0
+          HELM_SHA256: a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496
+        run: |
+          set -euo pipefail
+          f="helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://get.helm.sh/$f"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/helm-bin"
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/helm-bin" --strip-components=1 linux-amd64/helm
+          echo "$RUNNER_TEMP/helm-bin" >> "$GITHUB_PATH"
+
+      - name: The scanner finds planted credentials and passes references (planted control)
+        run: bash hack/check-rendered-credentials.sh --self-test
+
+      - name: No rendered object that is not a Secret holds a credential
+        run: bash hack/check-rendered-credentials.sh
+
   lint-docs:
     uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
 
@@ -126,12 +173,39 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: blueprint-sandbox live run (hack/kind-l1.sh)
         run: |
           set -euo pipefail
           export SCRATCH="$(mktemp -d)"
           bash blueprint-sandbox/hack/kind-l1.sh
+
+  # The break-glass path, live: the chart on a disposable kind cluster that the script creates, checks and deletes itself
+  # (break-glass/hack/kind-test.sh). People are impersonated (--as, --as-group). It proves four eyes (self-approval refused, a second
+  # admin without the step-up group refused, one with it admitted), that only the grant's own group is bound, that the elevated
+  # action works with the group and is forbidden without it, that expiry and revoke remove the binding and the Secret, the CSR
+  # approval policy, the credential namespace's RBAC, and a planted control (the self-approval rule removed makes the test fail).
+  break-glass-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: break-glass live run (hack/kind-test.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash break-glass/hack/kind-test.sh
 
   # The blast radius of the two fail-closed guards, live (blueprint-rollout/hack/kind-scope.sh): Kyverno 3.9.2 on a disposable
   # kind cluster that the script creates, checks and deletes itself. It dumps the generated webhook configurations, scales
@@ -151,6 +225,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: Guard scope and outage live run (blueprint-rollout/hack/kind-scope.sh)
         run: |
@@ -176,6 +251,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: Tenant isolation live run (tenant-access/hack/kind-live.sh)
         run: bash tenant-access/hack/kind-live.sh
@@ -191,7 +267,7 @@ jobs:
       contents: read
     env:
       FIXTURE_SHA: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
-      CLICKHOUSE_IMAGE: clickhouse/clickhouse-server:26.10.3.7
+      CLICKHOUSE_IMAGE: mirror.gcr.io/clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce
       # A local repository name: the stand-in is loaded into kind, never pulled or pushed.
       STANDIN_REPO: bpsbx-runner-standin
     steps:
@@ -210,6 +286,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: Build the stand-in runner image (not pushed)
         run: |
@@ -295,6 +372,8 @@ jobs:
           helm unittest child-platform-status
           helm unittest child-parent-sso
           helm unittest trial-reaper
+          helm unittest break-glass
+          helm unittest announcements
 
       # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
       # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
@@ -303,6 +382,10 @@ jobs:
       # Authoritative. composition-images' jq filter, rendered, against fixture pod lists: sorted, de-duplicated, bounded.
       - name: composition-images filter tests
         run: bash composition-images/tests/filters.sh
+      # Authoritative. announcements' two RESTAction filters, rendered, against announcement lists built from the current time:
+      # only items active now, none service-scoped on the home list, the requested blueprint's on the service list, stable order, bounded.
+      - name: announcements filter tests
+        run: bash announcements/tests/filters.sh
       # Authoritative. child-platform-status' two jq filters, rendered, against fixture composition lists: the installer's
       # version and Ready, the counts and the not-Ready list, sorted, bounded, the same for the same input in any order.
       - name: child-platform-status filter tests
@@ -514,6 +597,27 @@ jobs:
           set -euo pipefail
           # The checksum-verified CLI the tenant-onboarding step extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-sandbox/hack/kyverno-test.sh
+      # Authoritative. break-glass: strict lint, a plain render, the kinds it renders, and no binding of a privileged role in it (the
+      # only bindings that carry one are created by the controller from an approved grant), the render's refusal without the gateway's
+      # ServiceAccount name, and a package that carries neither tests/ nor hack/.
+      - name: break-glass helm lint --strict and render
+        run: |
+          set -euo pipefail
+          helm lint --strict break-glass --set pamHop.serviceAccount.name=ci-pam-hop
+          helm template break-glass break-glass --set pamHop.serviceAccount.name=ci-pam-hop > "$RUNNER_TEMP/break-glass.yaml"
+          for kind in CustomResourceDefinition:1 ValidatingAdmissionPolicy:2 ValidatingAdmissionPolicyBinding:2 Deployment:1 ClusterRole:2 ClusterRoleBinding:2 Role:3 RoleBinding:3 Namespace:1; do
+            [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml")" = "${kind##*:}" ] || { echo "::error::break-glass renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
+          done
+          if grep -A3 'roleRef:' "$RUNNER_TEMP/break-glass.yaml" | grep -qE 'name: (cluster-admin|admin|edit)$'; then
+            echo "::error::break-glass binds a privileged role in its own render"; exit 1
+          fi
+          if helm template break-glass break-glass 2> "$RUNNER_TEMP/bg.err" > /dev/null; then echo "::error::break-glass rendered without pamHop.serviceAccount.name"; exit 1; fi
+          grep -q 'pamHop.serviceAccount.name is required' "$RUNNER_TEMP/bg.err"
+          pkg="$(mktemp -d)"
+          helm package break-glass -d "$pkg" > /dev/null
+          if tar tzf "$pkg"/break-glass-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then
+            echo "::error::the packaged break-glass contains tests/, hack/ or ci/"; exit 1
+          fi
       # Authoritative. trial-reaper's tenant-to-user mapping (which session Secrets a teardown
       # deletes, the ledger key) against a fake kubectl; includes the X/Y aliasing case.
       - name: trial-reaper tests
@@ -569,6 +673,20 @@ jobs:
           if tar tzf "$pkg"/fixture-invalid-defaults-*.tgz | grep -E '(^|/)ci(/|$)|/\.helmignore$'; then
             echo "::error::the packaged fixture-invalid-defaults contains ci/ or .helmignore"; exit 1
           fi
+
+      # Authoritative. The two sandbox-values fixtures must lint strictly, render at their defaults and ship their
+      # sandbox-values.yaml in the package (the oversize one is over the runner's 64 KiB cap on purpose; the Go test in
+      # blueprint-sandbox-runner proves each is refused for the right reason).
+      - name: sandbox-values fixture charts (render, and package sandbox-values.yaml)
+        run: |
+          set -euo pipefail
+          for c in fixture-sandbox-values-oversize fixture-sandbox-values-not-a-map; do
+            helm lint --strict "$c"
+            helm template fixture "$c" | grep -qx 'kind: ConfigMap'
+            pkg="$(mktemp -d)"
+            helm package "$c" -d "$pkg" --version 0.0.0 > /dev/null
+            tar tzf "$pkg"/"$c"-*.tgz | grep -qx "$c/sandbox-values.yaml" || { echo "::error::the packaged $c lost sandbox-values.yaml"; exit 1; }
+          done
 
       # Authoritative. The four contract-fixture charts are what the sandbox's live test and a demo verification install:
       # a conforming blueprint, one whose descriptor breaks the contract (no ticketing queue), one that never becomes Ready,

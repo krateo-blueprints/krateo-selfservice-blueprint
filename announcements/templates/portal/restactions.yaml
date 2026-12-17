@@ -1,0 +1,116 @@
+{{- if .Values.portal.enabled }}
+{{- $ns := include "announcements.portalNs" . }}
+{{- $_ := include "announcements.portalAdmins" . }}
+{{- /*
+The three RESTActions behind the admin page. They live in the page namespace and are readable by the admin groups only
+(portal-rbac.yaml); a tenant has no grant on them.
+
+  announcements-admin-list  every Announcement of every namespace the caller may get, one row each (the Table). The read is
+                            snowplow's own, kept to what the CALLER may get in the item's namespace (userAccessFilter), as
+                            announcements-home does; with the page admin-only the caller is an admin, so it is all of them.
+  announcements-admin-form  the create form's schema: scope (platform | tenant), and the namespaces the caller may CREATE an
+                            Announcement in (userAccessFilter verb create), the picker form.alert-create uses in the portal chart.
+  announcements-admin-edit  one Announcement (extras name + namespace), to pre-fill the edit form and give it its PATCH target.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: announcements-admin-list
+  namespace: {{ $ns }}
+spec:
+  api:
+    - name: announcements
+      path: /apis/selfservice.krateo.io/v1alpha1/announcements
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      userAccessFilter:
+        verb: get
+        group: selfservice.krateo.io
+        resource: announcements
+        namespaceFrom: .metadata.namespace
+      filter: |
+        {{- include "announcements.stageFilter" . | nindent 8 }}
+      continueOnError: true
+      errorKey: announcementsError
+  filter: |
+    def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+    def bp: (.spec.blueprint // "");
+    def active($now): (try ((.spec.startsAt | ts) <= $now and $now < (.spec.endsAt | ts)) catch false);
+    now as $now
+    | [ (.announcements // [])[]
+        | { name: .name,
+            namespace: .namespace,
+            scope: (if bp != "" then "service" elif .namespace == "{{ .Values.platformNamespace }}" then "platform" else "tenant" end),
+            severity: (.spec.severity // ""),
+            title: (.spec.title // ""),
+            blueprint: bp,
+            startsAt: (.spec.startsAt // ""),
+            endsAt: (.spec.endsAt // ""),
+            active: (if active($now) then "yes" else "no" end) } ]
+    | sort_by([.startsAt, .namespace, .name]) | reverse
+    | { count: length, rows: . }
+---
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: announcements-admin-form
+  namespace: {{ $ns }}
+spec:
+  api:
+    - name: namespaces
+      path: /api/v1/namespaces?labelSelector=krateo.io%2Ftenant%3Dtrue
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      userAccessFilter:
+        verb: create
+        group: selfservice.krateo.io
+        resourcesFrom: '["announcements"]'
+        namespaceFrom: .metadata.name
+      filter: "[.namespaces.items[]? | .metadata.name]"
+      continueOnError: true
+      errorKey: namespacesError
+  filter: |
+    (.namespaces // []) as $ns
+    | def txt($t; $d): { title: $t, description: $d };
+      def stamp: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$";
+    ([ [ "__name__", ({ type: "string", maxLength: 63, pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" } + txt("Name"; "Lowercase letters, numbers and dashes. It identifies the announcement and cannot be changed later.")) ],
+       [ "severity", ({ type: "string", enum: [ "info", "warning", "error" ], default: "info" } + txt("Severity"; "How the notice is styled.")) ],
+       [ "title", ({ type: "string", minLength: 1, maxLength: 200 } + txt("Title"; "One line.")) ],
+       [ "text", ({ type: "string", maxLength: 4000 } + txt("Text"; "The body of the notice.")) ],
+       [ "startsAt", ({ type: "string", pattern: stamp } + txt("Starts at (UTC)"; "RFC 3339 with a trailing Z, for example 2026-12-20T22:00:00Z.")) ],
+       [ "endsAt", ({ type: "string", pattern: stamp } + txt("Ends at (UTC)"; "Same format. It must be after the start.")) ],
+       [ "__scope__", ({ type: "string", enum: (if ($ns | length) > 0 then [ "platform", "tenant" ] else [ "platform" ] end), default: "platform" } + txt("Scope"; "Platform: shown to everyone. Tenant: shown to one tenant only.")) ],
+       (if ($ns | length) > 0 then [ "__namespace__", ({ type: "string", enum: $ns, default: $ns[0] } + txt("Tenant namespace"; "Only namespaces you may create announcements in are listed.")) ] else empty end),
+       [ "blueprint", ({ type: "string", maxLength: 253, pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" } + txt("Blueprint (optional)"; "Set it to show the notice on that service's page only.")) ] ]) as $ordered
+    | ("{\"type\":\"object\",\"required\":[\"__name__\",\"severity\",\"title\",\"text\",\"startsAt\",\"endsAt\",\"__scope__\"],\"properties\":{" + ($ordered | map((.[0] | tojson) + ":" + (.[1] | tojson)) | join(",")) + "}}") as $stringSchema
+    | { stringSchema: $stringSchema,
+        initialValues: { severity: "info", __scope__: "platform", startsAt: (now | floor | strftime("%Y-%m-%dT%H:%M:%SZ")), endsAt: ((now + 3600) | floor | strftime("%Y-%m-%dT%H:%M:%SZ")) },
+        tenantNamespaces: $ns }
+---
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: announcements-admin-edit
+  namespace: {{ $ns }}
+spec:
+  api:
+    {{- /* Gated on the name extra: without one the step makes no call (it would list the namespace). */}}
+    - name: announcement
+      dependsOn:
+        name: ""
+        iterator: '[ { namespace: (.namespace // "{{ .Values.platformNamespace }}"), name: (.name // "") } | select(.name != "") ]'
+      path: ${ "/apis/selfservice.krateo.io/v1alpha1/namespaces/" + .namespace + "/announcements/" + .name }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      continueOnError: true
+      errorKey: announcementError
+  filter: |
+    (.name // "") as $n
+    | (.namespace // "{{ .Values.platformNamespace }}") as $ns
+    | { values: ((.announcement.spec // {}) | { severity, title, text, startsAt, endsAt } + (if (.blueprint // "") != "" then { blueprint } else {} end)),
+        gvr: { apiVersion: "selfservice.krateo.io/v1alpha1", resource: "announcements",
+               name: (.announcement.metadata.name // $n), namespace: (.announcement.metadata.namespace // $ns) } }
+{{- end }}

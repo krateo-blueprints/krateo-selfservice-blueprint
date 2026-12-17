@@ -1,0 +1,52 @@
+# Who may request a grant, and who may approve, deny or revoke one (one group). A requester can never approve their own grant: a
+# DIFFERENT member of this group decides, and only one who also carries stepUpGroup (the step-up level-of-assurance group authn puts on
+# a user who re-authenticated).
+adminGroup: admins
+stepUpGroup: krateo:loa:2
+
+# The duration a request carries when it names none: a Go duration of h, m and s, at most 4h (the CRD's fixed ceiling).
+defaultDuration: 1h
+
+# What a grant may ask for: a fixed set of NAMED scopes. A scope is an elevated ClusterRole (bound by a ClusterRoleBinding) or a Role
+# in one namespace (bound by a RoleBinding there). The controller holds `bind` on exactly these and nothing else. Add a namespaced
+# one as:
+#   - name: payments-ops
+#     role: {namespace: payments, name: ops-admin}
+scopes:
+  - name: cluster-admin
+    clusterRole: cluster-admin
+  - name: view
+    clusterRole: view
+
+# The namespace the gateway's credential Secrets (pam-<grant>, type kubernetes.io/tls) live in. Only the two ServiceAccounts below
+# hold anything on Secrets there, and the controller may delete.
+credentialsNamespace: krateo-pam-credentials
+
+# The PAM gateway's ServiceAccount: `get` on Secrets in credentialsNamespace (no list, no watch). No default for the name: the chart
+# renders no guess. Expected form "<gateway release fullname>-pam-hop".
+pamHop:
+  serviceAccount:
+    name: ""
+    namespace: krateo-system
+
+# authn's ServiceAccount: create and delete Secrets in credentialsNamespace, and the only approver of client-certificate CSRs.
+authn:
+  serviceAccount:
+    name: authn
+    namespace: krateo-system
+
+# Extra identities (full usernames) that may approve kubernetes.io/kube-apiserver-client CSRs next to authn. Empty by default.
+csrApproverUsers: []
+
+# The controller (one replica; a reconcile loop over live reads, like trial-reaper). Any image with bash, kubectl and jq that runs
+# as non-root on a read-only root filesystem. Pinned, never :latest.
+controller:
+  image: docker.io/alpine/k8s:1.36.5
+  intervalSeconds: 15
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+# TEST ONLY. Lets a grant last as little as 10s instead of 1m so a live test can watch an expiry. Never on in a real install.
+testing:
+  allowShortDurations: false

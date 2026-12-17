@@ -98,7 +98,10 @@
       "properties": {
         "defaultRequest": {
           "type": "object",
-          "required": ["cpu", "memory"],
+          "required": [
+            "cpu",
+            "memory"
+          ],
           "additionalProperties": {
             "type": "string"
           }
@@ -116,6 +119,33 @@
             "type": "string"
           }
         },
+        "overrides": {
+          "type": "object",
+          "description": "Per-tenant quota sizes: tenant namespace name -> the resources that namespace gets instead of the defaults in hard. The namespace-name format (DNS-1123, at most 63 characters) is enforced in templates/validate.yaml: a CRD-structural schema, which the installer generates from this one, cannot carry patternProperties or propertyNames.",
+          "additionalProperties": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+              "persistentvolumeclaims": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$"
+              },
+              "pods": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$"
+              },
+              "requests.cpu": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$"
+              },
+              "requests.memory": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$"
+              }
+            }
+          }
+        },
         "etcdSurge": {
           "type": "object",
           "additionalProperties": false,
@@ -128,10 +158,19 @@
               "type": "object",
               "additionalProperties": false,
               "description": "The most one etcd child adds to the quota.",
-              "required": ["cpu", "memory"],
+              "required": [
+                "cpu",
+                "memory"
+              ],
               "properties": {
-                "cpu": {"type": "string", "pattern": "^[0-9]+m?$"},
-                "memory": {"type": "string", "pattern": "^[0-9]+(Ki|Mi|Gi)?$"}
+                "cpu": {
+                  "type": "string",
+                  "pattern": "^[0-9]+m?$"
+                },
+                "memory": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(Ki|Mi|Gi)?$"
+                }
               }
             }
           }

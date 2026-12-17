@@ -1,0 +1,38 @@
+name: trusted-tenant-nodes-kind
+
+# Live proof of the trusted-tenant node path of the child vcluster (hack/kind-trusted-tenant-nodes.sh): on multi-node kind (1 control plane
+# + 2 workers), a trusted tenant's child sees exactly its own pool's real node with the pool's labels, a normal tenant's child sees fake
+# nodes, a privileged pod runs in the trusted child and is refused in the normal one. The cluster lives and dies inside the script; child
+# kubeconfigs stay inside the runner (read through in-cluster probe pods) and are never uploaded.
+on:
+  pull_request:
+    paths:
+      - "chart/templates/vcluster.yaml"
+      - "chart/ci/**"
+      - "tenant-placement/**"
+      - "hack/kind-trusted-tenant-nodes.sh"
+      - "hack/fixtures/tenant-guard-main.yaml"
+      - ".github/workflows/trusted-tenant-nodes-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # The labels worker A (the trusted pool) carries; every one must reach the trusted child. One line to extend.
+      WORKER_A_LABELS: "openstack-network-node=enabled openvswitch=enabled openstack-control-plane=enabled"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Trusted-tenant nodes on kind (hack/kind-trusted-tenant-nodes.sh)
+        run: bash hack/kind-trusted-tenant-nodes.sh

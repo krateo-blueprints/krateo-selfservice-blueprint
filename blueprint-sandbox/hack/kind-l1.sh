@@ -94,7 +94,7 @@ kyverno_ready() {
   out=$(policy_probe INVALID); contains "$out" "denied the request" "the same probe with an invalid policy is refused by Kyverno's webhook (it validates, it does not just answer)"
 }
 step "0. The cluster and what is installed (no local build: charts from the registry and this tree)"
-kind create cluster --name "$NAME" --kubeconfig "$KC" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+kind create cluster --name "$NAME" --kubeconfig "$KC" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
 [ "$(k config current-context)" = "$CTX" ] && pass "context $CTX, kubeconfig $KC" || fail "context"
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2 (app $(k -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://'))" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
@@ -499,6 +499,22 @@ if [ -n "$RPN" ]; then
   o=$(k --as="$RSA" -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-reason=forged --overwrite 2>&1); contains "$o" "$RM" "real mode: the run's account, used from outside the pod, cannot"
   o=$(k --as="$RSA" --as-user-extra=authentication.kubernetes.io/pod-name="$RPN" -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-reason=install:x --overwrite 2>&1); expect "$(grep -c 'annotated' <<<"$o")" 1 "real mode: the run's account, on the pod its token was issued to, can"
 else fail "no runner pod to test the real-mode reason guard against"; fi
+# The phase (docs "The phase"): the run's own account may set krateo.io/sandbox-phase(-at) on its own pod, from the pod, and nothing else may.
+if [ -n "$RPN" ]; then
+  PM="a runner's reason is set by that runner on its own pod only."
+  PAT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  o=$(k -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-phase=testing krateo.io/sandbox-phase-at="$PAT" --overwrite 2>&1); contains "$o" "$PM" "real mode: cluster-admin cannot set the phase"
+  o=$(A -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-phase=testing krateo.io/sandbox-phase-at="$PAT" --overwrite 2>&1); expect "$(grep -c 'annotated' <<<"$o")" 0 "real mode: an approver cannot set the phase"
+  o=$(k --as="$RSA" -n krateo-sandbox annotate pod "$RPN" krateo.io/sandbox-phase=testing krateo.io/sandbox-phase-at="$PAT" --overwrite 2>&1); contains "$o" "$PM" "real mode: the run's account, used from outside the pod, cannot set the phase"
+  PA="--as=$RSA --as-user-extra=authentication.kubernetes.io/pod-name=$RPN -n krateo-sandbox"
+  o=$(k $PA annotate pod "$RPN" krateo.io/sandbox-phase=installing krateo.io/sandbox-phase-at="$PAT" --overwrite 2>&1); expect "$(grep -c 'annotated' <<<"$o")" 1 "real mode: the run's own pod can set the phase installing, with a UTC time"
+  o=$(k $PA annotate pod "$RPN" krateo.io/sandbox-phase=cleaning-up --overwrite 2>&1); contains "$o" "installing or testing" "a phase outside the closed set is refused"
+  o=$(k $PA annotate pod "$RPN" krateo.io/sandbox-phase-at=yesterday --overwrite 2>&1); contains "$o" "UTC (RFC 3339)" "a time that is not UTC RFC 3339 is refused"
+  expect "$(A -n krateo-sandbox get pod "$RPN" -o jsonpath='{.metadata.annotations.krateo\.io/sandbox-phase}')" installing "an approver group reads the phase from the pod"
+  expect "$(A -n krateo-sandbox auth can-i get pods 2>&1)" yes "the approver group can read pods in the sandbox namespace"
+  expect "$(A -n krateo-sandbox auth can-i get pods --subresource=log 2>&1)" no "and cannot read their logs"
+  expect "$(A -n krateo-sandbox auth can-i create pods --subresource=exec 2>&1)" no "and cannot exec into them"
+fi
 # The run's account may change only the reason of a pod of its own run (admission, same policy as the reason guard): a second run
 # supplies another run's pod. Its pod may sit in ImagePullBackOff; it exists, which is all that is needed.
 record realbp2

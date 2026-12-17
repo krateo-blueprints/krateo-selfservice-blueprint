@@ -85,7 +85,7 @@ tests:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'cr-key-secret'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'cr-key'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'CCCCCCCCCCCC'}
-      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName', value: {"/acme-registry-pull": "krateo-system/agentiko-registry-credential", "/acme-llm-client": "krateo-system/llm-client-credential"}}
+      - equal: {path: 'spec.sync.fromHost.secrets.mappings.byName', value: {"/acme-registry-pull": "krateo-system/agentiko-registry-credential", "/acme-llm-client": "krateo-system/llm-client-credential", "/acme-admin-password": "krateo-system/admin-password"}}
 
   - it: registers the CR's key in the CR's broker namespace on the CR's plan
     template: templates/vcluster.yaml

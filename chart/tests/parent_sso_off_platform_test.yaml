@@ -60,12 +60,6 @@ tests:
   # The child admin rule with parent SSO off is the one before parent SSO existed: username and
   # password required, same errors (vcluster.yaml; the schema no longer requires them because it
   # cannot see the platform's switch).
-  - it: still requires childAdmin.password, with the same error
-    template: templates/vcluster.yaml
-    set:
-      childAdmin.password: ""
-    asserts:
-      - failedTemplate: {errorPattern: 'childAdmin\.password is required$'}
   - it: still requires childAdmin.username, with the same error
     template: templates/vcluster.yaml
     set:

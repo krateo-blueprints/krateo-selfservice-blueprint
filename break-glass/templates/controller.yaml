@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: break-glass-controller
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: break-glass-controller
+  namespace: {{ .Release.Namespace }}
+data:
+  controller.sh: |
+{{ .Files.Get "files/controller.sh" | indent 4 }}
+  scopes.json: {{ .Values.scopes | toJson | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: break-glass-controller
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: break-glass-controller}}
+  template:
+    metadata:
+      labels: {app: break-glass-controller}
+      annotations:
+        checksum/config: {{ printf "%s%s" (.Files.Get "files/controller.sh") (toJson .Values.scopes) | sha256sum }}
+    spec:
+      serviceAccountName: break-glass-controller
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: controller
+          image: {{ .Values.controller.image | quote }}
+          command: ["/bin/bash", "/config/controller.sh"]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: INTERVAL, value: {{ .Values.controller.intervalSeconds | quote }}}
+            - {name: CREDENTIALS_NS, value: {{ .Values.credentialsNamespace | quote }}}
+            - {name: SCOPES_FILE, value: /config/scopes.json}
+          resources:
+            {{- toYaml .Values.controller.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: break-glass-controller}
+        - name: tmp
+          emptyDir: {}

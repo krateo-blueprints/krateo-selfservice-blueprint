@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# The break-glass path, live, on a disposable local kind cluster: this chart from the working tree. No Kyverno, no webhook: the
+# policies are ValidatingAdmissionPolicies in the API server.
+#
+#   usage: SCRATCH=<empty dir for the kubeconfig> bash hack/kind-test.sh
+#
+# ONE script holds the whole life of the cluster: kind create, the checks, kind delete (a trap, so a failure also deletes it, and it
+# verifies the cluster is gone). Every kubectl and helm call names --kubeconfig and --context; the default kubeconfig is never read or
+# written. No Secret is read and no login is made: the only Secrets are dummies the test plants and checks the NAMES of. People are
+# impersonated (--as, --as-group):
+#   admin-a            group admins: files grants, revokes
+#   admin-b            groups admins + krateo:loa:2: the second person, step-up done
+#   admin-c            group admins: no step-up
+#   mallory            group harness: may WRITE grants by RBAC (a harness binding) but is not an admin: the policy must refuse her
+#   pam-user           the identity of a gateway-forwarded request: no group of its own; the test adds krateo:pam:<grant>
+#   root               group system:masters: bypasses RBAC, not admission
+set -uo pipefail
+: "${SCRATCH:?an empty scratch directory for the kubeconfig}"
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+NAME=${NAME:-bg-live}
+CRED=krateo-pam-credentials
+REL_NS=krateo-system
+KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
+k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
+h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
+A() { k --as=admin-a --as-group=admins "$@"; }
+B() { k --as=admin-b --as-group=admins --as-group=krateo:loa:2 "$@"; }
+C() { k --as=admin-c --as-group=admins "$@"; }
+M() { k --as=mallory --as-group=harness "$@"; }
+ROOT() { k --as=root --as-group=system:masters "$@"; }
+PAM() { local g=$1; shift; k --as=pam-user --as-group="krateo:pam:$g" "$@"; }
+N=0 FAILS=0
+pass() { N=$((N+1)); echo "PASS  $*"; }
+fail() { N=$((N+1)); FAILS=$((FAILS+1)); echo "FAIL  $*"; }
+ev() { echo "      evidence: $(echo "$*" | tr '\n' ' ' | cut -c1-420)"; }
+step() { echo; echo "== $* =="; }
+cleanup() {
+  rc=$?
+  echo; echo "== delete the cluster $NAME =="
+  kind delete cluster --name "$NAME" 2>&1 | tail -2
+  if kind get clusters 2>/dev/null | grep -qx "$NAME" || docker ps -a --format '{{.Names}}' | grep -q "^$NAME-"; then
+    echo "FAIL  cluster $NAME still exists"; rc=1
+  else echo "PASS  cluster $NAME is gone"; fi
+  [ "$FAILS" = 0 ] || rc=1
+  echo; echo "$N checks, $FAILS failed"
+  exit "$rc"
+}
+trap cleanup EXIT
+command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null && command -v jq >/dev/null && command -v openssl >/dev/null || { echo "need kind, helm, kubectl, jq and openssl"; exit 2; }
+S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
+cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
+HSET=(--set pamHop.serviceAccount.name=gw-pam-hop --set testing.allowShortDurations=true --set controller.intervalSeconds=3)
+install() { h upgrade --install break-glass "$S/chart" -n "$REL_NS" --create-namespace --wait --timeout 5m "${HSET[@]}" "$@" > "$S/bg.log" 2>&1 || { tail -8 "$S/bg.log"; return 1; }; }
+
+# expect_refused <label> <needle> <cmd...>: the command fails and its message carries the needle.
+expect_refused() { local label=$1 needle=$2 out; shift 2
+  out=$("$@" 2>&1); local rc=$?
+  if [ $rc -ne 0 ] && grep -qF -- "$needle" <<<"$out"; then pass "$label"; ev "$out"; else fail "$label (rc=$rc, no '$needle' in: $(head -c 400 <<<"$out"))"; fi; }
+# expect_ok <label> <cmd...>
+expect_ok() { local label=$1 out; shift
+  if out=$("$@" 2>&1); then pass "$label"; ev "$out"; else fail "$label ($(head -c 400 <<<"$out"))"; fi; }
+# until_refused <what> <needle> <cmd...>: a policy is in force when its refusal is SERVED; poll (bounded) for it.
+until_refused() { local what=$1 needle=$2 out; shift 2
+  for _ in $(seq 1 60); do out=$("$@" 2>&1); grep -qF -- "$needle" <<<"$out" && { pass "$what is in force (its refusal was served)"; return 0; }; sleep 2; done
+  fail "$what was not in force within 120s: $(head -c 300 <<<"$out")"; return 1; }
+waitFor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+phase() { k get grants "$1" -o jsonpath='{.status.phase}' 2>/dev/null; }
+has_secret() { k -n "$CRED" get secrets -o name 2>/dev/null | grep -qx "secret/pam-$1"; }   # names only
+has_crb() { k get clusterrolebinding "pam-$1" >/dev/null 2>&1; }
+grant_yaml() { # name requester scope duration
+cat <<Y
+apiVersion: breakglass.krateo.io/v1alpha1
+kind: Grant
+metadata: {name: $1}
+spec: {requester: $2, reason: "investigating a stuck rollout in production", scope: $3, duration: $4}
+Y
+}
+approve_patch() { echo "{\"status\":{\"phase\":\"Approved\",\"approvedBy\":\"$1\"}}"; }
+status_patch() { local who=$1 g=$2 p=$3; "$who" patch grants "$g" --subresource=status --type=merge -p "$p"; }
+plant_secret() { ROOT -n "$CRED" create secret generic "pam-$1" --from-literal=planted=dummy >/dev/null 2>&1; }
+logs() { k -n "$REL_NS" logs deploy/break-glass-controller --tail=30 2>&1 | cut -c1-240 | sed 's/^/      controller: /'; }
+
+step "0. The cluster and the chart"
+kind create cluster --name "$NAME" --kubeconfig "$KC" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+install && pass "break-glass installed (testing.allowShortDurations=true, controller interval 3s)" || { fail "break-glass install"; exit 1; }
+k wait --for=condition=established crd/grants.breakglass.krateo.io --timeout=60s >/dev/null && pass "the CRD is established" || fail "the CRD is not established"
+k -n "$REL_NS" rollout status deploy/break-glass-controller --timeout=240s >/dev/null 2>&1 && pass "the controller is rolled out" || { fail "the controller did not roll out"; logs; exit 1; }
+cat <<'Y' | k apply -f - >/dev/null
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: harness-grant-writers}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: krateo-break-glass-grants}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: harness}]
+Y
+grant_yaml probe admin-b cluster-admin 40s > "$S/probe.yaml"
+until_refused "the grant policy" "spec.requester must be the authenticated user" A create --dry-run=server -f "$S/probe.yaml" || exit 1
+
+step "1. Everyday admins hold nothing privileged"
+out=$(A get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "admin-a (group admins) cannot read nodes"; ev "$out"; } || fail "admin-a can read nodes: $out"
+out=$(B get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "admin-b (admins + krateo:loa:2) cannot read nodes"; ev "$out"; } || fail "admin-b can read nodes: $out"
+n=$(k get clusterrolebindings,rolebindings -A -o json | jq '[.items[] | select(.subjects // [] | any(.name | test("^admins$|^admin-[abc]$")))] | map(select(.roleRef.name | test("^(cluster-admin|admin|edit|view)$"))) | length')
+[ "$n" = 0 ] && { pass "no binding gives the admin group or an admin a privileged role (found $n)"; } || fail "$n privileged binding(s) name the admin identities"
+
+step "2. What the CRD refuses by itself"
+expect_refused "a name with a dot is refused (a DNS-1123 label, not a subdomain)" "DNS-1123 label" A create -f <(grant_yaml has.dot admin-a view 1m)
+expect_refused "an upper-case name is refused" "1123" A create -f <(grant_yaml Bad-Name admin-a view 1m)
+expect_refused "a 64-character name is refused" "at most 63" A create -f <(grant_yaml "a$(printf 'b%.0s' $(seq 1 63))" admin-a view 1m)
+expect_refused "a blank reason is refused" "spec.reason" A create -f - <<'Y'
+apiVersion: breakglass.krateo.io/v1alpha1
+kind: Grant
+metadata: {name: blank}
+spec: {requester: admin-a, reason: "   ", scope: view, duration: 1m}
+Y
+expect_refused "no reason is refused" "reason" A create -f - <<'Y'
+apiVersion: breakglass.krateo.io/v1alpha1
+kind: Grant
+metadata: {name: noreason}
+spec: {requester: admin-a, scope: view, duration: 1m}
+Y
+expect_refused "5h is refused (the ceiling is 4h)" "lasts from" A create -f <(grant_yaml toolong admin-a view 5h)
+expect_refused "5s is refused (the floor is 10s with the test override, 1m without)" "lasts from" A create -f <(grant_yaml tooshort admin-a view 5s)
+expect_refused "a scope that is not declared is refused" "Unsupported value" A create -f <(grant_yaml noscope admin-a root 1m)
+
+step "3. Who may file (the policy)"
+expect_refused "filing for someone else is refused" "spec.requester must be the authenticated user" A create -f <(grant_yaml forged admin-b cluster-admin 40s)
+expect_refused "a non-admin with the RBAC to write grants is refused" "only a member of the group admins" M create -f <(grant_yaml m1 mallory cluster-admin 40s)
+
+step "4. (a)-(c) Four eyes"
+G1=g1
+expect_ok "admin-a files grant $G1 (requester admin-a, cluster-admin, 45s)" A create -f <(grant_yaml $G1 admin-a cluster-admin 45s)
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G1 -o jsonpath='{.status.phase}')\" = Requested ]" && pass "the controller stamped $G1 Requested" || fail "$G1 was not stamped Requested"
+expect_refused "the spec is immutable (even for system:masters)" "immutable" ROOT patch grants $G1 --type=merge -p '{"spec":{"scope":"view"}}'
+# (a) the requester, even WITH the step-up group, cannot approve: the only thing that stops it is the rule.
+expect_refused "(a) the requester's self-approval is refused (even with the step-up group)" "a requester can never approve their own grant" \
+  k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G1 --subresource=status --type=merge -p "$(approve_patch admin-a)"
+# (b) a second admin without the step-up group
+expect_refused "(b) a second admin WITHOUT krateo:loa:2 is refused" "approving needs the step-up group krateo:loa:2" status_patch C $G1 "$(approve_patch admin-c)"
+expect_refused "a non-admin cannot approve" "approving needs membership of the group admins" status_patch M $G1 "$(approve_patch mallory)"
+expect_refused "an approver cannot record someone else as approvedBy" "approvedBy must be the approver's own username" status_patch B $G1 "$(approve_patch admin-a)"
+expect_refused "an approver cannot set Active" "only the break-glass controller may set a grant's phase to Active or Expired" status_patch B $G1 '{"status":{"phase":"Active","approvedBy":"admin-b"}}'
+expect_refused "an approver cannot set the expiry" "an approval sets only phase and approvedBy" status_patch B $G1 '{"status":{"phase":"Approved","approvedBy":"admin-b","expiresAt":"2099-01-01T00:00:00Z"}}'
+[ "$(phase $G1)" = Requested ] && pass "$G1 is still Requested after the refusals" || fail "$G1 is $(phase $G1) after refusals"
+has_crb $G1 && fail "a binding exists for $G1 before approval" || pass "no binding exists for $G1 before approval"
+# (d) planted control, part 1: before approval the pam group does nothing.
+out=$(PAM $G1 get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "(d, control) the pam group of a not-yet-approved grant is forbidden"; ev "$out"; } || fail "(d, control) $out"
+plant_secret $G1; has_secret $G1 && pass "a dummy Secret pam-$G1 is planted in $CRED (name check only)" || fail "could not plant Secret pam-$G1"
+# (c)
+expect_ok "(c) a second admin WITH krateo:loa:2 (admin-b) approves $G1" status_patch B $G1 "$(approve_patch admin-b)"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G1 -o jsonpath='{.status.phase}')\" = Active ]" && pass "(c) $G1 is Active" || { fail "(c) $G1 did not become Active"; logs; }
+ev "$(k get grants $G1 -o jsonpath='phase={.status.phase} approvedBy={.status.approvedBy} approvedAt={.status.approvedAt} expiresAt={.status.expiresAt}')"
+waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G1" || { fail "(c) no binding pam-$G1 appeared"; logs; }
+out=$(k get clusterrolebinding pam-$G1 -o json 2>&1)
+subj=$(jq -c '.subjects' <<<"$out" 2>/dev/null)
+[ "$subj" = '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:'$G1'"}]' ] && pass "(c) the binding's ONLY subject is Group krateo:pam:$G1" || fail "(c) subjects: $subj"
+ev "$(jq -c '{name:.metadata.name,roleRef,subjects}' <<<"$out")"
+# (d)
+out=$(PAM $G1 get nodes 2>&1); rc=$?
+[ $rc = 0 ] && pass "(d) pam-user presenting group krateo:pam:$G1 can read nodes" || fail "(d) $out"; ev "$out"
+out=$(k --as=pam-user get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "(d, planted control) the same request WITHOUT the group is forbidden"; ev "$out"; } || fail "(d, control) $out"
+out=$(k --as=pam-user --as-group=krateo:pam:other get nodes 2>&1); echo "$out" | grep -q Forbidden && pass "(d, control) another grant's group is forbidden" || fail "(d, control) $out"
+out=$(A get nodes 2>&1); echo "$out" | grep -q Forbidden && pass "admin-a, the requester, still holds nothing while $G1 is active" || fail "admin-a can read nodes: $out"
+# (e) expiry
+step "5. (e) Expiry"
+t0=$SECONDS
+waitFor 90 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G1 -o jsonpath='{.status.phase}')\" = Expired ]" && pass "(e) $G1 is Expired (after $((SECONDS-t0))s more)" || { fail "(e) $G1 is $(phase $G1)"; logs; }
+has_crb $G1 && fail "(e) the binding pam-$G1 is still there" || pass "(e) the binding pam-$G1 is gone"
+waitFor 15 bash -c "! kubectl --kubeconfig $KC --context $CTX -n $CRED get secrets -o name | grep -qx secret/pam-$G1"; has_secret $G1 && fail "(e) Secret pam-$G1 is still there" || pass "(e) Secret pam-$G1 is gone"
+out=$(PAM $G1 get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "(e) the elevated action is forbidden again"; ev "$out"; } || fail "(e) $out"
+expect_refused "an expired grant cannot be brought back" "only a Requested grant is approved" status_patch B $G1 '{"status":{"phase":"Approved","approvedBy":"admin-b"}}'
+ev "$(k get grants $G1 -o jsonpath='phase={.status.phase} expiresAt={.status.expiresAt}')"
+
+step "6. (f) Revoke"
+G2=g2
+A create -f <(grant_yaml $G2 admin-a cluster-admin 4m) >/dev/null 2>&1 || fail "could not file $G2"
+B patch grants $G2 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G2"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G2 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G2 is Active" || { fail "$G2 did not become Active"; logs; }
+plant_secret $G2
+waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G2" || { fail "no binding pam-$G2 appeared"; logs; }
+PAM $G2 get nodes >/dev/null 2>&1 && pass "(f) the elevated action works while $G2 is Active" || fail "(f) the elevated action does not work while Active"
+expect_refused "a revoker cannot record someone else as revokedBy" "revokedBy must be the revoker's own username" status_patch A $G2 '{"status":{"phase":"Revoked","revokedBy":"admin-b"}}'
+expect_refused "a non-admin cannot revoke" "revoking needs membership of the group admins" status_patch M $G2 '{"status":{"phase":"Revoked","revokedBy":"mallory"}}'
+expect_ok "(f) admin-a revokes $G2" status_patch A $G2 '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}'
+waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G2" && pass "(f) the binding pam-$G2 is gone" || { fail "(f) the binding pam-$G2 is still there"; logs; }
+waitFor 15 bash -c "! kubectl --kubeconfig $KC --context $CTX -n $CRED get secrets -o name | grep -qx secret/pam-$G2"; has_secret $G2 && fail "(f) Secret pam-$G2 is still there" || pass "(f) Secret pam-$G2 is gone"
+out=$(PAM $G2 get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "(f) the elevated action is forbidden again"; ev "$out"; } || fail "(f) $out"
+# A credential written AFTER the revoke (authn issuing late) is swept on the next pass.
+plant_secret $G2; waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX -n $CRED get secrets -o name | grep -qx secret/pam-$G2" && pass "a Secret written after the revoke is removed" || fail "a late Secret survived the revoke"
+ev "$(k get grants $G2 -o jsonpath='phase={.status.phase} revokedBy={.status.revokedBy}')"
+
+step "7. Deny"
+G3=g3; A create -f <(grant_yaml $G3 admin-a view 1m) >/dev/null 2>&1
+expect_refused "denying needs the step-up group" "denying needs the admin group and the step-up group" status_patch C $G3 '{"status":{"phase":"Denied","deniedBy":"admin-c"}}'
+expect_ok "admin-b denies $G3" status_patch B $G3 '{"status":{"phase":"Denied","deniedBy":"admin-b"}}'
+sleep 5; has_crb $G3 && fail "a denied grant has a binding" || pass "a denied grant has no binding"
+
+step "8. The credential namespace"
+sa() { echo "system:serviceaccount:$1:$2"; }
+can() { k auth can-i "$@" 2>/dev/null; }
+for spec in "gw-pam-hop get yes" "gw-pam-hop list no" "gw-pam-hop watch no" "gw-pam-hop create no" "gw-pam-hop delete no"; do set -- $spec
+  r=$(can "$2" secrets -n $CRED --as="$(sa $REL_NS $1)"); [ "$r" = "$3" ] && pass "pam-hop $2 secrets in $CRED: $r" || fail "pam-hop $2 secrets: got $r want $3"; done
+for spec in "create yes" "delete yes" "get no" "list no" "update no"; do set -- $spec
+  r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS authn)"); [ "$r" = "$2" ] && pass "authn $1 secrets in $CRED: $r" || fail "authn $1 secrets: got $r want $2"; done
+for spec in "get no" "list no" "delete yes"; do set -- $spec
+  r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS break-glass-controller)"); [ "$r" = "$2" ] && pass "controller $1 secrets in $CRED: $r" || fail "controller $1 secrets: got $r want $2"; done
+for who in "admin-a --as-group=admins" "admin-b --as-group=admins --as-group=krateo:loa:2" "pam-user --as-group=krateo:pam:g1"; do
+  r=$(can get secrets -n $CRED --as=$who); [ "$r" = no ] && pass "$who get secrets in $CRED: no" || fail "$who can read secrets in $CRED"; done
+
+step "9. (g) The CSR policy"
+mkcsr() { openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /dev/null -subj "$1" 2>/dev/null | base64 | tr -d '\n'; }
+csr() { # name subject signer
+cat <<Y | ROOT create -f - >/dev/null
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata: {name: $1}
+spec: {request: $(mkcsr "$2"), signerName: $3, usages: [client auth], expirationSeconds: 600}
+Y
+}
+csr pam-evil "/CN=krateo:pam:user:mallory/O=krateo:pam:g1" kubernetes.io/kube-apiserver-client && pass "a CSR with subject CN=krateo:pam:user:mallory O=krateo:pam:g1 exists (creating it is not what is refused)" || fail "could not create the CSR"
+expect_refused "(g) approval of the krateo:pam: CSR by a non-authn requester (even system:masters) is refused" "approved by authn only" ROOT certificate approve pam-evil
+csr plain "/CN=ordinary" kubernetes.io/kube-apiserver-client
+expect_refused "(g, consequence) any kube-apiserver-client approval by non-authn is refused, the subject is not what is checked" "approved by authn only" ROOT certificate approve plain
+csr other "/CN=other" example.com/other-signer
+expect_ok "(g, scope) approval for another signer is not touched" ROOT certificate approve other
+expect_ok "(g, control) authn's ServiceAccount approves the krateo:pam: CSR" k --as="$(sa $REL_NS authn)" --as-group=system:masters certificate approve pam-evil
+ev "$(ROOT get csr pam-evil -o jsonpath='conditions={.status.conditions[*].type}')"
+
+step "10. Planted control: remove the self-approval rule and the test must fail"
+G4=g4; A create -f <(grant_yaml $G4 admin-a view 60s) >/dev/null 2>&1
+k get validatingadmissionpolicy krateo-break-glass-grants -o json \
+  | jq '.spec.validations |= map(select(.message != "a requester can never approve their own grant")) | del(.metadata.managedFields)' | k replace -f - >/dev/null 2>&1 && pass "the self-approval rule is removed from the live policy" || fail "could not remove the rule"
+adm=no; for _ in $(seq 1 60); do
+  out=$(k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G4 --subresource=status --type=merge -p "$(approve_patch admin-a)" 2>&1) && { adm=yes; break; }; sleep 2; done
+[ $adm = yes ] && { pass "(control) without the rule the requester's self-approval is ADMITTED, so assertion (a) has teeth"; ev "$out"; } || fail "(control) self-approval was still refused with the rule removed: $out"
+A patch grants $G4 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1
+# helm does not repair drift inside an unchanged manifest, so the policy is re-applied from the chart's own render.
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -s templates/grant-policy.yaml | k replace -f - >/dev/null 2>&1 && pass "the policy is re-applied from the chart's render, restoring the rule" || fail "re-apply"
+G5=g5; A create -f <(grant_yaml $G5 admin-a view 60s) >/dev/null 2>&1
+until_refused "the restored self-approval rule" "a requester can never approve their own grant" \
+  k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G5 --subresource=status --type=merge -p "$(approve_patch admin-a)"
+echo; k get grants

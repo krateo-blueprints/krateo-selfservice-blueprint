@@ -1,7 +1,24 @@
 # Preview values for rendering this chart without a SelfserviceKrateo CR: core-provider reads them through the
 # Chart.yaml annotation krateo.io/render-values to record the chart's images. They are schema-valid, carry no
 # secret (the password is a literal placeholder, never used to sign in) and are not defaults: instanceName stays required.
+#
+# That render has no cluster, so the ChildPlatformProfile cannot be read; renderPreview makes the chart use its stand-in
+# profile (files/render-profile.yaml) and nothing else does. It is set here and nowhere else: the generated CRD refuses it
+# on a composition. The rest switches on what emits an image, so the render lists every image the chart can deploy: the
+# settle / snapshot image (agents, kagentSettle) and the Keystone image (SSO federation, which needs an ingress domain).
+renderPreview: true
 instanceName: render-preview
 childAdmin:
   username: render-preview
-  password: preview-not-a-secret
+childKrateo:
+  agents:
+    enabled: true
+    llmGatewayUrl: https://llm.example.test/v1
+    kagentSettle:
+      enabled: true
+  ingress:
+    domain: render-preview.example.test
+    clusterIssuer: render-preview
+  ssoFederation:
+    enabled: true
+    username: render-preview

@@ -1,6 +1,6 @@
-# LLM key rotation (docs/llm-key-rotation.md): the state is read from the objects the previous render left, the request from the
-# tenant namespace's annotation. Keys are placeholders; the faked cluster is the one in the suite.
-suite: "LLM key rotation: idle: one hash, no generator"
+# Idle: one accepted hash matching the key the child holds, no next key yet. The generator pair is rendered (it is what makes the next key).
+# Keys are placeholders; the faked cluster is the one in the suite. (docs/llm-key-rotation.md)
+suite: "LLM key rotation: idle: one hash, nothing pending"
 templates:
   - templates/vcluster.yaml
 release:
@@ -44,7 +44,9 @@ kubernetesProvider:
       data: {apiKey: a2V5LW9uZS0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1hYg==}
     - apiVersion: v1
       kind: Secret
-      metadata: {name: acme-llm-client-key, namespace: krateo-system}
+      metadata:
+        name: acme-llm-client-key
+        namespace: krateo-system
       data: {acme: eyJrZXlIYXNoIjogInNoYTI1Njo5NGU0NmY0OGU4NzU4MTU4YTc1YmZmZjMzNWYyMThjOTliMDUwY2RiYjgzOWIyNjgyZTZjOTJmZDc3MTg3NWRmIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiYWNtZSIsICJwbGFuIjogInRyaWFsIn19}
 tests:
   - it: acme-llm-client-key accepts the hash of key-one
@@ -54,10 +56,17 @@ tests:
       - equal: {path: metadata.namespace, value: krateo-system}
       - matchRegex: {path: stringData.acme, pattern: 'sha256:94e46f48e8758158a75bfff335f218c99b050cdbb839b2682e6c92fd771875df'}
       - matchRegex: {path: stringData.acme, pattern: '"tenant":"acme"'}
-  - it: the host Secret holds key-one, the key the child holds
+  - it: the host Secret holds the key the child holds
     documentSelector: {path: metadata.name, value: acme-llm-client}
     asserts:
       - equal: {path: stringData.apiKey, value: key-one-0123456789-0123456789-0123456789-ab}
-  - it: renders exactly 4 documents (the Vcluster, the host key Secret, the accepted hashes, the generator pair when rotating, one more that every render has)
+  - it: the Password generator and its ExternalSecret are always rendered, refreshInterval 720h
+    documentSelector: {path: kind, value: ExternalSecret}
     asserts:
-      - hasDocuments: {count: 4}
+      - equal: {path: spec.refreshInterval, value: "720h"}
+      - equal: {path: metadata.name, value: acme-llm-client-next}
+      - equal: {path: spec.target.name, value: acme-llm-client-next}
+      - equal: {path: spec.target.creationPolicy, value: Owner}
+  - it: renders exactly 6 documents
+    asserts:
+      - hasDocuments: {count: 6}

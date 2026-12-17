@@ -69,7 +69,7 @@ The portal form fields (declared in `chart/values.schema.json`):
 |-------|----------|-------------|
 | `instanceName` | yes | Name of this instance; derives the `Vcluster` CR name and child release names. |
 | `childAdmin.username` | yes, unless parent SSO is on | Login username, retained for records (portal login is always `admin`). |
-| `childAdmin.password` | yes, unless parent SSO is on (then refused) | Login password (seeded into the child `admin-password` Secret). With parent SSO on the child admin signs in through the parent Keycloak instead ([configuration](docs/configuration.md#tenants-with-parent-sso)). |
+| `childAdmin.password` | no: deprecated, refused on a new composition | Not an input: the password is generated in the tenant's namespace and synced into the child ([child-admin-password](docs/child-admin-password.md)). With parent SSO on the child admin signs in through the parent Keycloak instead ([configuration](docs/configuration.md#tenants-with-parent-sso)). |
 | `childAdmin.displayName` | no | Display name (defaults to username). |
 | `datastore` | on create | `etcd` (recommended) or `sqlite`; can't be changed later. |
 | `openstackScope` | no (`identity`) | Default OpenStack scope offered to the child admin. |
@@ -91,6 +91,21 @@ catalog blueprints, per-tenant ingress, SSO federation, and its prereq operators
   ConfigMap, else the chart default; only a standalone install takes them from the CR.
 - `childKrateo.ingress.domain` turns on the per-tenant Gateway API HTTPS edge and SSO
   federation.
+
+## Rotating tenant AI keys
+
+A tenant's AI (LLM) client key rotates by itself, with no human step and no Helm release change. An External Secrets `Password` generator and
+`ExternalSecret` (`<instanceName>-llm-client-next`, in the tenant's host namespace) make the next key every `llm-key-refresh-interval`
+(default `720h`); the chart's reconcile has the gateway accept the new key first, then hands it to the child, and stops accepting the old key
+after `llm-key-grace-window` (default `24h`). The key the child holds is never refused. Both settings are keys of
+`krateo-system/selfservice-platform` (a standalone install uses `childKrateo.agents.keyRotation`).
+
+To rotate one tenant now (for example, its key was exposed), annotate its ExternalSecret; the new key is generated at once and adopted over the next reconciles:
+
+    kubectl -n <tenant-namespace> annotate externalsecret <instanceName>-llm-client-next force-sync="$(date +%s)" --overwrite
+
+Set `llm-key-grace-window` to `0` to refuse the old key at the reconcile after the child moves. Requires External Secrets (v2.x) in the host cluster.
+Details, ownership, upgrade sequence and recovery: [docs/llm-key-rotation.md](docs/llm-key-rotation.md).
 
 ## Examples
 

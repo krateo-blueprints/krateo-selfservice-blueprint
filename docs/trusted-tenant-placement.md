@@ -116,11 +116,15 @@ Pod security inside the trusted child is `privileged` only once the boundary pro
 The render requires **all three**:
 - the tenant is designated in `tenant-trust`;
 - a node labelled for it exists (`lookup` of `v1/Node` by label);
-- **both admission policies exist by name**: the MutatingAdmissionPolicy that pins the pool
-  and the ValidatingAdmissionPolicy that guards it (each with its binding).
+- **all three admission policies exist by name**: the MutatingAdmissionPolicy that pins the pool
+  and the two ValidatingAdmissionPolicies that guard it (`krateo-trusted-tenant-guard` and
+  `krateo-trusted-tenant-guard-labelled`, the namespace-label arm), each with its binding: six
+  objects. A missing labelled guard leaves the floor at `baseline`.
 
-Only then does it set the Vcluster's `podSecurityStandard` to `privileged` and
-`sync.toHost.pods.enforceTolerations` to the pool's taint. Otherwise the child stays at the
+Only then does it set the Vcluster's `podSecurityStandard` to `privileged` and sync the pool's
+real nodes (selected by the label `krateo.io/trusted-tenant=<namespace>`) into the child. The
+chart sets no toleration: the pool's toleration is added on the host by the `krateo-trusted-tenant-pin`
+policy. Otherwise the child stays at the
 `baseline` floor (fail closed). Checking the policies matters most: without that check, a
 cluster where the platform chart was never installed would see a designation and a labelled
 node and grant `privileged` with **no boundary at all**.
@@ -205,7 +209,7 @@ real pod for placement.
 | 3 / 8: others tolerating the pool | **pass.** Refused: another tenant's synced pod that tolerates the pool **and** carries the one-node pin; another tenant's pod tolerating everything (`operator: Exists`); an unpinned platform pod tolerating the pool; a pod outside tenant namespaces that carries the syncer marker. Admitted: a platform pod pinned to one named node; a tenant pod with no pool toleration (control). |
 | 4: designated, no pool | **pass.** `baseline`. |
 | 6: policies incomplete | **pass.** With the guard binding removed, the gate renders `baseline`. |
-| gate granted | `privileged` only for the designated tenant with its pool and all four policy objects; an undesignated tenant gets `baseline`. |
+| gate granted | `privileged` only for the designated tenant with its pool and all six policy objects (pin, guard and guard-labelled, each with its binding); an undesignated tenant gets `baseline`. |
 | 7: platform DaemonSets | **first run FAILED, fixed, then pass.** The first guard exempted platform pods only when `spec.nodeName` was set, but the DaemonSet controller creates its pods **unbound**, so all 8 recreated platform DaemonSet pods on the pool node were refused. The designation was removed at once and the cluster recovered to 44/44. With the one-node `matchFields` pin as the exemption, recreating 17 DaemonSet pods across the pool node and a shared node gave 44/44 ready and **0** refusals. |
 
 Still to verify after release: step 1 (re-assert syncer-marker coverage on a child running the gated
@@ -224,7 +228,7 @@ trap applies to `namespaceObject`, which is also absent from matchConditions.
 
 The fix is a redesign, not a gate. Job 2 (keep other tenants off a pool) now reads NO ConfigMap:
 the guard constrains only tenant-originated pods (syncer marker, `tenant-*` namespace, or
-`krateo.io/tenant=true`, all computed in a VARIABLE where `namespaceObject` is in scope), and
+`krateo.io/tenant=true`; see "Scope of the guard" below for how each is selected), and
 refuses any pod whose toleration is a blanket `Exists` or names the pool-taint key
 `krateo.io/trusted-tenant` with a value other than the pod's own namespace. A platform pod is not
 tenant-originated, so the guard never evaluates it — the whole DaemonSet-exemption class is gone.
@@ -251,6 +255,32 @@ toleration in their child, trusted or not — it is the escalation vector (it to
 taint) and is refused. Keyed tolerations that ordinary workloads use (`node.kubernetes.io/not-ready`,
 `unreachable`, `kubernetes.io/arch`, etc.) are unaffected, so the blast radius is small, but a
 tenant DaemonSet written with a blanket toleration will be refused; that is deliberate.
+
+## Scope of the guard (admission-time, two policies)
+
+A pod is tenant-originated if any of three arms holds: the pod carries the syncer marker
+`vcluster.loft.sh/managed-by`; its namespace name starts with `tenant-`; or its namespace is
+labelled `krateo.io/tenant=true`. The guard used to match every pod in every namespace and make
+this test inside its validation, so any evaluation error refused pod writes cluster-wide, including
+in `kube-system`. The test now selects which pods reach the guard at all:
+
+| Policy | Arms | Mechanism |
+|---|---|---|
+| `krateo-trusted-tenant-guard` | pod label, `tenant-` name prefix | one `matchConditions` entry (only `object` and `request`) |
+| `krateo-trusted-tenant-guard-labelled` | namespace label | `namespaceSelector` on `matchConstraints` |
+
+Both carry the same rule, both keep `failurePolicy: Fail`, and a pod matching several arms is
+checked by both with the same outcome. The split is forced: `namespaceObject` is not populated in
+`matchConditions` (the apiserver evaluates them without the namespace), so the namespace-label arm
+cannot be a condition, and a `namespaceSelector` can express neither a pod label nor a name prefix.
+The old `!variables.isTenant ||` short-circuit in the validation is removed because it is now dead:
+only tenant-originated pods reach it. A pod in none of the arms (platform workloads, `kube-system`)
+is never evaluated. `hack/kind-trusted-tenant-nodes.sh` (STEP 6) proves it live: one case per arm
+with the other two false (same decisions as before), then the guard's variable is replaced by an
+expression that errors at runtime: the pods of each arm are refused by that error (so they reach
+the guard), while kube-system and plain-namespace pods are still admitted (they never do). The
+previous guard (`hack/fixtures/tenant-guard-main.yaml`) is the control: with the same error planted
+in its `isTenant` variable, the kube-system pod is refused.
 
 ## (historical) the first guard was NOT inert with zero designations
 

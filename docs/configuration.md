@@ -12,10 +12,11 @@ timestamp: 2026-11-08T00:00:00Z
 The chart splits its surface in two: the **portal form fields** (declared in
 `chart/values.schema.json` and shown in the child's install form) and the **static
 substrate/child config** below them in `chart/values.yaml`. The generated CRD is typed
-from `values.schema.json`, which requires only `instanceName`. `childAdmin` (username and
-password) is required too unless the platform turns parent SSO on; the chart template
-enforces that, since a schema cannot read the platform's settings (see
-[Tenants with parent SSO](#tenants-with-parent-sso)).
+from `values.schema.json`, which requires only `instanceName`. `childAdmin.username` is required
+too unless the platform turns parent SSO on; the chart template enforces that, since a schema
+cannot read the platform's settings (see [Tenants with parent SSO](#tenants-with-parent-sso)).
+There is no password to enter: the child admin's password is generated in the tenant's namespace
+and never sits in the composition ([child-admin-password](./child-admin-password.md)).
 
 ## Form fields
 
@@ -23,7 +24,7 @@ enforces that, since a schema cannot read the platform's settings (see
 |---|---|---|---|
 | `instanceName` | yes | `""` | Name of this self-service Krateo instance; derives the `Vcluster` CR name and its namespace, and is the `tenant` the parent LLM gateway meters. Must be a lowercase DNS label of at most 40 characters (enforced by the schema). |
 | `childAdmin.username` | yes, unless parent SSO is on | `""` | Login username, retained for records — the child portal admin login is always `admin`. |
-| `childAdmin.password` | yes, unless parent SSO is on; then it must be left out | `""` | Login password; seeded into the child's `admin-password` Secret, which the portal's built-in admin reuses. |
+| `childAdmin.password` | no: deprecated, refused on a new composition | none | Not an input any more. A composition created before it was refused may still carry one: it is read once, to carry that password into the generated host Secret, and never rendered again. See [child-admin-password](./child-admin-password.md). |
 | `childAdmin.displayName` | no | `""` | Human-friendly name (defaults to the username). |
 | `datastore` | on create | none | The store of the child's control plane, chosen once. A new instance is created on `etcd`, the only value a create accepts (the portal form fills it in). An instance created earlier keeps what it has, `sqlite` or no value (it predates the field and runs on SQLite), and can still be updated until it is re-created. It can't be changed, added or removed on an existing instance. What the namespace already holds wins over this field, so a child never switches: a switch would delete its data. See [Datastore](#datastore-etcd-only-for-new-children). |
 | `openstackScope` | no | `identity` | Default OpenStack scope offered to the child admin (`identity` = identity tier, `full` = compute tier too). The child admin picks the final scope in their own portal. |
@@ -57,7 +58,9 @@ Existing instances are not touched:
 - The portal create form is built from `values.schema.json`: `datastore` is a required
   field that defaults to `etcd`, and sqlite is no longer offered. The default lives only in
   the schema the form reads; the CRD carries none, because a CRD default would give a store
-  to every older instance that has none.
+  to every older instance that has none. For the same reason `values.yaml` has no `datastore`
+  key, so core-provider reports `SchemaDefaultsMatchValues=False` ("datastore: schema default, no
+  values.yaml key"). That is by design and stays until the portal supports form-only initial values.
 
 ## The vcluster substrate (`vcluster.*`)
 
@@ -182,8 +185,11 @@ Some settings belong to the platform, not to a tenant: the domain, the certifica
 | `llm-gateway-url` | `childKrateo.agents.llmGatewayUrl` |
 | `llm-cost-sources` | the cost sources the budget alerts select: a JSON list of `{"serviceName": ..., "scopeName": ...}` (ClickHouse `otel_logs` `ServiceName` and `ScopeName`), e.g. `[{"serviceName":"krateo-gateway","scopeName":"agentgateway.access"},{"serviceName":"krateo-llm-relay","scopeName":"krateo.llm.relay"}]`. Default `[{krateo-gateway, agentgateway.access}]`. `serviceName` must match `^[a-z0-9-]{1,63}$`, `scopeName` 1 to 128 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting and ending with a letter or digit; each source may carry `kind`, `request` (the default) or `interval` (see below); the list must be valid JSON and may not repeat a pair. An emitter must write `cost_usd` and `cost_status` with the broker's semantics (`cost_status = 'priced'` iff `cost_usd` is the priced cost; absent `cost_usd` otherwise). |
 | `llm-gateway-service-names` | DEPRECATED, use `llm-cost-sources`. The gateway service names the budget alerts select, comma-separated; each maps to `{name, agentgateway.access}` and renders the same filter as before. Setting it together with `llm-cost-sources` fails the render. |
+| `llm-key-refresh-interval` | how often External Secrets makes a new tenant LLM client key (`refreshInterval` of the per-tenant ExternalSecret), e.g. `720h`; `0` rotates only on demand. At least one minute otherwise. Default `720h`. A change rotates every tenant once (External Secrets treats the changed spec as a refresh). See [llm-key-rotation](llm-key-rotation.md). |
+| `llm-key-grace-window` | how long a replaced client key is still accepted after the child holds the new one, e.g. `24h`; `0` retires it at the next reconcile. Default `24h`. |
 | `agents-enabled` | `childKrateo.agents.enabled` (`"true"` / `"false"`) |
 | `sso-federation` | `childKrateo.ssoFederation.enabled` (`"true"` / `"false"`) |
+| `groups-full-path` | optional; `"true"` or `"false"` (the default). `"true"` makes the token's groups claim carry full group paths (`/admins`) instead of bare names: it sets `full.path` on the groups mapper of every child's parent-SSO client and is passed to `child-sso-federation` as `groupsFullPath`. Must equal the parent realm's `groupsFullPath`. Platform-owned (tenants cannot set it); any other value fails the render. It changes no group name: names and the `child:<owner>.<instance>:member` group are as before. |
 | `registry-pull-secret` | `childKrateo.agents.registryPull.secretName` |
 | `registry-pull-secret-key` | `childKrateo.agents.registryPull.secretKey`: the data key in that Secret (default `token`) |
 | `git-provider-token-store` | the ClusterSecretStore (created by the `git-provider-token` chart) through which the tenant's host namespace reads the GitHub token. Set together with `git-provider-token-secret`: one without the other refuses the render. See [GitHub token for the child's github-provider-kog](#github-token-for-the-childs-github-provider-kog). |
@@ -277,7 +283,7 @@ To read the break-glass password, an operator needs access to the child's API. T
 
 Agent gateway write tools. With agents on (`childKrateo.agents.enabled`) and parent SSO on, the child installer gets `componentValues.agentgateway-policies.toolWriters.groups: ["child:<owner>.<instance>:member"]`, so the child's members, who are its admins, may call the gateway's write tools. The group is the one the child's tokens carry. It needs child installer 0.3.800 or later (earlier installers prune the key silently) and agentgateway-policies 0.8.14 or later, so with `childKrateo.installer.version` below 0.3.800 the render fails with a message naming the version. With agents off or parent SSO off nothing is rendered and the guard never fires.
 
-With parent SSO off, nothing changes: `childAdmin.username` and `childAdmin.password` stay required (same errors), and the password seeds the child portal's built-in `admin`.
+With parent SSO off, `childAdmin.username` stays required (same error). The child portal's built-in `admin` gets a password generated in the tenant's host namespace and synced into the child, not one entered in the composition ([child-admin-password](./child-admin-password.md)).
 
 Moving an existing tenant to parent SSO: remove `childAdmin.password` from its SelfserviceKrateo **before** the platform turns `parent-sso-enabled` on, or before the blueprint is upgraded on a platform that already has it on. Until then, the tenant's render fails with the message above.
 

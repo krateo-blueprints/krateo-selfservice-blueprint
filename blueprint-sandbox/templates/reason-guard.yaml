@@ -10,6 +10,9 @@ outside a pod carries no pod name. Nothing else can: not a tenant, not an approv
 annotation, and every other change to a pod, are not touched.
 The reason can only ever turn a Failed run's reason text into another token: the verdict (Passed or Failed) comes from the
 Job's own conditions and the platform-owned verdict input, never from this annotation.
+The same guard covers the two annotations that record where a run is (docs/blueprint-sandbox.md, "The phase"):
+krateo.io/sandbox-phase (installing or testing) and krateo.io/sandbox-phase-at (UTC, RFC 3339). They are display only,
+set by the runner of the run on its own pod like the reason, and never read by the write-back or the verdict.
 Fail closed: failurePolicy Fail (this namespace only).
 */}}
 apiVersion: policies.kyverno.io/v1
@@ -53,6 +56,21 @@ spec:
     - name: oldReason
       expression: >-
         oldObject != null && has(oldObject.metadata) ? oldObject.metadata.?annotations[?"krateo.io/sandbox-reason"].orValue("") : ""
+    - name: newPhase
+      expression: >-
+        object.metadata.?annotations[?"krateo.io/sandbox-phase"].orValue("")
+    - name: oldPhase
+      expression: >-
+        oldObject != null && has(oldObject.metadata) ? oldObject.metadata.?annotations[?"krateo.io/sandbox-phase"].orValue("") : ""
+    - name: newPhaseAt
+      expression: >-
+        object.metadata.?annotations[?"krateo.io/sandbox-phase-at"].orValue("")
+    - name: oldPhaseAt
+      expression: >-
+        oldObject != null && has(oldObject.metadata) ? oldObject.metadata.?annotations[?"krateo.io/sandbox-phase-at"].orValue("") : ""
+    - name: runnerAnnotations
+      expression: >-
+        ["krateo.io/sandbox-reason", "krateo.io/sandbox-phase", "krateo.io/sandbox-phase-at"]
 {{- if eq .Values.runner.mode "real" }}
     # The real runner's service account is per run: sandbox-runner-<runId>, the run id being the one the pod is labelled with.
     - name: runId
@@ -80,13 +98,13 @@ spec:
         && request.userInfo.?extra[?"authentication.kubernetes.io/pod-name"].orValue([]) == [object.metadata.name]
 {{- end }}
   validations:
-    - expression: "variables.newReason == variables.oldReason || variables.ownPod"
+    - expression: "(variables.newReason == variables.oldReason && variables.newPhase == variables.oldPhase && variables.newPhaseAt == variables.oldPhaseAt) || variables.ownPod"
       message: "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
 {{- if eq .Values.runner.mode "real" }}
     # Real mode: the run's account holds pods get and patch on every pod of this namespace (a Role cannot name a pod whose
     # name is random), so this narrows it at admission, with the same policy that guards the reason. An account of the form
     # sandbox-runner-<runId> (or the old shared sandbox-runner) may only UPDATE a pod of its own run, and change nothing but
-    # the reason annotation: not another run's pod, not the run-id label or any other label, annotation or spec.
+    # the reason and phase annotations: not another run's pod, not the run-id label or any other label, annotation or spec.
     - expression: >-
         !variables.isRunnerAccount
         || (request.operation == "UPDATE" && variables.callerRun != "" && variables.oldRun == variables.callerRun
@@ -94,7 +112,12 @@ spec:
             && object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
             && object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])
             && object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
-            && size(object.metadata.?annotations.orValue({}).filter(k, k != "krateo.io/sandbox-reason")) == size(oldObject.metadata.?annotations.orValue({}).filter(k, k != "krateo.io/sandbox-reason"))
-            && object.metadata.?annotations.orValue({}).all(k, k == "krateo.io/sandbox-reason" || (k in oldObject.metadata.?annotations.orValue({}) && oldObject.metadata.annotations[k] == object.metadata.annotations[k])))
+            && size(object.metadata.?annotations.orValue({}).filter(k, !(k in variables.runnerAnnotations))) == size(oldObject.metadata.?annotations.orValue({}).filter(k, !(k in variables.runnerAnnotations)))
+            && object.metadata.?annotations.orValue({}).all(k, k in variables.runnerAnnotations || (k in oldObject.metadata.?annotations.orValue({}) && oldObject.metadata.annotations[k] == object.metadata.annotations[k])))
       message: "blueprint-sandbox: a runner may change the reason of a pod of its own run and nothing else."
 {{- end }}
+    # The phase is a closed set and its time is UTC: the page shows them as they are, so nothing else may be written.
+    - expression: >-
+        variables.newPhase in ["", "installing", "testing"]
+        && (variables.newPhaseAt == "" || variables.newPhaseAt.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+      message: "blueprint-sandbox: the phase is installing or testing, and its time is UTC (RFC 3339)."

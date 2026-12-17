@@ -28,8 +28,16 @@ declare -A EXPECT_FAIL=(
   # Every identifier (the Secret Manager store and key, the GitHub App and installation IDs, the Secret and store names) has no
   # default, so the render fails naming the first missing one.
   [git-provider-token]="privateKeyStore.name is required"
+  # The PAM gateway's ServiceAccount name has no default: the chart renders no guess (values.yaml).
+  [break-glass]="pamHop.serviceAccount.name is required"
   # A test fixture whose defaults violate its own schema ON PURPOSE (its README); the portal's Register/Validate pages need it.
   [fixture-invalid-defaults]="missing property 'message'"
+)
+
+# chart dir -> the --kube-version its bare render needs (a chart whose Chart.yaml kubeVersion is above helm's default).
+declare -A KUBE_VERSION=(
+  # MutatingAdmissionPolicy is served only from Kubernetes 1.36 (Chart.yaml kubeVersion >=1.36.0-0).
+  [tenant-placement]="1.36.0"
 )
 
 stage() { # <chart dir> -> staged copy path, CHART_VERSION stamped as the CI jobs do
@@ -57,13 +65,18 @@ check_one() { # <label> <staged dir> <expected-message or empty> [extra helm arg
 
 run_all() { # <repo-relative chart dirs...>; echoes outcomes, returns 1 if any chart is wrong
   local fail=0 d s
+  local -a kv
   for d in "$@"; do
     s="$(stage "$d" "$d")"
-    check_one "$d" "$s" "${EXPECT_FAIL[$d]:-}" || fail=1
+    kv=(); [ -z "${KUBE_VERSION[$d]:-}" ] || kv=(--kube-version "${KUBE_VERSION[$d]}")
+    check_one "$d" "$s" "${EXPECT_FAIL[$d]:-}" ${kv[@]+"${kv[@]}"} || fail=1
     if [ "$d" = chart ]; then
-      # The profile gate sits behind the schema: with the preview values (chart/render-values.yaml) given, a bare render must refuse with the
-      # lookup message; with the repo's shim (hack/profile-shim.sh, the way every offline render of chart/ is done) it renders.
-      check_one "chart (render-values.yaml, no profile)" "$s" "is absent or empty" -f "$s/render-values.yaml" || fail=1
+      # The profile gate sits behind the schema. The preview values (chart/render-values.yaml) carry renderPreview, so a render with no cluster
+      # (core-provider's image render) uses the stand-in profile and renders; the same values without the flag must refuse with the lookup
+      # message; with the repo's shim (hack/profile-shim.sh, the way every offline render of chart/ is done) it renders.
+      check_one "chart (render-values.yaml, no cluster)" "$s" "" -f "$s/render-values.yaml" || fail=1
+      sed '/^renderPreview:/d' "$s/render-values.yaml" > "$s/no-preview.yaml"
+      check_one "chart (render-values.yaml without renderPreview, no profile)" "$s" "is absent or empty" -f "$s/no-preview.yaml" || fail=1
       s="$(stage chart chart-shim)"
       bash hack/profile-shim.sh "$s" >/dev/null
       check_one "chart (render-values.yaml, profile shimmed)" "$s" "" -f "$s/render-values.yaml" || fail=1

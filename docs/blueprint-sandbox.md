@@ -101,7 +101,7 @@ The portal creates the request under the admin's own identity, so the chart gran
 
 | who | grant | where |
 |---|---|---|
-| each group in `approverGroups` | Role `krateo-sandbox-requester`: `create`, `get`, `list`, `watch` on `configmaps`; `get`, `list`, `watch` on `jobs` (batch) | `krateo-sandbox`, by a RoleBinding |
+| each group in `approverGroups` | Role `krateo-sandbox-requester`: `create`, `get`, `list`, `watch` on `configmaps`; `get`, `list`, `watch` on `jobs` (batch) and on `pods` (to read the run's phase) | `krateo-sandbox`, by a RoleBinding |
 
 * **No ClusterRole, no ClusterRoleBinding.** Tenants are in no approver group and hold nothing in `krateo-sandbox`.
 * **`create`, `get`, `list`, `watch` on ConfigMaps** start a run and show a running test. **`get`, `list`, `watch` on
@@ -338,6 +338,34 @@ all the same, and the live script proves each refusal and that the result is unc
 
 Refusal: `blueprint-sandbox: a runner's reason is set by that runner on its own pod only.`
 
+### The phase
+
+So that a person can see where a run is, the real runner records the phase it is in and when it began, on its own pod
+in `krateo-sandbox`, beside the reason:
+
+| Annotation | Value |
+|---|---|
+| `krateo.io/sandbox-phase` | `installing` or `testing`, nothing else |
+| `krateo.io/sandbox-phase-at` | when the phase began: UTC, RFC 3339 (`2026-12-16T12:30:05Z`) |
+
+- `installing` is set when the runner starts and covers steps 1 to 4 below (pull, render, the collector, the blueprint)
+  until the blueprint is ready. `testing` is set once the blueprint is ready and its descriptor is written: the run holds
+  to the deadline, watching health and telemetry (step 6).
+- Display only. The write-back and the verdict never read it, and a runner that cannot record it logs the failure and
+  carries on: a run is never failed for it.
+- The reason guard protects both annotations like the reason: the runner of the run, on its own pod, only (the same
+  refusal), and a value outside the closed set, or a time that is not UTC RFC 3339, is refused
+  (`blueprint-sandbox: the phase is installing or testing, and its time is UTC (RFC 3339).`).
+- **There is no `cleaning-up` phase, on purpose.** Nothing the runner can do observes the cleanup: the run namespace and
+  the Job are removed by the teardown policies (`teardownSchedule`) after the result is written, when the runner has
+  already exited. What is observable is the result already written (`last-test` names the run) while the request
+  ConfigMap still exists, since `krateo-sandbox-teardown` deletes the request only after the write-back and the run
+  namespace goes with it. A consumer that wants to say "cleaning up" derives it from those two facts, not from this
+  annotation, and says since when: the time the result was written is the third field of `last-test`
+  (`<Passed|Failed>;<runId>;<time>;...`). The teardown looks every `teardownSchedule` (a minute by default), so a request that
+  still exists many schedules after that time is a teardown that is stuck, and the elapsed time shows it.
+- The stub runner does not set it.
+
 ## Runner
 
 `runner.mode` selects what the Job runs. `stub` (the default) is the first layer's script and changes nothing. `real`
@@ -567,7 +595,7 @@ Nothing is written to the cluster before step 4.
    (`preflight:name-mismatch`; the token means only that, so a reader of it knows it is the registered name or version that
    is wrong), and be an application chart, not a library chart (`preflight:not-a-chart`, which is also what an archive that
    does not load as a Helm chart, or has no `Chart.yaml`, is; it is checked first). The values are the chart's `values.yaml` under its
-   optional `sandbox-values.yaml` (at most 64 KiB), plus `global.compositionId` set to the run id, which no chart may
+   optional `sandbox-values.yaml` (at most 64 KiB; the rule is `blueprint-sandbox-runner/contract/sandbox-values.json`, which the runner embeds and other services read at a release tag), plus `global.compositionId` set to the run id, which no chart may
    choose. A failure is `preflight:sandbox-values:<why>`: `not-yaml`, `not-a-map`, `oversize`, or `schema` (the merged
    values fail `values.schema.json`, including the chart's own defaults with no `sandbox-values.yaml`). The chart is
    rendered with the Helm engine against the live API (capabilities, and `lookup` under the runner's own namespaced

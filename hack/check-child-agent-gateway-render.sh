@@ -28,7 +28,7 @@ echo "child installer pin: $ver -> agentgateway-policies $agp"
 
 # 2. The chart's own agentgateway-policies values for a child with agents and the tenant edge.
 helm template ci "$stamped" -s templates/vcluster.yaml --set instanceName=ci --set childAdmin.username=ci-admin \
-  --set childAdmin.password=render-only-placeholder --set childKrateo.ssoFederation.enabled=false \
+  --set childKrateo.ssoFederation.enabled=false \
   --set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test \
   --set childKrateo.agents.clientKey=render-only-placeholder --set childKrateo.ingress.domain=example.test \
   --set childKrateo.ingress.clusterIssuer=render-only > "$tmp/child.yaml"

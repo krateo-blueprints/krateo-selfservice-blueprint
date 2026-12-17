@@ -720,3 +720,43 @@ func TestCollectorValuesAreSerializable(t *testing.T) {
 		require.Equal(t, false, oc["presets"].(map[string]any)[p].(map[string]any)["enabled"], p)
 	}
 }
+
+// fakePhaser records the phases in the same order list as the cluster calls; err makes every record fail.
+type fakePhaser struct {
+	h   *harness
+	err error
+	at  []time.Time
+}
+
+func (p *fakePhaser) SetPhase(_ context.Context, phase string, at time.Time) error {
+	p.h.order = append(p.h.order, "phase:"+phase)
+	p.at = append(p.at, at)
+	return p.err
+}
+
+func TestPhasesAreRecordedInOrder(t *testing.T) {
+	h := newHarness(t, okBlueprint(t))
+	ph := &fakePhaser{h: h}
+	h.env.Phase = ph
+	require.NoError(t, h.run())
+	// installing before anything is pulled or installed; testing only once the blueprint is ready and its descriptor written.
+	require.Equal(t, []string{"phase:installing", "install:sandbox-collector", "ready:deployment/sandbox-collector", "dry-run:web", "install:web", "ready:configmap/cfg", "descriptor", "phase:testing"}, h.order)
+	require.Len(t, ph.at, 2)
+	require.False(t, ph.at[1].Before(ph.at[0]))
+}
+
+func TestAFailedInstallNeverReachesTesting(t *testing.T) {
+	h := newHarness(t, okBlueprint(t))
+	ph := &fakePhaser{h: h}
+	h.env.Phase = ph
+	h.inst.installErr = map[string]error{"web": errors.New("boom")}
+	require.Error(t, h.run())
+	require.Contains(t, h.order, "phase:installing")
+	require.NotContains(t, h.order, "phase:testing")
+}
+
+func TestARecordFailureNeverFailsTheRun(t *testing.T) {
+	h := newHarness(t, okBlueprint(t))
+	h.env.Phase = &fakePhaser{h: h, err: errors.New("forbidden")}
+	require.NoError(t, h.run())
+}

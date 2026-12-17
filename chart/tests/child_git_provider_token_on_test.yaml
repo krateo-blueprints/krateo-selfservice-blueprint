@@ -56,7 +56,7 @@ tests:
       - equal: {path: spec.sync.fromHost.secrets.enabled, value: true}
       - equal:
           path: spec.sync.fromHost.secrets.mappings.byName
-          value: {"/acme-git-provider": "krateo-system/git-provider-credentials"}
+          value: {"/acme-git-provider": "krateo-system/git-provider-credentials", "/acme-admin-password": "krateo-system/admin-password"}
 
   - it: puts no token and no credential in the composition spec
     documentSelector: {path: kind, value: Vcluster}

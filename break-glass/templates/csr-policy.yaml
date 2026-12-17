@@ -1,0 +1,40 @@
+{{- /*
+CERTIFICATE SIGNING REQUESTS: who may approve a client certificate.
+
+What the brief asked for first: refuse a CSR for kubernetes.io/kube-apiserver-client whose subject has an O or CN starting "krateo:pam:"
+unless authn asked. That is NOT enforceable here: spec.request is the PEM-encoded PKCS#10 request as bytes, and CEL (in the API server's
+admission, with the Kubernetes CEL libraries) has no function that parses X.509 or a CSR, so a policy cannot see the subject. The
+control that IS enforceable is on the APPROVAL: a CSR is signed only once approved, approval is a write to the CSR's `approval`
+subresource, and that write carries the signerName. So: an update of `certificatesigningrequests/approval` for the signer
+kubernetes.io/kube-apiserver-client is refused unless the approver is authn's ServiceAccount (or a user listed in csrApproverUsers).
+Nobody else, cluster-admin included, can make the API server sign a client certificate, so nobody else can mint krateo:pam:* identity.
+Consequence: authn becomes the only approver of kube-apiserver-client CSRs on the cluster. Kubelet signers are other signers and are
+not touched.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-break-glass-csr
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [certificates.k8s.io]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [certificatesigningrequests/approval]
+        scope: Cluster
+  matchConditions:
+    - name: client-signer
+      expression: 'object.spec.signerName == "kubernetes.io/kube-apiserver-client"'
+  validations:
+    - expression: {{ printf "request.userInfo.username in %s" (include "break-glass.csrApprovers" .) | quote }}
+      message: "client certificates (kubernetes.io/kube-apiserver-client) are approved by authn only, so that no one else can mint a krateo:pam: identity"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-break-glass-csr
+spec:
+  policyName: krateo-break-glass-csr
+  validationActions: [Deny]

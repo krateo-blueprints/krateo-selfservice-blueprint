@@ -287,7 +287,25 @@ childKrateo:
     # Bumped 0.3.832 -> 0.3.834 (the parent installer tag, which children follow; the portal line 1.8.302 -> 1.8.303, 19 charts; authn 0.69.0,
     # model-configs 0.1.6 and otel-collector-daemonset 0.1.52 unchanged). Merge only after it has settled on the demo parent, as this profile's
     # rule requires. Schema comparison: docs/log.md.
-    version: "0.3.834"
+    #
+    # Bumped 0.3.834 -> 0.3.844 (the parent installer tag, which children follow; it had settled on the demo parent before this bump merged,
+    # as this profile's rule requires). core-provider and core-provider-crds 2.13.175 -> 2.13.177; the portal line 1.8.303 -> 1.8.305; frontend, frontend-crd and builder-gate 1.8.215 -> 1.8.218. Between
+    # the two values.schema.json files nothing is removed, retyped or newly required among the keys this chart writes. Schema comparison and
+    # what changes for an existing child: docs/log.md.
+    #
+    # Bumped 0.3.844 -> 0.3.858 (the parent installer tag, which children follow; it had settled on the demo parent, 89 of 89 definitions
+    # Ready, before this bump merged, as this profile's rule requires). The frontend, frontend-crd and builder-gate pins 1.8.218 -> 1.8.220
+    # and the portal line 1.8.305 -> 1.8.306 (portal, portal-agents and 15 page charts deployed in a child; builder-gate and agentgateway-policies 0.8.16 -> 0.8.18 only
+    # with agents on); core-provider and
+    # core-provider-crds stay 2.13.177. The installer's two chart dependencies do not move. 35 pins move and none is added or removed
+    # (the 116 -> 118 components count belongs to 0.3.834 -> 0.3.844); the rest that a child deploys are authn and authn-crd 0.69.0 -> 0.70.0,
+    # alert-provider(-crd) 0.2.94 -> 0.2.95, incident-provider(-crd) 0.19.0 -> 0.20.0 and blueprint-render-service 0.8.0 -> 0.9.0.
+    # Between the two values.schema.json files nothing is removed, retyped or newly required among the keys this chart writes: the new
+    # required lists sit inside optional new blocks (agentgateway-policies.realtimeRelayHop.routes[], authn.oauthClients.clients[],
+    # demo-pricing.priceListRevisions[]) this chart never writes. Schema comparison and what changes for an existing child: docs/log.md.
+    # Rolling this selfservice upgrades EVERY existing child's installer through the composition update (the version is part of the child's
+    # vcluster Helm deploy entry, so each child's control plane restarts once).
+    version: "0.3.858"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
   # 0.3.6: the SSO-federated build. The child-sso-federation chart bakes the
   # federation componentValues onto the Openstack CR at creation (DESIGN-A), so

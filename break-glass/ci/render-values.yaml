@@ -1,0 +1,4 @@
+# Values the release gates render this chart with (the chart has no default for the gateway's ServiceAccount name).
+pamHop:
+  serviceAccount:
+    name: ci-agp-pam-hop

@@ -9,6 +9,7 @@ import (
 	helmchart "helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	"sigs.k8s.io/yaml"
 
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/reason"
 )
@@ -185,4 +186,32 @@ func TestDefaultsAreValidatedAgainstTheSchema(t *testing.T) {
 	c.Schema = []byte(`{"type":"object","properties":{"replicas":{"type":"integer","minimum":1}}}`)
 	_, err := BuildValues(c, map[string]any{"global": map[string]any{"compositionId": "r1"}}, "web", "ns", chartutil.DefaultCapabilities)
 	wantReason(t, err, "preflight:sandbox-values:schema")
+}
+
+// The repository's fixture charts for the sandbox-values preflight must keep exercising the rule they exist for.
+func TestSandboxValuesFixturesAreRefused(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	load := func(name string) *helmchart.Chart {
+		data, err := os.ReadFile(filepath.Join(root, name, SandboxValuesFile))
+		require.NoError(t, err)
+		c := base()
+		c.Files = []*helmchart.File{{Name: SandboxValuesFile, Data: data}}
+		return c
+	}
+
+	over := load("fixture-sandbox-values-oversize")
+	require.Greater(t, len(over.Files[0].Data), MaxSandboxValuesBytes)
+	// Valid YAML map on its own: only its size is wrong.
+	var m map[string]any
+	require.NoError(t, yaml.Unmarshal(over.Files[0].Data, &m))
+	require.NotEmpty(t, m)
+	_, err := UserValues(over, "r1")
+	t.Logf("oversize fixture: %v", err)
+	wantReason(t, err, "preflight:sandbox-values:oversize")
+
+	nam := load("fixture-sandbox-values-not-a-map")
+	require.LessOrEqual(t, len(nam.Files[0].Data), MaxSandboxValuesBytes)
+	_, err = UserValues(nam, "r1")
+	t.Logf("not-a-map fixture: %v", err)
+	wantReason(t, err, "preflight:sandbox-values:not-a-map")
 }

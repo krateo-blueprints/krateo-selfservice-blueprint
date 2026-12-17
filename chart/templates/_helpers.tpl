@@ -139,7 +139,8 @@ mutates .Values in place and is idempotent, so file render order does not matter
    generated only when nothing shows a key was ever issued (no Secret and no hash Secret in the
    broker namespace); a missing Secret with that evidence fails the render (see applyPlatform).
    _clientKeyManaged is set when the key was generated or found there (vcluster.yaml emits that Secret whenever
-   agents are on, and syncs it into the child as selfservice-krateo.llmChildSecret).
+   agents are on, and syncs it into the child as selfservice-krateo.llmChildSecret). This is the FIRST key of an install only:
+   every later key is made by External Secrets and adopted by selfservice-krateo.llmKeyRotation (docs/llm-key-rotation.md).
 */}}
 {{/*
 The child-side name of the tenant's raw LLM client key Secret (data key apiKey), synced from the host Secret
@@ -247,7 +248,18 @@ leaves the manifests, so a synced Secret of any of those names would race that d
 {{-     $_ := set $agents "clientKey" ($key | default (randAlphaNum 48)) -}}
 {{-     $_ := set $agents "_clientKeyManaged" true -}}
 {{-   end -}}
-{{/*  Key rotation (docs/llm-key-rotation.md): which parent hash Secrets are accepted and which raw key the child's host Secret holds. */}}
+{{/*  Key rotation (docs/llm-key-rotation.md): which parent hash Secrets are accepted and which raw key the child's host Secret holds.
+      The two durations are platform-owned (a tenant edits its CR): on a platform the keys llm-key-refresh-interval and
+      llm-key-grace-window of selfservice-platform, else the chart defaults; a standalone install may set childKrateo.agents.keyRotation. */}}
+{{-   $kr := $agents.keyRotation | default dict -}}
+{{-   $refresh := include "selfservice-krateo.platformKey" (list $ $p "llm-key-refresh-interval") -}}
+{{-   $grace := include "selfservice-krateo.platformKey" (list $ $p "llm-key-grace-window") -}}
+{{-   if not $onPlatform -}}
+{{-     $refresh = $refresh | default ($kr.refreshInterval | default "") -}}
+{{-     $grace = $grace | default ($kr.graceWindow | default "") -}}
+{{-   end -}}
+{{-   $_ := set $agents "_rotationRefresh" ($refresh | default "720h") -}}
+{{-   $_ := set $agents "_rotationGrace" ($grace | default "24h") -}}
 {{-   if and $agents.enabled $agents._clientKeyManaged -}}
 {{-     include "selfservice-krateo.llmKeyRotation" . -}}
 {{-   end -}}
@@ -423,6 +435,26 @@ so the two can never show different deadlines.
 {{- end -}}
 
 {{/*
+groups-full-path (platform key, OPTIONAL "true"/"false", default "false"): whether the token's groups claim carries
+full Keycloak group paths ("/admins", "/acme/dev") instead of bare names. It is the platform installer's
+`groupsFullPath` value, and must equal the parent realm's. Platform-owned like every setting here: read from
+krateo-system/selfservice-platform, never from .Values (a tenant could otherwise change how the claim is formed).
+It sets full.path on the parent-SSO client's groups mapper and is passed to child-sso-federation as
+`groupsFullPath`. Emits "true" or "false"; any other value fails the render.
+*/}}
+{{- define "selfservice-krateo.groupsFullPath" -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list $ $p "groups-full-path") | default "false" | toString -}}
+{{- if not (has $v (list "true" "false")) -}}
+{{-   fail (printf "krateo-system/selfservice-platform groups-full-path must be \"true\" or \"false\", got %q" $v) -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+
+{{/*
 Parent SSO (gate 1): a child's portal signs its users in through the PARENT platform's Keycloak,
 as a public OIDC client with PKCE, so the child stores no credential of the parent's.
 
@@ -448,6 +480,8 @@ an issuer of their choosing. Keys:
   parent-sso-hook-client-id        that client's id (realm-management view-users, manage-users).
   parent-sso-hook-secret           Secret in krateo-system holding that client's secret.
   parent-sso-hook-secret-key       data key in that Secret.
+  groups-full-path                 OPTIONAL "true"/"false", default "false" (see selfservice-krateo.groupsFullPath): the
+                                   full.path of the client's groups mapper.
   parent-sso-step-up-flow-alias    OPTIONAL. Alias of the parent realm's step-up (acr ladder) browser flow,
                                    bound to every child's sign-in client so a child user asking for acr=gold gets
                                    the OTP level. Default krateo-portal-stepup (the platform realm's ladder).
@@ -543,6 +577,7 @@ hookSecret: {{ index $get "hook-secret" | quote }}
 hookSecretKey: {{ index $get "hook-secret-key" | quote }}
 stepUp: {{ $stepUp | quote }}
 stepUpFlowAlias: {{ $flow | quote }}
+groupsFullPath: {{ include "selfservice-krateo.groupsFullPath" . | quote }}
 {{- end -}}
 {{- end -}}
 
@@ -720,26 +755,49 @@ ORed in parentheses. Values are escaped (backslash, then quote) on top of the ca
 {{- end -}}
 
 {{/*
-LLM client key rotation, per tenant. The phase is an annotation on the tenant's HOST namespace, krateo.io/llm-key-rotation, one of
-"" (none), overlap, switch, done. It is read from the namespace, never from the composition (a tenant can edit its CR but holds no
-verb on its namespace; docs/llm-key-rotation.md). Nothing watches the namespace: a changed annotation takes effect at the next render.
+A duration like 720h, 90m, 30s or 1h30m (or 0) as whole seconds. Anything else fails the render naming the setting. Call: include ... (list "<setting name>" "<value>").
+*/}}
+{{- define "selfservice-krateo.durationSeconds" -}}
+{{- $name := index . 0 -}}
+{{- $v := index . 1 | toString -}}
+{{- if eq $v "0" -}}0
+{{- else -}}
+{{-   $parts := regexFindAll "[0-9]+[hms]" $v -1 -}}
+{{-   if or (not $parts) (ne (join "" $parts) $v) -}}
+{{-     fail (printf "%s must be 0 or a duration made of hours, minutes and seconds such as 720h, 90m or 1h30m, got %q" $name $v) -}}
+{{-   end -}}
+{{-   $total := 0 -}}
+{{-   range $parts -}}
+{{-     $n := int (trimSuffix "s" (trimSuffix "m" (trimSuffix "h" .))) -}}
+{{-     if hasSuffix "h" . -}}{{- $total = add $total (mul $n 3600) -}}
+{{-     else if hasSuffix "m" . -}}{{- $total = add $total (mul $n 60) -}}
+{{-     else -}}{{- $total = add $total $n -}}{{- end -}}
+{{-   end -}}
+{{- $total -}}
+{{- end -}}
+{{- end -}}
 
-State is read from the objects the previous render left, never from a counter and never from the annotation alone:
-  hash Secrets in the broker namespace: <cluster>-llm-client-key (slot a) and <cluster>-llm-client-key-b (slot b), one entry each
-  host Secret <cluster>-llm-client            the key the child holds (synced into it)
-  host Secret <cluster>-llm-client-next       the next key, generated by External Secrets (Password generator), refreshInterval 0
-  idle     one hash Secret, matching the host key
-  overlap  both hash Secrets, the host key matches the OLD one, the next key matches the new one
-  switch   both hash Secrets, the host key IS the next key
-Allowed requests (anything else FAILS the render, naming the state and the request):
-  idle    + "" / done  -> idle          idle    + overlap -> overlap (the generator is rendered first, the new hash once its Secret exists)
-  overlap + overlap    -> overlap       overlap + switch  -> switch
-  switch  + switch     -> switch        switch  + done    -> idle, on the new slot, the old hash Secret no longer rendered
-A hash is never replaced in place: the old one stays its own Secret until `done`. A second rotation after `done` starts from idle.
-No lookup miss ever creates a key: the next key is only ever generated by External Secrets, and any phase that needs it fails the
-render when it is missing, when it changed since the overlap began, or when the hash Secrets do not match the host key.
-Sets on .Values.childKrateo.agents: clientKey (what the host Secret holds), _rotationHashes (hash Secrets to render: name and hash),
-_rotationGenerator (render the Password generator and its ExternalSecret).
+{{/*
+LLM client key rotation, per tenant, automatic (docs/llm-key-rotation.md). External Secrets makes the NEXT key (a Password generator and an
+ExternalSecret, refreshInterval from childKrateo.agents._rotationRefresh) into the staging Secret <cluster>-llm-client-next; the host Secret
+<cluster>-llm-client, the one the child is synced from, stays the chart's own, so the child never holds a key the gateway has not accepted yet.
+The state is read from the objects the previous render left, never from a counter and never from an annotation on the namespace:
+  hash Secrets in the broker namespace: <cluster>-llm-client-key (slot a), <cluster>-llm-client-key-b (slot b), one entry each
+  host Secret <cluster>-llm-client            the key the child holds (synced into it); its hash is the CURRENT slot
+  staging Secret <cluster>-llm-client-next    the newest generated key (G)
+One step per render (a render is the composition's reconcile, so a step takes one resync period):
+  idle     G absent, or G is the key the child holds: nothing pending.
+  stage    G exists, differs from the host key, and no slot holds its hash: the free slot takes hash(G). The child still holds the old key.
+  promote  a slot already holds hash(G) (it was rendered by an earlier render, so the gateway has had it for a resync): the host Secret takes G, the
+           child's synced copy follows, kagent rolls the agents. The old slot stays, stamped krateo.io/superseded-at with the time of this render.
+  retire   the other slot is not current, G is not pending and superseded-at + graceWindow has passed: the slot is no longer rendered (deleted).
+           A slot with no stamp that is not current (a staged key that never got used) is stamped first, then retired the same way.
+  defer    G is pending but the other slot is an old key still inside its grace window: nothing is staged until it retires (an old key is never
+           cut before its window ends; to cut it sooner, shorten llm-key-grace-window).
+A hash is never replaced in place, except a slot nobody holds (a staged hash whose G was replaced by another generation before it was promoted).
+The host Secret changes only to a key whose hash a slot held in the previous render. If the key the child holds matches neither slot the render
+fails and replaces nothing. No render ever generates a key after the first one of an install: the next key is only ever made by External Secrets.
+Sets on .Values.childKrateo.agents: clientKey (what the host Secret holds), _rotationHashes (hash Secrets to render: name, hash, supersededAt).
 */}}
 {{- define "selfservice-krateo.llmKeyRotation" -}}
 {{- $agents := .Values.childKrateo.agents -}}
@@ -747,99 +805,67 @@ _rotationGenerator (render the Password generator and its ExternalSecret).
 {{- $ns := .Release.Namespace -}}
 {{- $brokerNs := $agents.parentBrokerNamespace -}}
 {{- $inst := .Values.instanceName -}}
-{{- $nameA := printf "%s-llm-client-key" $c -}}
-{{- $nameB := printf "%s-llm-client-key-b" $c -}}
-{{- $nsMeta := (lookup "v1" "Namespace" "" $ns | default dict).metadata | default dict -}}
-{{- $want := index ($nsMeta.annotations | default dict) "krateo.io/llm-key-rotation" | default "" | trim -}}
-{{- if not (has $want (list "" "overlap" "switch" "done")) -}}
-{{-   fail (printf "namespace %s: annotation krateo.io/llm-key-rotation must be empty, overlap, switch or done, got %q" $ns $want) -}}
+{{- $names := dict "a" (printf "%s-llm-client-key" $c) "b" (printf "%s-llm-client-key-b" $c) -}}
+{{- $refreshS := int (include "selfservice-krateo.durationSeconds" (list "llm-key-refresh-interval" $agents._rotationRefresh)) -}}
+{{- $graceS := int (include "selfservice-krateo.durationSeconds" (list "llm-key-grace-window" $agents._rotationGrace)) -}}
+{{- if and (ne $refreshS 0) (lt $refreshS 60) -}}
+{{-   fail (printf "llm-key-refresh-interval %q is shorter than one minute: a key is promoted one resync after it is staged, so a shorter interval rotates faster than it can be adopted. Use 0 to rotate only on demand" $agents._rotationRefresh) -}}
 {{- end -}}
 {{- $hostKey := $agents.clientKey -}}
 {{- $hostHash := printf "sha256:%s" ($hostKey | sha256sum) -}}
+{{- $now := int64 (now | unixEpoch) -}}
 {{/* An install has no earlier state: a stale hash Secret of a failed first install is overwritten by this render's key (applyPlatform). */}}
-{{- $secA := ternary (lookup "v1" "Secret" $brokerNs $nameA) "" .Release.IsUpgrade -}}
-{{- $secB := ternary (lookup "v1" "Secret" $brokerNs $nameB) "" .Release.IsUpgrade -}}
+{{- $sec := dict "a" (ternary (lookup "v1" "Secret" $brokerNs (index $names "a")) "" .Release.IsUpgrade) "b" (ternary (lookup "v1" "Secret" $brokerNs (index $names "b")) "" .Release.IsUpgrade) -}}
 {{- $hashOf := dict "a" "" "b" "" -}}
-{{- range $slot, $sec := dict "a" $secA "b" $secB -}}
-{{-   if $sec -}}
-{{-     $entry := index (($sec.data | default dict)) $inst | default "" | b64dec -}}
-{{-     if not $entry -}}{{- fail (printf "the hash Secret %s/%s has no entry %q" $brokerNs (ternary $nameA $nameB (eq $slot "a")) $inst) -}}{{- end -}}
+{{- $supOf := dict "a" "" "b" "" -}}
+{{- range $slot, $s := $sec -}}
+{{-   if $s -}}
+{{-     $entry := index ($s.data | default dict) $inst | default "" | b64dec -}}
+{{-     if not $entry -}}{{- fail (printf "the hash Secret %s/%s has no entry %q" $brokerNs (index $names $slot) $inst) -}}{{- end -}}
 {{-     $_ := set $hashOf $slot ((fromJson $entry).keyHash | default "") -}}
+{{-     $_ := set $supOf $slot (index (($s.metadata | default dict).annotations | default dict) "krateo.io/superseded-at" | default "") -}}
 {{-   end -}}
 {{- end -}}
-{{- $nextSecret := lookup "v1" "Secret" $ns (printf "%s-llm-client-next" $c) -}}
-{{- $nextKey := "" -}}
-{{- if $nextSecret -}}{{- $nextKey = index ($nextSecret.data | default dict) "apiKey" | default "" | b64dec -}}{{- end -}}
-{{- $nextHash := "" -}}
-{{- if $nextKey -}}{{- $nextHash = printf "sha256:%s" ($nextKey | sha256sum) -}}{{- end -}}
-{{/* The state, from the objects. */}}
-{{- $state := "idle" -}}
-{{- $active := "a" -}}
-{{- $other := "b" -}}
-{{- if and $secA $secB -}}
-{{/* Both hashes exist but the rotation cannot continue (next key gone or changed): ONE recovery for every such state. The hash Secret that
-     matches the host key stays, the other one is deleted, the annotation is set to done. Names only, never a key or a hash value. */}}
-{{-   $keepSlot := "" -}}
-{{-   if eq $hostHash $hashOf.a -}}{{- $keepSlot = "a" -}}{{- else if eq $hostHash $hashOf.b -}}{{- $keepSlot = "b" -}}{{- end -}}
-{{-   $nextOk := and $nextKey (or (eq $hashOf.a $nextHash) (eq $hashOf.b $nextHash)) -}}
-{{-   if not $nextOk -}}
-{{-     $why := ternary "has changed since the overlap began (a deleted generator Secret is generated again with another value)" "is missing" (not (not $nextKey)) -}}
-{{-     if not $keepSlot -}}
-{{-       fail (printf "LLM key rotation for %s: both hash Secrets exist (%s, %s), the next key Secret %s/%s-llm-client-next %s, and the host Secret %s/%s-llm-client matches neither hash Secret. There is no safe automatic recovery: the key the child holds is not accepted by the gateway through either hash. Nothing is generated or removed" $c $nameA $nameB $ns $c $why $ns $c) -}}
+{{- $cur := "a" -}}
+{{- if or (index $hashOf "a") (index $hashOf "b") -}}
+{{-   if eq (index $hashOf "a") $hostHash -}}{{- $cur = "a" -}}
+{{-   else if eq (index $hashOf "b") $hostHash -}}{{- $cur = "b" -}}
+{{-   else -}}{{- fail (printf "LLM key rotation: the key in the host Secret %s/%s-llm-client matches neither hash Secret (%s, %s) in %s. A render replaces neither: the key the child holds would not be accepted by the gateway. A person has to decide which one is right" $ns $c (index $names "a") (index $names "b") $brokerNs) -}}
+{{-   end -}}
+{{- end -}}
+{{- $oth := ternary "b" "a" (eq $cur "a") -}}
+{{- $othHash := index $hashOf $oth -}}
+{{- $othSup := index $supOf $oth -}}
+{{/* A stamp from the future (a clock that moved back) counts as now: the window never starts later than the render that reads it. */}}
+{{- $othSupAt := 0 -}}
+{{- if $othSup -}}{{- $othSupAt = min (int64 $othSup) $now -}}{{- end -}}
+{{/* G, the newest generated key; a value that is not a 48-character key is ignored, like an absent one. */}}
+{{- $g := "" -}}
+{{- with (lookup "v1" "Secret" $ns (printf "%s-llm-client-next" $c)) -}}{{- $g = index (.data | default dict) "apiKey" | default "" | b64dec -}}{{- end -}}
+{{- if lt (len $g) 32 -}}{{- $g = "" -}}{{- end -}}
+{{- $gHash := "" -}}
+{{- if $g -}}{{- $gHash = printf "sha256:%s" ($g | sha256sum) -}}{{- end -}}
+{{- $out := list -}}
+{{- if and $g (ne $gHash $hostHash) -}}
+{{-   if eq $othHash $gHash -}}
+{{/*    promote */}}
+{{-     $_ := set $agents "clientKey" $g -}}
+{{-     $out = list (dict "name" (index $names $oth) "hash" $gHash "sup" "") (dict "name" (index $names $cur) "hash" $hostHash "sup" (toString $now)) -}}
+{{-   else if and $othHash $othSup (lt $now (add $othSupAt $graceS)) -}}
+{{/*    defer: the other slot is an old key inside its grace window */}}
+{{-     $out = list (dict "name" (index $names $cur) "hash" $hostHash "sup" "") (dict "name" (index $names $oth) "hash" $othHash "sup" $othSup) -}}
+{{-   else -}}
+{{/*    stage */}}
+{{-     $out = list (dict "name" (index $names $cur) "hash" $hostHash "sup" "") (dict "name" (index $names $oth) "hash" $gHash "sup" "") -}}
+{{-   end -}}
+{{- else -}}
+{{-   $out = list (dict "name" (index $names $cur) "hash" $hostHash "sup" "") -}}
+{{-   if $othHash -}}
+{{-     $sup := ternary (toString $othSup) (toString $now) (ne $othSup "") -}}
+{{-     if lt $now (add (ternary $othSupAt $now (ne $othSup "")) $graceS) -}}
+{{-       $out = append $out (dict "name" (index $names $oth) "hash" $othHash "sup" $sup) -}}
 {{-     end -}}
-{{-     $keepName := ternary $nameA $nameB (eq $keepSlot "a") -}}
-{{-     $dropName := ternary $nameB $nameA (eq $keepSlot "a") -}}
-{{-     fail (printf "LLM key rotation for %s cannot continue: both hash Secrets exist (%s, %s) but the next key Secret %s/%s-llm-client-next %s. Nothing is generated from this. The hash Secret that matches the key in the host Secret %s/%s-llm-client is %s: keep it. Recovery: delete the other hash Secret, %s/%s, and set the annotation krateo.io/llm-key-rotation on namespace %s to done. The next render then finds one matching hash (idle) and the child's key is never refused" $c $nameA $nameB $ns $c $why $ns $c $keepName $brokerNs $dropName $ns) -}}
-{{-   end -}}
-{{-   $newSlot := ternary "a" "b" (eq $hashOf.a $nextHash) -}}
-{{-   $oldSlot := ternary "b" "a" (eq $newSlot "a") -}}
-{{-   if eq $hostHash (index $hashOf $newSlot) -}}
-{{-     $state = "switch" -}}
-{{-   else if eq $hostHash (index $hashOf $oldSlot) -}}
-{{-     $state = "overlap" -}}
-{{-   else -}}
-{{-     fail (printf "LLM key rotation: the host Secret %s/%s-llm-client matches neither hash Secret" $ns $c) -}}
-{{-   end -}}
-{{-   $active = $oldSlot -}}
-{{-   $other = $newSlot -}}
-{{- else if or $secA $secB -}}
-{{-   $active = ternary "a" "b" (not (not $secA)) -}}
-{{-   if ne (index $hashOf $active) $hostHash -}}
-{{-     fail (printf "LLM key rotation: the hash Secret %s/%s does not match the key in the host Secret %s/%s-llm-client. A render does not replace either" $brokerNs (ternary $nameA $nameB (eq $active "a")) $ns $c) -}}
-{{-   end -}}
-{{-   $other = ternary "b" "a" (eq $active "a") -}}
-{{- end -}}
-{{- $names := dict "a" $nameA "b" $nameB -}}
-{{- $transition := printf "%s+%s" $state ($want | default "none") -}}
-{{- $target := "" -}}
-{{- if has $transition (list "idle+none" "idle+done") -}}{{- $target = "idle" -}}
-{{- else if eq $transition "idle+overlap" -}}{{- $target = "overlap" -}}
-{{- else if eq $transition "overlap+overlap" -}}{{- $target = "overlap" -}}
-{{- else if eq $transition "overlap+switch" -}}{{- $target = "switch" -}}
-{{- else if eq $transition "switch+switch" -}}{{- $target = "switch" -}}
-{{- else if eq $transition "switch+done" -}}{{- $target = "idle" -}}
-{{- else -}}
-{{-   fail (printf "LLM key rotation for %s: the rotation is in state %q and the namespace %s asks for %q. Phases only move forward, one at a time (overlap, then switch, then done) and a rotation in progress cannot be undone by this annotation; set the annotation to the next phase or keep the current one. If a rotation just finished or was recovered, set it to done" $c $state $ns ($want | default "none (annotation removed)")) -}}
-{{- end -}}
-{{- $hashes := list -}}
-{{- $generator := false -}}
-{{- if eq $target "idle" -}}
-{{-   if eq $transition "switch+done" -}}
-{{-     $hashes = list (dict "name" (index $names $other) "hash" $nextHash) -}}
-{{-     $_ := set $agents "clientKey" $nextKey -}}
-{{-   else -}}
-{{-     $hashes = list (dict "name" (index $names $active) "hash" $hostHash) -}}
-{{-   end -}}
-{{- else -}}
-{{-   $generator = true -}}
-{{-   if eq $target "overlap" -}}
-{{-     $hashes = list (dict "name" (index $names $active) "hash" $hostHash) -}}
-{{-     if $nextKey -}}{{- $hashes = append $hashes (dict "name" (index $names $other) "hash" $nextHash) -}}{{- end -}}
-{{-   else -}}
-{{-     $hashes = list (dict "name" (index $names $active) "hash" (index $hashOf $active)) (dict "name" (index $names $other) "hash" $nextHash) -}}
-{{-     $_ := set $agents "clientKey" $nextKey -}}
 {{-   end -}}
 {{- end -}}
-{{- $_ := set $agents "_rotationHashes" $hashes -}}
-{{- $_ := set $agents "_rotationGenerator" $generator -}}
+{{- $_ := set $agents "_rotationHashes" $out -}}
 {{- end -}}

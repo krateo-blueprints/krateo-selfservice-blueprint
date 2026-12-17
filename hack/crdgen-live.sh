@@ -28,7 +28,7 @@
 # on the installer's main branch) and fails when they differ. To bump: set the new version in that file, run this
 # script, and read any new finding as a change in the generator. CRDGEN_SKIP_PIN_CHECK=1 skips the comparison (offline).
 #
-# Env: KIND_NODE_IMAGE (default kindest/node:v1.36.4), CORE_PROVIDER_DIR (an existing checkout at the pinned tag).
+# Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.36.4, pinned by digest), CORE_PROVIDER_DIR (an existing checkout at the pinned tag).
 # Needs kind, kubectl, go (the version in core-provider's go.mod), git, python3 with PyYAML. Prints no credentials.
 set -euo pipefail
 
@@ -36,7 +36,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HACK="$ROOT/hack"
 CHART="$ROOT/chart"
 VERSION="$(grep -v '^[[:space:]]*#' "$HACK/crdgen/core-provider.version" | head -1 | tr -d '[:space:]')"
-NODE_IMAGE="${KIND_NODE_IMAGE:-kindest/node:v1.36.4}"
+NODE_IMAGE="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
 WORK="$(mktemp -d)"
 CLUSTER="crdgen-$$"
 export KUBECONFIG="$WORK/kubeconfig"
@@ -118,11 +118,22 @@ sys.exit(1)' "$message" <<<"$out"; then pass=$((pass + 1)); else fail=$((fail + 
     if out="$(kubectl create --dry-run=server -f "$dir/$file" 2>&1)"; then
       if [ "$kind" = accept ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL  $label: ADMITTED, expected refusal"; fi
     elif [ "$kind" = refuse ]; then
-      if grep -qF -- "$message" <<<"$out"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL  $label: refused, but not with the rule's message"; echo "      $out"; fi
+      if [ -n "$message" ] && grep -qF -- "$message" <<<"$out"; then
+        pass=$((pass + 1))
+        case "$label" in "platform-owned "*) echo "${label#platform-owned }" >>"$dir/refused-forbidden.txt";; esac
+        echo "REFUSED key=\"${label#platform-owned }\" case=\"$label\" msg=\"$(grep -F -m1 -- "$message" <<<"$out" | tr -s ' ' | cut -c1-300)\""
+      else fail=$((fail + 1)); echo "FAIL  $label: refused, but not with the rule's message"; echo "      $out"; fi
     else
       fail=$((fail + 1)); echo "FAIL  $label: refused, expected admission"; echo "      $out"
     fi
   done <"$dir/cases.tsv"
+  # Every `!has(self.X)` rule in the schema must have been refused by its own message: a rule the generator dropped fails here, loudly.
+  local fkey fmsg nforb=0
+  while IFS=$'\t' read -r fkey fmsg; do
+    nforb=$((nforb + 1))
+    if ! grep -qxF -- "$fkey" "$dir/refused-forbidden.txt" 2>/dev/null; then fail=$((fail + 1)); echo "FAIL  forbidden key $fkey: no refusal case was refused with the rule's own message ($fmsg)"; fi
+  done <"$dir/forbidden.tsv"
+  echo "forbidden keys: $nforb rule(s) in the schema, each needs a refusal with its own message"
   echo "admission: passed $pass, failed $fail"
   [ "$fail" -eq 0 ]
 }
@@ -296,6 +307,39 @@ if static planted-ifthen "$WORK/planted-ifthen.json" >"$WORK/pi.out" 2>&1; then
 fi
 sed 's/^/  /' "$WORK/pi.out"
 echo "planted control 3 failed as it should"
+
+log "planted control 4: a CRD that lost a \`!has(self.X)\` rule the schema declares (must fail the admission cases and the forbidden-key assertion)"
+# The schema keeps every rule; the CRD is generated from a copy with them removed, as if the generator had dropped them. Without the rule
+# the platform-owned key is admitted, so the refusal case fails and the coverage assertion names the key.
+python3 -I - "$SCHEMA" "$WORK/planted-dropped.json" <<'P'
+import json, re, sys
+s = json.load(open(sys.argv[1]))
+n = 0
+def strip(node):
+    global n
+    v = node.get("x-kubernetes-validations")
+    if v:
+        keep = [r for r in v if not re.match(r"^!has\(self\.[A-Za-z0-9_]+\)$", r.get("rule", ""))]
+        n += len(v) - len(keep)
+        node["x-kubernetes-validations"] = keep
+    for c in (node.get("properties") or {}).values():
+        if isinstance(c, dict):
+            strip(c)
+strip(s)
+assert n > 0, "no `!has(self.X)` rule in the schema to drop: the control would be vacuous"
+print(f"dropped {n} `!has` rule(s) from the CRD's schema copy", file=sys.stderr)
+json.dump(s, open(sys.argv[2], "w"))
+P
+gen planted-dropped "$WORK/planted-dropped.json"
+if admit planted-dropped "$SCHEMA" >"$WORK/pdrop.out" 2>&1; then
+  cat "$WORK/pdrop.out"; die "planted control 4 was NOT caught by the admission cases"
+fi
+while IFS=$'\t' read -r fkey _; do
+  grep -qF "FAIL  forbidden key $fkey: no refusal case was refused with the rule's own message" "$WORK/pdrop.out" \
+    || { cat "$WORK/pdrop.out"; die "planted control 4 failed, but the forbidden-key assertion did not name $fkey"; }
+done <"$WORK/planted-dropped/cases/forbidden.tsv"
+grep -E '^FAIL  (forbidden key|platform-owned)' "$WORK/pdrop.out" | cut -c1-260 | sed 's/^/  /'
+echo "planted control 4 failed as it should"
 
 log "the ChildPlatformProfile CRD (child-platform-profile-crd) then the default CR (child-platform-profile): applied, the default CR admitted whole, invalid ones refused, and the blueprint's lookup reads it"
 PROFILE_DIR="$WORK/profile-chart"
