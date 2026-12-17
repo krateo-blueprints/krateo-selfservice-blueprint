@@ -154,9 +154,12 @@ YAML
   pass "$sc: the release is pending-upgrade while the pre-upgrade hook runs"
   K -n "$ns" logs "$name-0" 2>&1 | grep -iE "Upgrading release|successfully upgraded|unable to upgrade|rolling back|another operation|Error deploying" | sed 's/^/  vcluster log before: /' || true
   local first_uid; first_uid="$(pod_uid)"
+  # A kill outside the upgrade proves nothing: read the status again immediately before the delete and refuse to go on if it moved.
+  [ "$sc" != kill ] || [ "$(status)" = pending-upgrade ] || { history; die "INCONCLUSIVE kill: the release was not pending-upgrade at the moment of the kill (status $(status)); the kill would land outside the upgrade"; }
 
   if [ "$sc" = kill ]; then
     echo "$sc: deleting the control-plane pod $name-0 mid-upgrade"
+    echo "$sc: release status at the kill: $(status)"
     K -n "$ns" delete pod "$name-0" --wait=false >/dev/null
     local i; for i in $(seq 1 90); do [ -n "$(pod_uid)" ] && [ "$(pod_uid)" != "$first_uid" ] && break; sleep 2; done
     [ "$(pod_uid)" != "$first_uid" ] || die "$sc: the control-plane pod was not replaced"
@@ -187,6 +190,9 @@ YAML
     HC history "$rel" -o json | jq -e 'map(.description)|any(test("Rollback to"))' >/dev/null || die "kill: no rollback in the history; the recovery was not the rollback-then-upgrade path"
     HC history "$rel" -o json | jq -e '.[-1].description|test("Upgrade complete")' >/dev/null || die "kill: the last revision is not a completed upgrade"
     pass "kill: history shows the rollback and then the completed upgrade"
+    # The recovery path itself must have fired: the restarted syncer's own log names the rollbackOrUninstall branch (deploy.go).
+    K -n "$ns" logs "$name-0" 2>&1 | grep -q "rolling back release $rel" || die "kill: INCONCLUSIVE, the restarted syncer's log does not show the rollbackOrUninstall path (rolling back release $rel)"
+    pass "kill: the syncer log shows rollbackOrUninstall ran (rolling back release $rel)"
   fi
   H uninstall "$name" -n "$ns" --wait >/dev/null 2>&1 || true
   K delete namespace "$ns" --wait=false >/dev/null 2>&1 || true
