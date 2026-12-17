@@ -189,9 +189,27 @@ ev "$(k get grants $G2 -o jsonpath='phase={.status.phase} revokedBy={.status.rev
 
 step "7. Deny"
 G3=g3; A create -f <(grant_yaml $G3 admin-a view 1m) >/dev/null 2>&1
-expect_refused "denying needs the step-up group" "denying needs the admin group and the step-up group" status_patch C $G3 '{"status":{"phase":"Denied","deniedBy":"admin-c"}}'
+expect_refused "denying needs the step-up group" "denying needs the step-up group krateo:loa:2" status_patch C $G3 '{"status":{"phase":"Denied","deniedBy":"admin-c"}}'
 expect_ok "admin-b denies $G3" status_patch B $G3 '{"status":{"phase":"Denied","deniedBy":"admin-b"}}'
 sleep 5; has_crb $G3 && fail "a denied grant has a binding" || pass "a denied grant has no binding"
+
+step "7b. The step-up refusals carry the marker the portal reads"
+# The frontend's own grammar (ui/src/stepup/stepUpGate.ts parseStepUpRequired): `krateo:step-up-required acr=<acr> capability=<cap>;`
+# preceded by whitespace or the start of the message, then the text shown to the person.
+MARK='(^|[[:space:]])krateo:step-up-required acr=[^[:space:]]+ capability=[^[:space:];]+[[:space:]]*;'
+G6=g6; A create -f <(grant_yaml $G6 admin-a view 1m) >/dev/null 2>&1
+out=$(status_patch C $G6 "$(approve_patch admin-c)" 2>&1); grep -qE -- "$MARK" <<<"$out" && grep -qF "acr=gold capability=break-glass-approve;" <<<"$out" && pass "the approve refusal for a missing step-up group carries the marker (acr=gold, capability=break-glass-approve)" || fail "approve refusal has no marker: $out"; ev "$out"
+out=$(status_patch C $G6 '{"status":{"phase":"Denied","deniedBy":"admin-c"}}' 2>&1); grep -qE -- "$MARK" <<<"$out" && grep -qF "acr=gold capability=break-glass-deny;" <<<"$out" && pass "the deny refusal for a missing step-up group carries the marker (capability=break-glass-deny)" || fail "deny refusal has no marker: $out"; ev "$out"
+out=$(k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G6 --subresource=status --type=merge -p "$(approve_patch admin-a)" 2>&1); grep -qE -- "$MARK" <<<"$out" && fail "a refusal that is NOT about step-up carries the marker: $out" || pass "the requester's self-approval refusal carries no step-up marker (the marker means only 'step up')"
+# Planted control: with stepUpAcr empty the policy has no marker, so the assertion above fails on it; then the chart's render is restored.
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" --set stepUpAcr= -s templates/grant-policy.yaml | k replace -f - >/dev/null 2>&1 && pass "(control) the policy is re-applied with stepUpAcr empty" || fail "could not plant the control"
+nomark=no; for _ in $(seq 1 60); do
+  out=$(status_patch C $G6 "$(approve_patch admin-c)" 2>&1); grep -qF "approving needs the step-up group" <<<"$out" && ! grep -qE -- "$MARK" <<<"$out" && { nomark=yes; break; }; sleep 2; done
+[ $nomark = yes ] && pass "(control) without stepUpAcr the refusal has NO marker, so the marker assertion has teeth" || fail "(control) the marker survived stepUpAcr empty: $out"
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -s templates/grant-policy.yaml | k replace -f - >/dev/null 2>&1 && pass "the policy is restored from the chart's render" || fail "restore"
+for _ in $(seq 1 60); do out=$(status_patch C $G6 "$(approve_patch admin-c)" 2>&1); grep -qE -- "$MARK" <<<"$out" && break; sleep 2; done
+grep -qE -- "$MARK" <<<"$out" && pass "the marker is served again after the restore" || fail "the marker did not come back: $out"
+A patch grants $G6 --type=merge -p '{}' >/dev/null 2>&1
 
 step "8. The credential namespace"
 sa() { echo "system:serviceaccount:$1:$2"; }
