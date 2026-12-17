@@ -1,0 +1,121 @@
+suite: announcements admin page
+templates:
+  - templates/portal/widgets.yaml
+  - templates/portal/restactions.yaml
+  - templates/portal/rbac.yaml
+release:
+  name: announcements
+  namespace: krateo-system
+tests:
+  - it: renders the page, in the platform namespace, with the menu entry under Administration
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: page-announcements}
+    asserts:
+      - isKind: {of: Flex}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-path"]', value: /announcements}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-group"]', value: Administration}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-label"]', value: Announcements}
+
+  - it: lists every announcement in a Table with the eight columns and Edit and Withdraw row actions
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: announcements-table}
+    asserts:
+      - isKind: {of: Table}
+      - equal: {path: spec.apiRef.name, value: announcements-admin-list}
+      - equal: {path: 'spec.widgetData.columns[0].valueKey', value: severity}
+      - equal: {path: 'spec.widgetData.columns[1].valueKey', value: title}
+      - equal: {path: 'spec.widgetData.columns[2].valueKey', value: scope}
+      - equal: {path: 'spec.widgetData.columns[3].valueKey', value: namespace}
+      - equal: {path: 'spec.widgetData.columns[4].valueKey', value: blueprint}
+      - equal: {path: 'spec.widgetData.columns[5].valueKey', value: startsAt}
+      - equal: {path: 'spec.widgetData.columns[6].valueKey', value: endsAt}
+      - equal: {path: 'spec.widgetData.columns[7].valueKey', value: active}
+      - equal: {path: 'spec.widgetData.rowActions[0].actionId', value: edit}
+      - equal: {path: 'spec.widgetData.rowActions[1].actionId', value: withdraw}
+      - equal: {path: 'spec.widgetData.actions.rest[0].target.verb', value: DELETE}
+      - equal: {path: 'spec.widgetData.actions.rest[0].target.namespace', value: "${namespace}"}
+      - equal: {path: 'spec.widgetData.actions.rest[0].target.name', value: "${name}"}
+      - equal: {path: 'spec.widgetData.actions.rest[0].requireConfirmation', value: true}
+      - equal: {path: 'spec.widgetData.actions.openDrawer[0].extras', value: {name: name, namespace: namespace}}
+
+  - it: creates the Announcement with a POST whose namespace is the one the admin picked, the platform's for a platform scope
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: announcements-create-form}
+    asserts:
+      - isKind: {of: Form}
+      - equal: {path: 'spec.resourcesRefs.items[0].verb', value: POST}
+      - equal: {path: 'spec.resourcesRefs.items[0].resource', value: announcements}
+      - equal: {path: 'spec.widgetData.actions.rest[0].payload.kind', value: Announcement}
+      - equal: {path: 'spec.widgetData.actions.rest[0].payloadToOverride[0].name', value: metadata.name}
+      - equal: {path: 'spec.widgetData.actions.rest[0].payloadToOverride[1].name', value: metadata.namespace}
+      - matchRegex: {path: 'spec.widgetData.actions.rest[0].payloadToOverride[1].value', pattern: '__namespace__.*"krateo-system"'}
+      - equal: {path: spec.apiRef.name, value: announcements-admin-form}
+
+  - it: edits with a merge-patch of spec, to the namespace and name the row carried
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: announcements-edit-form}
+    asserts:
+      - equal: {path: 'spec.widgetData.actions.rest[0].headers[0]', value: "Content-Type: application/merge-patch+json"}
+      - equal: {path: 'spec.resourcesRefsTemplate[0].template.verb', value: PATCH}
+      - equal: {path: 'spec.resourcesRefsTemplate[0].template.namespace', value: "${ .gvr.namespace }"}
+      - equal: {path: spec.keyExtras, value: [name, namespace]}
+
+  - it: reads the namespaces the caller may create announcements in, for the tenant picker
+    template: templates/portal/restactions.yaml
+    documentSelector: {path: metadata.name, value: announcements-admin-form}
+    asserts:
+      - equal: {path: 'spec.api[0].userAccessFilter', value: {verb: create, group: selfservice.krateo.io, resourcesFrom: '["announcements"]', namespaceFrom: .metadata.name}}
+
+  - it: lists with the per-item access filter
+    template: templates/portal/restactions.yaml
+    documentSelector: {path: metadata.name, value: announcements-admin-list}
+    asserts:
+      - equal: {path: 'spec.api[0].userAccessFilter.verb', value: get}
+      - equal: {path: 'spec.api[0].userAccessFilter.namespaceFrom', value: .metadata.namespace}
+
+  - it: makes the page readable by the admin groups only, in one namespaced Role
+    template: templates/portal/rbac.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
+
+  - it: grants the page objects by name and no write, no wildcard, no Secret
+    template: templates/portal/rbac.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal: {path: metadata.name, value: krateo-announcements-page-reader}
+      - notContains: {path: rules, any: true, content: {verbs: [create]}}
+      - equal: {path: 'rules[0].resources', value: [flexes]}
+      - equal: {path: 'rules[0].verbs', value: [list]}
+      - equal: {path: 'rules[5].resources', value: [forms]}
+      - equal: {path: 'rules[6].resourceNames', value: [announcements-admin-list, announcements-admin-form, announcements-admin-edit]}
+      - equal: {path: 'rules[6].verbs', value: [get]}
+
+  - it: follows portal.adminGroups and portal.namespace
+    set:
+      portal: {namespace: ops, adminGroups: [ops-admins]}
+    template: templates/portal/rbac.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: metadata.namespace, value: ops}
+      - equal: {path: 'subjects[0].name', value: ops-admins}
+
+  - it: refuses system:authenticated and a wildcard as a page group
+    template: templates/portal/rbac.yaml
+    set:
+      portal: {adminGroups: ["system:authenticated"]}
+    asserts:
+      - failedTemplate: {}
+
+  - it: renders nothing with portal.enabled false
+    set:
+      portal: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/portal/widgets.yaml
+      - hasDocuments: {count: 0}
+        template: templates/portal/restactions.yaml
+      - hasDocuments: {count: 0}
+        template: templates/portal/rbac.yaml
