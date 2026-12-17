@@ -1,0 +1,19 @@
+suite: break-glass admin page is off by default
+templates:
+  - templates/portal/widgets.yaml
+  - templates/portal/restactions.yaml
+  - templates/portal/rbac.yaml
+set:
+  pamHop: {serviceAccount: {name: gw-pam-hop}}
+release:
+  name: break-glass
+  namespace: krateo-system
+tests:
+  - it: renders no page object, RESTAction or Role with the default values
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/portal/widgets.yaml
+      - hasDocuments: {count: 0}
+        template: templates/portal/restactions.yaml
+      - hasDocuments: {count: 0}
+        template: templates/portal/rbac.yaml
