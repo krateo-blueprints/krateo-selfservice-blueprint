@@ -11,6 +11,25 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-17 — child installer 0.3.858
+
+- The child installer moves 0.3.844 -> 0.3.858 (`childKrateo.installer.version`), to be merged once 0.3.858 has settled on the parent platform (it has: 89 of 89 definitions Ready). Measured on the two
+  values.schema.json files and the two `files/component-pins.yaml` (read from the installer repository at each tag): the root `required` list is unchanged, no path is removed or retyped, and the two chart
+  dependencies (core-provider, core-provider-crds 2.13.177) do not move. Added: `features.accessRequests` (opt-in, off), `componentValues.authn.{oauthClients,publicURL}`,
+  `componentValues.agentgateway-policies.{realtimeRelayHop,kagent.enabled}`, `componentValues.alert-provider.config.tenantAnalysisTools`, `componentValues.{compositions-page,settings-page}.marketplace`,
+  `componentValues.portal.nav`, `componentValues.demo-pricing.priceListRevisions`, `componentValues.tenant-onboarding.resourceQuota.overrides` and the per-component `components[].upgradePolicy` and
+  `upgradeToVersion`. Every newly required key sits inside one of those optional new blocks (`realtimeRelayHop.routes[]`, `authn.oauthClients.clients[]`, `demo-pricing.priceListRevisions[]`); this chart writes none of them.
+- Pins that move: 35, none added or removed (components stay 118). In a child (features portal, githubProviderKogConfig and the defaults; agents on adds coreAgents, specialistAgents, agentGateway):
+  frontend, frontend-crd 1.8.218 -> 1.8.220; portal, portal-agents and the pages (alerts, audit, blueprint-onboarding, blueprints, builders, clusters, compositions, dashboard, incidents, marketplace,
+  observability, resources, reviews, search, settings) 1.8.305 -> 1.8.306; authn, authn-crd 0.69.0 -> 0.70.0; alert-provider(-crd) 0.2.94 -> 0.2.95; incident-provider(-crd) 0.19.0 -> 0.20.0;
+  blueprint-render-service 0.8.0 -> 0.9.0. Only with agents on: builder-gate 1.8.218 -> 1.8.220 (feature coreAgents), agentgateway-policies 0.8.16 -> 0.8.18 (feature agentGateway).
+  Moved but not deployed in a child (features off): showback 0.12.3 -> 0.12.6, cmp-usage-collector 0.8.2 -> 0.8.3, demo-pricing 0.1.3 -> 0.1.4 (all showback), openstack-capabilities 0.3.48 -> 0.3.76 (openstack),
+  access-requests-page, public-pages and service-desk-page 1.8.305 -> 1.8.306 (identityLifecycle, publicPages, serviceDesk).
+- `componentValues.agentgateway-policies.kagent.enabled` is new; the child's agent gateway is set only together with the agent fleet, so kagent is installed beside it. `realtimeRelayHop` renders nothing unless enabled and needs llm.enabled, which the child's gateway does not set.
+- Floors: every floor this chart asserts (installer 0.3.800, 0.3.751, 0.3.738, 0.3.786; otel-collector-daemonset 0.1.44; authn 0.36.0) is met (0.3.858 pins authn 0.70.0, otel-collector-daemonset unchanged).
+- Every shape `hack/check-child-installer-schema.sh` renders (default, agents, agents with edge, edge, no SSO, rollout, service desk) validates against the 0.3.858 schema with 0 violations.
+- The version is part of the vcluster Helm deploy entry, so each existing child's control plane restarts once when this selfservice rolls, and its installer then moves to 0.3.858.
+
 ## 2026-12-16 — child installer 0.3.844
 
 - The child installer moves 0.3.834 -> 0.3.844 (`childKrateo.installer.version`), to be merged once 0.3.844 has settled on the parent platform. Measured on the two
