@@ -421,7 +421,12 @@ denied_or_admitted() { # <ns> [labels]
   elif echo "$out" | grep -q "may tolerate only their own node pool"; then echo guard-refused
   elif echo "$out" | grep -q "ValidatingAdmissionPolicy 'krateo-trusted-tenant-guard"; then echo guard-error; else echo "OTHER:$out"; fi
 }
-wait_poisoned() { for i in $(seq 1 40); do [ "$(denied_or_admitted "$nns")" = guard-error ] && return 0; sleep 2; done; die "the poisoned guard never took effect in $nns"; }
+wait_poisoned() {  # both guards are poisoned, and each is observed through its own arm: the pod-name arm and the namespace-label arm
+  for i in $(seq 1 60); do [ "$(denied_or_admitted "$nns")" = guard-error ] && break; sleep 2; done
+  [ "$(denied_or_admitted "$nns")" = guard-error ] || die "the poisoned guard never took effect in $nns"
+  for i in $(seq 1 60); do [ "$(denied_or_admitted "$a3ns")" = guard-error ] && return 0; sleep 2; done
+  die "the poisoned labelled guard never took effect in $a3ns"
+}
 want() { local got; got="$(denied_or_admitted "$2" "${3:-}")"; [ "$got" = "$1" ] || die "$4: expected $1, got [$got]"; pass "$4: $1"; }
 expect() { # <label> <want> <ns> <tol> [labels]
   local got; got="$(decide "$3" "$4" "${5:-}")"
