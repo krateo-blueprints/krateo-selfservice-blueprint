@@ -76,11 +76,11 @@ tests:
     template: templates/vcluster.yaml
     set:
       childKrateo.agents.enabled: false
-    documentSelector: {path: kind, value: Vcluster}
+    documentSelector: {path: metadata.name, value: acme-trial-info}
     asserts:
-      - matchRegex:
-          path: spec.experimental.deploy.vcluster.manifests
-          pattern: 'name: tenant-trial\n  namespace: krateo-system\ndata:\n  expiresAt: "2026-11-03T00:00:00Z"\n  plan: "trial"'
+      - equal:
+          path: data
+          value: {expiresAt: "2026-11-03T00:00:00Z", plan: "trial"}
 ---
 suite: a tenant on a paid plan has no deadline
 templates:
