@@ -149,6 +149,31 @@ refused "a timestamp that is not RFC 3339 UTC" "$(mk $P bad-ts info '' "tomorrow
 refused "an uppercase blueprint name" "$(mk $P bad-bp info Shop)" "spec.blueprint"
 K apply -f - >/dev/null <<<"$(mk $P ok-minimal info)" && echo "ok   a minimal valid Announcement is accepted"
 K delete announcement ok-minimal -n $P >/dev/null
+# The two translation pairs: titleKey/titleParams and textKey/textParams (optional, title and text stay required).
+pairs_ok() { mk "$1" "$2" info | sed '/^  text:/a\
+  titleKey: announcements.demo.title\
+  titleParams: {when: tonight}\
+  textKey: announcements.demo.text\
+  textParams: {who: ops}'; }
+pairs_ok $P pairs-all | K apply -f - >/dev/null && echo "ok   an Announcement with titleKey, titleParams, textKey and textParams is accepted"
+check "the four new fields are stored as given" "$(K get announcement pairs-all -n $P -o json | jq -c '.spec | [.titleKey, .titleParams, .textKey, .textParams]')" '["announcements.demo.title",{"when":"tonight"},"announcements.demo.text",{"who":"ops"}]'
+K delete announcement pairs-all -n $P >/dev/null
+refused "a titleKey over 128 characters" "$(pairs_ok $P pairs-long | sed "s/announcements.demo.title/$(printf 'k%.0s' $(seq 1 129))/")" "spec.titleKey"
+refused "a textParams value over 256 characters" "$(pairs_ok $P pairs-longval | sed "s/who: ops/who: $(printf 'v%.0s' $(seq 1 257))/")" "spec.textParams"
+refused "a titleParams value that is not a string" "$(pairs_ok $P pairs-num | sed 's/when: tonight/when: 5/')" "spec.titleParams"
+refused "17 textParams entries" "$(pairs_ok $P pairs-17 | sed "s/who: ops/$(for i in $(seq 1 17); do printf 'p%s: x, ' $i; done)/")" "spec.textParams"
+# The REMOVED single pair key/params: assert what the API server actually does. The CRD is structural with no
+# x-kubernetes-preserve-unknown-fields, so kubectl's default strict field validation REFUSES the unknown field, and a client that
+# skips validation (--validate=false) gets it PRUNED. Both are asserted; neither lets key or params be stored.
+removed="$(mk $P removed-key info | sed '/^  text:/a\
+  key: announcements.old\
+  params: {a: b}')"
+out="$(K apply -f - <<<"$removed" 2>&1)" && fail "the removed spec.key was accepted by a strict apply: $out"
+grep -qF 'unknown field "spec.key"' <<<"$out" || fail "the removed spec.key was refused for another reason: $out"
+echo "ok   the removed spec.key is REFUSED by a strict apply (unknown field \"spec.key\")"
+K apply --validate=false -f - <<<"$removed" >/dev/null 2>&1 || fail "an apply without client validation of the removed fields failed"
+check "with validation off the removed key and params are PRUNED (stored object has neither)" "$(K get announcement removed-key -n $P -o json | jq -c '.spec | [has("key"), has("params")]')" '[false,false]'
+K delete announcement removed-key -n $P >/dev/null
 
 echo "== 2. who may read what"
 {
@@ -196,7 +221,7 @@ echo "== 4. the home list, as the RESTAction builds it"
 stage=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-home") | .spec.api[0].filter' "$work/all.yaml")
 final=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-home") | .spec.filter' "$work/all.yaml")
 sfinal=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-service") | .spec.filter' "$work/all.yaml")
-home() { # <user> [blueprint]
+home_raw() { # <user> [blueprint] -> the RESTAction's whole output (compact JSON)
   local u="$1" bp="${2:-}" keep='[]' name ns
   while IFS=/ read -r ns name; do
     [ "$(can "$u" get "announcements/$name" -n "$ns")" = yes ] && keep=$(jq -c --arg n "$name" --arg ns "$ns" '. + [{n:$n,ns:$ns}]' <<<"$keep")
@@ -204,14 +229,150 @@ home() { # <user> [blueprint]
   K get announcements -A -o json | jq -c '{announcements: .}' | jq -c "$stage" \
     | jq -c --argjson keep "$keep" 'map(select(. as $i | $keep | any(.n == $i.name and .ns == $i.namespace)))' \
     | jq -c --arg bp "$bp" '{announcements: ., blueprint: $bp}' \
-    | jq -c "$([ -n "$bp" ] && echo "$sfinal" || echo "$final")" | jq -r '[.items[].name] | join(",")'
+    | jq -c "$([ -n "$bp" ] && echo "$sfinal" || echo "$final")"
 }
+home() { home_raw "$@" | jq -r '[.items[].name] | join(",")'; }
 check "home for alice: platform and her own, active only, no service-scoped" "$(home alice)" "a-1,plat-1"
 check "home for bob: platform and his own, never alice's" "$(home bob)" "b-1,plat-1"
 check "home for carol: platform only" "$(home carol)" "plat-1"
 check "home for root: platform and every tenant's, active only, no service-scoped" "$(home root)" "b-1,a-1,plat-1"
 check "service page 'shop' for alice: her own and the platform's service items beside the wide ones" "$(home alice shop)" "a-svc,plat-svc,a-1,plat-1"
 check "service page 'shop' for bob: not alice's service notice" "$(home bob shop)" "b-1,plat-svc,plat-1"
+
+echo "== 4b. the four translation fields in the RESTAction output, and the order contract"
+{ pairs_ok $P pairs-out; echo ---; mk $P pairs-none info; } | K apply -f - >/dev/null
+check "(a) an Announcement with all four fields: the RESTAction output carries them" \
+  "$(home_raw root | jq -c '.items[] | select(.name == "pairs-out") | [.titleKey, .titleParams, .textKey, .textParams]')" \
+  '["announcements.demo.title",{"when":"tonight"},"announcements.demo.text",{"who":"ops"}]'
+check "(b) an Announcement with only title and text: none of the four fields (nor key/params) in the output" \
+  "$(home_raw root | jq -c '.items[] | select(.name == "pairs-none") | [has("titleKey"), has("titleParams"), has("textKey"), has("textParams"), has("key"), has("params")]')" \
+  '[false,false,false,false,false,false]'
+check "(b) and its title and text are still there for the portal's fallback" \
+  "$(home_raw root | jq -c '.items[] | select(.name == "pairs-none") | [.title, .text]')" '["Title pairs-none","Body pairs-none"]'
+K delete announcement pairs-out pairs-none -n $P >/dev/null
+# ORDER IS A CONTRACT: the portal takes the first N as returned and never sorts client-side. Inserted out of order: an info that
+# starts earlier than the errors, two warnings with different startsAt, two errors with different startsAt.
+{
+  mk $P o-info-early info '' "$(iso -7000)"
+  echo ---; mk $P o-err-late error '' "$(iso -1000)"
+  echo ---; mk $P o-warn-b warning '' "$(iso -3000)"
+  echo ---; mk $P o-warn-a warning '' "$(iso -5000)"
+  echo ---; mk $P o-err-early error '' "$(iso -6000)"
+} | K apply -f - >/dev/null
+want_order="b-1,o-err-early,o-err-late,a-1,o-warn-a,o-warn-b,plat-1,o-info-early"
+check "order: error, warning, info; then startsAt; the exact sequence the RESTAction returns for an admin" "$(home root)" "$want_order"
+rev="$(tr ',' '\n' <<<"$want_order" | tac | paste -sd, -)"
+if [ "$(home root)" = "$rev" ]; then fail "order control: the deliberately reversed list matched"; fi
+echo "ok   order control: the deliberately reversed expected list ($rev) does NOT match the output"
+K delete announcement o-info-early o-err-late o-warn-b o-warn-a o-err-early -n $P >/dev/null
+
+echo "== 4c. announcements-service derives the blueprint from the composition, as the caller"
+# Stand-ins, said plainly: a composition kind (Shop, composition.krateo.io/v1-0-0, plural shops) and the CompositionDefinition kind.
+# What is real: API discovery, the apiserver's RBAC on the composition GET as the impersonated caller, the chart's own iterators,
+# paths and filters (extracted from the rendered RESTAction). Not here: snowplow, which dispatches the same two GETs with the caller's token.
+for spec in "composition.krateo.io:v1-0-0:Shop:shops" "core.krateo.io:v1alpha1:CompositionDefinition:compositiondefinitions"; do
+  IFS=: read -r g v k pl <<<"$spec"
+  K apply -f - >/dev/null <<Y
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: ${pl}.${g}}
+spec:
+  group: ${g}
+  scope: Namespaced
+  names: {kind: ${k}, listKind: ${k}List, plural: ${pl}, singular: $(echo "$k" | tr 'A-Z' 'a-z')}
+  versions:
+    - name: ${v}
+      served: true
+      storage: true
+      schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+Y
+  K wait --for=condition=Established "crd/${pl}.${g}" --timeout=60s >/dev/null
+done
+# the tenant capability for compositions, by hand: alice reads shops in tenant-a only; bob holds nothing on shops
+K -n tenant-a create role read-shops --verb=get,list --resource=shops.composition.krateo.io >/dev/null
+K -n tenant-a create rolebinding read-shops --role=read-shops --user=alice >/dev/null
+K apply -f - >/dev/null <<Y
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata: {name: shop, namespace: $P}
+spec: {}
+---
+apiVersion: composition.krateo.io/v1-0-0
+kind: Shop
+metadata:
+  name: s1
+  namespace: tenant-a
+  labels:
+    krateo.io/composition-definition-name: shop
+    krateo.io/composition-definition-namespace: $P
+---
+apiVersion: composition.krateo.io/v1-0-0
+kind: Shop
+metadata:
+  name: s2
+  namespace: tenant-b
+  labels:
+    krateo.io/composition-definition-name: shop
+    krateo.io/composition-definition-namespace: $P
+Y
+mk $P plat-other warning other | K apply -f - >/dev/null
+trimq() { sed -e 's/^\${ *//' -e 's/ *}$//'; }
+disc_it=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-service") | .spec.api[1].dependsOn.iterator' "$work/all.yaml")
+disc_path=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-service") | .spec.api[1].path' "$work/all.yaml" | trimq)
+disc_flt=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-service") | .spec.api[1].filter' "$work/all.yaml")
+comp_it=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-service") | .spec.api[2].dependsOn.iterator' "$work/all.yaml")
+comp_path=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-service") | .spec.api[2].path' "$work/all.yaml" | trimq)
+comp_flt=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-service") | .spec.api[2].filter' "$work/all.yaml")
+svc_derived() { # <user> <extras json> -> the service RESTAction's output for a caller, blueprint derived from the composition
+  local u="$1" ex="$2" keep='[]' name ns dict item resp
+  while IFS=/ read -r ns name; do
+    [ "$(can "$u" get "announcements/$name" -n "$ns")" = yes ] && keep=$(jq -c --arg n "$name" --arg ns "$ns" '. + [{n:$n,ns:$ns}]' <<<"$keep")
+  done < <(K get announcements -A -o json | jq -r '.items[] | .metadata.namespace + "/" + .metadata.name')
+  dict=$(K get announcements -A -o json | jq -c '{announcements: .}' | jq -c "$stage" \
+    | jq -c --argjson keep "$keep" 'map(select(. as $i | $keep | any(.n == $i.name and .ns == $i.namespace)))' \
+    | jq -c --argjson ex "$ex" '$ex + {announcements: .}')
+  # stage disc: the chart's iterator, path and filter; the GET is the caller's (a failed GET leaves an empty answer)
+  while read -r item; do
+    resp=$(K get --raw "$(jq -r "$disc_path" <<<"$item")" $(as "$u") 2>/dev/null </dev/null || echo '{}')
+    dict=$(jq -c --argjson d "$(jq -c '{disc: .}' <<<"$resp" | jq -c "$disc_flt")" '. + {disc: $d}' <<<"$dict")
+  done < <(jq -c "$disc_it | .[]" <<<"$dict")
+  # stage composition
+  while read -r item; do
+    resp=$(K get --raw "$(jq -r "$comp_path" <<<"$item")" $(as "$u") 2>/dev/null </dev/null || echo '{}')
+    dict=$(jq -c --argjson d "$(jq -c '{composition: .}' <<<"$resp" | jq -c "$comp_flt")" '. + {composition: $d}' <<<"$dict")
+  done < <(jq -c "$comp_it | .[]" <<<"$dict")
+  jq -c "$sfinal" <<<"$dict"
+}
+svc_names() { svc_derived "$@" | jq -r '[.items[].name] | join(",")'; }
+ident='{"apiVersion":"composition.krateo.io/v1-0-0","kind":"Shop","name":"s1","namespace":"tenant-a"}'
+ident_b='{"apiVersion":"composition.krateo.io/v1-0-0","kind":"Shop","name":"s2","namespace":"tenant-b"}'
+check "derived: alice's own composition (labelled blueprint shop) gives home plus shop's notices, not other's" \
+  "$(svc_names alice "$ident")" "a-svc,plat-svc,a-1,plat-1"
+check "derived: the same as passing blueprint=shop explicitly" "$(svc_names alice "$ident")" "$(home alice shop)"
+check "derived: a caller without read access to the composition gets home only (bob, tenant-a's composition)" \
+  "$(svc_names bob "$ident")" "b-1,plat-1"
+check "derived: alice asking for tenant-b's composition gets home only (no cross-tenant read)" \
+  "$(svc_names alice "$ident_b")" "a-1,plat-1"
+check "derived: a composition that does not exist gives home only, same as an unreadable one" \
+  "$(svc_names alice "$(jq -c '.name="nope"' <<<"$ident")")" "a-1,plat-1"
+check "derived: the unreadable and the missing composition give byte-identical output (existence is not leaked)" \
+  "$(svc_derived bob "$ident")" "$(svc_derived bob "$(jq -c '.name="nope"' <<<"$ident")")"
+check "derived: an explicit blueprint extra overrides the derived one" \
+  "$(svc_names alice "$(jq -c '. + {blueprint:"other"}' <<<"$ident")")" "plat-other,a-1,plat-1"
+for bad in '../../x' 'a/b' 'S1' 'x?y=1' '%2e%2e'; do
+  check "derived: a malformed name extra ($bad) gives home only" \
+    "$(svc_names alice "$(jq -c --arg n "$bad" '.name=$n' <<<"$ident")")" "a-1,plat-1"
+done
+check "derived: a malformed namespace extra gives home only" "$(svc_names alice "$(jq -c '.namespace="tenant-a/../x"' <<<"$ident")")" "a-1,plat-1"
+check "derived: an unknown kind gives home only" "$(svc_names alice "$(jq -c '.kind="Nope"' <<<"$ident")")" "a-1,plat-1"
+check "derived: no extras at all gives home only" "$(svc_names alice '{}')" "a-1,plat-1"
+# PLANTED CONTROL: if the composition's label is removed the derived call must stop returning shop's notices
+K -n tenant-a label shops.composition.krateo.io s1 krateo.io/composition-definition-name- >/dev/null
+check "derived control: with the composition's CompositionDefinition label removed, shop's notices are gone" \
+  "$(svc_names alice "$ident")" "a-1,plat-1"
+K -n tenant-a label shops.composition.krateo.io s1 krateo.io/composition-definition-name=shop >/dev/null
+check "derived control: with the label put back, shop's notices return" "$(svc_names alice "$ident")" "a-svc,plat-svc,a-1,plat-1"
+K delete announcement plat-other -n $P >/dev/null
 
 echo "== 5. planted controls: remove the namespace restriction, the cross-tenant check must FAIL"
 cross_tenant() { # prints the failing line and returns 1 when a tenant can read another tenant's announcements
