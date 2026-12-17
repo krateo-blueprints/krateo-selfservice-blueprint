@@ -8,13 +8,17 @@
 # (experimental.deploy.vcluster.helm is dropped to fit a CI node), and the host side of the composition controller, whose `helm upgrade` of the
 # release is replayed here as `kubectl apply` of the host objects of the render plus `helm upgrade` of the vcluster chart with the Vcluster spec of the render.
 #
-# Two tenants, one cluster: "up" is installed from the PREVIOUS chart (OLD_REF, the base of the pull request), upgraded once to THIS chart (the
+# Two tenants, one cluster: "up" is installed from the PREVIOUS chart (OLD_REF, a fixed commit, below), upgraded once to THIS chart (the
 # one expected roll: the spec changes once), and then has its trial length and its plan changed. "ctl" stays on the previous chart through the same
 # changes and is the negative control: it MUST restart. Output lines: STEP/PASS, GAP (measured seconds), STATE (the numbers compared).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
-old_ref="${OLD_REF:-origin/main}"
+# The PREVIOUS chart is a FIXED commit, never the base of the pull request: once the trial facts moved out of the vcluster config (#166), main IS
+# the new chart, so a base-relative "previous chart" can no longer write the init-manifest tenant-trial ConfigMap and STEP 1's control could never hold.
+# b1db46bf is the parent of the commit that moved them (e20fff56), the last chart that still wrote tenant-trial into the init manifests. Pinned by
+# full SHA so this stays a permanent proof of the upgrade path from the old chart. OLD_REF overrides it for a local experiment only; CI does not set it.
+old_ref="${OLD_REF:-b1db46bfce8e743adf746a4d0b491401dac6e818}"
 cluster="trialinfo-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 cns=krateo-system
@@ -73,7 +77,8 @@ PY
 }
 
 [ -f "$root/chart/ci/render-values.yaml" ] || die "chart/ci missing"
-git -C "$root" worktree add --detach "$work/old" "$old_ref" >/dev/null 2>&1 || die "cannot check out $old_ref (fetch the base commit)"
+git -C "$root" cat-file -e "${old_ref}^{commit}" 2>/dev/null || die "the pinned previous chart $old_ref is not in this clone (the checkout needs fetch-depth: 0, or run: git fetch origin $old_ref); this test proves the upgrade from that chart and cannot run without it"
+git -C "$root" worktree add --detach "$work/old" "$old_ref" >/dev/null 2>&1 || die "cannot check out $old_ref"
 echo "previous chart: $(git -C "$root" rev-parse --short "$old_ref")  this chart: $(git -C "$root" rev-parse --short HEAD)"
 cp -R "$work/old/chart" "$work/oldchart"; cp -R "$root/chart" "$work/newchart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/oldchart/Chart.yaml" "$work/newchart/Chart.yaml"
