@@ -137,3 +137,48 @@ tests:
     asserts:
       - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'platform-status-all-ready'}
       - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'counts\.notReady'}
+
+  - it: names the default reader group's Role and binding exactly as before
+    template: templates/rbac.page-readers.yaml
+    asserts:
+      - equal: {path: 'metadata.name', value: admins-read-platform-status-page}
+        documentIndex: 0
+      - equal: {path: 'metadata.name', value: admins-read-platform-status-page}
+        documentIndex: 1
+      - equal: {path: 'roleRef.name', value: admins-read-platform-status-page}
+        documentIndex: 1
+      - equal: {path: 'subjects[0].name', value: admins}
+        documentIndex: 1
+
+  - it: derives a valid object name from a full-path group and leaves the subject as the token carries it
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: ["/acme/dev"]}
+    asserts:
+      - equal: {path: 'metadata.name', value: acme-dev-efbac2ff-read-platform-status-page}
+        documentIndex: 0
+      - equal: {path: 'metadata.name', value: acme-dev-efbac2ff-read-platform-status-page}
+        documentIndex: 1
+      - equal: {path: 'roleRef.name', value: acme-dev-efbac2ff-read-platform-status-page}
+        documentIndex: 1
+      - equal: {path: 'subjects[0].name', value: /acme/dev}
+        documentIndex: 1
+
+  - it: keeps two groups that sanitise alike apart
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: ["/acme/dev", "acme-dev"]}
+    asserts:
+      - equal: {path: 'metadata.name', value: acme-dev-efbac2ff-read-platform-status-page}
+        documentIndex: 0
+      - equal: {path: 'metadata.name', value: acme-dev-read-platform-status-page}
+        documentIndex: 2
+
+  - it: gives a 70-character path a valid name
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: ["/acme/platform/engineering/infrastructure/operations/europe-west/dev-1"]}
+    asserts:
+      - equal: {path: 'metadata.name', value: acme-platform-engineering-infrastructure-operations-eu-10cfe187-read-platform-status-page}
+        documentIndex: 1
+      - matchRegex: {path: 'metadata.name', pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'}
+        documentIndex: 1
+      - equal: {path: 'subjects[0].name', value: /acme/platform/engineering/infrastructure/operations/europe-west/dev-1}
+        documentIndex: 1

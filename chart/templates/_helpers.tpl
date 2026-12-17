@@ -455,6 +455,25 @@ It sets full.path on the parent-SSO client's groups mapper and is passed to chil
 {{- end -}}
 
 {{/*
+admin-group (platform key, OPTIONAL, default "admins"): the group the child portal treats as its administrators, as the
+child's tokens carry it ("admins", or "/admins" when groups-full-path is "true"). It is the service desk's default
+requester group and the platform status page's default reader group (the "admins" the chart used to write). Platform-owned,
+read from krateo-system/selfservice-platform and never from .Values. Emits the group string unchanged; a value with a
+newline fails the render. It is a group string, not an object name: no object of this chart is named from it.
+*/}}
+{{- define "selfservice-krateo.adminGroup" -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list $ $p "admin-group") | default "admins" | toString -}}
+{{- if or (contains "\n" $v) (contains "\r" $v) -}}
+{{-   fail "krateo-system/selfservice-platform admin-group must be a single-line group name" -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+
+{{/*
 Parent SSO (gate 1): a child's portal signs its users in through the PARENT platform's Keycloak,
 as a public OIDC client with PKCE, so the child stores no credential of the parent's.
 
