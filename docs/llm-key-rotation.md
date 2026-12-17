@@ -49,7 +49,7 @@ Platform keys in `krateo-system/selfservice-platform` (a tenant edits its CR, so
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `llm-key-refresh-interval` | `720h` | `refreshInterval` of the per-tenant ExternalSecret: how often a new key is generated. `0` = only on demand. At least one minute otherwise. Changing it rotates every tenant once (External Secrets refreshes on a changed spec). |
+| `llm-key-refresh-interval` | `720h` | `refreshInterval` of the per-tenant ExternalSecret: how often a new key is generated. `0` = only on demand (rendered as a ten-year interval). At least one minute otherwise. Changing it rotates every tenant once (External Secrets refreshes on a changed spec). |
 | `llm-key-grace-window` | `24h` | how long a replaced key is still accepted after the child holds the new one. `0` = retired at the next reconcile. |
 
 A standalone install sets `childKrateo.agents.keyRotation.refreshInterval` and `.graceWindow` instead.

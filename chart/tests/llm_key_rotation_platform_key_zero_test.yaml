@@ -1,4 +1,4 @@
-# llm-key-refresh-interval 0 renders refreshInterval "0": External Secrets generates once, then only on force-sync.
+# llm-key-refresh-interval 0 renders refreshInterval 87600h: External Secrets generates once, then only on force-sync.
 # Keys are placeholders; the faked cluster is the one in the suite. (docs/llm-key-rotation.md)
 suite: "LLM key rotation: interval 0: on demand only"
 templates:
@@ -53,7 +53,7 @@ tests:
   - it: the Password generator and its ExternalSecret are always rendered, refreshInterval 0
     documentSelector: {path: kind, value: ExternalSecret}
     asserts:
-      - equal: {path: spec.refreshInterval, value: "0"}
+      - equal: {path: spec.refreshInterval, value: "87600h"}
       - equal: {path: metadata.name, value: acme-llm-client-next}
       - equal: {path: spec.target.name, value: acme-llm-client-next}
       - equal: {path: spec.target.creationPolicy, value: Owner}

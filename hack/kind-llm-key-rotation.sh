@@ -234,7 +234,7 @@ probe "$work/p2.jsonl"; sleep 3
 KH="$(keyof "$ns" "$cl-llm-client")"; V="$(nextkey)"
 [ "$V" = "$KH" ] || die "before the force-sync the staging Secret and the host Secret differ: a rotation is still going on"
 K -n "$ns" annotate externalsecret "$cl-llm-client-next" "force-sync=$(date +%s)" --overwrite >/dev/null
-changes_within "$V" 90 || die "the generated value did not change after force-sync"
+changes_within "$V" 90 || { K -n "$ns" get externalsecret "$cl-llm-client-next" -o yaml | sed -n '/^metadata:/,$p' | head -70; die "the generated value did not change after force-sync"; }
 G2="$(nextkey)"; [ "$G2" != "$V" ] || die "force-sync: same value"
 pass "STEP 5a: force-sync: the generated key changed"
 tick stage2; wait_status "$G2" 200 || die "the staged key is not accepted"
