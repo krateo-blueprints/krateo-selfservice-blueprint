@@ -455,6 +455,30 @@ It sets full.path on the parent-SSO client's groups mapper and is passed to chil
 {{- end -}}
 
 {{/*
+admin-groups (platform key, OPTIONAL, comma-separated like llm-gateway-service-names, default "admins"): the groups the child
+portal treats as its administrators, as the child's tokens carry them. A list, so that a platform can carry the bare and the
+full-path form at once ("admins,/admins") while it moves between them. They are the service desk's default requester groups and
+the platform status page's default reader groups (the single "admins" the chart used to write). Platform-owned, read from
+krateo-system/selfservice-platform and never from .Values. Emits the entries comma-joined, unchanged; an empty entry or a line
+break fails the render. Group strings, not object names: no object of this chart is named from them.
+*/}}
+{{- define "selfservice-krateo.adminGroups" -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list $ $p "admin-groups") | default "admins" | toString -}}
+{{- range $g := splitList "," $v -}}
+{{-   if or (not (trim $g)) (contains "\n" $g) (contains "\r" $g) -}}
+{{-     fail (printf "krateo-system/selfservice-platform admin-groups must be a comma-separated list of non-empty single-line group names, got %q" $v) -}}
+{{-   end -}}
+{{- end -}}
+{{- $out := list -}}
+{{- range $g := splitList "," $v -}}{{- $out = append $out (trim $g) -}}{{- end -}}
+{{- join "," $out -}}
+{{- end -}}
+
+{{/*
 Parent SSO (gate 1): a child's portal signs its users in through the PARENT platform's Keycloak,
 as a public OIDC client with PKCE, so the child stores no credential of the parent's.
 
