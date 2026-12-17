@@ -9,10 +9,14 @@
 # `helm template` disables `lookup`, so a plain render could not tell. helm-unittest's kubernetesProvider fakes the cluster instead
 # (the same harness as hack/unittest-chart.sh, whose preparation this repeats).
 #
+# The trial facts (deadline, plan) are data too: sides c (another trial length) and d (the standard plan, so no trial at all) must give the
+# SAME spec as side a. Arm 5 puts the old init-manifest ConfigMap tenant-trial back and requires sides a/c and a/d to differ.
+#
 # The test must be able to fail, so it also runs, on throwaway copies of the chart:
 #   control 1  a NON-lookup volatile value planted in the config (randAlphaNum): sides a and b MUST differ;
 #   control 2  the old behaviour put back (llm-credit-state written into the config): sides a and b MUST differ;
-#   detection  an ordinary spec field changed (childAdmin.username): the spec MUST change.
+#   detection  an ordinary spec field changed (childAdmin.username): the spec MUST change;
+#   control 3  the trial ConfigMap put back into the init manifests (the defect this arm closes): a/c and a/d MUST differ.
 # Every render must be non-empty (a vacuous empty==empty would pass), and stderr is never discarded.
 #
 # Usage: hack/vcluster-config-determinism.sh        Run from the repository root. Needs helm, the unittest plugin, PyYAML.
@@ -33,8 +37,8 @@ render() {
   helm unittest -u -f "$suite" "$dir" > "$dir/unittest-$side.log" 2>&1 || { cat "$dir/unittest-$side.log" >&2; fail "render $side did not run"; }
   local snap="$dir/tests/__snapshot__/vcluster_config_determinism_${side}_test.yaml.snap"
   [ -s "$snap" ] || fail "render $side produced no snapshot ($snap)"
-  # A real render carries the child's seeded manifests; an empty or error render does not.
-  grep -q 'name: tenant-trial' "$snap" || fail "render $side has no tenant-trial ConfigMap: not a real render"
+  # A real render carries the child's sync mappings; an empty or error render does not.
+  grep -q 'tenant-credit' "$snap" || fail "render $side has no tenant-credit mapping: not a real render"
   [ "$(wc -c < "$snap")" -gt 5000 ] || fail "render $side is suspiciously small"
   cp "$snap" "$dir/side-$side.snap"; echo "$dir/side-$side.snap"
 }
@@ -44,6 +48,13 @@ echo "== arm 1: runtime state differs, the config must not"
 A="$(render "$tmp/chart" a)"; B="$(render "$tmp/chart" b)"
 diff <(strip "$A") <(strip "$B") > "$tmp/diff.txt" || { cat "$tmp/diff.txt" >&2; fail "the vcluster config differs when only runtime state differs"; }
 echo "identical ($(wc -c < "$A") bytes)"
+
+echo "== arm 1b: the trial length, then the plan, change; the config must not"
+Cc="$(render "$tmp/chart" c)"; Dd="$(render "$tmp/chart" d)"
+diff <(strip "$A") <(strip "$Cc") > "$tmp/diff.txt" || { cat "$tmp/diff.txt" >&2; fail "the vcluster config differs when only the trial length differs"; }
+echo "trial length 48h -> 72h: identical"
+diff <(strip "$A") <(strip "$Dd") > "$tmp/diff.txt" || { cat "$tmp/diff.txt" >&2; fail "the vcluster config differs when only the plan differs (trial -> standard)"; }
+echo "plan trial -> standard: identical"
 
 echo "== arm 2: detection, an ordinary spec field changes the config"
 cp -R "$tmp/chart" "$tmp/detect"; sed -i.bak 's/childAdmin.username: a$/childAdmin.username: changed-admin/' "$tmp/detect/tests/vcluster_config_determinism_a_test.yaml"; rm -f "$tmp/detect/tests/"*.bak
@@ -82,4 +93,22 @@ PY
 C2A="$(render "$tmp/ctl2" a)"; C2B="$(render "$tmp/ctl2" b)"
 if diff <(strip "$C2A") <(strip "$C2B") > /dev/null; then fail "control 2: reintroducing the credit state did not change the config, the test cannot catch the original defect"; fi
 echo "differs, as it must"
+echo "== arm 5: control 3, the trial ConfigMap put back into the init manifests"
+cp -R "$tmp/chart" "$tmp/ctl3"
+python3 -I - "$tmp/ctl3/templates/vcluster.yaml" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+marker = "{{/* Child access (docs/child-access.md)"
+assert s.count(marker) == 1, "control 3: marker not found"
+plant = '''{{- if $trialExpires -}}
+{{-   $manifests = printf "%s---\\napiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: tenant-trial\\n  namespace: %s\\ndata:\\n  expiresAt: %q\\n  plan: %q\\n" $manifests $childNs $trialExpires $plan -}}
+{{- end -}}
+'''
+open(p, "w").write(s.replace(marker, plant + marker))
+PY
+C3A="$(render "$tmp/ctl3" a)"; C3C="$(render "$tmp/ctl3" c)"; C3D="$(render "$tmp/ctl3" d)"
+grep -q 'name: tenant-trial' "$C3A" || fail "control 3: the planted ConfigMap is not in the render"
+if diff <(strip "$C3A") <(strip "$C3C") > /dev/null; then fail "control 3: with the trial ConfigMap back in the config, a changed trial length did not change it: the test cannot catch this defect"; fi
+if diff <(strip "$C3A") <(strip "$C3D") > /dev/null; then fail "control 3: with the trial ConfigMap back in the config, a changed plan did not change it: the test cannot catch this defect"; fi
+echo "differs for both, as it must"
 echo "OK: the vcluster config is independent of runtime state, and the test can fail"
