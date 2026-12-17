@@ -34,8 +34,11 @@ $ kubectl apply -f selfservicekrateo.yaml
 This creates the `tenant-a` namespace and a `SelfServiceKrateo` CR in it. core-provider's
 Composition Dynamic Controller helm-installs the chart, which renders a `Vcluster` CR;
 vcluster then brings up the child control plane and, via its init stage, installs the
-child Krateo installer and seeds the `admin-password` Secret. Log into the child portal
-as **`admin`** with the password from `childAdmin.password`.
+child Krateo installer. The child's `admin-password` Secret is synced from the host Secret
+`tenant-a-admin-password` that External Secrets generates in the `tenant-a` namespace; no
+composition holds the password (`childAdmin.password` is refused). Log into the child portal
+as **`admin`** with the password the platform operator hands over from that Secret, see
+[docs/child-admin-password.md](../../docs/child-admin-password.md).
 
 ## One child per namespace — do not skip this
 

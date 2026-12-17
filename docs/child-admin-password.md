@@ -1,3 +1,11 @@
+---
+type: Runbook
+title: The child admin's password
+description: The child admin's password is generated in the tenant's namespace and synced into the child, never held by a composition; who can read it, how an existing tenant moves over without a lockout, what restarts.
+tags: [child, admin, password, external-secrets, vcluster, migration]
+timestamp: 2026-12-17T00:00:00Z
+---
+
 # The child admin's password
 
 The password of the child portal's built-in `admin` is generated inside the platform and never written into a composition, a values file or a ConfigMap. Anything that can read a `SelfserviceKrateo` can read its spec; a credential there is readable by all of them, and by everything that copies a spec (the `Vcluster` the chart renders also stores its init manifests as the child's last-applied state, and the Helm release keeps every render).

@@ -101,7 +101,8 @@ def self_test():
         "a CR spec": "apiVersion: x.io/v1\nkind: Thing\nmetadata: {name: t}\nspec:\n  childAdmin:\n    password: hunter2-not-real\n",
         "an init manifest string": "apiVersion: x.io/v1\nkind: Vcluster\nmetadata: {name: v}\nspec:\n  manifests: |\n    apiVersion: v1\n    kind: Secret\n    metadata: {name: admin-password}\n    stringData:\n      password: \"hunter2-not-real\"\n",
         "installer values text": "apiVersion: x.io/v1\nkind: Vcluster\nmetadata: {name: v}\nspec:\n  helm:\n  - values: |\n      componentValues:\n        authn:\n          clientSecret: hunter2-not-real\n",
-        "a JWT under an innocent key": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\ndata:\n  note: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk\n",
+        # assembled at run time: a JWT-shaped literal in the source would be a finding of the repository's own secret scan
+        "a JWT under an innocent key": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\ndata:\n  note: " + ".".join(["eyJ" + "a" * 12, "eyJ" + "b" * 12, "c" * 8]) + "\n",
     }
     clean = {
         "a Secret": "apiVersion: v1\nkind: Secret\nmetadata: {name: s}\nstringData:\n  password: hunter2-not-real\n",

@@ -40,9 +40,7 @@ All three lookups are COLLECTION reads filtered by name here (chart-inspector gr
 {{- else -}}
 {{-   $legacy := (.Values.childAdmin | default dict).password | default "" -}}
 {{-   if not $legacy -}}
-{{/*  Only where the Vcluster kind is served: a lookup of an unserved kind is an error in some clients. */}}
-{{-     $vcs := list -}}
-{{-     if .Capabilities.APIVersions.Has "composition.krateo.io/v0-36-0/Vcluster" -}}{{- $vcs = (lookup "composition.krateo.io/v0-36-0" "Vcluster" $ns "").items | default list -}}{{- end -}}
+{{-     $vcs := (lookup "composition.krateo.io/v0-36-0" "Vcluster" $ns "").items | default list -}}
 {{-     range $v := $vcs -}}
 {{-       if eq $v.metadata.name $cluster -}}
 {{-         $m := dig "spec" "experimental" "deploy" "vcluster" "manifests" "" $v -}}

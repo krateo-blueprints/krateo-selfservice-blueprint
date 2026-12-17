@@ -21,6 +21,7 @@ SCHEME = {
     "v1/ConfigMap": {"gvr": {"version": "v1", "resource": "configmaps"}, "namespaced": True},
     "v1/Secret": {"gvr": {"version": "v1", "resource": "secrets"}, "namespaced": True},
     "v1/Namespace": {"gvr": {"version": "v1", "resource": "namespaces"}, "namespaced": False},
+    "composition.krateo.io/v0-36-0/Vcluster": {"gvr": {"group": "composition.krateo.io", "version": "v0-36-0", "resource": "vclusters"}, "namespaced": True},
 }
 
 
@@ -30,6 +31,7 @@ PLACEHOLDERS = [
     {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
     {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
     {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "placeholder"}},
+    {"apiVersion": "composition.krateo.io/v0-36-0", "kind": "Vcluster", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
 ]
 
 
