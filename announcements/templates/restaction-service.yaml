@@ -5,6 +5,8 @@ the service-scoped notices whose spec.blueprint equals it. With no blueprint it 
 
 The blueprint is matched by exact string equality in the filter, never spliced into a path, so no value of it can change which
 objects are read. Same list, same per-item RBAC filter and same output shape as announcements-home.
+The order is a guaranteed contract: error, warning, info, then startsAt, namespace, name; the portal takes the first N items
+as returned and never sorts client-side.
 */}}
 apiVersion: templates.krateo.io/v1
 kind: RESTAction

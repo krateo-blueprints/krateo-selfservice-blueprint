@@ -6,10 +6,12 @@
 {{- /*
 The final filter. Argument: the jq expression that decides whether an item is shown, over $bp (the requested blueprint,
 "" on the home page) and the item's own blueprint (.spec.blueprint).
-Output: { count, items: [ { name, namespace, scope, severity, title, text, startsAt, endsAt, [blueprint], [key], [params] } ] }
+Output: { count, items: [ { name, namespace, scope, severity, title, text, startsAt, endsAt, [blueprint], [titleKey], [titleParams], [textKey], [textParams] } ] }
   scope  "platform" (platform namespace, no blueprint), "tenant" (any other namespace, no blueprint), "service" (blueprint set)
 Active now: startsAt <= now < endsAt. An object whose timestamps cannot be read is dropped, never shown.
 Sorted error, warning, info, then startsAt, namespace, name; cut at maxItems after sorting: the same input gives the same bytes.
+THE ORDER IS A GUARANTEED CONTRACT: the portal takes the first N items as returned and never sorts client-side.
+titleKey/titleParams and textKey/textParams are emitted only when set; title and text are always present (the fallback).
 */ -}}
 {{- define "announcements.finalFilter" -}}
 def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
@@ -32,8 +34,10 @@ def active($now): (try ((.spec.startsAt | ts) <= $now and $now < (.spec.endsAt |
            startsAt: .spec.startsAt,
            endsAt: .spec.endsAt }
          + (if bp != "" then { blueprint: bp } else {} end)
-         + (if (.spec.key // "") != "" then { key: .spec.key } else {} end)
-         + (if (.spec.params // {}) != {} then { params: .spec.params } else {} end))) as $items
+         + (if (.spec.titleKey // "") != "" then { titleKey: .spec.titleKey } else {} end)
+         + (if (.spec.titleParams // {}) != {} then { titleParams: .spec.titleParams } else {} end)
+         + (if (.spec.textKey // "") != "" then { textKey: .spec.textKey } else {} end)
+         + (if (.spec.textParams // {}) != {} then { textParams: .spec.textParams } else {} end))) as $items
 | { count: ($items | length), items: $items }
 {{- end -}}
 

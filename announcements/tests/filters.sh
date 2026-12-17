@@ -27,12 +27,12 @@ check() { # description, actual, expected
 iso() { date -u -d "@$(( $(date -u +%s) + $1 ))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$(( $(date -u +%s) + $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
 past=$(iso -7200); soon=$(iso 7200); farpast=$(iso -86400); justpast=$(iso -60); now_=$(iso 0)
 
-# item <name> <namespace> <severity> <startsAt> <endsAt> [blueprint] [key]  -> a raw Announcement as the API returns it
+# item <name> <namespace> <severity> <startsAt> <endsAt> [blueprint] [withkeys]  -> a raw Announcement as the API returns it
 item() {
   jq -nc --arg n "$1" --arg ns "$2" --arg sev "$3" --arg s "$4" --arg e "$5" --arg bp "${6:-}" --arg key "${7:-}" \
     '{metadata:{name:$n,namespace:$ns,managedFields:[{x:1}]},spec:({severity:$sev,title:("T "+$n),text:("body "+$n),startsAt:$s,endsAt:$e}
       + (if $bp != "" then {blueprint:$bp} else {} end)
-      + (if $key != "" then {key:$key,params:{a:"b"}} else {} end))}'
+      + (if $key != "" then {titleKey:($key+".t"),titleParams:{a:"b"},textKey:($key+".x"),textParams:{c:"d"}} else {} end))}'
 }
 list() { jq -sc '{announcements:{items:.}}'; } # stdin: items
 # run <home|service> <blueprint or empty>  (stdin: the raw list)
@@ -72,8 +72,12 @@ check "scope: platform, tenant, service" \
 check "an item carries severity, title, text, namespace and its times" \
   "$(fixture | run home '' | jq -c '.items[] | select(.name == "plat-info") | keys')" \
   '["endsAt","name","namespace","scope","severity","startsAt","text","title"]'
-check "key and params appear only when set" \
-  "$(fixture | run home '' | jq -c '.items[] | select(.name == "plat-warn") | [.key, .params]')" '["k.maint",{"a":"b"}]'
+check "the four translation fields appear when set" \
+  "$(fixture | run home '' | jq -c '.items[] | select(.name == "plat-warn") | [.titleKey, .titleParams, .textKey, .textParams]')" '["k.maint.t",{"a":"b"},"k.maint.x",{"c":"d"}]'
+check "an item with none of them carries none, and no old key/params" \
+  "$(fixture | run home '' | jq -c '.items[] | select(.name == "plat-info") | has("titleKey") or has("titleParams") or has("textKey") or has("textParams") or has("key") or has("params")')" false
+check "an old spec.key / spec.params is not projected" \
+  "$({ item old krateo-system info "$past" "$soon" | jq -c '.spec += {key:"x",params:{a:"b"}}'; } | list | run home '' | jq -c '.items[0] | has("key") or has("params")')" false
 check "blueprint appears on service items" "$(fixture | run service shop | jq -c '[.items[] | select(.name == "svc-a") | .blueprint]')" '["shop"]'
 check "count matches the list" "$(fixture | run home '' | jq -c '[.count, (.items | length)]')" '[4,4]'
 check "the same list in another order gives byte-identical output" \

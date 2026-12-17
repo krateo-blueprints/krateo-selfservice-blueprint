@@ -149,6 +149,30 @@ refused "a timestamp that is not RFC 3339 UTC" "$(mk $P bad-ts info '' "tomorrow
 refused "an uppercase blueprint name" "$(mk $P bad-bp info Shop)" "spec.blueprint"
 K apply -f - >/dev/null <<<"$(mk $P ok-minimal info)" && echo "ok   a minimal valid Announcement is accepted"
 K delete announcement ok-minimal -n $P >/dev/null
+# The two translation pairs: titleKey/titleParams and textKey/textParams (optional, title and text stay required).
+pairs_ok() { mk "$1" "$2" info | sed '/^  text:/a\
+  titleKey: announcements.demo.title\
+  titleParams: {when: tonight}\
+  textKey: announcements.demo.text\
+  textParams: {who: ops}'; }
+pairs_ok $P pairs-all | K apply -f - >/dev/null && echo "ok   an Announcement with titleKey, titleParams, textKey and textParams is accepted"
+check "the four new fields are stored as given" "$(K get announcement pairs-all -n $P -o json | jq -c '.spec | [.titleKey, .titleParams, .textKey, .textParams]')" '["announcements.demo.title",{"when":"tonight"},"announcements.demo.text",{"who":"ops"}]'
+refused "a titleKey over 128 characters" "$(pairs_ok $P pairs-long | sed "s/announcements.demo.title/$(printf 'k%.0s' $(seq 1 129))/")" "spec.titleKey"
+refused "a textParams value over 256 characters" "$(pairs_ok $P pairs-longval | sed "s/who: ops/who: $(printf 'v%.0s' $(seq 1 257))/")" "spec.textParams"
+refused "a titleParams value that is not a string" "$(pairs_ok $P pairs-num | sed 's/when: tonight/when: 5/')" "spec.titleParams"
+refused "17 textParams entries" "$(pairs_ok $P pairs-17 | sed "s/who: ops/$(for i in $(seq 1 17); do printf 'p%s: x, ' $i; done)/")" "spec.textParams"
+# The REMOVED single pair key/params: assert what the API server actually does. The CRD is structural with no
+# x-kubernetes-preserve-unknown-fields, so kubectl's default strict field validation REFUSES the unknown field, and a client that
+# skips validation (--validate=false) gets it PRUNED. Both are asserted; neither lets key or params be stored.
+removed="$(mk $P removed-key info | sed '/^  text:/a\
+  key: announcements.old\
+  params: {a: b}')"
+out="$(K apply -f - <<<"$removed" 2>&1)" && fail "the removed spec.key was accepted by a strict apply: $out"
+grep -qF 'unknown field "spec.key"' <<<"$out" || fail "the removed spec.key was refused for another reason: $out"
+echo "ok   the removed spec.key is REFUSED by a strict apply (unknown field \"spec.key\")"
+K apply --validate=false -f - <<<"$removed" >/dev/null 2>&1 || fail "an apply without client validation of the removed fields failed"
+check "with validation off the removed key and params are PRUNED (stored object has neither)" "$(K get announcement removed-key -n $P -o json | jq -c '.spec | [has("key"), has("params")]')" '[false,false]'
+K delete announcement removed-key -n $P >/dev/null
 
 echo "== 2. who may read what"
 {
@@ -196,7 +220,7 @@ echo "== 4. the home list, as the RESTAction builds it"
 stage=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-home") | .spec.api[0].filter' "$work/all.yaml")
 final=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-home") | .spec.filter' "$work/all.yaml")
 sfinal=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-service") | .spec.filter' "$work/all.yaml")
-home() { # <user> [blueprint]
+home_raw() { # <user> [blueprint] -> the RESTAction's whole output (compact JSON)
   local u="$1" bp="${2:-}" keep='[]' name ns
   while IFS=/ read -r ns name; do
     [ "$(can "$u" get "announcements/$name" -n "$ns")" = yes ] && keep=$(jq -c --arg n "$name" --arg ns "$ns" '. + [{n:$n,ns:$ns}]' <<<"$keep")
@@ -204,14 +228,42 @@ home() { # <user> [blueprint]
   K get announcements -A -o json | jq -c '{announcements: .}' | jq -c "$stage" \
     | jq -c --argjson keep "$keep" 'map(select(. as $i | $keep | any(.n == $i.name and .ns == $i.namespace)))' \
     | jq -c --arg bp "$bp" '{announcements: ., blueprint: $bp}' \
-    | jq -c "$([ -n "$bp" ] && echo "$sfinal" || echo "$final")" | jq -r '[.items[].name] | join(",")'
+    | jq -c "$([ -n "$bp" ] && echo "$sfinal" || echo "$final")"
 }
+home() { home_raw "$@" | jq -r '[.items[].name] | join(",")'; }
 check "home for alice: platform and her own, active only, no service-scoped" "$(home alice)" "a-1,plat-1"
 check "home for bob: platform and his own, never alice's" "$(home bob)" "b-1,plat-1"
 check "home for carol: platform only" "$(home carol)" "plat-1"
 check "home for root: platform and every tenant's, active only, no service-scoped" "$(home root)" "b-1,a-1,plat-1"
 check "service page 'shop' for alice: her own and the platform's service items beside the wide ones" "$(home alice shop)" "a-svc,plat-svc,a-1,plat-1"
 check "service page 'shop' for bob: not alice's service notice" "$(home bob shop)" "b-1,plat-svc,plat-1"
+
+echo "== 4b. the four translation fields in the RESTAction output, and the order contract"
+{ pairs_ok $P pairs-out; echo ---; mk $P pairs-none info; } | K apply -f - >/dev/null
+check "(a) an Announcement with all four fields: the RESTAction output carries them" \
+  "$(home_raw root | jq -c '.items[] | select(.name == "pairs-out") | [.titleKey, .titleParams, .textKey, .textParams]')" \
+  '["announcements.demo.title",{"when":"tonight"},"announcements.demo.text",{"who":"ops"}]'
+check "(b) an Announcement with only title and text: none of the four fields (nor key/params) in the output" \
+  "$(home_raw root | jq -c '.items[] | select(.name == "pairs-none") | [has("titleKey"), has("titleParams"), has("textKey"), has("textParams"), has("key"), has("params")]')" \
+  '[false,false,false,false,false,false]'
+check "(b) and its title and text are still there for the portal's fallback" \
+  "$(home_raw root | jq -c '.items[] | select(.name == "pairs-none") | [.title, .text]')" '["Title pairs-none","Body pairs-none"]'
+K delete announcement pairs-out pairs-none -n $P >/dev/null
+# ORDER IS A CONTRACT: the portal takes the first N as returned and never sorts client-side. Inserted out of order: an info that
+# starts earlier than the errors, two warnings with different startsAt, two errors with different startsAt.
+{
+  mk $P o-info-early info '' "$(iso -7000)"
+  echo ---; mk $P o-err-late error '' "$(iso -1000)"
+  echo ---; mk $P o-warn-b warning '' "$(iso -3000)"
+  echo ---; mk $P o-warn-a warning '' "$(iso -5000)"
+  echo ---; mk $P o-err-early error '' "$(iso -6000)"
+} | K apply -f - >/dev/null
+want_order="b-1,o-err-early,o-err-late,a-1,o-warn-a,o-warn-b,plat-1,o-info-early"
+check "order: error, warning, info; then startsAt; the exact sequence the RESTAction returns for an admin" "$(home root)" "$want_order"
+rev="$(tr ',' '\n' <<<"$want_order" | tac | paste -sd, -)"
+if [ "$(home root)" = "$rev" ]; then fail "order control: the deliberately reversed list matched"; fi
+echo "ok   order control: the deliberately reversed expected list ($rev) does NOT match the output"
+K delete announcement o-info-early o-err-late o-warn-b o-warn-a o-err-early -n $P >/dev/null
 
 echo "== 5. planted controls: remove the namespace restriction, the cross-tenant check must FAIL"
 cross_tenant() { # prints the failing line and returns 1 when a tenant can read another tenant's announcements
