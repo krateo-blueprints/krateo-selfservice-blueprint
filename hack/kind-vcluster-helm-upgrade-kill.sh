@@ -145,7 +145,7 @@ spec:
       secret: {secretName: "vc-$name", items: [{key: config, path: config}]}
 YAML
   K -n "$ns" wait --for=condition=Ready pod/probe --timeout=180s >/dev/null || die "$sc: probe pod not ready"
-  poll 150 deployed_at_1 || { history; die "$sc: probe 1.0.0 did not reach deployed in the child"; }
+  poll 150 deployed_at_1 || { history; echo "raw status: $(HC status "$rel" -o json 2>&1 | head -c 600)"; echo "raw list: $(HC list -a -o json 2>&1 | head -c 600)"; die "$sc: probe 1.0.0 did not reach deployed in the child"; }
   pass "$sc: the child's installer stand-in is deployed at probe 1.0.0"
 
   echo "$sc: move the deploy entry 1.0.0 -> 2.0.0 (helm upgrade of the vcluster release; the config hash changes, so the control plane restarts)"
