@@ -1,0 +1,115 @@
+# The service desk's optional conversation and reply kinds (childKrateo.serviceDesk.conversation / .reply, zendesk-kog
+# >= 0.4.0) and the one-shot verification Job (verifyRequest.id). All OFF by default: the desk-on render of
+# child_service_desk_test.yaml is byte-identical to before, and the Job renders only while the id is set. The chart
+# creates no Secret and the Job mounts none.
+suite: child service desk conversation, reply and verification Job
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+tests:
+  - it: "desk on, kinds off: no conversation or reply key and no Job"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "conversation|reply|restDefinitions"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "zendesk-verify|ZendeskRequestConversation"
+
+  - it: conversation only
+    set:
+      childKrateo.serviceDesk.conversation: true
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n    restDefinitions:\n      conversation:\n        enabled: true\n  zendesk-organisations:'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'oauthClientId: "krateo-acme-public"\n      conversation: true\n  service-desk-page:'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "reply"
+
+  - it: both kinds, next to the queue field when the platform sets one, rights through the organisation
+    set:
+      childKrateo.serviceDesk.conversation: true
+      childKrateo.serviceDesk.reply: true
+    profile:
+      childKrateo.serviceDesk.platform.queueFieldId: 32426575559324
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'restDefinitions:\n      request:\n        queue:\n          fieldId: 32426575559324\n      conversation:\n        enabled: true\n      reply:\n        enabled: true\n  zendesk-organisations:'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'requesterGroups: \["admins"\]\n      tokenRotation: true\n      oauthClientId: "krateo-acme-public"\n      conversation: true\n      reply: true\n  service-desk-page:\n    readerGroups: \["admins"\]\n'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "zendesk-verify|zendesk-request-token"
+
+  - it: the kinds do nothing while the desk is off
+    set:
+      childKrateo.serviceDesk.enabled: false
+      childKrateo.serviceDesk.conversation: true
+      childKrateo.serviceDesk.reply: true
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?i)zendesk|conversation|reply"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "zendesk-verify"
+
+  - it: an empty verifyRequest.id (what a form submits) renders no Job
+    set:
+      childKrateo.serviceDesk.conversation: true
+      childKrateo.serviceDesk.reply: true
+      childKrateo.serviceDesk.verifyRequest.id: ""
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "zendesk-verify"
+
+  - it: the Job renders only with an id, mounts no Secret and holds no token
+    set:
+      childKrateo.serviceDesk.conversation: true
+      childKrateo.serviceDesk.reply: true
+      childKrateo.serviceDesk.verifyRequest.id: "4242"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "kind: Job\\nmetadata:\\n  name: zendesk-verify-4242\\n  namespace: krateo-system\\n"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: 'name: REQUEST_ID, value: "4242"'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: 'name: NS, value: "zendesk-acme"'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "secretKeyRef|secretName|kind: Secret|resources: \\[\"secrets\"\\]|bearer|access_token|refresh_token"
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: 'resources: \["zendeskrequestconversations", "zendeskrequestreplies"\]\n    verbs: \["get", "list", "create", "delete"\]'
+
+  - it: the Job needs both kinds
+    set:
+      childKrateo.serviceDesk.conversation: true
+      childKrateo.serviceDesk.verifyRequest.id: "4242"
+    asserts:
+      - failedTemplate:
+          errorPattern: "verifyRequest.id needs childKrateo.serviceDesk.conversation and childKrateo.serviceDesk.reply"

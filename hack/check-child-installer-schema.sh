@@ -42,6 +42,16 @@ render ingress -- --set childKrateo.ingress.domain=example.test --set childKrate
 render no-sso -- --set childKrateo.ssoFederation.enabled=false
 render rollout --set childKrateo.blueprintRollout.enabled=true --
 render service-desk -- --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only
+# The optional conversation and reply kinds (zendesk-kog >= 0.4.0) are checked only once the pinned installer declares them: the
+# installer pins zendesk-kog, and a key its schema does not declare fails the child's render (docs/service-desk.md).
+if python3 -I -c 'import sys,json
+z=json.load(open(sys.argv[1]))["properties"]["componentValues"]["properties"]["zendesk-kog"]["properties"]["restDefinitions"]["properties"]
+sys.exit(0 if "conversation" in z and "reply" in z else 1)' "$schema"; then
+  render service-desk-kinds -- --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only \
+    --set childKrateo.serviceDesk.conversation=true --set childKrateo.serviceDesk.reply=true
+else
+  echo "SKIP service-desk-kinds: installer $ver does not yet declare zendesk-kog restDefinitions.conversation/reply"
+fi
 
 python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$schema" "$tmp"/*.yaml
 python3 -I "$(dirname "$0")/check-child-eso-pin.py" "$tmp/installer/installer" child-platform-profile/values.yaml

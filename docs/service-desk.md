@@ -35,6 +35,9 @@ With `enabled: true` the child installer gets:
 | `childKrateo.serviceDesk.oauthClientId` | admin | the public OAuth client the support contact's token was authorized with (one per customer). Required while rotation is on. Not a secret. |
 | `childKrateo.serviceDesk.tokenRotation` | tenant or admin | default `true`: External Secrets Operator rotates the token in the child. |
 | `childKrateo.serviceDesk.requesterGroups` | tenant or admin | child groups that use the desk. Empty (what a portal form submits) means `admins`, plus the instance's parent-SSO group when parent SSO is on. |
+| `childKrateo.serviceDesk.conversation` | tenant or admin | default `false`: read a request's public comments (kind `ZendeskRequestConversation`). |
+| `childKrateo.serviceDesk.reply` | tenant or admin | default `false`: add a public comment to a request (kind `ZendeskRequestReply`). |
+| `childKrateo.serviceDesk.verifyRequest.id` | platform administrator | default empty: a Zendesk request id; renders the one-shot verification Job below. |
 | `childKrateo.serviceDesk.platform.*` | platform only | Zendesk base URL, the queue field id, the namespace prefix and the Secret name. Refused at admission when a CR sets it. |
 
 `platform.queueFieldId` is 0 (no queue) until the child installer accepts
@@ -91,3 +94,46 @@ on ESO 0.19.2 is upgraded to 2.14.0 by the chart's entry; the installer's upgrad
 then renders exactly the same manifests; the entry applied again changes nothing; and the token rotation
 (a Webhook generator and an `ExternalSecret` against an in-cluster mock of the Zendesk token endpoint,
 which accepts only the refresh token the previous call returned) works after every step.
+
+## Conversation and reply (optional, off by default)
+
+`zendesk-kog` 0.4.0 adds two kinds that run as the same end user, with the same token Secret as `ZendeskRequest`:
+`ZendeskRequestConversation` (read a request's public comments, oldest first, into `status`) and
+`ZendeskRequestReply` (add one public comment, sent once per `spec.reference`). With the desk on, a tenant turns
+them on per instance:
+
+```yaml
+childKrateo:
+  serviceDesk:
+    enabled: true
+    oauthClientId: <client id>
+    conversation: true
+    reply: true
+```
+
+That renders, in the child installer values, `componentValues.zendesk-kog.restDefinitions.conversation.enabled` and
+`.reply.enabled`, and `conversation: true` / `reply: true` on the one organisation, so `zendesk-organisations`
+renders a `ZendeskRequestConversationConfiguration` and a `ZendeskRequestReplyConfiguration` naming the same token
+Secret and adds the kinds' rules to the organisation's Role for `requesterGroups`: the existing authorization path,
+no second one. Both default to `false` and then the render is byte-identical.
+
+**The pin is the installer's.** This chart pins no `zendesk-kog` version: the child installer does
+(`childKrateo.installer.version`, 0.3.5 at installer 0.3.860) and its values schema is closed, so a child installer
+that still pins `zendesk-kog` 0.3.x refuses these keys and the child's render fails. Turn `conversation` or
+`reply` on only with a child installer that pins `zendesk-kog` 0.4.0 or later and declares the keys;
+`hack/check-child-installer-schema.sh` renders the shape and skips it, saying so, until the pinned installer does.
+
+### Verification Job
+
+With `conversation`, `reply` and `verifyRequest.id` set (the id of an existing request, its `ZendeskRequest`
+`status.id`), the chart adds a one-shot Job `zendesk-verify-<id>` to the child's `krateo-system`. It works through the
+child's Kubernetes API only, creating and reading `ZendeskRequestConversation` and `ZendeskRequestReply` objects in the
+organisation's namespace; the kinds' controllers read the token Secret, the Job does not mount, read or create any Secret.
+Its ClusterRole (the namespace does not exist when the init manifests apply) is bound to the Job's ServiceAccount
+only. It logs `PASS` / `FAIL` lines and exits 1 on any `FAIL`:
+
+- kinds and Configurations present;
+- the conversation reads, oldest first, no repeated comment, `comment_count` covers the comments returned;
+- the first comment carries the line `[krateo-ref: <reference>]` of the request's `spec.krateo_reference`;
+- a reply with the fixed reference `verify-<id>` is sent, read back once, and sent again after deleting and recreating
+  the object: still once (no duplicate send). Re-running the Job for the same id adds no second comment.
