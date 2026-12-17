@@ -77,7 +77,7 @@ else:
     sys.exit("no Vcluster document rendered")' || { cat "$work/render.err"; die "the selfservice chart did not render a Vcluster for $1"; }; }
 hash_of() { printf '%s' "$1" | sha256sum | cut -c1-16; }
 SYNC_ACME_0="$(syncjson tenant-acme acme)"; SYNC_GLOBEX_0="$(syncjson tenant-globex globex)"
-echo "$SYNC_ACME_0" | python3 -I -c 'import sys,json; c=json.load(sys.stdin)["fromHost"]["configMaps"]; assert c=={"enabled":True,"mappings":{"byName":{"/tenant-credit":"krateo-system/tenant-credit"}}}, c' || die "the vcluster sync section lacks the static tenant-credit mapping: $SYNC_ACME_0"
+echo "$SYNC_ACME_0" | python3 -I -c 'import sys,json; c=json.load(sys.stdin)["fromHost"]["configMaps"]; assert c["enabled"] is True and c["mappings"]["byName"].get("/tenant-credit")=="krateo-system/tenant-credit", c' || die "the vcluster sync section lacks the static tenant-credit mapping: $SYNC_ACME_0"
 echo "vcluster sync hash before any change: acme=$(hash_of "$SYNC_ACME_0") globex=$(hash_of "$SYNC_GLOBEX_0")"
 ok "the rendered vcluster config carries fromHost.configMaps /tenant-credit -> krateo-system/tenant-credit"
 

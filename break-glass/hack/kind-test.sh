@@ -46,7 +46,7 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
-command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null && command -v jq >/dev/null && command -v openssl >/dev/null || { echo "need kind, helm, kubectl, jq and openssl"; exit 2; }
+command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null && command -v jq >/dev/null && command -v openssl >/dev/null && command -v yq >/dev/null || { echo "need kind, helm, kubectl, jq, yq and openssl"; exit 2; }
 S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
 cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
 HSET=(--set pamHop.serviceAccount.name=gw-pam-hop --set testing.allowShortDurations=true --set controller.intervalSeconds=3)
@@ -255,4 +255,73 @@ h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -s templates/grant-p
 G5=g5; A create -f <(grant_yaml $G5 admin-a view 60s) >/dev/null 2>&1
 until_refused "the restored self-approval rule" "a requester can never approve their own grant" \
   k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G5 --subresource=status --type=merge -p "$(approve_patch admin-a)"
+step "11. The admin page: who can read it, and what its request form writes"
+# The portal's widget kinds and snowplow's RESTAction kind are stand-in CRDs here (the real ones belong to the frontend and snowplow);
+# what is real is this chart's Role and RoleBinding, and the API server's own answers to impersonated people.
+standin() { # <Kind> <plural> <group> <version>
+  cat <<Y | ROOT apply -f - >/dev/null
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: $2.$3}
+spec:
+  group: $3
+  scope: Namespaced
+  names: {kind: $1, listKind: $1List, plural: $2, singular: $(echo "$1" | tr 'A-Z' 'a-z')}
+  versions:
+    - name: $4
+      served: true
+      storage: true
+      schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+Y
+  k wait --for=condition=Established "crd/$2.$3" --timeout=60s >/dev/null
+}
+for kp in Flex:flexes PageHeader:pageheaders Button:buttons Table:tables Form:forms; do standin "${kp%%:*}" "${kp##*:}" widgets.templates.krateo.io v1beta1; done
+standin RESTAction restactions templates.krateo.io v1
+install --set portal.enabled=true && pass "break-glass upgraded with portal.enabled=true (the page objects are accepted)" || fail "upgrade with the page failed"
+ALICE() { k --as=alice --as-group=tenants --as-group=system:authenticated "$@"; }
+CAROL() { k --as=carol --as-group=system:authenticated "$@"; }
+ADMIN() { k --as=admin-a --as-group=admins --as-group=system:authenticated "$@"; }
+can_() { local who=$1; shift; "$who" auth can-i "$@" 2>/dev/null; }
+WG=widgets.templates.krateo.io
+objs=(flexes.$WG/page-break-glass pageheaders.$WG/breakglass-header buttons.$WG/breakglass-new tables.$WG/breakglass-table forms.$WG/breakglass-request-form restactions.templates.krateo.io/breakglass-admin-list restactions.templates.krateo.io/breakglass-admin-form)
+want_all() { local who=$1 want=$2 label=$3 bad=0 o r
+  for o in "${objs[@]}"; do
+    r=$(can_ "$who" get "$o" -n "$REL_NS"); [ "$r" = "$want" ] || { bad=1; echo "      $label get $o: got '$r' want '$want'"; }
+  done
+  [ $bad = 0 ] && pass "$label: every page object and RESTAction answers $want" || fail "$label: a page object answered otherwise"; }
+want_all ADMIN yes "an admin"
+[ "$(can_ ADMIN list flexes.widgets.templates.krateo.io -n $REL_NS)" = yes ] && pass "an admin may list flexes (the sidebar's discovery)" || fail "an admin cannot list flexes"
+want_all ALICE no "a tenant (alice)"
+want_all CAROL no "a signed-in user with no tenant (carol)"
+[ "$(can_ ALICE list flexes.widgets.templates.krateo.io -n $REL_NS)" = no ] && pass "a tenant cannot list flexes, so no menu entry" || fail "a tenant can list flexes"
+[ "$(can_ CAROL list flexes.widgets.templates.krateo.io -n $REL_NS)" = no ] && pass "a signed-in user cannot list flexes" || fail "a signed-in user can list flexes"
+[ "$(can_ ADMIN get restactions.templates.krateo.io/other -n $REL_NS)" = no ] && pass "the page's Role is by name: an admin cannot get another RESTAction through it" || fail "the page's Role is not by name"
+for v in create update patch delete; do
+  [ "$(can_ ADMIN $v flexes.widgets.templates.krateo.io -n $REL_NS)" = no ] && pass "the page's Role grants no $v on widgets" || fail "an admin may $v widgets"
+done
+[ "$(can_ ADMIN get secrets -n $REL_NS)" = no ] && pass "the page's Role reads no Secret" || fail "an admin can read Secrets in $REL_NS"
+# Planted control: bind the page Role to system:authenticated and the tenant check must FAIL, then restore.
+k -n $REL_NS create rolebinding planted-page-readers --role krateo-break-glass-page-reader --group system:authenticated >/dev/null 2>&1 && pass "(control) the page Role is bound to system:authenticated" || fail "could not plant the binding"
+sleep 3
+[ "$(can_ ALICE get flexes.widgets.templates.krateo.io/page-break-glass -n $REL_NS)" = yes ] && pass "(control) with the planted binding the tenant CAN read the page, so the tenant check has teeth" || fail "(control) the tenant check cannot fail"
+k -n $REL_NS delete rolebinding planted-page-readers >/dev/null 2>&1; sleep 3
+[ "$(can_ ALICE get flexes.widgets.templates.krateo.io/page-break-glass -n $REL_NS)" = no ] && pass "the planted binding is removed and the tenant is refused again" || fail "the tenant can still read the page"
+
+# What the request form writes: the field names come from the RENDERED form, then become a real Grant filed by an admin.
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" --set portal.enabled=true -s templates/portal/widgets.yaml > "$S/widgets.yaml"
+names=$(yq 'select(.kind == "Form") | .spec.widgetData.actions.rest[0].payloadToOverride[].name' "$S/widgets.yaml" | sort | tr '\n' ' ')
+[ "$names" = "metadata.name spec.duration spec.reason spec.requester spec.scope " ] && pass "the form overrides exactly metadata.name, spec.requester, spec.scope, spec.reason, spec.duration" || fail "the form's overrides are: $names"
+form_grant() { # <name> <requester> : the object the form's POST builds, with scope/reason/duration as the form's fields
+  cat <<Y
+apiVersion: breakglass.krateo.io/v1alpha1
+kind: Grant
+metadata: {name: $1}
+spec: {requester: $2, scope: view, reason: "from the request form", duration: 1m}
+Y
+}
+expect_ok "an admin files the form's grant as herself (requester = signed-in user)" A create -f <(form_grant bg-admin-a-1 admin-a)
+expect_refused "the form's grant with a different requester is refused by the policy" "spec.requester must be the authenticated user" A create -f <(form_grant bg-forged-1 admin-b)
+expect_refused "a tenant cannot file the form's grant at all" "forbidden" ALICE create -f <(form_grant bg-alice-1 alice)
+k delete grants bg-admin-a-1 --ignore-not-found >/dev/null 2>&1
+
 echo; k get grants

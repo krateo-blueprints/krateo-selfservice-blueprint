@@ -1,0 +1,91 @@
+# The trial's end and the plan reach the child as DATA: the host ConfigMap <cluster>-trial-info, synced into the child as
+# krateo-system/tenant-trial-info by the static fromHost mapping. They are never part of the vcluster config (which vcluster hashes: a changed config
+# restarts the child's control plane). hack/vcluster-config-determinism.sh proves the config is byte-identical across trial lengths and plans;
+# this suite pins the objects.
+suite: the trial facts are a host ConfigMap, not vcluster config
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial, trial-duration-hours: "48"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: {ingress-domain: cmp.example.test, cluster-issuer: issuer}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
+tests:
+  - it: a trial renders the host ConfigMap in the tenant's namespace, owned by the release (so teardown removes it)
+    documentSelector: {path: metadata.name, value: acme-trial-info}
+    asserts:
+      - equal: {path: kind, value: ConfigMap}
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal: {path: data, value: {expiresAt: "2026-11-03T00:00:00Z", plan: "trial"}}
+      # No keep policy: `helm uninstall` deletes it with the rest of the release.
+      - notExists: {path: 'metadata.annotations["helm.sh/resource-policy"]'}
+
+  - it: the vcluster init manifests carry no tenant-trial ConfigMap and no trial value
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: tenant-trial'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'expiresAt'}
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: '2026-11-03'}
+
+  - it: the mapping names the host object and the child-side name, whatever the trial says
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: 'spec.sync.fromHost.configMaps.mappings.byName["/acme-trial-info"]', value: krateo-system/tenant-trial-info}
+      - equal: {path: 'spec.sync.fromHost.configMaps.mappings.byName["/tenant-credit"]', value: krateo-system/tenant-credit}
+
+---
+suite: a tenant not on a trial has no trial ConfigMap
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-plans, namespace: krateo-system}
+      data: {tenant-acme: standard}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: tenant-onboarding, namespace: krateo-system}
+      data: {default-llm-plan: trial, trial-duration-hours: "48"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: {ingress-domain: cmp.example.test, cluster-issuer: issuer}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
+tests:
+  - it: the standard plan renders no ConfigMap, and the static mapping is unchanged
+    asserts:
+      - containsDocument: {kind: ConfigMap, apiVersion: v1, name: acme-trial-info, namespace: tenant-acme}
+        not: true
+      - equal: {path: 'spec.sync.fromHost.configMaps.mappings.byName["/acme-trial-info"]', value: krateo-system/tenant-trial-info}
+        documentSelector: {path: kind, value: Vcluster}

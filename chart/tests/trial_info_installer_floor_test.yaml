@@ -1,0 +1,25 @@
+# The child portal must read tenant-trial-info (installer 0.3.854 and later).
+suite: installer floor for tenant-trial-info
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+tests:
+  - it: refuses an installer older than 0.3.854
+    template: templates/vcluster.yaml
+    profile:
+      childKrateo.installer.version: "0.3.853"
+    asserts:
+      - failedTemplate:
+          errorPattern: "must be >= 0.3.854"
+  - it: renders at 0.3.854
+    template: templates/vcluster.yaml
+    profile:
+      childKrateo.installer.version: "0.3.854"
+    asserts:
+      - isKind:
+          of: Vcluster

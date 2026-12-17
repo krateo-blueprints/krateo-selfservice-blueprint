@@ -122,6 +122,62 @@ therefore refuses that update for `kubernetes.io/kube-apiserver-client` unless t
 a `krateo:pam:` identity. Consequence: authn is the only approver of `kube-apiserver-client` CSRs on the cluster; other signers
 (kubelet, third party) are untouched.
 
+## The admin page
+
+Behind `portal.enabled` (default **false**; the page needs the portal's widget CRDs and snowplow) the chart renders a portal page
+**Break-glass access** (`/break-glass`, menu group Administration), built like the announcements page.
+
+| Object | Kind | What |
+|---|---|---|
+| `page-break-glass` | Flex | the page, with the `krateo.io/nav-*` annotations that make its menu entry |
+| `breakglass-header` | PageHeader | title, and the statement that access exists only while a grant is Active and only through the PAM gateway route |
+| `breakglass-new` | Button | "Request access": opens the request form in a drawer |
+| `breakglass-table` | Table | every grant: name, requester, scope, reason, duration, **phase as a pill** (Requested orange, Approved blue, Active green, Expired grey, Revoked and Denied red), approvedBy, expiresAt, and, on an Active grant, the line "Through the PAM gateway route only" |
+| `breakglass-request-form` | Form | scope (the scopes declared in values), reason, duration (`portal.durations`, at most 4h, default `defaultDuration`) |
+| `breakglass-admin-list`, `breakglass-admin-form` | RESTAction | the rows (newest first, `portal.maxRows`), and who is signed in |
+
+- **Everything is the signed-in person's own.** The list is read with `userAccessFilter` (`get` on `grants`, cluster-wide); the request
+  is a POST sent by the portal with the person's credentials. No RESTAction writes and no ServiceAccount acts for the person, so the
+  admission policy decides every write.
+- **The requester is never a field.** The form's schema has scope, reason and duration only. `spec.requester` is stamped into the POST
+  from `username`, which snowplow takes from the caller's token (the form declares `identityContext: [username]`; the portal's
+  blueprint registration form stamps `registered.by` the same way) and writes as a JSON literal (`tojson`), so a name can never turn
+  into an expression. The grant's name is `bg-<requester as a label>-<epoch seconds>`. While the name is unknown (no `username`)
+  the form has no write ref, so it cannot be submitted. If anything did send another requester, the policy refuses it
+  ("spec.requester must be the authenticated user filing the grant"); the page does not rely on that.
+- **Who sees it.** The page objects live in `portal.namespace` (default `krateo-system`). A namespaced Role
+  `krateo-break-glass-page-reader` lets `portal.adminGroups` (default `[adminGroup]`) `list` flexes (the sidebar's discovery) and
+  `get` the page's widgets and the two RESTActions **by name**, and nothing else; no write, no Secret. Nobody else holds it: no tenant,
+  not `system:authenticated`, and `system:*` groups and `*` are refused at render. A tenant has no menu entry, and a deep link meets
+  the portal's denied state. Filing a grant is the admin group's own right on `grants` (`rbac.yaml`), unchanged.
+- **Needs** frontend and frontend-crds 1.8.214 or later and snowplow 1.12.92 or later (as the announcements page), recorded in `Chart.yaml`.
+
+### What the page does not do, and why
+
+**Approve, Deny and Revoke are not on the page.** Each is a write to the `grants/status` subresource (that is how the admission policy
+sees the requester and the decider in one step), and the portal cannot address a subresource: a Table or Form rest action's `target`
+has `apiVersion`, `resource`, `name` and `namespace` only, a resource ref has no subresource field, and snowplow refuses a `/`
+in `name` or `resource` (a path-smuggling guard), so `name: <grant>/status` is not a way round it. Snowplow's `/call` itself does take a
+`subresource` query parameter (a by-name PATCH, RBAC checked as the caller), and the frontend never sends it. Until the frontend's rest
+`target` can carry a subresource, these three decisions stay on `kubectl patch grants <name> --subresource=status`, as the live test
+does. The page therefore shows the phase, the approver and the gateway line, and files requests; it offers no button it cannot honour.
+No workaround is built: a RESTAction that performed the PATCH would be a cached GET with a side effect.
+
+**Step-up.** The portal does have a generic step-up trigger, and the page's approve action would use it once it can be written:
+the frontend (`ui/src/stepup`) gates a write that matches an entry of the platform's gated-actions list (ConfigMap
+`krateo-system/krateo-gated-actions`, `{capability, acr, match: {group, resource, verbs}, label}`, rendered by the installer), and, for a
+write the list did not foresee, takes a `403` whose message carries the machine marker
+`krateo:step-up-required acr=<acr> capability=<capability>;` followed by the text to show. It then asks the person to verify (a
+redirect to authn's step-up sign-in and back) and reopens the confirmation. **This chart's approve and deny refusals carry no such
+marker** ("approving needs the step-up group krateo:loa:2: sign in again with the second factor"), and the installer's list has no
+entry for `grants`, so today the portal would show that text as an ordinary refusal with no way to step up. When the status write
+becomes possible: add the marker to the two step-up messages in `grant-policy.yaml` (the acr is the platform's step-up level, `gold`
+in the child profile) or add a `breakglass.krateo.io` `grants` `patch` entry to the gated-actions list; no new trigger is needed.
+
+Not proven on a cluster with the real portal by this repository's tests: how the widgets render, that snowplow takes `username`
+for the form's `identityContext`, and the cluster-scoped POST ref. The kind test proves the RBAC and, with a stand-in for the widget
+kinds, that the page's Role is by name and tenant-proof; the unit tests prove the rendered shapes.
+
 ## Install
 
 ```sh
@@ -129,13 +185,19 @@ helm install break-glass oci://... --set pamHop.serviceAccount.name=<gateway rel
 ```
 
 Values worth knowing: `adminGroup`, `stepUpGroup`, `stepUpAcr`, `defaultDuration`, `scopes`, `credentialsNamespace`, `pamHop`, `authn`,
-`csrApproverUsers`, `controller.*`. `testing.allowShortDurations` lowers the shortest grant from 1m to 10s so a live test can watch an
+`csrApproverUsers`, `controller.*`, `portal.*` (the admin page, off by default). `testing.allowShortDurations` lowers the shortest grant from 1m to 10s so a live test can watch an
 expiry; it is off by default and must stay off in a real install.
 
 ## Tests
 
 - `helm unittest break-glass`: the render (CRD, both policies, RBAC, the credential namespace, the controller, value checks).
+- `tests/filters.sh`: the list RESTAction's jq, extracted from the render, against grant lists (one row per grant, no phase = Requested, the gateway line only on Active, newest first, bounded).
+- `hack/check-widgets.sh`: the page's widgets against the frontend CRDs (CI), with planted controls.
 - `hack/kind-test.sh` (CI job `break-glass-live`, kind, impersonation): refused self-approval, refused second admin without the step-up
   group, admitted second admin and a binding whose only subject is the grant's group, the elevated action allowed with the group and
   forbidden without (planted control), expiry and revoke removing binding and Secret, the credential namespace's RBAC, the CSR policy, and
   a planted control that removes the self-approval rule and shows the test would otherwise pass.
+  Section 11 adds the admin page: an admin may get the page widgets and RESTActions, a tenant and a signed-in user with no tenant get no
+  answer on any of them or on `list flexes`, the page's Role writes nothing and reads no Secret, a planted binding to `system:authenticated`
+  must make the tenant check fail, and the form's field names (read from the render) become a real Grant that the policy admits for the
+  filer and refuses for a different requester.
