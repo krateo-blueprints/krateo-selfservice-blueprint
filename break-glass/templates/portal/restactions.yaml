@@ -1,0 +1,61 @@
+{{- if .Values.portal.enabled }}
+{{- $ns := .Values.portal.namespace }}
+{{- /*
+The two RESTActions behind the admin page. They live in the page namespace and are readable by the page's admin groups only
+(portal/rbac.yaml); a tenant has no grant on them. Both only READ: every write the page makes is the signed-in person's own, sent
+by the portal, never by a RESTAction.
+
+  breakglass-admin-list  every Grant, one row each (the Table). The read is snowplow's own, kept to what the CALLER may get
+                         (userAccessFilter; Grant is cluster-scoped, so the check is cluster-wide: namespaceFrom is empty).
+  breakglass-admin-form  who is signed in (`username`, from the widget's identityContext: snowplow hands it over, the browser never
+                         does), and whether the caller may read grants at all. The request form stamps spec.requester from it.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: breakglass-admin-list
+  namespace: {{ $ns }}
+spec:
+  api:
+    - name: grants
+      path: /apis/breakglass.krateo.io/v1alpha1/grants
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      userAccessFilter:
+        verb: get
+        group: breakglass.krateo.io
+        resource: grants
+        namespaceFrom: '""'
+      filter: |
+        {{- include "break-glass.portalStageFilter" . | nindent 8 }}
+      continueOnError: true
+      errorKey: grantsError
+  filter: |
+    {{- include "break-glass.portalListFilter" . | nindent 4 }}
+---
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: breakglass-admin-form
+  namespace: {{ $ns }}
+spec:
+  api:
+    {{- /* One item only: the step proves the caller may read grants, and nothing of the list is returned. */}}
+    - name: grants
+      path: /apis/breakglass.krateo.io/v1alpha1/grants?limit=1
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      userAccessFilter:
+        verb: get
+        group: breakglass.krateo.io
+        resource: grants
+        namespaceFrom: '""'
+      filter: "[.grants.items[]? | .metadata.name]"
+      continueOnError: true
+      errorKey: grantsError
+  filter: |
+    { username: ((.username // "") | if type == "string" then . else "" end),
+      grantsReadable: ((.grantsError // null) == null) }
+{{- end }}

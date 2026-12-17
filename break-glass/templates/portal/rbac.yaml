@@ -1,0 +1,60 @@
+{{- if .Values.portal.enabled }}
+{{- $ns := .Values.portal.namespace }}
+{{- $groups := include "break-glass.portalAdmins" . | fromJsonArray }}
+{{- /*
+Who may open the admin page: portal.adminGroups (default the admin group), by a namespaced Role in the page namespace, never a
+ClusterRole and never a tenant. The sidebar lists the page roots the signed-in person may `list`, so someone without this Role has
+no menu entry; the page's reads are as that person, so a deep link meets the portal's denied state. Widgets and RESTActions are
+granted by name (`list` on flexes cannot be narrowed by name, which the sidebar needs). The page grants NO write: filing a grant is
+the admin group's own right on `grants` (rbac.yaml), and which writes are valid is the admission policy's.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-break-glass-page-reader
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [widgets.templates.krateo.io]
+    resources: [flexes]
+    verbs: [list]
+  - apiGroups: [widgets.templates.krateo.io]
+    resources: [flexes]
+    resourceNames: [page-break-glass]
+    verbs: [get]
+  - apiGroups: [widgets.templates.krateo.io]
+    resources: [pageheaders]
+    resourceNames: [breakglass-header]
+    verbs: [get]
+  - apiGroups: [widgets.templates.krateo.io]
+    resources: [buttons]
+    resourceNames: [breakglass-new]
+    verbs: [get]
+  - apiGroups: [widgets.templates.krateo.io]
+    resources: [tables]
+    resourceNames: [breakglass-table]
+    verbs: [get]
+  - apiGroups: [widgets.templates.krateo.io]
+    resources: [forms]
+    resourceNames: [breakglass-request-form]
+    verbs: [get]
+  - apiGroups: [templates.krateo.io]
+    resources: [restactions]
+    resourceNames: [breakglass-admin-list, breakglass-admin-form]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-break-glass-page-reader
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-break-glass-page-reader
+subjects:
+  {{- range $groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- end }}
