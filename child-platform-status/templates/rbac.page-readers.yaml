@@ -10,11 +10,12 @@
      NO SECRETS: neither this Role nor the RESTAction reads a Secret. snowplow caches RBAC, so a new grant is
      seen after a snowplow rollout (docs/child-platform-status.md). */}}
 {{- range $g := .Values.readerGroups }}
+{{- $n := include "child-platform-status.readerName" $g }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ $g }}-read-platform-status-page
+  name: {{ $n }}
   namespace: {{ $.Values.namespace }}
 rules:
 - apiGroups:
@@ -35,12 +36,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ $g }}-read-platform-status-page
+  name: {{ $n }}
   namespace: {{ $.Values.namespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ $g }}-read-platform-status-page
+  name: {{ $n }}
 subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: Group
