@@ -37,7 +37,7 @@ die() { echo "FAIL: $1"; exit 1; }
 ns=""; name=vc
 HC() { K -n "$ns" exec probe -- env HOME=/tmp helm --kubeconfig /kc/config --kube-apiserver "https://$name.$ns:443" -n "$cns" "$@"; }
 status() { HC status "$rel" -o json 2>/dev/null | jq -r .info.status 2>/dev/null || true; }
-chart_of() { HC list -a -o json 2>/dev/null | jq -r --arg r "$rel" '.[]|select(.name==$r)|.chart' 2>/dev/null || true; }
+chart_of() { HC status "$rel" -o json 2>/dev/null | jq -r '(.chart.metadata.name + "-" + .chart.metadata.version)' 2>/dev/null || true; }
 history() { HC history "$rel" --max 20 2>&1 || true; }
 poll() { local t=$1; shift; local i; for i in $(seq 1 "$t"); do "$@" && return 0; sleep 2; done; return 1; }
 is_status() { [ "$(status)" = "$1" ]; }
@@ -145,7 +145,7 @@ spec:
       secret: {secretName: "vc-$name", items: [{key: config, path: config}]}
 YAML
   K -n "$ns" wait --for=condition=Ready pod/probe --timeout=180s >/dev/null || die "$sc: probe pod not ready"
-  poll 150 deployed_at_1 || { history; echo "raw status: $(HC status "$rel" -o json 2>&1 | head -c 600)"; echo "raw list: $(HC list -a -o json 2>&1 | head -c 600)"; die "$sc: probe 1.0.0 did not reach deployed in the child"; }
+  poll 150 deployed_at_1 || { history; echo "raw status: $(HC status "$rel" -o json 2>&1 | head -c 600)"; die "$sc: probe 1.0.0 did not reach deployed in the child"; }
   pass "$sc: the child's installer stand-in is deployed at probe 1.0.0"
 
   echo "$sc: move the deploy entry 1.0.0 -> 2.0.0 (helm upgrade of the vcluster release; the config hash changes, so the control plane restarts)"
