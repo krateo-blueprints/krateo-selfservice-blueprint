@@ -7,7 +7,8 @@ keeps only the items the CALLER may get (userAccessFilter, per item, on the item
 platform namespace (readerGroups) and its own namespace (the tenant capability) and nothing else; an admin keeps them all.
 No namespace is passed in and no tenant name is derived.
 
-Output and item shape: see README.md. continueOnError: a failed read returns { count: 0, items: [] } and errors under
+Output and item shape: see README.md. The order is a guaranteed contract: error, warning, info, then startsAt, namespace, name;
+the portal takes the first N items as returned and never sorts client-side. continueOnError: a failed read returns { count: 0, items: [] } and errors under
 announcementsError, so a broken list never breaks the page that embeds it.
 */}}
 apiVersion: templates.krateo.io/v1

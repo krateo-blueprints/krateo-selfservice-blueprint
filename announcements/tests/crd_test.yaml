@@ -42,13 +42,37 @@ tests:
       - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.default'}
       - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.severity.default'}
       - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.blueprint.default'}
-      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.key.default'}
-      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.params.default'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleKey.default'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleParams.default'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textKey.default'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textParams.default'}
       - lengthEqual: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations', count: 1}
       - notMatchRegex: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].rule', pattern: 'has\('}
 
-  - it: is structural, with a typed additionalProperties for params and no patternProperties
+  - it: is structural, with typed additionalProperties for the params and no patternProperties
     asserts:
       - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.patternProperties'}
-      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.params.patternProperties'}
-      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.params.additionalProperties.type', value: string}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleParams.patternProperties'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textParams.patternProperties'}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleParams.additionalProperties.type', value: string}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textParams.additionalProperties.type', value: string}
+
+  - it: has two optional translation pairs, titleKey/titleParams and textKey/textParams, with the same limits
+    asserts:
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleKey.type', value: string}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleKey.maxLength', value: 128}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textKey.type', value: string}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textKey.maxLength', value: 128}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleParams.type', value: object}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleParams.maxProperties', value: 16}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleParams.additionalProperties.maxLength', value: 256}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textParams.type', value: object}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textParams.maxProperties', value: 16}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textParams.additionalProperties.maxLength', value: 256}
+      - notContains: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.required', content: titleKey}
+      - notContains: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.required', content: textKey}
+
+  - it: no longer has the single key/params pair (removed, no alias)
+    asserts:
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.key'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.params'}
