@@ -56,3 +56,7 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchSnapshot: {path: spec}
+  - it: the host ConfigMap carries the 48h deadline
+    documentSelector: {path: metadata.name, value: acme-trial-info}
+    asserts:
+      - equal: {path: data, value: {expiresAt: "2026-11-03T00:00:00Z", plan: "trial"}}

@@ -11,7 +11,7 @@ set:
   childAdmin.password: not-a-credential
 profile:
   childKrateo.platformStatus.enabled: false
-  childKrateo.installer.version: "0.3.751"
+  childKrateo.installer.version: "0.3.854"
   childKrateo.blueprintRollout.enabled: false
 kubernetesProvider:
   scheme:
