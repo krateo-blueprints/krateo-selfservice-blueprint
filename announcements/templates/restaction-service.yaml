@@ -66,6 +66,7 @@ spec:
       headers:
         - 'Accept: application/json'
       filter: |
+        {{- include "announcements.validate" . | nindent 8 }}
         { resources: [ (try (.disc.resources[]) catch empty) | select((.name | str | contains("/")) | not) | { kind: (.kind | str), name: (.name | str) } ] }
       continueOnError: true
       errorKey: discError
@@ -83,6 +84,7 @@ spec:
       headers:
         - 'Accept: application/json'
       filter: |
+        {{- include "announcements.validate" . | nindent 8 }}
         { cd: ((try .composition.metadata.labels["krateo.io/composition-definition-name"] catch "") | str) }
       continueOnError: true
       errorKey: compositionError

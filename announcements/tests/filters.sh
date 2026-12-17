@@ -98,10 +98,11 @@ check "the list is cut at maxItems (50), after sorting" \
 # The blueprint derived from the composition's identity (the two stages disc and composition, then the final filter). The
 # iterators are the chart's own jq; here the discovery document and the composition are stand-ins.
 disc_doc='{"resources":[{"kind":"Shop","name":"shops"},{"kind":"Shop","name":"shops/status"},{"kind":"Other","name":"others"}]}'
-derive_run() { # <extras json> <composition cd label or empty> -> names
+disc_flt=$(get announcements-service '.spec.api[1].filter'); comp_flt=$(get announcements-service '.spec.api[2].filter')
+derive_run() { # <extras json> <composition cd label or empty> -> names (the chart's own stage filters over stand-in answers)
   local ex="$1" cd="$2" disc comp
-  disc=$(jq -nc --argjson d "$disc_doc" '{disc: {resources: [$d.resources[] | select(.name | contains("/") | not)]}}' | jq -c '.disc')
-  comp=$(jq -nc --arg cd "$cd" '{cd: $cd}')
+  disc=$(jq -c '{disc: .}' <<<"$disc_doc" | jq -c "$disc_flt")
+  comp=$(jq -nc --arg cd "$cd" 'if $cd == "" then {composition: {}} else {composition: {metadata: {labels: {"krateo.io/composition-definition-name": $cd}}}} end' | jq -c "$comp_flt")
   fixture | jq -c "$svc_stage" | jq -c --argjson ex "$ex" --argjson disc "$disc" --argjson comp "$comp" '({announcements: .} + $ex + {disc: $disc, composition: $comp})' | jq -c "$svc_final" | names
 }
 good='{"apiVersion":"composition.krateo.io/v1-0-0","kind":"Shop","name":"s1","namespace":"tenant-a"}'
@@ -111,6 +112,7 @@ check "derived: another blueprint's notices are not shown" "$(derive_run "$good"
 check "derived: an unreadable composition (no label) gives the home list" "$(derive_run "$good" '')" "$(fixture | run home '' | names)"
 check "derived: an explicit blueprint extra overrides the derived one" \
   "$(derive_run "$(jq -c '. + {blueprint:"other"}' <<<"$good")" shop)" "$(fixture | run service other | names)"
+check "the disc stage keeps kind and plural and drops sub-resources" "$(jq -c '{disc: .}' <<<"$disc_doc" | jq -c "$disc_flt")" '{"resources":[{"kind":"Shop","name":"shops"},{"kind":"Other","name":"others"}]}'
 check "derived: a label that is not a DNS-1123 name is ignored" "$(derive_run "$good" 'a/b')" "$(fixture | run home '' | names)"
 iter() { jq -c "$1" <<<"$2"; }
 dres='{"disc":{"resources":[{"kind":"Shop","name":"shops"}]}}'
