@@ -70,7 +70,8 @@ tests:
     documentIndex: 0
     asserts:
       - equal: {path: metadata.name, value: llm-budget-acme}
-      - equal: {path: metadata.namespace, value: krateo-system}
+      # the composition's own namespace, not the broker's
+      - equal: {path: metadata.namespace, value: tenant-acme}
       - equal: {path: 'metadata.labels["llm.krateo.io/plan"]', value: standard}
       - equal: {path: spec.threshold, value: 22}
       - equal: {path: spec.aggregation, value: sum}
@@ -167,3 +168,30 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'selfservice-platform has no llm-budget-daily-usd-gold: plan "gold" has no daily LLM budget'
+
+  - it: the budget alert lives in the composition namespace, the unpriced one stays in the broker namespace
+    release: {name: globex, namespace: tenant-globex}
+    set: {instanceName: globex}
+    asserts:
+      - equal: {path: metadata.namespace, value: tenant-globex}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 1
+      # after the move nothing named llm-budget is left in krateo-system: helm deletes what the new
+      # manifest no longer holds, so the old Alert is pruned on upgrade
+      - notEqual: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 0
+
+  - it: the budget alert keeps its own tenant filter, since the query is not scoped by the namespace
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: spec.where, pattern: "LogAttributes\\['tenant'\\] = 'acme'"}
+
+  - it: no hand-written composition labels on either alert
+    asserts:
+      - notExists: {path: 'metadata.labels["krateo.io/composition-apigroup"]'}
+        documentIndex: 0
+      - notExists: {path: 'metadata.labels["krateo.io/composition-apigroup"]'}
+        documentIndex: 1
+      - notMatchRegex: {path: spec.description, pattern: "llm-unpriced"}
+        documentIndex: 0
