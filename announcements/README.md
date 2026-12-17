@@ -80,7 +80,7 @@ sorted `error`, `warning`, `info`, then by `startsAt`, namespace and name, cut a
 | RESTAction | Returns | Request extra |
 |---|---|---|
 | `announcements-home` | items with no `blueprint`: platform plus the caller's tenant's | none |
-| `announcements-service` | the same, plus the items whose `blueprint` equals the extra | `blueprint`: the blueprint name |
+| `announcements-service` | the same, plus the items of one blueprint: the extra `blueprint` when given, otherwise the blueprint derived from the composition identified by the extras | `blueprint` (override), or `name`, `namespace`, `apiVersion`, `kind` of the composition |
 
 Call shape (the extra is matched by string equality in the filter and never put in a path):
 
@@ -88,7 +88,29 @@ Call shape (the extra is matched by string equality in the filter and never put 
 GET /call?resource=restactions&apiVersion=templates.krateo.io/v1&name=announcements-service&namespace=krateo-system&extras={"blueprint":"shop"}
 ```
 
-With no (or an empty or non-string) `blueprint`, `announcements-service` returns what `announcements-home` does.
+With no blueprint (no usable `blueprint` extra and no composition identity that resolves), `announcements-service` returns what
+`announcements-home` does.
+
+### The blueprint derived from a composition
+
+A composition page cannot pass `blueprint` (a nested call gets the outer request's extras), so it calls `announcements-service`
+with the composition's identity as extras, `{"name", "namespace", "apiVersion", "kind"}` (and `username`, which is not read), and the
+RESTAction derives the blueprint itself:
+
+1. `disc`: `GET /apis/<group>/<version>` (API discovery) to find the plural resource name of `kind`. The plural is read from
+   discovery, never guessed from the Kind.
+2. `composition`: `GET /apis/<group>/<version>/namespaces/<namespace>/<plural>/<name>`.
+3. The blueprint is the value of the label **`krateo.io/composition-definition-name`** on that composition. core-provider's
+   composition-dynamic-controller stamps it on every composition it reconciles (with `-namespace`, `-group`, `-version`,
+   `-resource`), and it names the CompositionDefinition that owns the composition. A blueprint is a CompositionDefinition, so
+   that name is the blueprint name; no second read of the CompositionDefinition is made (a tenant cannot read them).
+
+Both reads are made with **the caller's own token** (no `userAccessFilter`, which would dispatch as snowplow), so a tenant resolves
+only a composition it may read. A composition the caller cannot read, one that does not exist, and any failed step all give the same
+result, the home list, and the output carries no error text, so existence is not leaked. An explicit `blueprint` extra, when present,
+overrides the derived one. Every value that goes into a path is validated first (group and composition name: DNS-1123 subdomain;
+namespace and version: DNS-1123 label; kind: identifier; plural: lower-case letters and digits); a value that does not validate
+makes no call and gives the home list.
 
 Result:
 
@@ -187,7 +209,8 @@ read needs snowplow's own account to list Announcements cluster-wide, as `child-
 
 - `helm unittest announcements`: the CRD, the RBAC, the RESTActions and the admin page (widgets, RESTActions, Role and binding).
 - `tests/filters.sh`: both RESTActions' jq, extracted from the render, against lists built from the current time (active window,
-  scope, blueprint selection, order, bound, unreadable times).
+  scope, blueprint selection, order, bound, unreadable times), and the blueprint derivation (the iterators, the label, the override,
+  malformed extras).
 - `hack/kind-live.sh` (workflow `announcements-kind`): on kind, the CRD's refusals (endsAt before startsAt, empty and blank title,
   bad severity and others), what alice, bob, carol and an admin may read and write (impersonated), the home list built from real
   objects, and two planted controls that remove the namespace restriction and must make the cross-tenant check fail.

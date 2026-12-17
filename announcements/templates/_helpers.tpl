@@ -1,3 +1,16 @@
+{{- /*
+jq definitions for the values announcements-service takes from the request extras and splices into a path. A value is
+spliced only if it is a DNS-1123 name (dns1123: subdomain, for a group, a composition or a blueprint name; label1123: label,
+for a namespace and an API version) and the Kind is a plain identifier. Anything else makes the iterator yield nothing, so
+no call is made and the caller gets the home list.
+*/ -}}
+{{- define "announcements.validate" -}}
+def dns1123: type == "string" and length >= 1 and length <= 253 and test("^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$");
+def label1123: type == "string" and length >= 1 and length <= 63 and test("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$");
+def kindname: type == "string" and length >= 1 and length <= 63 and test("^[A-Za-z][A-Za-z0-9]*$");
+def str: if type == "string" then . else "" end;
+{{- end -}}
+
 {{- /* The stage filter: keeps what the final filter needs, drops the rest of each object (managedFields and the like). */ -}}
 {{- define "announcements.stageFilter" -}}
 [.announcements.items[]? | { name: .metadata.name, namespace: .metadata.namespace, spec: (.spec // {}) }]
@@ -10,6 +23,8 @@ Output: { count, items: [ { name, namespace, scope, severity, title, text, start
   scope  "platform" (platform namespace, no blueprint), "tenant" (any other namespace, no blueprint), "service" (blueprint set)
 Active now: startsAt <= now < endsAt. An object whose timestamps cannot be read is dropped, never shown.
 Sorted error, warning, info, then startsAt, namespace, name; cut at maxItems after sorting: the same input gives the same bytes.
+Argument "derive": true on the service action, which takes the blueprint from the explicit extra `blueprint` when present and
+otherwise from the composition it read as the caller (.composition.cd, see restaction-service.yaml).
 THE ORDER IS A GUARANTEED CONTRACT: the portal takes the first N items as returned and never sorts client-side.
 titleKey/titleParams and textKey/textParams are emitted only when set; title and text are always present (the fallback).
 */ -}}
@@ -18,7 +33,14 @@ def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
 def rank: { "error": 0, "warning": 1, "info": 2 }[.] // 3;
 def bp: (.spec.blueprint // "");
 def active($now): (try ((.spec.startsAt | ts) <= $now and $now < (.spec.endsAt | ts)) catch false);
+{{- if .derive }}
+{{ include "announcements.validate" . }}
+((.blueprint // "") | if type == "string" then . else "" end) as $override
+| ((try .composition.cd catch "") | if dns1123 then . else "" end) as $derived
+| (if $override != "" then $override else $derived end) as $bp
+{{- else }}
 (.blueprint // "" | if type == "string" then . else "" end) as $bp
+{{- end }}
 | now as $now
 | ([ (.announcements // [])[]
      | select(active($now))

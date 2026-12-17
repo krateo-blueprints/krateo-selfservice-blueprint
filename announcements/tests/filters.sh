@@ -17,6 +17,7 @@ helm template announcements "$work/chart" --namespace krateo-system > "$work/ren
 get() { yq "select(.kind == \"RESTAction\" and .metadata.name == \"$1\") | $2" "$work/rendered.yaml"; }
 home_stage=$(get announcements-home '.spec.api[0].filter');   home_final=$(get announcements-home '.spec.filter')
 svc_stage=$(get announcements-service '.spec.api[0].filter'); svc_final=$(get announcements-service '.spec.filter')
+derive_it=$(get announcements-service '.spec.api[2].dependsOn.iterator'); disc_it=$(get announcements-service '.spec.api[1].dependsOn.iterator')
 for v in "$home_stage" "$home_final" "$svc_stage" "$svc_final"; do
   [ -n "$v" ] && [ "$v" != null ] || { echo "FAIL: a filter did not render"; exit 1; }
 done
@@ -93,4 +94,37 @@ check "a non-string blueprint extra is ignored" \
 check "the list is cut at maxItems (50), after sorting" \
   "$(for i in $(seq 1 60); do item "n$(printf %02d "$i")" krateo-system info "$past" "$soon"; done | list | run home '' | jq -c '[.count, .items[0].name, .items[49].name]')" \
   '[50,"n01","n50"]'
+
+# The blueprint derived from the composition's identity (the two stages disc and composition, then the final filter). The
+# iterators are the chart's own jq; here the discovery document and the composition are stand-ins.
+disc_doc='{"resources":[{"kind":"Shop","name":"shops"},{"kind":"Shop","name":"shops/status"},{"kind":"Other","name":"others"}]}'
+derive_run() { # <extras json> <composition cd label or empty> -> names
+  local ex="$1" cd="$2" disc comp
+  disc=$(jq -nc --argjson d "$disc_doc" '{disc: {resources: [$d.resources[] | select(.name | contains("/") | not)]}}' | jq -c '.disc')
+  comp=$(jq -nc --arg cd "$cd" '{cd: $cd}')
+  fixture | jq -c "$svc_stage" | jq -c --argjson ex "$ex" --argjson disc "$disc" --argjson comp "$comp" '({announcements: .} + $ex + {disc: $disc, composition: $comp})' | jq -c "$svc_final" | names
+}
+good='{"apiVersion":"composition.krateo.io/v1-0-0","kind":"Shop","name":"s1","namespace":"tenant-a"}'
+check "derived: the composition's blueprint label picks that blueprint's notices beside the wide ones" \
+  "$(derive_run "$good" shop)" "$(fixture | run service shop | names)"
+check "derived: another blueprint's notices are not shown" "$(derive_run "$good" shop | jq 'any(. == "svc-b")')" false
+check "derived: an unreadable composition (no label) gives the home list" "$(derive_run "$good" '')" "$(fixture | run home '' | names)"
+check "derived: an explicit blueprint extra overrides the derived one" \
+  "$(derive_run "$(jq -c '. + {blueprint:"other"}' <<<"$good")" shop)" "$(fixture | run service other | names)"
+check "derived: a label that is not a DNS-1123 name is ignored" "$(derive_run "$good" 'a/b')" "$(fixture | run home '' | names)"
+iter() { jq -c "$1" <<<"$2"; }
+dres='{"disc":{"resources":[{"kind":"Shop","name":"shops"}]}}'
+check "disc iterator: valid identity yields the group and version to read" "$(iter "$disc_it" "$good")" '[{"group":"composition.krateo.io","version":"v1-0-0"}]'
+check "composition iterator: valid identity yields the plural from discovery" \
+  "$(iter "$derive_it" "$(jq -c '. + '"$dres" <<<"$good")")" '[{"group":"composition.krateo.io","version":"v1-0-0","plural":"shops","ns":"tenant-a","name":"s1"}]'
+for bad in '../../x' 'a/b' 'a b' 'A' 'x?y=1' '..' '%2e%2e' '-a'; do
+  check "iterators refuse a malformed name ($bad)" \
+    "$(iter "$derive_it" "$(jq -c --arg n "$bad" '. + {name:$n} + '"$dres" <<<"$good")")/$(iter "$disc_it" "$(jq -c --arg n "$bad" '. + {name:$n}' <<<"$good")")" '[]/[]'
+done
+check "iterators refuse a malformed namespace" "$(iter "$derive_it" "$(jq -c '. + {namespace:"t/../x"} + '"$dres" <<<"$good")")" '[]'
+check "iterators refuse a malformed apiVersion" "$(iter "$disc_it" "$(jq -c '. + {apiVersion:"a/b/c"}' <<<"$good")")/$(iter "$disc_it" "$(jq -c '. + {apiVersion:"v1"}' <<<"$good")")" '[]/[]'
+check "iterators refuse non-string extras" "$(iter "$disc_it" '{"apiVersion":5,"kind":{},"name":[],"namespace":null}')" '[]'
+check "a kind with no plural in discovery makes no call" "$(iter "$derive_it" "$(jq -c '. + {kind:"Nope"} + '"$dres" <<<"$good")")" '[]'
+check "the sub-resource entry (shops/status) is never taken as the plural" \
+  "$(iter "$derive_it" "$(jq -c '. + {disc:{resources:[{kind:"Shop",name:"shops/status"}]}}' <<<"$good")")" '[]'
 exit $fail

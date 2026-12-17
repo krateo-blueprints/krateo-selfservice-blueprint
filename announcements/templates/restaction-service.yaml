@@ -1,10 +1,35 @@
 {{- /*
-announcements-service: the notices for one service's page. Takes the request extra `blueprint` (the blueprint's name, as
-`/call?...&extras={"blueprint":"<name>"}`) and returns what the home page shows (platform-wide and the caller's tenant's) plus
-the service-scoped notices whose spec.blueprint equals it. With no blueprint it returns the same as announcements-home.
+announcements-service: the notices for one service's page. Returns what the home page shows (platform-wide and the caller's
+tenant's) plus the service-scoped notices of ONE blueprint. With no blueprint it returns the same as announcements-home.
 
-The blueprint is matched by exact string equality in the filter, never spliced into a path, so no value of it can change which
-objects are read. Same list, same per-item RBAC filter and same output shape as announcements-home.
+Which blueprint, in this order:
+  1. The request extra `blueprint` (the blueprint's name, as `/call?...&extras={"blueprint":"<name>"}`), when present: an
+     explicit override. It is compared by exact string equality and never spliced into a path.
+  2. Otherwise it is DERIVED from the composition the page shows. The composition page passes the composition's identity as
+     extras: `name`, `namespace`, `apiVersion`, `kind` (and `username`, not read here). Two stages follow, both with the
+     CALLER's own token (no userAccessFilter: that would dispatch as snowplow):
+       disc         GET /apis/<group>/<version>, the API discovery document (readable by every signed-in user), to find the
+                    plural resource name of `kind`. The plural is read from discovery, never guessed from the Kind.
+       composition  GET /apis/<group>/<version>/namespaces/<namespace>/<plural>/<name>, as the caller. A tenant can read its
+                    own compositions only, so a composition it cannot read (forbidden, not found, or not there) gives no
+                    blueprint: the home list, with the same output whichever of those it was. The output carries no
+                    error text, so existence is not leaked.
+     The blueprint is the value of the label `krateo.io/composition-definition-name` on that composition: the name of the
+     CompositionDefinition that owns it. core-provider's composition-dynamic-controller stamps it, with
+     `-namespace`, `-group`, `-version` and `-resource`, on every composition it reconciles (core-provider,
+     composition-dynamic-controller pkg/meta SetCompositionDefinitionLabels; docs/design/composition-version-management.md:
+     "Each instance also carries krateo.io/composition-definition-name ... identifying the one CompositionDefinition that
+     owns it"). A blueprint is a CompositionDefinition (docs/blueprint-contract.md), so the CompositionDefinition's name IS
+     the blueprint name, and the label gives it without a second read (a tenant cannot read CompositionDefinitions).
+  Every extra spliced into a path is validated first (group, composition name: DNS-1123 subdomain; namespace, version:
+  DNS-1123 label; kind: identifier; plural: lower-case letters and digits). A value that does not validate makes the
+  iterator yield nothing, so no call is made and the result is the home list; snowplow also escapes each spliced value as
+  one path segment.
+
+The request extras are read here and nowhere else; the router's own `blueprint` of a nested call is not used (a nested call gets
+the outer request's extras).
+
+Same list, same per-item RBAC filter and same output shape as announcements-home.
 The order is a guaranteed contract: error, warning, info, then startsAt, namespace, name; the portal takes the first N items
 as returned and never sorts client-side.
 */}}
@@ -27,5 +52,39 @@ spec:
         {{- include "announcements.stageFilter" . | nindent 8 }}
       continueOnError: true
       errorKey: announcementsError
+    {{- /* The two stages that derive the blueprint (see above). No errorKey is exposed: the final filter returns only { count, items }. */}}
+    - name: disc
+      dependsOn:
+        name: ""
+        iterator: |
+          {{- include "announcements.validate" . | nindent 10 }}
+          [ (.apiVersion | str | split("/")) as $p | (.kind | str) as $k | (.name | str) as $n | (.namespace | str) as $ns
+            | select(($p | length) == 2 and ($p[0] | dns1123) and ($p[1] | label1123) and ($k | kindname) and ($n | dns1123) and ($ns | label1123))
+            | { group: $p[0], version: $p[1] } ]
+      path: ${ "/apis/" + .group + "/" + .version }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      filter: |
+        { resources: [ (try (.disc.resources[]) catch empty) | select((.name | str | contains("/")) | not) | { kind: (.kind | str), name: (.name | str) } ] }
+      continueOnError: true
+      errorKey: discError
+    - name: composition
+      dependsOn:
+        name: disc
+        iterator: |
+          {{- include "announcements.validate" . | nindent 10 }}
+          [ (.apiVersion | str | split("/")) as $p | (.kind | str) as $k | (.name | str) as $n | (.namespace | str) as $ns
+            | ([ (try (.disc.resources[]) catch empty) | select(.kind == $k) | .name ] | .[0] // "") as $plural
+            | select(($p | length) == 2 and ($p[0] | dns1123) and ($p[1] | label1123) and ($k | kindname) and ($n | dns1123) and ($ns | label1123) and ($plural | test("^[a-z0-9]+$")))
+            | { group: $p[0], version: $p[1], plural: $plural, ns: $ns, name: $n } ]
+      path: ${ "/apis/" + .group + "/" + .version + "/namespaces/" + .ns + "/" + .plural + "/" + .name }
+      verb: GET
+      headers:
+        - 'Accept: application/json'
+      filter: |
+        { cd: ((try .composition.metadata.labels["krateo.io/composition-definition-name"] catch "") | str) }
+      continueOnError: true
+      errorKey: compositionError
   filter: |
-    {{- include "announcements.finalFilter" (dict "select" "(bp == \"\" or bp == $bp)" "max" .Values.maxItems "platform" .Values.platformNamespace) | nindent 4 }}
+    {{- include "announcements.finalFilter" (dict "derive" true "select" "(bp == \"\" or bp == $bp)" "max" .Values.maxItems "platform" .Values.platformNamespace) | nindent 4 }}
