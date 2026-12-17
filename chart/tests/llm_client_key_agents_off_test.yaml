@@ -25,7 +25,7 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'must-not-appear|llm-client|llm-gateway-key'}
-      - isNull: {path: spec.sync.fromHost.secrets}
+      - equal: {path: spec.sync.fromHost.secrets.mappings.byName, value: {"/acme-admin-password": "krateo-system/admin-password"}}
 
   - it: only the Vcluster is rendered
     asserts:

@@ -69,7 +69,7 @@ The portal form fields (declared in `chart/values.schema.json`):
 |-------|----------|-------------|
 | `instanceName` | yes | Name of this instance; derives the `Vcluster` CR name and child release names. |
 | `childAdmin.username` | yes, unless parent SSO is on | Login username, retained for records (portal login is always `admin`). |
-| `childAdmin.password` | yes, unless parent SSO is on (then refused) | Login password (seeded into the child `admin-password` Secret). With parent SSO on the child admin signs in through the parent Keycloak instead ([configuration](docs/configuration.md#tenants-with-parent-sso)). |
+| `childAdmin.password` | no: deprecated, refused on a new composition | Not an input: the password is generated in the tenant's namespace and synced into the child ([child-admin-password](docs/child-admin-password.md)). With parent SSO on the child admin signs in through the parent Keycloak instead ([configuration](docs/configuration.md#tenants-with-parent-sso)). |
 | `childAdmin.displayName` | no | Display name (defaults to username). |
 | `datastore` | on create | `etcd` (recommended) or `sqlite`; can't be changed later. |
 | `openstackScope` | no (`identity`) | Default OpenStack scope offered to the child admin. |
