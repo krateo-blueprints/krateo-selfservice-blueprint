@@ -10,7 +10,7 @@ set:
   childAdmin.username: a
   childAdmin.password: not-a-credential
 profile:
-  childKrateo.installer.version: "0.3.751"
+  childKrateo.installer.version: "0.3.854"
   childKrateo.blueprintRollout.enabled: true
 kubernetesProvider:
   scheme:

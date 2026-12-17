@@ -11,6 +11,10 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-17 — trial facts as data, installer floor 0.3.854
+
+- A change of a tenant's trial length or plan no longer rolls the child's control plane: the trial's end and plan travel as the host ConfigMap `<cluster>-trial-info`, mapped by a static `sync.fromHost` entry to `krateo-system/tenant-trial-info`, instead of an init-manifest ConfigMap (hashed into `vClusterConfigHash`). The child portal must read the new name: from the installers' `files/component-pins.yaml` at their tags, installer 0.3.853 pins portal 1.8.305 and 0.3.854 pins portal 1.8.306, the first to read `tenant-trial-info` (falling back to `tenant-trial`). The chart therefore fails the render below `childKrateo.installer.version` 0.3.854 (`trial_info_installer_floor`); the profile's 0.3.858 satisfies it. Tests that used older pins moved to 0.3.854.
+
 ## 2026-12-17 — child installer 0.3.858
 
 - The child installer moves 0.3.844 -> 0.3.858 (`childKrateo.installer.version`), to be merged once 0.3.858 has settled on the parent platform (it has: 89 of 89 definitions Ready). Measured on the two
@@ -29,6 +33,7 @@ Curated history; release notes live in GitHub Releases.
 - Floors: every floor this chart asserts (installer 0.3.800, 0.3.751, 0.3.738, 0.3.786; otel-collector-daemonset 0.1.44; authn 0.36.0) is met (0.3.858 pins authn 0.70.0, otel-collector-daemonset unchanged).
 - Every shape `hack/check-child-installer-schema.sh` renders (default, agents, agents with edge, edge, no SSO, rollout, service desk) validates against the 0.3.858 schema with 0 violations.
 - The version is part of the vcluster Helm deploy entry, so each existing child's control plane restarts once when this selfservice rolls, and its installer then moves to 0.3.858.
+- From the children's actual baseline, 0.3.834 (the 0.3.844 bump had not reached them), the move is 44 pin entries (42 moved, 2 new: blueprint-onboarding-page, git-provider-token) and core-provider and core-provider-crds 2.13.175 -> 2.13.177. Each existing child's composition controllers therefore also roll once (the cdc image follows the core-provider chart appVersion), on top of the one control-plane restart; see the 0.3.844 entry for the quota headroom that needs.
 
 ## 2026-12-16 — child installer 0.3.844
 
