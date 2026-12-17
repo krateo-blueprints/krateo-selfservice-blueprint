@@ -1,0 +1,2 @@
+# Self-test sentinel of hack/check-rendered-credentials.py, JWT-shaped on purpose and not a credential; it sat in the source in the first commit of the pull request that added the scanner and is assembled at run time since.
+fd0c330eb953b0b6051eae7b36ab0b78973e76e5:hack/check-rendered-credentials.py:jwt:104
