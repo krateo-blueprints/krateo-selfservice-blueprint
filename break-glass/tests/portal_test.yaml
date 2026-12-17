@@ -1,0 +1,233 @@
+suite: break-glass admin page
+templates:
+  - templates/portal/widgets.yaml
+  - templates/portal/restactions.yaml
+  - templates/portal/rbac.yaml
+set:
+  pamHop: {serviceAccount: {name: gw-pam-hop}}
+  portal: {enabled: true}
+release:
+  name: break-glass
+  namespace: krateo-system
+tests:
+  - it: renders nothing while portal.enabled is false (the default)
+    set:
+      portal: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/portal/widgets.yaml
+      - hasDocuments: {count: 0}
+        template: templates/portal/restactions.yaml
+      - hasDocuments: {count: 0}
+        template: templates/portal/rbac.yaml
+
+  - it: renders the page, the header, the button, the table and the form when enabled
+    template: templates/portal/widgets.yaml
+    asserts:
+      - hasDocuments: {count: 5}
+      - equal: {path: kind, value: Flex}
+        documentIndex: 0
+      - equal: {path: kind, value: PageHeader}
+        documentIndex: 1
+      - equal: {path: kind, value: Button}
+        documentIndex: 2
+      - equal: {path: kind, value: Table}
+        documentIndex: 3
+      - equal: {path: kind, value: Form}
+        documentIndex: 4
+
+  - it: puts the page in the platform namespace, with the menu entry under Administration
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: page-break-glass}
+    asserts:
+      - isKind: {of: Flex}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-path"]', value: /break-glass}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-group"]', value: Administration}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-label"]', value: Break-glass access}
+
+  - it: lists the grants with the eight asked columns, the phase as a tag, and no row action
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-table}
+    asserts:
+      - equal: {path: spec.apiRef.name, value: breakglass-admin-list}
+      - equal: {path: 'spec.widgetData.columns[0].valueKey', value: name}
+      - equal: {path: 'spec.widgetData.columns[1].valueKey', value: requester}
+      - equal: {path: 'spec.widgetData.columns[2].valueKey', value: scope}
+      - equal: {path: 'spec.widgetData.columns[3].valueKey', value: reason}
+      - equal: {path: 'spec.widgetData.columns[4].valueKey', value: duration}
+      - equal: {path: 'spec.widgetData.columns[5].valueKey', value: phase}
+      - equal: {path: 'spec.widgetData.columns[6].valueKey', value: approvedBy}
+      - equal: {path: 'spec.widgetData.columns[7].valueKey', value: expiresAt}
+      - equal: {path: 'spec.widgetData.columns[8].valueKey', value: access}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'valueKey:"phase",kind:"tag"'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'Active:"green"'}
+      - notExists: {path: spec.widgetData.rowActions}
+      - notExists: {path: spec.widgetData.actions}
+
+  - it: opens the request form from the Request access button
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-new}
+    asserts:
+      - equal: {path: spec.widgetData.label, value: Request access}
+      - equal: {path: 'spec.widgetData.actions.openDrawer[0].resourceRefId', value: request-form}
+      - equal: {path: 'spec.resourcesRefs.items[0].name', value: breakglass-request-form}
+
+  - it: offers exactly the declared scopes, and only durations of at most 4h with the chart's default
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-request-form}
+    asserts:
+      - equal: {path: spec.widgetData.schema.properties.scope.enum, value: [cluster-admin, view]}
+      - equal: {path: spec.widgetData.schema.properties.duration.enum, value: ["15m", "30m", "1h", "2h", "3h", "4h"]}
+      - equal: {path: spec.widgetData.initialValues.duration, value: 1h}
+      - equal: {path: spec.widgetData.schema.required, value: [scope, reason, duration]}
+
+  - it: follows the declared scopes, the default duration and the duration list
+    set:
+      scopes:
+        - {name: payments-ops, role: {namespace: payments, name: ops-admin}}
+      defaultDuration: 30m
+      portal: {enabled: true, durations: ["30m", "2h"]}
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-request-form}
+    asserts:
+      - equal: {path: spec.widgetData.schema.properties.scope.enum, value: [payments-ops]}
+      - equal: {path: spec.widgetData.schema.properties.duration.enum, value: ["30m", "2h"]}
+      - equal: {path: spec.widgetData.initialValues.duration, value: 30m}
+
+  - it: refuses a default duration the form does not offer
+    template: templates/portal/widgets.yaml
+    set:
+      portal: {enabled: true, durations: ["2h"]}
+    asserts:
+      - failedTemplate: {errorPattern: "defaultDuration must be one of portal.durations"}
+
+  - it: refuses a listed duration over 4h
+    template: templates/portal/widgets.yaml
+    set:
+      portal: {enabled: true, durations: ["1h", "5h"]}
+    asserts:
+      - failedTemplate: {errorPattern: "outside the shortest grant and 4h"}
+
+  - it: gives the form no requester field and no status field (the person comes from identityContext)
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-request-form}
+    asserts:
+      - equal: {path: spec.identityContext, value: [username]}
+      - equal: {path: spec.apiRef.name, value: breakglass-admin-form}
+      - notExists: {path: spec.widgetData.schema.properties.requester}
+      - notExists: {path: spec.widgetData.schema.properties.status}
+      - notExists: {path: spec.widgetData.schema.properties.phase}
+      - notExists: {path: spec.widgetData.schema.properties.approvedBy}
+
+  - it: writes exactly the fields the admission policy expects, as one POST of a Grant, with no status
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-request-form}
+    asserts:
+      - equal: {path: 'spec.widgetData.actions.rest[0].payload', value: {apiVersion: breakglass.krateo.io/v1alpha1, kind: Grant}}
+      - equal: {path: 'spec.widgetData.actions.rest[0].payloadToOverride[0].name', value: metadata.name}
+      - equal: {path: 'spec.widgetData.actions.rest[0].payloadToOverride[1].name', value: spec.requester}
+      - equal: {path: 'spec.widgetData.actions.rest[0].payloadToOverride[2]', value: {name: spec.scope, value: '${ .json.scope }'}}
+      - equal: {path: 'spec.widgetData.actions.rest[0].payloadToOverride[3]', value: {name: spec.reason, value: '${ .json.reason }'}}
+      - equal: {path: 'spec.widgetData.actions.rest[0].payloadToOverride[4]', value: {name: spec.duration, value: '${ .json.duration }'}}
+      - lengthEqual: {path: 'spec.widgetData.actions.rest[0].payloadToOverride', count: 5}
+      - equal: {path: 'spec.widgetData.actions.rest[0].resourceRefId', value: create-grant}
+
+  - it: stamps spec.requester from the signed-in username as a JSON literal, and the name from it
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-request-form}
+    asserts:
+      - equal: {path: 'spec.widgetDataTemplate[1].forPath', value: 'actions.rest[0].payloadToOverride[1].value'}
+      - equal: {path: 'spec.widgetDataTemplate[1].expression', value: '${ "${ " + ((.username // "") | tojson) + " }" }'}
+      - equal: {path: 'spec.widgetDataTemplate[0].forPath', value: 'actions.rest[0].payloadToOverride[0].value'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: '\.username'}
+      - lengthEqual: {path: spec.widgetDataTemplate, count: 2}
+
+  - it: writes through a cluster-scoped POST ref, offered only while the caller's name is known
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-request-form}
+    asserts:
+      - equal: {path: 'spec.resourcesRefsTemplate[0].iterator', value: '${ [ select((.username // "") != "") ] }'}
+      - equal: {path: 'spec.resourcesRefsTemplate[0].template.id', value: create-grant}
+      - equal: {path: 'spec.resourcesRefsTemplate[0].template.apiVersion', value: breakglass.krateo.io/v1alpha1}
+      - equal: {path: 'spec.resourcesRefsTemplate[0].template.resource', value: grants}
+      - equal: {path: 'spec.resourcesRefsTemplate[0].template.verb', value: POST}
+      - notExists: {path: 'spec.resourcesRefsTemplate[0].template.namespace'}
+      - equal: {path: spec.resourcesRefs.items, value: []}
+
+  - it: says in the header that access exists only through the gateway route and who approves
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-header}
+    asserts:
+      - matchRegex: {path: spec.widgetData.subtitle, pattern: 'only through the PAM gateway route'}
+      - matchRegex: {path: spec.widgetData.subtitle, pattern: 'different member of admins'}
+
+  - it: lists with the per-object access filter, cluster-wide
+    template: templates/portal/restactions.yaml
+    documentSelector: {path: metadata.name, value: breakglass-admin-list}
+    asserts:
+      - equal: {path: 'spec.api[0].path', value: /apis/breakglass.krateo.io/v1alpha1/grants}
+      - equal: {path: 'spec.api[0].verb', value: GET}
+      - equal: {path: 'spec.api[0].userAccessFilter', value: {verb: get, group: breakglass.krateo.io, resource: grants, namespaceFrom: '""'}}
+      - matchRegex: {path: spec.filter, pattern: '\.\[:100\]'}
+
+  - it: the form's RESTAction only reads, with the same filter, and returns the username
+    template: templates/portal/restactions.yaml
+    documentSelector: {path: metadata.name, value: breakglass-admin-form}
+    asserts:
+      - equal: {path: 'spec.api[0].verb', value: GET}
+      - equal: {path: 'spec.api[0].userAccessFilter.verb', value: get}
+      - matchRegex: {path: spec.filter, pattern: 'username'}
+
+  - it: no RESTAction writes
+    template: templates/portal/restactions.yaml
+    asserts:
+      - notContains: {path: spec.api, any: true, content: {verb: POST}}
+      - notContains: {path: spec.api, any: true, content: {verb: PATCH}}
+      - notContains: {path: spec.api, any: true, content: {verb: PUT}}
+      - notContains: {path: spec.api, any: true, content: {verb: DELETE}}
+
+  - it: makes the page readable by the admin group only, in one namespaced Role and RoleBinding
+    template: templates/portal/rbac.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
+
+  - it: grants the page objects by name and no write, no wildcard, no Secret
+    template: templates/portal/rbac.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal: {path: metadata.name, value: krateo-break-glass-page-reader}
+      - equal: {path: 'rules[0].resources', value: [flexes]}
+      - equal: {path: 'rules[0].verbs', value: [list]}
+      - equal: {path: 'rules[5].resources', value: [forms]}
+      - equal: {path: 'rules[5].resourceNames', value: [breakglass-request-form]}
+      - equal: {path: 'rules[6].resourceNames', value: [breakglass-admin-list, breakglass-admin-form]}
+      - equal: {path: 'rules[6].verbs', value: [get]}
+      - notContains: {path: rules, any: true, content: {verbs: [create]}}
+      - notContains: {path: rules, any: true, content: {resources: [secrets]}}
+      - notContains: {path: rules, any: true, content: {verbs: ["*"]}}
+
+  - it: follows portal.adminGroups and portal.namespace
+    set:
+      portal: {enabled: true, namespace: ops, adminGroups: [ops-admins]}
+    template: templates/portal/rbac.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: metadata.namespace, value: ops}
+      - equal: {path: 'subjects[0].name', value: ops-admins}
+
+  - it: refuses system:authenticated and a wildcard as a page group
+    template: templates/portal/rbac.yaml
+    set:
+      portal: {enabled: true, adminGroups: ["system:authenticated"]}
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses a wildcard page group
+    template: templates/portal/rbac.yaml
+    set:
+      portal: {enabled: true, adminGroups: ["*"]}
+    asserts:
+      - failedTemplate: {}
