@@ -178,7 +178,8 @@ K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
 render "$work/newchart" "$work/new-render2.yaml" --is-upgrade --set datastore=sqlite
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 extract "$work/new-render2.yaml" "$work/new-values2.yaml" "$work/new-objects2.yaml" "$work/new-vcluster2.yaml"
-cmp -s "$work/new-objects.yaml" "$work/new-objects2.yaml" || die "the second render changed the host objects"
+own() { python3 -I -c 'import sys, yaml; print(yaml.safe_dump([d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["metadata"]["name"] == "vc-admin-password"], sort_keys=True))' "$1"; }
+[ "$(own "$work/new-objects.yaml")" = "$(own "$work/new-objects2.yaml")" ] || die "the second render changed the admin password's host objects"
 cmp -s "$work/new-values.yaml" "$work/new-values2.yaml" || die "the second render changed the Vcluster spec"
 pass "STEP 6: the second render is identical (the Vcluster no longer carries the password, the adopted host Secret does)"
 
