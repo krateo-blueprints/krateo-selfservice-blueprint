@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rotation proof for the tenant LLM client key (docs/llm-key-rotation.md), on a throw-away kind cluster created and deleted inside this script.
+# Automatic rotation proof for the tenant LLM client key (docs/llm-key-rotation.md), on a throw-away kind cluster created and deleted inside this script.
 # Run by .github/workflows/llm-key-rotation-kind.yaml. Keys are placeholders made on this disposable cluster; none is printed.
 #
 # What is real: the selfservice chart's own render (helm template --dry-run=server against the cluster, so every lookup reads real state), the
@@ -144,7 +144,11 @@ PY
   return 0
 }
 names() { K -n "$bns" get secret -l llm.krateo.io/client-keys=true -o name 2>/dev/null | sed 's|secret/||' | sort | tr '\n' ' '; }
-phase() { K annotate namespace "$ns" "krateo.io/llm-key-rotation=$1" --overwrite >/dev/null; }
+setkey() { K -n "$bns" patch configmap selfservice-platform --type merge -p "{\"data\":{\"$1\":\"$2\"}}" >/dev/null; }
+tick() { apply_render "${1:-tick}" || die "render failed ($1): $(tr '\n' ' ' < "$work/render.err" | cut -c1-400)"; }  # one composition reconcile
+nextkey() { keyof "$ns" "$cl-llm-client-next"; }
+until_names() { local want=$1 label=$2 i; for i in $(seq 1 60); do tick "$label"; [ "$(names)" = "$want" ] && return 0; sleep 2; done; return 1; }
+changes_within() { local base=$1 secs=$2 i; for i in $(seq 1 "$secs"); do [ "$(nextkey)" != "$base" ] && return 0; sleep 1; done; return 1; }
 cp -R "$root/chart" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 probe() { python3 -I "$root/hack/llm_key_rotation_probe.py" "$kc" "kind-$cluster" "$ns" "$cl" "$port" "$1" 2> "$1.summary" & probe_pid=$!; }
 probe_stop() { kill "$probe_pid" 2>/dev/null; wait "$probe_pid" 2>/dev/null || true; probe_pid=""; }
@@ -163,62 +167,51 @@ sys.exit(1 if bad else 0)
 PY
 }
 
-echo "STEP 3: install render: the chart makes the tenant's first key; the gateway accepts it"
-apply_render install || die "the install render failed"
+
+echo "STEP 3: platform keys, install render: the chart seeds the first key once; External Secrets makes the next one by itself"
+setkey llm-key-refresh-interval 0; setkey llm-key-grace-window 60s
+tick install
 [ "$(names)" = "$cl-llm-client-key " ] || die "after the install the accepted hashes are: $(names)"
 K1="$(keyof "$ns" "$cl-llm-client")"; [ "${#K1}" -ge 40 ] || die "no first key"
 wait_status "$K1" 200 || die "the gateway does not accept the first key"
 [ "$(status_of "not-a-key-0123456789-0123456789-0123456789")" = 401 ] || die "control: an unknown key is not refused"
-pass "STEP 3: first key accepted, an unknown key refused (hashes: $(names))"
-
-echo "STEP 4: rotation 1, every phase with the probe running"
-probe "$work/p1.jsonl"; sleep 3
-phase overlap; apply_render overlap-1 || die "overlap render failed"
-for i in $(seq 1 60); do [ -n "$(keyof "$ns" "$cl-llm-client-next")" ] && break; sleep 1; done
-[ -n "$(keyof "$ns" "$cl-llm-client-next")" ] || die "External Secrets did not make the next key"
+for i in $(seq 1 60); do [ -n "$(nextkey)" ] && break; sleep 1; done
+[ -n "$(nextkey)" ] || die "External Secrets did not make the next key"
 [ "$(K -n "$ns" get secret "$cl-llm-client-next" -o jsonpath='{.metadata.ownerReferences[0].kind}')" = ExternalSecret ] || die "the next-key Secret is not owned by its ExternalSecret"
-apply_render overlap-2 || die "the second overlap render (the new hash) failed"
-[ "$(names)" = "$cl-llm-client-key $cl-llm-client-key-b " ] || die "in overlap the accepted hashes are: $(names)"
-K2="$(keyof "$ns" "$cl-llm-client-next")"; [ "$K2" != "$K1" ] || die "the next key equals the first"
-wait_status "$K2" 200 || die "the gateway does not accept the new key in overlap"
-[ "$(status_of "$K1")" = 200 ] || die "the old key stopped working in overlap"
-[ "$(keyof "$ns" "$cl-llm-client")" = "$K1" ] || die "in overlap the child's key changed"
-pass "STEP 4a: overlap: both keys accepted (hashes: $(names)); the child still holds the old key"
-# External Secrets: the generated value is stable
-sleep 20; [ "$(keyof "$ns" "$cl-llm-client-next")" = "$K2" ] || die "the generator output changed on its own (refreshInterval 0)"
-K -n external-secrets rollout restart deploy external-secrets >/dev/null; K -n external-secrets rollout status deploy external-secrets --timeout=180s >/dev/null; sleep 15
-[ "$(keyof "$ns" "$cl-llm-client-next")" = "$K2" ] || die "the generator output changed after a controller restart"
-pass "STEP 4b: the next key is unchanged after 20 s and after an External Secrets controller restart"
-apply_render overlap-3 || die "a repeated overlap render failed"
-# refusals against the real cluster
-phase done; if apply_render skip-done; then die "overlap -> done was not refused"; else grep -q "asks for \"done\"" "$work/render.err" && pass "STEP 4c: overlap -> done refused: $(tr '\n' ' ' < "$work/render.err" | grep -o 'in state[^;]*asks for "done"' | head -1)" || die "wrong refusal: $(cat "$work/render.err")"; fi
-phase overlap
-phase switch; apply_render switch || die "switch render failed"
-for i in $(seq 1 30); do [ "$(keyof "$ns" "$cl-llm-client")" = "$K2" ] && break; sleep 1; done
-[ "$(keyof "$ns" "$cl-llm-client")" = "$K2" ] || die "the host Secret did not take the new key"
-[ "$(names)" = "$cl-llm-client-key $cl-llm-client-key-b " ] || die "in switch the accepted hashes are: $(names)"
-sleep 10
-[ "$(status_of "$K1")" = 200 ] && [ "$(status_of "$K2")" = 200 ] || die "in switch both keys must still work"
-pass "STEP 4d: switch: the host Secret holds the new key; both keys still accepted"
-phase done; apply_render done || die "done render failed"
-wait_status "$K1" 401 || die "the old key still works after done"
-[ "$(names)" = "$cl-llm-client-key-b " ] || die "after done the accepted hashes are: $(names)"
-[ "$(status_of "$K2")" = 200 ] || die "the new key does not work after done"
-for i in $(seq 1 30); do K -n "$ns" get secret "$cl-llm-client-next" >/dev/null 2>&1 || break; sleep 1; done
-K -n "$ns" get secret "$cl-llm-client-next" >/dev/null 2>&1 && die "the next-key Secret was not removed by done"
+[ "$(K -n "$ns" get secret "$cl-llm-client" -o jsonpath='{.metadata.ownerReferences[0].kind}')" = "" ] || die "the host Secret is owned by something: Helm's apply alone owns it"
+[ "$(nextkey)" != "$K1" ] || die "the generated key equals the seed"
+pass "STEP 3: first key accepted, an unknown key refused, the generated next key exists and is owned by its ExternalSecret (not by Helm)"
+
+echo "STEP 4: automatic adoption with no annotation and no human: stage, promote, retire, probe running"
+probe "$work/p1.jsonl"; sleep 3
+G1="$(nextkey)"
+tick stage
+[ "$(names)" = "$cl-llm-client-key $cl-llm-client-key-b " ] || die "after stage the accepted hashes are: $(names)"
+wait_status "$G1" 200 || die "the gateway does not accept the staged key"
+[ "$(status_of "$K1")" = 200 ] || die "the old key stopped working at stage"
+[ "$(keyof "$ns" "$cl-llm-client")" = "$K1" ] || die "at stage the child's key changed already (the gateway must accept the new key first)"
+pass "STEP 4a: stage: both keys accepted, the child still holds the old key"
+tick promote
+[ "$(keyof "$ns" "$cl-llm-client")" = "$G1" ] || die "promote: the host Secret did not take the generated key"
+[ "$(status_of "$K1")" = 200 ] && [ "$(status_of "$G1")" = 200 ] || die "in the grace window both keys must work"
+stamp="$(K -n "$bns" get secret -l llm.krateo.io/client-keys=true -o json | python3 -I -c 'import json,sys; print(sorted(i["metadata"].get("annotations",{}).get("krateo.io/superseded-at","") for i in json.load(sys.stdin)["items"])[-1])')"
+[ -n "$stamp" ] || die "promote: the replaced slot carries no superseded-at"
+pass "STEP 4b: promote: the host Secret (the child's copy) holds the new key, both keys still accepted, the old slot is stamped"
+until_names "$cl-llm-client-key-b " retire || die "the replaced key was not retired after the grace window: $(names)"
+wait_status "$K1" 401 || die "the old key still works after the window"
+[ "$(status_of "$G1")" = 200 ] || die "the new key does not work after retire"
+pass "STEP 4c: retire: the old key is refused after the window, the new one works (hashes: $(names))"
 sleep 3; probe_stop
-pass "STEP 4e: done: the old key is refused, the new one works, the generator and its Secret are gone (hashes: $(names))"
-summary "$work/p1.jsonl" "rotation 1" | tee "$work/s1.txt" || die "the key the child holds was refused at some moment during rotation 1 (see the PROBE line)"
+summary "$work/p1.jsonl" "automatic rotation 1" | tee "$work/s1.txt" || die "the key the child holds was refused at some moment during rotation 1 (see the PROBE line)"
 cat "$work/p1.jsonl.summary"
 
-echo "STEP 5: negative control: swap the hash IN PLACE (what the design refuses to do); the probe must see the interruption"
+echo "STEP 4d: negative control: swap the current hash IN PLACE (what the design never does); the probe must see the interruption"
 probe "$work/pc.jsonl"; sleep 3
-K3="negctl-$(head -c 24 /dev/urandom | base64 | tr -dc A-Za-z0-9)-0123456789"
-python3 -I - "$K3" "$bns" "$cl-llm-client-key-b" "$kc" "kind-$cluster" "$work/orig-entry" <<'PY'
+cur="$(names | tr -d ' ')"
+python3 -I - "$(head -c 24 /dev/urandom | base64 | tr -dc A-Za-z0-9)-0123456789-0123456789" "$bns" "$cur" "$kc" "kind-$cluster" "$work/orig-entry" <<'PY'
 import base64, hashlib, json, subprocess, sys
 k3, bns, name, kc, ctx, keep = sys.argv[1:7]
-raw = subprocess.check_output(["kubectl", "--kubeconfig", kc, "--context", ctx, "-n", bns, "get", "secret", name, "-o", "json"])
-d = json.loads(raw)
+d = json.loads(subprocess.check_output(["kubectl", "--kubeconfig", kc, "--context", ctx, "-n", bns, "get", "secret", name, "-o", "json"]))
 (entry_key, entry), = d["data"].items()
 open(keep, "w").write(entry_key + " " + entry)
 doc = json.loads(base64.b64decode(entry))
@@ -229,94 +222,58 @@ PY
 sleep 8; probe_stop
 if summary "$work/pc.jsonl" "negative control (in-place swap)" > "$work/sc.txt"; then cat "$work/sc.txt"; die "the negative control did not interrupt the key the child holds: the probe could not have seen an interruption"; fi
 cat "$work/sc.txt"
-pass "STEP 5: the in-place swap made the key the child holds fail, and the probe saw it (so a clean rotation 1 is a real result)"
-# put the original hash back (the chart REFUSES to render over a hash that does not match the host key, which is itself the guard against this swap)
 if apply_render refuse-swap; then die "the chart rendered over a swapped hash"; fi
-grep -q "does not match the key in the host Secret" "$work/render.err" || die "wrong refusal over a swapped hash: $(cat "$work/render.err")"
+grep -q "matches neither hash Secret" "$work/render.err" || die "wrong refusal over a swapped hash: $(cat "$work/render.err")"
 read -r ek ev < "$work/orig-entry" || true
-K -n "$bns" patch secret "$cl-llm-client-key-b" --type merge -p "{\"data\":{\"$ek\":\"$ev\"}}" >/dev/null
-apply_render restore || die "restore render failed"
-wait_status "$K2" 200 || die "the restore did not bring the key back"
+K -n "$bns" patch secret "$cur" --type merge -p "{\"data\":{\"$ek\":\"$ev\"}}" >/dev/null
+tick restore; wait_status "$G1" 200 || die "the restore did not bring the key back"
+pass "STEP 4d: the in-place swap made the key the child holds fail and the probe saw it; the chart refused to render over it; restored"
 
-echo "STEP 6: a lookup miss never creates a key"
-phase overlap; apply_render overlap-r2a || die "rotation 2 overlap failed"
-for i in $(seq 1 60); do [ -n "$(keyof "$ns" "$cl-llm-client-next")" ] && break; sleep 1; done
-apply_render overlap-r2b || die "rotation 2 second overlap render failed"
-[ "$(names)" = "$cl-llm-client-key $cl-llm-client-key-b " ] || die "rotation 2 overlap: accepted hashes are: $(names)"
-pass "STEP 6a: a second rotation starts clean after done (the new hash went to slot a, the old stayed on slot b: $(names))"
-KN2="$(keyof "$ns" "$cl-llm-client-next")"
-K -n external-secrets scale deploy external-secrets --replicas=0 >/dev/null; sleep 5
-K -n "$ns" delete secret "$cl-llm-client-next" >/dev/null
-before="$(K -n "$ns" get secrets -o name | wc -l)"
-if apply_render miss; then die "a render with the next-key Secret missing succeeded"; fi
-grep -q "next key Secret .* is missing" "$work/render.err" || die "wrong failure for the miss: $(cat "$work/render.err")"
-[ "$(K -n "$ns" get secrets -o name | wc -l)" = "$before" ] || die "the failed render created or removed a Secret"
-[ "$(names)" = "$cl-llm-client-key $cl-llm-client-key-b " ] || die "the failed render changed the accepted hashes: $(names)"
-pass "STEP 6b: lookup miss: the render fails ($(tr '\n' ' ' < "$work/render.err" | grep -o 'the next key Secret [^.]*' | head -1)); no key was created and nothing was removed"
-K -n external-secrets scale deploy external-secrets --replicas=1 >/dev/null; K -n external-secrets rollout status deploy external-secrets --timeout=180s >/dev/null
-for i in $(seq 1 60); do [ -n "$(keyof "$ns" "$cl-llm-client-next")" ] && break; sleep 1; done
-KN3="$(keyof "$ns" "$cl-llm-client-next")"
-echo "External Secrets after the target Secret was deleted made a $([ "$KN3" = "$KN2" ] && echo SAME || echo DIFFERENT) value"
-if apply_render after-delete; then [ "$KN3" = "$KN2" ] || die "the value changed and the render did not refuse"; pass "STEP 6c: the regenerated value is the same: the render proceeds"
-else grep -q "changed since the overlap began" "$work/render.err" || die "wrong failure after the regenerated value: $(cat "$work/render.err")"; [ "$KN3" != "$KN2" ] || die "refused although the value is unchanged"; pass "STEP 6c: the regenerated value differs and the render REFUSES (changed since the overlap began); the gateway still accepts: $(names)"; fi
-
-echo "STEP 7: one recovery for every stuck state, probe running, nothing refused"
-# parse the failure message: names only
-recovery_names() { # prints "<keep> <drop>" from the last render failure
-  python3 -I - "$work/render.err" <<'PY'
-import re, sys
-t = " ".join(open(sys.argv[1]).read().split())
-k = re.search(r"matches the key in the host Secret \S+ is (\S+): keep it", t)
-d = re.search(r"delete the other hash Secret, \S+/(\S+?),", t)
-print(k.group(1), d.group(1)) if k and d else sys.exit(1)
-PY
-}
-recover() { # recover <expected keep> <expected drop>
-  read -r keep drop < <(recovery_names) || die "the failure message does not name the hash Secret to keep and to delete: $(cat "$work/render.err")"
-  [ "$keep $drop" = "$1 $2" ] || die "the message names keep=$keep drop=$drop, expected $1 $2"
-  grep -qE "sha256|$(keyof "$ns" "$cl-llm-client" | cut -c1-12)" "$work/render.err" && die "the failure message carries a key or a hash"
-  K -n "$bns" delete secret "$drop" >/dev/null
-  phase done
-  apply_render recovered || die "the render after the recovery failed"
-  [ "$(names)" = "$keep " ] || die "after the recovery the accepted hashes are: $(names)"
-}
-probe "$work/p7.jsonl"; sleep 2
-# (a) the overlap of rotation 2 is stuck (the next key changed): host key is the one on slot b
-recover "$cl-llm-client-key-b" "$cl-llm-client-key"
-pass "STEP 7a: recovery from a changed next key during overlap: kept $(names)"
-gone_next() { for i in $(seq 1 60); do K -n "$ns" get secret "$cl-llm-client-next" >/dev/null 2>&1 || return 0; sleep 1; done; die "the next-key Secret of the cancelled rotation is still there"; }
-# rotation 3, so the other two cases start from a healthy state
-gone_next
-phase overlap; apply_render r3a || die "rotation 3 overlap failed"
-for i in $(seq 1 60); do [ -n "$(keyof "$ns" "$cl-llm-client-next")" ] && break; sleep 1; done
-apply_render r3b || die "rotation 3 second overlap render failed"
-phase switch; apply_render r3s || die "rotation 3 switch failed"
-# (b) done applied only partly: generator and next-key Secret gone, old hash still there
-K -n "$ns" delete externalsecret "$cl-llm-client-next" >/dev/null; K -n "$ns" delete passwords.generators.external-secrets.io "$cl-llm-client-next" --ignore-not-found >/dev/null; K -n "$ns" delete secret "$cl-llm-client-next" --ignore-not-found >/dev/null
-phase done
-if apply_render partial; then die "a partly applied done was rendered"; fi
-recover "$cl-llm-client-key" "$cl-llm-client-key-b"
-pass "STEP 7b: recovery from a partly applied done: kept $(names)"
-# (c) the next-key Secret deleted during switch
-gone_next
-phase overlap; apply_render r4a || die "rotation 4 overlap failed"
-for i in $(seq 1 60); do [ -n "$(keyof "$ns" "$cl-llm-client-next")" ] && break; sleep 1; done
-apply_render r4b || die "rotation 4 second overlap failed"
-phase switch; apply_render r4s || die "rotation 4 switch failed"
-K -n "$ns" delete externalsecret "$cl-llm-client-next" >/dev/null; K -n "$ns" delete secret "$cl-llm-client-next" --ignore-not-found >/dev/null
-if apply_render sw-miss; then die "a switch without the next-key Secret rendered"; fi
-recover "$cl-llm-client-key-b" "$cl-llm-client-key"
-pass "STEP 7c: recovery from a deleted next key during switch: kept $(names)"
-# annotation left at switch after recovery: refused with the hint
-phase switch; if apply_render idle-switch; then die "idle + switch rendered"; fi
-grep -q "set it to done" "$work/render.err" || die "idle + switch: no hint: $(cat "$work/render.err")"
-phase done; apply_render idle-done || die "idle + done failed"
+echo "STEP 5: on demand: the force-sync annotation makes a new key at once, and the chart adopts it"
+probe "$work/p2.jsonl"; sleep 3
+KH="$(keyof "$ns" "$cl-llm-client")"; V="$(nextkey)"
+[ "$V" = "$KH" ] || die "before the force-sync the staging Secret and the host Secret differ: a rotation is still going on"
+K -n "$ns" annotate externalsecret "$cl-llm-client-next" "force-sync=$(date +%s)" --overwrite >/dev/null
+changes_within "$V" 90 || { K -n "$ns" get externalsecret "$cl-llm-client-next" -o yaml | sed -n '/^metadata:/,$p' | head -70; die "the generated value did not change after force-sync"; }
+G2="$(nextkey)"; [ "$G2" != "$V" ] || die "force-sync: same value"
+pass "STEP 5a: force-sync: the generated key changed"
+tick stage2; wait_status "$G2" 200 || die "the staged key is not accepted"
+tick promote2
+[ "$(keyof "$ns" "$cl-llm-client")" = "$G2" ] || die "the consumer-side copy (the host Secret the child is synced from) did not follow the force-sync"
+pass "STEP 5b: the host Secret followed the force-sync (G2); hashes: $(names)"
+# a second force-sync inside the first one's window: the previous key is NOT cut, the new key waits
+K -n "$ns" annotate externalsecret "$cl-llm-client-next" "force-sync=$(date +%s)-b" --overwrite >/dev/null
+changes_within "$G2" 90 || die "second force-sync: the generated value did not change"
+G3="$(nextkey)"
+tick defer
+[ "$(names)" = "$cl-llm-client-key $cl-llm-client-key-b " ] || die "defer: hashes are $(names)"
+[ "$(status_of "$G3")" = 401 ] || die "defer: the newest key is accepted already: the old key may have been cut"
+[ "$(status_of "$V")" = 200 ] || die "defer: the previous key (inside its window) was cut"
+pass "STEP 5c: a second force-sync inside the window defers: the previous key stays accepted, the newest is not staged yet"
+for i in $(seq 1 60); do tick d2; [ "$(status_of "$G3")" = 200 ] && break; sleep 2; done
+[ "$(status_of "$G3")" = 200 ] || die "after the window the deferred key was not staged"
+tick promote3; [ "$(keyof "$ns" "$cl-llm-client")" = "$G3" ] || die "promote3: the host Secret did not take the newest key"
+for i in $(seq 1 60); do tick r; [ "$(names | wc -w)" = 1 ] && break; sleep 2; done
+[ "$(names | wc -w)" = 1 ] || die "the replaced key was not retired: $(names)"
+wait_status "$G2" 401 || die "G2 still works after its window"
+[ "$(status_of "$G3")" = 200 ] || die "the newest key does not work"
 sleep 3; probe_stop
-summary "$work/p7.jsonl" "recoveries" | tee "$work/s7.txt" || die "the key the child holds was refused during a recovery"
+summary "$work/p2.jsonl" "on-demand rotations" | tee "$work/s2.txt" || die "the key the child holds was refused during an on-demand rotation"
+pass "STEP 5d: three keys in a row, the key the child holds was never refused (hashes: $(names))"
 
-echo "STEP 8: Helm's own apply: helm upgrade through every phase with the real chart templates"
+echo "STEP 6: the refresh interval makes the value change by itself; planted control: without it the same check fails"
+V="$(nextkey)"
+if changes_within "$V" 75; then die "CONTROL BROKEN: with refreshInterval 0 and no force-sync the value changed, so the value-changes check cannot tell a refresh from noise"; fi
+pass "STEP 6a: CONTROL: refreshInterval 0, no force-sync, 75 s: the value-changes check FAILS (value unchanged), as it must"
+setkey llm-key-refresh-interval 1m; tick refresh-on
+[ "$(K -n "$ns" get externalsecret "$cl-llm-client-next" -o jsonpath='{.spec.refreshInterval}')" = 1m ] || die "the ExternalSecret does not carry the platform's refresh interval"
+sleep 25; V="$(nextkey)"
+changes_within "$V" 150 || die "refreshInterval 1m: the value did not change by itself within 150 s"
+pass "STEP 6b: refreshInterval 1m, no force-sync: the generated value changed by itself"
+setkey llm-key-refresh-interval 0; tick refresh-off; sleep 10
+
+echo "STEP 7: Helm's own apply: no ownership fight between Helm and External Secrets"
 hns=tenant-hv; hc=hv
-# Helm installs the whole chart, so every kind it renders needs a CRD; the stand-ins of the render gate fill in only those the cluster does not have
 python3 -I - "$root/chart/ci/crds/rendered-kinds.yaml" "$work/missing-crds.yaml" "$(K get crd -o name | sed 's|.*/||' | tr '\n' ' ')" <<'PY'
 import sys, yaml
 have = set(sys.argv[3].split())
@@ -328,24 +285,31 @@ K apply -f "$work/missing-crds.yaml" >/dev/null; K wait --for=condition=Establis
 K create namespace "$hns" >/dev/null
 HU() { H upgrade --install "$hc" "$work/chart" -n "$hns" -f "$work/chart/ci/render-values.yaml" --set instanceName="$hc" > "$work/helm.out" 2>&1 || { tail -5 "$work/helm.out" | cut -c1-400; return 1; }; }
 hnames() { K -n "$bns" get secret -l llm.krateo.io/client-keys=true -o name | sed 's|secret/||' | grep "^$hc-" | sort | tr '\n' ' '; }
-hphase() { K annotate namespace "$hns" "krateo.io/llm-key-rotation=$1" --overwrite >/dev/null; }
+setkey llm-key-grace-window 20s
 HU || die "helm install of the chart failed"
-[ "$(hnames)" = "$hc-llm-client-key " ] || die "helm install: hashes $(hnames)"
 HK1="$(keyof "$hns" "$hc-llm-client")"; wait_status "$HK1" 200 || die "helm install: the gateway does not accept the first key"
-hphase overlap; HU || die "helm upgrade overlap failed"
 for i in $(seq 1 60); do [ -n "$(keyof "$hns" "$hc-llm-client-next")" ] && break; sleep 1; done
-HU || die "helm upgrade overlap 2 failed"
-[ "$(hnames)" = "$hc-llm-client-key $hc-llm-client-key-b " ] || die "helm overlap: hashes $(hnames)"
-HK2="$(keyof "$hns" "$hc-llm-client-next")"; wait_status "$HK2" 200 || die "helm overlap: new key not accepted"
-hphase switch; HU || die "helm upgrade switch failed"
-[ "$(keyof "$hns" "$hc-llm-client")" = "$HK2" ] || die "helm switch: the host Secret does not hold the new key"
-[ "$(status_of "$HK1")" = 200 ] && [ "$(status_of "$HK2")" = 200 ] || die "helm switch: both keys must work"
-hphase done; HU || die "helm upgrade done failed"
-wait_status "$HK1" 401 || die "helm done: the old key still works"
-[ "$(status_of "$HK2")" = 200 ] || die "helm done: the new key does not work"
-[ "$(hnames)" = "$hc-llm-client-key-b " ] || die "helm done: hashes $(hnames)"
-K -n "$hns" get secret "$hc-llm-client-next" >/dev/null 2>&1 && die "helm done: the next-key Secret is still there"
-K -n "$hns" get externalsecret "$hc-llm-client-next" >/dev/null 2>&1 && die "helm done: the ExternalSecret is still there"
-echo "helm history: $(H -n "$hns" history "$hc" -o json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)), "revisions")')"
-pass "STEP 8: helm created and removed the hash Secrets, generator and next-key Secret itself through install, overlap, switch, done (hashes: $(hnames))"
+HG="$(keyof "$hns" "$hc-llm-client-next")"; [ -n "$HG" ] || die "helm install: External Secrets made no next key"
+K -n "$hns" annotate externalsecret "$hc-llm-client-next" "force-sync=helm-$(date +%s)" --overwrite >/dev/null
+sleep 8; HG="$(keyof "$hns" "$hc-llm-client-next")"
+HU || die "helm upgrade 1 failed"
+H -n "$hns" get manifest "$hc" | python3 -I -c '
+import sys, yaml
+ks = {(d["kind"], d["metadata"]["name"]) for d in yaml.safe_load_all(sys.stdin) if d}
+n = "'"$hc"'-llm-client-next"
+sys.exit(0 if {("Password", n), ("ExternalSecret", n)} <= ks and ("Secret", n) not in ks else 1)' || die "the Helm release must own the Password and the ExternalSecret and NOT the staging Secret"
+[ "$(keyof "$hns" "$hc-llm-client-next")" = "$HG" ] || die "helm upgrade changed the generated value"
+K -n "$hns" get externalsecret "$hc-llm-client-next" -o jsonpath='{.metadata.annotations.force-sync}' | grep -q '^helm-' || die "helm upgrade removed the force-sync annotation"
+[ "$(K -n "$hns" get externalsecret "$hc-llm-client-next" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] || die "the ExternalSecret is not Ready after helm upgrade"
+[ "$(hnames)" = "$hc-llm-client-key $hc-llm-client-key-b " ] || die "helm upgrade 1 (stage): hashes $(hnames)"
+wait_status "$HG" 200 || die "helm stage: the new key is not accepted"
+HU || die "helm upgrade 2 failed"
+[ "$(keyof "$hns" "$hc-llm-client")" = "$HG" ] || die "helm promote: the host Secret does not hold the new key"
+[ "$(status_of "$HK1")" = 200 ] && [ "$(status_of "$HG")" = 200 ] || die "helm promote: both keys must work"
+for i in $(seq 1 30); do sleep 2; HU || die "helm upgrade (retire) failed"; [ "$(hnames | wc -w)" = 1 ] && break; done
+[ "$(hnames | wc -w)" = 1 ] || die "helm: the replaced hash was not removed: $(hnames)"
+wait_status "$HK1" 401 || die "helm retire: the old key still works"
+[ "$(status_of "$HG")" = 200 ] || die "helm retire: the new key does not work"
+[ "$(keyof "$hns" "$hc-llm-client-next")" = "$HG" ] || die "helm retire changed the staging Secret"
+pass "STEP 7: Helm applied the release through stage, promote and retire; the staging Secret stayed External Secrets'; force-sync survived helm upgrades; ExternalSecret Ready (hashes: $(hnames))"
 echo "DONE"

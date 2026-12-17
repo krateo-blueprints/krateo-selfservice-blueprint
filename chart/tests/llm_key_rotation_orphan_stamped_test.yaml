@@ -1,6 +1,6 @@
-# LLM key rotation (docs/llm-key-rotation.md): the state is read from the objects the previous render left, the request from the
-# tenant namespace's annotation. Keys are placeholders; the faked cluster is the one in the suite.
-suite: "LLM key rotation: switch + annotation removed is refused"
+# No next key (the staging Secret is gone), slot b holds an unstamped hash that is not current: it is stamped now, so it retires after the window.
+# Keys are placeholders; the faked cluster is the one in the suite. (docs/llm-key-rotation.md)
+suite: "LLM key rotation: a staged key whose next key vanished is stamped and retired"
 templates:
   - templates/vcluster.yaml
 release:
@@ -41,20 +41,35 @@ kubernetesProvider:
     - apiVersion: v1
       kind: Secret
       metadata: {name: acme-llm-client, namespace: tenant-acme}
-      data: {apiKey: a2V5LXR3by0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1jZA==}
+      data: {apiKey: a2V5LW9uZS0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1hYg==}
     - apiVersion: v1
       kind: Secret
-      metadata: {name: acme-llm-client-next, namespace: tenant-acme}
-      data: {apiKey: a2V5LXR3by0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1jZA==}
-    - apiVersion: v1
-      kind: Secret
-      metadata: {name: acme-llm-client-key, namespace: krateo-system}
+      metadata:
+        name: acme-llm-client-key
+        namespace: krateo-system
       data: {acme: eyJrZXlIYXNoIjogInNoYTI1Njo5NGU0NmY0OGU4NzU4MTU4YTc1YmZmZjMzNWYyMThjOTliMDUwY2RiYjgzOWIyNjgyZTZjOTJmZDc3MTg3NWRmIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiYWNtZSIsICJwbGFuIjogInRyaWFsIn19}
     - apiVersion: v1
       kind: Secret
-      metadata: {name: acme-llm-client-key-b, namespace: krateo-system}
+      metadata:
+        name: acme-llm-client-key-b
+        namespace: krateo-system
       data: {acme: eyJrZXlIYXNoIjogInNoYTI1NjoxMzBiNWVjNjYxYzRjNzQ3YzI4ZWI2ZGM3ZWJhNjhjNmM0NzM2YmMzNjY4ZjU0ZTkxZmE3MGY1M2QwMjVhNjMzIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiYWNtZSIsICJwbGFuIjogInRyaWFsIn19}
 tests:
-  - it: refused
+  - it: slot b is kept for now
+    documentSelector: {path: metadata.name, value: acme-llm-client-key-b}
     asserts:
-      - failedTemplate: {errorPattern: 'in state "switch".*asks for "none'}
+      - equal: {path: kind, value: Secret}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - matchRegex: {path: stringData.acme, pattern: 'sha256:130b5ec661c4c747c28eb6dc7eba68c6c4736bc3668f54e91fa70f53d025a633'}
+      - matchRegex: {path: stringData.acme, pattern: '"tenant":"acme"'}
+  - it: and stamped
+    documentSelector: {path: metadata.name, value: acme-llm-client-key-b}
+    asserts:
+      - matchRegex: {path: 'metadata.annotations["krateo.io/superseded-at"]', pattern: '^[0-9]{10}$'}
+  - it: the host Secret holds the key the child holds
+    documentSelector: {path: metadata.name, value: acme-llm-client}
+    asserts:
+      - equal: {path: stringData.apiKey, value: key-one-0123456789-0123456789-0123456789-ab}
+  - it: renders exactly 7 documents
+    asserts:
+      - hasDocuments: {count: 7}

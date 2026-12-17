@@ -1,8 +1,9 @@
 name: llm-key-rotation-kind
 
-# Rotation proof for the tenant LLM client key (hack/kind-llm-key-rotation.sh, docs/llm-key-rotation.md): the chart's own renders, applied phase by
-# phase against a real agentgateway proxy at the version the platform runs and a real External Secrets, with a continuous probe of the key the
-# child holds, a negative control (the in-place swap) and a lookup-miss case. The cluster lives and dies inside the script.
+# Automatic rotation proof for the tenant LLM client key (hack/kind-llm-key-rotation.sh, docs/llm-key-rotation.md): the chart's own renders, one per
+# reconcile, against a real agentgateway proxy at the version the platform runs and a real External Secrets v2.14.0 (pinned in the script), with a
+# continuous probe of the key the child holds, force-sync and refresh-interval rotations (and a control that fails the value-changes check), a negative
+# control (the in-place swap) and a real helm upgrade. The cluster lives and dies inside the script.
 on:
   pull_request:
     paths:
@@ -19,7 +20,7 @@ permissions:
 jobs:
   kind:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

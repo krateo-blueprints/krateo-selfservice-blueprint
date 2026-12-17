@@ -1,6 +1,6 @@
-# LLM key rotation (docs/llm-key-rotation.md): the state is read from the objects the previous render left, the request from the
-# tenant namespace's annotation. Keys are placeholders; the faked cluster is the one in the suite.
-suite: "LLM key rotation: switch without the next-key Secret fails"
+# llm-key-refresh-interval 0 renders refreshInterval 87600h: External Secrets generates once, then only on force-sync.
+# Keys are placeholders; the faked cluster is the one in the suite. (docs/llm-key-rotation.md)
+suite: "LLM key rotation: interval 0: on demand only"
 templates:
   - templates/vcluster.yaml
 release:
@@ -26,6 +26,7 @@ kubernetesProvider:
         cluster-issuer: issuer
         llm-gateway-url: https://llm.example.test/v1
         agents-enabled: "true"
+        llm-key-refresh-interval: "0"
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: tenant-onboarding, namespace: krateo-system}
@@ -38,20 +39,21 @@ kubernetesProvider:
       metadata:
         name: tenant-acme
         creationTimestamp: "2026-11-01T00:00:00Z"
-        annotations: {krateo.io/llm-key-rotation: switch}
     - apiVersion: v1
       kind: Secret
       metadata: {name: acme-llm-client, namespace: tenant-acme}
-      data: {apiKey: a2V5LXR3by0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1jZA==}
+      data: {apiKey: a2V5LW9uZS0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1hYg==}
     - apiVersion: v1
       kind: Secret
-      metadata: {name: acme-llm-client-key, namespace: krateo-system}
+      metadata:
+        name: acme-llm-client-key
+        namespace: krateo-system
       data: {acme: eyJrZXlIYXNoIjogInNoYTI1Njo5NGU0NmY0OGU4NzU4MTU4YTc1YmZmZjMzNWYyMThjOTliMDUwY2RiYjgzOWIyNjgyZTZjOTJmZDc3MTg3NWRmIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiYWNtZSIsICJwbGFuIjogInRyaWFsIn19}
-    - apiVersion: v1
-      kind: Secret
-      metadata: {name: acme-llm-client-key-b, namespace: krateo-system}
-      data: {acme: eyJrZXlIYXNoIjogInNoYTI1NjoxMzBiNWVjNjYxYzRjNzQ3YzI4ZWI2ZGM3ZWJhNjhjNmM0NzM2YmMzNjY4ZjU0ZTkxZmE3MGY1M2QwMjVhNjMzIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiYWNtZSIsICJwbGFuIjogInRyaWFsIn19}
 tests:
-  - it: refused
+  - it: the Password generator and its ExternalSecret are always rendered, refreshInterval 0
+    documentSelector: {path: kind, value: ExternalSecret}
     asserts:
-      - failedTemplate: {errorPattern: 'is missing\. Nothing is generated from this\. The hash Secret that matches the key in the host Secret tenant-acme/acme-llm-client is acme-llm-client-key-b: keep it\. Recovery: delete the other hash Secret, krateo-system/acme-llm-client-key, and set the annotation krateo.io/llm-key-rotation on namespace tenant-acme to done'}
+      - equal: {path: spec.refreshInterval, value: "87600h"}
+      - equal: {path: metadata.name, value: acme-llm-client-next}
+      - equal: {path: spec.target.name, value: acme-llm-client-next}
+      - equal: {path: spec.target.creationPolicy, value: Owner}
