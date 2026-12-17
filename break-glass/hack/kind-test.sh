@@ -179,6 +179,11 @@ o=$(B -n "$NS" patch bgg $G1 --type merge -p '{"status":{"phase":"Active","appro
 o=$(B -n "$NS" patch bgg $G1 --type merge -p '{"spec":{"duration":"4m"}}' 2>&1); contains "$o" "only spec.decision may change" "the spec is frozen after the request"
 [ "$(can create clusterroles)" = no ] && pass "after the refused approvals the subject still has nothing" || fail "a refused approval gave access"
 [ -z "$(k get clusterrolebinding break-glass-$G1 -o name 2>/dev/null)" ] && pass "no binding exists for the pending grant" || fail "a binding exists for the pending grant"
+[ -z "$(k get clusterrolebinding break-glass-$G5 -o name 2>/dev/null)" ] && pass "no binding exists for the grant its subject tried to approve" || fail "a binding exists for the grant its subject tried to approve"
+# Kyverno's generate webhook runs beside the validating ones: a refused approval must still generate nothing and record nothing.
+sleep 10
+[ -z "$(ev $G1 BreakGlassApproved)" ] && [ -z "$(ev $G5 BreakGlassApproved)" ] && pass "refused approvals recorded no approval Event" || fail "a refused approval was recorded as approved: $(ev $G1 BreakGlassApproved) $(ev $G5 BreakGlassApproved)"
+[ -z "$(k get clusterrolebinding break-glass-$G1 -o name 2>/dev/null)" ] && pass "still no binding for the pending grant, after the generate webhook had time" || fail "a refused approval generated a binding"
 
 step "4. A second admin approves: bound, recorded, time-bound"
 o=$(B -n "$NS" patch bgg $G1 --type merge -p '{"spec":{"decision":"Approved"},"metadata":{"annotations":{"breakglass.krateo.io/decided-by":"admin-a"}},"status":{"approvedBy":"admin-a","expiresAt":"2099-01-01T00:00:00Z"}}' 2>&1); echo "      $(head -c 300 <<<"$o")"

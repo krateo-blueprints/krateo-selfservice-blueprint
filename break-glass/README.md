@@ -82,6 +82,10 @@ The background controller holds `bind` on the allowed roles by name (aggregated 
   `cleanup.kyverno.io/ttl: <duration>`. It generates only for an Active grant whose expiry is in the future, whose decision stamp
   matches the approver in the status, and whose approver is neither the requester nor the subject. `synchronize` is off: the binding is
   not recreated after it expires.
+- Kyverno's generate webhook runs beside the validating webhooks, not after them, so it sees a request the grant guard is about to
+  refuse. Both generating policies (the binding and the Events) therefore carry, as match conditions, the same conditions under which the
+  guard admits the step: a refused approval generates no binding and records no Event (the live test proves it with an approval by a
+  non-approver, by the requester and by the subject).
 - Kyverno's cleanup controller deletes the binding when the TTL passes. The TTL runs from the binding's creation, a few seconds after
   `approvedAt`, so the access can outlive `expiresAt` by those seconds, and the cleanup controller checks about once a minute: plan for
   the access to end up to roughly two minutes after the duration.

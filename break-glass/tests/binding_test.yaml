@@ -86,6 +86,22 @@ tests:
           path: spec.matchConditions[?(@.name == "approver-is-a-second-person")].expression
           pattern: 'string\(object\.status\.approvedBy\) != .*requested-by.*&& string\(object\.status\.approvedBy\) != string\(object\.spec\.subject\)'
 
+  - it: a refused approval generates nothing, because the generating policy carries the conditions under which the guard admits the approval
+    template: templates/binding-policy.yaml
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "approval-is-one-the-guard-admits")].expression
+          pattern: 'oldObject\.status\.phase == "Pending"'
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "approval-is-one-the-guard-admits")].expression
+          pattern: 'g in \["admins"\]'
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "approval-is-one-the-guard-admits")].expression
+          pattern: 'request\.userInfo\.username != oldObject\.metadata\.\?annotations\[\?"breakglass\.krateo\.io/requested-by"\]\.orValue\(""\)'
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "approval-is-one-the-guard-admits")].expression
+          pattern: 'request\.userInfo\.username != string\(object\.spec\.subject\)'
+
   - it: the expiry moves an Active grant to Expired when its binding is deleted
     template: templates/expire-policy.yaml
     asserts:

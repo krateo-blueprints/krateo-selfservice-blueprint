@@ -33,9 +33,14 @@ spec:
       matchLabels:
         kubernetes.io/metadata.name: {{ .Values.namespace | quote }}
   matchConditions:
-    - name: has-a-phase
+    # One Event per step the grant guard ADMITS. Kyverno's generate webhook runs beside the validating ones and sees a request the guard
+    # is about to refuse, so the conditions of each step are the guard's (_helpers.tpl): a refused approval records nothing.
+    - name: step-is-one-the-guard-admits
       expression: >-
-        has(object.status) && has(object.status.phase) && object.status.phase in ["Pending", "Active", "Rejected", "Expired"]
+        {{ include "break-glass.cel.filingValid" . }}
+        || {{ include "break-glass.cel.approvalValid" . }}
+        || {{ include "break-glass.cel.rejectionValid" . }}
+        || {{ include "break-glass.cel.expiryValid" . }}
   variables:
     - name: phase
       expression: string(object.status.phase)

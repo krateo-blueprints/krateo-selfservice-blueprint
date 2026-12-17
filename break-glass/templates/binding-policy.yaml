@@ -7,8 +7,9 @@ subject for the grant's role, labelled with the grant and with cleanup.kyverno.i
 the binding when the TTL passes, and krateo-break-glass-expired then moves the grant to Expired.
 
 Everything stamped comes from the grant, itself stamped by krateo-break-glass-decision-stamp; nothing from a requester. The conditions repeat the
-guard's: Active, an expiry still in the future, the approver the decision stamp names, and an approver who is neither the requester nor the subject,
-so a grant that somehow got past the guard still generates nothing. synchronize is OFF: the binding is not recreated when it is deleted (that is
+guard's (Kyverno's generate webhook runs beside the validating ones, so it sees a request the guard is about to refuse, and a refused approval
+must generate nothing): the approval the guard admits, Active, an expiry still in the future, the approver the decision stamp names, and an
+approver who is neither the requester nor the subject. synchronize is OFF: the binding is not recreated when it is deleted (that is
 the expiry), and deleting the record does not revoke an access that has been granted. skipBackgroundRequests is false for the same reason as in
 the sandbox run policy.
 */}}
@@ -45,6 +46,10 @@ spec:
     - name: not-expired
       expression: >-
         timestamp(object.status.expiresAt) > time.now()
+    # The conditions under which the grant guard admits an approval (see _helpers.tpl): a refused approval generates nothing.
+    - name: approval-is-one-the-guard-admits
+      expression: >-
+        {{ include "break-glass.cel.approvalValid" . }}
     - name: decision-is-stamped
       expression: >-
         object.metadata.?annotations[?"breakglass.krateo.io/decided-by"].orValue("") == string(object.status.approvedBy)

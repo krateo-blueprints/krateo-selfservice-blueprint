@@ -104,18 +104,11 @@ CASES = [
      crb(subjects=[{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group", "name": "everyone"}]), "bg", "CREATE", "fail",
      "break-glass: a break-glass binding is to one allowed role and one User."),
     ("binding-other-binding-not-evaluated", "binding-guard", "krateo-break-glass-binding", "validating", crb(name="some-other-binding", role="edit"), "root", "CREATE", "skip", None),
-    ("generate-binding", "binding-policy", "krateo-break-glass-binding", "generating", grant(active=True), None, "UPDATE", "pass", BINDING),
-    ("generate-nothing-for-pending", "binding-policy", "krateo-break-glass-binding", "generating", grant(), None, "UPDATE", "skip", None),
-    ("generate-nothing-when-expired", "binding-policy", "krateo-break-glass-binding", "generating", grant(active=True, expires=PAST), None, "UPDATE", "skip", None),
-    ("generate-nothing-for-self-approval", "binding-policy", "krateo-break-glass-binding", "generating", grant(active=True, approver="admin-a"), None, "UPDATE", "skip", None),
-    ("generate-nothing-for-subject-approval", "binding-policy", "krateo-break-glass-binding", "generating", grant(active=True, approver="bob@example.com"), None, "UPDATE", "skip", None),
-    ("generate-nothing-without-the-stamp", "binding-policy", "krateo-break-glass-binding", "generating",
-     grant(active=True, annotations={"breakglass.krateo.io/decided-by": "someone-else"}), None, "UPDATE", "skip", None),
-    ("event-requested", "event-policy", "krateo-break-glass-events", "generating", grant(), None, "CREATE", "pass", None),
-    ("event-approved", "event-policy", "krateo-break-glass-events", "generating", grant(active=True), None, "UPDATE", "pass",
-     event("Active", "approved", "BreakGlassApproved", "Break-glass approved: " + SUMMARY + ", approved by admin-b, expires " + FUTURE, TS)),
-    ("event-expired", "event-policy", "krateo-break-glass-events", "generating", grant(active=True, phase="Expired"), None, "UPDATE", "pass",
-     event("Expired", "expired", "BreakGlassExpired", "Break-glass expired: " + SUMMARY + ", approved by admin-b, expired " + FUTURE, FUTURE)),
+    # A generating policy reads the old object and the request, which the CLI cannot give it for an UPDATE: what the policies generate on an
+    # approval, and that a refused approval generates nothing, is proven live (hack/kind-test.sh). The filing, a CREATE, is covered here (matched or not; its Event carries the clock, so its fields are checked live).
+    ("event-requested", "event-policy", "krateo-break-glass-events", "generating", grant(), "admin-a", "CREATE", "pass", None),
+    ("event-not-recorded-for-a-forged-requester", "event-policy", "krateo-break-glass-events", "generating", grant(requester="admin-b"), "admin-a", "CREATE", "skip", None),
+    ("event-not-recorded-for-a-non-requester", "event-policy", "krateo-break-glass-events", "generating", grant(requester="alice"), "tenant", "CREATE", "skip", None),
 ]
 
 fails = 0
@@ -132,6 +125,8 @@ for name, pfile, pname, kind, res, user, op, result, want in CASES:
         test["userinfo"] = "userinfo.yaml"
     else:
         r["isGeneratingPolicy"] = True
+        dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[user]})
+        test["userinfo"] = "userinfo.yaml"
         if isinstance(want, dict):
             dump(os.path.join(d, "generated.yaml"), want)
             r["generatedResource"] = "generated.yaml"

@@ -19,6 +19,13 @@ tests:
           path: spec.generate[0].expression
           value: 'generator.Apply(object.metadata.namespace, variables.event)'
 
+  - it: an Event is written only for a step the guard admits (a filing, an approval, a rejection, an expiry by the background controller)
+    template: templates/event-policy.yaml
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "step-is-one-the-guard-admits")].expression
+          pattern: 'request\.operation == "CREATE".*requested-by.*== request\.userInfo\.username\).*\|\| \(request\.operation == "UPDATE".*object\.spec\.decision == "Approved".*\|\| \(request\.operation == "UPDATE".*object\.spec\.decision == "Rejected".*\|\| \(request\.operation == "UPDATE".*kyverno-background-controller'
+
   - it: the event message names the grant, subject, role, requester, approver and expiry
     template: templates/event-policy.yaml
     asserts:
