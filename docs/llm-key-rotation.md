@@ -1,110 +1,117 @@
 ---
 type: Runbook
 title: Rotating a tenant's LLM client key
-description: The per-tenant overlap, switch, done rotation of the LLM client key, driven by a host-namespace annotation; what each phase does, interrupts and leaves behind.
+description: How a tenant's LLM client key rotates by itself (External Secrets generator, refresh interval), how to rotate on demand, how the gateway and the child pick the new key up, and what each step interrupts.
 tags: [llm, key, rotation, gateway, external-secrets]
-timestamp: 2026-12-16T00:00:00Z
+timestamp: 2026-12-17T00:00:00Z
 ---
 
 # Rotating a tenant's LLM client key
 
 The tenant's client key has two halves: the raw key in the host Secret `<cluster>-llm-client` (key `apiKey`, synced into the child as
 `krateo-system/llm-client-credential`) and its hash in a Secret in the broker namespace, `<cluster>-llm-client-key` (slot a) or
-`<cluster>-llm-client-key-b` (slot b), which the gateway's `llm-client-keys` policy selects by label. A rotation moves a tenant from one key to
-another with no moment at which the key the child holds is refused: the gateway accepts both hashes for a while.
+`<cluster>-llm-client-key-b` (slot b), which the gateway's `llm-client-keys` policy selects by label. The key is rotated with no human step and no
+Helm release change: External Secrets makes the next key on a schedule or on demand, and the chart's own reconcile moves the gateway and the child
+over to it in an order in which the key the child holds is never refused.
 
-## Driving it
+## Who owns what
 
-A platform admin sets one annotation on the tenant's HOST namespace, one phase at a time. Nothing else is needed and the key is never in a spec.
+| Object | Namespace | Owner | Content |
+| --- | --- | --- | --- |
+| `Password` generator and `ExternalSecret` `<cluster>-llm-client-next` | tenant host namespace | the release (Helm) | the recipe and the schedule (`refreshInterval`) |
+| Secret `<cluster>-llm-client-next` (the staging Secret) | tenant host namespace | External Secrets (`creationPolicy: Owner`) | the NEWEST generated key, `apiKey` |
+| Secret `<cluster>-llm-client` (the host Secret) | tenant host namespace | the release (Helm) | the key the child holds; vcluster syncs it into the child |
+| Secrets `<cluster>-llm-client-key`, `-key-b` | broker namespace | the release (Helm) | the accepted hashes; at most two |
 
-    kubectl annotate namespace <tenant-namespace> krateo.io/llm-key-rotation=overlap --overwrite
-    kubectl annotate namespace <tenant-namespace> krateo.io/llm-key-rotation=switch  --overwrite
-    kubectl annotate namespace <tenant-namespace> krateo.io/llm-key-rotation=done    --overwrite
+Helm and External Secrets never own the same object. The generated key lands in its own staging Secret rather than in the host Secret on purpose:
+the child is synced from the host Secret within seconds, so if External Secrets wrote there directly the child would present a key the gateway
+has not been told about yet (the gateway learns hashes from the release's reconcile, which can be minutes later). The staging Secret is the "next"
+key; the release promotes it only after the gateway accepts it.
 
-Nothing watches the namespace: a changed annotation takes effect at the tenant composition's NEXT reconcile (which the composition controller
-runs on its resync period, or when the composition changes). Set the next phase only after the previous one has been rendered, which is what
-the checks below confirm.
+## The steps (one per reconcile)
 
-| Phase | What the render does | How to confirm before moving on |
+The state is read from the objects each render left, never from a counter. One step happens per render of the tenant's composition (its resync period):
+
+| Step | Condition | What the render does |
 | --- | --- | --- |
-| `overlap` | renders a Password generator and an ExternalSecret `<cluster>-llm-client-next` (refreshInterval 0: generated once), and, once that Secret exists, a second hash Secret with the SAME tenant, owner and plan metadata. The child still holds the old key. | both hash Secrets exist in the broker namespace. Probe the NEW key against the gateway from inside the cluster: it answers like the old one. (A first render only creates the generator; the hash follows on the next one.) |
-| `switch` | the host Secret `<cluster>-llm-client` takes the new key; vcluster syncs the content into the child with no control-plane restart; the agents roll when kagent sees the key's hash change. Both hashes stay. | the child's `llm-client-credential` holds the new key and the agents run on it. |
-| `done` | the old hash Secret is no longer rendered (deleted) and so are the generator and the next-key Secret. | the old key is refused (401), the new one works. |
+| stage | the staging key exists, differs from the host key, no slot holds its hash | the free slot takes the new hash (same tenant, owner, plan metadata). The child still holds the old key. |
+| promote | a slot already holds the staging key's hash (rendered one reconcile ago) | the host Secret takes the new key; vcluster syncs it into the child; kagent rolls the agents. The old slot stays and is stamped `krateo.io/superseded-at` (epoch seconds). |
+| retire | the other slot is not current, nothing is pending, and stamp + grace window has passed | the old slot is no longer rendered (Helm deletes it): the old key is refused. |
+| defer | a new key is pending but the other slot is an old key still inside its window | nothing is staged until the old key retires: an old key is never cut early. |
 
-A hash is never replaced in place (that leaves a window in which neither key works). Phases only move forward, one at a time: the render
-reads the state from the objects it left (not from the annotation alone) and FAILS, naming both, when the request skips or reverses a
-phase (for example `overlap` straight to `done`, or removing the annotation while a rotation is in progress), when the next-key Secret is
-missing or changed, or when the hash Secrets do not match the host key. A lookup miss never creates a key. After `done` the tenant is idle on
-the other slot, and a second rotation starts clean by setting `overlap` again (the annotation may stay at `done` until then).
+A rotation therefore takes three reconciles plus the grace window; the key the child holds is accepted at every moment of it. The first key of
+a new tenant is generated by Helm once (it must exist before External Secrets does); the very next reconciles replace it with a generated key the
+same way, so a fresh tenant rotates once right after install.
+
+## Settings
+
+Platform keys in `krateo-system/selfservice-platform` (a tenant edits its CR, so the CR cannot set these on a platform):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `llm-key-refresh-interval` | `720h` | `refreshInterval` of the per-tenant ExternalSecret: how often a new key is generated. `0` = only on demand (rendered as a ten-year interval). At least one minute otherwise. Changing it rotates every tenant once (External Secrets refreshes on a changed spec). |
+| `llm-key-grace-window` | `24h` | how long a replaced key is still accepted after the child holds the new one. `0` = retired at the next reconcile. |
+
+A standalone install sets `childKrateo.agents.keyRotation.refreshInterval` and `.graceWindow` instead.
+
+## Rotating on demand (also: replacing an exposed key now)
+
+A platform admin annotates the tenant's ExternalSecret; External Secrets generates a new value at once, whatever the interval:
+
+    kubectl -n <tenant-namespace> annotate externalsecret <cluster>-llm-client-next force-sync="$(date +%s)" --overwrite
+
+The release then adopts it over the next reconciles (stage, promote). The old key stays accepted for the grace window. To end an EXPOSED key's life
+sooner, lower the window before or after (the window is read at every render, so it also shortens one already running): set
+`llm-key-grace-window` to `0` in `selfservice-platform`; the old key is refused at the reconcile after the promote. A second force-sync while the
+previous key is still inside its window is deferred (see above) until that key retires; with a window of `0` this costs one reconcile.
+
+To rotate the whole fleet now: set `llm-key-refresh-interval` to any new value (or annotate every tenant's ExternalSecret).
+
+## How each consumer picks the new value up
+
+- **The gateway** (`agentgateway-policies`' `llm-client-keys` policy: `apiKeyAuthentication`, `Strict`, `secretSelector` on the label
+  `llm.krateo.io/client-keys: "true"`) reads the labelled Secrets live: a Secret added is accepted and one deleted is refused within about a
+  second, with no restart, measured on agentgateway v1.8.1 (`hack/kind-apikey-secret-rotation.py` in that repo). Two Secrets are accepted at once, so
+  the gateway already supports "current plus previous key for a window": the grace window IS the second hash Secret, and the tenant chart is
+  what adds and removes it. An in-place edit of one Secret is not atomic (about 50 ms in which neither key worked), which is why a hash is never
+  replaced in place while its key is held by anyone. **The gateway chart needs no change.**
+- **The child**: vcluster's `sync.fromHost` copies the host Secret's content into `krateo-system/llm-client-credential` when it changes, with no
+  control-plane restart (`hack/kind-llm-key-switch.sh`). kagent reads the Secret into the agent pods' environment and rolls them when the key's hash
+  changes (`hack/kind-llm-key-kagent.sh`), so each agent restarts once per rotation, one at a time. A volume-mounted key file follows by itself.
+- **Anything else that read the key as an environment variable** keeps the old key until its pod restarts. It keeps working for the grace window
+  and fails when the old hash is retired: size the window to cover the slowest such consumer's restart (default 24 hours).
 
 ## What it interrupts
 
-`overlap` and `done` interrupt nothing on the tenant side. `switch` changes the content of the synced Secret: no control-plane restart, and
-agents roll one at a time. See the measured numbers in the pull request that introduced this document.
+The key the child holds is never refused (asserted by a probe in CI at every step). The agents restart once per rotation, when the host Secret
+changes. No control-plane restart of the child. An in-flight streaming response is not cut when its key is retired (the gateway checks the key per
+request).
 
-## The first upgrade to this version: a window on the old name
+## Upgrading an existing tenant
 
-The first upgrade of an existing tenant to this version moves the key out of the vcluster config (it is now synced from the host Secret as
-`krateo-system/llm-client-credential`) and restarts that child's control plane once. Vcluster then deletes the old Secret (it left the init
-manifests) and creates the synced one in two steps. Between the control plane's restart and the child installer's own update, the agents still
-reference the OLD name, which no longer exists:
-
-- Running pods are not affected (same pod, no container restart, a mounted key file stays readable; asserted in CI).
-- A pod that starts or restarts in that window waits (`CreateContainerConfigError`) until its spec moves to the new name, or the old name exists
-  again; it then starts by itself.
-- Measured in the kind run (`hack/kind-llm-key-upgrade.sh`, no child installer there): the syncer deleted the old Secret and created the new one
-  2.3 to 3.5 s apart (bounded at 10 s in CI); a pod created in that window stayed in `CreateContainerConfigError` until the script moved its spec
-  to the new name (ready 0.8 to 1.0 s after) or recreated the old Secret (ready 13 to 15 s after). The length of the real window, until the child
-  installer and kagent update the agents, has NOT been measured on a real child yet.
+The release that introduced this renders the generator pair for every tenant with agents on. Helm then creates them; External Secrets generates
+the first next key within seconds. On the tenant's following reconciles: stage (the gateway also accepts the new key), promote (the child gets it,
+agents roll once), retire (after the grace window the old key, the one that was exposed, is refused). Nothing is deleted or recreated by the
+upgrade itself; the existing hash Secret keeps accepting the old key throughout, so there is no moment without a valid key. Children do not
+restart their control plane; their agents roll once at the promote. A tenant that was mid-way through the previous annotation-driven rotation
+(two hash Secrets) continues under the same rules: the slot matching the host key is current, the other one is a staged or old key. The annotation
+`krateo.io/llm-key-rotation` is no longer read.
 
 ## Where the old key stays
 
 Helm release Secrets keep the rendered old values until three newer revisions of each release exist (the composition controller's
-`HELM_MAX_HISTORY`, default 3; both the tenant's selfservice release and its vcluster release), and etcd snapshots keep it until their
-retention ends. Rotation closes the exposure only in the gateway, not in these copies.
+`HELM_MAX_HISTORY`, default 3; the tenant's selfservice release and its vcluster release), and etcd snapshots keep it until their retention ends.
+Rotation closes the exposure in the gateway, not in these copies. The only key Helm itself ever writes is the first one of an install.
 
-## Requirement: tenants cannot edit their namespace
+## Recovery
 
-The annotation is trusted because a tenant cannot patch or update its own host namespace. That is a property of the platform's RBAC, not of
-this chart: the tenant Role (`tenant-onboarding` `role.rules`) must never grant `update` or `patch` on `namespaces`, directly or through a
-group the tenant belongs to. Verify with `kubectl auth can-i patch namespace/<tenant-namespace> --as <tenant-user> --as-group tenants`
-(expect `no`) after any RBAC change.
+- **The host key matches neither hash Secret** (someone edited or deleted one): the render fails naming both and replaces nothing. A person decides
+  which is right; deleting the hash Secret that is wrong and letting the next render recreate the state from the host key is safe only if the host key is the
+  one the child holds.
+- **The staging Secret is deleted**: External Secrets makes another value. The release stages it like any new key; a staged key nobody holds is simply replaced.
+- **External Secrets is down**: nothing is staged, nothing breaks; the current key stays valid until External Secrets is back.
 
-## Before `done`: every consumer must be on the new key
+## Requirement: who may annotate
 
-An environment variable is read when a container starts, so a consumer that reads the key that way keeps the OLD key after `switch` until its pod
-is restarted; `done` then breaks it. A volume-mounted file follows by itself within seconds. Do not set `done` until no pod in the child that uses
-`krateo-system/llm-client-credential` started before the switch. Note the time the host Secret took the new key (the `switch` render), then, with the
-child's kubeconfig:
-
-    SWITCH=<RFC 3339 time of the switch render>
-    kubectl get pods -A -o json | jq -r --arg t "$SWITCH" '
-      .items[] | select([.spec.containers[].env[]?.valueFrom.secretKeyRef.name, (.spec.volumes[]?.secret.secretName)] | index("llm-client-credential"))
-      | select(any(.status.containerStatuses[]?; .state.running.startedAt < $t)) | .metadata.namespace + "/" + .metadata.name'
-
-An empty answer means every such container started after the switch. Anything listed has not restarted on the new key: restart it (or wait for
-its controller to roll it) and check again. Only then set `done`.
-
-## Recovery: one procedure for every stuck state
-
-If a rotation cannot continue, the render fails and says so; the failure is always one of: the next-key Secret is missing (deleted in `overlap` or
-`switch`, or `done` was applied only partly: the generator and the next-key Secret are gone but the old hash is still there), or the next-key
-Secret changed (External Secrets generated another value after a deletion). Both hash Secrets exist and the rotation cannot go on. The rule is the
-same in every case:
-
-1. The hash Secret that matches the key in the host Secret `<cluster>-llm-client` stays. The failure message names it, and the one to delete
-   (names only; nobody needs to read or hash a Secret).
-2. Delete the other hash Secret in the broker namespace.
-3. Set the annotation `krateo.io/llm-key-rotation` on the tenant namespace to `done`.
-
-The next render then finds one hash that matches the host key: the rotation is idle. The key the child holds is accepted all along, whether it was
-the old or the new one. If the recovery ran during `overlap` the rotation is cancelled (set `overlap` again to start over); during `switch` or a
-partly applied `done` the new key is kept. With the annotation still at `switch` or `overlap` after the recovery, the render refuses and says to
-set `done`. If the host Secret matches NEITHER hash the message says so and offers no recovery: the child's key is then not accepted through
-either hash and needs a decision by a person.
-
-## External Secrets behaviour that the render relies on (measured on v2.14.0)
-
-With `refreshInterval: "0"` the generated next key is made once and stays unchanged for the whole overlap, including across an External Secrets
-controller restart. If someone deletes the next-key Secret, External Secrets makes ANOTHER value; the render then refuses (the new value matches
-neither hash) and the gateway keeps accepting both existing keys. Use the recovery above.
+Anyone who can patch the ExternalSecret in a tenant host namespace can force a rotation. The tenant Role (`tenant-onboarding` `role.rules`) must
+not grant `update` or `patch` on `externalsecrets` or `passwords` (nor on `secrets` in that namespace beyond what it has today).
