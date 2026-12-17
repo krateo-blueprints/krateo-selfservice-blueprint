@@ -114,8 +114,8 @@ When the reaper runs in dry-run mode (`dryRun: true`) it writes nothing at all.
 ## Compatibility promise
 
 Fields and `state` values are only ever **added**. Renaming or removing a field, changing a field's type or meaning,
-changing the key format, or removing a `state` value is a breaking change and gets a CHANGELOG entry marked BREAKING.
-A new `state` value is announced in the CHANGELOG too, and is already safe for readers that follow the consumer rule.
+changing the key format, or removing a `state` value is a breaking change and gets a changelog fragment (`changelog.d/`) marked BREAKING.
+A new `state` value is announced in a changelog fragment too, and is already safe for readers that follow the consumer rule.
 The test named above pins this page to the code, so neither can change without the other.
 
 ## RBAC a reader needs

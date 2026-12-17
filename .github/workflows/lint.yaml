@@ -155,6 +155,25 @@ jobs:
       - name: No rendered object that is not a Secret holds a credential
         run: bash hack/check-rendered-credentials.sh
 
+  # Changelog rule (CONTRIBUTING.md): a pull request records its entry as changelog.d/<slug>.md and never edits the
+  # "Unreleased" section of CHANGELOG.md, which is what made every merge conflict every other open pull request. Only a
+  # release-assembly pull request (the exact output of hack/changelog-assemble.sh) may change that section.
+  changelog:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Fragments are well formed and Unreleased is not edited (hack/changelog-check.sh)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash hack/changelog-check.sh "$BASE_SHA" HEAD
+
   lint-docs:
     uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
 
@@ -312,6 +331,12 @@ jobs:
       # anything else. Runs against a stand-in gh, no network.
       - name: Release asset publisher survives the release-notes race (hack/test-publish-release-assets.sh)
         run: bash hack/test-publish-release-assets.sh
+
+      - name: Changelog assembly is deterministic, a no-op when empty, and refuses a malformed fragment (hack/test-changelog-assemble.sh)
+        run: bash hack/test-changelog-assemble.sh
+
+      - name: The changelog check refuses an edit of Unreleased and accepts a release assembly (hack/test-changelog-check.sh)
+        run: bash hack/test-changelog-check.sh
 
       - name: Edge-exposure live check passes and fails where it should (hack/test-live-check-child-exposure.sh)
         run: bash hack/test-live-check-child-exposure.sh

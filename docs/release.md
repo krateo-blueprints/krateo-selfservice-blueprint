@@ -16,6 +16,27 @@ workflow (krateo-platformops/.github), the one release path every Krateo reposit
 `chart/compositiondefinition.yaml` carry the `CHART_VERSION` placeholder, which the release stamps,
 and no version is written anywhere else.
 
+## Before the tag: assemble the changelog
+
+Pull requests do not edit `CHANGELOG.md`; each adds `changelog.d/<slug>.md` (format: `changelog.d/README.md`). The
+changelog for a version is assembled **before** its tag is cut, because the tag is pushed from `main` and nothing can
+commit to `main` afterwards:
+
+1. On a branch off `main`: `hack/changelog-assemble.sh X.Y.Z` (the version the tag will carry, no `v`). It moves every
+   fragment under a new `## X.Y.Z` heading, in file-name order (uncategorised first, then Breaking, Added, Changed, Fixed,
+   Removed, Security), leaves an empty `## Unreleased` above it, and deletes the fragments. Commit its output unedited.
+   (Text still in the Unreleased section from before fragments existed is carried into the section under
+   "Carried over from Unreleased".)
+2. Open and merge that pull request. The `changelog` job of `lint.yaml` accepts a change to the Unreleased section only if
+   `CHANGELOG.md` is exactly what the script produces from the base branch and `changelog.d/` holds no fragment; any
+   hand edit fails it. If another pull request merged a fragment meanwhile, rebase and run the script again.
+3. Tag the merge commit on `main`. `release.yaml` runs `hack/changelog-assemble.sh --verify-release <tag>` before anything is
+   built or pushed (job `changelog-assembled`): it fails if `CHANGELOG.md` has no `## <tag>` heading or `changelog.d/` still
+   holds a fragment. A failed run published nothing; merge the assembly, delete the tag and tag again.
+
+The shared `release-notes` workflow does not read `CHANGELOG.md` (its per-repo changelog commit is retired; the release body
+and the feed are generated from the tag's commits), so it needs nothing from this step.
+
 ## What a tag ships
 
 1. **preflight.** The tagged commit must have a successful `lint` run (rule 10; `lint.yaml` also
