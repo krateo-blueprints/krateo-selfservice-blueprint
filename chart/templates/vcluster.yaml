@@ -1173,7 +1173,7 @@ metadata:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 spec:
   {{- /* 0 (on demand only) is a very long interval, not "0": External Secrets treats refreshInterval 0 as create-once and then ignores force-sync. */}}
-  refreshInterval: {{ ternary "87600h" $agents._rotationRefresh (eq (toString $agents._rotationRefresh) "0") | quote }}
+  refreshInterval: "87600h"
   target:
     name: {{ include "selfservice-krateo.clusterName" . }}-llm-client-next
     creationPolicy: Owner
