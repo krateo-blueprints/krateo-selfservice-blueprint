@@ -615,8 +615,8 @@ jobs:
           grep -q 'pamHop.serviceAccount.name is required' "$RUNNER_TEMP/bg.err"
           pkg="$(mktemp -d)"
           helm package break-glass -d "$pkg" > /dev/null
-          if tar tzf "$pkg"/break-glass-*.tgz | grep -E '(^|/)(tests|hack)(/|$)'; then
-            echo "::error::the packaged break-glass contains tests/ or hack/"; exit 1
+          if tar tzf "$pkg"/break-glass-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then
+            echo "::error::the packaged break-glass contains tests/, hack/ or ci/"; exit 1
           fi
       # Authoritative. trial-reaper's tenant-to-user mapping (which session Secrets a teardown
       # deletes, the ledger key) against a fake kubectl; includes the X/Y aliasing case.

@@ -129,7 +129,7 @@ step "4. (a)-(c) Four eyes"
 G1=g1
 expect_ok "admin-a files grant $G1 (requester admin-a, cluster-admin, 45s)" A create -f <(grant_yaml $G1 admin-a cluster-admin 45s)
 waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G1 -o jsonpath='{.status.phase}')\" = Requested ]" && pass "the controller stamped $G1 Requested" || fail "$G1 was not stamped Requested"
-expect_refused "the spec is immutable" "immutable" A patch grants $G1 --type=merge -p '{"spec":{"scope":"view"}}'
+expect_refused "the spec is immutable (even for system:masters)" "immutable" ROOT patch grants $G1 --type=merge -p '{"spec":{"scope":"view"}}'
 # (a) the requester, even WITH the step-up group, cannot approve: the only thing that stops it is the rule.
 expect_refused "(a) the requester's self-approval is refused (even with the step-up group)" "a requester can never approve their own grant" \
   k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G1 --subresource=status --type=merge -p "$(approve_patch admin-a)"
@@ -148,6 +148,7 @@ plant_secret $G1; has_secret $G1 && pass "a dummy Secret pam-$G1 is planted in $
 expect_ok "(c) a second admin WITH krateo:loa:2 (admin-b) approves $G1" status_patch B $G1 "$(approve_patch admin-b)"
 waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G1 -o jsonpath='{.status.phase}')\" = Active ]" && pass "(c) $G1 is Active" || { fail "(c) $G1 did not become Active"; logs; }
 ev "$(k get grants $G1 -o jsonpath='phase={.status.phase} approvedBy={.status.approvedBy} approvedAt={.status.approvedAt} expiresAt={.status.expiresAt}')"
+waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G1" || { fail "(c) no binding pam-$G1 appeared"; logs; }
 out=$(k get clusterrolebinding pam-$G1 -o json 2>&1)
 subj=$(jq -c '.subjects' <<<"$out" 2>/dev/null)
 [ "$subj" = '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:'$G1'"}]' ] && pass "(c) the binding's ONLY subject is Group krateo:pam:$G1" || fail "(c) subjects: $subj"
@@ -163,7 +164,7 @@ step "5. (e) Expiry"
 t0=$SECONDS
 waitFor 90 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G1 -o jsonpath='{.status.phase}')\" = Expired ]" && pass "(e) $G1 is Expired (after $((SECONDS-t0))s more)" || { fail "(e) $G1 is $(phase $G1)"; logs; }
 has_crb $G1 && fail "(e) the binding pam-$G1 is still there" || pass "(e) the binding pam-$G1 is gone"
-has_secret $G1 && fail "(e) Secret pam-$G1 is still there" || pass "(e) Secret pam-$G1 is gone"
+waitFor 15 bash -c "! kubectl --kubeconfig $KC --context $CTX -n $CRED get secrets -o name | grep -qx secret/pam-$G1"; has_secret $G1 && fail "(e) Secret pam-$G1 is still there" || pass "(e) Secret pam-$G1 is gone"
 out=$(PAM $G1 get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "(e) the elevated action is forbidden again"; ev "$out"; } || fail "(e) $out"
 expect_refused "an expired grant cannot be brought back" "only a Requested grant is approved" status_patch B $G1 '{"status":{"phase":"Approved","approvedBy":"admin-b"}}'
 ev "$(k get grants $G1 -o jsonpath='phase={.status.phase} expiresAt={.status.expiresAt}')"
@@ -174,12 +175,13 @@ A create -f <(grant_yaml $G2 admin-a cluster-admin 4m) >/dev/null 2>&1 || fail "
 B patch grants $G2 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G2"
 waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G2 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G2 is Active" || { fail "$G2 did not become Active"; logs; }
 plant_secret $G2
+waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G2" || { fail "no binding pam-$G2 appeared"; logs; }
 PAM $G2 get nodes >/dev/null 2>&1 && pass "(f) the elevated action works while $G2 is Active" || fail "(f) the elevated action does not work while Active"
 expect_refused "a revoker cannot record someone else as revokedBy" "revokedBy must be the revoker's own username" status_patch A $G2 '{"status":{"phase":"Revoked","revokedBy":"admin-b"}}'
 expect_refused "a non-admin cannot revoke" "revoking needs membership of the group admins" status_patch M $G2 '{"status":{"phase":"Revoked","revokedBy":"mallory"}}'
 expect_ok "(f) admin-a revokes $G2" status_patch A $G2 '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}'
 waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G2" && pass "(f) the binding pam-$G2 is gone" || { fail "(f) the binding pam-$G2 is still there"; logs; }
-has_secret $G2 && fail "(f) Secret pam-$G2 is still there" || pass "(f) Secret pam-$G2 is gone"
+waitFor 15 bash -c "! kubectl --kubeconfig $KC --context $CTX -n $CRED get secrets -o name | grep -qx secret/pam-$G2"; has_secret $G2 && fail "(f) Secret pam-$G2 is still there" || pass "(f) Secret pam-$G2 is gone"
 out=$(PAM $G2 get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "(f) the elevated action is forbidden again"; ev "$out"; } || fail "(f) $out"
 # A credential written AFTER the revoke (authn issuing late) is swept on the next pass.
 plant_secret $G2; waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX -n $CRED get secrets -o name | grep -qx secret/pam-$G2" && pass "a Secret written after the revoke is removed" || fail "a late Secret survived the revoke"
