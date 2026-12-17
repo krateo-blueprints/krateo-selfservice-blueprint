@@ -92,6 +92,21 @@ catalog blueprints, per-tenant ingress, SSO federation, and its prereq operators
 - `childKrateo.ingress.domain` turns on the per-tenant Gateway API HTTPS edge and SSO
   federation.
 
+## Rotating tenant AI keys
+
+A tenant's AI (LLM) client key rotates by itself, with no human step and no Helm release change. An External Secrets `Password` generator and
+`ExternalSecret` (`<instanceName>-llm-client-next`, in the tenant's host namespace) make the next key every `llm-key-refresh-interval`
+(default `720h`); the chart's reconcile has the gateway accept the new key first, then hands it to the child, and stops accepting the old key
+after `llm-key-grace-window` (default `24h`). The key the child holds is never refused. Both settings are keys of
+`krateo-system/selfservice-platform` (a standalone install uses `childKrateo.agents.keyRotation`).
+
+To rotate one tenant now (for example, its key was exposed), annotate its ExternalSecret; the new key is generated at once and adopted over the next reconciles:
+
+    kubectl -n <tenant-namespace> annotate externalsecret <instanceName>-llm-client-next force-sync="$(date +%s)" --overwrite
+
+Set `llm-key-grace-window` to `0` to refuse the old key at the reconcile after the child moves. Requires External Secrets (v2.x) in the host cluster.
+Details, ownership, upgrade sequence and recovery: [docs/llm-key-rotation.md](docs/llm-key-rotation.md).
+
 ## Examples
 
 - [examples/tenant-krateo](examples/tenant-krateo/README.md) — a namespace-scoped
