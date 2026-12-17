@@ -13,7 +13,7 @@
 # changes and is the negative control: it MUST restart. Output lines: STEP/PASS, GAP (measured seconds), STATE (the numbers compared).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-kindest/node:v1.36.4}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
 old_ref="${OLD_REF:-origin/main}"
 cluster="trialinfo-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
@@ -113,7 +113,7 @@ metadata: {name: probe}
 spec:
   containers:
     - name: kubectl
-      image: alpine/k8s:1.36.5
+      image: mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
       command: [sleep, "7200"]
       volumeMounts: [{name: kc, mountPath: /kc, readOnly: true}]
   volumes:

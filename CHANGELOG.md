@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CI: the generator pin for the live CRD check (`hack/crdgen/core-provider.version`) moves 2.13.177 -> 2.13.179, the core-provider the installer chart now pins. The trial-info kind test pulls its node and probe images through mirror.gcr.io. No chart change.
 - **Fix: a change of a tenant's trial length or plan no longer restarts the child's control plane.** The trial's end and the plan used to be written
   into the child's `krateo-system/tenant-trial` ConfigMap through the vcluster init manifests, which vcluster hashes into `vClusterConfigHash`. An admin editing
   `tenant-trial-durations` (or moving a tenant between plans) therefore gave the Vcluster release a new revision with a new hash and rolled the control plane,
