@@ -157,6 +157,7 @@ pairs_ok() { mk "$1" "$2" info | sed '/^  text:/a\
   textParams: {who: ops}'; }
 pairs_ok $P pairs-all | K apply -f - >/dev/null && echo "ok   an Announcement with titleKey, titleParams, textKey and textParams is accepted"
 check "the four new fields are stored as given" "$(K get announcement pairs-all -n $P -o json | jq -c '.spec | [.titleKey, .titleParams, .textKey, .textParams]')" '["announcements.demo.title",{"when":"tonight"},"announcements.demo.text",{"who":"ops"}]'
+K delete announcement pairs-all -n $P >/dev/null
 refused "a titleKey over 128 characters" "$(pairs_ok $P pairs-long | sed "s/announcements.demo.title/$(printf 'k%.0s' $(seq 1 129))/")" "spec.titleKey"
 refused "a textParams value over 256 characters" "$(pairs_ok $P pairs-longval | sed "s/who: ops/who: $(printf 'v%.0s' $(seq 1 257))/")" "spec.textParams"
 refused "a titleParams value that is not a string" "$(pairs_ok $P pairs-num | sed 's/when: tonight/when: 5/')" "spec.titleParams"
