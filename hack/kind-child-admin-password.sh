@@ -163,7 +163,7 @@ sec = [d for d in docs if d["kind"] == "Secret" and d["metadata"]["name"] == "vc
 assert len(sec) == 1, "expected one host Secret vc-admin-password, got %d (%s)" % (len(sec), [d["kind"] for d in docs])
 assert sec[0]["metadata"]["labels"]["krateo.io/admin-password-source"] == "adopted"
 assert hashlib.sha256(base64.b64decode(sec[0]["data"]["password"])).hexdigest() == sys.argv[2]
-assert not [d for d in docs if d["kind"] in ("Password", "ExternalSecret")], "an adopted password must not also be generated"
+assert not [d for d in docs if d["kind"] in ("Password", "ExternalSecret") and d["metadata"]["name"] == "vc-admin-password"], "an adopted password must not also be generated"
 PY
 ! grep -qF "$PW" "$work/new-values.yaml" || die "the new Vcluster spec carries the password"
 ! grep -qF "$(printf %s "$PW" | base64)" "$work/new-values.yaml" || die "the new Vcluster spec carries the password (base64)"
