@@ -32,8 +32,14 @@ A service-scoped notice is not shown on the home page.
 | `spec.startsAt` | yes | RFC 3339 in UTC with a trailing `Z` (`2026-12-20T22:00:00Z`; fractional seconds allowed) |
 | `spec.endsAt` | yes | same format; CEL rule `timestamp(self.endsAt) > timestamp(self.startsAt)` ("endsAt must be after startsAt") |
 | `spec.blueprint` | no | a blueprint name (lower-case DNS-style, at most 253) |
-| `spec.key` | no | a translation key, at most 128 characters |
-| `spec.params` | no | at most 16 string values (each at most 256), the values for `key` |
+| `spec.titleKey` | no | a translation key for the title, at most 128 characters |
+| `spec.titleParams` | no | at most 16 string values (each at most 256), the values for `titleKey` |
+| `spec.textKey` | no | a translation key for the text, at most 128 characters |
+| `spec.textParams` | no | at most 16 string values (each at most 256), the values for `textKey` |
+
+`title` and `text` stay required: the portal falls back to them when it has no translation. The earlier single pair `spec.key` /
+`spec.params` is **removed** (no alias): that is a breaking change to `v1alpha1`, and an Announcement that still sets `key` or
+`params` has them pruned by the API server (they are never stored or returned).
 
 `spec.blueprint` is selected by the RESTAction on the field itself; no label is needed or written.
 
@@ -74,7 +80,7 @@ sorted `error`, `warning`, `info`, then by `startsAt`, namespace and name, cut a
 | RESTAction | Returns | Request extra |
 |---|---|---|
 | `announcements-home` | items with no `blueprint`: platform plus the caller's tenant's | none |
-| `announcements-service` | the same, plus the items whose `blueprint` equals the extra | `blueprint`: the blueprint name |
+| `announcements-service` | the same, plus the items of one blueprint: the extra `blueprint` when given, otherwise the blueprint derived from the composition identified by the extras | `blueprint` (override), or `name`, `namespace`, `apiVersion`, `kind` of the composition |
 
 Call shape (the extra is matched by string equality in the filter and never put in a path):
 
@@ -82,7 +88,29 @@ Call shape (the extra is matched by string equality in the filter and never put 
 GET /call?resource=restactions&apiVersion=templates.krateo.io/v1&name=announcements-service&namespace=krateo-system&extras={"blueprint":"shop"}
 ```
 
-With no (or an empty or non-string) `blueprint`, `announcements-service` returns what `announcements-home` does.
+With no blueprint (no usable `blueprint` extra and no composition identity that resolves), `announcements-service` returns what
+`announcements-home` does.
+
+### The blueprint derived from a composition
+
+A composition page cannot pass `blueprint` (a nested call gets the outer request's extras), so it calls `announcements-service`
+with the composition's identity as extras, `{"name", "namespace", "apiVersion", "kind"}` (and `username`, which is not read), and the
+RESTAction derives the blueprint itself:
+
+1. `disc`: `GET /apis/<group>/<version>` (API discovery) to find the plural resource name of `kind`. The plural is read from
+   discovery, never guessed from the Kind.
+2. `composition`: `GET /apis/<group>/<version>/namespaces/<namespace>/<plural>/<name>`.
+3. The blueprint is the value of the label **`krateo.io/composition-definition-name`** on that composition. core-provider's
+   composition-dynamic-controller stamps it on every composition it reconciles (with `-namespace`, `-group`, `-version`,
+   `-resource`), and it names the CompositionDefinition that owns the composition. A blueprint is a CompositionDefinition, so
+   that name is the blueprint name; no second read of the CompositionDefinition is made (a tenant cannot read them).
+
+Both reads are made with **the caller's own token** (no `userAccessFilter`, which would dispatch as snowplow), so a tenant resolves
+only a composition it may read. A composition the caller cannot read, one that does not exist, and any failed step all give the same
+result, the home list, and the output carries no error text, so existence is not leaked. An explicit `blueprint` extra, when present,
+overrides the derived one. Every value that goes into a path is validated first (group and composition name: DNS-1123 subdomain;
+namespace and version: DNS-1123 label; kind: identifier; plural: lower-case letters and digits); a value that does not validate
+makes no call and gives the home list.
 
 Result:
 
@@ -102,12 +130,14 @@ Result:
       "blueprint": "shop"
     },
     {"name": "welcome", "namespace": "krateo-system", "scope": "platform", "severity": "info", "title": "...", "text": "...",
-     "startsAt": "...", "endsAt": "...", "key": "announcements.welcome", "params": {"year": "2026"}}
+     "startsAt": "...", "endsAt": "...", "titleKey": "announcements.welcome.title", "titleParams": {"year": "2026"}, "textKey": "announcements.welcome.text", "textParams": {"year": "2026"}}
   ]
 }
 ```
 
-`blueprint` is present only on `service` items, `key` and `params` only when set. A failed read gives `{"count": 0, "items": []}`
+`blueprint` is present only on `service` items, `titleKey`, `titleParams`, `textKey` and `textParams` only when set.
+
+**The order is a guaranteed contract.** Items are sorted severity (`error`, then `warning`, then `info`), then `startsAt`, then namespace, then name, and the list is cut at `maxItems` after sorting; the same input gives the same bytes. The portal takes the first N items as returned and never sorts client-side. A failed read gives `{"count": 0, "items": []}`
 with the error under `announcementsError`; it never breaks the page that embeds it. The result changes with time (an item appears
 at `startsAt` and goes at `endsAt`), so the portal should re-read it, not cache it for long.
 
@@ -115,7 +145,7 @@ at `startsAt` and goes at `endsAt`), so the portal should re-read it, not cache 
 
 The portal references the two RESTActions through its own values key `announcements.apiRef: {name, namespace}` (name
 `announcements-home` or `announcements-service`, namespace `krateo-system` unless `platformNamespace` is changed). The portal
-renders the items (severity as the alert style, `title`, `text`, or its own translation for `key` with `params`) and passes the
+renders the items (severity as the alert style, `title`, `text`, or its own translation for `titleKey`/`titleParams` and `textKey`/`textParams`, falling back to `title` and `text`) and passes the
 `blueprint` extra on a service page.
 
 ## The admin page
@@ -179,7 +209,8 @@ read needs snowplow's own account to list Announcements cluster-wide, as `child-
 
 - `helm unittest announcements`: the CRD, the RBAC, the RESTActions and the admin page (widgets, RESTActions, Role and binding).
 - `tests/filters.sh`: both RESTActions' jq, extracted from the render, against lists built from the current time (active window,
-  scope, blueprint selection, order, bound, unreadable times).
+  scope, blueprint selection, order, bound, unreadable times), and the blueprint derivation (the iterators, the label, the override,
+  malformed extras).
 - `hack/kind-live.sh` (workflow `announcements-kind`): on kind, the CRD's refusals (endsAt before startsAt, empty and blank title,
   bad severity and others), what alice, bob, carol and an admin may read and write (impersonated), the home list built from real
   objects, and two planted controls that remove the namespace restriction and must make the cross-tenant check fail.
