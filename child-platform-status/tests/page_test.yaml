@@ -141,44 +141,120 @@ tests:
   - it: names the default reader group's Role and binding exactly as before
     template: templates/rbac.page-readers.yaml
     asserts:
-      - equal: {path: 'metadata.name', value: admins-read-platform-status-page}
+      - equal: {path: 'metadata.name', value: "admins-read-platform-status-page"}
         documentIndex: 0
-      - equal: {path: 'metadata.name', value: admins-read-platform-status-page}
+      - equal: {path: 'metadata.name', value: "admins-read-platform-status-page"}
         documentIndex: 1
-      - equal: {path: 'roleRef.name', value: admins-read-platform-status-page}
+      - equal: {path: 'roleRef.name', value: "admins-read-platform-status-page"}
         documentIndex: 1
-      - equal: {path: 'subjects[0].name', value: admins}
+      - equal: {path: 'subjects[0].name', value: "admins"}
         documentIndex: 1
 
-  - it: derives a valid object name from a full-path group and leaves the subject as the token carries it
+  - it: names a reader group /admins admins-40bbcd59 and leaves the subject as given
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: ["/admins"]}
+    asserts:
+      - equal: {path: 'metadata.name', value: "admins-40bbcd59-read-platform-status-page"}
+        documentIndex: 0
+      - equal: {path: 'metadata.name', value: "admins-40bbcd59-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'roleRef.name', value: "admins-40bbcd59-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'subjects[0].name', value: "/admins"}
+        documentIndex: 1
+
+  - it: names a reader group /acme/dev acme-dev-efbac2ff and leaves the subject as given
     template: templates/rbac.page-readers.yaml
     set: {readerGroups: ["/acme/dev"]}
     asserts:
-      - equal: {path: 'metadata.name', value: acme-dev-efbac2ff-read-platform-status-page}
+      - equal: {path: 'metadata.name', value: "acme-dev-efbac2ff-read-platform-status-page"}
         documentIndex: 0
-      - equal: {path: 'metadata.name', value: acme-dev-efbac2ff-read-platform-status-page}
+      - equal: {path: 'metadata.name', value: "acme-dev-efbac2ff-read-platform-status-page"}
         documentIndex: 1
-      - equal: {path: 'roleRef.name', value: acme-dev-efbac2ff-read-platform-status-page}
+      - equal: {path: 'roleRef.name', value: "acme-dev-efbac2ff-read-platform-status-page"}
         documentIndex: 1
-      - equal: {path: 'subjects[0].name', value: /acme/dev}
+      - equal: {path: 'subjects[0].name', value: "/acme/dev"}
         documentIndex: 1
 
-  - it: keeps two groups that sanitise alike apart
+  - it: names a reader group /a-b a-b-590bb8f6 and leaves the subject as given
     template: templates/rbac.page-readers.yaml
-    set: {readerGroups: ["/acme/dev", "acme-dev"]}
+    set: {readerGroups: ["/a-b"]}
     asserts:
-      - equal: {path: 'metadata.name', value: acme-dev-efbac2ff-read-platform-status-page}
+      - equal: {path: 'metadata.name', value: "a-b-590bb8f6-read-platform-status-page"}
         documentIndex: 0
-      - equal: {path: 'metadata.name', value: acme-dev-read-platform-status-page}
-        documentIndex: 2
+      - equal: {path: 'metadata.name', value: "a-b-590bb8f6-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'roleRef.name', value: "a-b-590bb8f6-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'subjects[0].name', value: "/a-b"}
+        documentIndex: 1
 
-  - it: gives a 70-character path a valid name
+  - it: names a reader group /a/b a-b-662b7b62 and leaves the subject as given
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: ["/a/b"]}
+    asserts:
+      - equal: {path: 'metadata.name', value: "a-b-662b7b62-read-platform-status-page"}
+        documentIndex: 0
+      - equal: {path: 'metadata.name', value: "a-b-662b7b62-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'roleRef.name', value: "a-b-662b7b62-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'subjects[0].name', value: "/a/b"}
+        documentIndex: 1
+
+  - it: names a reader group /Acme/Dev acme-dev-3adbc4e4 and leaves the subject as given
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: ["/Acme/Dev"]}
+    asserts:
+      - equal: {path: 'metadata.name', value: "acme-dev-3adbc4e4-read-platform-status-page"}
+        documentIndex: 0
+      - equal: {path: 'metadata.name', value: "acme-dev-3adbc4e4-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'roleRef.name', value: "acme-dev-3adbc4e4-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'subjects[0].name', value: "/Acme/Dev"}
+        documentIndex: 1
+
+  - it: names a reader group /äöü g-b89339fa and leaves the subject as given
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: ["/äöü"]}
+    asserts:
+      - equal: {path: 'metadata.name', value: "g-b89339fa-read-platform-status-page"}
+        documentIndex: 0
+      - equal: {path: 'metadata.name', value: "g-b89339fa-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'roleRef.name', value: "g-b89339fa-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'subjects[0].name', value: "/äöü"}
+        documentIndex: 1
+
+  - it: names a 70-character path with a valid name
     template: templates/rbac.page-readers.yaml
     set: {readerGroups: ["/acme/platform/engineering/infrastructure/operations/europe-west/dev-1"]}
     asserts:
-      - equal: {path: 'metadata.name', value: acme-platform-engineering-infrastructure-operations-eu-10cfe187-read-platform-status-page}
+      - equal: {path: 'metadata.name', value: "acme-platform-engineering-infrastructure-10cfe187-read-platform-status-page"}
         documentIndex: 1
-      - matchRegex: {path: 'metadata.name', pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'}
+      - matchRegex: {path: metadata.name, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'}
         documentIndex: 1
-      - equal: {path: 'subjects[0].name', value: /acme/platform/engineering/infrastructure/operations/europe-west/dev-1}
+      - equal: {path: 'subjects[0].name', value: "/acme/platform/engineering/infrastructure/operations/europe-west/dev-1"}
         documentIndex: 1
+
+  - it: carries the bare and the full-path form side by side
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: ["admins", "/admins"]}
+    asserts:
+      - equal: {path: 'metadata.name', value: "admins-read-platform-status-page"}
+        documentIndex: 1
+      - equal: {path: 'subjects[0].name', value: "admins"}
+        documentIndex: 1
+      - equal: {path: 'metadata.name', value: "admins-40bbcd59-read-platform-status-page"}
+        documentIndex: 3
+      - equal: {path: 'subjects[0].name', value: "/admins"}
+        documentIndex: 3
+
+  - it: refuses, never truncates, a name over 253 characters
+    template: templates/rbac.page-readers.yaml
+    set: {readerGroups: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'longer than 253 characters'

@@ -215,7 +215,7 @@ GONE under vcluster's syncer.
 {{-   end -}}
 {{-   $sdGroups := $sd.requesterGroups | default list -}}
 {{-   if not $sdGroups -}}
-{{-     $sdGroups = list (include "selfservice-krateo.adminGroup" $) -}}
+{{-     $sdGroups = splitList "," (include "selfservice-krateo.adminGroups" $) -}}
 {{-     if $parentSSO -}}{{- $sdGroups = append $sdGroups $parentSSO.group -}}{{- end -}}
 {{-   end -}}
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
@@ -841,7 +841,7 @@ adminTokenSecret:
      `admins` group, plus the instance's parent-SSO group when parent SSO is on (the same two groups the service desk
      uses). Same chart repository and tag as this chart. Off renders no entry. */}}
 {{- if (($ck.platformStatus | default dict).enabled | default false) -}}
-{{-   $psGroups := list (include "selfservice-krateo.adminGroup" $) -}}
+{{-   $psGroups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
 {{-   if $parentSSO -}}{{- $psGroups = append $psGroups $parentSSO.group -}}{{- end -}}
 {{-   $helm = append $helm (dict
         "chart" (dict "name" "child-platform-status" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)

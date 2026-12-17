@@ -1,6 +1,6 @@
-# Platform key admin-group: the group the child portal treats as its administrators. It is the default requester group of the
+# Platform key admin-groups: the group the child portal treats as its administrators. It is the default requester group of the
 # service desk and the default reader group of the platform status page. Fixtures use neutral names.
-suite: admin group invalid
+suite: admin groups default
 templates:
   - templates/vcluster.yaml
 release:
@@ -25,10 +25,11 @@ kubernetesProvider:
       data:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
-        admin-group: "admins\nextra"
 tests:
-  - it: a value with a line break fails the render
-    template: templates/vcluster.yaml
+  - it: the service desk and the platform status page keep the group admins
+    documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - failedTemplate:
-          errorPattern: 'admin-group must be a single-line group name'
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'requesterGroups: \["admins"\]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'readerGroups: \["admins"\]'}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[6].chart.name', value: child-platform-status}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[6].values', value: "readerGroups:\n- admins"}

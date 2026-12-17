@@ -1,6 +1,6 @@
 # Platform key admin-group: the group the child portal treats as its administrators. It is the default requester group of the
 # service desk and the default reader group of the platform status page. Fixtures use neutral names.
-suite: admin group set
+suite: admin groups set
 templates:
   - templates/vcluster.yaml
 release:
@@ -25,12 +25,12 @@ kubernetesProvider:
       data:
         ingress-domain: cmp.example.test
         cluster-issuer: issuer
-        admin-group: /admins
+        admin-groups: "admins,/admins"
 tests:
-  - it: the platform key replaces admins in the service desk and the platform status page, as a group string
+  - it: the platform key replaces admins with the list in the service desk and the platform status page, as two groups
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'requesterGroups: \["/admins"\]'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'readerGroups: \["/admins"\]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'requesterGroups: \["admins","/admins"\]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'readerGroups: \["admins","/admins"\]'}
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[6].chart.name', value: child-platform-status}
-      - equal: {path: 'spec.experimental.deploy.vcluster.helm[6].values', value: "readerGroups:\n- /admins"}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[6].values', value: "readerGroups:\n- admins\n- /admins"}
