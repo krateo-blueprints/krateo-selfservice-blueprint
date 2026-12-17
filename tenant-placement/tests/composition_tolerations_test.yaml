@@ -1,0 +1,115 @@
+suite: tenant-placement composition tolerations
+templates:
+  - templates/composition-tolerations.yaml
+tests:
+  - it: renders the mutating policy, the validating policy and one binding each
+    asserts:
+      - hasDocuments:
+          count: 4
+      - isKind: {of: MutatingAdmissionPolicy}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: krateo-trusted-tenant-composition-tolerations}
+        documentIndex: 0
+      - isKind: {of: MutatingAdmissionPolicyBinding}
+        documentIndex: 1
+      - isKind: {of: ValidatingAdmissionPolicy}
+        documentIndex: 2
+      - equal: {path: metadata.name, value: krateo-trusted-tenant-composition-tolerations-guard}
+        documentIndex: 2
+      - isKind: {of: ValidatingAdmissionPolicyBinding}
+        documentIndex: 3
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 3
+
+  - it: matches the Openstack kind at any version of the composition group, on create and update
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [composition.krateo.io]
+              apiVersions: ["*"]
+              operations: [CREATE, UPDATE]
+              resources: [openstacks]
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [composition.krateo.io]
+              apiVersions: ["*"]
+              operations: [CREATE, UPDATE]
+              resources: [openstacks]
+        documentIndex: 2
+
+  - it: takes the kinds from values
+    set:
+      compositionTolerations:
+        resources: [openstacks, others]
+    asserts:
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [openstacks, others]}
+        documentIndex: 0
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [openstacks, others]}
+        documentIndex: 2
+
+  - it: is keyed on the same admin-owned designation as the pod policies, and fails closed
+    asserts:
+      - equal: {path: spec.paramRef.name, value: tenant-trust}
+        documentIndex: 1
+      - equal: {path: spec.paramRef.namespace, value: krateo-system}
+        documentIndex: 1
+      - equal: {path: spec.paramRef.parameterNotFoundAction, value: Allow}
+        documentIndex: 1
+      - equal: {path: spec.paramRef.name, value: tenant-trust}
+        documentIndex: 3
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 2
+      - equal: {path: spec.reinvocationPolicy, value: IfNeeded}
+        documentIndex: 0
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: "params != null && has(params.data) && request.namespace in params.data"
+        documentIndex: 0
+
+  - it: mutation adds the pool toleration only when no entry matches key, operator, value and effect
+    asserts:
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: 'op: "add", path: "/spec/tolerations/-", value: variables.pool'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.mutations[0].jsonPatch.expression
+          pattern: 't.key == "krateo.io/trusted-tenant"[^;]*t.operator == "Equal"[^;]*t.value == request.namespace[^;]*t.effect == "NoSchedule"'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.variables[0].expression
+          pattern: '"value": request.namespace, "effect": "NoSchedule"'
+        documentIndex: 0
+
+  - it: guard refuses widening entries and componentValues lists without the pool toleration
+    asserts:
+      - hasDocuments:
+          count: 4
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: 'x.operator == "Exists" && \(!has\(x.key\) \|\| x.key == ""\)'
+        documentIndex: 2
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: 'x.key == "krateo.io/trusted-tenant"'
+        documentIndex: 2
+      - matchRegex:
+          path: spec.validations[2].messageExpression
+          pattern: 'replaces the umbrella list'
+        documentIndex: 2
+      - equal: {path: "spec.validations[2].expression", value: "!variables.trusted || size(variables.compsLacking) == 0"}
+        documentIndex: 2
+      - equal: {path: "spec.validations[1].expression", value: "!variables.trusted || size(variables.compsWidening) == 0"}
+        documentIndex: 2
+
+  - it: refuses an empty resource list (planted control for the schema)
+    set:
+      compositionTolerations:
+        resources: []
+    asserts:
+      - failedTemplate: {}

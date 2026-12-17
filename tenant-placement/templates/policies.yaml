@@ -59,11 +59,6 @@ spec:
     namespace: {{ $cm.namespace }}
     parameterNotFoundAction: Allow
 ---
-{{- define "tenant-placement.guardRule" -}}
-!(has(x.operator) && x.operator == "Exists" && (!has(x.key) || x.key == ""))
-&& !(has(x.key) && x.key == "krateo.io/trusted-tenant"
-     && (!has(x.value) || x.value != request.namespace))
-{{- end }}
 # Guard: keeps the pool a single tenant's. It reads NO ConfigMap — it constrains only
 # tenant-originated pods, structurally, so it is inert for everything else and needs no designation
 # to be safe. A pod is tenant-originated if ANY of three arms holds:

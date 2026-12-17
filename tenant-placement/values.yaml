@@ -4,3 +4,10 @@
 trustConfigMap:
   name: tenant-trust
   namespace: krateo-system
+# Composition kinds whose spec carries pod tolerations for a trusted tenant's workloads, matched in
+# composition.krateo.io at any version (the group's version is the blueprint's chart version, so it
+# changes with every release). Plural resource names. See templates/composition-tolerations.yaml.
+compositionTolerations:
+  group: composition.krateo.io
+  resources:
+    - openstacks

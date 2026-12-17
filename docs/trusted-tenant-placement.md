@@ -369,3 +369,41 @@ placement. That's a blueprint value (krateo-openstack-blueprint), not something 
 The trusted-tenant placement run measures it: the synced nodes' labels and taints, and each DaemonSet's
 `status.desiredNumberScheduled`.
 
+
+## Composition tolerations (Openstack)
+
+A composition whose blueprint renders pods takes their tolerations from its spec. For the Openstack umbrella,
+`spec.tolerations` is merged into every component, and `spec.componentValues.<c>.tolerations` replaces that list for
+component `<c>`. On a trusted tenant's pool the pods need `krateo.io/trusted-tenant=<namespace>:NoSchedule` tolerated, or a
+DaemonSet desires 0 pods. Two more policies in the `tenant-placement` chart keep these lists to the tenant's own pool, keyed on the
+same `tenant-trust` ConfigMap as the pod policies:
+
+| policy | does |
+|---|---|
+| `krateo-trusted-tenant-composition-tolerations` (mutating) | `spec.tolerations` carries the pool toleration exactly once. The match is on key, operator, value and effect: an entry that matches (even with another `tolerationSeconds`) adds nothing, the tenant's other entries are kept. Handles an absent spec, an absent or `null` list, and UPDATE. |
+| `krateo-trusted-tenant-composition-tolerations-guard` (validating) | refuses, in `spec.tolerations` and in every `componentValues.<c>.tolerations`, an entry with operator `Exists` and no key, and a `krateo.io/trusted-tenant` toleration whose value is not this namespace; refuses a `componentValues.<c>.tolerations` without the pool toleration (it would override the umbrella list); re-checks that `spec.tolerations` holds the pool toleration after the mutation. |
+
+They match `composition.krateo.io` `openstacks` at **any version** (`apiVersions: "*"`: the version is the blueprint's chart version and
+moves with every release). The kinds are `compositionTolerations.resources` in the chart values.
+
+### How an Openstack object reaches these policies
+
+Only when it is created on the **host**, in a designated tenant's host namespace. A tenant child's Openstack is not: the child installs
+the Openstack component as `registerOnly` (`chart/templates/vcluster.yaml`, child installer components) and its own core-provider
+serves the `Openstack` kind **inside the child's API server**. This chart configures no `sync.toHost.customResources`, so vcluster
+syncs only the pods (and the objects they reference) to the host: the host admission chain sees the child's workload pods, never the
+child's `Openstack` object. Tenants may create only `selfservicekrateoes` on the host (`tenant-onboarding` `tenantRole.compositionResources`).
+So for a child-created Openstack the toleration on the object must come from inside the child (the portal form or the object the
+child admin applies); these policies are the host-side boundary for an Openstack object that exists on the host, and the kind test
+proves them there. What stops another tenant's pool being reached from a child is, as before, the pod guard on the synced pods.
+
+### Tests
+
+`helm unittest tenant-placement` (rendered policies: scope, params, fail-closed, expression fragments) and
+`hack/kind-composition-tolerations.sh` (workflow `composition-tolerations-kind`): a Kubernetes 1.36 apiserver evaluates the rendered
+policies against a stand-in Openstack CRD with two served versions; the stored object is read back. Cases: mutate (absent, no spec,
+`null`, present once, tenant extra kept, `tolerationSeconds`, another effect, second version, UPDATE, idempotent, undesignated
+namespace untouched); refuse (no-key `Exists`, other tenant's pool, `Exists` on the pool key, componentValues without the pool
+toleration, empty list, widening entry in componentValues, UPDATE); and a planted control (bindings removed: the refused object is
+admitted unmutated). Not covered: a child DaemonSet reaching DESIRED > 0 needs the OpenStack operator and its images; that is checked
+at the point of use by the blueprint owner's networking rerun.

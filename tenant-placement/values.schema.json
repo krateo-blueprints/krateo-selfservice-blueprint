@@ -17,6 +17,16 @@
         "name": {"type": "string", "title": "Name", "description": "ConfigMap name.", "default": "tenant-trust"},
         "namespace": {"type": "string", "title": "Namespace", "description": "Namespace of the ConfigMap; must be one tenants cannot write.", "default": "krateo-system"}
       }
+    },
+    "compositionTolerations": {
+      "type": "object",
+      "title": "Composition tolerations",
+      "description": "Composition kinds whose spec.tolerations and spec.componentValues.<c>.tolerations are kept to the tenant's own pool.",
+      "additionalProperties": false,
+      "properties": {
+        "group": {"type": "string", "title": "API group", "description": "API group of the composition CRDs, matched at any version.", "default": "composition.krateo.io"},
+        "resources": {"type": "array", "title": "Resources", "description": "Plural resource names, e.g. openstacks.", "minItems": 1, "items": {"type": "string", "minLength": 1}, "default": ["openstacks"]}
+      }
     }
   }
 }

@@ -1,0 +1,32 @@
+name: composition-tolerations-kind
+
+# Live proof of the tenant-placement composition-tolerations policies (hack/kind-composition-tolerations.sh): on single-node kind
+# (Kubernetes 1.36), an Openstack-shaped object in a designated tenant namespace is stored with the pool toleration exactly once,
+# a widening toleration is refused, and a componentValues list without the pool toleration is refused. The cluster lives and dies
+# inside the script.
+on:
+  pull_request:
+    paths:
+      - "tenant-placement/**"
+      - "hack/kind-composition-tolerations.sh"
+      - ".github/workflows/composition-tolerations-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Composition tolerations on kind (hack/kind-composition-tolerations.sh)
+        run: bash hack/kind-composition-tolerations.sh
