@@ -44,8 +44,9 @@ tests:
             mappings:
               byName:
                 "/tenant-credit": "krateo-system/tenant-credit"
+                "/acme-trial-info": "krateo-system/tenant-trial-info"
 
-  - it: an active tenant has the identical mapping
+  - it: an active tenant has the same mapping (the trial-info name carries the tenant's own cluster name, nothing else differs)
     release: {name: globex, namespace: tenant-globex}
     set: {instanceName: globex}
     documentSelector: {path: kind, value: Vcluster}
@@ -57,8 +58,9 @@ tests:
             mappings:
               byName:
                 "/tenant-credit": "krateo-system/tenant-credit"
+                "/globex-trial-info": "krateo-system/tenant-trial-info"
 
-  - it: a tenant with no entry has the identical mapping
+  - it: a tenant with no entry has the same mapping (the trial-info name carries the tenant's own cluster name, nothing else differs)
     release: {name: none, namespace: tenant-none}
     set: {instanceName: none}
     documentSelector: {path: kind, value: Vcluster}
@@ -70,3 +72,4 @@ tests:
             mappings:
               byName:
                 "/tenant-credit": "krateo-system/tenant-credit"
+                "/none-trial-info": "krateo-system/tenant-trial-info"

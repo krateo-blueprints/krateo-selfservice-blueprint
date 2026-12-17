@@ -386,6 +386,11 @@ jobs:
       # only items active now, none service-scoped on the home list, the requested blueprint's on the service list, stable order, bounded.
       - name: announcements filter tests
         run: bash announcements/tests/filters.sh
+
+      # Authoritative. break-glass's admin-page list RESTAction, rendered, then run with jq against grant lists: one row per grant,
+      # a grant with no phase is Requested, the gateway-route line only on an Active grant, newest first, bounded.
+      - name: break-glass filter tests
+        run: bash break-glass/tests/filters.sh
       # Authoritative. child-platform-status' two jq filters, rendered, against fixture composition lists: the installer's
       # version and Ready, the counts and the not-Ready list, sorted, bounded, the same for the same input in any order.
       - name: child-platform-status filter tests
@@ -394,6 +399,9 @@ jobs:
       # from ghcr.io); a planted wrong type and an unknown widget kind must be refused.
       - name: child-platform-status widgets satisfy the child's frontend CRDs
         run: bash child-platform-status/hack/check-widgets.sh
+      # Authoritative. The same for break-glass's admin page (portal.enabled=true): its five widgets against the frontend CRDs.
+      - name: break-glass admin page widgets satisfy the frontend CRDs
+        run: bash break-glass/hack/check-widgets.sh
       # Authoritative. The child installer values the chart renders, against the values.schema.json of the installer
       # chart version it pins (childKrateo.installer.version), pulled anonymously from ghcr.io. The installer closes
       # every object it declares, so a key it refuses or no longer declares fails here instead of at install time.
@@ -604,6 +612,19 @@ jobs:
         run: |
           set -euo pipefail
           helm lint --strict break-glass --set pamHop.serviceAccount.name=ci-pam-hop
+          helm lint --strict break-glass --set pamHop.serviceAccount.name=ci-pam-hop --set portal.enabled=true
+          # The admin page is off by default (no widget and no RESTAction in the plain render) and, when on, renders its five widgets,
+          # its two RESTActions and one more Role and RoleBinding, and still binds no privileged role.
+          if grep -qE '^kind: (Flex|PageHeader|Button|Table|Form|RESTAction)$' "$RUNNER_TEMP/break-glass.yaml"; then
+            echo "::error::break-glass renders page objects with portal.enabled at its default"; exit 1
+          fi
+          helm template break-glass break-glass --set pamHop.serviceAccount.name=ci-pam-hop --set portal.enabled=true > "$RUNNER_TEMP/break-glass-page.yaml"
+          for kind in Flex:1 PageHeader:1 Button:1 Table:1 Form:1 RESTAction:2 Role:4 RoleBinding:4; do
+            [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass-page.yaml")" = "${kind##*:}" ] || { echo "::error::break-glass with the page renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass-page.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
+          done
+          if grep -A3 'roleRef:' "$RUNNER_TEMP/break-glass-page.yaml" | grep -qE 'name: (cluster-admin|admin|edit)$'; then
+            echo "::error::break-glass with the page binds a privileged role"; exit 1
+          fi
           helm template break-glass break-glass --set pamHop.serviceAccount.name=ci-pam-hop > "$RUNNER_TEMP/break-glass.yaml"
           for kind in CustomResourceDefinition:1 ValidatingAdmissionPolicy:2 ValidatingAdmissionPolicyBinding:2 Deployment:1 ClusterRole:3 ClusterRoleBinding:3 Role:3 RoleBinding:3 Namespace:1; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml")" = "${kind##*:}" ] || { echo "::error::break-glass renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
