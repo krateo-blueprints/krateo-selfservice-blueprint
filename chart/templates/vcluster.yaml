@@ -589,6 +589,11 @@ openstack:
 `
   $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml
   ($mfaUser | quote) ($mfaGroup | quote) ($osProject | quote) -}}
+{{/*  groupsFullPath (platform key groups-full-path) is passed only when true, so the release values of a platform
+      that leaves it unset are byte-identical to before. It must equal the parent realm's. */}}
+{{-   if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}
+{{-     $ssoValues = printf "%sgroupsFullPath: true\n" $ssoValues -}}
+{{-   end -}}
 {{/*   The AuthenticationConfiguration the child apiserver mounts at
        /etc/krateo/auth-config.yaml. issuer is byte-identical to the child Keycloak
        realm issuer (matches child-sso-federation's OIDCConfig + Keystone RP).

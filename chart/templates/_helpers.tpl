@@ -423,6 +423,26 @@ so the two can never show different deadlines.
 {{- end -}}
 
 {{/*
+groups-full-path (platform key, OPTIONAL "true"/"false", default "false"): whether the token's groups claim carries
+full Keycloak group paths ("/admins", "/acme/dev") instead of bare names. It is the platform installer's
+`groupsFullPath` value, and must equal the parent realm's. Platform-owned like every setting here: read from
+krateo-system/selfservice-platform, never from .Values (a tenant could otherwise change how the claim is formed).
+It sets full.path on the parent-SSO client's groups mapper and is passed to child-sso-federation as
+`groupsFullPath`. Emits "true" or "false"; any other value fails the render.
+*/}}
+{{- define "selfservice-krateo.groupsFullPath" -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list $ $p "groups-full-path") | default "false" | toString -}}
+{{- if not (has $v (list "true" "false")) -}}
+{{-   fail (printf "krateo-system/selfservice-platform groups-full-path must be \"true\" or \"false\", got %q" $v) -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+
+{{/*
 Parent SSO (gate 1): a child's portal signs its users in through the PARENT platform's Keycloak,
 as a public OIDC client with PKCE, so the child stores no credential of the parent's.
 
@@ -448,6 +468,8 @@ an issuer of their choosing. Keys:
   parent-sso-hook-client-id        that client's id (realm-management view-users, manage-users).
   parent-sso-hook-secret           Secret in krateo-system holding that client's secret.
   parent-sso-hook-secret-key       data key in that Secret.
+  groups-full-path                 OPTIONAL "true"/"false", default "false" (see selfservice-krateo.groupsFullPath): the
+                                   full.path of the client's groups mapper.
   parent-sso-step-up-flow-alias    OPTIONAL. Alias of the parent realm's step-up (acr ladder) browser flow,
                                    bound to every child's sign-in client so a child user asking for acr=gold gets
                                    the OTP level. Default krateo-portal-stepup (the platform realm's ladder).
@@ -543,6 +565,7 @@ hookSecret: {{ index $get "hook-secret" | quote }}
 hookSecretKey: {{ index $get "hook-secret-key" | quote }}
 stepUp: {{ $stepUp | quote }}
 stepUpFlowAlias: {{ $flow | quote }}
+groupsFullPath: {{ include "selfservice-krateo.groupsFullPath" . | quote }}
 {{- end -}}
 {{- end -}}
 
