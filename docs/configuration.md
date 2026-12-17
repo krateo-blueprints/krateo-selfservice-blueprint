@@ -189,6 +189,7 @@ Some settings belong to the platform, not to a tenant: the domain, the certifica
 | `llm-key-grace-window` | how long a replaced client key is still accepted after the child holds the new one, e.g. `24h`; `0` retires it at the next reconcile. Default `24h`. |
 | `agents-enabled` | `childKrateo.agents.enabled` (`"true"` / `"false"`) |
 | `sso-federation` | `childKrateo.ssoFederation.enabled` (`"true"` / `"false"`) |
+| `groups-full-path` | optional; `"true"` or `"false"` (the default). `"true"` makes the token's groups claim carry full group paths (`/admins`) instead of bare names: it sets `full.path` on the groups mapper of every child's parent-SSO client and is passed to `child-sso-federation` as `groupsFullPath`. Must equal the parent realm's `groupsFullPath`. Platform-owned (tenants cannot set it); any other value fails the render. It changes no group name: names and the `child:<owner>.<instance>:member` group are as before. |
 | `registry-pull-secret` | `childKrateo.agents.registryPull.secretName` |
 | `registry-pull-secret-key` | `childKrateo.agents.registryPull.secretKey`: the data key in that Secret (default `token`) |
 | `git-provider-token-store` | the ClusterSecretStore (created by the `git-provider-token` chart) through which the tenant's host namespace reads the GitHub token. Set together with `git-provider-token-secret`: one without the other refuses the render. See [GitHub token for the child's github-provider-kog](#github-token-for-the-childs-github-provider-kog). |
