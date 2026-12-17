@@ -51,3 +51,4 @@ tests:
             "/acme-registry-pull": "krateo-system/agentiko-registry-credential"
             "/acme-git-provider": "krateo-system/git-provider-credentials"
             "/acme-llm-client": "krateo-system/llm-client-credential"
+            "/acme-admin-password": "krateo-system/admin-password"

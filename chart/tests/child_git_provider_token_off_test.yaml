@@ -37,10 +37,10 @@ tests:
   - it: renders no ExternalSecret
     asserts:
       - notMatchRegex: {path: kind, pattern: "^ExternalSecret$"}
-  - it: maps no Secret from the host
+  - it: maps no Secret from the host but the child admin's password
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - notExists: {path: spec.sync.fromHost.secrets}
+      - equal: {path: spec.sync.fromHost.secrets.mappings.byName, value: {"/acme-admin-password": "krateo-system/admin-password"}}
   - it: carries no GitHub credential in the child either
     documentSelector: {path: kind, value: Vcluster}
     asserts:

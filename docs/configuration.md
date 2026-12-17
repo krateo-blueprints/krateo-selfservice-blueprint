@@ -12,10 +12,11 @@ timestamp: 2026-11-08T00:00:00Z
 The chart splits its surface in two: the **portal form fields** (declared in
 `chart/values.schema.json` and shown in the child's install form) and the **static
 substrate/child config** below them in `chart/values.yaml`. The generated CRD is typed
-from `values.schema.json`, which requires only `instanceName`. `childAdmin` (username and
-password) is required too unless the platform turns parent SSO on; the chart template
-enforces that, since a schema cannot read the platform's settings (see
-[Tenants with parent SSO](#tenants-with-parent-sso)).
+from `values.schema.json`, which requires only `instanceName`. `childAdmin.username` is required
+too unless the platform turns parent SSO on; the chart template enforces that, since a schema
+cannot read the platform's settings (see [Tenants with parent SSO](#tenants-with-parent-sso)).
+There is no password to enter: the child admin's password is generated in the tenant's namespace
+and never sits in the composition ([child-admin-password](./child-admin-password.md)).
 
 ## Form fields
 
@@ -23,7 +24,7 @@ enforces that, since a schema cannot read the platform's settings (see
 |---|---|---|---|
 | `instanceName` | yes | `""` | Name of this self-service Krateo instance; derives the `Vcluster` CR name and its namespace, and is the `tenant` the parent LLM gateway meters. Must be a lowercase DNS label of at most 40 characters (enforced by the schema). |
 | `childAdmin.username` | yes, unless parent SSO is on | `""` | Login username, retained for records — the child portal admin login is always `admin`. |
-| `childAdmin.password` | yes, unless parent SSO is on; then it must be left out | `""` | Login password; seeded into the child's `admin-password` Secret, which the portal's built-in admin reuses. |
+| `childAdmin.password` | no: deprecated, refused on a new composition | none | Not an input any more. A composition created before it was refused may still carry one: it is read once, to carry that password into the generated host Secret, and never rendered again. See [child-admin-password](./child-admin-password.md). |
 | `childAdmin.displayName` | no | `""` | Human-friendly name (defaults to the username). |
 | `datastore` | on create | none | The store of the child's control plane, chosen once. A new instance is created on `etcd`, the only value a create accepts (the portal form fills it in). An instance created earlier keeps what it has, `sqlite` or no value (it predates the field and runs on SQLite), and can still be updated until it is re-created. It can't be changed, added or removed on an existing instance. What the namespace already holds wins over this field, so a child never switches: a switch would delete its data. See [Datastore](#datastore-etcd-only-for-new-children). |
 | `openstackScope` | no | `identity` | Default OpenStack scope offered to the child admin (`identity` = identity tier, `full` = compute tier too). The child admin picks the final scope in their own portal. |
@@ -279,7 +280,7 @@ To read the break-glass password, an operator needs access to the child's API. T
 
 Agent gateway write tools. With agents on (`childKrateo.agents.enabled`) and parent SSO on, the child installer gets `componentValues.agentgateway-policies.toolWriters.groups: ["child:<owner>.<instance>:member"]`, so the child's members, who are its admins, may call the gateway's write tools. The group is the one the child's tokens carry. It needs child installer 0.3.800 or later (earlier installers prune the key silently) and agentgateway-policies 0.8.14 or later, so with `childKrateo.installer.version` below 0.3.800 the render fails with a message naming the version. With agents off or parent SSO off nothing is rendered and the guard never fires.
 
-With parent SSO off, nothing changes: `childAdmin.username` and `childAdmin.password` stay required (same errors), and the password seeds the child portal's built-in `admin`.
+With parent SSO off, `childAdmin.username` stays required (same error). The child portal's built-in `admin` gets a password generated in the tenant's host namespace and synced into the child, not one entered in the composition ([child-admin-password](./child-admin-password.md)).
 
 Moving an existing tenant to parent SSO: remove `childAdmin.password` from its SelfserviceKrateo **before** the platform turns `parent-sso-enabled` on, or before the blueprint is upgraded on a platform that already has it on. Until then, the tenant's render fails with the message above.
 
