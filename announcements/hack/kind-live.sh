@@ -50,7 +50,26 @@ helm template announcements "$work/chart" --namespace "$P" -s templates/crd.yaml
 helm template announcements "$work/chart" --namespace "$P" > "$work/all.yaml"
 yq -e 'select(.kind == "RESTAction") | .metadata.name' "$work/all.yaml" >/dev/null || fail "the chart renders no RESTAction"
 K create namespace "$P" >/dev/null
+# A stand-in for snowplow's RESTAction CRD (the real one is snowplow's), so the chart's two RESTActions apply and the RBAC rule
+# naming them can be asked about. Only the kind exists; nothing evaluates it here.
+K apply -f - >/dev/null <<'Y'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: restactions.templates.krateo.io}
+spec:
+  group: templates.krateo.io
+  scope: Namespaced
+  names: {kind: RESTAction, listKind: RESTActionList, plural: restactions, singular: restaction}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+Y
+K wait --for=condition=Established crd/restactions.templates.krateo.io --timeout=60s >/dev/null
 K apply -f "$work/chart.yaml" >/dev/null
+K apply -f "$work/all.yaml" >/dev/null
+check "the chart's two RESTActions are accepted" "$(K get restactions -n "$P" -o name | sort | tr '\n' ' ')" "restaction.templates.krateo.io/announcements-home restaction.templates.krateo.io/announcements-service "
 K wait --for=condition=Established crd/announcements.selfservice.krateo.io --timeout=60s >/dev/null
 check "no RoleBinding or ClusterRoleBinding names a tenant group or a tenant" \
   "$(yq -o=json 'select(.kind == "ClusterRoleBinding" or .kind == "RoleBinding") | .subjects[].name' "$work/chart.yaml" | jq -s -c 'map(select(. == "tenants" or . == "alice" or . == "bob")) | length')" 0
