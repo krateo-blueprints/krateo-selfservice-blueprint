@@ -266,6 +266,7 @@ V="$(nextkey)"
 if changes_within "$V" 75; then die "CONTROL BROKEN: with refreshInterval 0 and no force-sync the value changed, so the value-changes check cannot tell a refresh from noise"; fi
 pass "STEP 6a: CONTROL: refreshInterval 0, no force-sync, 75 s: the value-changes check FAILS (value unchanged), as it must"
 setkey llm-key-refresh-interval 1m; tick refresh-on
+[ "$(K -n "$ns" get externalsecret "$cl-llm-client-next" -o jsonpath='{.spec.refreshInterval}')" = 1m ] || die "the ExternalSecret does not carry the platform's refresh interval"
 sleep 25; V="$(nextkey)"
 changes_within "$V" 150 || die "refreshInterval 1m: the value did not change by itself within 150 s"
 pass "STEP 6b: refreshInterval 1m, no force-sync: the generated value changed by itself"
