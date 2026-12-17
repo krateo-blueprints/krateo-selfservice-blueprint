@@ -18,3 +18,8 @@ sources:
 annotations:
   # userAccessFilter on the RESTAction's read (snowplow 1.12.x), as child-platform-status uses it.
   krateo.io/requires-snowplow: ">= 1.12.92"
+  # The admin page uses Flex, PageHeader, Button, Table and Form, a Table row action and a Form whose submit writes through a
+  # target built from the caller's namespace pick (rest `target` is in the frontend CRDs from 1.8.214).
+  krateo.io/requires-frontend: ">= 1.8.214"
+  krateo.io/requires-frontend-crd: ">= 1.8.214"
+  krateo.io/requires-frontend-reason: "silently pruned CR field: the Table/Form rest action `target` is new in the 1.8.214 CRDs, so below it the API server drops it and the Withdraw row action has no object to delete"
