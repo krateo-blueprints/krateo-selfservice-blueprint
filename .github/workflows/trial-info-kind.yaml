@@ -33,6 +33,4 @@ jobs:
           version: v3.19.0
 
       - name: Trial length and plan changes on a real vcluster (hack/kind-trial-info.sh)
-        env:
-          OLD_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: bash hack/kind-trial-info.sh
