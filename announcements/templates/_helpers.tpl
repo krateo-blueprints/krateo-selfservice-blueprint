@@ -36,3 +36,17 @@ def active($now): (try ((.spec.startsAt | ts) <= $now and $now < (.spec.endsAt |
          + (if (.spec.params // {}) != {} then { params: .spec.params } else {} end))) as $items
 | { count: ($items | length), items: $items }
 {{- end -}}
+
+{{- /* The namespace of the admin page objects, and the groups that may read them. */ -}}
+{{- define "announcements.portalNs" -}}
+{{- default .Values.platformNamespace .Values.portal.namespace -}}
+{{- end -}}
+{{- define "announcements.portalAdmins" -}}
+{{- $g := default .Values.adminGroups .Values.portal.adminGroups -}}
+{{- range $g -}}
+{{- if or (hasPrefix "system:" .) (contains "*" .) -}}
+{{- fail (printf "portal.adminGroups: %q is refused (system:* groups and * are never granted the admin page)" .) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $g -}}
+{{- end -}}
