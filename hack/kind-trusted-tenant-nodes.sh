@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live proof of the trusted-tenant node path of the child vcluster (chart/templates/vcluster.yaml, "Trusted tenants see their OWN pool's
-# real nodes"), on a throw-away multi-node kind cluster (1 control plane + 2 workers) with a REAL vcluster 0.36.0. Run by
+# real nodes"), on a throw-away multi-node kind cluster (1 control plane + 3 workers: a two-node trusted pool and one decoy) with a REAL vcluster 0.36.0. Run by
 # .github/workflows/trusted-tenant-nodes-kind.yaml. The cluster's life is inside this script (create, test, delete by exact name, trap).
 #
 # What is real: the Vcluster CR spec of BOTH children is rendered by THIS chart with `helm template --dry-run=server`, so the chart's own
@@ -16,9 +16,9 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
-# THE label set worker A (the trusted pool) carries besides the pool label; EVERY one must reach the trusted child. One line to extend.
+# THE label set the trusted pool's workers (A and A2) carry besides the pool label; EVERY one must reach the trusted child. One line to extend.
 WORKER_A_LABELS="${WORKER_A_LABELS:-openstack-network-node=enabled openvswitch=enabled openstack-control-plane=enabled}"
-EXPECTED_MIN_ASSERTIONS=56
+EXPECTED_MIN_ASSERTIONS=75
 cluster="trusted-nodes-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 tns=tenant-trusted; tname=tc      # trusted tenant: host namespace, vcluster name
@@ -47,6 +47,7 @@ nodes:
   - role: control-plane
   - role: worker
   - role: worker
+  - role: worker
 YAML
 kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" --config "$work/kind.yaml" --wait 180s
 for f in "$root"/chart/ci/crds/*.yaml; do K apply -f "$f" >/dev/null; done
@@ -56,13 +57,16 @@ K create namespace "$tns" >/dev/null; K create namespace "$nns" >/dev/null
 
 echo "STEP 1: label the workers"
 mapfile -t workers < <(K get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort)
-[ "${#workers[@]}" = 2 ] || die "expected 2 workers, got ${#workers[@]}"
-A="${workers[0]}"; B="${workers[1]}"
+[ "${#workers[@]}" = 3 ] || die "expected 3 workers, got ${#workers[@]}"
+# A and A2 are the trusted pool (two nodes, so a per-node DaemonSet pin is observable); B is the decoy
+A="${workers[0]}"; A2="${workers[1]}"; B="${workers[2]}"
 # shellcheck disable=SC2086
-K label node "$A" "krateo.io/trusted-tenant=$tns" $WORKER_A_LABELS >/dev/null
-K taint node "$A" "krateo.io/trusted-tenant=$tns:NoSchedule" >/dev/null
+for n in "$A" "$A2"; do
+  K label node "$n" "krateo.io/trusted-tenant=$tns" $WORKER_A_LABELS >/dev/null
+  K taint node "$n" "krateo.io/trusted-tenant=$tns:NoSchedule" >/dev/null
+done
 K label node "$B" "krateo.io/trusted-tenant=$decoy" >/dev/null   # same-shaped decoy: only the VALUE differs from the trusted pool's
-echo "worker A (trusted pool): $A  labels: krateo.io/trusted-tenant=$tns $WORKER_A_LABELS"
+echo "workers A, A2 (trusted pool): $A $A2  labels: krateo.io/trusted-tenant=$tns $WORKER_A_LABELS"
 echo "worker B (decoy):        $B  labels: krateo.io/trusted-tenant=$decoy"
 
 echo "STEP 2: designate the tenant and install the tenant-placement policies"
@@ -128,6 +132,17 @@ sel="$(K -n "$tns" run mover --image=registry.k8s.io/pause:3.10 --dry-run=server
 echo "nodeSelector after admission (asked for $B): $sel"
 [ "$sel" = "{\"krateo.io/trusted-tenant\":\"$tns\"}" ] || die "the pod's nodeSelector was not overwritten to the pool: [$sel]"
 pass "a trusted tenant's pod asking for node $B gets nodeSelector overwritten to exactly {krateo.io/trusted-tenant: $tns}"
+# (5) affinity: only the REQUIRED node affinity survives (it can only narrow the pool: the scheduler needs the nodeSelector AND it),
+# so a DaemonSet pod keeps its per-node matchFields pin; preferred node affinity and pod (anti-)affinity are dropped.
+affov='{"spec":{"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchFields":[{"key":"metadata.name","operator":"In","values":["'"$A2"'"]}]}]},"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":1,"preference":{"matchExpressions":[{"key":"x","operator":"Exists"}]}}]},"podAntiAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":[{"topologyKey":"kubernetes.io/hostname","labelSelector":{"matchLabels":{"a":"b"}}}]}}}}'
+aff="$(K -n "$tns" run affin --image=registry.k8s.io/pause:3.10 --dry-run=server -o json --overrides="$affov" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["spec"].get("affinity"),sort_keys=True,separators=(",",":")))')"
+echo "affinity after admission: $aff"
+[ "$aff" = '{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchFields":[{"key":"metadata.name","operator":"In","values":["'"$A2"'"]}]}]}}}' ] || die "the required node-affinity term was not kept alone: [$aff]"
+pass "a trusted tenant's pod keeps its required per-node affinity (matchFields metadata.name) and loses preferred node affinity and pod anti-affinity"
+affov2='{"spec":{"affinity":{"nodeAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":1,"preference":{"matchExpressions":[{"key":"x","operator":"Exists"}]}}]}}}}'
+aff2="$(K -n "$tns" run affin2 --image=registry.k8s.io/pause:3.10 --dry-run=server -o json --overrides="$affov2" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["spec"].get("affinity")))')"
+[ "$aff2" = null ] || die "preferred-only affinity was not removed: [$aff2]"
+pass "a trusted tenant's pod with only preferred affinity has its affinity removed"
 
 echo "STEP 4: install both vclusters (vcluster 0.36.0)"
 # the render gate's stand-in default StorageClass (no provisioner) is only needed by the renders above; kind's own `standard` provisions volumes
@@ -155,25 +170,29 @@ for i in $(seq 1 60); do CT get ns >/dev/null 2>&1 && CN get ns >/dev/null 2>&1 
 CT get ns >/dev/null 2>&1 || die "trusted child API did not answer"
 CN get ns >/dev/null 2>&1 || die "normal child API did not answer"
 pass "both children are up and answer"
-[ "$(K -n "$tns" get pod "$tname-0" -o jsonpath='{.spec.nodeName}')" = "$A" ] || die "trusted control plane is not on worker A"
-pass "the trusted child's control-plane pod runs on worker A ($A), pinned by the host policy"
+cpn="$(K -n "$tns" get pod "$tname-0" -o jsonpath='{.spec.nodeName}')"
+[ "$cpn" = "$A" ] || [ "$cpn" = "$A2" ] || die "trusted control plane is on $cpn, not on a pool worker"
+pass "the trusted child's control-plane pod runs on a pool worker ($cpn), pinned by the host policy"
 
 echo "STEP 5: nodes seen inside the TRUSTED child"
 got=""
-for i in $(seq 1 60); do got="$(CT get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | sort | tr '\n' ' ')"; [ "$got" = "$A " ] && break; sleep 3; done
+for i in $(seq 1 60); do got="$(CT get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | sort | tr '\n' ' ')"; [ "$got" = "$A $A2 " ] && break; sleep 3; done
 echo "trusted child nodes: [$got]"
-[ "$got" = "$A " ] || die "trusted child must list EXACTLY worker A ($A), got [$got]"
-pass "trusted child lists exactly worker A: [$got]"
+[ "$got" = "$A $A2 " ] || die "trusted child must list EXACTLY the pool workers ($A $A2), got [$got]"
+pass "trusted child lists exactly the two pool workers: [$got]"
 for n in $got; do [ "$n" != "$B" ] || die "decoy node $B visible in trusted child"; done
 pass "decoy worker B ($B, label krateo.io/trusted-tenant=$decoy) is absent from the trusted child"
 if CT get nodes -l "krateo.io/trusted-tenant=$decoy" -o name | grep -q .; then die "a node labelled $decoy is visible in the trusted child"; fi
 pass "no node labelled krateo.io/trusted-tenant=$decoy is visible in the trusted child"
 echo "trusted child node labels: $(CT get node "$A" -o jsonpath='{.metadata.labels}')"
+echo "trusted child node taints: $(CT get nodes -o jsonpath='{range .items[*]}{.metadata.name}={.spec.taints}{"\n"}{end}')"
 for kv in "krateo.io/trusted-tenant=$tns" $WORKER_A_LABELS; do
   k="${kv%%=*}"; v="${kv#*=}"
-  got_v="$(CT get node "$A" -o json | lbl "$k")"
-  [ "$got_v" = "$v" ] || die "label $k on $A in the trusted child is '$got_v', want '$v'"
-  pass "label $kv reached the trusted child on $A"
+  for n in "$A" "$A2"; do
+    got_v="$(CT get node "$n" -o json | lbl "$k")"
+    [ "$got_v" = "$v" ] || die "label $k on $n in the trusted child is '$got_v', want '$v'"
+  done
+  pass "label $kv reached the trusted child on both pool workers"
 done
 
 echo "STEP 6: nodes seen inside the NORMAL child"
@@ -198,8 +217,8 @@ for kv in "krateo.io/trusted-tenant" $WORKER_A_LABELS; do
   case "$nlabels" in *"\"$k\""*) die "label key $k is visible on a node in the normal child";; esac
   pass "label key $k is NOT visible on any node in the normal child"
 done
-for n in $nn; do [ "$n" != "$A" ] || die "worker A ($A, the trusted pool) is visible in the normal child"; done   # exact match: "$A" is a prefix of "$B"
-pass "the trusted pool's worker A ($A) is not among the normal child's nodes"
+for n in $nn; do { [ "$n" != "$A" ] && [ "$n" != "$A2" ]; } || die "a trusted pool worker ($n) is visible in the normal child"; done   # exact match: "$A" is a prefix of "$B"
+pass "the trusted pool's workers ($A, $A2) are not among the normal child's nodes"
 
 echo "STEP 7: privileged pod, TRUSTED child"
 priv() { cat <<YAML
@@ -220,8 +239,8 @@ hp="$(K -n "$tns" get pods -l "vcluster.loft.sh/managed-by=$tname" -o json | pyt
 for p in json.load(sys.stdin)["items"]:
     if p["metadata"]["name"].startswith("privpod-x-default"): print(p["spec"].get("nodeName"), p["spec"]["containers"][0]["securityContext"].get("privileged"))')"
 echo "host pod (node privileged): $hp"
-[ "$hp" = "$A True" ] || die "the privileged host pod is not privileged on worker A: [$hp]"
-pass "the privileged pod runs on worker A on the host (node=$A privileged=True)"
+{ [ "$hp" = "$A True" ] || [ "$hp" = "$A2 True" ]; } || die "the privileged host pod is not privileged on a pool worker: [$hp]"
+pass "the privileged pod runs on a pool worker on the host ($hp)"
 
 echo "STEP 8: privileged pod, NORMAL child"
 # the child's apiserver enforces the baseline floor (policies.podSecurityStandard) at admission
@@ -256,11 +275,116 @@ YAML
 as="system:serviceaccount:lister-ns:lister"
 ln="$(CT --as "$as" get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort | tr '\n' ' ')"
 echo "lister sees: [$ln]"
-[ "$ln" = "$A " ] || die "the namespaced lister ServiceAccount (not cluster-admin) must list exactly worker A, got [$ln]"
-pass "a non-root namespaced ServiceAccount ($as) lists exactly worker A"
+[ "$ln" = "$A $A2 " ] || die "the namespaced lister ServiceAccount (not cluster-admin) must list exactly the pool workers, got [$ln]"
+pass "a non-root namespaced ServiceAccount ($as) lists exactly the pool workers"
 [ "$(CT --as "$as" auth can-i create pods -A)" = "no" ] || die "the lister is not unprivileged"
 pass "the lister is non-root (cannot create pods)"
 
+
+echo "STEP 10: a DaemonSet in the TRUSTED child (the child's controller must see no pool taint, the host must still enforce the pool)"
+POOLTOL_JSON='{"key":"krateo.io/trusted-tenant","operator":"Equal","value":"'"$tns"'","effect":"NoSchedule"}'
+# the child's node view carries no krateo.io/trusted-tenant taint, while the host node does
+for n in "$A" "$A2"; do
+  CT get node "$n" -o json | python3 -I -c 'import json,sys; t=json.load(sys.stdin)["spec"].get("taints") or []; sys.exit(1 if any(x.get("key")=="krateo.io/trusted-tenant" for x in t) else 0)' \
+    || die "the child still sees the pool taint on $n: $(CT get node "$n" -o jsonpath='{.spec.taints}')"
+  K get node "$n" -o json | python3 -I -c 'import json,sys; t=json.load(sys.stdin)["spec"].get("taints") or []; sys.exit(0 if any(x.get("key")=="krateo.io/trusted-tenant" and x.get("effect")=="NoSchedule" for x in t) else 1)' \
+    || die "control: the host node $n lost its pool taint"
+done
+pass "the child's node view shows no krateo.io/trusted-tenant taint on either pool node, while both host nodes still carry it"
+ds_yaml() { cat <<YAML
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: $1, namespace: default}
+spec:
+  selector: {matchLabels: {app: $1}}
+  template:
+    metadata: {labels: {app: $1}}
+    spec:
+      containers: [{name: c, image: "registry.k8s.io/pause:3.10"}]
+YAML
+}
+ds_status() { CT -n default get ds "$1" -o jsonpath='{.status.desiredNumberScheduled}/{.status.numberReady}' 2>/dev/null || true; }
+ds_yaml ds | CT apply -f - >/dev/null
+got=""; for i in $(seq 1 90); do got="$(ds_status ds)"; [ "$got" = "2/2" ] && break; sleep 4; done
+echo "DaemonSet ds in the trusted child: desired/ready = [$got]"
+[ "$got" = "2/2" ] || die "DaemonSet ds: want DESIRED 2 and READY 2 in the trusted child, got [$got]"
+pass "DaemonSet in the trusted child: DESIRED == 2 and READY == 2 ($got)"
+# each child pod: the node its affinity names == the node the child reports == the node the HOST pod runs on; the host pod carries the pool toleration once
+CT -n default get pods -l app=ds -o json > "$work/dspods.json"
+python3 -I - "$work/dspods.json" > "$work/dspods.tsv" <<'PY'
+import json, sys
+for p in json.load(open(sys.argv[1]))["items"]:
+    terms = p["spec"]["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+    want = terms[0]["matchFields"][0]["values"][0]
+    print(p["metadata"]["name"], want, p["spec"].get("nodeName", ""))
+PY
+cat "$work/dspods.tsv"
+[ "$(wc -l < "$work/dspods.tsv" | tr -d ' ')" = 2 ] || die "expected exactly 2 DaemonSet pods in the child"
+seen=""
+while read -r cname want childnode; do
+  hpod="$cname-x-default-x-$tname"
+  hnode="$(K -n "$tns" get pod "$hpod" -o jsonpath='{.spec.nodeName}')"
+  [ "$childnode" = "$want" ] || die "child pod $cname: affinity names $want but the child reports node $childnode"
+  [ "$hnode" = "$want" ] || die "child pod $cname is meant for $want but the host pod $hpod runs on [$hnode]"
+  ntol="$(K -n "$tns" get pod "$hpod" -o json | python3 -I -c 'import json,sys
+p=json.load(open("/dev/stdin")); want=json.loads(sys.argv[1])
+print(sum(1 for t in p["spec"].get("tolerations",[]) if all(t.get(k)==want[k] for k in want)))' "$POOLTOL_JSON")"
+  [ "$ntol" = 1 ] || die "host pod $hpod carries the pool toleration $ntol times, want exactly once"
+  seen="$seen $hnode"
+done < "$work/dspods.tsv"
+for n in "$A" "$A2"; do case " $seen " in *" $n "*) ;; *) die "no DaemonSet pod ran on $n (saw:$seen)";; esac; done
+pass "each DaemonSet pod runs on the node its child pod was meant for ($seen ), and its host pod carries the pool toleration exactly once"
+# a plain workload in the trusted child lands only on the pool
+CT apply -f - >/dev/null <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: plain-dep, namespace: default}
+spec:
+  replicas: 6
+  selector: {matchLabels: {app: plain-dep}}
+  template:
+    metadata: {labels: {app: plain-dep}}
+    spec:
+      containers: [{name: c, image: "registry.k8s.io/pause:3.10"}]
+YAML
+CT -n default rollout status deploy/plain-dep --timeout=240s >/dev/null || die "plain Deployment in the trusted child did not roll out"
+nodes_of="$(CT -n default get pods -l app=plain-dep -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort | uniq -c | tr '\n' ' ')"
+echo "plain pods by node (child view): $nodes_of"
+for n in $(CT -n default get pods -l app=plain-dep -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}'); do
+  { [ "$n" = "$A" ] || [ "$n" = "$A2" ]; } || die "a plain pod landed on $n, outside the pool"
+done
+hostplain="$(K -n "$tns" get pods -l vcluster.loft.sh/managed-by="$tname" -o json | python3 -I -c 'import json,sys
+print(" ".join(sorted({p["spec"].get("nodeName","") for p in json.load(sys.stdin)["items"] if p["metadata"]["name"].startswith("plain-dep-")})))')"
+echo "plain pods on the host run on: [$hostplain]"
+for n in $hostplain; do { [ "$n" = "$A" ] || [ "$n" = "$A2" ]; } || die "a plain host pod runs on $n, outside the pool"; done
+pass "6 plain pods in the trusted child run only on the pool nodes (host: $hostplain)"
+
+echo "STEP 10b: planted control, the same DaemonSet with enforceTolerations disabled gets DESIRED 0"
+python3 -I - "$work/tvalues.yaml" "$work/tvalues-control.yaml" <<'PY'
+import sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+pods = v["sync"]["toHost"]["pods"]
+assert pods.pop("enforceTolerations") == ["krateo.io/trusted-tenant=tenant-trusted:NoSchedule"], "the rendered values do not carry the enforced toleration"
+yaml.safe_dump(v, open(sys.argv[2], "w"))
+PY
+H upgrade "$tname" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$tns" -f "$work/tvalues-control.yaml" --wait --timeout 8m >/dev/null || die "control: vcluster upgrade without enforceTolerations failed"
+K -n "$tns" wait --for=condition=Ready "pod/$tname-0" --timeout=300s >/dev/null || die "control: vcluster pod not ready after the upgrade"
+for i in $(seq 1 60); do CT get ns >/dev/null 2>&1 && break; sleep 3; done
+CT get ns >/dev/null 2>&1 || die "control: trusted child API did not answer after the upgrade"
+sawtaint=""
+for i in $(seq 1 60); do
+  CT get node "$A" -o json | python3 -I -c 'import json,sys; t=json.load(sys.stdin)["spec"].get("taints") or []; sys.exit(0 if any(x.get("key")=="krateo.io/trusted-tenant" for x in t) else 1)' && { sawtaint=1; break; }
+  sleep 3
+done
+[ -n "$sawtaint" ] || die "control: without enforceTolerations the child still does not see the pool taint"
+pass "control: without enforceTolerations the child sees the pool taint on its nodes"
+CT -n default delete ds ds --ignore-not-found >/dev/null
+ds_yaml ds-control | CT apply -f - >/dev/null
+got=""; for i in $(seq 1 60); do got="$(ds_status ds-control)"; case "$got" in 0/*) break;; esac; sleep 3; done
+sleep 20; got="$(ds_status ds-control)"
+echo "DaemonSet ds-control with enforceTolerations disabled: desired/ready = [$got]"
+[ "$got" = "0/0" ] || [ "$got" = "0/" ] || die "control: without enforceTolerations the DaemonSet should have DESIRED 0, got [$got]"
+pass "control: the same DaemonSet with enforceTolerations disabled has DESIRED 0 ($got), which the enforced toleration fixes"
 
 echo "STEP 6: the guard sees only tenant-originated pods (one case per arm of the tenant test, and the planted control)"
 # The guard's tenant test has three arms; each case below makes exactly ONE arm true and the other two false:

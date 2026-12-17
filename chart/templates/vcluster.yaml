@@ -1023,6 +1023,23 @@ adminTokenSecret:
 {{-   $_ := set $fromHost "nodes" (dict "enabled" true "clearImageStatus" true "selector" (dict "all" false "labels" (dict "krateo.io/trusted-tenant" .Release.Namespace))) -}}
 {{-   $_ := set $sync "fromHost" $fromHost -}}
 {{-   $_ := set $spec "sync" $sync -}}
+{{/* The pool's taint krateo.io/trusted-tenant=<namespace>:NoSchedule is copied onto those real nodes, so the CHILD's
+     DaemonSet controller (which skips a node whose NoSchedule taint the DaemonSet does not tolerate) would give every
+     DaemonSet in the child, OpenStack's neutron agent and openvswitch, monitoring, anything, DESIRED 0. vcluster
+     0.36 (v0.36.0 and v0.36.4, pkg/controllers/resources/nodes/translate.go filterOutTaintsMatchingTolerations)
+     leaves out of a synced node's taints every taint an enforced toleration matches, and
+     (pkg/controllers/resources/pods/translate/translator.go) appends each enforced toleration to every pod it
+     syncs to the host. So one setting does both halves: the child no longer sees the pool taint, and every child
+     pod still reaches the host carrying the pool toleration, where the pin policy fixes its nodeSelector to the
+     pool and the guard refuses any other pool's toleration. Placement stays decided on the host; the child's view of
+     a taint is not an input to either policy. The value is the tenant's own namespace, exactly the toleration the
+     pin policy adds (tenant-placement), so the two never differ. Same gate as the node sync: only a proven trusted
+     tenant. The Vcluster spec changes, so a trusted child's control plane rolls once. */}}
+{{-   $toHost := $sync.toHost | default dict -}}
+{{-   $toHostPods := $toHost.pods | default dict -}}
+{{-   $_ := set $toHostPods "enforceTolerations" (list (printf "krateo.io/trusted-tenant=%s:NoSchedule" .Release.Namespace)) -}}
+{{-   $_ := set $toHost "pods" $toHostPods -}}
+{{-   $_ := set $sync "toHost" $toHost -}}
 {{- end -}}
 apiVersion: composition.krateo.io/v0-36-0
 kind: Vcluster

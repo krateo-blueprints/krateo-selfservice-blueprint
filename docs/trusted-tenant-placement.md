@@ -44,8 +44,11 @@ Every path across it, and what closes it:
 
 1. **The trusted tenant's pods leaving its pool** (a host-level pod landing on a shared node).
    *Closed by a mutating admission policy* on pods in the trusted host namespace. It overwrites
-   `nodeSelector` with `krateo.io/trusted-tenant=<ns>` and strips any `affinity` that could
-   widen placement, so a pod can only run on the tenant's own pool, whatever the child wrote.
+   `nodeSelector` with `krateo.io/trusted-tenant=<ns>` and reduces `affinity` to the *required* node
+   affinity (a required term is ANDed with the nodeSelector, so it can only narrow the pool; a
+   DaemonSet pod's per-node `matchFields metadata.name` pin is one), dropping preferred node
+   affinity and pod (anti-)affinity, so a pod can only run on the tenant's own pool, whatever the
+   child wrote.
    A *validating* policy then rejects any pod in that namespace whose final `nodeSelector` is
    not exactly that. The pair is belt and braces: if the mutation were ever skipped, the pod is
    refused rather than placed.
@@ -123,8 +126,9 @@ The render requires **all three**:
 
 Only then does it set the Vcluster's `podSecurityStandard` to `privileged` and sync the pool's
 real nodes (selected by the label `krateo.io/trusted-tenant=<namespace>`) into the child. The
-chart sets no toleration: the pool's toleration is added on the host by the `krateo-trusted-tenant-pin`
-policy. Otherwise the child stays at the
+chart also sets `sync.toHost.pods.enforceTolerations` to the pool toleration (see *Child
+DaemonSets* below); the pool's toleration is added on the host by the `krateo-trusted-tenant-pin`
+policy as well, and the two are the same toleration. Otherwise the child stays at the
 `baseline` floor (fail closed). Checking the policies matters most: without that check, a
 cluster where the platform chart was never installed would see a designation and a labelled
 node and grant `privileged` with **no boundary at all**.
@@ -370,40 +374,38 @@ The trusted-tenant placement run measures it: the synced nodes' labels and taint
 `status.desiredNumberScheduled`.
 
 
-## Composition tolerations (Openstack)
+## Child DaemonSets: the pool taint is hidden from the child, enforced on the host
 
-A composition whose blueprint renders pods takes their tolerations from its spec. For the Openstack umbrella,
-`spec.tolerations` is merged into every component, and `spec.componentValues.<c>.tolerations` replaces that list for
-component `<c>`. On a trusted tenant's pool the pods need `krateo.io/trusted-tenant=<namespace>:NoSchedule` tolerated, or a
-DaemonSet desires 0 pods. Two more policies in the `tenant-placement` chart keep these lists to the tenant's own pool, keyed on the
-same `tenant-trust` ConfigMap as the pod policies:
+The pool's nodes carry the taint `krateo.io/trusted-tenant=<namespace>:NoSchedule`, and the child
+sees those real nodes. The child's own DaemonSet controller skips a node whose NoSchedule taint the
+DaemonSet does not tolerate, so every DaemonSet in a trusted child (OpenStack's neutron agent and
+openvswitch, monitoring, anything) got DESIRED 0, and a toleration added to the pods on the host is
+too late: the pods are never created.
 
-| policy | does |
-|---|---|
-| `krateo-trusted-tenant-composition-tolerations` (mutating) | `spec.tolerations` carries the pool toleration exactly once. The match is on key, operator, value and effect: an entry that matches (even with another `tolerationSeconds`) adds nothing, the tenant's other entries are kept. Handles an absent spec, an absent or `null` list, and UPDATE. |
-| `krateo-trusted-tenant-composition-tolerations-guard` (validating) | refuses, in `spec.tolerations` and in every `componentValues.<c>.tolerations`, an entry with operator `Exists` and no key, and a `krateo.io/trusted-tenant` toleration whose value is not this namespace; refuses a `componentValues.<c>.tolerations` without the pool toleration (it would override the umbrella list); re-checks that `spec.tolerations` holds the pool toleration after the mutation. |
+The fix is one vcluster 0.36 setting, `sync.toHost.pods.enforceTolerations:
+["krateo.io/trusted-tenant=<namespace>:NoSchedule"]`, set in `chart/templates/vcluster.yaml` inside
+the same gate as the node sync (only a proven trusted tenant). In vcluster v0.36.0 and v0.36.4 it does
+two things:
 
-They match `composition.krateo.io` `openstacks` at **any version** (`apiVersions: "*"`: the version is the blueprint's chart version and
-moves with every release). The kinds are `compositionTolerations.resources` in the chart values.
+- `pkg/controllers/resources/nodes/translate.go` (`filterOutTaintsMatchingTolerations`) leaves out of
+  every synced node's taints any taint an enforced toleration matches, so the child no longer sees the
+  pool taint and its controllers schedule normally;
+- `pkg/controllers/resources/pods/translate/translator.go` appends each enforced toleration to every
+  pod the syncer writes to the host (skipping an identical one), so the pod still tolerates the pool.
 
-### How an Openstack object reaches these policies
+Nothing about the boundary moves: placement is decided on the host by the pin policy (nodeSelector to
+the pool) and the guard (no other pool's toleration, no blanket toleration), and neither reads the
+child's view of a node's taints. A tenant who is admin in the child can edit taints on its own node
+view; that never reaches the host. The toleration is the same one the pin policy adds, so a host pod
+carries it exactly once.
 
-Only when it is created on the **host**, in a designated tenant's host namespace. A tenant child's Openstack is not: the child installs
-the Openstack component as `registerOnly` (`chart/templates/vcluster.yaml`, child installer components) and its own core-provider
-serves the `Openstack` kind **inside the child's API server**. This chart configures no `sync.toHost.customResources`, so vcluster
-syncs only the pods (and the objects they reference) to the host: the host admission chain sees the child's workload pods, never the
-child's `Openstack` object. Tenants may create only `selfservicekrateoes` on the host (`tenant-onboarding` `tenantRole.compositionResources`).
-So for a child-created Openstack the toleration on the object must come from inside the child (the portal form or the object the
-child admin applies); these policies are the host-side boundary for an Openstack object that exists on the host, and the kind test
-proves them there. What stops another tenant's pool being reached from a child is, as before, the pod guard on the synced pods.
+The pin keeps a pod's required node affinity (see boundary item 1) so that a DaemonSet pod stays on the
+node its child pod was meant for. With the old rule (remove every affinity) a per-node DaemonSet pod
+could land on any pool node.
 
-### Tests
-
-`helm unittest tenant-placement` (rendered policies: scope, params, fail-closed, expression fragments) and
-`hack/kind-composition-tolerations.sh` (workflow `composition-tolerations-kind`): a Kubernetes 1.36 apiserver evaluates the rendered
-policies against a stand-in Openstack CRD with two served versions; the stored object is read back. Cases: mutate (absent, no spec,
-`null`, present once, tenant extra kept, `tolerationSeconds`, another effect, second version, UPDATE, idempotent, undesignated
-namespace untouched); refuse (no-key `Exists`, other tenant's pool, `Exists` on the pool key, componentValues without the pool
-toleration, empty list, widening entry in componentValues, UPDATE); and a planted control (bindings removed: the refused object is
-admitted unmutated). Not covered: a child DaemonSet reaching DESIRED > 0 needs the OpenStack operator and its images; that is checked
-at the point of use by the blueprint owner's networking rerun.
+Changing `enforceTolerations` changes the Vcluster spec, so **each trusted child's control plane is
+rolled once** when this lands. `hack/kind-trusted-tenant-nodes.sh` proves it on a real vcluster with
+a two-node pool: the child's nodes show no pool taint, a DaemonSet has DESIRED 2 / READY 2, every pod
+runs on the node it was meant for and carries the pool toleration once on the host, plain pods land
+only on the pool, and a planted control (the same DaemonSet with `enforceTolerations` removed) has
+DESIRED 0.

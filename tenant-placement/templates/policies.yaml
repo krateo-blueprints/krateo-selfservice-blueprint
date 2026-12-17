@@ -12,8 +12,11 @@ tenant has no rights.
 */}}
 {{- $cm := .Values.trustConfigMap }}
 # Pin: every pod created in a trusted tenant's host namespace goes to that tenant's pool and only
-# there. The nodeSelector is overwritten (not merged) and any affinity is removed, so nothing the
-# tenant wrote can widen placement. The pool's toleration is added, once, so the pods can land on
+# there. The nodeSelector is overwritten (not merged), so nothing the tenant wrote can widen placement.
+# Affinity is reduced to the REQUIRED node affinity: the scheduler needs the nodeSelector AND every
+# required node-affinity term to hold, so a required term can only narrow the pool (a DaemonSet pod's
+# per-node matchFields metadata.name pin is one, and without it a pod meant for node X lands on any
+# pool node). Preferred node affinity and pod (anti-)affinity are dropped, as before. The pool's toleration is added, once, so the pods can land on
 # it: the policy is reinvoked after later mutations, so every patch here must be idempotent.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
@@ -41,7 +44,11 @@ spec:
           [
             JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"krateo.io/trusted-tenant": request.namespace}}
           ]
-          + (has(object.spec.affinity) ? [JSONPatch{op: "remove", path: "/spec/affinity"}] : [])
+          + (has(object.spec.affinity)
+              ? (has(object.spec.affinity.nodeAffinity) && has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution)
+                  ? [JSONPatch{op: "replace", path: "/spec/affinity", value: {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution}}}]
+                  : [JSONPatch{op: "remove", path: "/spec/affinity"}])
+              : [])
           + (has(object.spec.tolerations)
               ? (object.spec.tolerations.exists(t, has(t.key) && t.key == "krateo.io/trusted-tenant" && has(t.value) && t.value == request.namespace)
                   ? []
@@ -59,6 +66,11 @@ spec:
     namespace: {{ $cm.namespace }}
     parameterNotFoundAction: Allow
 ---
+{{- define "tenant-placement.guardRule" -}}
+!(has(x.operator) && x.operator == "Exists" && (!has(x.key) || x.key == ""))
+&& !(has(x.key) && x.key == "krateo.io/trusted-tenant"
+     && (!has(x.value) || x.value != request.namespace))
+{{- end }}
 # Guard: keeps the pool a single tenant's. It reads NO ConfigMap — it constrains only
 # tenant-originated pods, structurally, so it is inert for everything else and needs no designation
 # to be safe. A pod is tenant-originated if ANY of three arms holds:
