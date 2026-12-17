@@ -46,7 +46,7 @@ trap cleanup EXIT
 command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null && command -v jq >/dev/null || { echo "need kind, helm, kubectl and jq"; exit 2; }
 S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
 cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
-bgl() { h upgrade --install break-glass "$S/chart" -n kyverno --wait --set maxDuration=5m --set recordRetention=1h "$@" > "$S/bg.log" 2>&1 || { tail -8 "$S/bg.log"; return 1; }; }
+bgl() { h upgrade --install break-glass "$S/chart" -n kyverno --wait --set maxDuration=5m --set defaultDuration=2m --set recordRetention=1h "$@" > "$S/bg.log" 2>&1 || { tail -8 "$S/bg.log"; return 1; }; }
 diag() { echo "      diag: background controller"; k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=400 2>&1 | grep -iE "break-glass|breakglass|generat|mutat|error" | tail -14 | cut -c1-600 | sed 's/^/      /'
          echo "      diag: cleanup controller"; k -n kyverno logs -l app.kubernetes.io/component=cleanup-controller --tail=200 2>&1 | grep -iE "ttl|break-glass|error" | tail -8 | cut -c1-400 | sed 's/^/      /'; }
 grant() { # grant NAME SUBJECT ROLE DURATION [as-function]: file a grant as admin-a (or the given function)
@@ -94,7 +94,7 @@ kind create cluster --name "$NAME" --kubeconfig "$KC" --image "${KIND_NODE_IMAGE
 h upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace --wait --timeout 8m > "$S/kyverno.log" 2>&1 \
   && pass "Kyverno chart 3.9.2" || { tail -5 "$S/kyverno.log"; fail "Kyverno install"; exit 1; }
 kyverno_ready || exit 1
-bgl && pass "break-glass (working tree), maxDuration 5m, recordRetention 1h" || { fail "break-glass install"; exit 1; }
+bgl && pass "break-glass (working tree), maxDuration 5m, defaultDuration 2m, recordRetention 1h" || { fail "break-glass install"; exit 1; }
 k wait --for=condition=established crd/breakglassgrants.breakglass.krateo.io --timeout=60s >/dev/null && pass "the CRD is established" || fail "the CRD is not established"
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: rbac.authorization.k8s.io/v1
@@ -246,7 +246,7 @@ step "8. Planted control: remove the self-approval check, and its test must fail
 G4=g-control
 grant $G4 "$BOB" cluster-admin 1m >/dev/null
 echo "== the rendered grant policy, the line removed (everything containing 'cannot approve it'):"
-h template break-glass "$S/chart" -n kyverno --show-only templates/grant-guard.yaml --set maxDuration=5m --set recordRetention=1h > "$S/guard.yaml"
+h template break-glass "$S/chart" -n kyverno --show-only templates/grant-guard.yaml --set maxDuration=5m --set defaultDuration=2m --set recordRetention=1h > "$S/guard.yaml"
 grep -n 'cannot approve it' "$S/guard.yaml" | cut -c1-400 | sed 's/^/      /'
 [ "$(grep -c 'cannot approve it' "$S/guard.yaml")" = 1 ] || fail "the self-approval message is not on exactly one line of the render"
 grep -v 'cannot approve it' "$S/guard.yaml" > "$S/guard-without-self-approval.yaml"
