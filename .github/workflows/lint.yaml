@@ -181,6 +181,32 @@ jobs:
           export SCRATCH="$(mktemp -d)"
           bash blueprint-sandbox/hack/kind-l1.sh
 
+  # The break-glass path, live: the chart on a disposable kind cluster that the script creates, checks and deletes itself
+  # (break-glass/hack/kind-test.sh). People are impersonated (--as, --as-group). It proves four eyes (self-approval refused, a second
+  # admin without the step-up group refused, one with it admitted), that only the grant's own group is bound, that the elevated
+  # action works with the group and is forbidden without it, that expiry and revoke remove the binding and the Secret, the CSR
+  # approval policy, the credential namespace's RBAC, and a planted control (the self-approval rule removed makes the test fail).
+  break-glass-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: break-glass live run (hack/kind-test.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash break-glass/hack/kind-test.sh
+
   # The blast radius of the two fail-closed guards, live (blueprint-rollout/hack/kind-scope.sh): Kyverno 3.9.2 on a disposable
   # kind cluster that the script creates, checks and deletes itself. It dumps the generated webhook configurations, scales
   # Kyverno's admission controller to 0 and asserts that out-of-scope writes succeed and in-scope writes are refused (with a
@@ -346,6 +372,7 @@ jobs:
           helm unittest child-platform-status
           helm unittest child-parent-sso
           helm unittest trial-reaper
+          helm unittest break-glass
           helm unittest announcements
 
       # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
@@ -570,6 +597,27 @@ jobs:
           set -euo pipefail
           # The checksum-verified CLI the tenant-onboarding step extracted.
           PATH="$RUNNER_TEMP/kyverno:$PATH" bash blueprint-sandbox/hack/kyverno-test.sh
+      # Authoritative. break-glass: strict lint, a plain render, the kinds it renders, and no binding of a privileged role in it (the
+      # only bindings that carry one are created by the controller from an approved grant), the render's refusal without the gateway's
+      # ServiceAccount name, and a package that carries neither tests/ nor hack/.
+      - name: break-glass helm lint --strict and render
+        run: |
+          set -euo pipefail
+          helm lint --strict break-glass --set pamHop.serviceAccount.name=ci-pam-hop
+          helm template break-glass break-glass --set pamHop.serviceAccount.name=ci-pam-hop > "$RUNNER_TEMP/break-glass.yaml"
+          for kind in CustomResourceDefinition:1 ValidatingAdmissionPolicy:2 ValidatingAdmissionPolicyBinding:2 Deployment:1 ClusterRole:2 ClusterRoleBinding:2 Role:3 RoleBinding:3 Namespace:1; do
+            [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml")" = "${kind##*:}" ] || { echo "::error::break-glass renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
+          done
+          if grep -A3 'roleRef:' "$RUNNER_TEMP/break-glass.yaml" | grep -qE 'name: (cluster-admin|admin|edit)$'; then
+            echo "::error::break-glass binds a privileged role in its own render"; exit 1
+          fi
+          if helm template break-glass break-glass 2> "$RUNNER_TEMP/bg.err" > /dev/null; then echo "::error::break-glass rendered without pamHop.serviceAccount.name"; exit 1; fi
+          grep -q 'pamHop.serviceAccount.name is required' "$RUNNER_TEMP/bg.err"
+          pkg="$(mktemp -d)"
+          helm package break-glass -d "$pkg" > /dev/null
+          if tar tzf "$pkg"/break-glass-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then
+            echo "::error::the packaged break-glass contains tests/, hack/ or ci/"; exit 1
+          fi
       # Authoritative. trial-reaper's tenant-to-user mapping (which session Secrets a teardown
       # deletes, the ledger key) against a fake kubectl; includes the X/Y aliasing case.
       - name: trial-reaper tests

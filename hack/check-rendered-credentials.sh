@@ -20,7 +20,7 @@ declare -A NOT_RENDERABLE=(
   [fixture-invalid-defaults]="missing property 'message'"
 )
 declare -A KUBE_VERSION=([tenant-placement]="1.36.0")
-declare -A VALUES=([chart]="render-values.yaml")
+declare -A VALUES=([chart]="render-values.yaml" [break-glass]="ci/render-values.yaml")
 
 fail=0
 for chartfile in */Chart.yaml; do

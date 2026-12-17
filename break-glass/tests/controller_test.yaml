@@ -1,0 +1,33 @@
+suite: break-glass controller
+templates:
+  - templates/controller.yaml
+set:
+  pamHop: {serviceAccount: {name: gw-pam-hop}}
+tests:
+  - it: runs one non-root replica on a read-only root filesystem
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+      - equal: {path: spec.template.spec.serviceAccountName, value: break-glass-controller}
+
+  - it: is configured from values
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      controller: {intervalSeconds: 3}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: INTERVAL, value: "3"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: CREDENTIALS_NS, value: krateo-pam-credentials}}
+
+  - it: carries the declared scopes and the script
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal: {path: "data[\"scopes.json\"]", value: '[{"clusterRole":"cluster-admin","name":"cluster-admin"},{"clusterRole":"view","name":"view"}]'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: "krateo:pam:"}
+
+  - it: the image is never :latest
+    set:
+      controller: {image: "docker.io/alpine/k8s:latest"}
+    asserts:
+      - failedTemplate: {}

@@ -1,0 +1,82 @@
+suite: break-glass RBAC and the credential namespace
+templates:
+  - templates/rbac.yaml
+  - templates/credentials.yaml
+set:
+  pamHop: {serviceAccount: {name: gw-pam-hop}}
+tests:
+  # credentials.yaml documents: 0 Namespace, 1 Role pam-hop, 2 RoleBinding pam-hop, 3 Role authn, 4 RoleBinding authn,
+  # 5 Role controller, 6 RoleBinding controller.
+  - it: the gateway gets exactly get on secrets in the credential namespace
+    template: templates/credentials.yaml
+    asserts:
+      - hasDocuments: {count: 7}
+      - equal: {path: metadata.name, value: pam-hop-credentials}
+        documentIndex: 1
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], verbs: [get]}]}
+        documentIndex: 1
+      - equal: {path: metadata.namespace, value: krateo-pam-credentials}
+        documentIndex: 1
+
+  - it: the gateway is bound by name and namespace from values
+    template: templates/credentials.yaml
+    set:
+      pamHop: {serviceAccount: {name: x-agp-pam-hop, namespace: gw}}
+    asserts:
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: x-agp-pam-hop, namespace: gw}]}
+        documentIndex: 2
+
+  - it: authn creates and deletes, the controller only deletes
+    template: templates/credentials.yaml
+    asserts:
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], verbs: [create, delete]}]}
+        documentIndex: 3
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: authn, namespace: krateo-system}]}
+        documentIndex: 4
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [secrets], verbs: [delete]}]}
+        documentIndex: 5
+
+  # rbac.yaml documents: 0 ClusterRole grants, 1 CRB grants, 2 ClusterRole controller, 3 CRB controller.
+  - it: the only group the chart binds cluster-wide is the admin group, to the grant verbs, and no User is bound
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
+        documentIndex: 1
+      - equal: {path: roleRef.name, value: krateo-break-glass-grants}
+        documentIndex: 1
+      - equal: {path: "subjects[0].kind", value: ServiceAccount}
+        documentIndex: 3
+
+  - it: admins write grants and their status, never a binding
+    template: templates/rbac.yaml
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [breakglass.krateo.io], resources: [grants], verbs: [create, get, list, watch]}
+            - {apiGroups: [breakglass.krateo.io], resources: [grants/status], verbs: [get, update, patch]}
+        documentIndex: 0
+
+  - it: the controller binds only the declared cluster roles
+    template: templates/rbac.yaml
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [cluster-admin, view], verbs: [bind]}
+        documentIndex: 2
+
+  - it: a Role scope adds a Role in its namespace that binds only that Role
+    template: templates/rbac.yaml
+    set:
+      scopes:
+        - {name: cluster-admin, clusterRole: cluster-admin}
+        - {name: ops, role: {namespace: pay, name: ops-admin}}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal: {path: metadata.namespace, value: pay}
+        documentIndex: 4
+      - contains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [roles], resourceNames: [ops-admin], verbs: [bind]}
+        documentIndex: 4
