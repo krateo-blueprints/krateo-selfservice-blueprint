@@ -217,7 +217,7 @@ pass "STEP 8: consumer pod unchanged, mounted file and host Secret hold the same
 
 echo "=== PART B: a new tenant gets a generated password ==="
 echo "STEP 9: nothing exists any more (no host Secret, no live Vcluster); render again"
-K delete secret "$hostsecret" -n "$ns" >/dev/null
+K delete secret "$hostsecret" -n "$ns" --ignore-not-found >/dev/null
 K delete vcluster.composition.krateo.io "$name" -n "$ns" --wait=false >/dev/null 2>&1 || true
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
 render "$work/newchart" "$work/gen-render.yaml" --is-upgrade --set datastore=sqlite
