@@ -83,7 +83,6 @@ spec:
   instanceName: tenant-a
   childAdmin:
     username: tenant-a
-    password: <redacted>
 EOF
 ```
 
@@ -109,9 +108,10 @@ reference is already `{{ .Release.Namespace }}`.
 
 ### The login
 
-The child portal admin login is always **`admin`** with the password from
-`childAdmin.password` — the portal hardcodes the username and reuses the seeded
-`admin-password` Secret. `childAdmin.username` is retained for records only.
+The child portal admin login is always **`admin`** — the portal hardcodes the username and reuses the
+`admin-password` Secret, which is synced from the host Secret `<instance>-admin-password` that External
+Secrets generates ([child-admin-password](./child-admin-password.md)). No composition holds the password.
+`childAdmin.username` is retained for records only.
 
 With parent SSO on, the CR holds no password. The owner signs in through the parent Keycloak and
 is admin of the child through the instance's group. `admin` remains a break-glass account, and its

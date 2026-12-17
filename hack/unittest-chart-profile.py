@@ -21,6 +21,7 @@ SCHEME = {
     "v1/ConfigMap": {"gvr": {"version": "v1", "resource": "configmaps"}, "namespaced": True},
     "v1/Secret": {"gvr": {"version": "v1", "resource": "secrets"}, "namespaced": True},
     "v1/Namespace": {"gvr": {"version": "v1", "resource": "namespaces"}, "namespaced": False},
+    "apiextensions.k8s.io/v1/CustomResourceDefinition": {"gvr": {"group": "apiextensions.k8s.io", "version": "v1", "resource": "customresourcedefinitions"}, "namespaced": False},
 }
 
 
@@ -30,6 +31,7 @@ PLACEHOLDERS = [
     {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
     {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "placeholder", "namespace": "elsewhere"}},
     {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "placeholder"}},
+    {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": {"name": "placeholder.example.test"}},
 ]
 
 

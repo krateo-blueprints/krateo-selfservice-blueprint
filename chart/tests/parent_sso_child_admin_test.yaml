@@ -10,6 +10,7 @@
 suite: parent SSO on, no child admin password
 templates:
   - templates/vcluster.yaml
+  - templates/child-admin-password.yaml
   - templates/parent-sso.yaml
   - templates/ingress.yaml
   - templates/networkpolicy.yaml

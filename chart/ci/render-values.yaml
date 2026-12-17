@@ -4,7 +4,6 @@
 instanceName: ci-render
 childAdmin:
   username: ci-render
-  password: render-only-not-a-credential
 datastore: etcd
 childKrateo:
   features:

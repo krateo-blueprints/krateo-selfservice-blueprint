@@ -36,7 +36,7 @@ check() { echo "$1: $2"; [ "$2" = ok ] || fail=1; }
 
 # values <name> <agents true|false> <edge true|false>: the child installer values our chart renders.
 values() {
-  local args=(--set instanceName=ci --set childAdmin.username=ci-admin --set childAdmin.password=render-only-placeholder
+  local args=(--set instanceName=ci --set childAdmin.username=ci-admin
     --set childKrateo.ssoFederation.enabled=false)
   [ "$2" = true ] && args+=(--set childKrateo.agents.enabled=true --set childKrateo.agents.llmGatewayUrl=https://gateway.example.test
     --set childKrateo.agents.clientKey=render-only-placeholder)

@@ -27,7 +27,6 @@ spec:
   datastore: etcd
   childAdmin:
     username: tenant-b
-    password: change-me-please
     displayName: Tenant B Admin
   openstackScope: full
   childKrateo:
