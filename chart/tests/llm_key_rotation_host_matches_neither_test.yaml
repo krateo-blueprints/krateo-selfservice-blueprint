@@ -1,6 +1,6 @@
-# LLM key rotation (docs/llm-key-rotation.md): the state is read from the objects the previous render left, the request from the
-# tenant namespace's annotation. Keys are placeholders; the faked cluster is the one in the suite.
-suite: "LLM key rotation: hash Secret present, host Secret missing, on an upgrade: the existing guard fails closed (slot b too)"
+# The key the child holds is accepted through no slot: a render replaces neither.
+# Keys are placeholders; the faked cluster is the one in the suite. (docs/llm-key-rotation.md)
+suite: "LLM key rotation: the host key matches neither hash: the render refuses"
 templates:
   - templates/vcluster.yaml
 release:
@@ -40,9 +40,25 @@ kubernetesProvider:
         creationTimestamp: "2026-11-01T00:00:00Z"
     - apiVersion: v1
       kind: Secret
-      metadata: {name: acme-llm-client-key-b, namespace: krateo-system}
+      metadata: {name: acme-llm-client, namespace: tenant-acme}
+      data: {apiKey: a2V5LXRocmVlLTAxMjM0NTY3ODktMDEyMzQ1Njc4OS0wMTIzNDU2Nzg5LWVm}
+    - apiVersion: v1
+      kind: Secret
+      metadata:
+        name: acme-llm-client-key
+        namespace: krateo-system
+      data: {acme: eyJrZXlIYXNoIjogInNoYTI1Njo5NGU0NmY0OGU4NzU4MTU4YTc1YmZmZjMzNWYyMThjOTliMDUwY2RiYjgzOWIyNjgyZTZjOTJmZDc3MTg3NWRmIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiYWNtZSIsICJwbGFuIjogInRyaWFsIn19}
+    - apiVersion: v1
+      kind: Secret
+      metadata:
+        name: acme-llm-client-key-b
+        namespace: krateo-system
       data: {acme: eyJrZXlIYXNoIjogInNoYTI1NjoxMzBiNWVjNjYxYzRjNzQ3YzI4ZWI2ZGM3ZWJhNjhjNmM0NzM2YmMzNjY4ZjU0ZTkxZmE3MGY1M2QwMjVhNjMzIiwgIm1ldGFkYXRhIjogeyJ0ZW5hbnQiOiAiYWNtZSIsICJwbGFuIjogInRyaWFsIn19}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: acme-llm-client-next, namespace: tenant-acme}
+      data: {apiKey: a2V5LXR3by0wMTIzNDU2Nzg5LTAxMjM0NTY3ODktMDEyMzQ1Njc4OS1jZA==}
 tests:
-  - it: refused
+  - it: fails and names the Secrets
     asserts:
-      - failedTemplate: {errorPattern: 'refusing to generate a new LLM client key'}
+      - failedTemplate: {errorPattern: 'matches neither hash Secret'}

@@ -174,6 +174,26 @@
               "title": "Per-tenant client key",
               "description": "The API key the child presents to the parent broker as the OpenAI Bearer token. Leave empty to have one generated and kept for the life of the tenant. Stored raw only inside the child; the parent keeps only its sha256 hash. Per-deployment setting: honoured only by a standalone install. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) the CR value is ignored and the platform ConfigMap key, else the chart default, applies."
             },
+            "keyRotation": {
+              "type": "object",
+              "title": "Client key rotation",
+              "description": "How often the tenant's client key is replaced and how long the replaced key is still accepted. Standalone installs only. On a platform (krateo-system holds selfservice-platform or tenant-onboarding) it is ignored and the platform keys llm-key-refresh-interval and llm-key-grace-window apply (tenants author this CR).",
+              "additionalProperties": false,
+              "properties": {
+                "refreshInterval": {
+                  "type": "string",
+                  "title": "Refresh interval",
+                  "description": "How often External Secrets generates a new key, e.g. 720h. 0 rotates only on demand. At least one minute otherwise. Default 720h.",
+                  "pattern": "^(0|([0-9]+h)?([0-9]+m)?([0-9]+s)?)$"
+                },
+                "graceWindow": {
+                  "type": "string",
+                  "title": "Grace window",
+                  "description": "How long the replaced key is still accepted by the gateway after the child holds the new one, e.g. 24h. Default 24h.",
+                  "pattern": "^(0|([0-9]+h)?([0-9]+m)?([0-9]+s)?)$"
+                }
+              }
+            },
             "keySecretName": {
               "type": "string",
               "title": "Child key Secret name (deprecated, ignored)",
