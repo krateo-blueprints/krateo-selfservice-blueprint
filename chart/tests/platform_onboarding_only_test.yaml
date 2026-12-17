@@ -51,7 +51,7 @@ kubernetesProvider:
       metadata: {name: tenant-onboarding, namespace: krateo-system}
       data:
         default-llm-plan: "basic"
-    # The tenant's host namespace, carrying a trial duration so the child's tenant-trial ConfigMap
+    # The tenant's host namespace, carrying a trial duration so the host ConfigMap acme-trial-info
     # (which records the resolved plan) renders even with agents off.
     - apiVersion: v1
       kind: Namespace
@@ -77,8 +77,11 @@ tests:
     template: templates/vcluster.yaml
     set:
       childKrateo.agents.enabled: false
-    documentSelector: {path: kind, value: Vcluster}
+    documentSelector: {path: metadata.name, value: acme-trial-info}
     asserts:
-      - matchRegex:
-          path: spec.experimental.deploy.vcluster.manifests
-          pattern: 'name: tenant-trial\n  namespace: krateo-system\ndata:\n  expiresAt: "2026-11-02T00:00:00Z"\n  plan: "basic"'
+      - equal:
+          path: data
+          value: {expiresAt: "2026-11-02T00:00:00Z", plan: "basic"}
+      - equal:
+          path: metadata.namespace
+          value: tenant-acme

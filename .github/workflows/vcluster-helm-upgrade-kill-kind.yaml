@@ -1,0 +1,30 @@
+name: vcluster-helm-upgrade-kill-kind
+
+# Live proof (hack/kind-vcluster-helm-upgrade-kill.sh) of what happens when a child's control-plane pod is killed while vcluster's helm deploy
+# is upgrading the child installer: a real vcluster 0.36.0 on kind, a small stand-in chart with a slow pre-upgrade hook, a control with no
+# kill and a run that deletes the control-plane pod while the release is pending-upgrade. The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "hack/kind-vcluster-helm-upgrade-kill.sh"
+      - ".github/workflows/vcluster-helm-upgrade-kill-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: vcluster helm upgrade killed mid-flight (hack/kind-vcluster-helm-upgrade-kill.sh)
+        run: bash hack/kind-vcluster-helm-upgrade-kill.sh

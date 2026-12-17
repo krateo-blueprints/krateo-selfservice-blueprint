@@ -1,0 +1,38 @@
+name: trial-info-kind
+
+# Live proof that a change of a tenant's trial length or plan does not restart the child's control plane (hack/kind-trial-info.sh): a real
+# vcluster 0.36.0 on kind. One tenant goes from the previous chart (the pull request's base) to this one and then has its trial length and its plan
+# changed: the child's tenant-trial-info follows, and the StatefulSet generation, pod UID, restart count and config hash do not move. A second
+# tenant stays on the previous chart through the same change and MUST restart (the negative control). A real helm install and uninstall of
+# this chart proves the host ConfigMap goes with the release. The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "chart/templates/**"
+      - "chart/ci/**"
+      - "hack/kind-trial-info.sh"
+      - ".github/workflows/trial-info-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Trial length and plan changes on a real vcluster (hack/kind-trial-info.sh)
+        env:
+          OLD_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: bash hack/kind-trial-info.sh
