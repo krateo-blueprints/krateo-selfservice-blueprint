@@ -1,0 +1,17 @@
+suite: break-glass values must agree with each other
+templates:
+  - templates/namespace.yaml
+tests:
+  - it: refuses a default role outside the allowlist
+    set:
+      defaultRole: edit
+    asserts:
+      - failedTemplate:
+          errorMessage: "break-glass: defaultRole \"edit\" is not in allowedRoles"
+
+  - it: refuses a retention that is not longer than the longest grant
+    set:
+      recordRetention: 2h
+    asserts:
+      - failedTemplate:
+          errorMessage: "break-glass: recordRetention must be longer than maxDuration"

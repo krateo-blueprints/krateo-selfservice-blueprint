@@ -1,0 +1,107 @@
+{{- /*
+Who may do what. No ClusterRole is bound to a person or a group by this chart.
+
+1. requesterGroups and approverGroups: a Role in the platform namespace to file (create) and read (get, list, watch) grants and read
+   their Events. Kubernetes cannot restrict `create` by name, and does not need to: the CRD and the policies decide what a grant may say.
+2. approverGroups: patch and update on grants, to set spec.decision. RBAC says WHO MAY TRY; whether a decision is valid (an approver,
+   not the requester, not the subject, stamped by the platform) is the policy's, krateo-break-glass-grant.
+3. Kyverno's controllers (rbac.aggregateToKyverno): ClusterRoles Kyverno aggregates into its own. The background controller binds a
+   ClusterRole it does not hold through `bind` on the allowed roles by name, and nothing else; the cleanup controller deletes the
+   expired binding and the old record.
+*/}}
+{{- $ns := .Values.namespace }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-break-glass-requester
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [breakglass.krateo.io]
+    resources: [breakglassgrants]
+    verbs: [create, get, list, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-break-glass-requester
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-break-glass-requester
+subjects:
+{{- range (concat .Values.requesterGroups .Values.approverGroups | uniq) }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-break-glass-decider
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [breakglass.krateo.io]
+    resources: [breakglassgrants]
+    verbs: [patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-break-glass-decider
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-break-glass-decider
+subjects:
+{{- range .Values.approverGroups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+{{- if .Values.rbac.aggregateToKyverno }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-break-glass-kyverno-background
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  # The generated binding, and the grant it reads and moves to Expired.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterrolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [breakglass.krateo.io]
+    resources: [breakglassgrants]
+    verbs: [get, list, watch, update, patch]
+  # The Events the platform records for each request, approval, rejection and expiry.
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [get, list, watch, create, update, patch]
+  # Bind an allowed role without holding what it grants.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: {{ .Values.allowedRoles | toJson }}
+    verbs: [bind]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-break-glass-kyverno-cleanup
+  labels:
+    rbac.kyverno.io/aggregate-to-cleanup-controller: "true"
+rules:
+  # The TTL label deletes the expired binding and the old record.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterrolebindings]
+    verbs: [get, list, watch, delete]
+  - apiGroups: [breakglass.krateo.io]
+    resources: [breakglassgrants]
+    verbs: [get, list, watch, delete]
+{{- end }}

@@ -1,0 +1,103 @@
+suite: break-glass CRD
+templates:
+  - templates/crd.yaml
+tests:
+  - it: renders one namespaced CRD, v1alpha1, with no status subresource
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: CustomResourceDefinition
+      - equal:
+          path: metadata.name
+          value: breakglassgrants.breakglass.krateo.io
+      - equal:
+          path: spec.scope
+          value: Namespaced
+      - equal:
+          path: spec.versions[0].name
+          value: v1alpha1
+      - notExists:
+          path: spec.versions[0].subresources
+
+  - it: the spec carries the subject, the reason, the duration, the role and the decision
+    asserts:
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.required
+          value: [subject, reason]
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.reason.minLength
+          value: 20
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.decision.default
+          value: Pending
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.decision.enum
+          value: [Pending, Approved, Rejected]
+
+  - it: the duration defaults to 2h and the CRD refuses a longer one
+    asserts:
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.default
+          value: 2h
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.x-kubernetes-validations[0].rule
+          value: "duration(self) <= duration('2h')"
+
+  - it: the role defaults to cluster-admin and is an enum of the allowlist (cluster-admin and view)
+    asserts:
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.role.default
+          value: cluster-admin
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.role.enum
+          value: [cluster-admin, view]
+
+  - it: values drive the max duration, the reason length and the role allowlist
+    set:
+      maxDuration: 30m
+      defaultDuration: 15m
+      recordRetention: 2h
+      minReasonLength: 40
+      allowedRoles: [view]
+      defaultRole: view
+    asserts:
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.x-kubernetes-validations[0].rule
+          value: "duration(self) <= duration('30m')"
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.duration.default
+          value: 15m
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.reason.minLength
+          value: 40
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.role.enum
+          value: [view]
+
+  - it: nothing but spec.decision changes, and a decision is final
+    asserts:
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].message
+          value: only spec.decision may change
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[1].rule
+          value: "oldSelf.decision == 'Pending' || self.decision == oldSelf.decision"
+
+  - it: the subject is a person, never a system identity
+    asserts:
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.subject.x-kubernetes-validations[0].rule
+          value: "!self.startsWith('system:')"
+
+  - it: the status holds the phase, the approver and the times
+    asserts:
+      - equal:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.phase.enum
+          value: [Pending, Active, Rejected, Expired]
+      - exists:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.approvedBy
+      - exists:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.approvedAt
+      - exists:
+          path: spec.versions[0].schema.openAPIV3Schema.properties.status.properties.expiresAt

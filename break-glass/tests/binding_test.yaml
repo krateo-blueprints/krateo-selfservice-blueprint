@@ -1,0 +1,102 @@
+suite: break-glass binding guard and generator
+templates:
+  - templates/binding-guard.yaml
+  - templates/binding-policy.yaml
+  - templates/expire-policy.yaml
+tests:
+  - it: the guard refuses everyone but Kyverno's two controllers, for create, update and delete
+    template: templates/binding-guard.yaml
+    asserts:
+      - isKind:
+          of: ValidatingPolicy
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [rbac.authorization.k8s.io]
+              apiVersions: [v1]
+              operations: [CREATE, UPDATE, DELETE]
+              resources: [clusterrolebindings]
+      - equal:
+          path: spec.variables[?(@.name == "isPlatform")].expression
+          value: request.userInfo.username in ["system:serviceaccount:kyverno:kyverno-background-controller", "system:serviceaccount:kyverno:kyverno-cleanup-controller"]
+      - equal:
+          path: spec.validations[0].expression
+          value: "variables.isPlatform || !(variables.protectedNew || variables.protectedOld)"
+
+  - it: the guard's scope is the name prefix or the grant label, on the new or the old object, and the same predicate scopes the webhook
+    template: templates/binding-guard.yaml
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: 'object\.metadata\.name\.startsWith\("break-glass-"\)'
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: 'oldObject\.metadata\.\?labels\[\?"breakglass\.krateo\.io/grant"\]\.hasValue\(\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "protectedNew")].expression
+          pattern: 'breakglass\.krateo\.io/grant'
+
+  - it: even the platform binds only an allowed role to one User
+    template: templates/binding-guard.yaml
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "shapeOk")].expression
+          pattern: 'object\.roleRef\.name in \["cluster-admin","view"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "shapeOk")].expression
+          pattern: 'size\(object\.subjects\) == 1 && object\.subjects\[0\]\.kind == "User"'
+
+  - it: the generated binding is labelled with the grant, carries the TTL = the duration, and is to the grant's subject and role
+    template: templates/binding-policy.yaml
+    asserts:
+      - isKind:
+          of: GeneratingPolicy
+      - equal:
+          path: spec.evaluation.synchronize.enabled
+          value: false
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].operations
+          value: [UPDATE]
+      - matchRegex:
+          path: spec.variables[?(@.name == "binding")].expression
+          pattern: '"cleanup.kyverno.io/ttl": string\(object\.spec\.duration\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "binding")].expression
+          pattern: '"breakglass.krateo.io/grant": object\.metadata\.name'
+      - matchRegex:
+          path: spec.variables[?(@.name == "binding")].expression
+          pattern: '"name": string\(object\.spec\.role\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "binding")].expression
+          pattern: '"kind": "User", "name": string\(object\.spec\.subject\)'
+
+  - it: generates only for an Active, unexpired grant whose approver is a second person
+    template: templates/binding-policy.yaml
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "is-active")].expression
+          pattern: 'object\.status\.phase == "Active"'
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "not-expired")].expression
+          pattern: 'timestamp\(object\.status\.expiresAt\) > time\.now\(\)'
+      - matchRegex:
+          path: spec.matchConditions[?(@.name == "approver-is-a-second-person")].expression
+          pattern: 'string\(object\.status\.approvedBy\) != .*requested-by.*&& string\(object\.status\.approvedBy\) != string\(object\.spec\.subject\)'
+
+  - it: the expiry moves an Active grant to Expired when its binding is deleted
+    template: templates/expire-policy.yaml
+    asserts:
+      - isKind:
+          of: MutatingPolicy
+      - equal:
+          path: spec.evaluation.mutateExisting.enabled
+          value: true
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].operations
+          value: [DELETE]
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'phase: "Expired"'

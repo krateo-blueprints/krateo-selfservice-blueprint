@@ -1,0 +1,35 @@
+{{- if .Values.portal.enabled }}
+{{- /* BREAK-GLASS GRANTS: the grants of the platform namespace, read as the CALLER (a bare path, so snowplow dials it with the signed-in person's own
+credential), split into the two tables of /break-glass. The read is not continueOnError: a person who may not look must not be told that nothing waits.
+Each grant is rebuilt from the fields the page shows. Sorting is here, on the server: pending oldest first, decided newest first. */}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: break-glass-grants
+  namespace: {{ .Values.namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  api:
+  - name: grants
+    path: /apis/breakglass.krateo.io/v1alpha1/namespaces/{{ .Values.namespace }}/breakglassgrants
+    verb: GET
+    headers:
+    - 'Accept: application/json'
+  filter: |
+    def s: if type == "string" then . else "" end;
+    def row:
+      { name: .metadata.name,
+        subject: (.spec.subject | s),
+        role: (.spec.role | s),
+        duration: (.spec.duration | s),
+        reason: (.spec.reason | s),
+        requester: ((.metadata.annotations["breakglass.krateo.io/requested-by"] // "") | s),
+        phase: ((.status.phase // "Pending") | s),
+        approvedBy: ((.status.approvedBy // "") | s),
+        expiresAt: ((.status.expiresAt // "") | s),
+        createdAt: (.metadata.creationTimestamp | s) };
+    [ (.grants.items // [])[] | row ] as $rows
+    | { pending: ([ $rows[] | select(.phase == "Pending") ] | sort_by(.createdAt, .name)),
+        decided: ([ $rows[] | select(.phase != "Pending") ] | sort_by(.createdAt, .name) | reverse) }
+{{- end }}

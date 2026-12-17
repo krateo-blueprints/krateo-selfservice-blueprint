@@ -1,0 +1,80 @@
+{{- /*
+The grant (README, "How a grant becomes access").
+
+A GeneratingPolicy on BreakGlassGrant. When a grant becomes Active (the decision stamp wrote phase Active, approvedBy, expiresAt in the same
+update that set spec.decision) Kyverno's background controller generates ClusterRoleBinding {{ .Values.bindingPrefix }}<grant> to the grant's
+subject for the grant's role, labelled with the grant and with cleanup.kyverno.io/ttl = the grant's duration. Kyverno's cleanup controller deletes
+the binding when the TTL passes, and krateo-break-glass-expired then moves the grant to Expired.
+
+Everything stamped comes from the grant, itself stamped by krateo-break-glass-decision-stamp; nothing from a requester. The conditions repeat the
+guard's: Active, an expiry still in the future, the approver the decision stamp names, and an approver who is neither the requester nor the subject,
+so a grant that somehow got past the guard still generates nothing. synchronize is OFF: the binding is not recreated when it is deleted (that is
+the expiry), and deleting the record does not revoke an access that has been granted. skipBackgroundRequests is false for the same reason as in
+the sandbox run policy.
+*/}}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: krateo-break-glass-binding
+  annotations:
+    policies.kyverno.io/title: Break-glass binding
+    policies.kyverno.io/description: >-
+      Generates the time-bound ClusterRoleBinding of an approved grant.
+spec:
+  useServerSideApply: true
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: false
+    synchronize:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [breakglass.krateo.io]
+        apiVersions: [v1alpha1]
+        operations: [UPDATE]
+        resources: [breakglassgrants]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.namespace | quote }}
+  matchConditions:
+    - name: is-active
+      expression: >-
+        has(object.status) && has(object.status.phase) && object.status.phase == "Active"
+        && has(object.status.approvedBy) && has(object.status.expiresAt)
+    - name: not-expired
+      expression: >-
+        timestamp(object.status.expiresAt) > time.now()
+    - name: decision-is-stamped
+      expression: >-
+        object.metadata.?annotations[?"breakglass.krateo.io/decided-by"].orValue("") == string(object.status.approvedBy)
+        && object.metadata.?annotations[?"breakglass.krateo.io/decided-value"].orValue("") == "Approved"
+    - name: approver-is-a-second-person
+      expression: >-
+        string(object.status.approvedBy) != object.metadata.?annotations[?"breakglass.krateo.io/requested-by"].orValue("")
+        && string(object.status.approvedBy) != string(object.spec.subject)
+  variables:
+    - name: binding
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("ClusterRoleBinding"),
+            "metadata": dyn({
+              "name": dyn({{ .Values.bindingPrefix | quote }} + object.metadata.name),
+              "labels": dyn({
+                "breakglass.krateo.io/grant": object.metadata.name,
+                "cleanup.kyverno.io/ttl": string(object.spec.duration)
+              }),
+              "annotations": dyn({
+                "breakglass.krateo.io/requested-by": object.metadata.annotations["breakglass.krateo.io/requested-by"],
+                "breakglass.krateo.io/approved-by": string(object.status.approvedBy),
+                "breakglass.krateo.io/expires-at": string(object.status.expiresAt)
+              })
+            }),
+            "roleRef": dyn({"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": string(object.spec.role)}),
+            "subjects": dyn([dyn({"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": string(object.spec.subject)})])
+          }
+        ]
+  generate:
+    - expression: 'generator.Apply("", variables.binding)'

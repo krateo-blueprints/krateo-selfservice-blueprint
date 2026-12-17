@@ -1,0 +1,63 @@
+{{- /*
+The binding guard (README, "Who can bind").
+
+A ClusterRoleBinding is BREAK-GLASS when, before or after the request, its name starts with {{ .Values.bindingPrefix }} or it carries the
+label breakglass.krateo.io/grant. Creating, changing or deleting one is refused to everyone except Kyverno's background controller (which
+generates it from an approved grant) and Kyverno's cleanup controller (the TTL that removes it on expiry). That includes people with
+cluster-admin and the `system:masters` group: admission runs after authorization. Beyond who writes it, a break-glass binding is
+only ever to one of allowedRoles and to exactly one User, so even the platform cannot mint a different grant than the CRD allows.
+Any other ClusterRoleBinding is not evaluated: the webhook's match condition is the protected predicate, so with Kyverno down, writes
+to every other binding still go through and failurePolicy Fail only refuses the protected ones.
+*/}}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-break-glass-binding
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Break-glass binding guard
+    policies.kyverno.io/description: >-
+      Break-glass ClusterRoleBindings are created and deleted by Kyverno's controllers only.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [clusterrolebindings]
+  matchConditions:
+    - name: break-glass-binding
+      expression: >-
+        ({{ include "break-glass.protected" (dict "root" . "obj" "object") }})
+        || ({{ include "break-glass.protected" (dict "root" . "obj" "oldObject") }})
+  variables:
+    - name: isPlatform
+      expression: >-
+        request.userInfo.username in [{{ include "break-glass.bgUser" . | quote }}, {{ include "break-glass.cleanupUser" . | quote }}]
+    - name: protectedNew
+      expression: >-
+        {{ include "break-glass.protected" (dict "root" . "obj" "object") }}
+    - name: protectedOld
+      expression: >-
+        {{ include "break-glass.protected" (dict "root" . "obj" "oldObject") }}
+    # What the platform may write: one allowed role, one User.
+    - name: shapeOk
+      expression: >-
+        request.operation == "DELETE" || (object.roleRef.kind == "ClusterRole" && object.roleRef.name in {{ .Values.allowedRoles | toJson }}
+        && has(object.subjects) && size(object.subjects) == 1 && object.subjects[0].kind == "User")
+  validations:
+    - expression: "variables.isPlatform || !(variables.protectedNew || variables.protectedOld)"
+      message: "break-glass: break-glass ClusterRoleBindings are created and deleted by Kyverno only, from an approved grant."
+    - expression: "variables.shapeOk"
+      message: "break-glass: a break-glass binding is to one allowed role and one User."

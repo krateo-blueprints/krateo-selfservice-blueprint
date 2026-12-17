@@ -1,0 +1,77 @@
+suite: break-glass grant guard and stamps
+templates:
+  - templates/grant-guard.yaml
+tests:
+  - it: renders one ValidatingPolicy on grants, failing closed
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ValidatingPolicy
+      - equal:
+          path: metadata.name
+          value: krateo-break-glass-grant
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [breakglass.krateo.io]
+              apiVersions: [v1alpha1]
+              operations: [CREATE, UPDATE]
+              resources: [breakglassgrants]
+
+  - it: the approver is the authenticated user, never a field of the request
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "user")].expression
+          value: request.userInfo.username
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'variables\.user == variables\.oldRequestedBy'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'object\.spec\.(approver|approvedBy|decidedBy)'
+
+  - it: refuses the requester and the subject approving, with its own message
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'variables\.decision == "Approved" && \(variables\.user == variables\.oldRequestedBy \|\| variables\.user == variables\.subject\) \? \["break-glass: the requester of a grant, or its subject, cannot approve it; a second person decides\."\]'
+
+  - it: only the approver groups decide, never a service account
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "isApprover")].expression
+          pattern: '!variables\.isServiceAccount && variables\.groups\.exists\(g, g in \["admins"\]\)'
+
+  - it: the approver groups come from values
+    set:
+      approverGroups: [sre-leads, security]
+      requesterGroups: [sre]
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "isApprover")].expression
+          pattern: 'g in \["sre-leads","security"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "isRequester")].expression
+          pattern: 'g in \["sre","sre-leads","security"\]'
+
+  - it: only the background controller moves a grant, and only from Active to Expired
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "isPlatform")].expression
+          value: request.userInfo.username == "system:serviceaccount:kyverno:kyverno-background-controller"
+      - matchRegex:
+          path: spec.variables[?(@.name == "platformMoveOk")].expression
+          pattern: 'variables\.oldPhase == "Active" && variables\.phase == "Expired"'
+
+  - it: an approval's expiry is checked to be approvedAt plus the duration
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "approvalStatusOk")].expression
+          pattern: 'timestamp\(variables\.expiresAt\) - timestamp\(variables\.approvedAt\) == duration\(string\(object\.spec\.duration\)\)'

@@ -1,0 +1,114 @@
+{{- /*
+The stamps. Two MutatingPolicies, run by Kyverno's admission controller before the grant policy validates; nothing in a stamp comes
+from the requester.
+
+  krateo-break-glass-request-stamp   CREATE: sets the requester (annotation breakglass.krateo.io/requested-by, the authenticated
+                                     username), the phase Pending, and the Kyverno TTL label of the record.
+  krateo-break-glass-decision-stamp  UPDATE that changes spec.decision: sets who decided (annotations breakglass.krateo.io/decided-by
+                                     and decided-value, the authenticated username and the decision) and the status. An approval
+                                     writes phase Active, approvedBy (the authenticated username), approvedAt and expiresAt
+                                     (approvedAt plus the grant's duration, both from the API server's own clock as Kyverno reads
+                                     it); a rejection writes phase Rejected. This is the identity-lifecycle access-request
+                                     pattern (decided-by stamped from the requesting user), with the status in the same write.
+
+Whatever the client sends in these fields is overwritten, and krateo-break-glass-grant refuses a write whose stamp differs.
+*/}}
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: krateo-break-glass-request-stamp
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Break-glass request stamp
+    policies.kyverno.io/description: >-
+      Stamps a new grant with who filed it, from the authenticated request, and the phase Pending.
+spec:
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [breakglass.krateo.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE]
+        resources: [breakglassgrants]
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              labels: {"cleanup.kyverno.io/ttl": {{ .Values.recordRetention | quote }}},
+              annotations: {"breakglass.krateo.io/requested-by": request.userInfo.username}
+            },
+            status: Object.status{phase: "Pending"}
+          }
+---
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: krateo-break-glass-decision-stamp
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Break-glass decision stamp
+    policies.kyverno.io/description: >-
+      Stamps a decided grant with who decided it, from the authenticated request, and its approval status.
+spec:
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [breakglass.krateo.io]
+        apiVersions: [v1alpha1]
+        operations: [UPDATE]
+        resources: [breakglassgrants]
+  matchConditions:
+    - name: decision-changes
+      expression: >-
+        (has(object.spec.decision) ? object.spec.decision : "Pending") != (has(oldObject.spec.decision) ? oldObject.spec.decision : "Pending")
+  variables:
+    - name: now
+      expression: time.now()
+    - name: window
+      expression: duration(object.spec.duration)
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          object.spec.decision == "Approved"
+          ? Object{
+              metadata: Object.metadata{
+                annotations: {
+                  "breakglass.krateo.io/decided-by": request.userInfo.username,
+                  "breakglass.krateo.io/decided-value": "Approved"
+                }
+              },
+              status: Object.status{
+                phase: "Active",
+                approvedBy: request.userInfo.username,
+                approvedAt: string(variables.now),
+                expiresAt: string(variables.now + variables.window)
+              }
+            }
+          : Object{
+              metadata: Object.metadata{
+                annotations: {
+                  "breakglass.krateo.io/decided-by": request.userInfo.username,
+                  "breakglass.krateo.io/decided-value": string(object.spec.decision)
+                }
+              },
+              status: Object.status{phase: "Rejected"}
+            }
