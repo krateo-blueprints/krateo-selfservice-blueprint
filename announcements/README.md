@@ -4,8 +4,9 @@ Platform singleton, installed once on the parent. Platform admins publish **main
 communications** as `Announcement` objects; users see the ones that apply to them on the portal home page and on the page of the
 service concerned. Published to `oci://ghcr.io/krateo-blueprints/charts/announcements` (private package, not indexed).
 
-The chart ships the CRD, the RBAC, and two RESTActions. It ships no portal page: showing the notices is the portal's job (see
-[What the portal does](#what-the-portal-does)).
+The chart ships the CRD, the RBAC, two RESTActions, and (`portal.enabled`, default true) the admin page "Announcements" with its
+three RESTActions and its RBAC (see [The admin page](#the-admin-page)). Showing the notices on the home and service pages is the
+portal's job (see [What the portal does](#what-the-portal-does)).
 
 ## Scope
 
@@ -117,9 +118,42 @@ The portal references the two RESTActions through its own values key `announceme
 renders the items (severity as the alert style, `title`, `text`, or its own translation for `key` with `params`) and passes the
 `blueprint` extra on a service page.
 
-**Left for the portal: the admin page.** There is no publishing form here. This repository ships no Form widget or write action to
-mirror, and the page needs portal-side support (a Form whose action creates an `Announcement` in the namespace the admin chooses,
-and a page and menu entry for it). Until then an admin publishes with `kubectl apply` or any client that can create the kind.
+## The admin page
+
+Behind `portal.enabled` (default `true`), the chart renders a portal page **Announcements** (`/announcements`, menu group
+Administration) so that platform admins publish, edit and withdraw notices without `kubectl`.
+
+| Object | Kind | What |
+|---|---|---|
+| `page-announcements` | Flex | the page, with the `krateo.io/nav-*` annotations that make its menu entry |
+| `announcements-header` | PageHeader | title and subtitle |
+| `announcements-new` | Button | opens the create Form in a drawer |
+| `announcements-table` | Table | every announcement: severity, title, scope, namespace, blueprint, startsAt, endsAt, active now; row actions **Edit** (drawer) and **Withdraw** (confirmed DELETE) |
+| `announcements-create-form` | Form | severity, title, text, startsAt, endsAt, scope (the whole platform or one tenant), the tenant namespace (listed only for the tenant scope), optional blueprint |
+| `announcements-edit-form` | Form | the same fields, pre-filled, submitted as a merge-patch of `spec` |
+| `announcements-admin-list`, `-form`, `-edit` | RESTAction | the rows, the create form's schema and namespace list, and the one object to edit |
+
+Shapes, and what each mirrors in krateo-platformops: the page Flex and its menu annotations (showback's admin page and the portal page
+charts), the create Form (the portal's `alerts-page` `form.alert-create`: a picker over the namespaces the caller may create in,
+`userAccessFilter` with `verb: create`; the picked namespace written to `metadata.namespace` by `payloadToOverride`; the POST goes
+through snowplow `/call`, whose target namespace is taken from the body), the edit Form (`form.alert-edit`: a merge-patch to the
+target the RESTAction returns), and the Table row actions (the frontend's `Table.example.yaml`: openDrawer with `extras`, and a rest
+action whose `target` is built from the row, here `DELETE` on `announcements/${namespace}/${name}`).
+
+- **Scope** is chosen in the form: platform writes to `platformNamespace`; tenant writes to the namespace picked from the list
+  (namespaces labelled `krateo.io/tenant=true` where the caller may create an Announcement). The blueprint is optional and narrows either.
+- **Withdraw** deletes the object, after a confirmation. **Edit** cannot change the name or namespace (a different scope means a new
+  announcement); an emptied blueprint is sent as `null`, which removes the field.
+- **Who sees it.** The page objects live in the page namespace (`portal.namespace`, default `platformNamespace`) and a namespaced Role
+  `krateo-announcements-page-reader` lets `portal.adminGroups` (default `adminGroups`) `list` flexes (the sidebar's discovery) and `get`
+  the page's widgets and RESTActions **by name**. Nobody else holds it: no tenant, not `system:authenticated`, and `system:*` and `*`
+  are refused at render. The sidebar lists only the page roots a person may `list`, so a tenant has no menu entry and a deep link meets
+  the portal's denied state. The writes are the admin ClusterRole's, unchanged.
+- **Needs** frontend and frontend-crds 1.8.214 or later (the rest-action `target`), recorded in `Chart.yaml`.
+
+Not proven on a cluster with the real portal by this repository's tests: how the widgets render and that snowplow takes the POST
+namespace from `metadata.namespace` (the same assumption `form.alert-create` already relies on). The kind test proves the RBAC; the
+unit tests prove the rendered shapes.
 
 ## Values
 
@@ -130,6 +164,10 @@ and a page and menu entry for it). Until then an admin publishes with `kubectl a
 | `adminGroups` | `[admins]` | who writes everywhere |
 | `tenantCapability.aggregateTo` | `[tenant-reader]` | aggregating roles the tenant read ClusterRole joins |
 | `maxItems` | `50` | most items one RESTAction returns |
+| `portal.enabled` | `true` | render the admin page, its RESTActions and RBAC |
+| `portal.namespace` | `""` | namespace of the page objects; empty means `platformNamespace` |
+| `portal.adminGroups` | `[]` | who may open the page; empty means `adminGroups` |
+| `portal.nav` | Administration, `/announcements`, order 40 | the menu entry |
 
 ## Installing
 
@@ -139,11 +177,13 @@ read needs snowplow's own account to list Announcements cluster-wide, as `child-
 
 ## Tests
 
-- `helm unittest announcements`: the CRD, the RBAC and the RESTActions.
+- `helm unittest announcements`: the CRD, the RBAC, the RESTActions and the admin page (widgets, RESTActions, Role and binding).
 - `tests/filters.sh`: both RESTActions' jq, extracted from the render, against lists built from the current time (active window,
   scope, blueprint selection, order, bound, unreadable times).
 - `hack/kind-live.sh` (workflow `announcements-kind`): on kind, the CRD's refusals (endsAt before startsAt, empty and blank title,
   bad severity and others), what alice, bob, carol and an admin may read and write (impersonated), the home list built from real
   objects, and two planted controls that remove the namespace restriction and must make the cross-tenant check fail.
+  Section 6 adds the admin page: an admin holds every page grant, a tenant and a plain signed-in user get 403 on the widgets and the
+  RESTActions, and a planted control makes the page readable by `system:authenticated`, which must make the tenant check fail.
   `krateo-capability-roles` is not installed there; its aggregating role and per-namespace RoleBinding are created by hand, said so
   in the script.

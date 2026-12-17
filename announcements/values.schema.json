@@ -34,6 +34,26 @@
         }
       }
     },
+    "portal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "default": true},
+        "namespace": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$", "maxLength": 63},
+        "adminGroups": {"type": "array", "items": {"type": "string", "minLength": 1, "not": {"enum": ["*", "system:authenticated", "system:unauthenticated"]}}},
+        "nav": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {"type": "string", "pattern": "^/"},
+            "group": {"type": "string"},
+            "label": {"type": "string"},
+            "icon": {"type": "string"},
+            "order": {"type": "string"}
+          }
+        }
+      }
+    },
     "maxItems": {
       "type": "integer",
       "minimum": 1,
