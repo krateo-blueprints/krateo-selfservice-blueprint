@@ -13,7 +13,10 @@
 # Sections: 1 CRD validation (negatives and positives); 2 who may read what; 3 who may write; 4 the home list as the RESTAction
 # builds it (the real objects through the stage filter, the per-item access check as the caller, the final filter);
 # 5 PLANTED CONTROLS: the namespace restriction is removed (a) from the chart's own read Role and (b) from the tenant binding,
-# and the cross-tenant check must FAIL each time, then the real objects are restored and it must pass again.
+# and the cross-tenant check must FAIL each time, then the real objects are restored and it must pass again;
+# 6 the admin page: an admin may get the page widgets and RESTActions, a tenant and a plain signed-in user get 403, and a PLANTED
+# CONTROL makes the page readable by system:authenticated, which must make the tenant check FAIL, then the real binding is restored.
+# The portal's widget kinds are stand-in CRDs here (the real ones are the frontend's); what is real is the chart's Role and RoleBinding.
 #
 # Needs kind, kubectl, helm, jq, yq. Env: KIND_NODE_IMAGE (optional).
 set -euo pipefail
@@ -67,9 +70,30 @@ spec:
       schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
 Y
 K wait --for=condition=Established crd/restactions.templates.krateo.io --timeout=60s >/dev/null
+# Stand-ins for the portal's widget kinds the admin page ships (the real CRDs are the frontend's), so the page objects apply and the
+# RBAC rules naming them can be asked about.
+for kp in Flex:flexes PageHeader:pageheaders Button:buttons Table:tables Form:forms; do
+  kind="${kp%%:*}"; plural="${kp##*:}"
+  K apply -f - >/dev/null <<Y
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: ${plural}.widgets.templates.krateo.io}
+spec:
+  group: widgets.templates.krateo.io
+  scope: Namespaced
+  names: {kind: ${kind}, listKind: ${kind}List, plural: ${plural}, singular: $(echo "$kind" | tr 'A-Z' 'a-z')}
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+Y
+  K wait --for=condition=Established "crd/${plural}.widgets.templates.krateo.io" --timeout=60s >/dev/null
+done
 K apply -f "$work/chart.yaml" >/dev/null
 K apply -f "$work/all.yaml" >/dev/null
-check "the chart's two RESTActions are accepted" "$(K get restactions -n "$P" -o name | sort | tr '\n' ' ')" "restaction.templates.krateo.io/announcements-home restaction.templates.krateo.io/announcements-service "
+check "the chart's RESTActions are accepted (two public, three for the admin page)" "$(K get restactions -n "$P" -o name | sort | tr '\n' ' ')" "restaction.templates.krateo.io/announcements-admin-edit restaction.templates.krateo.io/announcements-admin-form restaction.templates.krateo.io/announcements-admin-list restaction.templates.krateo.io/announcements-home restaction.templates.krateo.io/announcements-service "
+check "the admin page's widgets are accepted" "$(K get flexes,pageheaders,buttons,tables,forms -n "$P" -o name | sort | tr '\n' ' ')" "button.widgets.templates.krateo.io/announcements-new flex.widgets.templates.krateo.io/page-announcements form.widgets.templates.krateo.io/announcements-create-form form.widgets.templates.krateo.io/announcements-edit-form pageheader.widgets.templates.krateo.io/announcements-header table.widgets.templates.krateo.io/announcements-table "
 K wait --for=condition=Established crd/announcements.selfservice.krateo.io --timeout=60s >/dev/null
 check "no RoleBinding or ClusterRoleBinding names a tenant group or a tenant" \
   "$(yq -o=json 'select(.kind == "ClusterRoleBinding" or .kind == "RoleBinding") | .subjects[].name' "$work/chart.yaml" | jq -s -c 'map(select(. == "tenants" or . == "alice" or . == "bob")) | length')" 0
@@ -219,4 +243,46 @@ K delete -f "$work/planted.yaml" >/dev/null
 K apply -f "$work/chart.yaml" >/dev/null
 cross_tenant >/dev/null && echo "ok   restored (b): the chart's own RBAC is back and the cross-tenant check passes"
 check "after the restore alice still reads the platform namespace and her own" "$(lsnames alice $P | tr ',' '\n' | head -1)/$(lsnames alice tenant-a)" "plat-1/a-1,a-svc"
+echo "== 6. the admin page: readable by the admin groups only"
+page_objs="flexes/page-announcements pageheaders/announcements-header buttons/announcements-new tables/announcements-table forms/announcements-create-form forms/announcements-edit-form"
+page_access() { # <user> -> how many of the 10 page grants the user holds (list flexes, get on 6 widgets and 3 RESTActions)
+  local u="$1" n=0 o
+  [ "$(can "$u" list flexes.widgets.templates.krateo.io -n $P)" = yes ] && n=$((n+1))
+  for o in $page_objs; do [ "$(can "$u" get "${o%%/*}.widgets.templates.krateo.io/${o##*/}" -n $P)" = yes ] && n=$((n+1)); done
+  for o in announcements-admin-list announcements-admin-form announcements-admin-edit; do
+    [ "$(can "$u" get "restactions.templates.krateo.io/$o" -n $P)" = yes ] && n=$((n+1)); done
+  echo "$n"
+}
+check "an admin holds all 10 page grants" "$(page_access root)" 10
+forbidden() { K "$@" 2>&1 | grep -c 'Forbidden' || true; }
+check "an admin gets the page widget and the list RESTAction for real" "$(K get flexes.widgets.templates.krateo.io/page-announcements restactions.templates.krateo.io/announcements-admin-list -n $P $(as root) -o name 2>&1 | wc -l | tr -d ' ')" 2
+check "an admin may create the Announcement the page's Form posts, in a tenant namespace and the platform's" "$(can root create announcements -n tenant-a)/$(can root create announcements -n $P)" yes/yes
+check "the page Role (namespaced) names no Secret and no wildcard" \
+  "$(yq 'select(.kind == "Role" and .metadata.name == "krateo-announcements-page-reader") | .rules[].resources[]' "$work/all.yaml" | grep -c -i -E 'secrets|\*')" 0
+tenant_blocked() { # prints a line per leak and returns 1 when a tenant or a plain signed-in user holds any grant on the page
+  local rc=0 u n
+  for u in alice bob carol; do
+    n="$(page_access $u)"
+    [ "$n" = 0 ] || { echo "PAGE LEAK: $u holds $n of the 10 page grants"; rc=1; }
+  done
+  [ "$(forbidden get flexes.widgets.templates.krateo.io/page-announcements -n $P $(as alice))" = 1 ] || { echo "PAGE LEAK: alice gets page-announcements without a 403"; rc=1; }
+  [ "$(forbidden get restactions.templates.krateo.io/announcements-admin-list -n $P $(as carol))" = 1 ] || { echo "PAGE LEAK: carol gets announcements-admin-list without a 403"; rc=1; }
+  return $rc
+}
+for u in alice bob carol; do check "$u holds none of the page grants" "$(page_access $u)" 0; done
+check "alice gets 403 on the page widget" "$(forbidden get flexes.widgets.templates.krateo.io/page-announcements -n $P $(as alice))" 1
+check "bob gets 403 on the page table" "$(forbidden get tables.widgets.templates.krateo.io/announcements-table -n $P $(as bob))" 1
+check "carol gets 403 on the page's list RESTAction" "$(forbidden get restactions.templates.krateo.io/announcements-admin-list -n $P $(as carol))" 1
+check "a tenant cannot list the page roots (no menu entry)" "$(can alice list flexes.widgets.templates.krateo.io -n $P)" no
+tenant_blocked >/dev/null && echo "ok   baseline: no tenant and no plain signed-in user can open the admin page"
+
+# PLANTED CONTROL: the page's RoleBinding names system:authenticated instead of the admin groups. The tenant check must FAIL.
+K -n "$P" patch rolebinding krateo-announcements-page-reader --type=json \
+  -p '[{"op":"replace","path":"/subjects","value":[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"system:authenticated"}]}]' >/dev/null
+if out="$(tenant_blocked)"; then fail "planted control (page): a page readable by system:authenticated did not break the tenant check"; fi
+echo "$out"; echo "ok   planted control (page): with the page readable by system:authenticated the tenant check FAILS"
+K -n "$P" delete rolebinding krateo-announcements-page-reader >/dev/null
+yq 'select(.kind == "RoleBinding" and .metadata.name == "krateo-announcements-page-reader")' "$work/all.yaml" | K apply -f - >/dev/null
+tenant_blocked >/dev/null && echo "ok   restored (page): the page's own RoleBinding is back and the tenant check passes"
+check "after the restore an admin still holds all 10 page grants" "$(page_access root)" 10
 echo "all checks passed"

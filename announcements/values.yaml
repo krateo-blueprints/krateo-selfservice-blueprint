@@ -21,3 +21,18 @@ tenantCapability:
 
 # The most items one RESTAction returns.
 maxItems: 50
+
+# The admin page "Announcements" (portal widgets, RESTActions and RBAC). Needs the portal's widget CRDs (frontend-crds).
+portal:
+  enabled: true
+  # Namespace of the page objects. Empty: platformNamespace. Admin pages live in the platform namespace and are readable by
+  # `adminGroups` only; a tenant never gets a Role there.
+  namespace: ""
+  # Groups that may open the page. Empty: adminGroups. `system:*` groups and `*` are refused.
+  adminGroups: []
+  nav:
+    path: /announcements
+    group: Administration
+    label: Announcements
+    icon: fa-bullhorn
+    order: "40"
