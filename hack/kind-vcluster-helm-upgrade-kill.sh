@@ -193,7 +193,7 @@ YAML
     pass "kill: history shows the rollback and then the completed upgrade"
     # The recovery path itself must have fired: the restarted syncer's own log names the rollbackOrUninstall branch (deploy.go).
     local synclog; synclog="$(K -n "$ns" logs "$name-0" 2>&1 || true)"   # a variable, not a pipe: grep -q closing the pipe fails the pipeline under pipefail
-    printf '%s\n' "$synclog" | grep -q "rolling back release $rel" || die "kill: INCONCLUSIVE, the restarted syncer's log does not show the rollbackOrUninstall path (rolling back release $rel)"
+    grep -q "rolling back release $rel" <<<"$synclog" || die "kill: INCONCLUSIVE, the restarted syncer's log does not show the rollbackOrUninstall path (rolling back release $rel)"
     pass "kill: the syncer log shows rollbackOrUninstall ran (rolling back release $rel)"
   fi
   H uninstall "$name" -n "$ns" --wait >/dev/null 2>&1 || true
