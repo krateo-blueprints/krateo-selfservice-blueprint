@@ -1,0 +1,33 @@
+{{- /*
+announcements-home: the notices for the portal home page. Platform-wide notices plus the caller's own tenant's, and no
+service-scoped ones (those belong on the service's page: announcements-service).
+
+How the caller's tenant is found without being told: the stage lists Announcements cluster-wide as snowplow's own account and
+keeps only the items the CALLER may get (userAccessFilter, per item, on the item's own namespace). A tenant therefore keeps the
+platform namespace (readerGroups) and its own namespace (the tenant capability) and nothing else; an admin keeps them all.
+No namespace is passed in and no tenant name is derived.
+
+Output and item shape: see README.md. continueOnError: a failed read returns { count: 0, items: [] } and errors under
+announcementsError, so a broken list never breaks the page that embeds it.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: announcements-home
+  namespace: {{ .Values.platformNamespace }}
+spec:
+  api:
+    - name: announcements
+      path: /apis/selfservice.krateo.io/v1alpha1/announcements
+      verb: GET
+      userAccessFilter:
+        verb: get
+        group: selfservice.krateo.io
+        resource: announcements
+        namespaceFrom: .metadata.namespace
+      filter: |
+        {{- include "announcements.stageFilter" . | nindent 8 }}
+      continueOnError: true
+      errorKey: announcementsError
+  filter: |
+    {{- include "announcements.finalFilter" (dict "select" "bp == \"\"" "max" .Values.maxItems "platform" .Values.platformNamespace) | nindent 4 }}

@@ -1,0 +1,63 @@
+suite: the announcements RESTActions
+templates:
+  - templates/restaction-home.yaml
+  - templates/restaction-service.yaml
+release:
+  name: announcements
+  namespace: krateo-system
+tests:
+  - it: renders announcements-home in the platform namespace
+    template: templates/restaction-home.yaml
+    asserts:
+      - isKind: {of: RESTAction}
+      - equal: {path: metadata.name, value: announcements-home}
+      - equal: {path: metadata.namespace, value: krateo-system}
+
+  - it: renders announcements-service in the platform namespace
+    template: templates/restaction-service.yaml
+    asserts:
+      - isKind: {of: RESTAction}
+      - equal: {path: metadata.name, value: announcements-service}
+      - equal: {path: metadata.namespace, value: krateo-system}
+
+  - it: lists Announcements cluster-wide as snowplow and keeps only what the caller may get, in the item's own namespace
+    asserts:
+      - equal: {path: 'spec.api[0].path', value: /apis/selfservice.krateo.io/v1alpha1/announcements}
+      - equal: {path: 'spec.api[0].userAccessFilter.verb', value: get}
+      - equal: {path: 'spec.api[0].userAccessFilter.group', value: selfservice.krateo.io}
+      - equal: {path: 'spec.api[0].userAccessFilter.resource', value: announcements}
+      - equal: {path: 'spec.api[0].userAccessFilter.namespaceFrom', value: .metadata.namespace}
+      - equal: {path: 'spec.api[0].continueOnError', value: true}
+    template: templates/restaction-home.yaml
+
+  - it: the service action never splices the blueprint into a path
+    template: templates/restaction-service.yaml
+    asserts:
+      - notMatchRegex: {path: 'spec.api[0].path', pattern: 'blueprint|\$'}
+      - matchRegex: {path: spec.filter, pattern: 'bp == \$bp'}
+
+  - it: the home action selects only items with no blueprint
+    template: templates/restaction-home.yaml
+    asserts:
+      - matchRegex: {path: spec.filter, pattern: 'select\(bp == ""\)'}
+
+  - it: keeps only items active now, startsAt <= now < endsAt
+    template: templates/restaction-home.yaml
+    asserts:
+      - matchRegex: {path: spec.filter, pattern: '\(\.spec\.startsAt \| ts\) <= \$now and \$now < \(\.spec\.endsAt \| ts\)'}
+
+  - it: takes the bound and the platform namespace from values
+    set:
+      maxItems: 7
+      platformNamespace: ops
+    template: templates/restaction-home.yaml
+    asserts:
+      - matchRegex: {path: spec.filter, pattern: '\.\[:7\]'}
+      - matchRegex: {path: spec.filter, pattern: '\.namespace == "ops"'}
+      - equal: {path: metadata.namespace, value: ops}
+
+  - it: refuses a bound that is not a positive integer
+    set: {maxItems: 0}
+    template: templates/restaction-home.yaml
+    asserts:
+      - failedTemplate: {}

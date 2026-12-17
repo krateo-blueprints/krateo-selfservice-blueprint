@@ -1,0 +1,34 @@
+name: announcements-kind
+
+# Live proof of the announcements chart (announcements/hack/kind-live.sh): on a disposable kind cluster that the script creates and
+# deletes, the real CRD (its CEL rule and schema refuse a bad severity, an empty title and an endsAt before startsAt) and the real
+# RBAC, announcements of each scope, and the API server's own answers to impersonated tenants, a signed-in user and an admin: a
+# tenant reads the platform's and its own announcements and never another tenant's, and no one but an admin writes. Planted controls
+# remove the namespace restriction and the cross-tenant check must fail each time. The RESTAction filters are tested without a cluster
+# in lint (announcements/tests/filters.sh).
+on:
+  pull_request:
+    paths:
+      - "announcements/**"
+      - ".github/workflows/announcements-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Announcements live run (announcements/hack/kind-live.sh)
+        run: bash announcements/hack/kind-live.sh
