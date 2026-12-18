@@ -40,6 +40,18 @@
 {{- $n := list -}}{{- range .Values.scopes -}}{{- $n = append $n .name -}}{{- end -}}
 {{ $n | toJson }}
 {{- end }}
+{{- /*
+The refusal for a missing step-up group. With stepUpAcr set it starts with the machine marker the portal's step-up flow reads in a 403
+(`krateo:step-up-required acr=<acr> capability=<capability>;`, then the text shown to the person), so the portal offers the step-up
+sign-in instead of an ordinary refusal. Empty stepUpAcr: the text alone.
+*/}}
+{{- define "break-glass.stepUpMessage" -}}
+{{- if .root.Values.stepUpAcr -}}
+{{ printf "krateo:step-up-required acr=%s capability=%s; %s" .root.Values.stepUpAcr .capability .text }}
+{{- else -}}
+{{ .text }}
+{{- end -}}
+{{- end }}
 {{- /* The groups that may open the admin page: portal.adminGroups, else the admin group. system:* groups and * are never granted it. */}}
 {{- define "break-glass.portalAdmins" -}}
 {{- $g := .Values.portal.adminGroups | default (list .Values.adminGroup) -}}

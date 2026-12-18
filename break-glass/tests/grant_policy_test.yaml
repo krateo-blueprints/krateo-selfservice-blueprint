@@ -49,7 +49,7 @@ tests:
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "approving needs the step-up group krateo:loa:2: sign in again with the second factor"}
+          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "krateo:step-up-required acr=gold capability=break-glass-approve; approving needs the step-up group krateo:loa:2: sign in again with the second factor"}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
@@ -72,4 +72,33 @@ tests:
       - contains:
           path: spec.variables
           content: {name: hasStepUp, expression: 'variables.groups.exists(g, g == "loa:3")'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: starts the deny step-up refusal with the marker, and keeps the other deny rule free of it
+    asserts:
+      - contains:
+          path: spec.validations
+          content: {expression: '!variables.isDeny || variables.hasStepUp', message: "krateo:step-up-required acr=gold capability=break-glass-deny; denying needs the step-up group krateo:loa:2: sign in again with the second factor"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content: {expression: '!variables.isDeny || (variables.isAdmin && variables.user != variables.requester0)', message: "denying needs the admin group and is not the requester's"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: takes the acr from stepUpAcr
+    set:
+      stepUpAcr: platinum
+    asserts:
+      - contains:
+          path: spec.validations
+          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "krateo:step-up-required acr=platinum capability=break-glass-approve; approving needs the step-up group krateo:loa:2: sign in again with the second factor"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: with stepUpAcr empty the refusal is the plain text
+    set:
+      stepUpAcr: ""
+    asserts:
+      - contains:
+          path: spec.validations
+          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "approving needs the step-up group krateo:loa:2: sign in again with the second factor"}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
