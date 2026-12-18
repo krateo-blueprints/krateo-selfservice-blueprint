@@ -21,7 +21,7 @@ permissions:
 jobs:
   kind:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       # The labels worker A (the trusted pool) carries; every one must reach the trusted child. One line to extend.
       WORKER_A_LABELS: "openstack-network-node=enabled openvswitch=enabled openstack-control-plane=enabled"

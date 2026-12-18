@@ -95,6 +95,19 @@ jobs:
             exit 1
           fi
 
+  # The changelog is assembled BEFORE the tag: CHANGELOG.md carries a "## <tag>" heading and changelog.d/ holds no fragment
+  # (docs/release.md, "Before the tag"). The release is a tag push, so this cannot stop the tag, only the publish; nothing
+  # has been pushed to GHCR yet when it fails. Fix: open and merge the assembly pull request, delete the tag, tag main again.
+  changelog-assembled:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: CHANGELOG.md is assembled for this tag (hack/changelog-assemble.sh --verify-release)
+        run: bash hack/changelog-assemble.sh --verify-release "$GITHUB_REF_NAME"
+
   # The runner image that blueprint-sandbox's Job runs (blueprint-sandbox-runner/). It is built and pushed BEFORE
   # release-oci, whose release image gate refuses any chart that references an image that does not exist yet.
   # The image tag is the release tag, the same string the charts are stamped with, and the chart renders its Job's
@@ -102,7 +115,7 @@ jobs:
   # passed so the image gets exactly that tag and nothing else. component-image-build refuses a tag that is not
   # contained in main.
   image:
-    needs: preflight
+    needs: [preflight, changelog-assembled]
     uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@8057cfba7e08f3cd13063be6c7775b69a44f9b17 # main 2026-12-16
     permissions:
       contents: read
@@ -113,7 +126,7 @@ jobs:
       version: ${{ github.ref_name }}
 
   release-oci:
-    needs: [preflight, image]
+    needs: [preflight, changelog-assembled, image]
     uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@a4fffc23a0080f91927ce52c33fb60ae3ac071ff # main 2026-12-16
     permissions:
       contents: read
