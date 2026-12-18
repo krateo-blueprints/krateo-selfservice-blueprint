@@ -72,3 +72,4 @@ tests:
     asserts:
       - equal: {path: spec.policies.podSecurityStandard, value: baseline}
       - equal: {path: spec.sync.fromHost.nodes, value: {enabled: false}}   # fake nodes: no real pool node reaches the child
+      - notExists: {path: spec.sync.toHost.pods.enforceTolerations}   # no pool taint is hidden from a child that is not trusted

@@ -86,3 +86,11 @@ tests:
             selector:
               all: false
               labels: {"krateo.io/trusted-tenant": tenant-acme}
+  - it: enforces the pool toleration on every pod the child syncs, so the pool taint can be hidden from the child's nodes
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.sync.toHost.pods.enforceTolerations
+          value: ["krateo.io/trusted-tenant=tenant-acme:NoSchedule"]
+      - equal: {path: spec.sync.toHost.pods.useSecretsForSATokens, value: true}   # the floor set above is kept, not replaced
