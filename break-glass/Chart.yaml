@@ -21,8 +21,8 @@ annotations:
   krateo.io/category: security
   krateo.io/maturity: alpha
   # The admin page (portal.enabled) uses Flex, PageHeader, Button, Table and Form, a Form whose submit is built from the caller's
-  # identity (identityContext) and a Table with tag cells, as the announcements page does. The floor is the announcements page's.
+  # identity (identityContext) and a Table with tag cells, as the announcements page does. The floor is 1.8.222: the Approve, Deny and Revoke row actions write the grant's status subresource with a rest action `target` that carries `subresource: status`.
   krateo.io/requires-snowplow: ">= 1.12.92"
-  krateo.io/requires-frontend: ">= 1.8.214"
-  krateo.io/requires-frontend-crd: ">= 1.8.214"
-  krateo.io/requires-frontend-reason: "silently pruned CR field: the page's widget fields (Form identityContext, resourcesRefsTemplate, Table tag cells) are dropped by an older CRD, and the request form then has no requester"
+  krateo.io/requires-frontend: ">= 1.8.222"
+  krateo.io/requires-frontend-crd: ">= 1.8.222"
+  krateo.io/requires-frontend-reason: "silently pruned CR field and a write to the wrong object: the rest action target's `subresource` is new in the 1.8.222 frontend and CRDs; below it the CRD drops it, the Approve, Deny and Revoke actions then PATCH the grant itself instead of its status, and every decision is refused. The page's other fields (Form identityContext, resourcesRefsTemplate, Table tag cells) need 1.8.214"

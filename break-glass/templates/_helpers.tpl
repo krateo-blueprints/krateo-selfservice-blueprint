@@ -81,10 +81,12 @@ sign-in instead of an ordinary refusal. Empty stepUpAcr: the text alone.
 {{- end }}
 {{- /*
 The list's final filter. One row per Grant, newest first, cut at portal.maxRows. A grant the controller has not stamped yet has no
-phase: it is a Requested one. `access` is the line the page shows on an Active grant: the way in is the gateway's route.
+phase: it is a Requested one. `access` is the line the page shows on an Active grant: the way in is the gateway's route. `username` is
+the signed-in person (identityContext), which the table uses to decide which row actions to draw and to record who decided.
 */}}
 {{- define "break-glass.portalListFilter" -}}
-[ (.grants // [])[]
+((.username // "") | if type == "string" then . else "" end) as $u
+| [ (.grants // [])[]
   | ((.status.phase // "") | if . == "" then "Requested" else . end) as $p
   | { name: .name,
       created: .created,
@@ -97,5 +99,5 @@ phase: it is a Requested one. `access` is the line the page shows on an Active g
       expiresAt: (.status.expiresAt // ""),
       access: (if $p == "Active" then "Through the PAM gateway route only" else "" end) } ]
 | sort_by([.created, .name]) | reverse | .[:{{ .Values.portal.maxRows }}]
-| { count: length, rows: map(del(.created)) }
+| { count: length, rows: map(del(.created)), username: $u }
 {{- end }}

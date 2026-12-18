@@ -48,15 +48,27 @@ tests:
       - equal: {path: "subjects[0].kind", value: ServiceAccount}
         documentIndex: 3
 
-  - it: admins write grants and their status, never a binding
+  - it: admins write grants and patch their status, never a binding
     template: templates/rbac.yaml
     asserts:
       - equal:
           path: rules
           value:
             - {apiGroups: [breakglass.krateo.io], resources: [grants], verbs: [create, get, list, watch]}
-            - {apiGroups: [breakglass.krateo.io], resources: [grants/status], verbs: [get, update, patch]}
+            - {apiGroups: [breakglass.krateo.io], resources: [grants/status], verbs: [patch]}
         documentIndex: 0
+
+  - it: the admin status rule is patch only (the exact rule list above has no wildcard), no patch or update of the grant itself, no update of its status
+    template: templates/rbac.yaml
+    asserts:
+      - notContains: {path: rules, content: {apiGroups: [breakglass.krateo.io], resources: [grants], verbs: [patch]}}
+        documentIndex: 0
+      - notContains: {path: rules, content: {apiGroups: [breakglass.krateo.io], resources: [grants], verbs: [update]}}
+        documentIndex: 0
+      - notContains: {path: rules, content: {apiGroups: [breakglass.krateo.io], resources: [grants/status], verbs: [update]}}
+        documentIndex: 0
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
+        documentIndex: 1
 
   - it: the controller binds only the declared cluster roles
     template: templates/rbac.yaml

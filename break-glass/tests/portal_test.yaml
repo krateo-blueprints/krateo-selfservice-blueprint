@@ -46,7 +46,7 @@ tests:
       - equal: {path: 'metadata.annotations["krateo.io/nav-group"]', value: Administration}
       - equal: {path: 'metadata.annotations["krateo.io/nav-label"]', value: Break-glass access}
 
-  - it: lists the grants with the eight asked columns, the phase as a tag, and no row action
+  - it: lists the grants with the eight asked columns and the phase as a tag
     template: templates/portal/widgets.yaml
     documentSelector: {path: metadata.name, value: breakglass-table}
     asserts:
@@ -62,8 +62,65 @@ tests:
       - equal: {path: 'spec.widgetData.columns[8].valueKey', value: access}
       - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'valueKey:"phase",kind:"tag"'}
       - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'Active:"green"'}
-      - notExists: {path: spec.widgetData.rowActions}
-      - notExists: {path: spec.widgetData.actions}
+
+  - it: the table has exactly the three row actions, each drawn only where its cell says true
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-table}
+    asserts:
+      - equal: {path: 'spec.widgetData.rowActionsDisplay', value: buttons}
+      - lengthEqual: {path: spec.widgetData.rowActions, count: 3}
+      - equal: {path: 'spec.widgetData.rowActions[0]', value: {actionId: approve, label: Approve, icon: fa-check, type: primary, visibleWhenKey: canDecide}}
+      - equal: {path: 'spec.widgetData.rowActions[1]', value: {actionId: deny, label: Deny, icon: fa-xmark, type: default, danger: true, visibleWhenKey: canDecide}}
+      - equal: {path: 'spec.widgetData.rowActions[2]', value: {actionId: revoke, label: Revoke, icon: fa-ban, type: default, danger: true, visibleWhenKey: canRevoke}}
+      - lengthEqual: {path: spec.widgetData.actions.rest, count: 3}
+      - equal: {path: 'spec.widgetData.actions.rest[0].id', value: approve}
+      - equal: {path: 'spec.widgetData.actions.rest[1].id', value: deny}
+      - equal: {path: 'spec.widgetData.actions.rest[2].id', value: revoke}
+
+  - it: every action PATCHes the grant's STATUS subresource, never the grant, by name from the row
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-table}
+    asserts:
+      - equal: {path: 'spec.widgetData.actions.rest[0].target', value: {verb: PATCH, apiVersion: breakglass.krateo.io/v1alpha1, resource: grants, name: '${name}', subresource: status}}
+      - equal: {path: 'spec.widgetData.actions.rest[1].target', value: {verb: PATCH, apiVersion: breakglass.krateo.io/v1alpha1, resource: grants, name: '${name}', subresource: status}}
+      - equal: {path: 'spec.widgetData.actions.rest[2].target', value: {verb: PATCH, apiVersion: breakglass.krateo.io/v1alpha1, resource: grants, name: '${name}', subresource: status}}
+      # Grant is cluster-scoped: no namespace, and no resourceRefId (the target is the whole destination).
+      - notExists: {path: 'spec.widgetData.actions.rest[0].target.namespace'}
+      - notExists: {path: 'spec.widgetData.actions.rest[0].resourceRefId'}
+      - equal: {path: 'spec.widgetData.actions.rest[0].headers', value: ['Accept: application/json', 'Content-Type: application/merge-patch+json']}
+
+  - it: each body is a status object with the phase and the decider's field only, the decider written from the signed-in username
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-table}
+    asserts:
+      - equal: {path: 'spec.widgetData.actions.rest[0].payload', value: {status: {phase: Approved, approvedBy: ""}}}
+      - equal: {path: 'spec.widgetData.actions.rest[1].payload', value: {status: {phase: Denied, deniedBy: ""}}}
+      - equal: {path: 'spec.widgetData.actions.rest[2].payload', value: {status: {phase: Revoked, revokedBy: ""}}}
+      - equal: {path: spec.identityContext, value: [username]}
+      - equal: {path: 'spec.widgetDataTemplate[1].forPath', value: 'actions.rest[0].payload.status.approvedBy'}
+      - equal: {path: 'spec.widgetDataTemplate[2].forPath', value: 'actions.rest[1].payload.status.deniedBy'}
+      - equal: {path: 'spec.widgetDataTemplate[3].forPath', value: 'actions.rest[2].payload.status.revokedBy'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[1].expression', pattern: '\.username'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[2].expression', pattern: '\.username'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[3].expression', pattern: '\.username'}
+
+  - it: every action asks for confirmation in its own words and says what the dialog's block is
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-table}
+    asserts:
+      - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.okLabel', value: Approve}
+      - equal: {path: 'spec.widgetData.actions.rest[1].confirmation.okLabel', value: Deny}
+      - equal: {path: 'spec.widgetData.actions.rest[2].confirmation.okLabel', value: Revoke}
+      - matchRegex: {path: 'spec.widgetData.actions.rest[0].confirmation.title', pattern: 'Approve \$\{name\}\?'}
+      - matchRegex: {path: 'spec.widgetData.actions.rest[0].confirmation.message', pattern: 'patch to the grant.s status, not the whole grant'}
+      - matchRegex: {path: 'spec.widgetData.actions.rest[2].confirmation.message', pattern: 'patch to the grant.s status, not the whole grant'}
+
+  - it: Approve and Deny are not drawn on the viewer's own grant, nor while the name is unknown; Revoke only on an Approved or Active one
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: breakglass-table}
+    asserts:
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'valueKey:"canDecide".*\$u != "" and \.phase == "Requested" and \.requester != \$u'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'valueKey:"canRevoke".*\$u != "" and \(\.phase == "Approved" or \.phase == "Active"\)'}
 
   - it: opens the request form from the Request access button
     template: templates/portal/widgets.yaml
@@ -170,6 +227,12 @@ tests:
       - equal: {path: 'spec.api[0].verb', value: GET}
       - equal: {path: 'spec.api[0].userAccessFilter', value: {verb: get, group: breakglass.krateo.io, resource: grants, namespaceFrom: '""'}}
       - matchRegex: {path: spec.filter, pattern: '\.\[:100\]'}
+
+  - it: the list also hands the signed-in username to the table
+    template: templates/portal/restactions.yaml
+    documentSelector: {path: metadata.name, value: breakglass-admin-list}
+    asserts:
+      - matchRegex: {path: spec.filter, pattern: 'username: \$u'}
 
   - it: the form's RESTAction only reads, with the same filter, and returns the username
     template: templates/portal/restactions.yaml
