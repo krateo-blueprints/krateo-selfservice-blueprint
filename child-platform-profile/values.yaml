@@ -612,7 +612,7 @@ childKrateo:
     chart:
       name: child-sso-federation
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.22"
+      version: "0.1.23"
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
@@ -625,7 +625,7 @@ childKrateo:
     identityChart:
       name: child-sso-identity
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.22"
+      version: "0.1.23"
   # -------------------------------------------------------------------------
   # Prereq operators for the SSO-federation chart (DESIGN-A wave W0).
   # -------------------------------------------------------------------------

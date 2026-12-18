@@ -88,7 +88,7 @@ omitted below `childKrateo`):
 | **platform-wide** | `releaseName`, `namespace`, `installer`, `openstack`, `authBasic`, `operators`, `exposure`, `nodes`, `coreProvider`, `snowplow`, `blueprintRollout`, `platformStatus`, `voiceUi`, `telemetryGateway`, `gatedActions`, `ssoFederation.chart` / `.identityChart` / `.keystoneImage`, `agents.registryPull.repo` / `.username`, `agents.kagentSettle.image`, `serviceDesk.platform` | **not in the composition schema**: the `ChildPlatformProfile`'s spec, at the same paths. Change them there, in the installer's `componentValues['child-platform-profile']`. |
 | **per-deployment (top level)** | `tenantIsolation` | accepted, but **ignored on a platform**: there it is the `tenant-isolation` JSON merged over the chart defaults, never over the CR. |
 | **per-deployment** | `ingress.domain` / `.gatewayClassName` / `.clusterIssuer`, `agents.llmGatewayUrl` / `.clientKey` / `.keySecretName` / `.parentBrokerNamespace` / `.plan`, `agents.registryPull.secretName` / `.secretNamespace` / `.secretKey` | accepted, but **ignored on a platform**: there each takes the `selfservice-platform` key (below), else the chart default. Only a standalone install (no platform ConfigMaps in `krateo-system`) takes them from the CR. |
-| **tenant-choosable** | `features.*`, `vertexAI.enabled`, `agents.enabled`, `agents.kagentSettle.enabled`, `ssoFederation.enabled`, `ssoFederation.username`, `ssoFederation.adminGroup`, `ssoFederation.openstackProject` | honoured (the platform may still force `agents.enabled` and `ssoFederation.enabled`, see below). |
+| **tenant-choosable** | `features.*`, `vertexAI.enabled`, `agents.enabled`, `agents.kagentSettle.enabled`, `ssoFederation.enabled`, `ssoFederation.username`, `ssoFederation.adminGroup`, `ssoFederation.openstackProject`, `ssoFederation.openstack.*` | honoured (the platform may still force `agents.enabled` and `ssoFederation.enabled`, see below). |
 
 ## The child Krateo installer (`childKrateo.*`)
 
@@ -156,11 +156,15 @@ new form fields. Empty domain → the whole SSO block is skipped (substrate-only
 | key | default | effect |
 |---|---|---|
 | `childKrateo.ssoFederation.enabled` | `true` | enable federation (still gated on a non-empty `ingress.domain`). |
-| `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / `0.1.22` | the published federation chart. |
+| `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / `0.1.23` | the published federation chart. |
 | `childKrateo.ssoFederation.keystoneImage` | `ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy` | the `mod_auth_openidc`-enabled Keystone image, baked onto the Openstack CR at creation so Keystone comes up already federated. |
 | `childKrateo.ssoFederation.username` | `""` | the tenant's login username (portal basic-auth user and step-up user). Empty → the `krateo.io/tenant-username` annotation on the composition's namespace, then `childAdmin.username`; none of them → the render fails. |
 | `childKrateo.ssoFederation.adminGroup` | `""` | Keycloak group allowed to delete Compositions after a step-up. Empty → the parent SSO instance group, else `<instanceName>-admins`. |
 | `childKrateo.ssoFederation.openstackProject` | `""` | Keystone project the tenant's federated users are provisioned into. Empty → `instanceName`. |
+| `childKrateo.ssoFederation.openstack.tenantServiceUser.enabled` | `false` | a Keystone service user with only `member` on the tenant project; its password is minted in the child; Secret `tenant-openstack-clouds`. Passed to the federation release only when `true`. |
+| `childKrateo.ssoFederation.openstack.platformNeutron.enabled` | `false` | a platform neutron instance in the child, and a read-only Role on `neutronnetworks` for `readerGroups`. Passed only when `true`. |
+| `childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace` | `""` | namespace in the child that holds the platform networks, where `readerGroups` get read access. Empty → the federation chart's own default. Must be a valid namespace name. |
+| `childKrateo.ssoFederation.openstack.platformNeutron.readerGroups` | `[]` | groups that may read the platform networks. Empty → the tenant's own group, the one the step-up gate uses (the parent SSO instance group, else `adminGroup`, else `<instanceName>-admins`). A list of non-empty strings, else the render fails. |
 
 ### Prereq operators (`childKrateo.operators.*`)
 
