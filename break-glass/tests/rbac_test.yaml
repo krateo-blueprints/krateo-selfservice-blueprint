@@ -40,7 +40,7 @@ tests:
   - it: the only group the chart binds cluster-wide is the admin group, to the grant verbs, and no User is bound
     template: templates/rbac.yaml
     asserts:
-      - hasDocuments: {count: 4}
+      - hasDocuments: {count: 6}
       - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
         documentIndex: 1
       - equal: {path: roleRef.name, value: krateo-break-glass-grants}
@@ -73,10 +73,22 @@ tests:
         - {name: cluster-admin, clusterRole: cluster-admin}
         - {name: ops, role: {namespace: pay, name: ops-admin}}
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 8}
       - equal: {path: metadata.namespace, value: pay}
         documentIndex: 4
       - contains:
           path: rules
           content: {apiGroups: [rbac.authorization.k8s.io], resources: [roles], resourceNames: [ops-admin], verbs: [bind]}
         documentIndex: 4
+
+  - it: gives the gateway get on grants and nothing else, bound to the same ServiceAccount as its Secret access
+    template: templates/rbac.yaml
+    set:
+      pamHop: {serviceAccount: {name: x-agp-pam-hop, namespace: gw}}
+    asserts:
+      - equal: {path: rules, value: [{apiGroups: [breakglass.krateo.io], resources: [grants], verbs: [get]}]}
+        documentIndex: 4
+      - equal: {path: roleRef, value: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: krateo-break-glass-pam-hop-grants}}
+        documentIndex: 5
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: x-agp-pam-hop, namespace: gw}]}
+        documentIndex: 5

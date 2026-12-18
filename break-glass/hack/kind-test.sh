@@ -202,6 +202,18 @@ for spec in "create yes" "delete yes" "get no" "list no" "update no"; do set -- 
   r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS authn)"); [ "$r" = "$2" ] && pass "authn $1 secrets in $CRED: $r" || fail "authn $1 secrets: got $r want $2"; done
 for spec in "get no" "list no" "delete yes"; do set -- $spec
   r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS break-glass-controller)"); [ "$r" = "$2" ] && pass "controller $1 secrets in $CRED: $r" || fail "controller $1 secrets: got $r want $2"; done
+# The gateway's read of a grant: get only. SubjectAccessReviews as the gateway's ServiceAccount.
+for spec in "get grants yes" "list grants no" "watch grants no" "update grants no" "patch grants no" "create grants no" "delete grants no" "get grants:status no" "update grants:status no" "patch grants:status no"; do set -- $spec
+  # grants:status means the status SUBRESOURCE (kubectl reads "grants/status" as the object named status of grants).
+  res=${2%%:*}; sub=; [ "$res" != "$2" ] && sub="--subresource=${2##*:}"
+  r=$(can "$1" "$res" $sub --as="$(sa $REL_NS gw-pam-hop)"); [ "$r" = "$3" ] && pass "pam-hop $1 $2: $r" || fail "pam-hop $1 $2: got $r want $3"; done
+# Control for the subresource form: the admin group does hold update on grants/status, so a "no" above is not a malformed question.
+r=$(can update grants --subresource=status --as=admin-a --as-group=admins); [ "$r" = yes ] && pass "(control) the admin group may update grants/status, so the subresource check can answer yes" || fail "(control) subresource check: $r"
+# Planted control: without the binding the gateway cannot get a grant, so the "yes" above is the binding's doing.
+k delete clusterrolebinding krateo-break-glass-pam-hop-grants >/dev/null 2>&1; sleep 2
+r=$(can get grants --as="$(sa $REL_NS gw-pam-hop)"); [ "$r" = no ] && pass "(control) with the binding removed the gateway cannot get grants" || fail "(control) the gateway still gets grants: $r"
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -s templates/rbac.yaml | k apply -f - >/dev/null 2>&1; sleep 2
+r=$(can get grants --as="$(sa $REL_NS gw-pam-hop)"); [ "$r" = yes ] && pass "the binding is restored from the render and the gateway gets grants again" || fail "restore: $r"
 for who in "admin-a --as-group=admins" "admin-b --as-group=admins --as-group=krateo:loa:2" "pam-user --as-group=krateo:pam:g1"; do
   r=$(can get secrets -n $CRED --as=$who); [ "$r" = no ] && pass "$who get secrets in $CRED: no" || fail "$who can read secrets in $CRED"; done
 
