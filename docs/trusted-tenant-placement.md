@@ -44,8 +44,11 @@ Every path across it, and what closes it:
 
 1. **The trusted tenant's pods leaving its pool** (a host-level pod landing on a shared node).
    *Closed by a mutating admission policy* on pods in the trusted host namespace. It overwrites
-   `nodeSelector` with `krateo.io/trusted-tenant=<ns>` and strips any `affinity` that could
-   widen placement, so a pod can only run on the tenant's own pool, whatever the child wrote.
+   `nodeSelector` with `krateo.io/trusted-tenant=<ns>` and reduces `affinity` to the *required* node
+   affinity (a required term is ANDed with the nodeSelector, so it can only narrow the pool; a
+   DaemonSet pod's per-node `matchFields metadata.name` pin is one), dropping preferred node
+   affinity and pod (anti-)affinity, so a pod can only run on the tenant's own pool, whatever the
+   child wrote.
    A *validating* policy then rejects any pod in that namespace whose final `nodeSelector` is
    not exactly that. The pair is belt and braces: if the mutation were ever skipped, the pod is
    refused rather than placed.
@@ -123,8 +126,9 @@ The render requires **all three**:
 
 Only then does it set the Vcluster's `podSecurityStandard` to `privileged` and sync the pool's
 real nodes (selected by the label `krateo.io/trusted-tenant=<namespace>`) into the child. The
-chart sets no toleration: the pool's toleration is added on the host by the `krateo-trusted-tenant-pin`
-policy. Otherwise the child stays at the
+chart also sets `sync.toHost.pods.enforceTolerations` to the pool toleration (see *Child
+DaemonSets* below); the pool's toleration is added on the host by the `krateo-trusted-tenant-pin`
+policy as well, and the two are the same toleration. Otherwise the child stays at the
 `baseline` floor (fail closed). Checking the policies matters most: without that check, a
 cluster where the platform chart was never installed would see a designation and a labelled
 node and grant `privileged` with **no boundary at all**.
@@ -369,3 +373,39 @@ placement. That's a blueprint value (krateo-openstack-blueprint), not something 
 The trusted-tenant placement run measures it: the synced nodes' labels and taints, and each DaemonSet's
 `status.desiredNumberScheduled`.
 
+
+## Child DaemonSets: the pool taint is hidden from the child, enforced on the host
+
+The pool's nodes carry the taint `krateo.io/trusted-tenant=<namespace>:NoSchedule`, and the child
+sees those real nodes. The child's own DaemonSet controller skips a node whose NoSchedule taint the
+DaemonSet does not tolerate, so every DaemonSet in a trusted child (OpenStack's neutron agent and
+openvswitch, monitoring, anything) got DESIRED 0, and a toleration added to the pods on the host is
+too late: the pods are never created.
+
+The fix is one vcluster 0.36 setting, `sync.toHost.pods.enforceTolerations:
+["krateo.io/trusted-tenant=<namespace>:NoSchedule"]`, set in `chart/templates/vcluster.yaml` inside
+the same gate as the node sync (only a proven trusted tenant). In vcluster v0.36.0 and v0.36.4 it does
+two things:
+
+- `pkg/controllers/resources/nodes/translate.go` (`filterOutTaintsMatchingTolerations`) leaves out of
+  every synced node's taints any taint an enforced toleration matches, so the child no longer sees the
+  pool taint and its controllers schedule normally;
+- `pkg/controllers/resources/pods/translate/translator.go` appends each enforced toleration to every
+  pod the syncer writes to the host (skipping an identical one), so the pod still tolerates the pool.
+
+Nothing about the boundary moves: placement is decided on the host by the pin policy (nodeSelector to
+the pool) and the guard (no other pool's toleration, no blanket toleration), and neither reads the
+child's view of a node's taints. A tenant who is admin in the child can edit taints on its own node
+view; that never reaches the host. The toleration is the same one the pin policy adds, so a host pod
+carries it exactly once.
+
+The pin keeps a pod's required node affinity (see boundary item 1) so that a DaemonSet pod stays on the
+node its child pod was meant for. With the old rule (remove every affinity) a per-node DaemonSet pod
+could land on any pool node.
+
+Changing `enforceTolerations` changes the Vcluster spec, so **each trusted child's control plane is
+rolled once** when this lands. `hack/kind-trusted-tenant-nodes.sh` proves it on a real vcluster with
+a two-node pool: the child's nodes show no pool taint, a DaemonSet has DESIRED 2 / READY 2, every pod
+runs on the node it was meant for and carries the pool toleration once on the host, plain pods land
+only on the pool, and a planted control (the same DaemonSet with `enforceTolerations` removed) has
+DESIRED 0.
