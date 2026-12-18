@@ -49,8 +49,24 @@ check "only an Active grant carries the gateway-route line" "$(jq -c '[.rows[] |
   '[{"name":"fresh","access":""},{"name":"live","access":"Through the PAM gateway route only"},{"name":"nope","access":""},{"name":"old","access":""}]'
 check "no object internals survive (managedFields, created)" "$(jq -c '[.rows[] | keys] | add | unique' <<<"$out")" \
   '["access","approvedBy","duration","expiresAt","name","phase","reason","requester","scope"]'
-check "an empty list is count 0" "$(echo '{"grants":{"items":[]}}' | run | jq -c .)" '{"count":0,"rows":[]}'
-check "a failed read (no items) is count 0, never an error" "$(echo '{}' | jq -c "$stage" | jq -c '{grants: .}' | jq -c "$final")" '{"count":0,"rows":[]}'
+check "the signed-in username is handed on, and is empty (never null) when unknown" "$(fixture | run | jq -c .username)" '""'
+check "a username that is not a string becomes empty" "$(fixture | jq -c "$stage" | jq -c '{grants: ., username: {a: 1}}' | jq -c "$final" | jq -c .username)" '""'
+withuser() { jq -c "$stage" | jq -c --arg u "$1" '{grants: ., username: $u}' | jq -c "$final"; }
+check "the username comes through as given" "$(fixture | withuser carol | jq -c .username)" '"carol"'
+check "an empty list is count 0" "$(echo '{"grants":{"items":[]}}' | run | jq -c .)" '{"count":0,"rows":[],"username":""}'
+check "a failed read (no items) is count 0, never an error" "$(echo '{}' | jq -c "$stage" | jq -c '{grants: .}' | jq -c "$final")" '{"count":0,"rows":[],"username":""}'
+
+# The table's own expression (widgetDataTemplate[0]): which row actions a row draws, as the cells canDecide and canRevoke ("true" only).
+# Approve and Deny: a Requested grant that is not the viewer's own. Revoke: an Approved or Active one. Nothing while the name is unknown.
+tget() { yq "select(.kind == \"Table\" and .metadata.name == \"breakglass-table\") | $1" "$work/rendered.yaml"; }
+expr=$(tget '.spec.widgetDataTemplate[0].expression' | sed -e 's/^\${ //' -e 's/ }$//')
+cells() { # username -> "name canDecide canRevoke" per row, from the list's final output
+  fixture | run | jq -c --arg u "$1" '.username = $u' | jq -r "$expr | .[] | [ (.[] | select(.valueKey == \"name\") | .stringValue), (.[] | select(.valueKey == \"canDecide\") | .stringValue), (.[] | select(.valueKey == \"canRevoke\") | .stringValue) ] | join(\" \")"
+}
+check "carol (requester of 'fresh') may not approve or deny her own; alice's Active grant may be revoked by anyone signed in" "$(cells carol | tr '\n' ';')" \
+  'fresh false false;live false true;nope false false;old false false;'
+check "bob (not a requester) may approve or deny 'fresh'" "$(cells bob | tr '\n' ';')" 'fresh true false;live false true;nope false false;old false false;'
+check "with no username no row draws an action" "$(cells '' | tr '\n' ';')" 'fresh false false;live false false;nope false false;old false false;'
 
 render --set portal.maxRows=2
 final=$(get '.spec.filter')

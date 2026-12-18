@@ -132,12 +132,12 @@ Behind `portal.enabled` (default **false**; the page needs the portal's widget C
 | `page-break-glass` | Flex | the page, with the `krateo.io/nav-*` annotations that make its menu entry |
 | `breakglass-header` | PageHeader | title, and the statement that access exists only while a grant is Active and only through the PAM gateway route |
 | `breakglass-new` | Button | "Request access": opens the request form in a drawer |
-| `breakglass-table` | Table | every grant: name, requester, scope, reason, duration, **phase as a pill** (Requested orange, Approved blue, Active green, Expired grey, Revoked and Denied red), approvedBy, expiresAt, and, on an Active grant, the line "Through the PAM gateway route only" |
+| `breakglass-table` | Table | every grant (with the row actions Approve, Deny and Revoke, below): name, requester, scope, reason, duration, **phase as a pill** (Requested orange, Approved blue, Active green, Expired grey, Revoked and Denied red), approvedBy, expiresAt, and, on an Active grant, the line "Through the PAM gateway route only" |
 | `breakglass-request-form` | Form | scope (the scopes declared in values), reason, duration (`portal.durations`, at most 4h, default `defaultDuration`) |
-| `breakglass-admin-list`, `breakglass-admin-form` | RESTAction | the rows (newest first, `portal.maxRows`), and who is signed in |
+| `breakglass-admin-list`, `breakglass-admin-form` | RESTAction | list: the rows (newest first, `portal.maxRows`) and the signed-in username; form: the username and whether grants are readable |
 
 - **Everything is the signed-in person's own.** The list is read with `userAccessFilter` (`get` on `grants`, cluster-wide); the request
-  is a POST sent by the portal with the person's credentials. No RESTAction writes and no ServiceAccount acts for the person, so the
+  is a POST, and each decision a PATCH of the status subresource, sent by the portal with the person's credentials. No RESTAction writes and no ServiceAccount acts for the person, so the
   admission policy decides every write.
 - **The requester is never a field.** The form's schema has scope, reason and duration only. `spec.requester` is stamped into the POST
   from `username`, which snowplow takes from the caller's token (the form declares `identityContext: [username]`; the portal's
@@ -147,32 +147,53 @@ Behind `portal.enabled` (default **false**; the page needs the portal's widget C
   ("spec.requester must be the authenticated user filing the grant"); the page does not rely on that.
 - **Who sees it.** The page objects live in `portal.namespace` (default `krateo-system`). A namespaced Role
   `krateo-break-glass-page-reader` lets `portal.adminGroups` (default `[adminGroup]`) `list` flexes (the sidebar's discovery) and
-  `get` the page's widgets and the two RESTActions **by name**, and nothing else; no write, no Secret. Nobody else holds it: no tenant,
+  `get` the page's widgets and the two RESTActions **by name**, and nothing else; no write, no Secret (the writes are the caller's own right on `grants`, `rbac.yaml`). Nobody else holds it: no tenant,
   not `system:authenticated`, and `system:*` groups and `*` are refused at render. A tenant has no menu entry, and a deep link meets
-  the portal's denied state. Filing a grant is the admin group's own right on `grants` (`rbac.yaml`), unchanged.
-- **Needs** frontend and frontend-crds 1.8.214 or later and snowplow 1.12.92 or later (as the announcements page), recorded in `Chart.yaml`.
+  the portal's denied state. Filing a grant is the admin group's own right on `grants` (`rbac.yaml`).
+- **Needs** snowplow 1.12.92 or later and frontend and frontend-crds 1.8.222 or later (the page itself needs 1.8.214, as the announcements page; the status actions need 1.8.222), recorded in `Chart.yaml`.
 
-### What the page does not do, and why
+### Approve, Deny and Revoke
 
-**Approve, Deny and Revoke are not on the page.** Each is a write to the `grants/status` subresource (that is how the admission policy
-sees the requester and the decider in one step), and the portal cannot address a subresource: a Table or Form rest action's `target`
-has `apiVersion`, `resource`, `name` and `namespace` only, a resource ref has no subresource field, and snowplow refuses a `/`
-in `name` or `resource` (a path-smuggling guard), so `name: <grant>/status` is not a way round it. Snowplow's `/call` itself does take a
-`subresource` query parameter (a by-name PATCH, RBAC checked as the caller), and the frontend never sends it. Until the frontend's rest
-`target` can carry a subresource, these three decisions stay on `kubectl patch grants <name> --subresource=status`, as the live test
-does. The page therefore shows the phase, the approver and the gateway line, and files requests; it offers no button it cannot honour.
-No workaround is built: a RESTAction that performed the PATCH would be a cached GET with a side effect.
+The table has three row actions, drawn as buttons in the row's last cell. Each is a rest action whose `target` is
+`{verb: PATCH, apiVersion: breakglass.krateo.io/v1alpha1, resource: grants, name: ${name}, subresource: status}`: the portal sends a
+merge patch to the grant's **status subresource** (`/call?...&subresource=status`), with the signed-in person's own token, so the
+admission policy sees that person. No RESTAction writes and no ServiceAccount acts for them. The body is sent exactly as built,
+`{"status": {...}}`, with `Content-Type: application/merge-patch+json`:
 
-**Step-up.** The portal does have a generic step-up trigger, and the page's approve action would use it once it can be written:
-the frontend (`ui/src/stepup`) gates a write that matches an entry of the platform's gated-actions list (ConfigMap
-`krateo-system/krateo-gated-actions`, `{capability, acr, match: {group, resource, verbs}, label}`, rendered by the installer), and, for a
-write the list did not foresee, takes a `403` whose message carries the machine marker
-`krateo:step-up-required acr=<acr> capability=<capability>;` followed by the text to show. It then asks the person to verify (a
-redirect to authn's step-up sign-in and back) and reopens the confirmation. **This chart's approve and deny refusals carry no such
-marker** ("approving needs the step-up group krateo:loa:2: sign in again with the second factor"), and the installer's list has no
-entry for `grants`, so today the portal would show that text as an ordinary refusal with no way to step up. When the status write
-becomes possible: add the marker to the two step-up messages in `grant-policy.yaml` (the acr is the platform's step-up level, `gold`
-in the child profile) or add a `breakglass.krateo.io` `grants` `patch` entry to the gated-actions list; no new trigger is needed.
+| Action | Body | Drawn on |
+|---|---|---|
+| Approve | `{"status":{"phase":"Approved","approvedBy":"<you>"}}` | a `Requested` grant that is not yours |
+| Deny | `{"status":{"phase":"Denied","deniedBy":"<you>"}}` | the same |
+| Revoke | `{"status":{"phase":"Revoked","revokedBy":"<you>"}}` | an `Approved` or `Active` grant |
+
+- **The contract is the CRD and the policy.** `status.phase`, `approvedBy`, `deniedBy` and `revokedBy` are the CRD's own status fields
+  (`templates/crd.yaml`); the controller (`files/controller.sh`) writes only `Requested`, `Active` and `Expired`, and reacts to the
+  decisions. Which write is valid, and who may send it, is `krateo-break-glass-grants` (`templates/grant-policy.yaml`): the decider must
+  be in `adminGroup` and a **different** person from the requester (approve and deny; "a requester can never approve their own grant"),
+  and `approvedBy`, `deniedBy` and `revokedBy` must equal the authenticated user. The page does not decide any of that.
+- **Who is recorded.** The decider's name is `username` from snowplow (the table declares `identityContext: [username]`, as the request
+  form does), written into the body by `widgetDataTemplate`. If it were wrong the policy would refuse the write ("must be the approver's
+  own username"). While the name is unknown no action is drawn.
+- **Convenience, not control.** Approve and Deny are hidden on the viewer's own grants; Revoke is offered to any signed-in admin (the
+  policy lets any admin revoke, the requester included). Whoever is drawn an action, the policy refuses what it does not allow.
+- **RBAC.** `krateo-break-glass-grants` gives `adminGroup` `get` and `patch` on `grants/status` and nothing else on it (no `update`; `get` is there because `kubectl patch --subresource=status` reads the subresource, the portal's own PATCH needs only `patch`),
+  and nothing but `create`, `get`, `list`, `watch` on `grants` itself: an approver can never patch or replace a grant, so never its spec.
+  No other subject holds `grants/status`, except the controller's ServiceAccount (which stamps and activates).
+- **Step-up.** Approve and Deny need the step-up group (`stepUpGroup`); Revoke does not (taking access away is not the dangerous
+  direction). The portal's step-up flow starts from a `403` whose message carries `krateo:step-up-required acr=<acr> capability=<id>;`, and the
+  approve and deny refusals carry it (`stepUpAcr`), so a person without the second factor is offered the step-up sign-in and then
+  reopens the confirmation. The portal also gates a write whose resource is on the platform's gated-actions list; such an entry for
+  these writes is spelled `grants/status` (the target's resource plus the subresource), and one that names only `grants` does not cover
+  it. The installer renders that list; this chart does not touch it, and does not need it for the flow above.
+- **The confirmation.** Every write goes through the portal's one confirm dialog. Each action sets its own title, message and OK label
+  (for example "Approve bg-alice-1766...?"). Under "What will be sent" the dialog shows the verb (PATCH), the resource as
+  `breakglass.krateo.io/grants/status`, the name, the cluster, and a block labelled **After** that holds the payload exactly as it will
+  be sent: the patch body above. It is NOT a computed after-object (the portal reads no current object for a write like this, so there is
+  no "Current" block and nothing is merged for display); the message says so.
+- **Needs** frontend and frontend-crds 1.8.222 or later: `target.subresource` is new there, and below it the CRD drops the field, so
+  the write would go to the grant itself, where RBAC and the policy refuse it. `Chart.yaml` records the floor in
+  `krateo.io/requires-frontend` and `requires-frontend-crd`; nothing in this repository enforces an annotation, so the installer's
+  frontend pins must be at or above it.
 
 Not proven on a cluster with the real portal by this repository's tests: how the widgets render, that snowplow takes `username`
 for the form's `identityContext`, and the cluster-scoped POST ref. The kind test proves the RBAC and, with a stand-in for the widget

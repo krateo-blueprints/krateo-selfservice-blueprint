@@ -11,10 +11,13 @@ rules:
   - apiGroups: [breakglass.krateo.io]
     resources: [grants]
     verbs: [create, get, list, watch]
-  # Approve, deny and revoke are writes to the status subresource, by an admin; the policy checks who and what.
+  # Approve, deny and revoke are merge PATCHes of the status subresource (the portal's Approve, Deny and Revoke row actions, and
+  # kubectl patch --subresource=status), by an admin; the policy checks who and what. `patch`, and `get` because kubectl reads the
+  # subresource around its patch (without it the live test's patches are refused before admission). No update (PUT), and no patch of
+  # the grant itself, so an approver cannot touch the spec.
   - apiGroups: [breakglass.krateo.io]
     resources: [grants/status]
-    verbs: [get, update, patch]
+    verbs: [get, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
