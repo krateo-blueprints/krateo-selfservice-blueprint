@@ -176,7 +176,7 @@ admission policy sees that person. No RESTAction writes and no ServiceAccount ac
   own username"). While the name is unknown no action is drawn.
 - **Convenience, not control.** Approve and Deny are hidden on the viewer's own grants; Revoke is offered to any signed-in admin (the
   policy lets any admin revoke, the requester included). Whoever is drawn an action, the policy refuses what it does not allow.
-- **RBAC.** `krateo-break-glass-grants` gives `adminGroup` `patch` on `grants/status` and nothing else on it (no `get`, no `update`),
+- **RBAC.** `krateo-break-glass-grants` gives `adminGroup` `get` and `patch` on `grants/status` and nothing else on it (no `update`; `get` is there because `kubectl patch --subresource=status` reads the subresource, the portal's own PATCH needs only `patch`),
   and nothing but `create`, `get`, `list`, `watch` on `grants` itself: an approver can never patch or replace a grant, so never its spec.
   No other subject holds `grants/status`, except the controller's ServiceAccount (which stamps and activates).
 - **Step-up.** Approve and Deny need the step-up group (`stepUpGroup`); Revoke does not (taking access away is not the dangerous

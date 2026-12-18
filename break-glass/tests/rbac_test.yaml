@@ -48,17 +48,17 @@ tests:
       - equal: {path: "subjects[0].kind", value: ServiceAccount}
         documentIndex: 3
 
-  - it: admins write grants and patch their status, never a binding
+  - it: admins write grants and get and patch their status, never a binding
     template: templates/rbac.yaml
     asserts:
       - equal:
           path: rules
           value:
             - {apiGroups: [breakglass.krateo.io], resources: [grants], verbs: [create, get, list, watch]}
-            - {apiGroups: [breakglass.krateo.io], resources: [grants/status], verbs: [patch]}
+            - {apiGroups: [breakglass.krateo.io], resources: [grants/status], verbs: [get, patch]}
         documentIndex: 0
 
-  - it: the admin status rule is patch only (the exact rule list above has no wildcard), no patch or update of the grant itself, no update of its status
+  - it: the admin status rule is get and patch only (the exact rule list above has no wildcard), no patch or update of the grant itself, no update of its status
     template: templates/rbac.yaml
     asserts:
       - notContains: {path: rules, content: {apiGroups: [breakglass.krateo.io], resources: [grants], verbs: [patch]}}

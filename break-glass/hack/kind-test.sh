@@ -227,8 +227,8 @@ for spec in "get grants yes" "list grants no" "watch grants no" "update grants n
   r=$(can "$1" "$res" $sub --as="$(sa $REL_NS gw-pam-hop)"); [ "$r" = "$3" ] && pass "pam-hop $1 $2: $r" || fail "pam-hop $1 $2: got $r want $3"; done
 # Control for the subresource form: the admin group does hold patch on grants/status, so a "no" above is not a malformed question.
 r=$(can patch grants --subresource=status --as=admin-a --as-group=admins); [ "$r" = yes ] && pass "(control) the admin group may patch grants/status, so the subresource check can answer yes" || fail "(control) subresource check: $r"
-# The approver's status right is patch only: not the grant itself (so no spec), and not update (PUT) or get on the subresource.
-for spec in "patch grants" "update grants" "update grants:status" "get grants:status"; do set -- $spec; res=${2%%:*}; sub=; [ "$res" != "$2" ] && sub="--subresource=${2##*:}"
+# The approver's status right is get and patch: not patch or update of the grant itself (so no spec), and not update (PUT) of the subresource.
+for spec in "patch grants" "update grants" "update grants:status"; do set -- $spec; res=${2%%:*}; sub=; [ "$res" != "$2" ] && sub="--subresource=${2##*:}"
   r=$(can "$1" "$res" $sub --as=admin-a --as-group=admins); [ "$r" = no ] && pass "the admin group may not $1 $2: no" || fail "the admin group $1 $2: got $r want no"; done
 # Planted control: without the binding the gateway cannot get a grant, so the "yes" above is the binding's doing.
 k delete clusterrolebinding krateo-break-glass-pam-hop-grants >/dev/null 2>&1; sleep 2
