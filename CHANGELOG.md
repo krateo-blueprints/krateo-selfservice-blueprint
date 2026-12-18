@@ -1,5 +1,7 @@
 # Changelog
 
+<!-- Do not add entries here. Add changelog.d/<slug>.md (see changelog.d/README.md); the release assembly moves them under a version heading. -->
+
 ## Unreleased
 
 - **Trusted tenants' child DaemonSets schedule: the pool taint is hidden from the child and enforced on the host.** The child sees the pool's real nodes with their taint `krateo.io/trusted-tenant=<namespace>:NoSchedule`, so the child's DaemonSet controller gave every DaemonSet DESIRED 0 (OpenStack's neutron agent and openvswitch, monitoring, anything). `templates/vcluster.yaml` now sets `sync.toHost.pods.enforceTolerations: ["krateo.io/trusted-tenant=<namespace>:NoSchedule"]` for a trusted tenant (same gate as the node sync): vcluster 0.36 then leaves that taint out of the synced nodes and adds that toleration to every pod it writes to the host, where the pin and guard policies still decide placement. **Each trusted child's control plane rolls once** (the Vcluster spec changes). `tenant-placement`: the pin policy now keeps a pod's required node affinity (it can only narrow the pool) instead of removing all affinity, so a DaemonSet pod stays on its node in a multi-node pool; preferred node affinity and pod (anti-)affinity are still dropped. Tests: `trusted_gate_*` unit suites; `hack/kind-trusted-tenant-nodes.sh` now uses a two-node pool and a DaemonSet (DESIRED/READY 2, node match, toleration once, plain pods in the pool) with a planted control (DESIRED 0 without `enforceTolerations`).
