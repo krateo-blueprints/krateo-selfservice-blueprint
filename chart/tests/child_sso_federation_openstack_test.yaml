@@ -1,0 +1,112 @@
+# child-sso-federation 0.1.23 OpenStack features, passed through childKrateo.ssoFederation.openstack: both off by default
+# (the release values are then unchanged), and each on its own. Fixtures use neutral names.
+suite: child SSO federation openstack features
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The tenant owner, as tenant-onboarding annotates the composition's namespace.
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: by default neither feature is passed, the values end at openstack.project
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  project: "dev"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'tenantServiceUser|platformNeutron|readerGroups|networksNamespace'}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[4].release.name', value: sso-federation}
+  - it: explicit false is the same as unset
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.openstack.tenantServiceUser.enabled: false
+      childKrateo.ssoFederation.openstack.platformNeutron.enabled: false
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'tenantServiceUser|platformNeutron'}
+  - it: tenantServiceUser.enabled passes only that feature, under openstack
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.openstack.tenantServiceUser.enabled: true
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  project: "dev"\n  tenantServiceUser:\n    enabled: true\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'platformNeutron'}
+  - it: platformNeutron.enabled alone, readerGroups defaults to the tenant's own group with no namespace override
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  platformNeutron:\n    enabled: true\n    readerGroups: \["child:alpha.dev:member"\]\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'networksNamespace|tenantServiceUser|devs'}
+  - it: platformNeutron networksNamespace and readerGroups are passed through
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+      childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace: nets
+      childKrateo.ssoFederation.openstack.platformNeutron.readerGroups: [group-one, group-two]
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '    readerGroups: \["group-one","group-two"\]\n    networksNamespace: "nets"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'readerGroups: .*child:alpha'}
+  - it: both on, and the values stay valid YAML with the later keys intact
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.openstack.tenantServiceUser.enabled: true
+      childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  tenantServiceUser:\n    enabled: true\n  platformNeutron:\n    enabled: true\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  project: "dev"\n  tenantServiceUser'}
+  - it: networksNamespace and readerGroups set while platformNeutron is off are not passed
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace: nets
+      childKrateo.ssoFederation.openstack.platformNeutron.readerGroups: [group-one]
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'platformNeutron|nets|group-one'}
+  - it: a namespace that is not a valid name fails the render
+    set:
+      childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+      childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace: Not_Valid
+    asserts:
+      - failedTemplate: {errorPattern: 'networksNamespace .Not_Valid. is not a valid namespace name'}
+  - it: an empty reader group fails the render
+    set:
+      childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+      childKrateo.ssoFederation.openstack.platformNeutron.readerGroups: [""]
+    asserts:
+      - failedTemplate: {errorPattern: 'readerGroups must hold non-empty strings'}

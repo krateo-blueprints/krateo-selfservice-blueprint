@@ -308,7 +308,20 @@ childKrateo:
     # Measured from the children's ACTUAL baseline 0.3.834 (the 0.3.844 bump had not reached them), the move is 44 pin entries (42 moved, 2 new:
     # blueprint-onboarding-page, git-provider-token) and core-provider and core-provider-crds 2.13.175 -> 2.13.177, so each existing child's
     # composition controllers also roll once, on top of the one control-plane restart.
-    version: "0.3.858"
+    #
+    # Bumped 0.3.858 -> 0.3.861 (the parent installer tag, which children follow; it had rolled on the demo parent before this bump merged,
+    # as this profile's rule requires). 6 pins move, none added or removed: frontend, frontend-crd and builder-gate 1.8.220 -> 1.8.221
+    # (the portal line stays 1.8.306), kagent 0.1.30 -> 0.1.31 and agentgateway-policies 0.8.18 -> 0.8.19 (both only with agents on:
+    # features coreAgents and agentGateway), showback 0.12.6 -> 0.12.7 (feature off in a child). The installer's chart dependencies
+    # core-provider and core-provider-crds 2.13.177 -> 2.13.179. Between the two values.schema.json files nothing is removed, retyped or
+    # newly required among the keys this chart writes: the new optional keys (root adminsGroups, groupsFullPath, groupsFullPathTransition,
+    # exposure.additionalRealmHosts and keycloakPlatformRealmOnly, componentValues.kagent.openapi, agentgateway-policies kagent.openapi and
+    # certReplayHop.audiences) are never written here, and the only new required keys sit inside them. The floor this chart asserts for the
+    # tenant-trial path (0.3.854) is met. From the children's ACTUAL baseline 0.3.834 the move is 45 pin entries (43 moved, 2 new:
+    # blueprint-onboarding-page, git-provider-token) and core-provider and core-provider-crds 2.13.175 -> 2.13.179, so each existing
+    # child's composition controllers roll once on top of the one control-plane restart. Rolling this selfservice upgrades EVERY existing
+    # child's installer through the composition update.
+    version: "0.3.861"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
   # 0.3.6: the SSO-federated build. The child-sso-federation chart bakes the
   # federation componentValues onto the Openstack CR at creation (DESIGN-A), so
@@ -599,7 +612,7 @@ childKrateo:
     chart:
       name: child-sso-federation
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.22"
+      version: "0.1.23"
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
@@ -612,7 +625,7 @@ childKrateo:
     identityChart:
       name: child-sso-identity
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.22"
+      version: "0.1.23"
   # -------------------------------------------------------------------------
   # Prereq operators for the SSO-federation chart (DESIGN-A wave W0).
   # -------------------------------------------------------------------------

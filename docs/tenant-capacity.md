@@ -134,7 +134,7 @@ key therefore means declaring the new name in that file first.
 `spec.instanceName` is the platform-wide identity of an instance, but nothing made it unique: the CRD only
 constrains its shape, and a `SelfserviceKrateo` is namespaced, so the same name in two namespaces is accepted.
 The parent LLM gateway key Secret `<instanceName>-llm-client-key` and the budget alert `llm-budget-<instanceName>`
-(both in `krateo-system`), the hostname `<instanceName>.<domain>` and the `tenant` the gateway attributes LLM spend
+(Secret in `krateo-system`, alert in the tenant's namespace), the hostname `<instanceName>.<domain>` and the `tenant` the gateway attributes LLM spend
 to are all named from it, so a duplicate overwrites the first instance's key (it gets 401) and merges the two
 tenants' spend.
 

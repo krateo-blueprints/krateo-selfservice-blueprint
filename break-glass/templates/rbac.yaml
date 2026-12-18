@@ -103,3 +103,29 @@ subjects:
     name: break-glass-controller
     namespace: {{ $.Release.Namespace }}
 {{- end }}
+---
+{{- /*
+The PAM gateway reads ONE grant by name to know it is still Active: `get` on grants and nothing else (no list, no watch, no
+grants/status, no write). The same ServiceAccount, and the same required name, as its Secret access in credentials.yaml.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-break-glass-pam-hop-grants
+rules:
+  - apiGroups: [breakglass.krateo.io]
+    resources: [grants]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: krateo-break-glass-pam-hop-grants
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: krateo-break-glass-pam-hop-grants
+subjects:
+  - kind: ServiceAccount
+    name: {{ required "pamHop.serviceAccount.name is required" .Values.pamHop.serviceAccount.name }}
+    namespace: {{ .Values.pamHop.serviceAccount.namespace }}

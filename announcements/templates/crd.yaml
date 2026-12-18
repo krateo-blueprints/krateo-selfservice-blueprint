@@ -75,14 +75,25 @@ spec:
                   maxLength: 253
                   pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                   description: The name of one blueprint. When set, the notice concerns that service only and is shown on its page, not on the home page.
-                key:
+                titleKey:
                   type: string
                   maxLength: 128
-                  description: Optional translation key the portal may use instead of title and text.
-                params:
+                  description: Optional translation key for the title. The portal falls back to title.
+                titleParams:
                   type: object
                   maxProperties: 16
                   additionalProperties:
                     type: string
                     maxLength: 256
-                  description: Optional values for the translation key.
+                  description: Optional values for titleKey.
+                textKey:
+                  type: string
+                  maxLength: 128
+                  description: Optional translation key for the text. The portal falls back to text.
+                textParams:
+                  type: object
+                  maxProperties: 16
+                  additionalProperties:
+                    type: string
+                    maxLength: 256
+                  description: Optional values for textKey.

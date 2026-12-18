@@ -65,6 +65,12 @@ The CRD's `scope` is an enum of these names, and the controller's RBAC carries `
 | `Active`, `Expired`, and the `Requested` stamp | the controller's ServiceAccount only |
 | spec change | nobody (immutable) |
 
+The two refusals for a missing step-up group (approve and deny) start with the machine marker the portal's step-up flow reads in a 403,
+`krateo:step-up-required acr=<stepUpAcr> capability=break-glass-approve;` (or `break-glass-deny`), then the text. `stepUpAcr` (default
+`gold`) is the ID-token acr that earns the group: one of the OIDCConfig's `stepUp.acrValues` (`child-parent-sso` defaults to `gold`);
+authn grants `krateo:loa:2` for whichever acr the configuration lists, so the two must be set together. Empty `stepUpAcr` drops the marker.
+No other refusal carries it. The platform's gated-actions list is not touched here (the installer renders it).
+
 The requester can never approve their own grant, even holding the step-up group. Every other status write, and any write that changes
 a field the transition does not own, is refused. The policy applies to every caller, `cluster-admin` and `system:masters` included.
 
@@ -178,7 +184,7 @@ kinds, that the page's Role is by name and tenant-proof; the unit tests prove th
 helm install break-glass oci://... --set pamHop.serviceAccount.name=<gateway release fullname>-pam-hop
 ```
 
-Values worth knowing: `adminGroup`, `stepUpGroup`, `defaultDuration`, `scopes`, `credentialsNamespace`, `pamHop`, `authn`,
+Values worth knowing: `adminGroup`, `stepUpGroup`, `stepUpAcr`, `defaultDuration`, `scopes`, `credentialsNamespace`, `pamHop`, `authn`,
 `csrApproverUsers`, `controller.*`, `portal.*` (the admin page, off by default). `testing.allowShortDurations` lowers the shortest grant from 1m to 10s so a live test can watch an
 expiry; it is off by default and must stay off in a real install.
 

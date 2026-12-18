@@ -80,7 +80,7 @@ spec:
     - expression: '!variables.isApprove || variables.isAdmin'
       message: {{ printf "approving needs membership of the group %s" .Values.adminGroup | quote }}
     - expression: '!variables.isApprove || variables.hasStepUp'
-      message: {{ printf "approving needs the step-up group %s: sign in again with the second factor" .Values.stepUpGroup | quote }}
+      message: {{ include "break-glass.stepUpMessage" (dict "root" . "capability" "break-glass-approve" "text" (printf "approving needs the step-up group %s: sign in again with the second factor" .Values.stepUpGroup)) | quote }}
     - expression: '!variables.isApprove || variables.user != variables.requester0'
       message: "a requester can never approve their own grant"
     - expression: '!variables.isApprove || (variables.ph0 == "Requested" && variables.n_approvedBy == variables.user)'
@@ -88,8 +88,10 @@ spec:
     - expression: '!variables.isApprove || (variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_revokedBy == variables.o_revokedBy && variables.n_deniedBy == variables.o_deniedBy)'
       message: "an approval sets only phase and approvedBy"
     # --- denial: the same people as approval
-    - expression: '!variables.isDeny || (variables.isAdmin && variables.hasStepUp && variables.user != variables.requester0)'
-      message: "denying needs the admin group and the step-up group, and is not the requester's"
+    - expression: '!variables.isDeny || (variables.isAdmin && variables.user != variables.requester0)'
+      message: "denying needs the admin group and is not the requester's"
+    - expression: '!variables.isDeny || variables.hasStepUp'
+      message: {{ include "break-glass.stepUpMessage" (dict "root" . "capability" "break-glass-deny" "text" (printf "denying needs the step-up group %s: sign in again with the second factor" .Values.stepUpGroup)) | quote }}
     - expression: '!variables.isDeny || (variables.ph0 == "Requested" && variables.n_deniedBy == variables.user && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_revokedBy == variables.o_revokedBy)'
       message: "only a Requested grant is denied, status.deniedBy must be the decider's own username, and nothing else changes"
     # --- revoke: any admin, the requester included (taking access away is never the dangerous direction)

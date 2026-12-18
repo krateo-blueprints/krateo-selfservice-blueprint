@@ -1,8 +1,22 @@
 {{- include "selfservice-krateo.applyPlatform" . -}}
 {{/* The tenant's daily LLM budget alert and its companion unpriced-usage alert. Two
-     alert-provider Alerts per instance, in the parent broker namespace (krateo-system) next to the
-     platform's other alerts, so platform admins see every tenant's budget and the tenant, who
-     holds no rights there, cannot edit or delete them.
+     alert-provider Alerts per instance.
+
+     Where they live. llm-budget-<instanceName> is rendered in the composition's own namespace
+     (.Release.Namespace, the tenant's), so the tenant reads its budget Alert, its state and its
+     state history there with the read-only alert viewer role bound in that namespace; it holds no
+     write on Alerts. It is an aggregated-value Alert (value + aggregation): it opens no Incident in any
+     namespace, by design. llm-unpriced-<instanceName> stays in the broker namespace (krateo-system):
+     an unpriced model is a pricing action only a platform admin can take, and it counts rows and
+     opens incidents there.
+
+     The query is NOT scoped by the Alert's namespace: alert-provider evaluates where/value with the
+     platform's own credential from its home namespace, so no Secret or other reference is needed
+     in the tenant namespace and none may be added. The tenant isolation of the budget is the
+     explicit LogAttributes['tenant'] filter below; never drop it.
+
+     The composition labels krateo.io/composition-* are stamped by the composition controller on
+     every rendered object; this template writes none of them.
 
      Source: the platform LLM broker's access log exported over OTLP, in ClickHouse otel_logs
      (the cost sources below, by default the broker: ServiceName krateo-gateway, ScopeName 'agentgateway.access'). The rows are
@@ -162,7 +176,7 @@ apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
 metadata:
   name: llm-budget-{{ $tenant }}
-  namespace: {{ $brokerNs }}
+  namespace: {{ .Release.Namespace }}
   labels:
     krateo.io/tenant: {{ $tenant | quote }}
     llm.krateo.io/plan: {{ $plan | quote }}
@@ -177,7 +191,7 @@ spec:
   thresholdType: above
   {{- /* spec.severity (alert-provider >= 0.2.94), copied to the incident the alert opens. Medium: a tenant over its daily budget needs attention within a day. Set here, not by a CR value: tenants author the CR and must not pick the severity of the platform's alert on them. */}}
   severity: Medium
-  description: {{ printf "Tenant %s spent at least %s USD of LLM in a day (plan %s). Unpriced calls add nothing here: see llm-unpriced-%s." $tenant (toString $limit) $plan $tenant | quote }}
+  description: {{ printf "Tenant %s spent at least %s USD of LLM in a day (plan %s). Calls the gateway could not price add nothing here." $tenant (toString $limit) $plan | quote }}
 ---
 {{-     $unpriced := " AND LogAttributes['cost_status'] != 'priced' AND toFloat64OrZero(LogAttributes['gen_ai.usage.input_tokens']) > 0" -}}
 {{-     $intUnpriced := " AND LogAttributes['cost_status'] = 'unpriced' AND LogAttributes['seq'] = '0' AND LogAttributes['event.name'] != 'relay.heartbeat'" -}}

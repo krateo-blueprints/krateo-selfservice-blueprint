@@ -149,6 +149,11 @@ tick() { apply_render "${1:-tick}" || die "render failed ($1): $(tr '\n' ' ' < "
 nextkey() { keyof "$ns" "$cl-llm-client-next"; }
 until_names() { local want=$1 label=$2 i; for i in $(seq 1 60); do tick "$label"; [ "$(names)" = "$want" ] && return 0; sleep 2; done; return 1; }
 changes_within() { local base=$1 secs=$2 i; for i in $(seq 1 "$secs"); do [ "$(nextkey)" != "$base" ] && return 0; sleep 1; done; return 1; }
+# The generated key is not a constant between two reads: External Secrets can write the staging Secret again after the first write that a force-sync
+# or a refresh caused (a status-update conflict re-runs the Password generator), so a key read once and asserted later can be a key the chart never
+# staged. Render, read the key the Secret holds NOW, and wait, bounded (45 renders, 2 s apart), until the gateway accepts that very key; NEXT is it.
+NEXT=""
+stage_accepted() { local label=$1 k i; for i in $(seq 1 45); do tick "$label"; k="$(nextkey)"; if [ -n "$NEXT" ] && [ "$k" != "$NEXT" ]; then echo "NOTE: $label: the generated key changed again after it was read (External Secrets wrote the staging Secret twice); staging the newest"; K -n "$ns" get externalsecret "$cl-llm-client-next" -o jsonpath='{.status.refreshTime} {.status.syncedResourceVersion}{"\n"}' 2>/dev/null || true; fi; NEXT="$k"; [ "$(status_of "$k")" = 200 ] && return 0; sleep 2; done; return 1; }
 cp -R "$root/chart" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 probe() { python3 -I "$root/hack/llm_key_rotation_probe.py" "$kc" "kind-$cluster" "$ns" "$cl" "$port" "$1" 2> "$1.summary" & probe_pid=$!; }
 probe_stop() { kill "$probe_pid" 2>/dev/null; wait "$probe_pid" 2>/dev/null || true; probe_pid=""; }
@@ -237,7 +242,7 @@ K -n "$ns" annotate externalsecret "$cl-llm-client-next" "force-sync=$(date +%s)
 changes_within "$V" 90 || { K -n "$ns" get externalsecret "$cl-llm-client-next" -o yaml | sed -n '/^metadata:/,$p' | head -70; die "the generated value did not change after force-sync"; }
 G2="$(nextkey)"; [ "$G2" != "$V" ] || die "force-sync: same value"
 pass "STEP 5a: force-sync: the generated key changed"
-tick stage2; wait_status "$G2" 200 || die "the staged key is not accepted"
+NEXT="$G2"; stage_accepted stage2 || die "the staged key is not accepted by the gateway after 45 renders (the key of the last render; hashes: $(names))"; G2="$NEXT"
 tick promote2
 [ "$(keyof "$ns" "$cl-llm-client")" = "$G2" ] || die "the consumer-side copy (the host Secret the child is synced from) did not follow the force-sync"
 pass "STEP 5b: the host Secret followed the force-sync (G2); hashes: $(names)"
@@ -250,8 +255,7 @@ tick defer
 [ "$(status_of "$G3")" = 401 ] || die "defer: the newest key is accepted already: the old key may have been cut"
 [ "$(status_of "$V")" = 200 ] || die "defer: the previous key (inside its window) was cut"
 pass "STEP 5c: a second force-sync inside the window defers: the previous key stays accepted, the newest is not staged yet"
-for i in $(seq 1 60); do tick d2; [ "$(status_of "$G3")" = 200 ] && break; sleep 2; done
-[ "$(status_of "$G3")" = 200 ] || die "after the window the deferred key was not staged"
+NEXT="$G3"; stage_accepted d2 || die "after the window the deferred key was not staged and accepted after 45 renders (hashes: $(names))"; G3="$NEXT"
 tick promote3; [ "$(keyof "$ns" "$cl-llm-client")" = "$G3" ] || die "promote3: the host Secret did not take the newest key"
 for i in $(seq 1 60); do tick r; [ "$(names | wc -w)" = 1 ] && break; sleep 2; done
 [ "$(names | wc -w)" = 1 ] || die "the replaced key was not retired: $(names)"
