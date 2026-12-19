@@ -52,6 +52,17 @@ sys.exit(0 if "conversation" in z and "reply" in z else 1)' "$schema"; then
 else
   echo "SKIP service-desk-kinds: installer $ver does not yet declare zendesk-kog restDefinitions.conversation/reply"
 fi
+# The optional history kind (zendesk-kog and zendesk-organisations >= 0.5.0): same rule, both nodes must be declared.
+if python3 -I -c 'import sys,json
+p=json.load(open(sys.argv[1]))["properties"]["componentValues"]["properties"]
+z=p["zendesk-kog"]["properties"]["restDefinitions"]["properties"]
+o=p["zendesk-organisations"]["properties"]["organisations"]["items"]["properties"]
+sys.exit(0 if "history" in z and "history" in o else 1)' "$schema" 2>/dev/null; then
+  render service-desk-history -- --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only \
+    --set childKrateo.serviceDesk.history=true
+else
+  echo "SKIP service-desk-history: installer $ver does not yet declare zendesk-kog restDefinitions.history / organisations[].history"
+fi
 
 python3 -I "$(dirname "$0")/check-child-installer-schema.py" "$schema" "$tmp"/*.yaml
 python3 -I "$(dirname "$0")/check-child-eso-pin.py" "$tmp/installer/installer" child-platform-profile/values.yaml

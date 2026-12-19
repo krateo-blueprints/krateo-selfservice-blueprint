@@ -37,6 +37,7 @@ With `enabled: true` the child installer gets:
 | `childKrateo.serviceDesk.requesterGroups` | tenant or admin | child groups that use the desk. Empty (what a portal form submits) means `admins`, plus the instance's parent-SSO group when parent SSO is on. |
 | `childKrateo.serviceDesk.conversation` | tenant or admin | default `false`: read a request's public comments (kind `ZendeskRequestConversation`). |
 | `childKrateo.serviceDesk.reply` | tenant or admin | default `false`: add a public comment to a request (kind `ZendeskRequestReply`). |
+| `childKrateo.serviceDesk.history` | tenant or admin | default `false`: read a request's status and created / last-update / resolved times (kind `ZendeskRequestHistory`, read-only). |
 | `childKrateo.serviceDesk.verifyRequest.id` | platform administrator | default empty: a Zendesk request id; renders the one-shot verification Job below. |
 | `childKrateo.serviceDesk.platform.*` | platform only | Zendesk base URL, the queue field id, the namespace prefix and the Secret name. Refused at admission when a CR sets it. |
 
@@ -137,3 +138,37 @@ only. It logs `PASS` / `FAIL` lines and exits 1 on any `FAIL`:
 - the first comment carries the line `[krateo-ref: <reference>]` of the request's `spec.krateo_reference`;
 - a reply with the fixed reference `verify-<id>` is sent, read back once, and sent again after deleting and recreating
   the object: still once (no duplicate send). Re-running the Job for the same id adds no second comment.
+
+## Request history (optional, off by default)
+
+`zendesk-kog` 0.5.0 adds a third optional kind, `ZendeskRequestHistory`: read-only, one object per request, whose
+`status` mirrors the request's current status and its created, last-update and resolved times and the resolution
+time. It is read as the same end user, with the same token Secret, and writes nothing to the ticketing system. With
+the desk on, a tenant turns it on per instance:
+
+```yaml
+childKrateo:
+  serviceDesk:
+    enabled: true
+    oauthClientId: <client id>
+    history: true
+```
+
+That renders `componentValues.zendesk-kog.restDefinitions.history.enabled` in the child installer values and
+`history: true` on the one organisation, so `zendesk-organisations` renders a `ZendeskRequestHistoryConfiguration`
+naming the same token Secret and adds `zendeskrequesthistories` (get, list, watch, create) and its Configuration
+kind to the organisation's Role for `requesterGroups`: the existing authorization path, no second one. It defaults
+to `false` and then the render is byte-identical. It is independent of `conversation` and `reply`.
+
+**It needs a child installer release that pins both `zendesk-kog` and `zendesk-organisations` at 0.5.0 or later** (such a
+release also declares `restDefinitions.history` and `organisations[].history`). On an older installer the keys are
+refused by `zendesk-organisations` (its item schema is closed: "additional properties 'history' not allowed"), which
+would fail the child's installer composition, while `zendesk-kog` alone would silently ignore
+`restDefinitions.history.enabled`. So the chart refuses the option at render, with a message naming the minimum, when
+`childKrateo.installer.version` is older than that release; a tenant cannot reach the broken state.
+`hack/check-child-installer-schema.sh` renders the shape and skips it, saying so, until the pinned installer declares
+the keys.
+
+With `verifyRequest.id` set and `history` on, the verification Job also reads the request's history object and checks
+that its status and created time are present (read-only; it adds the kind's read rules to the Job's ClusterRole and
+nothing on Secrets). With `history` off the Job is unchanged.

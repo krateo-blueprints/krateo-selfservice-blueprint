@@ -8,7 +8,10 @@ end-user token is read by the kinds' controllers, never by the Job. It prints PA
 any FAIL. It sends no more than one comment to Zendesk, however many times it runs: the reply's reference is fixed
 for the request id.
 
-Args: (list <childNs> <orgNs> <orgName> <requestId> <image>)
+With history on, it also reads the request's ZendeskRequestHistory (read-only: nothing is sent to Zendesk) and checks that
+its status and created time are present. With history off nothing of it renders.
+
+Args: (list <childNs> <orgNs> <orgName> <requestId> <image> <history bool>)
 */}}
 {{- define "selfservice-krateo.serviceDeskVerify" -}}
 {{- $childNs := index . 0 -}}
@@ -16,6 +19,7 @@ Args: (list <childNs> <orgNs> <orgName> <requestId> <image>)
 {{- $orgName := index . 2 -}}
 {{- $id := index . 3 -}}
 {{- $image := index . 4 -}}
+{{- $hist := index . 5 -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -32,8 +36,13 @@ metadata:
   name: zendesk-verify-{{ $childNs }}
 rules:
   - apiGroups: ["zendesk.ogen.krateo.io"]
-    resources: ["zendeskrequests", "zendeskrequestconversationconfigurations", "zendeskrequestreplyconfigurations"]
+    resources: ["zendeskrequests", "zendeskrequestconversationconfigurations", "zendeskrequestreplyconfigurations"{{ if $hist }}, "zendeskrequesthistoryconfigurations"{{ end }}]
     verbs: ["get", "list"]
+{{- if $hist }}
+  - apiGroups: ["zendesk.ogen.krateo.io"]
+    resources: ["zendeskrequesthistories"]
+    verbs: ["get", "list", "create", "delete"]
+{{- end }}
   - apiGroups: ["zendesk.ogen.krateo.io"]
     resources: ["zendeskrequestconversations", "zendeskrequestreplies"]
     verbs: ["get", "list", "create", "delete"]
@@ -173,6 +182,25 @@ spec:
               c2=$(count_sent "$J")
               [ "$c2" = 1 ] && pass "retry: no duplicate send (still once)" || fail "retry: found $c2 time(s), want 1"
               kubectl -n "$NS" delete "$REPLY/zd-verify-$REQUEST_ID" --ignore-not-found >/dev/null 2>&1
+{{- if $hist }}
+              # History: read-only, one object per request; status and created time must be present.
+              HIST=zendeskrequesthistories.zendesk.ogen.krateo.io
+              kubectl -n "$NS" delete "$HIST/zd-verify-$REQUEST_ID" --ignore-not-found >/dev/null 2>&1
+              kubectl apply -f - >/dev/null 2>&1 <<YAML
+              apiVersion: $G
+              kind: ZendeskRequestHistory
+              metadata: {name: zd-verify-$REQUEST_ID, namespace: $NS}
+              spec:
+                configurationRef: {name: $ORG, namespace: $NS}
+                request_id: $REQUEST_ID
+              YAML
+              hist_ready() { [ "$(kubectl -n "$NS" get "$HIST/zd-verify-$REQUEST_ID" -o json 2>/dev/null | jq -r '(.status.status // "") != ""')" = true ]; }
+              if wait_for history 300 hist_ready; then
+                kubectl -n "$NS" get "$HIST/zd-verify-$REQUEST_ID" -o json | jq -e '(.status.status // "") != "" and (.status.created_at // "") != ""' >/dev/null \
+                  && pass "history read: status and created time present" || fail "history: status or created time absent"
+              else fail "history of request $REQUEST_ID could not be read"; fi
+              kubectl -n "$NS" delete "$HIST/zd-verify-$REQUEST_ID" --ignore-not-found >/dev/null 2>&1
+{{- end }}
               finish
       volumes:
         - { name: tmp, emptyDir: {} }
