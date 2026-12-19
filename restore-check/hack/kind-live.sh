@@ -16,8 +16,8 @@
 #   3. The job, with a key that is READ-ONLY on the bucket, recovers a scratch Cluster from that backup: its counts match the
 #      source, the RPO timestamp (newest) is close to the last write, ONE JSON result line is printed (result ok, the source's
 #      Backup id), the scratch objects are gone afterwards, and the bucket holds nothing the job wrote.
-#   3b. The success criterion from the source's catalog: a copy whose newest transaction is older than the newest completed
-#      Backup's stop fails (reason verify_failed).
+#   3b. The success criterion from the source's catalog: with the newest completed Backup's stop planted in the future, the copy's
+#      newest transaction is older than it and the run fails (reason verify_failed).
 #   4. A wrong serverName (the planted control): no success line, a failure line, and the scratch objects are still gone.
 #   5. The optional live comparison: a copy within the tolerance passes, a database with far more rows than the copy fails.
 #   6. The sweeper deletes an expired labelled scratch object and leaves an unlabelled one and a labelled one elsewhere.
@@ -404,28 +404,18 @@ has "cleanup reported ok" "$L4" "restore-check-cleanup set=keycloak result=ok"
 check "nothing of the copy is left" "$(scratch_left)" ""
 
 step "5b. the success criterion: a copy whose newest transaction is older than the newest completed Backup's stop fails"
-# A new Backup taken after the last write: the source has committed nothing since before the backup started, so the newest transaction
-# a copy can recover is older than that Backup's stop time (a database with no write since its last backup fails the criterion by design).
-k apply -f - >/dev/null <<EOF
-apiVersion: postgresql.cnpg.io/v1
-kind: Backup
-metadata: {name: base2, namespace: src}
-spec:
-  method: plugin
-  cluster: {name: src}
-  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
-EOF
-bk2_done() { [ "$(k -n src get backup base2 -o jsonpath='{.status.phase}' 2>/dev/null)" = completed ]; }
-waitFor 150 bk2_done || fail "the second base backup did not complete"
-BASE2_ID=$(k -n src get backup base2 -o jsonpath='{.status.backupId}')
-check "the source has a newer completed Backup now" "$([ -n "$BASE2_ID" ] && [ "$BASE2_ID" != "$BASE1_ID" ] && echo yes)" yes
-k -n restore-check-system delete secret live-ro >/dev/null
+# Planted control on the source's catalog: the newest completed Backup is made to claim it stopped an hour from now, so no copy can hold
+# anything as new as it. (A real second Backup taken on a quiet source leaves the copy with no replayed commit at all: that is
+# rpo_unknown, covered separately.) The status is set by the cluster admin of the test; the job's own RBAC cannot write it (step 2).
+FUTURE=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
+k -n src patch backup base1 --subresource=status --type=merge -p "{\"status\":{\"stoppedAt\":\"$FUTURE\"}}" >/dev/null || fail "could not plant the future stoppedAt"
+k -n restore-check-system delete secret live-ro >/dev/null 2>&1 || true
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.live.enabled=false --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (live off)"
 run_job rc5 restore-check 360
 check "the job failed" "$(job_state rc5)" "/1"
 ev "$(json "$S/rc5.log"); $(grep -E 'verify_failed|rpo_source' "$S/rc5.log" | head -3)"
 check "result failed, reason verify_failed" "$(jq1 "$S/rc5.log" '[.result,.reason]')" '["failed","verify_failed"]'
-check "backup_id is the NEWER Backup (base2)" "$(jq1 "$S/rc5.log" .backup_id)" "\"$BASE2_ID\""
+check "backup_id is still the Backup's" "$(jq1 "$S/rc5.log" .backup_id)" "\"$BASE1_ID\""
 check "newest and rto_seconds are still reported" "$(jq1 "$S/rc5.log" '[has("newest"),has("rto_seconds")]')" '[true,true]'
 check "nothing of the copy is left" "$(scratch_left)" ""
 
