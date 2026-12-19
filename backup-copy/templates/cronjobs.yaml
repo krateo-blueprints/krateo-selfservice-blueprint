@@ -15,7 +15,7 @@ metadata:
     {{- include "backup-copy.labels" $ | nindent 4 }}
     krateo.io/backup-copy-job: {{ $j.name | quote }}
 spec:
-  schedule: {{ $j.schedule | quote }}
+  schedule: {{ default $.Values.defaults.schedule $j.schedule | quote }}
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: {{ default $d.startingDeadlineSeconds $j.startingDeadlineSeconds }}

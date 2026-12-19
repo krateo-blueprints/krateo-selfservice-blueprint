@@ -4,8 +4,8 @@ name: backup-copy-kind
 # and deletes, two RustFS stores (the destination with Object Lock COMPLIANCE and versioning, its credential unable to list or delete),
 # CloudNativePG 1.30.1 with plugin-barman-cloud v0.16.0, and the copier image built from the pull request. A real Cluster archives two
 # base backups and WAL to the source; a STARTED and a FAILED backup are planted there. The copier leaves exactly the DONE backups and
-# all WAL at the destination, skips everything on a second run, fails (mismatch) on a planted different-content object and leaves it
-# alone, and a CloudNativePG point-in-time recovery from the DESTINATION restores the rows written before the target time. The renders,
+# all WAL at the destination, skips everything on a second run, fails (mismatch) on a planted different-content object (also in a destination pre-populated with WAL) and leaves it
+# alone, and a CloudNativePG point-in-time recovery from the DESTINATION with a read-only identity restores the rows written before the target time; a copy missing a WAL segment does not recover. The renders,
 # the refusals and the copier's logic against in-memory stores are tested without a cluster (lint, backup-copier).
 on:
   pull_request:

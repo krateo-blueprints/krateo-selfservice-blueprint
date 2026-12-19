@@ -17,6 +17,8 @@ resources:
 
 # Per-job defaults, each overridable on the job.
 defaults:
+  # Hourly. The copy's recovery point is how often it runs plus how long a run takes: the cadence is the copy's RPO.
+  schedule: "7 * * * *"
   # The run is killed after this many seconds (a stuck connection must not hold the next run off forever).
   activeDeadlineSeconds: 21600
   startingDeadlineSeconds: 3600
@@ -27,7 +29,7 @@ defaults:
 #
 # jobs:
 #   - name: db-main                      # a DNS label, at most 40 characters; the CronJob is backup-copy-<name>
-#     schedule: "*/30 * * * *"           # UTC
+#     schedule: "*/30 * * * *"           # UTC; optional, default defaults.schedule (hourly)
 #     layout: barman                     # barman | plain
 #     source:
 #       endpoint: https://s3.example.invalid     # https://host[:port] or http://host[:port], no path

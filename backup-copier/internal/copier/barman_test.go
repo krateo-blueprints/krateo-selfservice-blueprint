@@ -158,3 +158,55 @@ func TestBackupStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestBarmanSkipsPartialAndNewestIsTheNewestWAL(t *testing.T) {
+	src, dst := barmanSrc(), newMem()
+	src.set("srv/wals/0000000100000000/000000010000000000000003.partial", "growing")
+	last := src.objs["srv/wals/0000000100000000/000000010000000000000002"].mod
+	src.set("srv/base/20261202T000000/data-late.tar", "x") // newer than any WAL, must not count
+	src.set("srv/wals/00000003.history", "hist3")          // a history file does not count either
+	r := run(t, src, dst, bcfg)
+	if r.Result != "ok" || dst.objs["bk/srv/wals/0000000100000000/000000010000000000000003.partial"] != nil {
+		t.Fatalf("%+v", r)
+	}
+	if dst.objs["bk/srv/wals/00000003.history"] == nil {
+		t.Fatal("history files must be copied")
+	}
+	if r.Newest != last.UTC().Format("2006-01-02T15:04:05Z") {
+		t.Fatalf("newest %s, want the newest WAL segment %s", r.Newest, last)
+	}
+}
+
+func TestIsWALSegment(t *testing.T) {
+	for k, want := range map[string]bool{
+		"p/wals/0000000100000000/000000010000000000000001": true, "p/wals/0000000100000000/000000010000000000000001.gz": true,
+		"x/00000002.history": false, "x/000000010000000000000001.partial": false, "x/000000010000000000000001.00000028.backup": false, "x/abc": false,
+	} {
+		if isWALSegment(k) != want {
+			t.Errorf("%s: %v", k, !want)
+		}
+	}
+}
+
+func TestBarmanPrePopulatedDestination(t *testing.T) {
+	src, dst := barmanSrc(), newMem()
+	same := "srv/wals/0000000100000000/000000010000000000000001"
+	diff := "srv/wals/0000000100000000/000000010000000000000002"
+	dst.set("bk/"+same, "wal1") // identical, written straight there with no metadata
+	dst.set("bk/"+diff, "WAL2") // same size, other content
+	r := run(t, src, dst, bcfg)
+	if r.Result != "failed" || r.Reason != ReasonMismatch || r.Skipped != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if string(dst.objs["bk/"+diff].data) != "WAL2" || dst.puts["bk/"+diff] != 0 || dst.puts["bk/"+same] != 0 {
+		t.Fatal("a pre-existing object was written to")
+	}
+	if dst.objs["bk/srv/wals/00000002.history"] == nil || dst.objs["bk/srv/base/20261201T000000/data.tar"] == nil {
+		t.Fatal("the rest is copied")
+	}
+	for k := range dst.objs {
+		if contains(k, "backup.info") {
+			t.Fatal("backup.info written although the WAL is not complete")
+		}
+	}
+}

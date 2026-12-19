@@ -57,6 +57,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "schedule": {"type": "string", "minLength": 9},
         "activeDeadlineSeconds": {"type": "integer", "minimum": 60},
         "startingDeadlineSeconds": {"type": "integer", "minimum": 60},
         "maxErrors": {"type": "integer", "minimum": 1}
@@ -67,7 +68,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "schedule", "layout", "source", "destination"],
+        "required": ["name", "layout", "source", "destination"],
         "properties": {
           "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
           "schedule": {"type": "string", "minLength": 9},
