@@ -10,8 +10,15 @@ spec:
   scope: Namespaced
   names: {kind: Vcluster, listKind: VclusterList, plural: vclusters, singular: vcluster}
   versions:
+    # The version the chart emits, and the one before it: core-provider keeps a CompositionDefinition's earlier versions served, and the
+    # upgrade tests (hack/kind-trial-info.sh, hack/kind-child-admin-password.sh) render the PREVIOUS chart against this cluster too.
     - name: v0-37-9
       served: true
       storage: true
+      schema:
+        openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}
+    - name: v0-36-0
+      served: true
+      storage: false
       schema:
         openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}

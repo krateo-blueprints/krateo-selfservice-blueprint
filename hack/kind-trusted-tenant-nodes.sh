@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live proof of the trusted-tenant node path of the child vcluster (chart/templates/vcluster.yaml, "Trusted tenants see their OWN pool's
-# real nodes"), on a throw-away multi-node kind cluster (1 control plane + 3 workers: a two-node trusted pool and one decoy) with a REAL vcluster 0.36.0. Run by
+# real nodes"), on a throw-away multi-node kind cluster (1 control plane + 3 workers: a two-node trusted pool and one decoy) with a REAL vcluster 0.37.9. Run by
 # .github/workflows/trusted-tenant-nodes-kind.yaml. The cluster's life is inside this script (create, test, delete by exact name, trap).
 #
 # What is real: the Vcluster CR spec of BOTH children is rendered by THIS chart with `helm template --dry-run=server`, so the chart's own
@@ -144,11 +144,11 @@ aff2="$(K -n "$tns" run affin2 --image=registry.k8s.io/pause:3.10 --dry-run=serv
 [ "$aff2" = null ] || die "preferred-only affinity was not removed: [$aff2]"
 pass "a trusted tenant's pod with only preferred affinity has its affinity removed"
 
-echo "STEP 4: install both vclusters (vcluster 0.36.0)"
+echo "STEP 4: install both vclusters (vcluster 0.37.9)"
 # the render gate's stand-in default StorageClass (no provisioner) is only needed by the renders above; kind's own `standard` provisions volumes
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 for t in "$tns:$tname:tvalues" "$nns:$nname:nvalues"; do IFS=: read -r ns name vf <<<"$t"
-  H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/$vf.yaml" --wait --timeout 6m || die "vcluster $name did not install"
+  H install "$name" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$ns" -f "$work/$vf.yaml" --wait --timeout 6m || die "vcluster $name did not install"
   K -n "$ns" wait --for=condition=Ready "pod/$name-0" --timeout=300s >/dev/null || die "vcluster pod $name-0 not ready"
   K -n "$ns" apply -f - >/dev/null <<YAML
 apiVersion: v1
@@ -367,7 +367,7 @@ pods = v["sync"]["toHost"]["pods"]
 assert pods.pop("enforceTolerations") == ["krateo.io/trusted-tenant=tenant-trusted:NoSchedule"], "the rendered values do not carry the enforced toleration"
 yaml.safe_dump(v, open(sys.argv[2], "w"))
 PY
-H upgrade "$tname" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$tns" -f "$work/tvalues-control.yaml" --wait --timeout 8m >/dev/null || die "control: vcluster upgrade without enforceTolerations failed"
+H upgrade "$tname" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$tns" -f "$work/tvalues-control.yaml" --wait --timeout 8m >/dev/null || die "control: vcluster upgrade without enforceTolerations failed"
 K -n "$tns" wait --for=condition=Ready "pod/$tname-0" --timeout=300s >/dev/null || die "control: vcluster pod not ready after the upgrade"
 for i in $(seq 1 60); do CT get ns >/dev/null 2>&1 && break; sleep 3; done
 CT get ns >/dev/null 2>&1 || die "control: trusted child API did not answer after the upgrade"

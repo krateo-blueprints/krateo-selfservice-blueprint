@@ -1,6 +1,6 @@
 name: credit-fromhost-kind
 
-# Live proof of the credit sync's vcluster half: a real vcluster 0.36.0 on kind, installed with the values THIS chart renders
+# Live proof of the credit sync's vcluster half: a real vcluster 0.37.9 on kind, installed with the values THIS chart renders
 # (hack/kind-credit-fromhost.sh). A host ConfigMap tenant-credit appears in the child, follows updates, is overwritten when edited in the
 # child, and the vcluster config never changes. The cluster lives and dies inside the script.
 on:

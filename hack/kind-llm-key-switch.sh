@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the rotation's `switch` does inside the child, on a REAL vcluster 0.36.0 (kind, created and deleted inside this script; placeholder keys):
+# What the rotation's `switch` does inside the child, on a REAL vcluster 0.37.9 (kind, created and deleted inside this script; placeholder keys):
 # the host Secret <cluster>-llm-client is changed IN PLACE, and vcluster's fromHost sync must carry the new content to krateo-system/llm-client-credential
 # WITHOUT touching the vcluster config (no control-plane restart). Run by .github/workflows/llm-key-switch-kind.yaml.
 # Measured: how long the child takes to see the new key, what a consumer that mounts the Secret and one that reads it as an env var each do, and that
@@ -57,9 +57,9 @@ K1="$(python3 -I -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["s
 H1="$(printf %s "$K1" | sha)"
 pass "STEP 1: the spec maps /vc-llm-client to llm-client-credential and carries no key"
 grep -q "$K1" "$work/values.yaml" && die "the Vcluster spec carries the key"
-echo "STEP 2: vcluster 0.36.0 with that spec and the host Secret"
+echo "STEP 2: vcluster 0.37.9 with that spec and the host Secret"
 K -n "$ns" apply -f "$work/host.yaml" >/dev/null
-H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/values.yaml" --wait --timeout 5m || die "vcluster did not install"
+H install "$name" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$ns" -f "$work/values.yaml" --wait --timeout 5m || die "vcluster did not install"
 K -n "$ns" wait --for=condition=Ready "pod/$name-0" --timeout=300s >/dev/null || die "vcluster pod not ready"
 K -n "$ns" apply -f - >/dev/null <<YAML
 apiVersion: v1

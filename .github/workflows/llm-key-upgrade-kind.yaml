@@ -1,6 +1,6 @@
 name: llm-key-upgrade-kind
 
-# Upgrade proof for the tenant LLM client key (hack/kind-llm-key-upgrade.sh): a real vcluster 0.36.0 on kind, installed with the Vcluster spec of
+# Upgrade proof for the tenant LLM client key (hack/kind-llm-key-upgrade.sh): a real vcluster 0.37.9 on kind, installed with the Vcluster spec of
 # the last released chart (key in the init manifests), then upgraded to this branch (key synced from the host Secret). It measures the gap
 # between the old init-manifest Secret leaving and consumers running on the new name, and checks the raw key is gone from the Vcluster spec, the
 # child's vcluster-deploy last-applied manifests and every ConfigMap. Three independent runs (separate clusters). The cluster lives and dies inside the script.
