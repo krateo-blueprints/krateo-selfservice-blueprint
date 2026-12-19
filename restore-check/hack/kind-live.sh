@@ -14,8 +14,10 @@
 #      namespace; it cannot read a Secret anywhere; the sweeper cannot create anything.
 #   2. A source Cluster archives to the bucket; a base backup is taken; more rows are written after it; the WAL is archived.
 #   3. The job, with a key that is READ-ONLY on the bucket, recovers a scratch Cluster from that backup: its counts match the
-#      source, pg_last_xact_replay_timestamp() is non-NULL and close to the last write, the success line is printed once, the
-#      scratch objects are gone afterwards, and the bucket holds nothing the job wrote.
+#      source, the RPO timestamp (newest) is close to the last write, ONE JSON result line is printed (result ok, the source's
+#      Backup id), the scratch objects are gone afterwards, and the bucket holds nothing the job wrote.
+#   3b. The success criterion from the source's catalog: a copy whose newest transaction is older than the newest completed
+#      Backup's stop fails (reason verify_failed).
 #   4. A wrong serverName (the planted control): no success line, a failure line, and the scratch objects are still gone.
 #   5. The optional live comparison: a copy within the tolerance passes, a database with far more rows than the copy fails.
 #   6. The sweeper deletes an expired labelled scratch object and leaves an unlabelled one and a labelled one elsewhere.
@@ -301,6 +303,7 @@ HSET=(--set enabled=true --set alerts.enabled=false --set "image=$JOB_IMAGE"
   --set sets.keycloak.enabled=true --set sets.keycloak.objectStore.destinationPath=s3://backups/keycloak
   --set sets.keycloak.objectStore.endpointURL="$S3URL" --set sets.keycloak.objectStore.s3AddressingStyle=path
   --set sets.keycloak.serverName=src --set sets.keycloak.database=app --set "sets.keycloak.postgres.imageName=$PG_IMAGE"
+  --set sets.keycloak.source.namespace=src --set sets.keycloak.source.clusterName=src --set sets.keycloak.source.objectStoreName=src-store
   --set sets.keycloak.postgres.storage.size=1Gi --set sets.keycloak.readyTimeoutSeconds=900)
 h upgrade --install restore-check "$S/chart" -n restore-check-system --create-namespace --wait --timeout 3m "${HSET[@]}" > "$S/rc.log" 2>&1 || { tail -8 "$S/rc.log"; fail "helm install"; exit 1; }
 pass "installed; the scratch namespace exists"
@@ -320,44 +323,59 @@ for ns in src default kube-system cnpg-system restore-check-system s3; do
   check "the job may NOT create an ObjectStore in $ns" "$(can create objectstores.barmancloud.cnpg.io -n $ns --as=$RUNSA)" no
   check "the job may NOT exec into pods in $ns" "$(can create pods --subresource=exec -n $ns --as=$RUNSA)" no
 done
+check "the job may get Backups in the source namespace (read-only, for the success criteria)" "$(can get backups.postgresql.cnpg.io -n src --as=$RUNSA)" yes
+check "the job may get ObjectStores in the source namespace" "$(can get objectstores.barmancloud.cnpg.io -n src --as=$RUNSA)" yes
+check "the job may NOT create a Backup in the source namespace" "$(can create backups.postgresql.cnpg.io -n src --as=$RUNSA)" no
+check "the job may NOT delete or patch a Backup in the source namespace" "$(can delete backups.postgresql.cnpg.io -n src --as=$RUNSA)/$(can patch backups.postgresql.cnpg.io -n src --as=$RUNSA)" no/no
+check "the job may NOT modify the source's ObjectStore" "$(can update objectstores.barmancloud.cnpg.io -n src --as=$RUNSA)/$(can delete objectstores.barmancloud.cnpg.io -n src --as=$RUNSA)" no/no
 check "the job may NOT read Secrets in the scratch namespace" "$(can get secrets -n restore-check-scratch --as=$RUNSA)" no
 check "the job may NOT read Secrets in the source namespace" "$(can get secrets -n src --as=$RUNSA)" no
 check "the job may NOT create a Namespace" "$(can create namespaces --as=$RUNSA)" no
 check "the job may NOT write anything cluster-wide (clusters, all namespaces)" "$(can create clusters.postgresql.cnpg.io --all-namespaces --as=$RUNSA)" no
 check "the sweeper may delete a Cluster in the scratch namespace" "$(can delete clusters.postgresql.cnpg.io -n restore-check-scratch --as=$SWEEPSA)" yes
 check "the sweeper may NOT create a Cluster in the scratch namespace" "$(can create clusters.postgresql.cnpg.io -n restore-check-scratch --as=$SWEEPSA)" no
+check "the sweeper may NOT read Backups in the source namespace" "$(can get backups.postgresql.cnpg.io -n src --as=$SWEEPSA)" no
 check "the sweeper may NOT delete a Cluster in the source namespace" "$(can delete clusters.postgresql.cnpg.io -n src --as=$SWEEPSA)" no
 check "no ClusterRoleBinding names either ServiceAccount" "$(k get clusterrolebindings -o json | jq -r '[.items[] | select(.subjects[]? | select(.namespace == "restore-check-system")) | .metadata.name] | join(",")')" ""
+
+json() { grep -E '^\{"event":"krateo.backup.restore_check"' "$1"; }   # the result lines of a job log (stdout of the script)
+jq1() { json "$1" | jq -c "$2"; }
+BASE1_ID=$(k -n src get backup base1 -o jsonpath='{.status.backupId}')
 
 step "3. a good run: recover from the backup with the read-only key"
 run_job rc1 restore-check 360
 check "the job succeeded" "$(job_state rc1)" "1/"
-L1=$(cat "$S/rc1.log"); ev "$(grep -E '^restore-check-' "$S/rc1.log" | head -12)"
-check "exactly one success line" "$(grep -cE '^restore-check-ok set=keycloak rto_seconds=[0-9]+ rpo_seconds=[0-9]+ run=[0-9a-z-]+$' "$S/rc1.log")" 1
-INFO=$(grep -E '^restore-check-info set=keycloak ' "$S/rc1.log" | head -1)
-SRC=$(sed -n 's/.*rpo_source=\([a-z]*\).*/\1/p' <<<"$INFO"); EPOCH=$(sed -n 's/.*replay_epoch=\([0-9]*\).*/\1/p' <<<"$INFO")
+L1=$(cat "$S/rc1.log"); ev "$(json "$S/rc1.log"); $(grep -E 'rpo_source|counts ' "$S/rc1.log" | head -3)"
+check "exactly one result line" "$(json "$S/rc1.log" | wc -l | tr -d ' ')" 1
+check "result ok, reason none, set keycloak" "$(jq1 "$S/rc1.log" '[.event,.set,.result,.reason]')" '["krateo.backup.restore_check","keycloak","ok","none"]'
+check "backup_id is the source's newest completed Backup (base1)" "$(jq1 "$S/rc1.log" .backup_id)" "\"$BASE1_ID\""
+check "rto_seconds and rpo_seconds are numbers" "$(jq1 "$S/rc1.log" '[(.rto_seconds|type),(.rpo_seconds|type)]')" '["number","number"]'
+SRC=$(sed -n 's/.*rpo_source=\([a-z]*\).*/\1/p' "$S/rc1.log" | head -1)
 ev "RPO source: $SRC (replay = pg_last_xact_replay_timestamp() on the promoted copy; log = the end-of-recovery line of the recovery job's pod)"
 case "$SRC" in replay|log) pass "an RPO source answered ($SRC)";; *) fail "no RPO source answered";; esac
+EPOCH=$(date -u -d "$(json "$S/rc1.log" | jq -r .newest)" +%s 2>/dev/null || true)
 if [[ "$EPOCH" =~ ^[0-9]+$ ]]; then
   d=$(( EPOCH - LAST_WRITE ))
-  if [ "$d" -ge -30 ] && [ "$d" -le 120 ]; then pass "the replay timestamp is close to the last write (${d}s from it)"; else fail "the replay timestamp ($EPOCH) is ${d}s from the last write ($LAST_WRITE)"; fi
-else fail "no replay epoch in: $INFO"; fi
-has "the copy's counts equal the source's (the late rows came from replayed WAL)" "$L1" "restore-check-counts set=keycloak run="
-COUNTS=$(grep -E '^restore-check-counts ' "$S/rc1.log" | head -1)
-has "realms" "$COUNTS" " realms=$SRC_REALMS"; has "users" "$COUNTS" " users=$SRC_USERS"; has "clients" "$COUNTS" " clients=$SRC_CLIENTS"
+  if [ "$d" -ge -30 ] && [ "$d" -le 120 ]; then pass "newest is close to the last write (${d}s from it)"; else fail "newest ($EPOCH) is ${d}s from the last write ($LAST_WRITE)"; fi
+else fail "no newest in the result line"; fi
+COUNTS=$(grep -E 'keycloak counts ' "$S/rc1.log" | head -1)
+has "the copy's counts equal the source's (the late rows came from replayed WAL): realms" "$COUNTS" " realms=$SRC_REALMS"
+has "users" "$COUNTS" " users=$SRC_USERS"; has "clients" "$COUNTS" " clients=$SRC_CLIENTS"
 has "cleanup reported ok" "$L1" "restore-check-cleanup set=keycloak result=ok"
 check "no Cluster, ObjectStore, pod or PVC of the copy is left" "$(scratch_left)" ""
 hasnt "the log carries no S3 secret" "$L1" "$RO_SECRET"
 AWSLS=$(AWS s3 ls s3://backups/keycloak/ 2>&1)
 check "the bucket holds only the source's serverName: the copy wrote nothing" "$(grep -c PRE <<<"$AWSLS")/$(grep -c 'PRE src/' <<<"$AWSLS")" "1/1"
 
-step "4. planted control: a wrong serverName prints no success line and still cleans up"
+step "4. planted control: a wrong serverName prints no ok line, omits the fields it cannot know, and still cleans up"
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=no-such-server --set sets.keycloak.readyTimeoutSeconds=150 --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade (wrong serverName)"; }
 run_job rc2 restore-check 240
 check "the job failed" "$(job_state rc2)" "/1"
-L2=$(cat "$S/rc2.log"); ev "$(grep -E '^restore-check-' "$S/rc2.log" | head -8)"
-hasnt "no success line" "$L2" "restore-check-ok"
-has "a failure line names the reason" "$L2" "restore-check-failed set=keycloak reason=timeout"
+L2=$(cat "$S/rc2.log"); ev "$(json "$S/rc2.log")"
+check "exactly one result line" "$(json "$S/rc2.log" | wc -l | tr -d ' ')" 1
+check "result failed, reason timeout" "$(jq1 "$S/rc2.log" '[.result,.reason]')" '["failed","timeout"]'
+check "no rto_seconds, rpo_seconds or newest (the copy never finished)" "$(jq1 "$S/rc2.log" 'has("rto_seconds") or has("rpo_seconds") or has("newest")')" false
+check "no result ok line" "$(json "$S/rc2.log" | grep -c '"result":"ok"' || true)" 0
 has "cleanup reported ok" "$L2" "restore-check-cleanup set=keycloak result=ok"
 check "no Cluster, ObjectStore, pod or PVC of the copy is left" "$(scratch_left)" ""
 AWSLS=$(AWS s3 ls s3://backups/keycloak/ 2>&1)
@@ -370,9 +388,9 @@ h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set 
   --set sets.keycloak.live.enabled=true --set sets.keycloak.live.connectionSecret=live-ro --set sets.keycloak.live.toleranceRows=5 --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade (live)"; }
 run_job rc3 restore-check 360
 check "the job succeeded" "$(job_state rc3)" "1/"
-L3=$(cat "$S/rc3.log"); ev "$(grep -E '^restore-check-(counts|ok|failed)' "$S/rc3.log" | head -5)"
+L3=$(cat "$S/rc3.log"); ev "$(json "$S/rc3.log"); $(grep -E 'counts ' "$S/rc3.log" | head -2)"
 has "the counts show both sides and agree" "$L3" " users=$SRC_USERS live_users=$SRC_USERS"
-has "a success line" "$L3" "restore-check-ok set=keycloak"
+check "result ok" "$(jq1 "$S/rc3.log" .result)" '"ok"'
 hasnt "the live password is not in the log" "$L3" "$SRC_PW"
 check "nothing of the copy is left" "$(scratch_left)" ""
 k -n restore-check-system delete secret live-ro >/dev/null
@@ -380,10 +398,39 @@ k -n restore-check-system create secret generic live-ro --from-literal=host=src-
   --from-literal=dbname=livediff --from-literal=user=app --from-literal=password="$SRC_PW" >/dev/null
 run_job rc4 restore-check 360
 check "against a database with far more rows the job failed" "$(job_state rc4)" "/1"
-L4=$(cat "$S/rc4.log"); ev "$(grep -E '^restore-check-(counts|ok|failed)' "$S/rc4.log" | head -5)"
-has "reason live_mismatch" "$L4" "reason=live_mismatch"
-hasnt "no success line" "$L4" "restore-check-ok"
+L4=$(cat "$S/rc4.log"); ev "$(json "$S/rc4.log")"
+check "result failed, reason count_mismatch" "$(jq1 "$S/rc4.log" '[.result,.reason]')" '["failed","count_mismatch"]'
 has "cleanup reported ok" "$L4" "restore-check-cleanup set=keycloak result=ok"
+check "nothing of the copy is left" "$(scratch_left)" ""
+
+step "5b. the success criterion: a copy whose newest transaction is older than the newest completed Backup's stop fails"
+# A new Backup taken while a writer commits one row a second: the last commit is just BEFORE the backup stops, so the copy recovered
+# from it has nothing newer than that Backup's stop. The writer is stopped by PID.
+rm -f "$S/stop-writer"
+( while [ ! -f "$S/stop-writer" ]; do psqlx src src-1 app "insert into user_entity (name) values ('during-backup')" >/dev/null 2>&1; sleep 1; done ) &
+WPID=$!
+k apply -f - >/dev/null <<EOF
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata: {name: base2, namespace: src}
+spec:
+  method: plugin
+  cluster: {name: src}
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
+EOF
+bk2_done() { [ "$(k -n src get backup base2 -o jsonpath='{.status.phase}' 2>/dev/null)" = completed ]; }
+waitFor 150 bk2_done || fail "the second base backup did not complete"
+touch "$S/stop-writer"; wait "$WPID" 2>/dev/null
+BASE2_ID=$(k -n src get backup base2 -o jsonpath='{.status.backupId}')
+check "the source has a newer completed Backup now" "$([ -n "$BASE2_ID" ] && [ "$BASE2_ID" != "$BASE1_ID" ] && echo yes)" yes
+k -n restore-check-system delete secret live-ro >/dev/null
+h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.live.enabled=false --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (live off)"
+run_job rc5 restore-check 360
+check "the job failed" "$(job_state rc5)" "/1"
+ev "$(json "$S/rc5.log"); $(grep -E 'verify_failed|rpo_source' "$S/rc5.log" | head -3)"
+check "result failed, reason verify_failed" "$(jq1 "$S/rc5.log" '[.result,.reason]')" '["failed","verify_failed"]'
+check "backup_id is the NEWER Backup (base2)" "$(jq1 "$S/rc5.log" .backup_id)" "\"$BASE2_ID\""
+check "newest and rto_seconds are still reported" "$(jq1 "$S/rc5.log" '[has("newest"),has("rto_seconds")]')" '[true,true]'
 check "nothing of the copy is left" "$(scratch_left)" ""
 
 step "6. the sweeper: expired labelled scratch objects only, in the scratch namespace only"

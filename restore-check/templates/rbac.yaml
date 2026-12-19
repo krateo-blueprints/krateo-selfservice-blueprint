@@ -1,6 +1,7 @@
 {{- if .Values.enabled }}
 {{- /*
-Two ServiceAccounts, no ClusterRole and no Role anywhere but the scratch namespace. Neither reads a Secret: the scratch ObjectStore
+Two ServiceAccounts, no ClusterRole. Roles: the scratch namespace (create/delete of the copy), and one READ-ONLY Role (get, list on
+Backups and ObjectStores) in the source namespace of each enabled set, for the success criteria. Neither reads a Secret: the scratch ObjectStore
 names the read-only credential Secret and the plugin's sidecar reads it, and the live connection Secret reaches the job as
 environment through the kubelet. The job creates and deletes ONLY the two kinds a restore copy is made of; the sweeper only
 lists and deletes them.
@@ -97,4 +98,39 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "restore-check.sweepSA" . }}
     namespace: {{ .Release.Namespace }}
+{{- with .Values.sets.keycloak }}
+{{- if .enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: restore-check-source-reader
+  namespace: {{ .source.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [backups]
+    verbs: [get, list]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: restore-check-source-reader
+  namespace: {{ .source.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: restore-check-source-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "restore-check.runSA" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}
 {{- end }}

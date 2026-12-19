@@ -6,23 +6,23 @@ values:
 release:
   namespace: restore-check-system
 tests:
-  - it: one Alert per set fires when the success line is absent for eight daily windows
+  - it: one Alert per set fires when no result ok line is present for eight daily windows
     documentIndex: 0
     asserts:
       - equal: {path: kind, value: Alert}
       - equal: {path: metadata.name, value: restore-check-keycloak-missing}
       - equal: {path: metadata.namespace, value: krateo-system}
-      - equal: {path: spec.where, value: "Body LIKE '%restore-check-ok set=keycloak %'"}
+      - equal: {path: spec.where, value: "Body LIKE '%{\"event\":\"krateo.backup.restore_check\",\"set\":\"keycloak\",\"result\":\"ok\"%'"}
       - equal: {path: spec.interval, value: 1d}
       - equal: {path: spec.consecutiveWindows, value: 8}
       - equal: {path: spec.threshold, value: 1}
       - equal: {path: spec.thresholdType, value: below}
       - equal: {path: spec.severity, value: High}
-  - it: a second Alert per set fires on the RPO-exceeded line
+  - it: a second Alert per set fires on any failed line
     documentIndex: 1
     asserts:
-      - equal: {path: metadata.name, value: restore-check-keycloak-rpo}
-      - equal: {path: spec.where, value: "Body LIKE '%restore-check-rpo-exceeded set=keycloak %'"}
+      - equal: {path: metadata.name, value: restore-check-keycloak-failed}
+      - equal: {path: spec.where, value: "Body LIKE '%{\"event\":\"krateo.backup.restore_check\",\"set\":\"keycloak\",\"result\":\"failed\"%'"}
       - equal: {path: spec.thresholdType, value: above}
       - equal: {path: spec.consecutiveWindows, value: 1}
   - it: the window count and the namespace follow the values

@@ -20,6 +20,8 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-   if .enabled -}}
 {{-     if not .objectStore.destinationPath -}}{{ fail "sets.keycloak.objectStore.destinationPath is required (s3://<bucket>/<prefix> of the Keycloak backup)" }}{{- end -}}
 {{-     if not .serverName -}}{{ fail "sets.keycloak.serverName is required: the serverName of the source cluster in the backup" }}{{- end -}}
+{{-     if not (and .source.namespace .source.clusterName .source.objectStoreName) -}}{{ fail "sets.keycloak.source.namespace, .clusterName and .objectStoreName are required: the source cluster whose newest backup and recovery window the test reads" }}{{- end -}}
+{{-     if eq .source.namespace $.Values.scratchNamespace -}}{{ fail "sets.keycloak.source.namespace is the scratch namespace: the source must be the live cluster's namespace" }}{{- end -}}
 {{-     if not .database -}}{{ fail "sets.keycloak.database is required: the Keycloak database name in the source cluster" }}{{- end -}}
 {{-     if not .postgres.imageName -}}{{ fail "sets.keycloak.postgres.imageName is required: the PostgreSQL image of the copy, the source's major version, pinned by tag and digest" }}{{- end -}}
 {{-     if and .objectStore.endpointCA (not (and .objectStore.endpointCA.name .objectStore.endpointCA.key)) -}}{{ fail "sets.keycloak.objectStore.endpointCA needs both name and key" }}{{- end -}}

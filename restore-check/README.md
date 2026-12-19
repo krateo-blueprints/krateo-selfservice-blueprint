@@ -19,31 +19,39 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    ends. CloudNativePG replays the WAL in the recovery Job's pod and deletes that pod once the copy is up, so the script reads the line
    from the Job's pod while the copy comes up. `pg_last_xact_replay_timestamp()` is tried first on the promoted copy, but the kind test
    found it **NULL** there (the instance pod runs a fresh postgres after the Job), so the log line is the working source
-   (`rpo_source=log` in the `restore-check-info` line). With neither the run fails (`reason=rpo_unknown`, with diagnostics). RPO is
+   (`rpo_source=log` on stderr). With neither the run fails (`reason: rpo_unknown`, with diagnostics on stderr). RPO is
    `now - that timestamp`. It is an upper bound: a database with no write for hours reports that age.
-5. Runs the read-only `counts` (a single SELECT each) in the copy through `psql` in its own container, and fails a run in which a count
+5. Checks the copy against the **source's own catalog**, read-only from the source namespace (`sets.keycloak.source`): the newest
+   completed plugin `Backup` of the source Cluster (its `backupId` is reported as `backup_id`; its `stoppedAt`) and the ObjectStore's
+   `status.serverRecoveryWindow.<serverName>.firstRecoverabilityPoint`. The copy passes only if its newest transaction (`newest`) is not
+   older than that Backup's `stoppedAt` and lies inside `[firstRecoverabilityPoint, now]`; otherwise `verify_failed`. A database with no
+   commit since its last backup fails this check (it has nothing newer than the Backup); Keycloak writes continuously.
+6. Runs the read-only `counts` (a single SELECT each) in the copy through `psql` in its own container, and fails a run in which a count
    is below its `min`. With `live.enabled` it runs the same counts on the live database and fails unless the copy has no more rows than
    live and lags it by at most `toleranceRows`.
-6. Prints the result lines, then deletes the Cluster, waits until its pods and disks are gone, and deletes the ObjectStore copy.
+7. Prints the result line, then deletes the Cluster, waits until its pods and disks are gone, and deletes the ObjectStore copy.
 
-Lines (stdout of the job; the platform's log shipping carries them):
+The result is **one JSON object per set per run on stdout**, closed-set values only, no free text:
 
-| line | meaning |
-|---|---|
-| `restore-check-ok set=<set> rto_seconds=<n> rpo_seconds=<n> run=<id>` | the copy recovered and its checks passed |
-| `restore-check-rpo-exceeded set=<set> rpo_seconds=<n> target_seconds=<n> run=<id>` | printed after the ok line when the RPO is over the target; the job then fails |
-| `restore-check-failed set=<set> reason=<code> run=<id> [detail="..."]` | codes: `timeout`, `rpo_unknown`, `count_failed`, `count_below_min`, `live_unreachable`, `live_mismatch`, `create_failed`, `no_primary`, `refused_template`, `bad_template` |
-| `restore-check-info`, `restore-check-counts`, `restore-check-cleanup` | for people: RPO source and replay time, the counts, the outcome of the cleanup |
+```json
+{"event":"krateo.backup.restore_check","set":"keycloak","result":"ok","reason":"none","backup_id":"20261218T020000","newest":"2026-12-18T13:20:00Z","rto_seconds":53,"rpo_seconds":3600,"run_id":"20261219t033000z-1a2b3c4d"}
+```
+
+- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (the schema also reserves `download` and `chain_mismatch` for later sets).
+- A field that is not known is **omitted**, never 0 or -1: no `rto_seconds` when the copy never became Ready, no `rpo_seconds` and no `newest` when the RPO could not be read, no `backup_id` when the source's Backup could not be read.
+- Everything else (progress, the RPO source, the counts, diagnostics, the cleanup outcome, what the sweeper deleted) is free text on **stderr**, for people.
 
 ## Alerts
 
 Per enabled set, in `alerts.namespace` (`alerts.observability.krateo.io`, read by the alert provider; they need the platform's log
-shipping, like the etcd snapshot Alert):
+shipping, like the etcd snapshot Alert). Both match the start of the JSON line, whose key order the script fixes:
 
-- `restore-check-<set>-missing`: no `restore-check-ok set=<set>` line for `alertAfterDays` daily windows (default 8, for a weekly run).
-- `restore-check-<set>-rpo`: a `restore-check-rpo-exceeded set=<set>` line.
+- `restore-check-<set>-missing`: no `"result":"ok"` line for the set in `alertAfterDays` consecutive daily windows (default 8, for a weekly run); `thresholdType: below`, threshold 1.
+- `restore-check-<set>-failed`: at least one `"result":"failed"` line for the set in a daily window; `thresholdType: above`, threshold 1 (a count of 1 or more). An RPO over its target is one of them (`reason: rpo_exceeded`).
 
-Set `alerts.enabled: false` on a cluster that has no alert provider.
+Set `alerts.enabled: false` on a cluster that has no alert provider. The Alert kind's CRD is not in this repository: the two Alerts use
+the same fields as the etcd snapshot Alert (`where`, `interval`, `consecutiveWindows`, `threshold`, `thresholdType`, `severity`) and are
+covered by render tests, not by a live alert provider.
 
 ## Credentials
 
@@ -62,8 +70,8 @@ never in an argument.
 
 - One run at a time: `concurrencyPolicy: Forbid`, plus the check above.
 - **Nothing outside the scratch namespace is written.** The chart renders no ClusterRole. Its two Roles (the job's and the sweeper's) are in
-  the scratch namespace; the job creates and deletes only `clusters.postgresql.cnpg.io` and `objectstores.barmancloud.cnpg.io` there. The
-  script has one `kubectl` call site, which pins the namespace. The kind test proves it with impersonated access reviews.
+  the scratch namespace, plus one read-only Role (get and list on Backups and ObjectStores) in the source namespace; the job creates and deletes only `clusters.postgresql.cnpg.io` and `objectstores.barmancloud.cnpg.io` there. The
+  script has two `kubectl` call sites: one pins the scratch namespace, the other can only `get` in the source namespace. The kind test proves it with impersonated access reviews.
 - Cleanup always runs (on success, failure, SIGTERM). A stuck finalizer is never removed by the job: it prints
   `restore-check-cleanup ... result=failed`, and the sweeper retries.
 - The sweeper (hourly) deletes the ObjectStores and Clusters in the scratch namespace that carry the label `restore-check.krateo.io/run`,

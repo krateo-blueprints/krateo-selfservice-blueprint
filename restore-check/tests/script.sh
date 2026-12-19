@@ -34,10 +34,11 @@ extract() { # <dir> : the ConfigMap's files into <dir>
 }
 render; extract "$work/cfg"
 
-# --- 1. static: one kubectl call site, namespace pinned ---------------------------------------------------------------------
+# --- 1. static: two kubectl call sites, namespaces pinned ----------------------------------------------------------------------
 sites=$(grep -v '^[[:space:]]*#' "$work/cfg/restore-check.sh" | grep -c 'kubectl')
-check "exactly one non-comment line names kubectl" "$sites" 1
-contains "that line pins the scratch namespace" "$(grep -v '^[[:space:]]*#' "$work/cfg/restore-check.sh" | grep kubectl)" 'kubectl -n "$NS"'
+check "exactly two non-comment lines name kubectl" "$sites" 2
+contains "one pins the scratch namespace" "$(grep -v '^[[:space:]]*#' "$work/cfg/restore-check.sh" | grep kubectl)" 'kubectl -n "$NS" "$@"'
+contains "the other can only get, in the source namespace" "$(grep -v '^[[:space:]]*#' "$work/cfg/restore-check.sh" | grep kubectl)" 'kubectl -n "$SRC_NS" get "$@"'
 bash -n "$work/cfg/restore-check.sh" && echo "ok   the script parses" || { echo "FAIL the script does not parse"; fail=1; }
 
 # --- the fake kubectl --------------------------------------------------------------------------------------------------------
@@ -48,28 +49,51 @@ cat > "$work/bin/kubectl" <<'FAKE'
 echo "$*" >> "$FAKE/calls"
 [ "$1" = "-n" ] || { echo "fake kubectl: a call without -n: $*" >> "$FAKE/violations"; }
 ns=$2; shift 2
-[ "$ns" = restore-check-scratch ] || echo "fake kubectl: namespace $ns" >> "$FAKE/violations"
 cmd=$1; shift
+case "$ns" in
+  restore-check-scratch) ;;
+  example-keycloak) [ "$cmd" = get ] || echo "fake kubectl: $cmd in the source namespace" >> "$FAKE/violations" ;;
+  *) echo "fake kubectl: namespace $ns" >> "$FAKE/violations" ;;
+esac
 case "$cmd" in
   apply) cat > "$FAKE/applied-$(date +%s%N).json"; echo applied ;;
   delete) echo deleted ;;
   get)
     res=$1
+    if [ "$ns" = example-keycloak ]; then
+      case "$res" in
+        backups.postgresql.cnpg.io)
+          [ -n "${NO_BACKUP:-}" ] && { echo '{"items":[]}'; exit 0; }
+          cat <<J
+{"items":[
+ {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"${BACKUP_ID:-20261218T020000}","stoppedAt":"${STOP:-2026-12-18T02:00:30.123456Z}"}},
+ {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"20261201T000000","stoppedAt":"${OLD_STOP:-2026-12-01T00:00:10Z}"}},
+ {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"failed","backupId":"20261219T020000","stoppedAt":"2026-12-19T02:00:30Z"}},
+ {"spec":{"cluster":{"name":"another-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"other","stoppedAt":"2026-12-19T03:00:00Z"}}
+]}
+J
+          ;;
+        objectstores.barmancloud.cnpg.io)
+          echo "{\"status\":{\"serverRecoveryWindow\":{\"example-keycloak-db\":{\"firstRecoverabilityPoint\":\"${FIRST:-2026-12-01T00:00:00Z}\"}}}}" ;;
+      esac
+      exit 0
+    fi
     case "$*" in
       *"-o json"*)
         if [[ "$res" == clusters.postgresql.cnpg.io && "${2:-}" == "-l" ]]; then cat "${CLUSTERS_LIST:-$FAKE/empty.json}"
         elif [[ "$res" == objectstores.barmancloud.cnpg.io && "${2:-}" == "-l" ]]; then cat "${STORES_LIST:-$FAKE/empty.json}"
-        elif [[ "$res" == clusters.postgresql.cnpg.io ]]; then echo '{"status":{"phase":"Cluster in healthy state","conditions":[{"type":"Ready","status":"True"}]}}'
+        elif [[ "$res" == clusters.postgresql.cnpg.io ]]; then
+          if [ -n "${NEVER_READY:-}" ]; then echo '{"status":{"phase":"Setting up primary"}}'; else echo '{"status":{"phase":"Cluster in healthy state","conditions":[{"type":"Ready","status":"True"}]}}'; fi
         else echo '{}'; fi ;;
       *currentPrimary*) echo rc-keycloak-pod-1 ;;
       "pods -l"*"-o name"*) [ -z "${LOGS:-}" ] || echo pod/rc-keycloak-pod-1 ;;
-      *) : ;;   # -o name lists, nothing left
+      *) : ;;
     esac ;;
   exec)
     sql=${@: -1}
     case "$sql" in
       *pg_last_xact_replay_timestamp*) printf '%s\n' "${REPLAY:-}" ;;
-      *"::timestamptz"*) echo "1790000000|50" ;;
+      *"::timestamptz"*) echo "1797600000|50" ;;
       "select count(*) from realm") if [[ "$*" == *" -h "* ]]; then echo "${LIVE_REALMS:-1}"; else echo "${REALMS:-1}"; fi ;;
       "select count(*) from user_entity") if [[ "$*" == *" -h "* ]]; then echo "${LIVE_USERS:-10}"; else echo "${USERS:-10}"; fi ;;
       "select count(*) from client") echo "${CLIENTS:-5}" ;;
@@ -83,42 +107,51 @@ FAKE
 chmod +x "$work/bin/kubectl"
 echo '{"items":[]}' > "$work/empty.json"
 
-run() { # <mode> [env...]: runs the rendered script with the fake kubectl; prints its stdout; leaves rc in $RC
+# run <mode> [env...]: runs the rendered script with the fake kubectl; stdout (the JSON lines) in $work/out, the rest in $work/stderr.
+run() {
   local mode=$1; shift
   : > "$work/calls"; rm -f "$work"/violations "$work"/applied-*.json
   env PATH="$work/bin:$PATH" FAKE="$work" CONFIG="$work/cfg/config.json" TEMPLATES="$work/cfg" SETS=keycloak "$@" \
     bash "$work/cfg/restore-check.sh" "$mode" >"$work/out" 2>"$work/stderr"
   RC=$?
 }
+J() { jq -c "$1" "$work/out"; }   # a jq filter over the one JSON line
+# The default newest Backup stopped 2026-12-18T02:00:30Z = epoch 1797559230. A replay at 1797600000 (2026-12-18T13:20:00Z) is after it
+# and before now.
+GOOD_REPLAY="1797600000|3600"
 
 # --- 2. the sweeper -----------------------------------------------------------------------------------------------------------
 old=$(date -u -d '-10 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-10H +%Y-%m-%dT%H:%M:%SZ)
 young=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-cat > "$work/swept.json" <<EOF
+cat > "$work/swept.json" <<SWEPT
 {"items":[
  {"metadata":{"name":"rc-keycloak-old","creationTimestamp":"$old"}},
  {"metadata":{"name":"rc-keycloak-young","creationTimestamp":"$young"}},
  {"metadata":{"name":"keycloak-prod","creationTimestamp":"$old"}}
 ]}
-EOF
-run sweep CLUSTERS_LIST="$work/swept.json" STORES_LIST="$work/empty.json"; out=$(<"$work/out")
+SWEPT
+run sweep CLUSTERS_LIST="$work/swept.json" STORES_LIST="$work/empty.json"
 contains "the sweeper deletes the expired scratch Cluster" "$(cat "$work/calls")" "delete clusters.postgresql.cnpg.io rc-keycloak-old"
 lacks "the sweeper keeps the young one" "$(cat "$work/calls")" "rc-keycloak-young"
 lacks "the sweeper never deletes a name that does not start rc-" "$(cat "$work/calls")" "keycloak-prod"
-contains "the sweeper reports what it swept" "$out" "restore-check-swept kind=clusters.postgresql.cnpg.io name=rc-keycloak-old"
+contains "the sweeper reports what it swept (stderr)" "$(cat "$work/stderr")" "restore-check-swept kind=clusters.postgresql.cnpg.io name=rc-keycloak-old"
+check "the sweeper prints nothing on stdout" "$(cat "$work/out")" ""
 check "every kubectl call of the sweeper is in the scratch namespace" "$(cat "$work/violations" 2>/dev/null)" ""
-run sweep; out=$(<"$work/out"); contains "a sweep with nothing expired says so" "$out" "restore-check-swept none"
 
 # --- 3. a run that works ------------------------------------------------------------------------------------------------------
-run run REPLAY="1790000000|3600"; out=$(<"$work/out")
+run run REPLAY="$GOOD_REPLAY"
 check "a good run exits 0" "$RC" 0
-contains "it prints the success line" "$out" "restore-check-ok set=keycloak rto_seconds="
-contains "the success line carries the RPO read from the data" "$out" " rpo_seconds=3600 run="
-contains "it names the RPO source" "$out" "rpo_source=replay replay_epoch=1790000000"
-contains "it prints the counts" "$out" "restore-check-counts set=keycloak"
-lacks "no rpo-exceeded line when within target" "$out" "restore-check-rpo-exceeded"
-contains "it cleaned up" "$out" "restore-check-cleanup set=keycloak result=ok"
-check "every kubectl call is in the scratch namespace" "$(cat "$work/violations" 2>/dev/null)" ""
+check "stdout is exactly one line" "$(wc -l < "$work/out" | tr -d ' ')" 1
+check "a JSON object with the closed-set fields in order" "$(J 'keys_unsorted | join(",")')" '"event,set,result,reason,backup_id,newest,rto_seconds,rpo_seconds,run_id"'
+check "event, set, result, reason" "$(J '[.event,.set,.result,.reason]')" '["krateo.backup.restore_check","keycloak","ok","none"]'
+check "backup_id is the source's NEWEST completed plugin Backup of the source Cluster (not a failed, older or other cluster's one)" "$(J .backup_id)" '"20261218T020000"'
+check "newest is the replay timestamp, RFC 3339 UTC" "$(J .newest)" '"2026-12-18T13:20:00Z"'
+check "rpo_seconds is the age read from the data" "$(J .rpo_seconds)" 3600
+check "the line carries the run id" "$(J '.run_id | test("^[0-9]{8}t[0-9]{6}z-[0-9a-f]{8}$")')" true
+contains "it cleaned up (stderr)" "$(cat "$work/stderr")" "restore-check-cleanup set=keycloak result=ok"
+contains "the free text is on stderr, with the RPO source" "$(cat "$work/stderr")" "rpo_source=replay"
+lacks "no free text on stdout" "$(cat "$work/out")" "restore-check"
+check "every kubectl call is in an allowed namespace and the source namespace only gets" "$(cat "$work/violations" 2>/dev/null)" ""
 check "it applied exactly the ObjectStore and the Cluster" "$(ls "$work"/applied-*.json | wc -l | tr -d ' ')" 2
 applied=$(cat "$work"/applied-*.json)
 lacks "the applied objects have no plugins stanza" "$applied" '"plugins"'
@@ -127,63 +160,80 @@ contains "the applied objects carry the run label" "$applied" 'restore-check.kra
 lacks "the placeholder name is gone" "$applied" 'RC_NAME'
 
 # --- 4. the RPO target --------------------------------------------------------------------------------------------------------
-run run REPLAY="1790000000|100000"; out=$(<"$work/out")
+run run REPLAY="1797600000|100000"
 check "an RPO above the target exits non-zero" "$RC" 1
-contains "it prints the success line (the restore worked)" "$out" "restore-check-ok set=keycloak"
-contains "and the RPO-exceeded line with the target" "$out" "restore-check-rpo-exceeded set=keycloak rpo_seconds=100000 target_seconds=93600"
+check "result failed, reason rpo_exceeded, with the numbers it knows" "$(J '[.result,.reason,.rpo_seconds,(.rto_seconds|type)]')" '["failed","rpo_exceeded",100000,"number"]'
 
-# --- 5. the checks ------------------------------------------------------------------------------------------------------------
-run run REPLAY="1790000000|10" USERS=0; out=$(<"$work/out")
-check "a count below its minimum fails the run" "$RC" 1
-contains "with the reason and the count" "$out" "reason=count_below_min"
-lacks "and prints no success line" "$out" "restore-check-ok"
-contains "and still cleans up" "$out" "restore-check-cleanup set=keycloak result=ok"
-run run REPLAY=""; out=$(<"$work/out")
-check "no replay timestamp and no log line fails the run" "$RC" 1
-contains "with reason rpo_unknown" "$out" "reason=rpo_unknown"
-lacks "and prints no success line" "$out" "restore-check-ok"
-run run REPLAY="" LOGS='{"msg":"x","record":{"message":"last completed transaction was at log time 2026-12-19 03:21:07.123456+00"}}'; out=$(<"$work/out")
-contains "the end-of-recovery log line is the fallback RPO source" "$out" "rpo_source=log"
+# --- 5. omitted fields --------------------------------------------------------------------------------------------------------
+run run REPLAY=""
+check "no RPO source: result failed, reason rpo_unknown" "$(J '[.result,.reason]')" '["failed","rpo_unknown"]'
+check "rpo_seconds and newest are OMITTED (never 0 or -1)" "$(J 'has("rpo_seconds") or has("newest")')" false
+check "rto_seconds is present (the copy was Ready)" "$(J 'has("rto_seconds")')" true
+jq '.sets.keycloak.readyTimeoutSeconds = 1' "$work/cfg/config.json" > "$work/cfg/c.json" && mv "$work/cfg/c.json" "$work/cfg/config.json"
+run run NEVER_READY=1 REPLAY="$GOOD_REPLAY"
+check "a copy that never becomes Ready: result failed, reason timeout" "$(J '[.result,.reason]')" '["failed","timeout"]'
+check "rto_seconds, rpo_seconds and newest are all omitted" "$(J 'has("rto_seconds") or has("rpo_seconds") or has("newest")')" false
+check "backup_id is still present (read from the source)" "$(J .backup_id)" '"20261218T020000"'
+check "the run exits non-zero" "$RC" 1
+render; extract "$work/cfg"
+run run NO_BACKUP=1 REPLAY="$GOOD_REPLAY"
+check "no completed Backup in the source: verify_failed, backup_id omitted" "$(J '[.result,.reason,has("backup_id")]')" '["failed","verify_failed",false]'
 
-# --- 6. the live comparison ---------------------------------------------------------------------------------------------------
+# --- 6. the success criteria from the source's catalog ------------------------------------------------------------------------
+run run REPLAY="1797559229|10"
+check "a copy whose newest transaction is older than the newest Backup's stop fails (1 s too old)" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+check "and still reports what it knows: newest, rpo, backup_id" "$(J '[has("newest"),has("rpo_seconds"),has("backup_id")]')" '[true,true,true]'
+run run REPLAY="1797559231|10"
+check "a copy 1 s newer than the Backup's stop passes (the passing twin)" "$(J .result)" '"ok"'
+run run REPLAY="1797600000|10" FIRST=2027-01-01T00:00:00Z
+check "a recovery point before the recoverability window's start fails" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+run run REPLAY="1900000000|10"
+check "a newest transaction in the future fails (outside [first, now])" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+
+# --- 7. the checks ------------------------------------------------------------------------------------------------------------
+run run REPLAY="$GOOD_REPLAY" USERS=0
+check "a count below its minimum fails the run: verify_failed" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+check "and the exit code is non-zero" "$RC" 1
+contains "and it still cleans up" "$(cat "$work/stderr")" "restore-check-cleanup set=keycloak result=ok"
+run run REPLAY="" LOGS='{"msg":"x","record":{"message":"last completed transaction was at log time 2026-12-19 03:21:07.123456+00"}}'
+contains "the end-of-recovery log line is the fallback RPO source" "$(cat "$work/stderr")" "rpo_source=log"
+
+# --- 8. the live comparison ---------------------------------------------------------------------------------------------------
 render --set sets.keycloak.live.enabled=true --set sets.keycloak.live.connectionSecret=ro --set sets.keycloak.live.toleranceRows=5; extract "$work/cfg"
 live=(LIVE_KEYCLOAK_HOST=live.example.test LIVE_KEYCLOAK_PORT=5432 LIVE_KEYCLOAK_DBNAME=keycloak LIVE_KEYCLOAK_USER=ro LIVE_KEYCLOAK_PASSWORD=not-a-real-password-xyz)
-run run REPLAY="1790000000|10" USERS=10 LIVE_USERS=12 "${live[@]}"; out=$(<"$work/out")
-check "a copy within the tolerance of live passes" "$RC" 0
-contains "and the counts show both sides" "$out" "users=10 live_users=12"
-run run REPLAY="1790000000|10" USERS=10 LIVE_USERS=40 "${live[@]}"; out=$(<"$work/out")
-check "a copy that lags live beyond the tolerance fails" "$RC" 1
-contains "with reason live_mismatch" "$out" "reason=live_mismatch"
-lacks "and prints no success line" "$out" "restore-check-ok"
-run run REPLAY="1790000000|10" USERS=50 LIVE_USERS=12 "${live[@]}"; out=$(<"$work/out")
-check "a copy with MORE rows than live fails (impossible without corruption or a wrong source)" "$RC" 1
-contains "with reason live_mismatch" "$out" "reason=live_mismatch"
-run run REPLAY="1790000000|10" USERS=10 LIVE_USERS=12 "${live[@]}" >/dev/null
+run run REPLAY="$GOOD_REPLAY" USERS=10 LIVE_USERS=12 "${live[@]}"
+check "a copy within the tolerance of live passes" "$(J .result)" '"ok"'
+contains "and the counts show both sides" "$(cat "$work/stderr")" "users=10 live_users=12"
+run run REPLAY="$GOOD_REPLAY" USERS=10 LIVE_USERS=40 "${live[@]}"
+check "a copy that lags live beyond the tolerance fails with count_mismatch" "$(J '[.result,.reason]')" '["failed","count_mismatch"]'
+run run REPLAY="$GOOD_REPLAY" USERS=50 LIVE_USERS=12 "${live[@]}"
+check "a copy with MORE rows than live fails with count_mismatch" "$(J '[.result,.reason]')" '["failed","count_mismatch"]'
+run run REPLAY="$GOOD_REPLAY" USERS=10 LIVE_USERS=12 "${live[@]}"
 lacks "the live password is never in a kubectl argument" "$(cat "$work/calls")" "not-a-real-password-xyz"
-lacks "nor on stderr" "$(cat "$work/stderr")" "not-a-real-password-xyz"
+lacks "nor on stderr nor stdout" "$(cat "$work/stderr" "$work/out")" "not-a-real-password-xyz"
 
-# --- 7. the guard -------------------------------------------------------------------------------------------------------------
+# --- 9. the guard -------------------------------------------------------------------------------------------------------------
 render; extract "$work/cfg"
 jq '.spec.plugins = [{"name":"barman-cloud.cloudnative-pg.io","isWALArchiver":true}]' "$work/cfg/keycloak-cluster.json" > "$work/cfg/c.json" && mv "$work/cfg/c.json" "$work/cfg/keycloak-cluster.json"
-run run REPLAY="1790000000|10"; out=$(<"$work/out")
-check "a Cluster template with a plugins stanza is refused" "$RC" 1
-contains "with reason refused_template" "$out" "reason=refused_template"
+run run REPLAY="$GOOD_REPLAY"
+check "a Cluster template with a plugins stanza is refused: result failed, reason restore" "$(J '[.result,.reason]')" '["failed","restore"]'
 check "and nothing was applied" "$(ls "$work"/applied-*.json 2>/dev/null | wc -l | tr -d ' ')" 0
 render; extract "$work/cfg"
 jq '.spec.backup = {"target":"primary"}' "$work/cfg/keycloak-cluster.json" > "$work/cfg/c.json" && mv "$work/cfg/c.json" "$work/cfg/keycloak-cluster.json"
-run run REPLAY="1790000000|10"; out=$(<"$work/out")
-contains "a Cluster template with a backup stanza is refused" "$out" "reason=refused_template"
+run run REPLAY="$GOOD_REPLAY"
+check "a Cluster template with a backup stanza is refused" "$(J .reason)" '"restore"'
 render; extract "$work/cfg"
-run run REPLAY="1790000000|10"; out=$(<"$work/out")
+run run REPLAY="$GOOD_REPLAY"
 check "the unmodified template (the passing twin) is accepted" "$RC" 0
 
-# --- 8. another run in progress -----------------------------------------------------------------------------------------------
-cat > "$work/busy.json" <<EOF
+# --- 10. another run in progress ----------------------------------------------------------------------------------------------
+cat > "$work/busy.json" <<BUSY
 {"items":[{"metadata":{"name":"rc-keycloak-other","creationTimestamp":"$young"}}]}
-EOF
-run run CLUSTERS_LIST="$work/busy.json" REPLAY="1790000000|10"; out=$(<"$work/out")
+BUSY
+run run CLUSTERS_LIST="$work/busy.json" REPLAY="$GOOD_REPLAY"
 check "a run does not start while another run's copy is young" "$RC" 0
-contains "it says why" "$out" "restore-check-skipped reason=other_run_in_progress"
+check "it prints nothing on stdout (nothing was tested)" "$(cat "$work/out")" ""
+contains "it says why on stderr" "$(cat "$work/stderr")" "other_run_in_progress"
 lacks "and creates nothing" "$(cat "$work/calls")" "apply"
 
 exit $fail

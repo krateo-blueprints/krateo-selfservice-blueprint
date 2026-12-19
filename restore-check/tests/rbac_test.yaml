@@ -6,9 +6,9 @@ values:
 release:
   namespace: restore-check-system
 tests:
-  - it: renders two ServiceAccounts, two Roles and two RoleBindings, and nothing else
+  - it: renders two ServiceAccounts, three Roles and three RoleBindings, and nothing else
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 8}
   - it: renders no ClusterRole
     documentSelector: {path: kind, value: ClusterRole, skipEmptyTemplates: true}
     asserts:
@@ -17,20 +17,38 @@ tests:
     documentSelector: {path: kind, value: ClusterRoleBinding, skipEmptyTemplates: true}
     asserts:
       - hasDocuments: {count: 0}
-  - it: both Roles and both RoleBindings are in the scratch namespace, and in no other
-    documentSelector: {path: kind, value: Role, matchMany: true}
+  - it: the job's Role is in the scratch namespace
+    documentIndex: 2
     asserts:
       - equal: {path: metadata.namespace, value: restore-check-scratch}
-  - it: the RoleBindings are in the scratch namespace and bind ServiceAccounts of the release namespace
+  - it: the sweeper's Role is in the scratch namespace
+    documentIndex: 4
+    asserts:
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+  - it: the third Role is READ-ONLY, in the source namespace, on two kinds
+    documentIndex: 6
+    asserts:
+      - equal: {path: kind, value: Role}
+      - equal: {path: metadata.namespace, value: example-keycloak}
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [postgresql.cnpg.io], resources: [backups], verbs: [get, list]}
+            - {apiGroups: [barmancloud.cnpg.io], resources: [objectstores], verbs: [get, list]}
+  - it: its binding is in the source namespace and binds the run ServiceAccount only
+    documentIndex: 7
+    asserts:
+      - equal: {path: metadata.namespace, value: example-keycloak}
+      - equal: {path: "subjects", value: [{kind: ServiceAccount, name: restore-check, namespace: restore-check-system}]}
+  - it: every RoleBinding binds a ServiceAccount of the release namespace
     documentSelector: {path: kind, value: RoleBinding, matchMany: true}
     asserts:
-      - equal: {path: metadata.namespace, value: restore-check-scratch}
       - equal: {path: "subjects[0].namespace", value: restore-check-system}
       - equal: {path: "subjects[0].kind", value: ServiceAccount}
       - equal: {path: roleRef.kind, value: Role}
   - it: the scratch namespace follows the value
     set: {scratchNamespace: restore-check-other}
-    documentSelector: {path: kind, value: Role, matchMany: true}
+    documentIndex: 2
     asserts:
       - equal: {path: metadata.namespace, value: restore-check-other}
   - it: the run Role holds exactly these rules, which name no Secret, ConfigMap, Namespace or wildcard

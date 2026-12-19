@@ -4,14 +4,17 @@
 #   restore-check.sh run     the weekly test (CronJob restore-check)
 #   restore-check.sh sweep   delete scratch objects older than the TTL (CronJob restore-check-sweeper)
 #
-# What it prints (stdout is what the platform ships; the Alerts read these lines):
-#   restore-check-ok set=<set> rto_seconds=<n> rpo_seconds=<n> run=<id>
-#   restore-check-rpo-exceeded set=<set> rpo_seconds=<n> target_seconds=<n> run=<id>
-#   restore-check-failed set=<set> reason=<code> run=<id> [detail=...]
-# and, for people (no Alert reads them): restore-check-info, restore-check-counts, restore-check-cleanup, restore-check-swept.
+# What it prints: on STDOUT, ONE JSON object per set per run, closed-set values only, no free text (the Alerts read it):
+#   {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok|failed","reason":"none|download|restore|count_mismatch|
+#    chain_mismatch|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
+#    "rpo_seconds":N,"run_id":".."}
+# A field that is not known is OMITTED (never 0 or -1): no rto_seconds when the copy never became Ready, no rpo_seconds and no newest
+# when the RPO could not be read, no backup_id when the source's backup could not be read. Everything else (progress, diagnostics, the
+# cleanup outcome, what the sweeper deleted) goes to STDERR as free text for people.
 #
 # Rules this script keeps (the chart's tests assert them):
-#   * ONE kubectl call site, `k`, which pins the namespace to the scratch namespace. No other kubectl line exists here.
+#   * Two kubectl call sites: `k`, which pins the namespace to the scratch namespace, and `kr`, which can only `get`, in the SOURCE
+#     namespace. No other kubectl line exists here.
 #   * It creates and deletes only objects whose name starts `rc-` and that carry the run label.
 #   * The scratch Cluster it applies has no `plugins` and no `backup` stanza (it would write into the live serverName's path).
 #   * It reads no Secret and prints no credential. The live comparison's password travels on stdin, never in an argument.
@@ -19,6 +22,8 @@
 # A new backup set is a function run_set_<name> below plus its templates and values in the chart: it sets RTO and RPO (seconds),
 # returns 0 when its copy checked out, and otherwise calls fail_set <reason> and returns 1. Cleanup is common (cleanup_run).
 set -uo pipefail
+SRC_NS=$(jq -r '.sets.keycloak.source.namespace // empty' "${CONFIG:?CONFIG is required}")
+kr() { kubectl -n "$SRC_NS" get "$@"; }   # READ-ONLY, in the source namespace: the only call that leaves the scratch namespace
 
 CONFIG=${CONFIG:?CONFIG is required}
 TEMPLATES=${TEMPLATES:-/config}
@@ -29,15 +34,28 @@ KINDS="clusters.postgresql.cnpg.io objectstores.barmancloud.cnpg.io"
 
 k() { kubectl -n "$NS" "$@"; }
 now() { date -u +%s; }
+# STDOUT is for the one JSON line per set (fd 3); everything else is for people, on stderr.
+exec 3>&1 1>&2
 log() { printf '%s\n' "$*"; }
 
 RUN_ID=""        # the run being made, for the label and the lines
 CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
-RTO=0
-RPO=0
+# What is known of the run so far; "" means unknown and the field is left out of the line.
+RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
 
-fail_set() { # <set> <reason> [detail]
-  log "restore-check-failed set=$1 reason=$2 run=$RUN_ID${3:+ detail=\"$3\"}"
+emit() { # <set> <result> <reason>
+  jq -nc --arg set "$1" --arg result "$2" --arg reason "$3" --arg run "$RUN_ID" --arg bid "$BACKUP_ID" --arg newest "$NEWEST" \
+    --arg rto "$RTO" --arg rpo "$RPO" \
+    '{event: "krateo.backup.restore_check", set: $set, result: $result, reason: $reason}
+     + (if $bid != "" then {backup_id: $bid} else {} end)
+     + (if $newest != "" then {newest: $newest} else {} end)
+     + (if $rto != "" then {rto_seconds: ($rto | tonumber)} else {} end)
+     + (if $rpo != "" then {rpo_seconds: ($rpo | tonumber)} else {} end)
+     + {run_id: $run}' >&3
+}
+fail_set() { # <set> <reason> [detail for people, on stderr]
+  [ -z "${3:-}" ] || log "restore-check: $1 failed ($2): $3"
+  emit "$1" failed "$2"
 }
 
 # cleanup_run: delete this run's copy (Cluster first, then its ObjectStore) and prove the disks are gone. Always runs.
@@ -116,27 +134,47 @@ kc_diag() { # <name>
   k get jobs --no-headers 2>/dev/null | sed 's/^/restore-check-info diag job /' || true
 }
 
+# The source's own catalog, read-only: the newest completed plugin Backup of the source Cluster (its id and when it stopped) and the
+# ObjectStore's recovery window for the serverName. Sets BACKUP_ID, SRC_STOP and SRC_FIRST (epoch seconds); each stays "" if unreadable.
+SRC_STOP=""; SRC_FIRST=""
+kc_read_source() { # <source cluster> <source objectstore> <serverName>
+  local b w
+  BACKUP_ID=""; SRC_STOP=""; SRC_FIRST=""
+  b=$(kr backups.postgresql.cnpg.io -o json 2>/dev/null | jq -r --arg c "$1" '
+    [.items[] | select(.spec.cluster.name == $c and .spec.method == "plugin" and .status.phase == "completed" and (.status.stoppedAt // "") != "" and (.status.backupId // "") != "")]
+    | sort_by(.status.stoppedAt) | last // empty
+    | [.status.backupId, (.status.stoppedAt | sub("\\.[0-9]+"; "") | fromdateiso8601)] | @tsv') || b=""
+  if [ -n "$b" ]; then BACKUP_ID=${b%%$'\t'*}; SRC_STOP=${b#*$'\t'}; fi
+  w=$(kr objectstores.barmancloud.cnpg.io "$2" -o json 2>/dev/null | jq -r --arg s "$3" '
+    .status.serverRecoveryWindow[$s].firstRecoverabilityPoint // empty | sub("\\.[0-9]+"; "") | fromdateiso8601') || w=""
+  [[ "$w" =~ ^[0-9]+$ ]] && SRC_FIRST=$w
+  [[ "$SRC_STOP" =~ ^[0-9]+$ ]] || SRC_STOP=""
+  return 0
+}
+
 run_set_keycloak() {
   local set=keycloak cfg name suffix store cluster timeout target db t0 out pod src epoch age live_on tol
+  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
   cfg=$(jq -c .sets.keycloak "$CONFIG")
   timeout=$(jq -r .readyTimeoutSeconds <<<"$cfg"); target=$(jq -r .rpoTargetSeconds <<<"$cfg")
   db=$(jq -r .database <<<"$cfg"); live_on=$(jq -r .live.enabled <<<"$cfg"); tol=$(jq -r .live.toleranceRows <<<"$cfg")
   suffix=${RUN_ID##*-}; name="rc-$set-$suffix"; CURRENT_NAME=$name
+  kc_read_source "$(jq -r .source.cluster <<<"$cfg")" "$(jq -r .source.objectStore <<<"$cfg")" "$(jq -r .serverName <<<"$cfg")"
 
   store=$(jq -c --arg n "$name" --arg run "$RUN_ID" --arg l "$RUN_LABEL" \
-    '.metadata.name = $n | .metadata.labels[$l] = $run' "$TEMPLATES/keycloak-objectstore.json") || { fail_set $set bad_template; return 1; }
+    '.metadata.name = $n | .metadata.labels[$l] = $run' "$TEMPLATES/keycloak-objectstore.json") || { fail_set $set restore "bad template"; return 1; }
   cluster=$(jq -c --arg n "$name" --arg run "$RUN_ID" --arg l "$RUN_LABEL" \
     '.metadata.name = $n | .metadata.labels[$l] = $run | .spec.externalClusters[0].plugin.parameters.barmanObjectName = $n' \
-    "$TEMPLATES/keycloak-cluster.json") || { fail_set $set bad_template; return 1; }
+    "$TEMPLATES/keycloak-cluster.json") || { fail_set $set restore "bad template"; return 1; }
   # The guard: a copy that archives would write into the live serverName's path. Refuse to create one.
   if ! jq -e --arg ns "$NS" '(.spec | has("plugins") | not) and (.spec | has("backup") | not)
         and (.metadata.name | startswith("rc-")) and (.metadata.namespace == $ns) and (.spec.instances == 1)' <<<"$cluster" >/dev/null; then
-    fail_set $set refused_template "the scratch Cluster would archive or sit outside the scratch namespace"; return 1
+    fail_set $set restore "the scratch Cluster would archive or sit outside the scratch namespace"; return 1
   fi
 
-  printf '%s' "$store" | k apply -f - >/dev/null || { fail_set $set create_failed objectstore; return 1; }
+  printf '%s' "$store" | k apply -f - >/dev/null || { fail_set $set restore "create objectstore"; return 1; }
   t0=$(now)
-  printf '%s' "$cluster" | k apply -f - >/dev/null || { fail_set $set create_failed cluster; return 1; }
+  printf '%s' "$cluster" | k apply -f - >/dev/null || { fail_set $set restore "create cluster"; return 1; }
   KC_JOB_TS=""; KC_JOB_LINES=""
   while ! kc_ready "$name"; do
     kc_capture_job "$name"
@@ -150,7 +188,7 @@ run_set_keycloak() {
   RTO=$(( $(now) - t0 ))
 
   pod=$(k get clusters.postgresql.cnpg.io "$name" -o jsonpath='{.status.currentPrimary}' 2>/dev/null)
-  [ -n "$pod" ] || { fail_set $set no_primary; return 1; }
+  [ -n "$pod" ] || { fail_set $set restore "no primary"; return 1; }
   KC_POD=$pod
 
   # RPO: the commit time of the last transaction replayed during recovery, read from the restored data, never from backup metadata.
@@ -172,29 +210,42 @@ run_set_keycloak() {
   fi
   [ "$age" -ge 0 ] || age=0
   RPO=$age
-  log "restore-check-info set=$set run=$RUN_ID rpo_source=$src replay_epoch=$epoch"
+  NEWEST=$(jq -rn --argjson e "$epoch" '$e | todate')
+  log "restore-check: $set rpo_source=$src newest=$NEWEST backup_id=${BACKUP_ID:-unknown}"
+
+  # The success criteria, from the source's own catalog: the copy has everything up to the newest completed backup (its newest
+  # transaction is not older than the moment that backup stopped), and that point lies inside the recoverability window.
+  if [ -z "$SRC_STOP" ] || [ -z "$SRC_FIRST" ]; then
+    fail_set $set verify_failed "the source's newest completed Backup or the ObjectStore recovery window could not be read"; return 1
+  fi
+  if [ "$epoch" -lt "$SRC_STOP" ]; then
+    fail_set $set verify_failed "newest transaction of the copy ($epoch) is older than the newest backup's stop ($SRC_STOP)"; return 1
+  fi
+  if [ "$epoch" -lt "$SRC_FIRST" ] || [ "$epoch" -gt "$(now)" ]; then
+    fail_set $set verify_failed "newest transaction ($epoch) is outside the recoverability window [$SRC_FIRST, now]"; return 1
+  fi
 
   # The checks: each count is a number, at least its minimum, and (when asked) consistent with the live database.
   local line="" n sql min v lv
   while IFS=$'\t' read -r n sql min; do
     v=$(kc_pg "$db" "$sql" 2>/dev/null) || v=""
-    if ! [[ "$v" =~ ^[0-9]+$ ]]; then fail_set $set count_failed "$n"; return 1; fi
-    if [ "$v" -lt "$min" ]; then fail_set $set count_below_min "$n=$v min=$min"; return 1; fi
+    if ! [[ "$v" =~ ^[0-9]+$ ]]; then fail_set $set verify_failed "count $n"; return 1; fi
+    if [ "$v" -lt "$min" ]; then fail_set $set verify_failed "count $n=$v below min $min"; return 1; fi
     line="$line $n=$v"
     if [ "$live_on" = true ]; then
       lv=$(kc_live "$sql" 2>/dev/null) || lv=""
-      if ! [[ "$lv" =~ ^[0-9]+$ ]]; then fail_set $set live_unreachable "$n"; return 1; fi
-      if [ "$v" -gt "$lv" ] || [ $(( lv - v )) -gt "$tol" ]; then fail_set $set live_mismatch "$n restored=$v live=$lv tolerance=$tol"; return 1; fi
+      if ! [[ "$lv" =~ ^[0-9]+$ ]]; then fail_set $set verify_failed "live count $n unreachable"; return 1; fi
+      if [ "$v" -gt "$lv" ] || [ $(( lv - v )) -gt "$tol" ]; then fail_set $set count_mismatch "$n restored=$v live=$lv tolerance=$tol"; return 1; fi
       line="$line live_$n=$lv"
     fi
   done < <(jq -r '.counts[] | [.name, .sql, (.min // 0)] | @tsv' <<<"$cfg")
-  log "restore-check-counts set=$set run=$RUN_ID$line"
+  log "restore-check: $set counts$line"
 
-  log "restore-check-ok set=$set rto_seconds=$RTO rpo_seconds=$RPO run=$RUN_ID"
   if [ "$RPO" -gt "$target" ]; then
-    log "restore-check-rpo-exceeded set=$set rpo_seconds=$RPO target_seconds=$target run=$RUN_ID"
+    fail_set $set rpo_exceeded "rpo $RPO s over the target $target s"
     return 3
   fi
+  emit $set ok none
   return 0
 }
 
@@ -218,7 +269,7 @@ mode_run() {
   if [ "${busy:-0}" != 0 ]; then log "restore-check-skipped reason=other_run_in_progress"; return 0; fi
   for set in ${SETS:?SETS is required}; do
     RUN_ID=$(make_run_id); CURRENT_SET=$set
-    if ! declare -F "run_set_$set" >/dev/null; then fail_set "$set" unknown_set; rc=1; continue; fi
+    if ! declare -F "run_set_$set" >/dev/null; then fail_set "$set" restore "unknown set"; rc=1; continue; fi
     "run_set_$set"; r=$?
     [ "$r" = 0 ] || rc=1
     cleanup_run "$set" || rc=1

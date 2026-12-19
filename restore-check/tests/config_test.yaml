@@ -42,6 +42,10 @@ tests:
     asserts:
       - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"owner\":\"kc_owner\""}
       - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"storage\":\\{\"size\":\"40Gi\",\"storageClass\":\"fast\"\\}"}
+  - it: the config names the source's catalog the success criteria are read from
+    asserts:
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"source\":\\{\"cluster\":\"example-keycloak-db\",\"namespace\":\"example-keycloak\",\"objectStore\":\"example-keycloak-store\"\\}"}
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"serverName\":\"example-keycloak-db\""}
   - it: the config names the scratch namespace, the TTL and the set's checks
     asserts:
       - matchRegex: {path: "data[\"config.json\"]", pattern: "\"scratchNamespace\":\"restore-check-scratch\""}
@@ -56,8 +60,9 @@ tests:
     set: {testing: {ttlSeconds: 15}}
     asserts:
       - matchRegex: {path: "data[\"config.json\"]", pattern: "\"ttlSeconds\":15"}
-  - it: the script is carried and has one kubectl call site that pins the scratch namespace
+  - it: the script is carried; its kubectl sites are the scratch-namespace one and a read-only get in the source namespace
     asserts:
+      - matchRegex: {path: "data[\"restore-check.sh\"]", pattern: "kr\\(\\) \\{ kubectl -n \"\\$SRC_NS\" get \"\\$@\"; \\}"}
       - matchRegex: {path: "data[\"restore-check.sh\"]", pattern: "k\\(\\) \\{ kubectl -n \"\\$NS\" \"\\$@\"; \\}"}
       - notMatchRegex: {path: "data[\"restore-check.sh\"]", pattern: "(--all-namespaces|kubectl [^\\n]*-A )"}
       - notMatchRegex: {path: "data[\"restore-check.sh\"]", pattern: "get secret|secrets"}

@@ -84,6 +84,15 @@
               }
             },
             "serverName": {"type": "string", "pattern": "^[-._a-zA-Z0-9]*$"},
+            "source": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "namespace": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
+                "clusterName": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
+                "objectStoreName": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"}
+              }
+            },
             "database": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$|^$"},
             "owner": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$|^$"},
             "postgres": {

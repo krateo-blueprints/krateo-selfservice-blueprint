@@ -43,8 +43,8 @@ s3Reader:
       accessKeyId: ""
       secretAccessKey: ""
 
-# Alerts (alerts.observability.krateo.io): one per set that fires when the success line is absent for alertAfterDays days, and one
-# per set that fires when a run reports an RPO over its target. They read the job's log lines, so they need the platform's log
+# Alerts (alerts.observability.krateo.io): per set, one that fires when no result "ok" line was printed for alertAfterDays days, and
+# one that fires on any result "failed" line (an RPO over its target is one of them). They read the job's log lines, so they need the platform's log
 # shipping. Off for a cluster without the alert provider's CRD.
 alerts:
   enabled: true
@@ -65,6 +65,14 @@ sets:
       endpointCA: {}             # {name: <Secret in the scratch namespace>, key: <key>} for a private CA
     # The serverName of the source cluster in the backup (the path under destinationPath that holds its base backups and WAL).
     serverName: ""
+    # The SOURCE cluster's own catalog, which the test reads (read-only, by get on two kinds in this namespace only) for its success
+    # criteria: the newest completed plugin Backup of `clusterName` (postgresql.cnpg.io/v1) and the status.serverRecoveryWindow of the
+    # ObjectStore `objectStoreName` for `serverName`. The copy passes only if its newest transaction is not older than that Backup's stop
+    # time and lies inside the recoverability window. No defaults.
+    source:
+      namespace: ""
+      clusterName: ""
+      objectStoreName: ""
     # The database and its owner in the source (owner defaults to the database name). The copy is checked in this database.
     database: ""
     owner: ""
@@ -79,7 +87,7 @@ sets:
         limits: {memory: 1Gi}
     # How long the copy may take to become Ready, restore and WAL replay included. The run fails (reason=timeout) after it.
     readyTimeoutSeconds: 2700
-    # A run whose RPO is above this prints restore-check-rpo-exceeded (and its Alert fires) and the job fails. 93600 = 26 h.
+    # A run whose RPO is above this prints result failed, reason rpo_exceeded (and its Alert fires) and the job fails. 93600 = 26 h.
     rpoTargetSeconds: 93600
     # The success-line Alert fires after this many consecutive daily windows without one (at most 60). 8 days for a weekly test.
     alertAfterDays: 8

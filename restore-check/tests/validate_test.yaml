@@ -21,6 +21,22 @@ tests:
     set: {sets: {keycloak: {objectStore: {destinationPath: ""}}}}
     asserts:
       - failedTemplate: {errorPattern: "sets.keycloak.objectStore.destinationPath is required"}
+  - it: refuses the Keycloak set without the source's namespace
+    set: {sets: {keycloak: {source: {namespace: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.keycloak.source"}
+  - it: refuses the Keycloak set without the source's ObjectStore name
+    set: {sets: {keycloak: {source: {objectStoreName: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.keycloak.source"}
+  - it: refuses the Keycloak set without the source's Cluster name
+    set: {sets: {keycloak: {source: {clusterName: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.keycloak.source"}
+  - it: refuses a source namespace that is the scratch namespace
+    set: {sets: {keycloak: {source: {namespace: restore-check-scratch}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "is the scratch namespace"}
   - it: refuses the Keycloak set without a database name
     set: {sets: {keycloak: {database: ""}}}
     asserts:
