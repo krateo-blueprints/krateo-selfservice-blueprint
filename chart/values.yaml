@@ -197,6 +197,17 @@ childKrateo:
     tokenRotation: true
     # Empty = the child's built-in `admins` group, plus the parent-SSO group when parent SSO is on.
     requesterGroups: []
+    # Read a request's conversation and reply to it (zendesk-kog >= 0.4.0, docs/service-desk.md). Both OFF by
+    # default and then nothing they add renders. They act as the same end user, with the same token Secret, and
+    # reach the child's requesterGroups through the organisation's existing Role. Turning either on needs a child
+    # installer that pins zendesk-kog >= 0.4.0 and declares the keys. Only with enabled true.
+    # TENANT-CHOOSABLE: conversation, reply. verifyRequest is for a platform administrator.
+    conversation: false
+    reply: false
+    # One-shot verification Job in the child (docs/service-desk.md): set to the id of an existing Zendesk request
+    # (its ZendeskRequest status.id) to render it. Needs enabled, conversation and reply. Empty = no Job.
+    verifyRequest:
+      id: ""
   # Sleep: put the tenant's child to sleep on a schedule or after inactivity (vcluster sleep mode).
   # Passed unchanged to the Vcluster CR spec.sleep; unset (default) renders nothing. Left out of the defaults on purpose: the
   # closed schema types it as an object, so a `null` default would fail it.
