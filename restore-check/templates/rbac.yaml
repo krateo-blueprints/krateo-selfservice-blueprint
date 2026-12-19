@@ -1,0 +1,100 @@
+{{- if .Values.enabled }}
+{{- /*
+Two ServiceAccounts, no ClusterRole and no Role anywhere but the scratch namespace. Neither reads a Secret: the scratch ObjectStore
+names the read-only credential Secret and the plugin's sidecar reads it, and the live connection Secret reaches the job as
+environment through the kubelet. The job creates and deletes ONLY the two kinds a restore copy is made of; the sweeper only
+lists and deletes them.
+*/}}
+{{- $ns := .Values.scratchNamespace }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "restore-check.runSA" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "restore-check.sweepSA" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: restore-check
+  namespace: {{ $ns }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    verbs: [get, list, watch, create, delete]
+  # Reads on the copy's pods: its logs (the end-of-recovery line) and a psql in the copy's own container (read-only SELECTs).
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+  # To prove the copy's disks are gone after the delete.
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: restore-check
+  namespace: {{ $ns }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: restore-check
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "restore-check.runSA" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: restore-check-sweeper
+  namespace: {{ $ns }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, delete]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    verbs: [get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: restore-check-sweeper
+  namespace: {{ $ns }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: restore-check-sweeper
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "restore-check.sweepSA" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

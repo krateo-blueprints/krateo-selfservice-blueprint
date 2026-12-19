@@ -1,0 +1,129 @@
+{{- if .Values.enabled }}
+{{- /*
+The weekly run and the hourly sweeper. Both run the one script (files/restore-check.sh) in a different mode. One run at a time:
+concurrencyPolicy Forbid, so a slow run is never overlapped by the next one, and the script itself refuses to start while another
+run's copy is still in the scratch namespace.
+*/}}
+{{- $sets := include "restore-check.sets" . | fromJsonArray }}
+{{- $sum := printf "%s%s" (.Files.Get "files/restore-check.sh") (include "restore-check.configsum" . ) | sha256sum }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restore-check
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ .Values.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "restore-check.labels" . | nindent 12 }}
+            app: restore-check
+          annotations:
+            checksum/config: {{ $sum }}
+        spec:
+          serviceAccountName: {{ include "restore-check.runSA" . }}
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 120
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: restore-check
+              image: {{ .Values.image | quote }}
+              command: ["/bin/bash", "/config/restore-check.sh", "run"]
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: CONFIG, value: /config/config.json}
+                - {name: SETS, value: {{ join " " $sets | quote }}}
+                - {name: TEMPLATES, value: /config}
+                {{- with .Values.sets.keycloak }}{{ if and .enabled .live.enabled }}
+                {{- /* The live comparison's connection, from a read-only Secret: names only here, the kubelet resolves the values. */}}
+                {{- range $k, $env := dict "host" "LIVE_KEYCLOAK_HOST" "port" "LIVE_KEYCLOAK_PORT" "dbname" "LIVE_KEYCLOAK_DBNAME" "user" "LIVE_KEYCLOAK_USER" "password" "LIVE_KEYCLOAK_PASSWORD" }}
+                - name: {{ $env }}
+                  valueFrom:
+                    secretKeyRef: {name: {{ $.Values.sets.keycloak.live.connectionSecret | quote }}, key: {{ $k }}}
+                {{- end }}
+                {{- end }}{{ end }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: config
+              configMap: {name: restore-check}
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restore-check-sweeper
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.sweeper.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            {{- include "restore-check.labels" . | nindent 12 }}
+            app: restore-check-sweeper
+          annotations:
+            checksum/config: {{ $sum }}
+        spec:
+          serviceAccountName: {{ include "restore-check.sweepSA" . }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: sweeper
+              image: {{ .Values.image | quote }}
+              command: ["/bin/bash", "/config/restore-check.sh", "sweep"]
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: CONFIG, value: /config/config.json}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: config
+              configMap: {name: restore-check}
+            - name: tmp
+              emptyDir: {}
+{{- end }}

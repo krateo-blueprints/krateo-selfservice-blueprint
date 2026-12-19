@@ -1,0 +1,91 @@
+suite: restore-check refusals
+templates:
+  - templates/validate.yaml
+values:
+  - ../ci/render-values.yaml
+release:
+  namespace: restore-check-system
+tests:
+  - it: the CI values are accepted
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: enabled with no backup set on is refused, not rendered as an empty install
+    set: {sets: {keycloak: {enabled: false}}}
+    asserts:
+      - failedTemplate: {errorPattern: "no backup set is"}
+  - it: refuses the Keycloak set without a server name
+    set: {sets: {keycloak: {serverName: ""}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.keycloak.serverName is required"}
+  - it: refuses the Keycloak set without a backup location
+    set: {sets: {keycloak: {objectStore: {destinationPath: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.keycloak.objectStore.destinationPath is required"}
+  - it: refuses the Keycloak set without a database name
+    set: {sets: {keycloak: {database: ""}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.keycloak.database is required"}
+  - it: refuses the Keycloak set without a PostgreSQL image
+    set: {sets: {keycloak: {postgres: {imageName: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.keycloak.postgres.imageName is required"}
+  - it: refuses an image that is not pinned by digest
+    set: {sets: {keycloak: {postgres: {imageName: "ghcr.io/cloudnative-pg/postgresql:17.9-system-trixie"}}}}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses the orchestrator image when it is not pinned by digest
+    set: {image: "docker.io/alpine/k8s:1.36.5"}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses the external secret without a store name
+    set: {s3Reader: {externalSecret: {store: {name: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "s3Reader.externalSecret.store.name is required"}
+  - it: refuses the external secret without the access key id remote key
+    set: {s3Reader: {externalSecret: {remoteKeys: {accessKeyId: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "remoteKeys.accessKeyId is required"}
+  - it: refuses the external secret without the secret access key remote key
+    set: {s3Reader: {externalSecret: {remoteKeys: {secretAccessKey: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "remoteKeys.secretAccessKey is required"}
+  - it: refuses a store kind that is neither SecretStore nor ClusterSecretStore
+    set: {s3Reader: {externalSecret: {store: {kind: Anything}}}}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses the live comparison without its connection Secret
+    set: {sets: {keycloak: {live: {enabled: true}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "connectionSecret is required"}
+  - it: accepts the live comparison with its connection Secret
+    set: {sets: {keycloak: {live: {enabled: true, connectionSecret: keycloak-ro}}}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: refuses a scratch namespace that is not restore-check-*
+    set: {scratchNamespace: krateo-system}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses a scratch namespace that is the release namespace
+    set: {scratchNamespace: restore-check-system}
+    asserts:
+      - failedTemplate: {errorPattern: "is the release namespace"}
+  - it: refuses an endpointCA without its key
+    set: {sets: {keycloak: {objectStore: {endpointCA: {name: ca}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "endpointCA needs both name and key"}
+  - it: refuses a count that is not a single SELECT
+    set: {sets: {keycloak: {counts: [{name: x, sql: "delete from realm"}]}}}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses two statements in one count
+    set: {sets: {keycloak: {counts: [{name: x, sql: "select 1; delete from realm"}]}}}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses a set the chart does not know
+    set: {sets: {mongo: {enabled: true}}}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses an alert window above the 60 an Alert can count
+    set: {sets: {keycloak: {alertAfterDays: 61}}}
+    asserts:
+      - failedTemplate: {}
