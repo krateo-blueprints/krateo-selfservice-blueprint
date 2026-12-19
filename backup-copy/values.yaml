@@ -38,6 +38,12 @@ defaults:
 #       region: ""                               # optional; empty lets the client discover it
 #       pathStyle: false                         # true for stores without virtual-host buckets (in-cluster stores)
 #       credentialsSecretRef: {name: source-s3, accessKeyIdKey: ACCESS_KEY_ID, secretAccessKeyKey: ACCESS_SECRET_KEY}
+#       externalSecret:                          # optional, off by default: declare that Secret with the External Secrets Operator
+#         enabled: false
+#         storeRef: {kind: ClusterSecretStore, name: ""}   # required when enabled
+#         accessKeyIdRemoteKey: ""                       # required when enabled
+#         secretAccessKeyRemoteKey: ""                   # required when enabled
+#         refreshInterval: 1h
 #       egress:                                  # who the NetworkPolicy lets the pod reach (required, no default)
 #         cidrs: ["203.0.113.0/24"]              #   ip blocks, and/or
 #         to: []                                 #   raw NetworkPolicyPeers (namespaceSelector/podSelector) for an in-cluster store
