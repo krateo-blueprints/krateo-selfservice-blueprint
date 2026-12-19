@@ -1,6 +1,6 @@
 {{- /*
 Who may do what. NO privileged ClusterRole is bound to a person or a group by this chart: privileged access exists only while a grant
-is Active, through the group krateo:pam:<grant> the CONTROLLER binds. What the admin group gets here is the right to write grants;
+is Active, through the group krateo:pam:<grant>:<grant uid> the CONTROLLER binds (the uid of the live Grant, so a re-created Grant of the same name is another group). What the admin group gets here is the right to write grants;
 which writes are valid is the admission policy's (grant-policy.yaml).
 */}}
 apiVersion: rbac.authorization.k8s.io/v1
@@ -33,7 +33,7 @@ subjects:
     name: {{ .Values.adminGroup | quote }}
 ---
 {{- /*
-The controller. It binds a role it does not hold through `bind` on exactly the declared scopes, creates and deletes the bindings, writes
+The controller. It binds a role it does not hold through `bind` on exactly the declared scopes, creates, lists (to sweep orphans) and deletes the bindings, writes
 grant status, and deletes the gateway's Secrets. It cannot read a Secret.
 */}}
 apiVersion: rbac.authorization.k8s.io/v1
@@ -51,7 +51,7 @@ rules:
 {{- if $cr }}
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterrolebindings]
-    verbs: [get, create, delete]
+    verbs: [get, list, create, delete]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
     resourceNames: {{ $cr | uniq | toJson }}
@@ -86,7 +86,7 @@ metadata:
 rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [rolebindings]
-    verbs: [get, create, delete]
+    verbs: [get, list, create, delete]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles]
     resourceNames: {{ $roles | uniq | toJson }}

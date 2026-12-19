@@ -24,7 +24,19 @@ tests:
     documentSelector: {path: kind, value: ConfigMap}
     asserts:
       - equal: {path: "data[\"scopes.json\"]", value: '[{"clusterRole":"cluster-admin","name":"cluster-admin"},{"clusterRole":"view","name":"view"}]'}
-      - matchRegex: {path: "data[\"controller.sh\"]", pattern: "krateo:pam:"}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: "GROUP_PREFIX=\"krateo:pam:\""}
+
+  - it: the group bound is krateo:pam:<grant>:<uid> and the old shape appears nowhere
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'grp="\$GROUP_PREFIX\$g:\$uid"'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'name="pam-\$1-\$2"'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'name:\$grp'}
+      # planted control: these are the old-shape spellings; none may be present
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: '"krateo:pam:"\+\$g'}
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'name:\("krateo'}
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'name="pam-\$g"'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'sweep_orphans'}
 
   - it: the image is never :latest
     set:

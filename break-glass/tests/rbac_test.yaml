@@ -78,6 +78,14 @@ tests:
           content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [cluster-admin, view], verbs: [bind]}
         documentIndex: 2
 
+  - it: the controller may list bindings (the orphan sweep) and nothing broader than get, list, create, delete
+    template: templates/rbac.yaml
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterrolebindings], verbs: [get, list, create, delete]}
+        documentIndex: 2
+
   - it: a Role scope adds a Role in its namespace that binds only that Role
     template: templates/rbac.yaml
     set:

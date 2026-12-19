@@ -1,7 +1,7 @@
 apiVersion: v2
 # Break-glass: privileged access to the cluster API is presentable ONLY through the PAM gateway route, and only while a Grant is
 # active. A Grant is requested by an admin and approved by a DIFFERENT admin who carries the step-up group; the controller then binds
-# ONLY the group krateo:pam:<grant> and removes the binding (and the gateway's credential Secret) at expiry or revoke. A PLATFORM
+# ONLY the group krateo:pam:<grant>:<grant uid> and removes the binding (and the gateway's credential Secret) at expiry or revoke. A PLATFORM
 # singleton. See README.md. Released by this repo's release workflow.
 name: break-glass
 description: "Four-eyes, time-bound privileged access to the cluster API through the PAM gateway: a cluster-scoped Grant, admission policies that decide who may request, approve and revoke it, a controller that binds only the grant's own group for its duration, and the credential namespace the gateway reads."
