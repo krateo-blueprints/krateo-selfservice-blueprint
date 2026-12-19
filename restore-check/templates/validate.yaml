@@ -1,0 +1,29 @@
+{{- /*
+Every refusal of the chart, in one place, so each reads the same: it names the value and says what to do. Renders nothing.
+*/ -}}
+{{- if .Values.enabled -}}
+{{- $sets := include "restore-check.sets" . | fromJsonArray -}}
+{{- if not $sets -}}
+{{-   fail "restore-check is enabled but no backup set is: set sets.keycloak.enabled (the only set this version knows)" -}}
+{{- end -}}
+{{- if eq .Release.Namespace .Values.scratchNamespace -}}
+{{-   fail (printf "scratchNamespace %q is the release namespace: the scratch copies and the chart's own objects must not share a namespace" .Values.scratchNamespace) -}}
+{{- end -}}
+{{- $r := .Values.s3Reader -}}
+{{- if $r.externalSecret.enabled -}}
+{{-   $x := $r.externalSecret -}}
+{{-   if not $x.store.name -}}{{ fail "s3Reader.externalSecret.store.name is required when s3Reader.externalSecret.enabled: the secret store that serves the read-only credential" }}{{- end -}}
+{{-   if not $x.remoteKeys.accessKeyId -}}{{ fail "s3Reader.externalSecret.remoteKeys.accessKeyId is required when s3Reader.externalSecret.enabled" }}{{- end -}}
+{{-   if not $x.remoteKeys.secretAccessKey -}}{{ fail "s3Reader.externalSecret.remoteKeys.secretAccessKey is required when s3Reader.externalSecret.enabled" }}{{- end -}}
+{{- end -}}
+{{- with .Values.sets.keycloak -}}
+{{-   if .enabled -}}
+{{-     if not .objectStore.destinationPath -}}{{ fail "sets.keycloak.objectStore.destinationPath is required (s3://<bucket>/<prefix> of the Keycloak backup)" }}{{- end -}}
+{{-     if not .serverName -}}{{ fail "sets.keycloak.serverName is required: the serverName of the source cluster in the backup" }}{{- end -}}
+{{-     if not .database -}}{{ fail "sets.keycloak.database is required: the Keycloak database name in the source cluster" }}{{- end -}}
+{{-     if not .postgres.imageName -}}{{ fail "sets.keycloak.postgres.imageName is required: the PostgreSQL image of the copy, the source's major version, pinned by tag and digest" }}{{- end -}}
+{{-     if and .objectStore.endpointCA (not (and .objectStore.endpointCA.name .objectStore.endpointCA.key)) -}}{{ fail "sets.keycloak.objectStore.endpointCA needs both name and key" }}{{- end -}}
+{{-     if and .live.enabled (not .live.connectionSecret) -}}{{ fail "sets.keycloak.live.connectionSecret is required when sets.keycloak.live.enabled: the read-only connection Secret in the release namespace" }}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- end -}}

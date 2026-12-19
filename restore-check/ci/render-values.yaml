@@ -1,0 +1,16 @@
+# Values the release gates render this chart with (the defaults render nothing). Placeholders only: no real store, bucket or key.
+enabled: true
+s3Reader:
+  externalSecret:
+    enabled: true
+    store: {kind: ClusterSecretStore, name: example-store}
+    remoteKeys: {accessKeyId: example-reader-access-id, secretAccessKey: example-reader-secret}
+sets:
+  keycloak:
+    enabled: true
+    objectStore:
+      destinationPath: s3://example-bucket/example-prefix
+    serverName: example-keycloak-db
+    database: keycloak
+    postgres:
+      imageName: ghcr.io/cloudnative-pg/postgresql:17.9-system-trixie@sha256:8fd8db26090e602458269741849e5c9cd7aff577a22af53c8a402c580fd1e729

@@ -1,0 +1,48 @@
+{{- if and .Values.enabled .Values.alerts.enabled }}
+{{- /*
+Two Alerts per set, both reading the run's log lines (the platform's log shipper carries them to otel_logs, as for the etcd snapshot
+Alert): `restore-check-ok set=<set> ...` ABSENT for alertAfterDays daily windows (thresholdType below 1: no line in the window), and
+`restore-check-rpo-exceeded set=<set> ...` present. They live in alerts.namespace, the one the alert provider reads. The set name is a
+constant of this chart, so it is safe inside the filter.
+*/}}
+{{- $a := .Values.alerts }}
+{{- range $set := (include "restore-check.sets" . | fromJsonArray) }}
+{{- $v := index $.Values.sets $set }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ printf "restore-check-%s-missing" $set }}
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+spec:
+  displayName: {{ printf "No successful restore test of the %s backup" $set | quote }}
+  description: {{ printf "The weekly restore test has printed no restore-check-ok line for set %s for %d days: it failed, did not run, or its log lines are not shipped. A backup that is not restored is a hope. See the restore-check chart README." $set ($v.alertAfterDays | int) | quote }}
+  where: >-
+    {{ printf "Body LIKE '%%restore-check-ok set=%s %%'" $set }}
+  interval: 1d
+  consecutiveWindows: {{ $v.alertAfterDays }}
+  threshold: 1
+  thresholdType: below
+  severity: {{ $a.severity }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ printf "restore-check-%s-rpo" $set }}
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+spec:
+  displayName: {{ printf "Restored %s backup is older than its RPO target" $set | quote }}
+  description: {{ printf "A restore test of set %s recovered data older than its target of %d seconds: the newest transaction in the backup is too old." $set ($v.rpoTargetSeconds | int) | quote }}
+  where: >-
+    {{ printf "Body LIKE '%%restore-check-rpo-exceeded set=%s %%'" $set }}
+  interval: 1d
+  consecutiveWindows: 1
+  threshold: 1
+  thresholdType: above
+  severity: {{ $a.severity }}
+{{- end }}
+{{- end }}

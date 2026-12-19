@@ -1,0 +1,17 @@
+suite: restore-check renders nothing unless enabled
+templates:
+  - templates/namespace.yaml
+  - templates/rbac.yaml
+  - templates/config.yaml
+  - templates/cronjobs.yaml
+  - templates/externalsecret.yaml
+  - templates/alerts.yaml
+  - templates/validate.yaml
+tests:
+  - it: the default values render no object at all
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a set that is on while the chart is off renders nothing
+    set: {sets: {keycloak: {enabled: true}}}
+    asserts:
+      - hasDocuments: {count: 0}
