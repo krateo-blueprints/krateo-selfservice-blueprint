@@ -4,6 +4,38 @@
 
 ## Unreleased
 
+## 0.2.154
+
+### Changed
+
+- **Third-party images are at their latest stable release, each pinned by version and digest.** The `alpine/k8s` tools image (trial reaper, break-glass controller, kagent settle, etcd snapshot job and the profile defaults) moves from 1.36.5 to 1.37.4 and now carries its digest; the Go builder of the sandbox runner moves to golang 1.27.5 and its runtime to distroless `static-debian13`. The test images of the kind scripts and workflows move too: kindest/node v1.37.0, ClickHouse 26.11.25.11, busybox 1.38.0, Python 3.15.3, curl 8.24.0, pause 3.10.2, nginx 1.30.9, the OpenTelemetry Collector contrib 0.167.0 and the distribution registry 3.1.4 (a major bump from 2.8.3, used by the sandbox's in-cluster chart registry). The vcluster, CoreDNS, etcd and child Kubernetes pins are untouched.
+
+### Fixed
+
+- **The trusted-tenant pin policy works on Kubernetes 1.37.** On 1.37.0 the apiserver refused `krateo-trusted-tenant-pin` for any pod carrying required node affinity (`type conversion error from struct type v1.NodeSelector to *structpb.Value`), because the policy re-wrote the required term as a JSON patch value. It now drops preferred node affinity and pod (anti-)affinity with `remove` operations and leaves the required term in place, so the resulting pods are identical on 1.36 and 1.37. The trusted-tenant kind test runs on both versions, with a pod without affinity as a control.
+
+### Security
+
+- **Child platforms move to vcluster 0.37.9 with newer, digest-pinned Kubernetes, etcd and CoreDNS.** The `vcluster` CompositionDefinition
+  chart pin moves from 0.36.0 to 0.37.9 (vcluster's current long-term line; 0.36 is out of support) and the blueprint now emits
+  `composition.krateo.io/v0-37-9`, which `selfservice-status` reads. `child-platform-profile` pins the child's virtual Kubernetes at
+  v1.36.8 (was v1.36.0), etcd at 3.6.18-0 (was 3.6.8-0, with three advisories fixed in 3.6.9 to 3.6.14) and CoreDNS at 1.15.0 (was 1.14.2,
+  with nine high advisories), each by version and digest. Existing children upgrade in place when their `Vcluster` is re-applied at the new
+  version: the control plane and etcd restart once, data and the in-child namespaces are kept. The CompositionDefinition pin is owned by
+  the installer and must be rolled first, because the blueprint's `Vcluster` kind is only served at `v0-37-9` once it is.
+
+## 0.2.153
+
+### Changed
+
+- **`break-glass`: the binding guard's DELETE rule now mirrors CREATE.** `krateo-break-glass-bindings` used to let the controller delete any binding named `pam-*` that carried a non-empty grant label. It now allows a delete only when the binding is named `pam-<grant>-<uid>` built from its own `breakglass.krateo.io/grant` and `breakglass.krateo.io/grant-uid` labels and both labels are present and non-empty, the exact shape the controller creates. A `pam-*` binding with a mismatched name or without the grant-uid label is refused. Tests: `binding_policy_test.yaml` and the kind test (a mismatched name and a missing grant-uid label are refused, the controller's own delete of a correct binding still passes).
+
+## 0.2.152
+
+### Fixed
+
+- **The etcd snapshot of a tenant child is taken on a cluster that has no nodes at night.** The CronJob ran once, between 01:00 and 04:59 UTC, so a night without nodes meant no snapshot and a Failed Job (`DeadlineExceeded`). It now runs every hour and takes a snapshot only when the child's newest ready one is older than `etcdSnapshots.maxAgeHours` (24, new profile value): the first hour the cluster is up after a gap takes the backup, the other runs log `last good snapshot <age> old, skipping` and prune nothing. The schedule is `etcdSnapshots.schedule` (empty: hourly at a per-namespace minute). The Job uses `concurrencyPolicy: Replace` and a 2 h deadline, so a Job that waited for a node is replaced the next hour and leaves no Failed Job. A snapshot attempt that fails is deleted by its own run instead of staying until the next success. A new Alert `<child>-etcd-snapshot` in `krateo-system` fires when no good snapshot was confirmed for `etcdSnapshots.alertAfterHours` (26, at most 60) hours; it reads the job's log line `etcd-snapshot-good`, so it needs the platform's log shipping.
+
 ## 0.2.151
 
 ### Breaking

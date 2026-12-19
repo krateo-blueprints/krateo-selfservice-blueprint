@@ -16,7 +16,10 @@ tenant has no rights.
 # Affinity is reduced to the REQUIRED node affinity: the scheduler needs the nodeSelector AND every
 # required node-affinity term to hold, so a required term can only narrow the pool (a DaemonSet pod's
 # per-node matchFields metadata.name pin is one, and without it a pod meant for node X lands on any
-# pool node). Preferred node affinity and pod (anti-)affinity are dropped, as before. The pool's toleration is added, once, so the pods can land on
+# pool node). Preferred node affinity and pod (anti-)affinity are dropped, as before. The reduction is
+# made of `remove` operations on the paths to drop, never by re-writing the required term as a patch
+# value: Kubernetes 1.37 converts a patch value to protobuf and refuses a value that is a typed object
+# (v1.NodeSelector), while a `remove` carries no value and behaves the same on 1.36 and 1.37. The pool's toleration is added, once, so the pods can land on
 # it: the policy is reinvoked after later mutations, so every patch here must be idempotent.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
@@ -46,7 +49,9 @@ spec:
           ]
           + (has(object.spec.affinity)
               ? (has(object.spec.affinity.nodeAffinity) && has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution)
-                  ? [JSONPatch{op: "replace", path: "/spec/affinity", value: {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution}}}]
+                  ? (has(object.spec.affinity.podAffinity) ? [JSONPatch{op: "remove", path: "/spec/affinity/podAffinity"}] : [])
+                    + (has(object.spec.affinity.podAntiAffinity) ? [JSONPatch{op: "remove", path: "/spec/affinity/podAntiAffinity"}] : [])
+                    + (has(object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution) ? [JSONPatch{op: "remove", path: "/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution"}] : [])
                   : [JSONPatch{op: "remove", path: "/spec/affinity"}])
               : [])
           + (has(object.spec.tolerations)

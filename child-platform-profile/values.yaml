@@ -10,7 +10,7 @@
 # VolumeSnapshotClass: ConfigMap selfservice-platform, key etcd-snapshot-class. Platform-owned: a CR that
 # sets it is refused.
 etcdSnapshots:
-  image: docker.io/alpine/k8s:1.36.5
+  image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
   # How many ready snapshots are kept; a failed night never removes an older one.
   keep: 7
   # The job runs on this cron schedule (UTC); empty = every hour, at a minute that depends on the child's
@@ -30,19 +30,34 @@ logShipper:
   compositionVersion: v0-1-43
 
 # ---------------------------------------------------------------------------
-# vcluster virtual cluster (STATIC substrate; loft/vcluster 0.36, syncer mode)
+# vcluster virtual cluster (STATIC substrate; loft/vcluster 0.37, syncer mode)
 # ---------------------------------------------------------------------------
 # These values are spread verbatim onto the rendered Vcluster CR's spec
 # (templates/vcluster.yaml), MERGED with the per-tenant experimental.deploy block
 # the template builds from childAdmin / childKrateo. They map 1:1 to loft/vcluster
-# 0.36 chart values. vcluster's syncer runs child pods on the host node(s), so the
+# 0.37 chart values. vcluster's syncer runs child pods on the host node(s), so the
 # k3k CIDR / mirrorHostNodes / tlsSANs / node-ipam machinery is gone.
 # Platform-owned: a SelfserviceKrateo CR that sets vcluster (or nameOverride, or global) is
 # refused at admission (x-kubernetes-validations in values.schema.json).
 vcluster:
-  # controlPlane: keep vcluster 0.36 defaults (k8s distro, kine on SQLite, a single
+  # controlPlane: keep vcluster 0.37 defaults (k8s distro, kine on SQLite, a single
   # StatefulSet). Bound the control-plane pod so tenants are quota-bounded.
   controlPlane:
+    # The three images a child's control plane runs besides vcluster's own, each pinned by version AND digest so a moved tag
+    # cannot change a child. Kubernetes v1.36.8 is the newest Kubernetes vcluster 0.37 ships (its K8SVersionMap holds 1.36 and
+    # 1.35 only; 0.38.1 ships the same), etcd 3.6.18-0 is the newest 3.6 patch (vcluster's own default is 3.6.16-0; etcd 3.7 is
+    # not in its matrix), and CoreDNS 1.15.0 replaces vcluster's default for 1.36 (1.14.2, which has nine high advisories fixed
+    # in 1.14.3 to 1.14.7). The digests are the multi-arch index digests the registries serve for the tags. Bump them together
+    # with the chart pin of the `vcluster` CompositionDefinition, one vcluster minor at a time (docs/child-substrate-upgrade.md).
+    distro:
+      k8s:
+        image:
+          registry: ghcr.io
+          repository: loft-sh/kubernetes
+          tag: "v1.36.8@sha256:1be6869612bb3d3a1965b61b29753a4fba8465f739a841743b1854c9f88c6ce7"
+    coredns:
+      deployment:
+        image: "mirror.gcr.io/coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26"
     statefulSet:
       # PVC retention: DELETE the control-plane store when the vcluster is deleted.
       #
@@ -93,6 +108,10 @@ vcluster:
         deploy:
           enabled: false
           statefulSet:
+            image:
+              registry: registry.k8s.io
+              repository: etcd
+              tag: "3.6.18-0@sha256:476376559da943bafe3b507f7066837a7d8e056bac011e81ccea36b1629055e3"
             # The default is 2 GiB, and etcd refuses writes when it is full; the disk is larger than this.
             extraArgs:
               - --quota-backend-bytes=4294967296
@@ -356,7 +375,7 @@ childKrateo:
     # Image of the CronJob that restarts kagent-controller when an Agent is stuck on a reference that now
     # exists (kagent-dev/kagent#2599). bash + kubectl + jq, non-root, pinned; never :latest.
     kagentSettle:
-      image: docker.io/alpine/k8s:1.36.5
+      image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
   # Forward the child's metrics to the parent's telemetry gateway. OFF by default; with it off the
   # rendered output is unchanged. PLATFORM-OWNED: a CR that sets it is refused at admission, and on a
   # platform the only switch is the selfservice-platform key telemetry-gateway. On, the platform key

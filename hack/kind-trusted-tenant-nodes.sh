@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live proof of the trusted-tenant node path of the child vcluster (chart/templates/vcluster.yaml, "Trusted tenants see their OWN pool's
-# real nodes"), on a throw-away multi-node kind cluster (1 control plane + 3 workers: a two-node trusted pool and one decoy) with a REAL vcluster 0.36.0. Run by
+# real nodes"), on a throw-away multi-node kind cluster (1 control plane + 3 workers: a two-node trusted pool and one decoy) with a REAL vcluster 0.37.9. Run by
 # .github/workflows/trusted-tenant-nodes-kind.yaml. The cluster's life is inside this script (create, test, delete by exact name, trap).
 #
 # What is real: the Vcluster CR spec of BOTH children is rendered by THIS chart with `helm template --dry-run=server`, so the chart's own
@@ -15,10 +15,12 @@
 # on the first FAIL and, at the end, if fewer than the expected number of assertions ran (no pass-on-absence).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+# Run on both Kubernetes 1.36.x and 1.37.x (the workflow matrix sets KIND_NODE_IMAGE); the default is the newest. The krateo-trusted-tenant-pin
+# policy must give identical pods on both (1.37 refuses a typed object, e.g. v1.NodeSelector, as a JSON patch value).
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 # THE label set the trusted pool's workers (A and A2) carry besides the pool label; EVERY one must reach the trusted child. One line to extend.
 WORKER_A_LABELS="${WORKER_A_LABELS:-openstack-network-node=enabled openvswitch=enabled openstack-control-plane=enabled}"
-EXPECTED_MIN_ASSERTIONS=68
+EXPECTED_MIN_ASSERTIONS=70
 cluster="trusted-nodes-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 tns=tenant-trusted; tname=tc      # trusted tenant: host namespace, vcluster name
@@ -76,7 +78,7 @@ cp -R "$root/tenant-placement" "$work/tenant-placement"; sed -i.bak 's/CHART_VER
 H install tenant-placement "$work/tenant-placement" -n krateo-system >/dev/null || die "tenant-placement did not install (MutatingAdmissionPolicy not served?)"
 ok=""
 for i in $(seq 1 60); do
-  sel="$(K -n "$tns" run polltest --image=registry.k8s.io/pause:3.10 --dry-run=server -o jsonpath='{.spec.nodeSelector}' 2>/dev/null || true)"
+  sel="$(K -n "$tns" run polltest --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --dry-run=server -o jsonpath='{.spec.nodeSelector}' 2>/dev/null || true)"
   case "$sel" in *"$tns"*) ok=1; break;; esac; sleep 2
 done
 [ -n "$ok" ] || die "the pin MutatingAdmissionPolicy never mutated a pod in $tns (nodeSelector='$sel')"
@@ -123,32 +125,40 @@ grep -q "RENDERED podSecurityStandard=baseline " "$work/neg.render" || die "nega
 grep -q 'fromHost.nodes={"enabled": false}' "$work/neg.render" || die "negative control: without the tenant-trust key the nodes are not fake"
 pass "negative control: pool node and policies present but $tns NOT in tenant-trust -> baseline + fake nodes (fail closed)"
 # (3) a normal tenant's pod tolerating the pool taint is refused by the guard
-out="$(K -n "$nns" run tolerator --image=registry.k8s.io/pause:3.10 --dry-run=server --overrides='{"spec":{"tolerations":[{"key":"krateo.io/trusted-tenant","operator":"Equal","value":"'"$tns"'","effect":"NoSchedule"}]}}' 2>&1 || true)"
+out="$(K -n "$nns" run tolerator --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --dry-run=server --overrides='{"spec":{"tolerations":[{"key":"krateo.io/trusted-tenant","operator":"Equal","value":"'"$tns"'","effect":"NoSchedule"}]}}' 2>&1 || true)"
 echo "guard answer: $out"
 echo "$out" | grep -q "may tolerate only their own node pool" || die "a pod in $nns tolerating $tns's pool taint was NOT refused by the guard: [$out]"
 pass "a normal tenant's pod tolerating the trusted pool's taint is REFUSED by the guard: $(echo "$out" | head -1 | cut -c1-300)"
 # (4) a trusted tenant's pod asking for another node gets its nodeSelector overwritten to the pool
-sel="$(K -n "$tns" run mover --image=registry.k8s.io/pause:3.10 --dry-run=server -o jsonpath='{.spec.nodeSelector}' --overrides='{"spec":{"nodeSelector":{"kubernetes.io/hostname":"'"$B"'"}}}')"
+sel="$(K -n "$tns" run mover --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --dry-run=server -o jsonpath='{.spec.nodeSelector}' --overrides='{"spec":{"nodeSelector":{"kubernetes.io/hostname":"'"$B"'"}}}')"
 echo "nodeSelector after admission (asked for $B): $sel"
 [ "$sel" = "{\"krateo.io/trusted-tenant\":\"$tns\"}" ] || die "the pod's nodeSelector was not overwritten to the pool: [$sel]"
 pass "a trusted tenant's pod asking for node $B gets nodeSelector overwritten to exactly {krateo.io/trusted-tenant: $tns}"
 # (5) affinity: only the REQUIRED node affinity survives (it can only narrow the pool: the scheduler needs the nodeSelector AND it),
 # so a DaemonSet pod keeps its per-node matchFields pin; preferred node affinity and pod (anti-)affinity are dropped.
 affov='{"spec":{"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchFields":[{"key":"metadata.name","operator":"In","values":["'"$A2"'"]}]}]},"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":1,"preference":{"matchExpressions":[{"key":"x","operator":"Exists"}]}}]},"podAntiAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":[{"topologyKey":"kubernetes.io/hostname","labelSelector":{"matchLabels":{"a":"b"}}}]}}}}'
-aff="$(K -n "$tns" run affin --image=registry.k8s.io/pause:3.10 --dry-run=server -o json --overrides="$affov" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["spec"].get("affinity"),sort_keys=True,separators=(",",":")))')"
+aff="$(K -n "$tns" run affin --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --dry-run=server -o json --overrides="$affov" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["spec"].get("affinity"),sort_keys=True,separators=(",",":")))')"
 echo "affinity after admission: $aff"
 [ "$aff" = '{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchFields":[{"key":"metadata.name","operator":"In","values":["'"$A2"'"]}]}]}}}' ] || die "the required node-affinity term was not kept alone: [$aff]"
 pass "a trusted tenant's pod keeps its required per-node affinity (matchFields metadata.name) and loses preferred node affinity and pod anti-affinity"
 affov2='{"spec":{"affinity":{"nodeAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":1,"preference":{"matchExpressions":[{"key":"x","operator":"Exists"}]}}]}}}}'
-aff2="$(K -n "$tns" run affin2 --image=registry.k8s.io/pause:3.10 --dry-run=server -o json --overrides="$affov2" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["spec"].get("affinity")))')"
+aff2="$(K -n "$tns" run affin2 --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --dry-run=server -o json --overrides="$affov2" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["spec"].get("affinity")))')"
 [ "$aff2" = null ] || die "preferred-only affinity was not removed: [$aff2]"
 pass "a trusted tenant's pod with only preferred affinity has its affinity removed"
+# planted controls: a pod with no affinity stays without one, and gets exactly the pool selector and one pool toleration
+ctl="$(K -n "$tns" run affin0 --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --dry-run=server -o json | python3 -I -c 'import json,sys; s=json.load(sys.stdin)["spec"]; print(json.dumps([s.get("affinity"),s.get("nodeSelector"),[t for t in s["tolerations"] if t.get("key")=="krateo.io/trusted-tenant"]],sort_keys=True,separators=(",",":")))')"
+[ "$ctl" = '[null,{"krateo.io/trusted-tenant":"'"$tns"'"},[{"effect":"NoSchedule","key":"krateo.io/trusted-tenant","operator":"Equal","value":"'"$tns"'"}]]' ] || die "a pod without affinity was not pinned exactly: [$ctl]"
+pass "a trusted tenant's pod without affinity gets exactly the pool nodeSelector and one pool toleration, and no affinity"
+affov3='{"spec":{"affinity":{"podAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":[{"topologyKey":"kubernetes.io/hostname","labelSelector":{"matchLabels":{"a":"b"}}}]}}}}'
+aff3="$(K -n "$tns" run affin3 --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --dry-run=server -o json --overrides="$affov3" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["spec"].get("affinity")))')"
+[ "$aff3" = null ] || die "pod-affinity-only was not removed: [$aff3]"
+pass "a trusted tenant's pod with only pod affinity has its affinity removed"
 
-echo "STEP 4: install both vclusters (vcluster 0.36.0)"
+echo "STEP 4: install both vclusters (vcluster 0.37.9)"
 # the render gate's stand-in default StorageClass (no provisioner) is only needed by the renders above; kind's own `standard` provisions volumes
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 for t in "$tns:$tname:tvalues" "$nns:$nname:nvalues"; do IFS=: read -r ns name vf <<<"$t"
-  H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/$vf.yaml" --wait --timeout 6m || die "vcluster $name did not install"
+  H install "$name" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$ns" -f "$work/$vf.yaml" --wait --timeout 6m || die "vcluster $name did not install"
   K -n "$ns" wait --for=condition=Ready "pod/$name-0" --timeout=300s >/dev/null || die "vcluster pod $name-0 not ready"
   K -n "$ns" apply -f - >/dev/null <<YAML
 apiVersion: v1
@@ -157,7 +167,7 @@ metadata: {name: probe}
 spec:
   containers:
     - name: kubectl
-      image: mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+      image: mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
       command: [sleep, "3600"]
       volumeMounts: [{name: kc, mountPath: /kc, readOnly: true}]
   volumes:
@@ -202,7 +212,7 @@ apiVersion: v1
 kind: Pod
 metadata: {name: plain, namespace: default}
 spec:
-  containers: [{name: c, image: "registry.k8s.io/pause:3.10"}]
+  containers: [{name: c, image: "registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4"}]
 YAML
 CN -n default wait --for=condition=Ready pod/plain --timeout=240s >/dev/null || die "baseline pod in the normal child did not run"
 pass "a baseline pod runs in the normal child"
@@ -228,7 +238,7 @@ metadata: {name: privpod, namespace: default}
 spec:
   containers:
     - name: c
-      image: registry.k8s.io/pause:3.10
+      image: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
       securityContext: {privileged: true}
 YAML
 }
@@ -300,7 +310,7 @@ spec:
   template:
     metadata: {labels: {app: $1}}
     spec:
-      containers: [{name: c, image: "registry.k8s.io/pause:3.10"}]
+      containers: [{name: c, image: "registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4"}]
 YAML
 }
 ds_status() { CT -n default get ds "$1" -o jsonpath='{.status.desiredNumberScheduled}/{.status.numberReady}' 2>/dev/null || true; }
@@ -345,7 +355,7 @@ spec:
   template:
     metadata: {labels: {app: plain-dep}}
     spec:
-      containers: [{name: c, image: "registry.k8s.io/pause:3.10"}]
+      containers: [{name: c, image: "registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4"}]
 YAML
 CT -n default rollout status deploy/plain-dep --timeout=240s >/dev/null || die "plain Deployment in the trusted child did not roll out"
 nodes_of="$(CT -n default get pods -l app=plain-dep -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort | uniq -c | tr '\n' ' ')"
@@ -367,7 +377,7 @@ pods = v["sync"]["toHost"]["pods"]
 assert pods.pop("enforceTolerations") == ["krateo.io/trusted-tenant=tenant-trusted:NoSchedule"], "the rendered values do not carry the enforced toleration"
 yaml.safe_dump(v, open(sys.argv[2], "w"))
 PY
-H upgrade "$tname" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$tns" -f "$work/tvalues-control.yaml" --wait --timeout 8m >/dev/null || die "control: vcluster upgrade without enforceTolerations failed"
+H upgrade "$tname" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$tns" -f "$work/tvalues-control.yaml" --wait --timeout 8m >/dev/null || die "control: vcluster upgrade without enforceTolerations failed"
 K -n "$tns" wait --for=condition=Ready "pod/$tname-0" --timeout=300s >/dev/null || die "control: vcluster pod not ready after the upgrade"
 for i in $(seq 1 60); do CT get ns >/dev/null 2>&1 && break; sleep 3; done
 CT get ns >/dev/null 2>&1 || die "control: trusted child API did not answer after the upgrade"
@@ -402,7 +412,7 @@ own() { echo '[{"key":"krateo.io/trusted-tenant","operator":"Equal","value":"'"$
 decide() {
   local ns=$1 tol=$2 lab=${3:-}; local ov
   if [ -n "$lab" ]; then ov='{"metadata":{"labels":'"$lab"'},"spec":{"tolerations":'"$tol"'}}'; else ov='{"spec":{"tolerations":'"$tol"'}}'; fi
-  if out="$(K -n "$ns" run "d$RANDOM" --image=registry.k8s.io/pause:3.10 --dry-run=server --overrides="$ov" 2>&1)"; then echo admitted
+  if out="$(K -n "$ns" run "d$RANDOM" --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --dry-run=server --overrides="$ov" 2>&1)"; then echo admitted
   elif echo "$out" | grep -q "may tolerate only their own node pool"; then echo refused
   else echo "ERROR:$out"; fi
 }
@@ -417,7 +427,7 @@ setvar() { K patch validatingadmissionpolicy "$1" --type json -p '[{"op":"replac
 denied_or_admitted() { # <ns> [labels]
   local ov='{"spec":{"tolerations":[{"operator":"Exists"}]}}'
   [ -z "${2:-}" ] || ov='{"metadata":{"labels":'"$2"'},"spec":{"tolerations":[{"operator":"Exists"}]}}'
-  if out="$(K -n "$1" run "p$RANDOM" --image=registry.k8s.io/pause:3.10 --dry-run=server --overrides="$ov" 2>&1)"; then echo admitted
+  if out="$(K -n "$1" run "p$RANDOM" --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --dry-run=server --overrides="$ov" 2>&1)"; then echo admitted
   elif echo "$out" | grep -q "may tolerate only their own node pool"; then echo guard-refused
   elif echo "$out" | grep -q "ValidatingAdmissionPolicy 'krateo-trusted-tenant-guard"; then echo guard-error; else echo "OTHER:$out"; fi
 }

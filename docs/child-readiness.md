@@ -24,7 +24,7 @@ stage unchanged and gains two stages, so `.api` now carries three keys.
 | Stage | Reads | Produces |
 |---|---|---|
 | `portal` | the composition's portal HTTPRoute | unchanged: the HTTPRoute list the url, plan, expiresAt and urlLabel mappings read |
-| `vcluster` | `vclusters.composition.krateo.io/<vclusterCompositionVersion>` (default `v0-36-0`) in the composition's namespace, label `krateo.io/composition-id=<id>` | `{name}`: the vcluster Helm release name |
+| `vcluster` | `vclusters.composition.krateo.io/<vclusterCompositionVersion>` (default `v0-37-9`) in the composition's namespace, label `krateo.io/composition-id=<id>` | `{name}`: the vcluster Helm release name |
 | `childPods` | pods in the composition's namespace, label `vcluster.loft.sh/managed-by=<name>` (`dependsOn: vcluster`) | `{ready, components, message}` |
 
 How the vcluster is found: core-provider's post-renderer stamps `krateo.io/composition-id` (the
@@ -170,14 +170,14 @@ from a stage.
 Enumerability: `GET /rbac` answers 422, and the CompositionDefinition stops with `ApiRefRBACComplete=False`,
 if any stage cannot be enumerated. The stages stay enumerable: a static group, version and resource, an
 empty default on every interpolated segment, no iterator over upstream data. The `vclusters` row is also
-validated against discovery, so the `vcluster` CompositionDefinition (the `composition.krateo.io/v0-36-0`
+validated against discovery, so the `vcluster` CompositionDefinition (the `composition.krateo.io/v0-37-9`
 CRD) must exist before the selfservice-krateo CompositionDefinition is deployed; core-provider retries
 until it does.
 
 ## The Vcluster version is static, on purpose
 
 The `vcluster` stage's path carries the served version of the Vcluster composition
-(`composition.krateo.io/v0-36-0`). Reading it from the composition's `status.managed`, or from another stage, is
+(`composition.krateo.io/v0-37-9`). Reading it from the composition's `status.managed`, or from another stage, is
 not possible: core-provider asks snowplow for the read set (`GET /rbac`) before any composition exists, and a
 path whose version is not static is not enumerable, so the answer is 422 and the CompositionDefinition stops with
 `ApiRefRBACComplete=False`.
@@ -194,7 +194,7 @@ files in one commit.
 - Frontend, authn and snowplow Ready is a proxy. Snowplow can still answer 404 for the portal's layout and
   some widgets for a while after its pod is Ready, because the child installer is still installing them.
   Closing that gap needs a signal from inside the child.
-- The `vcluster` stage names the Vcluster CRD version `v0-36-0`, the one `chart/templates/vcluster.yaml`
+- The `vcluster` stage names the Vcluster CRD version `v0-37-9`, the one `chart/templates/vcluster.yaml`
   emits. Changing the substrate's CRD version means changing the path here.
 - The child pods are matched by the `app.kubernetes.io/name` label vcluster copies from the child's own
   pods: `frontend`, `authn`, `snowplow`.

@@ -27,9 +27,9 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 ### 1. Register the `vcluster` CompositionDefinition (REQUIRED, on the host)
 
 This chart renders a `Vcluster` CR. That Kind only exists once loft/vcluster's own chart
-is registered on the host — **at exactly chart version `0.36.0`** (core-provider names the
+is registered on the host — **at exactly chart version `0.37.9`** (core-provider names the
 generated CRD version after the chart version, and the chart emits
-`composition.krateo.io/v0-36-0`):
+`composition.krateo.io/v0-37-9`):
 
 ```yaml
 apiVersion: core.krateo.io/v1alpha1
@@ -41,7 +41,7 @@ spec:
   chart:
     url: https://charts.loft.sh
     repo: vcluster
-    version: "0.36.0"
+    version: "0.37.9"
 ```
 
 ### 2. Register this blueprint
@@ -125,6 +125,7 @@ synced pods join the parent's Service Endpoints and break the parent's reconcile
 - [docs/usage.md](docs/usage.md) — prerequisites, registration, provisioning a child.
 - [docs/configuration.md](docs/configuration.md) — the whole config surface.
 - [docs/etcd-backup.md](docs/etcd-backup.md) — snapshots and restore of an etcd child.
+- [docs/backup-copy.md](docs/backup-copy.md) — the write-once S3 to S3 backup copier.
 - [docs/api.md](docs/api.md) — the `SelfServiceKrateo` CRD, the `CompositionDefinition`,
   and the emitted `Vcluster` CR.
 - [docs/examples.md](docs/examples.md) — the runnable examples.

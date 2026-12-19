@@ -1,0 +1,77 @@
+{{- /*
+One CronJob per job. The run is one pod of one container: the copier image, run as a non-root user with a read-only root filesystem
+and no capabilities. Credentials are secretKeyRef environment variables (names here, the kubelet resolves the values). One run at a
+time per job (concurrencyPolicy Forbid): two copiers racing on the same keys would each see a free key.
+*/ -}}
+{{- $d := .Values.defaults }}
+{{- range $j := .Values.jobs }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "backup-copy-%s" $j.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "backup-copy.labels" $ | nindent 4 }}
+    krateo.io/backup-copy-job: {{ $j.name | quote }}
+spec:
+  schedule: {{ $j.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ default $d.startingDeadlineSeconds $j.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ default $d.activeDeadlineSeconds $j.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "backup-copy.labels" $ | nindent 12 }}
+            krateo.io/backup-copy-job: {{ $j.name | quote }}
+        spec:
+          serviceAccountName: backup-copy
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          {{- with $.Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: backup-copy
+              image: {{ include "backup-copy.image" $ | quote }}
+              imagePullPolicy: {{ $.Values.image.pullPolicy }}
+              env:
+                - {name: JOB_NAME, value: {{ $j.name | quote }}}
+                - {name: LAYOUT, value: {{ $j.layout | quote }}}
+                - {name: MAX_ERRORS, value: {{ default $d.maxErrors $j.maxErrors | quote }}}
+                - name: RUN_ID
+                  valueFrom: {fieldRef: {fieldPath: "metadata.labels['batch.kubernetes.io/job-name']"}}
+                {{- range $side, $pfx := dict "source" "SRC" "destination" "DST" }}
+                {{- $e := index $j $side }}
+                - {name: {{ $pfx }}_ENDPOINT, value: {{ $e.endpoint | quote }}}
+                - {name: {{ $pfx }}_BUCKET, value: {{ $e.bucket | quote }}}
+                - {name: {{ $pfx }}_PREFIX, value: {{ default "" $e.prefix | quote }}}
+                - {name: {{ $pfx }}_REGION, value: {{ default "" $e.region | quote }}}
+                - {name: {{ $pfx }}_PATH_STYLE, value: {{ default false $e.pathStyle | quote }}}
+                - name: {{ $pfx }}_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef: {name: {{ $e.credentialsSecretRef.name | quote }}, key: {{ default "ACCESS_KEY_ID" $e.credentialsSecretRef.accessKeyIdKey | quote }}}
+                - name: {{ $pfx }}_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: {name: {{ $e.credentialsSecretRef.name | quote }}, key: {{ default "ACCESS_SECRET_KEY" $e.credentialsSecretRef.secretAccessKeyKey | quote }}}
+                {{- end }}
+                - {name: DST_FORBIDDEN_IS_ABSENT, value: {{ default false $j.destination.forbiddenIsAbsent | quote }}}
+              resources:
+                {{- toYaml $.Values.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+{{- end }}

@@ -2,7 +2,7 @@
 # Proof for the child admin's password (docs/child-admin-password.md), on a throw-away kind cluster created and deleted inside this script.
 # Run by .github/workflows/child-admin-password-kind.yaml. Passwords are made on this disposable cluster; none is printed.
 #
-# What is real: both renders of the chart (helm template --dry-run=server, so every lookup reads real state), a REAL vcluster 0.36.0 with its
+# What is real: both renders of the chart (helm template --dry-run=server, so every lookup reads real state), a REAL vcluster 0.37.9 with its
 # init-manifest deploy and its fromHost secret sync, External Secrets 2.14.0 with its Password generator, kube-apiserver, kubelet.
 # What is a stand-in: the nested Krateo installer (experimental.deploy.vcluster.helm is dropped to fit a CI node), so the consumers of the
 # child's admin-password Secret are two Deployments that read it the way the child portal's authn does (secretKeyRef, and a mounted file);
@@ -14,7 +14,7 @@
 # Part B, a NEW tenant: nothing exists, External Secrets generates the host Secret, the sync puts it into the child.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 eso="${ESO_CHART_VERSION:-2.14.0}"
 # A migration test is anchored to the version it migrates FROM: the last commit whose chart still seeds childAdmin.password in the Vcluster spec.
 old_ref="${OLD_REF:-26d9b73}"
@@ -95,8 +95,8 @@ PWHASH="$(printf %s "$PW" | sha)"
 pass "STEP 2: the old Vcluster spec carries the password in its init manifests (${#PW} characters, not printed)"
 
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
-echo "STEP 3: install vcluster 0.36.0 with the old spec; the child gets admin-password from the init manifests"
-H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/old-values.yaml" --wait --timeout 5m || die "vcluster did not install"
+echo "STEP 3: install vcluster 0.37.9 with the old spec; the child gets admin-password from the init manifests"
+H install "$name" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$ns" -f "$work/old-values.yaml" --wait --timeout 5m || die "vcluster did not install"
 K -n "$ns" wait --for=condition=Ready "pod/$name-0" --timeout=300s >/dev/null || die "vcluster pod not ready"
 K -n "$ns" apply -f - >/dev/null <<YAML
 apiVersion: v1
@@ -105,7 +105,7 @@ metadata: {name: probe}
 spec:
   containers:
     - name: kubectl
-      image: mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+      image: mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
       command: [sleep, "7200"]
       volumeMounts: [{name: kc, mountPath: /kc, readOnly: true}]
   volumes:
@@ -132,7 +132,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: c
-          image: mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+          image: mirror.gcr.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
           command: [sh, -c, "while true; do sleep 5; done"]
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           env: [{name: PW, valueFrom: {secretKeyRef: {name: admin-password, key: password}}}]
@@ -192,7 +192,7 @@ echo "STEP 7: upgrade the vcluster; sample the child every second"
     sleep 1
   done ) & poller=$!
 t0="$(now)"
-H upgrade "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/new-values.yaml" --wait --timeout 6m || die "vcluster did not upgrade"
+H upgrade "$name" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$ns" -f "$work/new-values.yaml" --wait --timeout 6m || die "vcluster did not upgrade"
 poll 120 child_is "$PWHASH" || die "after the upgrade the child's admin-password is not the password it had before (the admin would be locked out)"
 sleep 10
 kill "$poller" 2>/dev/null || true; poller=""

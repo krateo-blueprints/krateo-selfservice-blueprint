@@ -37,7 +37,7 @@ the same chart.
 
 | manifest | kind | role |
 |---|---|---|
-| `vcluster.yaml` | `Vcluster` (`composition.krateo.io/v0-36-0`) | the whole substrate: its `spec` **is** the loft/vcluster values tree, plus `spec.experimental.deploy.vcluster.{helm,manifests}` carrying the child installer and the tenant-admin Secret |
+| `vcluster.yaml` | `Vcluster` (`composition.krateo.io/v0-37-9`) | the whole substrate: its `spec` **is** the loft/vcluster values tree, plus `spec.experimental.deploy.vcluster.{helm,manifests}` carrying the child installer and the tenant-admin Secret |
 | `ingress.yaml` | `Gateway` + `HTTPRoute`s + alias `Service`s + `Certificate` | the per-tenant HTTPS edge — rendered **only** when `childKrateo.ingress.domain` is set |
 
 The `Vcluster` CR's own Composition Dynamic Controller helm-installs loft/vcluster from
@@ -119,8 +119,8 @@ knob is in [configuration](./configuration.md).
 
 core-provider names the generated `Vcluster` CRD version after the **chart version** of
 the registered `vcluster` CompositionDefinition. `templates/vcluster.yaml` emits
-`composition.krateo.io/v0-36-0`, so the `vcluster` CompositionDefinition on the host
-**must be registered at exactly chart version `0.36.0`**. Registering `0.36.1` yields
-`v0-36-1`, which the rendered CR does not match — the CR is rejected and nothing tells
+`composition.krateo.io/v0-37-9`, so the `vcluster` CompositionDefinition on the host
+**must be registered at exactly chart version `0.37.9`**. Registering `0.37.10` yields
+`v0-37-10`, which the rendered CR does not match — the CR is rejected and nothing tells
 you why the child never appears. Bumping the vcluster chart means bumping the
 `apiVersion` in `templates/vcluster.yaml` in the same change ([usage](./usage.md)).

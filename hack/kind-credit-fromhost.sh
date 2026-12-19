@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Live proof of the credit sync's vcluster half, on a throw-away kind cluster with a REAL vcluster 0.36.0 (loft chart from charts.loft.sh).
+# Live proof of the credit sync's vcluster half, on a throw-away kind cluster with a REAL vcluster 0.37.9 (loft chart from charts.loft.sh).
 # Run by .github/workflows/credit-fromhost-kind.yaml. The cluster's life is inside this script (create, test, delete by exact name, trap).
 #
 # What is real: the vcluster values are the Vcluster CR spec rendered by THIS chart (chart/, helm template --dry-run=server against the
 # chart/ci platform), so the real sync.fromHost.configMaps mapping is used, not a copy. Only experimental.deploy (the nested Krateo
 # installer), the control plane's resource requests / etcd sidecar and the step-up authentication-config volume are dropped, to fit a CI node; the `sync` section is untouched.
 # The composition controller passes the CR spec to the loft/vcluster chart as its values, which is what `helm install -f` does here.
-# OSS vcluster 0.36.0 (chart loft/vcluster): sync.fromHost.configMaps is an OSS feature; this is the chart version the platform pins
+# OSS vcluster 0.37.9 (chart loft/vcluster): sync.fromHost.configMaps is an OSS feature; this is the chart version the platform pins
 # (selfservice-status/hack/kind-live.sh), so it is the same sync engine the children run.
 #
 # The child is read through a probe pod in the host namespace that mounts the vcluster's own kubeconfig Secret as a volume; this script
@@ -17,7 +17,7 @@
 #   6 the vcluster config Secret, the StatefulSet's pod template (its config hash annotation) and the control-plane pod are untouched across 3-5
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 cluster="credit-fromhost-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 ns=tenant-vc; name=vc
@@ -66,10 +66,10 @@ print("fromHost:", json.dumps(spec["sync"]["fromHost"], sort_keys=True))
 PY
 pass "STEP 1: values rendered by the chart carry sync.fromHost.configMaps /tenant-credit -> krateo-system/tenant-credit"
 
-echo "STEP 2: install vcluster 0.36.0 with those values"
+echo "STEP 2: install vcluster 0.37.9 with those values"
 # chart/ci declares a stand-in default StorageClass (no provisioner behind it) for the render gate (used above); kind's own `standard` provisions volumes.
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
-H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/values.yaml" --wait --timeout 4m \
+H install "$name" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$ns" -f "$work/values.yaml" --wait --timeout 4m \
   || die "vcluster did not install"
 K -n "$ns" wait --for=condition=Ready "pod/$name-0" --timeout=300s >/dev/null || die "vcluster pod not ready"
 K -n "$ns" apply -f - >/dev/null <<YAML
@@ -79,7 +79,7 @@ metadata: {name: probe}
 spec:
   containers:
     - name: kubectl
-      image: mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+      image: mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
       command: [sleep, "3600"]
       volumeMounts: [{name: kc, mountPath: /kc, readOnly: true}]
   volumes:
@@ -90,7 +90,7 @@ K -n "$ns" wait --for=condition=Ready pod/probe --timeout=180s >/dev/null || die
 for i in $(seq 1 60); do C get ns >/dev/null 2>&1 && break; sleep 3; done
 C get ns >/dev/null 2>&1 || die "the child API did not answer"
 C get ns krateo-system >/dev/null 2>&1 || C create namespace krateo-system >/dev/null
-pass "STEP 2: vcluster 0.36.0 is up, the child answers, krateo-system exists in the child"
+pass "STEP 2: vcluster 0.37.9 is up, the child answers, krateo-system exists in the child"
 BEFORE="$(untouched)"; echo "vcluster config state before: $BEFORE"
 
 echo "STEP 3: create host ConfigMap $ns/tenant-credit"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Live proof that a change of a tenant's trial length or plan does not restart the child's control plane: REAL vcluster 0.36.0 on a throw-away kind
+# Live proof that a change of a tenant's trial length or plan does not restart the child's control plane: REAL vcluster 0.37.9 on a throw-away kind
 # cluster (created and deleted inside this script). Run by .github/workflows/trial-info-kind.yaml.
 #
 # What is real: both charts' renders (helm template --dry-run=server against chart/ci, so every lookup answers: the tenant namespace, the admin's
@@ -13,7 +13,7 @@
 # changes and is the negative control: it MUST restart. Output lines: STEP/PASS, GAP (measured seconds), STATE (the numbers compared).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 # The PREVIOUS chart is a FIXED commit, never the base of the pull request: once the trial facts moved out of the vcluster config (#166), main IS
 # the new chart, so a base-relative "previous chart" can no longer write the init-manifest tenant-trial ConfigMap and STEP 1's control could never hold.
 # b1db46bf is the parent of the commit that moved them (e20fff56), the last chart that still wrote tenant-trial into the init manifests. Pinned by
@@ -104,10 +104,10 @@ grep -q 'up-trial-info' "$work/new-up-0.values" || die "this chart's spec has no
 grep -q 'name: up-trial-info' "$work/new-up-0.host" || { head -50 "$work/new-up-0.host"; die "this chart's render has no host ConfigMap up-trial-info"; }
 pass "STEP 1: the previous chart writes the trial into the vcluster config (init manifest tenant-trial); this chart writes a host ConfigMap up-trial-info and a static mapping"
 
-echo "STEP 2: install vcluster 0.36.0 for both tenants from the PREVIOUS chart's spec"
+echo "STEP 2: install vcluster 0.37.9 for both tenants from the PREVIOUS chart's spec"
 for t in up ctl; do
   K apply -f "$work/old-$t-0.host" >/dev/null
-  H install "$t" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "tenant-$t" -f "$work/old-$t-0.values" --wait --timeout 5m || die "vcluster $t did not install"
+  H install "$t" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "tenant-$t" -f "$work/old-$t-0.values" --wait --timeout 5m || die "vcluster $t did not install"
 done
 for t in up ctl; do
   K -n "tenant-$t" wait --for=condition=Ready "pod/$t-0" --timeout=300s >/dev/null || die "vcluster $t pod not ready"
@@ -118,7 +118,7 @@ metadata: {name: probe}
 spec:
   containers:
     - name: kubectl
-      image: mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+      image: mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
       command: [sleep, "7200"]
       volumeMounts: [{name: kc, mountPath: /kc, readOnly: true}]
   volumes:
@@ -143,7 +143,7 @@ render "$work/newchart" up "$work/new-up-1.yaml" --is-upgrade; extract "$work/ne
 cmp -s "$work/new-up-0.values" "$work/new-up-1.values" || die "this chart's spec differs between the first render and the upgrade render at the same trial length"
 t0="$(now)"
 K apply -f "$work/new-up-1.host" >/dev/null
-H upgrade up vcluster --repo https://charts.loft.sh --version 0.36.0 -n tenant-up -f "$work/new-up-1.values" --wait --timeout 6m || die "vcluster up did not upgrade"
+H upgrade up vcluster --repo https://charts.loft.sh --version 0.37.9 -n tenant-up -f "$work/new-up-1.values" --wait --timeout 6m || die "vcluster up did not upgrade"
 K -n tenant-up wait --for=condition=Ready pod/up-0 --timeout=300s >/dev/null || die "up-0 not ready after the upgrade"
 waitfor 240 childns up || die "the child of up did not answer after the upgrade"
 waitfor 240 is info up "$E48|trial" || die "the synced tenant-trial-info did not appear in the child of up with the same deadline: '$(info up)'"
@@ -162,7 +162,7 @@ E72="$(python3 -I -c "import yaml;print([d for d in yaml.safe_load_all(open('$wo
 pass "STEP 4a: this chart's Vcluster spec is byte-identical for 48h and 72h; the host ConfigMap moves $E48 -> $E72"
 t0="$(now)"
 K apply -f "$work/new-up-2.host" >/dev/null
-H upgrade up vcluster --repo https://charts.loft.sh --version 0.36.0 -n tenant-up -f "$work/new-up-2.values" --wait --timeout 6m || die "vcluster up did not upgrade (no-op)"
+H upgrade up vcluster --repo https://charts.loft.sh --version 0.37.9 -n tenant-up -f "$work/new-up-2.values" --wait --timeout 6m || die "vcluster up did not upgrade (no-op)"
 waitfor 180 is info up "$E72|trial" || die "the child of up did not get the new deadline: '$(info up)'"
 echo "GAP the child shows the new deadline $(since "$t0")s after the host ConfigMap changed (and a no-op helm upgrade of the vcluster release ran)"
 S2="$(snap up)"; echo "STATE up   (after 72h): $S2"
@@ -176,7 +176,7 @@ pass "STEP 4b: new deadline in the child; StatefulSet generation, pod UID, resta
 echo "STEP 5: negative control, the PREVIOUS chart for 'ctl' with the same change (48h -> 72h)"
 render "$work/oldchart" ctl "$work/old-ctl-1.yaml" --is-upgrade; extract "$work/old-ctl-1.yaml" "$work/old-ctl-1.values" "$work/old-ctl-1.host"
 cmp -s "$work/old-ctl-0.values" "$work/old-ctl-1.values" && die "control: the previous chart's spec did not change with the trial length, so the control proves nothing"
-H upgrade ctl vcluster --repo https://charts.loft.sh --version 0.36.0 -n tenant-ctl -f "$work/old-ctl-1.values" --wait --timeout 6m || die "vcluster ctl did not upgrade"
+H upgrade ctl vcluster --repo https://charts.loft.sh --version 0.37.9 -n tenant-ctl -f "$work/old-ctl-1.values" --wait --timeout 6m || die "vcluster ctl did not upgrade"
 K -n tenant-ctl wait --for=condition=Ready pod/ctl-0 --timeout=300s >/dev/null || die "ctl-0 not ready after the control upgrade"
 Sc="$(snap ctl)"; echo "STATE ctl  (previous chart, after 72h): $Sc"
 [ "$(field "$B_ctl" hash)" != "$(field "$Sc" hash)" ] || die "control: the previous chart did not change the config hash"
@@ -192,7 +192,7 @@ grep -q 'name: up-trial-info' "$work/new-up-3.host" && die "the standard plan st
 pass "STEP 6a: this chart's Vcluster spec is byte-identical for the trial and the standard plan; the standard plan renders no trial ConfigMap"
 t0="$(now)"
 K -n tenant-up delete configmap up-trial-info >/dev/null   # what helm does for an object that left the release
-H upgrade up vcluster --repo https://charts.loft.sh --version 0.36.0 -n tenant-up -f "$work/new-up-3.values" --wait --timeout 6m || die "vcluster up did not upgrade (no-op, plan)"
+H upgrade up vcluster --repo https://charts.loft.sh --version 0.37.9 -n tenant-up -f "$work/new-up-3.values" --wait --timeout 6m || die "vcluster up did not upgrade (no-op, plan)"
 waitfor 180 is info up "" || die "the child of up still shows a trial after the host ConfigMap was removed: '$(info up)'"
 echo "GAP the child lost tenant-trial-info $(since "$t0")s after the host ConfigMap was removed"
 S3="$(snap up)"; echo "STATE up   (after the plan change): $S3"

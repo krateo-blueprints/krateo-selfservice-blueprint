@@ -22,7 +22,15 @@ jobs:
   kind:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The pin policy must behave identically on both: 1.37 refuses a typed object as a JSON patch value.
+        node_image:
+          - mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          - mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
     env:
+      KIND_NODE_IMAGE: ${{ matrix.node_image }}
       # The labels worker A (the trusted pool) carries; every one must reach the trusted child. One line to extend.
       WORKER_A_LABELS: "openstack-network-node=enabled openvswitch=enabled openstack-control-plane=enabled"
     steps:

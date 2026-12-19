@@ -1,0 +1,33 @@
+name: child-substrate-upgrade-kind
+
+# Live proof (hack/kind-child-substrate-upgrade.sh) that an existing child survives the substrate pin move: a child created at the
+# released pins (vcluster 0.36.0 and its default images) gets a marker, is upgraded to the pins this checkout ships (vcluster 0.37.9,
+# Kubernetes, etcd and CoreDNS pinned by digest in child-platform-profile), and must answer, keep the marker, run the new etcd and
+# CoreDNS healthy, resolve a name, and still take its hourly etcd snapshot. The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "hack/kind-child-substrate-upgrade.sh"
+      - ".github/workflows/child-substrate-upgrade-kind.yaml"
+      - "child-platform-profile/values.yaml"
+      - "chart/files/etcd-snapshot.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Upgrade a child from the released pins to the new ones (hack/kind-child-substrate-upgrade.sh)
+        run: bash hack/kind-child-substrate-upgrade.sh

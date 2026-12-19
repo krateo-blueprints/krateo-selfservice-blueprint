@@ -292,7 +292,7 @@ jobs:
       contents: read
     env:
       FIXTURE_SHA: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
-      CLICKHOUSE_IMAGE: mirror.gcr.io/clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce
+      CLICKHOUSE_IMAGE: mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11@sha256:4f474ff215a7c996cc6d780ec13d371fac5ebbd72a3109c20a355256cb685699
       # A local repository name: the stand-in is loaded into kind, never pulled or pushed.
       STANDIN_REPO: bpsbx-runner-standin
     steps:
@@ -406,6 +406,7 @@ jobs:
           helm unittest break-glass
           helm unittest announcements
           helm unittest restore-check
+          helm unittest backup-copy
 
       # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
       # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
@@ -704,6 +705,28 @@ jobs:
           helm package restore-check -d "$pkg" > /dev/null
           if tar tzf "$pkg"/restore-check-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then
             echo "::error::the packaged restore-check contains tests/, hack/ or ci/"; exit 1
+          fi
+      # Authoritative. backup-copy: strict lint of the rendered jobs, an empty default render, the kinds it renders, no RBAC object at all,
+      # no credential value anywhere in the render, and a package that carries neither tests/ nor hack/ nor ci/.
+      - name: backup-copy helm lint --strict and render
+        run: |
+          set -euo pipefail
+          helm lint --strict backup-copy -f backup-copy/ci/jobs.yaml
+          helm template backup-copy backup-copy > "$RUNNER_TEMP/bc-default.yaml"
+          if grep -q '[^[:space:]]' "$RUNNER_TEMP/bc-default.yaml"; then
+            echo "::error::backup-copy renders objects with no job configured"; exit 1
+          fi
+          helm template backup-copy backup-copy -f backup-copy/ci/jobs.yaml > "$RUNNER_TEMP/bc.yaml"
+          for kind in ServiceAccount:1 CronJob:2 NetworkPolicy:2 Alert:4; do
+            [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/bc.yaml")" = "${kind##*:}" ] || { echo "::error::backup-copy renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/bc.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
+          done
+          if grep -qE '^kind: (Role|RoleBinding|ClusterRole|ClusterRoleBinding|Secret|ConfigMap)$' "$RUNNER_TEMP/bc.yaml"; then
+            echo "::error::backup-copy renders an RBAC object, a Secret or a ConfigMap"; exit 1
+          fi
+          pkg="$(mktemp -d)"
+          helm package backup-copy -d "$pkg" > /dev/null
+          if tar tzf "$pkg"/backup-copy-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then
+            echo "::error::the packaged backup-copy contains tests/, hack/ or ci/"; exit 1
           fi
       # Authoritative. trial-reaper's tenant-to-user mapping (which session Secrets a teardown
       # deletes, the ledger key) against a fake kubectl; includes the X/Y aliasing case.

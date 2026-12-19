@@ -41,12 +41,13 @@ and the feed are generated from the tag's commits), so it needs nothing from thi
 
 1. **preflight.** The tagged commit must have a successful `lint` run (rule 10; `lint.yaml` also
    runs on pushes to `main` for this reason). If not, nothing is packaged or pushed.
-2. **image.** The one image a chart here references, `ghcr.io/krateo-blueprints/blueprint-sandbox-runner`
-   (`blueprint-sandbox-runner/`, the runner `blueprint-sandbox` runs), is built for `linux/amd64` and `linux/arm64` by
-   the organisation's shared `component-image-build` workflow and pushed with the tag as its tag. It runs before
-   `release-oci`, which refuses a chart that references an image that does not exist yet. `blueprint-sandbox` renders its
-   Job's image from `.Chart.Version`, so the chart and its image always have the same version. The first push creates the
-   package private; it is made public once, in the package's settings.
+2. **image.** The two images the charts here reference, `ghcr.io/krateo-blueprints/blueprint-sandbox-runner`
+   (`blueprint-sandbox-runner/`, the runner `blueprint-sandbox` runs) and `ghcr.io/krateo-blueprints/backup-copier`
+   (`backup-copier/`, the copier `backup-copy` runs), are built for `linux/amd64` and `linux/arm64` by
+   the organisation's shared `component-image-build` workflow and pushed with the tag as their tag. They run before
+   `release-oci`, which refuses a chart that references an image that does not exist yet. `blueprint-sandbox` and `backup-copy` render
+   their Job's image from `.Chart.Version`, so the chart and its image always have the same version. The first push of each creates the
+   package private; it is made public once, in the package's settings (the copier image holds no secret).
 3. **release-oci.** Before anything is pushed it checks that every image the charts reference exists,
    that the version is a plain `X.Y.Z`, that `PACKAGES_TOKEN` is present, and that each indexed
    archive passes the index's own content gate: channel, version, `sources`, and for
@@ -55,7 +56,7 @@ and the feed are generated from the tag's commits), so it needs nothing from thi
    `oci://ghcr.io/krateo-blueprints/charts/<name>:<tag>` (a published version is never replaced with
    different contents), the charts are resolved anonymously, and the indexed ones are pulled back from
    GHCR and published to the Marketplace index with the same bytes (rules 1 and 8), once per channel.
-4. **packages-are-our-charts.** The packages release-oci built are exactly the twenty-nine charts below at
+4. **packages-are-our-charts.** The packages release-oci built are exactly the thirty charts below at
    the tag's version.
 5. **release-assets.** The stamped CompositionDefinition (`chart/compositiondefinition.yaml`) is
    attached to this repository's release as `compositiondefinition.yaml`, after the charts are
@@ -78,7 +79,7 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
 | `fixture-sandbox-values-oversize`, `fixture-sandbox-values-not-a-map` (test fixtures for the blueprint sandbox's sandbox-values preflight: a root `sandbox-values.yaml` over the runner's size cap, and one that is a list) | yes | not indexed (channel none) |
 | `contract-fixture-conforming`, `contract-fixture-bad-contract`, `contract-fixture-not-ready`, `contract-fixture-metered` (test fixtures for blueprint-contract and blueprint-sandbox conformance; a sandbox run pulls its chart anonymously, so these packages must be public) | yes, public (see below) | not indexed (channel none) |
-| `announcements`, `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `break-glass`, `child-platform-profile`, `child-platform-profile-crd`, `git-provider-token`, `restore-check`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
+| `announcements`, `backup-copy`, `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `break-glass`, `child-platform-profile`, `child-platform-profile-crd`, `git-provider-token`, `restore-check`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
 A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added
@@ -105,7 +106,7 @@ $ helm show chart oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo --ve
 ```
 
 The `SelfServiceKrateo` CRD version is derived from the chart's own version, which is the tag;
-`templates/vcluster.yaml` emits `composition.krateo.io/v0-36-0` for the vcluster substrate
+`templates/vcluster.yaml` emits `composition.krateo.io/v0-37-9` for the vcluster substrate
 independently.
 
 > The child installer version in `child-platform-profile/values.yaml` is **not** rewritten by
