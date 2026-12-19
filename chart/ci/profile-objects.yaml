@@ -355,6 +355,10 @@ spec:
             statefulSet:
               extraArgs:
               - --quota-backend-bytes=4294967296
+              image:
+                registry: registry.k8s.io
+                repository: etcd
+                tag: 3.6.18-0@sha256:476376559da943bafe3b507f7066837a7d8e056bac011e81ccea36b1629055e3
               persistence:
                 volumeClaim:
                   retentionPolicy: Delete
@@ -366,6 +370,15 @@ spec:
                 requests:
                   cpu: 100m
                   memory: 256Mi
+      coredns:
+        deployment:
+          image: mirror.gcr.io/coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26
+      distro:
+        k8s:
+          image:
+            registry: ghcr.io
+            repository: loft-sh/kubernetes
+            tag: v1.36.8@sha256:1be6869612bb3d3a1965b61b29753a4fba8465f739a841743b1854c9f88c6ce7
       statefulSet:
         persistence:
           volumeClaim:

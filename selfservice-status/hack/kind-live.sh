@@ -4,7 +4,7 @@
 #
 # Real, at the versions the platform installer pins for the child (installer 0.3.738, the pin chart/values.yaml
 # declares): snowplow and snowplow-crds 1.12.87, authn and authn-crds 0.59.0, core-provider and
-# core-provider-crds 2.13.144. Real vcluster: loft/vcluster chart 0.36.0 (the chart README and
+# core-provider-crds 2.13.144. Real vcluster: loft/vcluster chart 0.37.9 (the chart README and
 # docs/usage.md pin it), installed by core-provider from a `vcluster` CompositionDefinition, exactly as on the
 # platform.
 #
@@ -39,7 +39,7 @@ pids=()
 SNOWPLOW_VERSION=1.12.87
 AUTHN_VERSION=0.59.0
 CORE_PROVIDER_VERSION=2.13.144
-VCLUSTER_VERSION=0.36.0
+VCLUSTER_VERSION=0.37.9
 GATEWAY_API_VERSION=v1.3.0
 ocirepo=oci://ghcr.io/krateo-platformops/charts
 ns=krateo-system

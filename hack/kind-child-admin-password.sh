@@ -2,7 +2,7 @@
 # Proof for the child admin's password (docs/child-admin-password.md), on a throw-away kind cluster created and deleted inside this script.
 # Run by .github/workflows/child-admin-password-kind.yaml. Passwords are made on this disposable cluster; none is printed.
 #
-# What is real: both renders of the chart (helm template --dry-run=server, so every lookup reads real state), a REAL vcluster 0.36.0 with its
+# What is real: both renders of the chart (helm template --dry-run=server, so every lookup reads real state), a REAL vcluster 0.37.9 with its
 # init-manifest deploy and its fromHost secret sync, External Secrets 2.14.0 with its Password generator, kube-apiserver, kubelet.
 # What is a stand-in: the nested Krateo installer (experimental.deploy.vcluster.helm is dropped to fit a CI node), so the consumers of the
 # child's admin-password Secret are two Deployments that read it the way the child portal's authn does (secretKeyRef, and a mounted file);
@@ -95,8 +95,8 @@ PWHASH="$(printf %s "$PW" | sha)"
 pass "STEP 2: the old Vcluster spec carries the password in its init manifests (${#PW} characters, not printed)"
 
 K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
-echo "STEP 3: install vcluster 0.36.0 with the old spec; the child gets admin-password from the init manifests"
-H install "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/old-values.yaml" --wait --timeout 5m || die "vcluster did not install"
+echo "STEP 3: install vcluster 0.37.9 with the old spec; the child gets admin-password from the init manifests"
+H install "$name" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$ns" -f "$work/old-values.yaml" --wait --timeout 5m || die "vcluster did not install"
 K -n "$ns" wait --for=condition=Ready "pod/$name-0" --timeout=300s >/dev/null || die "vcluster pod not ready"
 K -n "$ns" apply -f - >/dev/null <<YAML
 apiVersion: v1
@@ -192,7 +192,7 @@ echo "STEP 7: upgrade the vcluster; sample the child every second"
     sleep 1
   done ) & poller=$!
 t0="$(now)"
-H upgrade "$name" vcluster --repo https://charts.loft.sh --version 0.36.0 -n "$ns" -f "$work/new-values.yaml" --wait --timeout 6m || die "vcluster did not upgrade"
+H upgrade "$name" vcluster --repo https://charts.loft.sh --version 0.37.9 -n "$ns" -f "$work/new-values.yaml" --wait --timeout 6m || die "vcluster did not upgrade"
 poll 120 child_is "$PWHASH" || die "after the upgrade the child's admin-password is not the password it had before (the admin would be locked out)"
 sleep 10
 kill "$poller" 2>/dev/null || true; poller=""

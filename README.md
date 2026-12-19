@@ -27,9 +27,9 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 ### 1. Register the `vcluster` CompositionDefinition (REQUIRED, on the host)
 
 This chart renders a `Vcluster` CR. That Kind only exists once loft/vcluster's own chart
-is registered on the host — **at exactly chart version `0.36.0`** (core-provider names the
+is registered on the host — **at exactly chart version `0.37.9`** (core-provider names the
 generated CRD version after the chart version, and the chart emits
-`composition.krateo.io/v0-36-0`):
+`composition.krateo.io/v0-37-9`):
 
 ```yaml
 apiVersion: core.krateo.io/v1alpha1
@@ -41,7 +41,7 @@ spec:
   chart:
     url: https://charts.loft.sh
     repo: vcluster
-    version: "0.36.0"
+    version: "0.37.9"
 ```
 
 ### 2. Register this blueprint

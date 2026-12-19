@@ -3,7 +3,7 @@
 # (experimental.deploy.vcluster.helm[], the mechanism chart/templates/vcluster.yaml uses for the installer entry). Run by
 # .github/workflows/vcluster-helm-upgrade-kill-kind.yaml on a throw-away kind cluster created and deleted inside this script.
 #
-# What is real: vcluster 0.36.0 (loft chart from charts.loft.sh, the version the platform pins) with the k8s distro and the default SQLite
+# What is real: vcluster 0.37.9 (loft chart from charts.loft.sh, the version the platform pins) with the k8s distro and the default SQLite
 # store on a PVC, its deploy controller (pkg/controllers/deploy) and the helm binary in its image, a StatefulSet restart, Helm's release
 # records inside the child. What is a stand-in: the installer chart is a small chart `probe` served from an in-cluster HTTP chart repository.
 # probe 1.0.0 is one ConfigMap; probe 2.0.0 adds a pre-upgrade hook Job that sleeps HOOK_SECONDS, so the upgrade is slow and its window is
@@ -17,7 +17,7 @@
 #            pending-upgrade (or failed), the script prints the evidence and fails: that is the finding, not something to paper over.
 set -euo pipefail
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
-vc_version="${VCLUSTER_CHART_VERSION:-0.36.0}"
+vc_version="${VCLUSTER_CHART_VERSION:-0.37.9}"
 hook_seconds="${HOOK_SECONDS:-60}"
 recover_minutes="${RECOVER_MINUTES:-12}"
 only="${SCENARIOS:-control kill}"

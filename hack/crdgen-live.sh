@@ -437,7 +437,7 @@ spec:
   scope: Namespaced
   names: {kind: Vcluster, listKind: VclusterList, plural: vclusters, singular: vcluster}
   versions:
-    - name: v0-36-0
+    - name: v0-37-9
       served: true
       storage: true
       schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}

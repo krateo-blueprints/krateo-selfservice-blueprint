@@ -1,6 +1,6 @@
 name: llm-key-switch-kind
 
-# What the rotation's `switch` does inside the child (hack/kind-llm-key-switch.sh): on a real vcluster 0.36.0 the host Secret holding the child's LLM key is
+# What the rotation's `switch` does inside the child (hack/kind-llm-key-switch.sh): on a real vcluster 0.37.9 the host Secret holding the child's LLM key is
 # changed in place; the fromHost sync must carry it to the child with the vcluster config, StatefulSet and control-plane pod untouched. Measures how long
 # the child takes to see the new key and what a mounting and an env-reading consumer each do. The cluster lives and dies inside the script.
 on:

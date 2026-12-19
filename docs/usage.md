@@ -28,12 +28,12 @@ spec:
   chart:
     url: https://charts.loft.sh   # classic Helm repo, not OCI
     repo: vcluster
-    version: "0.36.0"
+    version: "0.37.9"
 ```
 
-**The version must be exactly `0.36.0`.** core-provider names the generated CRD version
+**The version must be exactly `0.37.9`.** core-provider names the generated CRD version
 after the chart version, and `templates/vcluster.yaml` emits
-`composition.krateo.io/v0-36-0`. Registering `0.36.1` yields `v0-36-1`, which the
+`composition.krateo.io/v0-37-9`. Registering `0.37.10` yields `v0-37-10`, which the
 rendered CR does not match — the CR is silently rejected. If you bump the vcluster
 chart, bump the `apiVersion` in `templates/vcluster.yaml` in the same change.
 

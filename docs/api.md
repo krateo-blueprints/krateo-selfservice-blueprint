@@ -93,8 +93,8 @@ Controller reconciles each `SelfServiceKrateo` CR by helm-installing the chart.
 ## The `Vcluster` CR the chart emits
 
 For each `SelfServiceKrateo`, the chart renders exactly one `Vcluster` CR
-(`composition.krateo.io/v0-36-0`, Kind `Vcluster`). That CRD is generated on the host by
-a **separate** `vcluster` CompositionDefinition from loft/vcluster 0.36's own
+(`composition.krateo.io/v0-37-9`, Kind `Vcluster`). That CRD is generated on the host by
+a **separate** `vcluster` CompositionDefinition from loft/vcluster 0.37's own
 `values.schema.json` (which must be registered first — [usage](./usage.md)), so the
 `Vcluster` CR's `spec` **is** the loft/vcluster values tree. Two things it carries beyond
 the static vcluster values:
