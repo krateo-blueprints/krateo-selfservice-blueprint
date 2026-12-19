@@ -39,6 +39,7 @@ keys:
   parent-sso-step-up-flow-alias: {type: string}
   groups-full-path: {type: boolean}
   admin-groups: {type: string}
+  groups-dual-form: {type: boolean}
   tenant-log-shipper: {type: boolean}
   telemetry-gateway: {type: boolean}
   telemetry-gateway-dns-ip: {type: ipv4}

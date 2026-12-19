@@ -40,3 +40,64 @@
 {{- $n := list -}}{{- range .Values.scopes -}}{{- $n = append $n .name -}}{{- end -}}
 {{ $n | toJson }}
 {{- end }}
+{{- /*
+The refusal for a missing step-up group. With stepUpAcr set it starts with the machine marker the portal's step-up flow reads in a 403
+(`krateo:step-up-required acr=<acr> capability=<capability>;`, then the text shown to the person), so the portal offers the step-up
+sign-in instead of an ordinary refusal. Empty stepUpAcr: the text alone.
+*/}}
+{{- define "break-glass.stepUpMessage" -}}
+{{- if .root.Values.stepUpAcr -}}
+{{ printf "krateo:step-up-required acr=%s capability=%s; %s" .root.Values.stepUpAcr .capability .text }}
+{{- else -}}
+{{ .text }}
+{{- end -}}
+{{- end }}
+{{- /* The groups that may open the admin page: portal.adminGroups, else the admin group. system:* groups and * are never granted it. */}}
+{{- define "break-glass.portalAdmins" -}}
+{{- $g := .Values.portal.adminGroups | default (list .Values.adminGroup) -}}
+{{- range $g -}}
+{{- if or (hasPrefix "system:" .) (contains "*" .) -}}
+{{- fail (printf "break-glass: portal.adminGroups: %q is refused (system:* groups and * are never granted the admin page)" .) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $g -}}
+{{- end }}
+{{- /* The request form's durations: each within the shortest grant and 4h, and the default one of them. */}}
+{{- define "break-glass.portalDurations" -}}
+{{- range .Values.portal.durations -}}
+{{- $s := include "break-glass.seconds" . | int -}}
+{{- if or (gt $s 14400) (lt $s (include "break-glass.minSeconds" $ | int)) -}}
+{{- fail (printf "break-glass: portal.durations: %q is outside the shortest grant and 4h" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (has .Values.defaultDuration .Values.portal.durations) -}}
+{{- fail "break-glass: defaultDuration must be one of portal.durations" -}}
+{{- end -}}
+{{- toJson .Values.portal.durations -}}
+{{- end }}
+{{- /* The list's stage filter: keeps what the final filter needs, drops the rest of each object (managedFields and the like). */}}
+{{- define "break-glass.portalStageFilter" -}}
+[.grants.items[]? | { name: .metadata.name, created: (.metadata.creationTimestamp // ""), spec: (.spec // {}), status: (.status // {}) }]
+{{- end }}
+{{- /*
+The list's final filter. One row per Grant, newest first, cut at portal.maxRows. A grant the controller has not stamped yet has no
+phase: it is a Requested one. `access` is the line the page shows on an Active grant: the way in is the gateway's route. `username` is
+the signed-in person (identityContext), which the table uses to decide which row actions to draw and to record who decided.
+*/}}
+{{- define "break-glass.portalListFilter" -}}
+((.username // "") | if type == "string" then . else "" end) as $u
+| [ (.grants // [])[]
+  | ((.status.phase // "") | if . == "" then "Requested" else . end) as $p
+  | { name: .name,
+      created: .created,
+      requester: (.spec.requester // ""),
+      scope: (.spec.scope // ""),
+      reason: (.spec.reason // ""),
+      duration: (.spec.duration // ""),
+      phase: $p,
+      approvedBy: (.status.approvedBy // ""),
+      expiresAt: (.status.expiresAt // ""),
+      access: (if $p == "Active" then "Through the PAM gateway route only" else "" end) } ]
+| sort_by([.created, .name]) | reverse | .[:{{ .Values.portal.maxRows }}]
+| { count: length, rows: map(del(.created)), username: $u }
+{{- end }}

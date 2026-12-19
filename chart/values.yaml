@@ -64,7 +64,8 @@ global:
 #     Honoured from the CR only by a standalone install; on a platform the selfservice-platform
 #     key, else the default below (selfservice-krateo.applyPlatform).
 #   - TENANT-CHOOSABLE: features.*, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled,
-#     ssoFederation.enabled, ssoFederation.username, ssoFederation.adminGroup, ssoFederation.openstackProject.
+#     ssoFederation.enabled, ssoFederation.username, ssoFederation.adminGroup, ssoFederation.openstackProject,
+#     ssoFederation.openstack.{tenantServiceUser.enabled,platformNeutron.{enabled,networksNamespace,readerGroups}}.
 childKrateo:
   # SLIM CHILD PROFILE (overridable per-install) — a child self-service Krateo
   # doesn't need the AI agent fleet and it does NOT fit a 4-CPU tenant quota
@@ -254,6 +255,19 @@ childKrateo:
     adminGroup: ""
     # The Keystone project this tenant's federated users are provisioned into. Empty -> instanceName.
     openstackProject: ""
+    # child-sso-federation OpenStack features, both off. Passed to the federation release only when on.
+    openstack:
+      # A member-only Keystone service user for the tenant project (password minted in the child, Secret
+      # tenant-openstack-clouds).
+      tenantServiceUser:
+        enabled: false
+      # A platform neutron instance, and read-only access to its networks for readerGroups.
+      platformNeutron:
+        enabled: false
+        # Namespace the child holds the platform networks in. Empty -> the federation chart's own default.
+        networksNamespace: ""
+        # Groups that may read the platform networks. Empty -> the tenant's own group (the one the step-up gate uses).
+        readerGroups: []
 
 
 # ---------------------------------------------------------------------------

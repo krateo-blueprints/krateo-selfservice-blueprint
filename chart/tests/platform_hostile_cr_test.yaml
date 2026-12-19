@@ -82,11 +82,11 @@ tests:
       - equal: {path: metadata.namespace, value: krateo-system}
       - matchRegex: {path: stringData.acme, pattern: '"plan":"trial"'}
 
-  - it: puts the budget Alert in krateo-system at the trial limit
+  - it: puts the budget Alert in the composition namespace at the trial limit
     template: templates/llm-budget-alert.yaml
     documentIndex: 0
     asserts:
-      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: metadata.namespace, value: tenant-acme}
       - equal:
           path: metadata.labels["llm.krateo.io/plan"]
           value: trial

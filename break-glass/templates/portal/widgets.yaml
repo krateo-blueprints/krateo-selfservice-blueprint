@@ -1,0 +1,280 @@
+{{- if .Values.portal.enabled }}
+{{- $ns := .Values.portal.namespace }}
+{{- $nav := .Values.portal.nav }}
+{{- /*
+The admin page "Break-glass access", built like the announcements page (the same widget kinds, the nav annotations, the Table tag
+cells, the Form with a static ref and a resourcesRefsTemplate) and, for who is signed in, like the portal's blueprint registration
+form (identityContext: [username], the value stamped into the write by widgetDataTemplate).
+
+  page-break-glass       Flex: the page, with the krateo.io/nav-* annotations that make its menu entry
+  breakglass-header      PageHeader
+  breakglass-new         Button: opens the request form in a drawer
+  breakglass-table       Table: every grant (name, requester, scope, reason, duration, phase as a pill, approvedBy, expiresAt,
+                         and, on an Active grant, the line that the way in is the gateway's route), with the row actions
+                         Approve, Deny and Revoke
+  breakglass-request-form  Form: scope, reason, duration. Creates a Grant as the signed-in person.
+
+The requester is NOT a field. The form's data comes from breakglass-admin-form, whose `username` is what snowplow took from the
+caller's token (identityContext), and widgetDataTemplate writes it into spec.requester of the POST. The admission policy then checks
+that spec.requester equals the authenticated user; a form that said anything else would be refused there, not trusted here.
+
+Approve, Deny and Revoke are row actions of the table. Each is a PATCH of the grant's STATUS subresource (rest action `target` with
+`subresource: status`, frontend and frontend-crds 1.8.222 or later), sent by the portal with the signed-in person's own token. The
+body is exactly the payload below, `{"status": {...}}`, a merge patch. The decider's name (approvedBy, deniedBy, revokedBy) is stamped
+from `username` (identityContext, as the request form does) as a plain string; the admission policy checks it equals the
+authenticated user, and checks the rest (the approver is not the requester, the step-up group, the transition), so nothing here is the
+control. The row's Approve and Deny are drawn only on a Requested grant that is not the viewer's own, and Revoke only on an Approved or
+Active one; that is convenience, the policy refuses the same writes whoever sends them. See the README.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: page-break-glass
+  namespace: {{ $ns }}
+  annotations:
+    krateo.io/nav-path: {{ $nav.path | quote }}
+    krateo.io/nav-label: {{ $nav.label | quote }}
+    krateo.io/nav-group: {{ $nav.group | quote }}
+    krateo.io/nav-group-key: app.portal.nav-group.administration
+    krateo.io/nav-icon: {{ $nav.icon | quote }}
+    krateo.io/nav-order: {{ $nav.order | quote }}
+    krateo.io/verbose: "true"
+spec:
+  widgetData:
+    allowedResources: [pageheaders, buttons, tables]
+    vertical: true
+    gap: middle
+    items:
+      - resourceRefId: header
+      - resourceRefId: new
+      - resourceRefId: list
+  resourcesRefs:
+    items:
+      - {id: header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: breakglass-header, namespace: {{ $ns }}}
+      - {id: new, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: breakglass-new, namespace: {{ $ns }}}
+      - {id: list, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: breakglass-table, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: PageHeader
+metadata:
+  name: breakglass-header
+  namespace: {{ $ns }}
+spec:
+  widgetData:
+    title: {{ $nav.label | quote }}
+    subtitle: {{ printf "Time-bound privileged access, decided by a second person. A grant gives access only while it is Active, and only through the PAM gateway route; nothing else is bound to a person. A request is approved by a different member of %s who has signed in again with the second factor." .Values.adminGroup | quote }}
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Button
+metadata:
+  name: breakglass-new
+  namespace: {{ $ns }}
+spec:
+  widgetData:
+    label: Request access
+    icon: fa-plus
+    type: primary
+    size: middle
+    clickActionId: open-request
+    actions:
+      openDrawer:
+        - id: open-request
+          type: openDrawer
+          resourceRefId: request-form
+          title: Request privileged access
+          size: large
+  resourcesRefs:
+    items:
+      - {id: request-form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: breakglass-request-form, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: breakglass-table
+  namespace: {{ $ns }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  identityContext: [username]
+  apiRef:
+    name: breakglass-admin-list
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    bordered: false
+    size: small
+    fitContent: true
+    pagination:
+      defaultPageSize: 20
+      hideOnSinglePage: true
+    columns:
+      - {valueKey: name, title: Grant, minWidth: 180}
+      - {valueKey: requester, title: Requester, minWidth: 140}
+      - {valueKey: scope, title: Scope, minWidth: 110}
+      - {valueKey: reason, title: Reason, minWidth: 220}
+      - {valueKey: duration, title: Duration, minWidth: 90}
+      - {valueKey: phase, title: Phase, minWidth: 110}
+      - {valueKey: approvedBy, title: Approved by, minWidth: 140}
+      - {valueKey: expiresAt, title: Expires at, minWidth: 170}
+      - {valueKey: access, title: Access, minWidth: 220}
+    rowActionsDisplay: buttons
+    {{- /* canDecide / canRevoke are cells with no column: the row draws the action only where the cell is "true". */}}
+    rowActions:
+      - {actionId: approve, label: Approve, icon: fa-check, type: primary, visibleWhenKey: canDecide}
+      - {actionId: deny, label: Deny, icon: fa-xmark, type: default, danger: true, visibleWhenKey: canDecide}
+      - {actionId: revoke, label: Revoke, icon: fa-ban, type: default, danger: true, visibleWhenKey: canRevoke}
+    actions:
+      rest:
+        {{- /* The three actions write {"status": {...}} to grants/<name>/status. Indexes 0, 1, 2 are used by widgetDataTemplate below, which writes the decider's name. */}}
+        - id: approve
+          type: rest
+          target: {verb: PATCH, apiVersion: breakglass.krateo.io/v1alpha1, resource: grants, name: '${name}', subresource: status}
+          headers:
+            - 'Accept: application/json'
+            - 'Content-Type: application/merge-patch+json'
+          payload:
+            status: {phase: Approved, approvedBy: ""}
+          confirmation:
+            title: Approve ${name}?
+            message: {{ printf "%s" "This gives ${requester} the scope ${scope} for ${duration} once approved, through the PAM gateway route only. You are recorded as the approver. A requester cannot approve their own grant, and approving needs the second factor. The block under What will be sent is the patch to the grant's status, not the whole grant." | quote }}
+            okLabel: Approve
+          successMessage: Approved. The controller activates the grant shortly.
+          loading:
+            display: true
+        - id: deny
+          type: rest
+          target: {verb: PATCH, apiVersion: breakglass.krateo.io/v1alpha1, resource: grants, name: '${name}', subresource: status}
+          headers:
+            - 'Accept: application/json'
+            - 'Content-Type: application/merge-patch+json'
+          payload:
+            status: {phase: Denied, deniedBy: ""}
+          confirmation:
+            title: Deny ${name}?
+            message: {{ printf "%s" "No access is given to ${requester}. You are recorded as the one who denied it, and a denied grant cannot be approved afterwards. Denying needs the second factor. The block under What will be sent is the patch to the grant's status, not the whole grant." | quote }}
+            okLabel: Deny
+          successMessage: Denied.
+          loading:
+            display: true
+        - id: revoke
+          type: rest
+          target: {verb: PATCH, apiVersion: breakglass.krateo.io/v1alpha1, resource: grants, name: '${name}', subresource: status}
+          headers:
+            - 'Accept: application/json'
+            - 'Content-Type: application/merge-patch+json'
+          payload:
+            status: {phase: Revoked, revokedBy: ""}
+          confirmation:
+            title: Revoke ${name}?
+            message: {{ printf "%s" "The access of ${requester} ends now: the controller removes the binding and the gateway's credential. You are recorded as the one who revoked it. The block under What will be sent is the patch to the grant's status, not the whole grant." | quote }}
+            okLabel: Revoke
+          successMessage: Revoked. The controller removes the access shortly.
+          loading:
+            display: true
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ (.username // "") as $u | [ (.rows // [])[] | [
+          {valueKey:"name",kind:"jsonSchemaType",type:"string",stringValue:.name},
+          {valueKey:"requester",kind:"jsonSchemaType",type:"string",stringValue:.requester},
+          {valueKey:"scope",kind:"jsonSchemaType",type:"string",stringValue:.scope},
+          {valueKey:"reason",kind:"jsonSchemaType",type:"string",stringValue:.reason,tooltip:.reason},
+          {valueKey:"duration",kind:"jsonSchemaType",type:"string",stringValue:.duration},
+          {valueKey:"phase",kind:"tag",stringValue:.phase,color:({Requested:"orange",Approved:"blue",Active:"green",Expired:"gray",Revoked:"red",Denied:"red"}[.phase] // "gray")},
+          {valueKey:"approvedBy",kind:"jsonSchemaType",type:"string",stringValue:(if .approvedBy == "" then "-" else .approvedBy end)},
+          {valueKey:"expiresAt",kind:"jsonSchemaType",type:"string",stringValue:(if .expiresAt == "" then "-" else .expiresAt end)},
+          {valueKey:"access",kind:"jsonSchemaType",type:"string",stringValue:(if .access == "" then "-" else .access end)},
+          {valueKey:"canDecide",kind:"jsonSchemaType",type:"string",stringValue:(if $u != "" and .phase == "Requested" and .requester != $u then "true" else "false" end)},
+          {valueKey:"canRevoke",kind:"jsonSchemaType",type:"string",stringValue:(if $u != "" and (.phase == "Approved" or .phase == "Active") then "true" else "false" end)} ] ] }
+    {{- /* The signed-in person, as snowplow took it from the token, as the plain string the decision records. The policy checks it equals the authenticated user. */}}
+    - forPath: actions.rest[0].payload.status.approvedBy
+      expression: '${ (.username // "") | if type == "string" then . else "" end }'
+    - forPath: actions.rest[1].payload.status.deniedBy
+      expression: '${ (.username // "") | if type == "string" then . else "" end }'
+    - forPath: actions.rest[2].payload.status.revokedBy
+      expression: '${ (.username // "") | if type == "string" then . else "" end }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: breakglass-request-form
+  namespace: {{ $ns }}
+  annotations:
+    krateo.io/verbose: "true"
+spec:
+  identityContext: [username]
+  apiRef:
+    name: breakglass-admin-form
+    namespace: {{ $ns }}
+  widgetData:
+    layout: vertical
+    submitActionId: submit
+    notice: {{ printf "You are asking for access in your own name. A different member of %s must approve it, and access then exists only through the PAM gateway route until the grant expires or is revoked." .Values.adminGroup | quote }}
+    noticeVariant: alert
+    schema:
+      type: object
+      required: [scope, reason, duration]
+      properties:
+        scope:
+          type: string
+          title: Scope
+          description: What the access allows. Only the scopes the platform declares are offered.
+          enum: {{ include "break-glass.scopeNames" . }}
+        reason:
+          type: string
+          title: Reason
+          description: Why the access is needed. It is kept on the grant and shown to the approver.
+          minLength: 1
+          maxLength: 500
+          pattern: '\S'
+        duration:
+          type: string
+          title: Duration
+          description: How long the access lasts once approved, at most 4 hours.
+          enum: {{ include "break-glass.portalDurations" . }}
+    initialValues:
+      duration: {{ .Values.defaultDuration | quote }}
+    buttonConfig:
+      primary:
+        label: Request access
+    actions:
+      rest:
+        - id: submit
+          type: rest
+          resourceRefId: create-grant
+          headers:
+            - 'Content-Type: application/json'
+          successMessage: Access requested. A different admin must approve it.
+          payload:
+            apiVersion: breakglass.krateo.io/v1alpha1
+            kind: Grant
+          {{- /* Placeholders for [0] (the name) and [1] (the requester): widgetDataTemplate below writes them. [2..4] are the form's. */}}
+          payloadToOverride:
+            - { name: metadata.name, value: PLACEHOLDER }
+            - { name: spec.requester, value: PLACEHOLDER }
+            - { name: spec.scope, value: '${ .json.scope }' }
+            - { name: spec.reason, value: '${ .json.reason }' }
+            - { name: spec.duration, value: '${ .json.duration }' }
+  widgetDataTemplate:
+    {{- /* A name nobody has to invent: bg-<requester, lower-cased and cut to a label>-<epoch seconds at click time>. At most 54 characters. */}}
+    - forPath: actions.rest[0].payloadToOverride[0].value
+      expression: '${ ((.username // "") | ascii_downcase | gsub("[^a-z0-9-]"; "-") | .[0:40]) as $u | "${ " + (("bg-" + $u + "-") | tojson) + " + (now | floor | tostring) }" }'
+    {{- /* The signed-in person, as snowplow took it from the token, written as a literal (tojson) into the write. Never a form field. */}}
+    - forPath: actions.rest[0].payloadToOverride[1].value
+      expression: '${ "${ " + ((.username // "") | tojson) + " }" }'
+  resourcesRefs:
+    items: []
+  {{- /* No ref, so no submit, while the caller's name is unknown. Grant is cluster-scoped: no namespace. */}}
+  resourcesRefsTemplate:
+    - iterator: '${ [ select((.username // "") != "") ] }'
+      template:
+        id: create-grant
+        apiVersion: breakglass.krateo.io/v1alpha1
+        resource: grants
+        verb: POST
+{{- end }}

@@ -88,7 +88,7 @@ renders the Vcluster as before:
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.858
+                  version: 0.3.861
                 release:
                   name: installer
                   namespace: krateo-system
@@ -414,7 +414,7 @@ renders the Vcluster as before:
               - chart:
                   name: child-sso-federation
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.22
+                  version: 0.1.23
                 release:
                   name: sso-federation
                   namespace: krateo-system
@@ -441,7 +441,7 @@ renders the Vcluster as before:
               - chart:
                   name: child-sso-identity
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.22
+                  version: 0.1.23
                 release:
                   name: sso-identity
                   namespace: krateo-system

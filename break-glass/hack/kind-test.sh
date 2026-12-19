@@ -46,7 +46,7 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
-command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null && command -v jq >/dev/null && command -v openssl >/dev/null || { echo "need kind, helm, kubectl, jq and openssl"; exit 2; }
+command -v kind >/dev/null && command -v helm >/dev/null && command -v kubectl >/dev/null && command -v jq >/dev/null && command -v openssl >/dev/null && command -v yq >/dev/null || { echo "need kind, helm, kubectl, jq, yq and openssl"; exit 2; }
 S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
 cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
 HSET=(--set pamHop.serviceAccount.name=gw-pam-hop --set testing.allowShortDurations=true --set controller.intervalSeconds=3)
@@ -189,9 +189,27 @@ ev "$(k get grants $G2 -o jsonpath='phase={.status.phase} revokedBy={.status.rev
 
 step "7. Deny"
 G3=g3; A create -f <(grant_yaml $G3 admin-a view 1m) >/dev/null 2>&1
-expect_refused "denying needs the step-up group" "denying needs the admin group and the step-up group" status_patch C $G3 '{"status":{"phase":"Denied","deniedBy":"admin-c"}}'
+expect_refused "denying needs the step-up group" "denying needs the step-up group krateo:loa:2" status_patch C $G3 '{"status":{"phase":"Denied","deniedBy":"admin-c"}}'
 expect_ok "admin-b denies $G3" status_patch B $G3 '{"status":{"phase":"Denied","deniedBy":"admin-b"}}'
 sleep 5; has_crb $G3 && fail "a denied grant has a binding" || pass "a denied grant has no binding"
+
+step "7b. The step-up refusals carry the marker the portal reads"
+# The frontend's own grammar (ui/src/stepup/stepUpGate.ts parseStepUpRequired): `krateo:step-up-required acr=<acr> capability=<cap>;`
+# preceded by whitespace or the start of the message, then the text shown to the person.
+MARK='(^|[[:space:]])krateo:step-up-required acr=[^[:space:]]+ capability=[^[:space:];]+[[:space:]]*;'
+G6=g6; A create -f <(grant_yaml $G6 admin-a view 1m) >/dev/null 2>&1
+out=$(status_patch C $G6 "$(approve_patch admin-c)" 2>&1); grep -qE -- "$MARK" <<<"$out" && grep -qF "acr=gold capability=break-glass-approve;" <<<"$out" && pass "the approve refusal for a missing step-up group carries the marker (acr=gold, capability=break-glass-approve)" || fail "approve refusal has no marker: $out"; ev "$out"
+out=$(status_patch C $G6 '{"status":{"phase":"Denied","deniedBy":"admin-c"}}' 2>&1); grep -qE -- "$MARK" <<<"$out" && grep -qF "acr=gold capability=break-glass-deny;" <<<"$out" && pass "the deny refusal for a missing step-up group carries the marker (capability=break-glass-deny)" || fail "deny refusal has no marker: $out"; ev "$out"
+out=$(k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G6 --subresource=status --type=merge -p "$(approve_patch admin-a)" 2>&1); grep -qE -- "$MARK" <<<"$out" && fail "a refusal that is NOT about step-up carries the marker: $out" || pass "the requester's self-approval refusal carries no step-up marker (the marker means only 'step up')"
+# Planted control: with stepUpAcr empty the policy has no marker, so the assertion above fails on it; then the chart's render is restored.
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" --set stepUpAcr= -s templates/grant-policy.yaml | k replace -f - >/dev/null 2>&1 && pass "(control) the policy is re-applied with stepUpAcr empty" || fail "could not plant the control"
+nomark=no; for _ in $(seq 1 60); do
+  out=$(status_patch C $G6 "$(approve_patch admin-c)" 2>&1); grep -qF "approving needs the step-up group" <<<"$out" && ! grep -qE -- "$MARK" <<<"$out" && { nomark=yes; break; }; sleep 2; done
+[ $nomark = yes ] && pass "(control) without stepUpAcr the refusal has NO marker, so the marker assertion has teeth" || fail "(control) the marker survived stepUpAcr empty: $out"
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -s templates/grant-policy.yaml | k replace -f - >/dev/null 2>&1 && pass "the policy is restored from the chart's render" || fail "restore"
+for _ in $(seq 1 60); do out=$(status_patch C $G6 "$(approve_patch admin-c)" 2>&1); grep -qE -- "$MARK" <<<"$out" && break; sleep 2; done
+grep -qE -- "$MARK" <<<"$out" && pass "the marker is served again after the restore" || fail "the marker did not come back: $out"
+A patch grants $G6 --type=merge -p '{}' >/dev/null 2>&1
 
 step "8. The credential namespace"
 sa() { echo "system:serviceaccount:$1:$2"; }
@@ -202,6 +220,21 @@ for spec in "create yes" "delete yes" "get no" "list no" "update no"; do set -- 
   r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS authn)"); [ "$r" = "$2" ] && pass "authn $1 secrets in $CRED: $r" || fail "authn $1 secrets: got $r want $2"; done
 for spec in "get no" "list no" "delete yes"; do set -- $spec
   r=$(can "$1" secrets -n $CRED --as="$(sa $REL_NS break-glass-controller)"); [ "$r" = "$2" ] && pass "controller $1 secrets in $CRED: $r" || fail "controller $1 secrets: got $r want $2"; done
+# The gateway's read of a grant: get only. SubjectAccessReviews as the gateway's ServiceAccount.
+for spec in "get grants yes" "list grants no" "watch grants no" "update grants no" "patch grants no" "create grants no" "delete grants no" "get grants:status no" "update grants:status no" "patch grants:status no"; do set -- $spec
+  # grants:status means the status SUBRESOURCE (kubectl reads "grants/status" as the object named status of grants).
+  res=${2%%:*}; sub=; [ "$res" != "$2" ] && sub="--subresource=${2##*:}"
+  r=$(can "$1" "$res" $sub --as="$(sa $REL_NS gw-pam-hop)"); [ "$r" = "$3" ] && pass "pam-hop $1 $2: $r" || fail "pam-hop $1 $2: got $r want $3"; done
+# Control for the subresource form: the admin group does hold patch on grants/status, so a "no" above is not a malformed question.
+r=$(can patch grants --subresource=status --as=admin-a --as-group=admins); [ "$r" = yes ] && pass "(control) the admin group may patch grants/status, so the subresource check can answer yes" || fail "(control) subresource check: $r"
+# The approver's status right is get and patch: not patch or update of the grant itself (so no spec), and not update (PUT) of the subresource.
+for spec in "patch grants" "update grants" "update grants:status"; do set -- $spec; res=${2%%:*}; sub=; [ "$res" != "$2" ] && sub="--subresource=${2##*:}"
+  r=$(can "$1" "$res" $sub --as=admin-a --as-group=admins); [ "$r" = no ] && pass "the admin group may not $1 $2: no" || fail "the admin group $1 $2: got $r want no"; done
+# Planted control: without the binding the gateway cannot get a grant, so the "yes" above is the binding's doing.
+k delete clusterrolebinding krateo-break-glass-pam-hop-grants >/dev/null 2>&1; sleep 2
+r=$(can get grants --as="$(sa $REL_NS gw-pam-hop)"); [ "$r" = no ] && pass "(control) with the binding removed the gateway cannot get grants" || fail "(control) the gateway still gets grants: $r"
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -s templates/rbac.yaml | k apply -f - >/dev/null 2>&1; sleep 2
+r=$(can get grants --as="$(sa $REL_NS gw-pam-hop)"); [ "$r" = yes ] && pass "the binding is restored from the render and the gateway gets grants again" || fail "restore: $r"
 for who in "admin-a --as-group=admins" "admin-b --as-group=admins --as-group=krateo:loa:2" "pam-user --as-group=krateo:pam:g1"; do
   r=$(can get secrets -n $CRED --as=$who); [ "$r" = no ] && pass "$who get secrets in $CRED: no" || fail "$who can read secrets in $CRED"; done
 
@@ -237,4 +270,73 @@ h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -s templates/grant-p
 G5=g5; A create -f <(grant_yaml $G5 admin-a view 60s) >/dev/null 2>&1
 until_refused "the restored self-approval rule" "a requester can never approve their own grant" \
   k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G5 --subresource=status --type=merge -p "$(approve_patch admin-a)"
+step "11. The admin page: who can read it, and what its request form writes"
+# The portal's widget kinds and snowplow's RESTAction kind are stand-in CRDs here (the real ones belong to the frontend and snowplow);
+# what is real is this chart's Role and RoleBinding, and the API server's own answers to impersonated people.
+standin() { # <Kind> <plural> <group> <version>
+  cat <<Y | ROOT apply -f - >/dev/null
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: $2.$3}
+spec:
+  group: $3
+  scope: Namespaced
+  names: {kind: $1, listKind: $1List, plural: $2, singular: $(echo "$1" | tr 'A-Z' 'a-z')}
+  versions:
+    - name: $4
+      served: true
+      storage: true
+      schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+Y
+  k wait --for=condition=Established "crd/$2.$3" --timeout=60s >/dev/null
+}
+for kp in Flex:flexes PageHeader:pageheaders Button:buttons Table:tables Form:forms; do standin "${kp%%:*}" "${kp##*:}" widgets.templates.krateo.io v1beta1; done
+standin RESTAction restactions templates.krateo.io v1
+install --set portal.enabled=true && pass "break-glass upgraded with portal.enabled=true (the page objects are accepted)" || fail "upgrade with the page failed"
+ALICE() { k --as=alice --as-group=tenants --as-group=system:authenticated "$@"; }
+CAROL() { k --as=carol --as-group=system:authenticated "$@"; }
+ADMIN() { k --as=admin-a --as-group=admins --as-group=system:authenticated "$@"; }
+can_() { local who=$1; shift; "$who" auth can-i "$@" 2>/dev/null; }
+WG=widgets.templates.krateo.io
+objs=(flexes.$WG/page-break-glass pageheaders.$WG/breakglass-header buttons.$WG/breakglass-new tables.$WG/breakglass-table forms.$WG/breakglass-request-form restactions.templates.krateo.io/breakglass-admin-list restactions.templates.krateo.io/breakglass-admin-form)
+want_all() { local who=$1 want=$2 label=$3 bad=0 o r
+  for o in "${objs[@]}"; do
+    r=$(can_ "$who" get "$o" -n "$REL_NS"); [ "$r" = "$want" ] || { bad=1; echo "      $label get $o: got '$r' want '$want'"; }
+  done
+  [ $bad = 0 ] && pass "$label: every page object and RESTAction answers $want" || fail "$label: a page object answered otherwise"; }
+want_all ADMIN yes "an admin"
+[ "$(can_ ADMIN list flexes.widgets.templates.krateo.io -n $REL_NS)" = yes ] && pass "an admin may list flexes (the sidebar's discovery)" || fail "an admin cannot list flexes"
+want_all ALICE no "a tenant (alice)"
+want_all CAROL no "a signed-in user with no tenant (carol)"
+[ "$(can_ ALICE list flexes.widgets.templates.krateo.io -n $REL_NS)" = no ] && pass "a tenant cannot list flexes, so no menu entry" || fail "a tenant can list flexes"
+[ "$(can_ CAROL list flexes.widgets.templates.krateo.io -n $REL_NS)" = no ] && pass "a signed-in user cannot list flexes" || fail "a signed-in user can list flexes"
+[ "$(can_ ADMIN get restactions.templates.krateo.io/other -n $REL_NS)" = no ] && pass "the page's Role is by name: an admin cannot get another RESTAction through it" || fail "the page's Role is not by name"
+for v in create update patch delete; do
+  [ "$(can_ ADMIN $v flexes.widgets.templates.krateo.io -n $REL_NS)" = no ] && pass "the page's Role grants no $v on widgets" || fail "an admin may $v widgets"
+done
+[ "$(can_ ADMIN get secrets -n $REL_NS)" = no ] && pass "the page's Role reads no Secret" || fail "an admin can read Secrets in $REL_NS"
+# Planted control: bind the page Role to system:authenticated and the tenant check must FAIL, then restore.
+k -n $REL_NS create rolebinding planted-page-readers --role krateo-break-glass-page-reader --group system:authenticated >/dev/null 2>&1 && pass "(control) the page Role is bound to system:authenticated" || fail "could not plant the binding"
+sleep 3
+[ "$(can_ ALICE get flexes.widgets.templates.krateo.io/page-break-glass -n $REL_NS)" = yes ] && pass "(control) with the planted binding the tenant CAN read the page, so the tenant check has teeth" || fail "(control) the tenant check cannot fail"
+k -n $REL_NS delete rolebinding planted-page-readers >/dev/null 2>&1; sleep 3
+[ "$(can_ ALICE get flexes.widgets.templates.krateo.io/page-break-glass -n $REL_NS)" = no ] && pass "the planted binding is removed and the tenant is refused again" || fail "the tenant can still read the page"
+
+# What the request form writes: the field names come from the RENDERED form, then become a real Grant filed by an admin.
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" --set portal.enabled=true -s templates/portal/widgets.yaml > "$S/widgets.yaml"
+names=$(yq 'select(.kind == "Form") | .spec.widgetData.actions.rest[0].payloadToOverride[].name' "$S/widgets.yaml" | sort | tr '\n' ' ')
+[ "$names" = "metadata.name spec.duration spec.reason spec.requester spec.scope " ] && pass "the form overrides exactly metadata.name, spec.requester, spec.scope, spec.reason, spec.duration" || fail "the form's overrides are: $names"
+form_grant() { # <name> <requester> : the object the form's POST builds, with scope/reason/duration as the form's fields
+  cat <<Y
+apiVersion: breakglass.krateo.io/v1alpha1
+kind: Grant
+metadata: {name: $1}
+spec: {requester: $2, scope: view, reason: "from the request form", duration: 1m}
+Y
+}
+expect_ok "an admin files the form's grant as herself (requester = signed-in user)" A create -f <(form_grant bg-admin-a-1 admin-a)
+expect_refused "the form's grant with a different requester is refused by the policy" "spec.requester must be the authenticated user" A create -f <(form_grant bg-forged-1 admin-b)
+expect_refused "a tenant cannot file the form's grant at all" "forbidden" ALICE create -f <(form_grant bg-alice-1 alice)
+k delete grants bg-admin-a-1 --ignore-not-found >/dev/null 2>&1
+
 echo; k get grants

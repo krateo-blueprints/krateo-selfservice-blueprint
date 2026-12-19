@@ -455,6 +455,25 @@ It sets full.path on the parent-SSO client's groups mapper and is passed to chil
 {{- end -}}
 
 {{/*
+groups-dual-form (platform key, OPTIONAL "true"/"false", default "false"): the window in which a platform moves between bare and
+full-path groups. "true" makes a CONSUMER that checks membership accept both forms of the group it derives: the child's step-up
+admin group is passed to child-sso-federation as mfa.adminGroups [<group>, /<group>] instead of the single mfa.adminGroup. It
+changes nothing a source emits. Platform-owned, read from krateo-system/selfservice-platform, never from .Values. Emits "true" or
+"false"; any other value fails the render. Needs a child-sso-federation chart that reads mfa.adminGroups.
+*/}}
+{{- define "selfservice-krateo.groupsDualForm" -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list $ $p "groups-dual-form") | default "false" | toString -}}
+{{- if not (has $v (list "true" "false")) -}}
+{{-   fail (printf "krateo-system/selfservice-platform groups-dual-form must be \"true\" or \"false\", got %q" $v) -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+
+{{/*
 admin-groups (platform key, OPTIONAL, comma-separated like llm-gateway-service-names, default "admins"): the groups the child
 portal treats as its administrators, as the child's tokens carry them. A list, so that a platform can carry the bare and the
 full-path form at once ("admins,/admins") while it moves between them. They are the service desk's default requester groups and

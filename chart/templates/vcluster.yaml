@@ -605,10 +605,60 @@ openstack:
 `
   $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml
   ($mfaUser | quote) ($mfaGroup | quote) ($osProject | quote) -}}
+{{/*  OpenStack features of child-sso-federation 0.1.23, both off by default and passed only when on, so the
+      release values of a child that sets neither are byte-identical to before. They extend the `openstack:` map
+      above (its last line is `  project:`), so they are appended here, before any top-level key.
+        tenantServiceUser.enabled   a member-only Keystone service user for the tenant project; the password is
+                                    minted in the child; Secret tenant-openstack-clouds.
+        platformNeutron.*           a platform neutron instance, and a read-only Role on neutronnetworks in
+                                    networksNamespace (empty -> the subchart's own namespace) for readerGroups.
+      readerGroups empty -> the tenant's own group, the same one the step-up gate uses ($mfaGroup: the parent SSO
+      instance group, else the admin group). Guards below run on the merged values. */}}
+{{-   $osf := $ck.ssoFederation.openstack | default dict -}}
+{{-   $tsu := $osf.tenantServiceUser | default dict -}}
+{{-   $pn := $osf.platformNeutron | default dict -}}
+{{-   if not (kindIs "bool" ($tsu.enabled | default false)) -}}
+{{-     fail "childKrateo.ssoFederation.openstack.tenantServiceUser.enabled must be a boolean" -}}
+{{-   end -}}
+{{-   if not (kindIs "bool" ($pn.enabled | default false)) -}}
+{{-     fail "childKrateo.ssoFederation.openstack.platformNeutron.enabled must be a boolean" -}}
+{{-   end -}}
+{{-   if $tsu.enabled -}}
+{{-     $ssoValues = printf "%s  tenantServiceUser:\n    enabled: true\n" $ssoValues -}}
+{{-   end -}}
+{{-   if $pn.enabled -}}
+{{-     $netNs := $pn.networksNamespace | default "" | toString -}}
+{{-     if and $netNs (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $netNs)) -}}
+{{-       fail (printf "childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace %q is not a valid namespace name" $netNs) -}}
+{{-     end -}}
+{{-     $readers := $pn.readerGroups | default (list $mfaGroup) -}}
+{{-     if not (kindIs "slice" $readers) -}}
+{{-       fail "childKrateo.ssoFederation.openstack.platformNeutron.readerGroups must be a list of group names" -}}
+{{-     end -}}
+{{-     range $g := $readers -}}
+{{-       if or (not (kindIs "string" $g)) (eq $g "") -}}
+{{-         fail "childKrateo.ssoFederation.openstack.platformNeutron.readerGroups must hold non-empty strings" -}}
+{{-       end -}}
+{{-     end -}}
+{{-     $ssoValues = printf "%s  platformNeutron:\n    enabled: true\n    readerGroups: %s\n" $ssoValues ($readers | toJson) -}}
+{{-     if $netNs -}}
+{{-       $ssoValues = printf "%s    networksNamespace: %s\n" $ssoValues ($netNs | quote) -}}
+{{-     end -}}
+{{-   end -}}
 {{/*  groupsFullPath (platform key groups-full-path) is passed only when true, so the release values of a platform
       that leaves it unset are byte-identical to before. It must equal the parent realm's. */}}
 {{-   if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}
 {{-     $ssoValues = printf "%sgroupsFullPath: true\n" $ssoValues -}}
+{{-   end -}}
+{{/*  groups-dual-form (platform key): the step-up admin group is a membership CHECK, so during the move between bare and full-path
+      groups it is passed as the list [<group>, /<group>] (mfa.adminGroups; the single adminGroup above stays, as the alias the
+      federation chart's earlier versions read). Off (default) => nothing added, the values are byte-identical. A group that is
+      already a path is not prefixed twice. */}}
+{{-   if eq (include "selfservice-krateo.groupsDualForm" .) "true" -}}
+{{-     $dual := list $mfaGroup -}}
+{{-     if hasPrefix "/" $mfaGroup -}}{{- $dual = list (trimPrefix "/" $mfaGroup) $mfaGroup -}}{{- else -}}{{- $dual = list $mfaGroup (printf "/%s" $mfaGroup) -}}{{- end -}}
+{{-     $line := printf "  adminGroup: %s\n" ($mfaGroup | quote) -}}
+{{-     $ssoValues = replace $line (printf "%s  adminGroups: %s\n" $line ($dual | toJson)) $ssoValues -}}
 {{-   end -}}
 {{/*   The AuthenticationConfiguration the child apiserver mounts at
        /etc/krateo/auth-config.yaml. issuer is byte-identical to the child Keycloak
@@ -1047,6 +1097,23 @@ adminTokenSecret:
 {{-   $_ := set $fromHost "nodes" (dict "enabled" true "clearImageStatus" true "selector" (dict "all" false "labels" (dict "krateo.io/trusted-tenant" .Release.Namespace))) -}}
 {{-   $_ := set $sync "fromHost" $fromHost -}}
 {{-   $_ := set $spec "sync" $sync -}}
+{{/* The pool's taint krateo.io/trusted-tenant=<namespace>:NoSchedule is copied onto those real nodes, so the CHILD's
+     DaemonSet controller (which skips a node whose NoSchedule taint the DaemonSet does not tolerate) would give every
+     DaemonSet in the child, OpenStack's neutron agent and openvswitch, monitoring, anything, DESIRED 0. vcluster
+     0.36 (v0.36.0 and v0.36.4, pkg/controllers/resources/nodes/translate.go filterOutTaintsMatchingTolerations)
+     leaves out of a synced node's taints every taint an enforced toleration matches, and
+     (pkg/controllers/resources/pods/translate/translator.go) appends each enforced toleration to every pod it
+     syncs to the host. So one setting does both halves: the child no longer sees the pool taint, and every child
+     pod still reaches the host carrying the pool toleration, where the pin policy fixes its nodeSelector to the
+     pool and the guard refuses any other pool's toleration. Placement stays decided on the host; the child's view of
+     a taint is not an input to either policy. The value is the tenant's own namespace, exactly the toleration the
+     pin policy adds (tenant-placement), so the two never differ. Same gate as the node sync: only a proven trusted
+     tenant. The Vcluster spec changes, so a trusted child's control plane rolls once. */}}
+{{-   $toHost := $sync.toHost | default dict -}}
+{{-   $toHostPods := $toHost.pods | default dict -}}
+{{-   $_ := set $toHostPods "enforceTolerations" (list (printf "krateo.io/trusted-tenant=%s:NoSchedule" .Release.Namespace)) -}}
+{{-   $_ := set $toHost "pods" $toHostPods -}}
+{{-   $_ := set $sync "toHost" $toHost -}}
 {{- end -}}
 apiVersion: composition.krateo.io/v0-36-0
 kind: Vcluster

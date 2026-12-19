@@ -2,7 +2,7 @@
 Unique instance name (docs/tenant-capacity.md, "Unique instance names").
 
 spec.instanceName is the platform-wide identity of a SelfserviceKrateo: the parent LLM gateway key Secret
-<instanceName>-llm-client-key and the budget alert llm-budget-<instanceName> (both in krateo-system), the
+<instanceName>-llm-client-key and the budget alert llm-budget-<instanceName> (Secret in krateo-system, alert in the tenant's namespace), the
 hostname <instanceName>.<domain>, and the `tenant` the gateway attributes LLM spend to are all named from it.
 Nothing else makes it unique: the CRD only constrains its shape, and the object is namespaced, so the same
 name in two namespaces is accepted by the API server and the second instance overwrites the first one's key.

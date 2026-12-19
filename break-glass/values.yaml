@@ -3,6 +3,11 @@
 # a user who re-authenticated).
 adminGroup: admins
 stepUpGroup: krateo:loa:2
+# The ID-token acr value that earns stepUpGroup: one of the OIDCConfig's stepUp.acrValues (child-parent-sso defaults to gold, as the
+# gated actions of the child profile do). The two step-up refusals (approve, deny) start with the marker
+# `krateo:step-up-required acr=<this> capability=break-glass-approve|break-glass-deny;` that the portal reads to offer the step-up
+# sign-in. Empty: the plain text only. No whitespace.
+stepUpAcr: gold
 
 # The duration a request carries when it names none: a Go duration of h, m and s, at most 4h (the CRD's fixed ceiling).
 defaultDuration: 1h
@@ -50,3 +55,23 @@ controller:
 # TEST ONLY. Lets a grant last as little as 10s instead of 1m so a live test can watch an expiry. Never on in a real install.
 testing:
   allowShortDurations: false
+
+# The admin page "Break-glass access" (portal widgets, RESTActions and RBAC). Off by default: it needs the portal's widget CRDs
+# (frontend-crds) and snowplow. It lists the grants and files a request as the signed-in admin; the admission policy decides, as ever.
+portal:
+  enabled: false
+  # Namespace of the page objects. Admin pages live in the platform namespace and are readable by the admin group only; a tenant
+  # never gets a Role there.
+  namespace: krateo-system
+  # Groups that may open the page. Empty: [adminGroup]. `system:*` groups and `*` are refused.
+  adminGroups: []
+  # The durations the request form offers (Go durations, each from the shortest grant to 4h; defaultDuration must be one of them).
+  durations: ["15m", "30m", "1h", "2h", "3h", "4h"]
+  # The most grants the list returns (newest first).
+  maxRows: 100
+  nav:
+    path: /break-glass
+    group: Administration
+    label: Break-glass access
+    icon: fa-key
+    order: "50"
