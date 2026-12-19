@@ -15,7 +15,7 @@ One entry of `jobs` is one CronJob, one NetworkPolicy and two Alerts. Each job h
 
 | layout | copies |
 |---|---|
-| `barman` | a barman-cloud server directory (what the CloudNativePG barman-cloud plugin writes): every object under `wals/`, and a `base/<id>/` directory only when that backup's `backup.info` at the source says `status=DONE`, with `backup.info` copied last |
+| `barman` | a barman-cloud server directory (what the CloudNativePG barman-cloud plugin writes): every object under `wals/` (the `.history` files included, `.partial` files never), and a `base/<id>/` directory only when that backup's `backup.info` at the source says `status=DONE`, with `backup.info` copied last |
 | `plain` | every object under the source prefix. For objects that are written once: session recordings, sealed audit exports |
 
 ## What a run guarantees
@@ -47,8 +47,18 @@ One JSON line on stdout per run, the keys in this order (the Alerts match the st
 `result` is `ok` or `failed`; `reason` is `none`, or the first failure of the run: `source` (a listing or a read at the source failed or
 the source changed under the copier), `destination` (a HEAD or a write at the destination failed, or a 403 where `forbiddenIsAbsent`
 is off), `mismatch` (an object exists with other content), `verify` (what was read back differs). `newest` is the last-modified time of
-the newest source object that was copied or already present: the age of that value is how far behind the copy is. `run_id` is the Job's
+the newest source object that was copied or already present; for layout `barman` it counts WAL segments only (not `.history`, `.backup`, base-backup files), so its age is the copy's recovery point and a restore test can compare it with what a recovery reached. `run_id` is the Job's
 name. The exit code is 0 for ok, 1 for failed, 2 for a configuration error (no line: nothing ran).
+
+The keys are copied byte for byte: `<source prefix>/<path>` becomes `<destination prefix>/<path>`, so a barman server directory
+`<prefix>/<serverName>/{base,wals}/` keeps its layout and a recovery needs only another `destinationPath`.
+
+A destination that already holds objects (WAL written straight there before the copier existed, with no base backup, say) is handled by the
+same rules: a segment with the same size and content is skipped, one with other content is a `mismatch` and is left alone, new ones are copied.
+While any WAL object is in doubt no `backup.info` is written, so the destination never claims a backup is complete that it cannot replay.
+
+**Cadence is the recovery point.** The default schedule is hourly (`defaults.schedule`); the copy is at best as recent as its last
+successful run, and that run's `newest` says how recent.
 
 ## Checksums, and why this is not rclone
 
@@ -132,7 +142,9 @@ jobs:
 ```
 
 Restoring from the copy is an ordinary CloudNativePG recovery whose `ObjectStore` names the destination bucket and a credential that can
-read **and list** it (barman-cloud lists `base/` to find a backup; the copier's own destination credential cannot).
+read **and list** it (barman-cloud lists `base/` to find a backup; the copier's own destination credential cannot). That credential needs no
+write permission: the kind test restores with a read-only identity and checks that the destination has the same keys and versions after the
+recovery. A copy that lacks a WAL segment the recovery needs does not recover silently: the test removes one and the Cluster never becomes Ready.
 
 ## Limits
 

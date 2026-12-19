@@ -95,6 +95,7 @@ type Copier struct {
 	bytes           int64
 	newest          time.Time
 	firstReason     Reason
+	newestFilter    func(key string) bool // when set, only these source keys count for `newest`
 	failures        int
 }
 
@@ -160,6 +161,9 @@ func (c *Copier) dstKey(srcKey string) string {
 }
 
 func (c *Copier) seen(o store.Object) {
+	if c.newestFilter != nil && !c.newestFilter(o.Key) {
+		return
+	}
 	if o.LastModified.After(c.newest) {
 		c.newest = o.LastModified
 	}
