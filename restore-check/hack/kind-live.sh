@@ -124,8 +124,23 @@ kind load docker-image backup-copier:rc-e2e --name "$NAME" > "$S/load.log" 2>&1 
 # and the node resolves a digest reference to the image it already has.
 INV_DIGEST=$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls | awk '$1 == "docker.io/library/backup-copier:rc-e2e" {print $3}' | head -1)
 [[ "$INV_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { ev "$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls | grep backup-copier)"; fail "the node has no digest for the backup-copier image"; exit 1; }
+# Give the node a digest name for the image it already has (kind's own import does the same with --digests on newer versions), so the
+# kubelet resolves tag@digest locally and never tries to pull it.
+docker exec "$NAME-control-plane" ctr -n k8s.io images tag --force docker.io/library/backup-copier:rc-e2e "docker.io/library/backup-copier@$INV_DIGEST" > "$S/tag.log" 2>&1 || { cat "$S/tag.log"; fail "ctr images tag"; exit 1; }
 INV_REF="backup-copier:rc-e2e@$INV_DIGEST"
 pass "the backup-copier image is in the node as $INV_REF"
+# Prove now that the node starts it from that reference (a pull failure would otherwise cost a 30 minute wait later): with no
+# configuration the inventory exits 2 and names the missing variables, and never anything secret.
+k -n default run inv-probe --image="$INV_REF" --restart=Never -- inventory >/dev/null 2>&1 || true
+probe_done() { case "$(k -n default get pod inv-probe -o jsonpath='{.status.phase}' 2>/dev/null)" in Failed|Succeeded) return 0;; *) return 1;; esac; }
+for _ in $(seq 1 30); do probe_done && break; sleep 2; done
+if probe_done; then
+  check "the node starts the inventory from the tag@digest reference (exit 2: no configuration)" "$(k -n default get pod inv-probe -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}')" 2
+  has "it names the missing configuration" "$(k -n default logs inv-probe 2>&1)" "SRC_ENDPOINT is not set"
+else
+  ev "$(k -n default describe pod inv-probe 2>&1 | tail -8)"; fail "the node could not start the inventory image from $INV_REF"; exit 1
+fi
+k -n default delete pod inv-probe --wait=false >/dev/null 2>&1 || true
 
 step "cert-manager, CloudNativePG 1.30.1, plugin-barman-cloud v0.16.0 (every manifest checked against its pinned sha256, every image pinned by digest)"
 fetch "$CERT_MANAGER_URL" "$CERT_MANAGER_SHA" "$S/cert-manager.yaml" && pass "cert-manager manifest matches its pinned sha256" || { fail "cert-manager manifest"; exit 1; }
