@@ -79,13 +79,28 @@ kc_ready() { # <name>
     or (.status.phase == "Cluster in healthy state")' >/dev/null
 }
 
-# The end-of-recovery line PostgreSQL writes, from the copy's pods (the recovery job's pod included): the fallback RPO source.
-kc_log_timestamp() { # <name> -> the timestamp, or nothing
-  local p
-  for p in $(k get pods -l "cnpg.io/cluster=$1" -o name 2>/dev/null); do k logs "$p" --all-containers --tail=-1 2>/dev/null; done \
-    | grep -o 'last completed transaction was at log time [^"\\]*' | tail -1 \
+# The end-of-recovery line PostgreSQL writes when WAL replay ends: "last completed transaction was at log time <timestamp>". CNPG
+# replays the WAL in the recovery JOB's pod (the promoted instance pod starts a fresh postgres, so pg_last_xact_replay_timestamp() is
+# NULL there), and deletes that pod once the copy is up: the line is read from the job's pod while the copy is coming up.
+kc_extract_ts() { # stdin: log text -> the timestamp, or nothing
+  grep -o 'last completed transaction was at log time [^"\\]*' | tail -1 \
     | sed 's/^last completed transaction was at log time //' \
     | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+[+-][0-9]{2}(:?[0-9]{2})?$' || true
+}
+KC_JOB_TS=""     # the newest such timestamp seen in a recovery job's pod
+KC_JOB_LINES=""  # its recovery-related lines, kept for the diagnostics
+kc_capture_job() { # <name>: remember what the recovery job's pod says (called while the copy is not Ready)
+  local p txt ts
+  for p in $(k get pods -l "cnpg.io/cluster=$1" -o name 2>/dev/null | grep -- '-full-recovery-'); do
+    txt=$(k logs "$p" --all-containers --tail=-1 2>/dev/null) || continue
+    ts=$(kc_extract_ts <<<"$txt"); [ -z "$ts" ] || KC_JOB_TS=$ts
+    KC_JOB_LINES=$(grep -iE 'redo|recovery|last completed|restored log file|consistent|promot' <<<"$txt" | cut -c1-300 | tail -25)
+  done
+}
+kc_log_timestamp() { # <name> -> the timestamp, or nothing: the recovery job's, else any pod of the copy still there
+  local p
+  if [ -n "$KC_JOB_TS" ]; then printf '%s\n' "$KC_JOB_TS"; return; fi
+  for p in $(k get pods -l "cnpg.io/cluster=$1" -o name 2>/dev/null); do k logs "$p" --all-containers --tail=-1 2>/dev/null; done | kc_extract_ts
 }
 
 # When no RPO source answers, say what the copy looked like so the cause can be read from the log: which pods ran, whether the
@@ -97,6 +112,8 @@ kc_diag() { # <name>
   for p in $(k get pods -l "cnpg.io/cluster=$1" -o name 2>/dev/null); do
     k logs "$p" --all-containers --tail=-1 2>/dev/null | grep -iE 'redo|recovery|last completed|restored log file|consistent|promot|archive' | cut -c1-300 | head -25 | sed "s#^#restore-check-info diag $p #"
   done
+  printf '%s\n' "$KC_JOB_LINES" | sed 's/^/restore-check-info diag recovery-job /'
+  k get jobs --no-headers 2>/dev/null | sed 's/^/restore-check-info diag job /' || true
 }
 
 run_set_keycloak() {
@@ -120,13 +137,15 @@ run_set_keycloak() {
   printf '%s' "$store" | k apply -f - >/dev/null || { fail_set $set create_failed objectstore; return 1; }
   t0=$(now)
   printf '%s' "$cluster" | k apply -f - >/dev/null || { fail_set $set create_failed cluster; return 1; }
+  KC_JOB_TS=""; KC_JOB_LINES=""
   while ! kc_ready "$name"; do
+    kc_capture_job "$name"
     if [ $(( $(now) - t0 )) -ge "$timeout" ]; then
       fail_set $set timeout "copy not Ready after ${timeout}s; phase: $(k get clusters.postgresql.cnpg.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null)"
       k get pods -l "cnpg.io/cluster=$name" --no-headers 2>/dev/null | sed 's/^/restore-check-info pod /' || true
       return 1
     fi
-    sleep 5
+    sleep 2
   done
   RTO=$(( $(now) - t0 ))
 
