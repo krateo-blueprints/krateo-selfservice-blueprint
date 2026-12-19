@@ -8,5 +8,7 @@ it writes by its SHA-256 and never lists the destination. Nothing is configured 
 Everything about it (guarantees, the result line, the checksum and why rclone is not used, credentials, network, Alerts, limits) is in
 [docs/backup-copy.md](../docs/backup-copy.md). The values and their placeholders are in `values.yaml`; `ci/jobs.yaml` is a complete example.
 
+- Credentials: `credentialsSecretRef` names the Secret the copier reads. Optionally `externalSecret` (per endpoint, off by default) makes the chart
+  declare that Secret with the External Secrets Operator from a store (`storeRef`, `accessKeyIdRemoteKey`, `secretAccessKeyRemoteKey`, `refreshInterval`).
 - Tests: `helm unittest backup-copy`; the copier's `go test ./...` in `backup-copier/`; the live proof `hack/kind-e2e.sh`.
 - Released by this repository's release workflow together with the image it runs (`backup-copier`, the same version). Not indexed.

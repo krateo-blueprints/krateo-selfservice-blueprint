@@ -2,11 +2,25 @@
 Every refusal of the chart, in one place, so each reads the same: it names the value and says what to do. Renders nothing.
 */ -}}
 {{- $seen := dict -}}
+{{- $es := dict -}}
 {{- range $j := .Values.jobs -}}
 {{-   if hasKey $seen $j.name -}}{{ fail (printf "jobs: the name %q is used twice: each job is a CronJob named backup-copy-<name>" $j.name) }}{{- end -}}
 {{-   $_ := set $seen $j.name true -}}
 {{-   range $side := list "source" "destination" -}}
 {{-     $e := index $j $side -}}
+{{-     $d := include "backup-copy.externalSecret" $e -}}
+{{-     if $d -}}
+{{-       $def := fromJson $d -}}
+{{-       if not (and $def.storeName $def.accessKeyIdRemoteKey $def.secretAccessKeyRemoteKey) -}}
+{{-         fail (printf "jobs[%s].%s.externalSecret is enabled but storeRef.name, accessKeyIdRemoteKey and secretAccessKeyRemoteKey are all required: they say where the credential is read from" $j.name $side) -}}
+{{-       end -}}
+{{-       if hasKey $es $def.name -}}
+{{-         if ne (index $es $def.name) $d -}}
+{{-           fail (printf "jobs[%s].%s.externalSecret: the Secret %q is declared twice with different definitions (another store, remote key, key name or refresh interval). One Secret has one ExternalSecret: make the two identical, or give the endpoints different Secret names" $j.name $side $def.name) -}}
+{{-         end -}}
+{{-       end -}}
+{{-       $_ := set $es $def.name $d -}}
+{{-     end -}}
 {{-     if not (include "backup-copy.peers" $e | fromYamlArray) -}}
 {{-       fail (printf "jobs[%s].%s.egress needs cidrs or to: the NetworkPolicy lets the pod reach the endpoint %s and nothing else, so it must be told where that is" $j.name $side $e.endpoint) -}}
 {{-     end -}}

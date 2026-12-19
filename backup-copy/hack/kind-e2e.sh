@@ -19,6 +19,9 @@
 #   5. Layout plain, with an object of 20 MiB (multipart) and one planted at the destination with the same size and other content:
 #      the run fails with reason mismatch, the planted object is untouched (one version, same bytes), every other object is copied
 #      and byte-identical; a re-run fails the same way and copies nothing.
+#   5d. The copier's credentials are not created by this script but declared by the chart (externalSecret) and synced by the External
+#      Secrets Operator 2.14.0 from a `fake` provider store: the six declarations of three jobs make exactly two ExternalSecrets, the
+#      Secrets are owned by them, and every run above reads them.
 #   6. The Alerts the chart renders are admitted by the real Alert CRD (vendored, hack/crds), and an invalid one is refused.
 #   5b. A destination that already holds WAL written straight there (no base backup): an identical segment is skipped, one with other
 #      content is a mismatch and is left alone, the rest is copied, and no backup.info is written while a WAL is in doubt.
@@ -127,6 +130,11 @@ yq -i "(select(.kind == \"Secret\" and .data.SIDECAR_IMAGE != null) | .data.SIDE
 k apply -f "$S/plugin.yaml" > "$S/apply.log" 2>&1 || { tail -5 "$S/apply.log"; fail "apply plugin"; exit 1; }
 k -n cnpg-system rollout status deploy/barman-cloud --timeout=300s >/dev/null || { fail "plugin not rolled out"; exit 1; }
 pass "plugin-barman-cloud is up"
+
+step "External Secrets Operator 2.14.0, as the platform pins it (the chart from the same registry the other kind scripts use)"
+ESO_VERSION=2.14.0
+h upgrade --install external-secrets oci://ghcr.io/external-secrets/charts/external-secrets --version "$ESO_VERSION" -n external-secrets --create-namespace --wait --timeout 8m > "$S/eso.log" 2>&1 \
+  && pass "ESO $ESO_VERSION is up" || { tail -5 "$S/eso.log"; fail "ESO install"; exit 1; }
 
 step "two RustFS stores (source s3-src, destination s3-dst) and an admin pod with the rc CLI"
 k create ns s3 >/dev/null
@@ -307,8 +315,26 @@ step "install backup-copy (the real chart, the real Alert CRD)"
 k create ns krateo-system >/dev/null 2>&1 || true
 k apply -f "$HERE/hack/crds/alerts.observability.krateo.io.yaml" >/dev/null && k wait --for=condition=Established crd/alerts.observability.krateo.io --timeout=60s >/dev/null && pass "the Alert CRD (alert-provider 0.2.99) is established" || { fail "Alert CRD"; exit 1; }
 k create ns backup-copy-system >/dev/null
-k -n backup-copy-system create secret generic copier-src --from-literal=ACCESS_KEY_ID=copiersrc --from-literal=ACCESS_SECRET_KEY="$CPS" >/dev/null
-k -n backup-copy-system create secret generic copier-dst --from-literal=ACCESS_KEY_ID=copierdst --from-literal=ACCESS_SECRET_KEY="$CPD" >/dev/null
+# The credentials come from a store, as on a real cluster: ESO's `fake` provider holds them (a throwaway cluster object). The chart declares
+# the ExternalSecrets; this script creates no Secret for the copier.
+STORE_YAML() { cat <<EOF
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata: {name: fake-store}
+spec:
+  provider:
+    fake:
+      data:
+        - {key: bc-src-id, value: copiersrc}
+        - {key: bc-src-secret, value: "$CPS"}
+        - {key: bc-dst-id, value: copierdst}
+        - {key: bc-dst-secret, value: "$CPD"}
+EOF
+}
+applystore() { STORE_YAML | k apply -f - >/dev/null; }
+waitFor 30 applystore && pass "the fake-provider ClusterSecretStore is applied" || { fail "ClusterSecretStore"; exit 1; }
+ES_SRC='externalSecret: {enabled: true, storeRef: {name: fake-store}, accessKeyIdRemoteKey: bc-src-id, secretAccessKeyRemoteKey: bc-src-secret, refreshInterval: 5m}'
+ES_DST='externalSecret: {enabled: true, storeRef: {name: fake-store}, accessKeyIdRemoteKey: bc-dst-id, secretAccessKeyRemoteKey: bc-dst-secret, refreshInterval: 5m}'
 cat > "$S/jobs.yaml" <<EOF
 image: {repository: backup-copier, tag: e2e, pullPolicy: Never}
 networkPolicy: {dnsCIDRs: []}
@@ -322,6 +348,7 @@ jobs:
       prefix: pg/src
       pathStyle: true
       credentialsSecretRef: {name: copier-src}
+      $ES_SRC
       egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-src}}}]}
     destination:
       endpoint: $DSTEP
@@ -330,6 +357,7 @@ jobs:
       pathStyle: true
       forbiddenIsAbsent: true
       credentialsSecretRef: {name: copier-dst}
+      $ES_DST
       egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-dst}}}]}
   - name: pgseed
     schedule: "0 0 1 1 *"
@@ -340,6 +368,7 @@ jobs:
       prefix: pg/src
       pathStyle: true
       credentialsSecretRef: {name: copier-src}
+      $ES_SRC
       egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-src}}}]}
     destination:
       endpoint: $DSTEP
@@ -348,6 +377,7 @@ jobs:
       pathStyle: true
       forbiddenIsAbsent: true
       credentialsSecretRef: {name: copier-dst}
+      $ES_DST
       egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-dst}}}]}
   - name: rec
     schedule: "0 0 1 1 *"
@@ -358,6 +388,7 @@ jobs:
       prefix: rec
       pathStyle: true
       credentialsSecretRef: {name: copier-src}
+      $ES_SRC
       egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-src}}}]}
     destination:
       endpoint: $DSTEP
@@ -366,10 +397,17 @@ jobs:
       pathStyle: true
       forbiddenIsAbsent: true
       credentialsSecretRef: {name: copier-dst}
+      $ES_DST
       egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-dst}}}]}
 EOF
 h upgrade --install backup-copy "$S/chart" -n backup-copy-system --wait --timeout 3m -f "$S/jobs.yaml" > "$S/helm.log" 2>&1 || { tail -8 "$S/helm.log"; fail "helm install"; exit 1; }
 pass "installed"
+check "the six declarations of three jobs made exactly two ExternalSecrets" "$(k -n backup-copy-system get externalsecrets.external-secrets.io -o name | sort | tr '\n' ' ')" "externalsecret.external-secrets.io/copier-dst externalsecret.external-secrets.io/copier-src "
+synced() { [ "$(k -n backup-copy-system get externalsecret "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+waitFor 60 synced copier-src && waitFor 60 synced copier-dst && pass "both ExternalSecrets are Ready (synced from the store)" || { fail "ExternalSecrets not Ready"; k -n backup-copy-system get externalsecrets -o yaml | tail -30; exit 1; }
+for sec in copier-src copier-dst; do
+  check "Secret $sec has exactly the two default keys and is owned by its ExternalSecret" "$(k -n backup-copy-system get secret $sec -o json | jq -r '(.data|keys|join(",")) + "/" + (.metadata.ownerReferences[0].kind)')" "ACCESS_KEY_ID,ACCESS_SECRET_KEY/ExternalSecret"
+done
 check "three CronJobs, three NetworkPolicies, six Alerts" "$(k -n backup-copy-system get cronjob,networkpolicy -o name | wc -l | tr -d ' ')/$(k -n krateo-system get alerts.observability.krateo.io -o name | wc -l | tr -d ' ')" "6/6"
 check "the dedicated ServiceAccount has no RBAC bound" "$(k get rolebinding,clusterrolebinding -A -o json | jq '[.items[] | select(.subjects[]? | select(.kind=="ServiceAccount" and .name=="backup-copy" and .namespace=="backup-copy-system"))] | length')" 0
 check "the ServiceAccount cannot even read a Secret" "$(k auth can-i get secrets -n backup-copy-system --as=system:serviceaccount:backup-copy-system:backup-copy)" no

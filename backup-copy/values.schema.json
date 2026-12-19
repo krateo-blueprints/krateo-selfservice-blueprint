@@ -14,6 +14,33 @@
         "secretAccessKeyKey": {"type": "string", "pattern": "^[-._a-zA-Z0-9]+$"}
       }
     },
+    "externalSecret": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "storeRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {"type": "string", "enum": ["SecretStore", "ClusterSecretStore"]},
+            "name": {"type": "string"}
+          }
+        },
+        "accessKeyIdRemoteKey": {"type": "string"},
+        "secretAccessKeyRemoteKey": {"type": "string"},
+        "refreshInterval": {"type": "string", "pattern": "^[0-9]+(s|m|h)$"}
+      },
+      "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
+      "then": {
+        "required": ["storeRef", "accessKeyIdRemoteKey", "secretAccessKeyRemoteKey"],
+        "properties": {
+          "storeRef": {"required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}},
+          "accessKeyIdRemoteKey": {"type": "string", "minLength": 1},
+          "secretAccessKeyRemoteKey": {"type": "string", "minLength": 1}
+        }
+      }
+    },
     "egress": {
       "type": "object",
       "additionalProperties": false,
@@ -35,6 +62,7 @@
         "pathStyle": {"type": "boolean"},
         "forbiddenIsAbsent": {"type": "boolean"},
         "credentialsSecretRef": {"$ref": "#/definitions/secretRef"},
+        "externalSecret": {"$ref": "#/definitions/externalSecret"},
         "egress": {"$ref": "#/definitions/egress"}
       }
     }
