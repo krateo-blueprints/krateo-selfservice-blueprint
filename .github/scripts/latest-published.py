@@ -39,7 +39,7 @@ def semver(t):
     return tuple(int(x) for x in t.split("."))
 
 
-def pick(tags, probe, log=print):
+def pick(tags, probe, log=lambda m: print(m, file=sys.stderr)):
     vs = sorted({t for t in tags if t.count(".") == 2 and all(p.isdigit() for p in t.split("."))}, key=semver, reverse=True)[:LIMIT]
     for v in vs:
         missing = [r for r in REFS if not probe(r, v)]
