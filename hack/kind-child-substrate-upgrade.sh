@@ -119,7 +119,9 @@ echo "STEP 3: the snapshot job's environment (a bare VolumeSnapshot API and a lo
 K apply -f - >/dev/null <<'YAML'
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
-metadata: {name: volumesnapshots.snapshot.storage.k8s.io}
+metadata:
+  name: volumesnapshots.snapshot.storage.k8s.io
+  annotations: {api-approved.kubernetes.io: "https://github.com/kubernetes-csi/external-snapshotter/pull/419"}
 spec:
   group: snapshot.storage.k8s.io
   scope: Namespaced
