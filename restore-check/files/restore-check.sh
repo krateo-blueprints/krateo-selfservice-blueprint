@@ -222,6 +222,8 @@ run_set_keycloak() {
   fi
   [[ "$epoch" =~ ^[0-9]+$ ]] || epoch=""
   local lsn=""; [[ "$KC_JOB_LSN" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] && lsn=$KC_JOB_LSN
+  # Evidence for a design question (does the plugin fill serverRecoveryWindow of an ObjectStore that only has a read-only credential?)
+  log "restore-check: $set evidence scratch_objectstore_status=$(k get objectstores.barmancloud.cnpg.io "$name" -o json 2>/dev/null | jq -c '.status // {}' 2>/dev/null | cut -c1-300)"
   log "restore-check: $set evidence replay_source=$src last_commit_epoch=${epoch:-none} redo_lsn=${lsn:-none} backup_end_lsn=${SRC_END_LSN:-none}"
 
   # The success criteria, from the source's own catalog (read-only): the copy has everything up to the newest completed backup, and
