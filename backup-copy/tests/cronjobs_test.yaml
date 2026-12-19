@@ -24,10 +24,10 @@ tests:
       - matchRegex: {path: "spec.jobTemplate.spec.template.spec.containers[0].image", pattern: "^ghcr.io/krateo-blueprints/backup-copier:[0-9.]+(-[a-z0-9.]+)?$"}
         documentIndex: 0
   - it: an explicit tag and digest are used as written
-    set: {image: {repository: registry.example.invalid/copier, tag: "1.2.3", digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}}
+    set: {image: {repository: mirror.gcr.io/library/busybox, tag: "1.38.0", digest: "sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"}}
     documentIndex: 0
     asserts:
-      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].image", value: "registry.example.invalid/copier:1.2.3@sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].image", value: "mirror.gcr.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"}
   - it: runs non-root, read-only root filesystem, no capabilities, no privilege escalation
     documentIndex: 0
     asserts:
