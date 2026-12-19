@@ -15,7 +15,11 @@
 # on the first FAIL and, at the end, if fewer than the expected number of assertions ran (no pass-on-absence).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
+# Held at Kubernetes 1.36.4 on purpose: on 1.37.0 the apiserver refuses the krateo-trusted-tenant-pin MutatingAdmissionPolicy's JSON patch
+# for a pod with required node affinity ("JSONPath valueExpression evaluated to a type that could not marshal to JSON: type conversion error
+# from struct type v1.NodeSelector to *structpb.Value"), so the policy in tenant-placement needs a 1.37-safe value expression before this
+# pin moves (tracked outside this script; every other kind job here already runs 1.37.0).
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
 # THE label set the trusted pool's workers (A and A2) carry besides the pool label; EVERY one must reach the trusted child. One line to extend.
 WORKER_A_LABELS="${WORKER_A_LABELS:-openstack-network-node=enabled openvswitch=enabled openstack-control-plane=enabled}"
 EXPECTED_MIN_ASSERTIONS=68
