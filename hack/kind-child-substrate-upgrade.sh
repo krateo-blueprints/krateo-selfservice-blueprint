@@ -222,10 +222,10 @@ etcd_ip="$(K -n "$ns" get pod "$name-etcd-0" -o jsonpath='{.status.podIP}')"
 echo "etcd image: $etcd_img (was $img_old_etcd)"
 case "$etcd_img" in *"$etcd_tag") ;; *) die "etcd runs $etcd_img, wanted ...$etcd_tag";; esac
 K -n "$ns" wait --for=condition=Ready "pod/$name-etcd-0" --timeout=120s >/dev/null || die "etcd pod not Ready"
-etcd_ver="$(K -n "$ns" exec probe -- curl -fsS "http://$etcd_ip:2381/version" | jq -r .etcdserver)"
+etcd_ver="$(K -n "$ns" exec probe -- curl -fsS "http://$etcd_ip:2381/metrics" | sed -n 's/^etcd_server_version{server_version="\([^"]*\)"} 1$/\1/p' || true)"
 [ "$etcd_ver" = "$want_etcd" ] || die "etcd reports $etcd_ver, wanted $want_etcd"
-[ "$(K -n "$ns" exec probe -- curl -fsS "http://$etcd_ip:2381/readyz")" = ok ] || die "etcd /readyz is not ok"
-[ "$(K -n "$ns" exec probe -- curl -fsS "http://$etcd_ip:2381/health" | jq -r .health)" = true ] || die "etcd /health is not true"
+[ "$(K -n "$ns" exec probe -- curl -fsS "http://$etcd_ip:2381/readyz" || true)" = ok ] || die "etcd /readyz is not ok"
+[ "$(K -n "$ns" exec probe -- curl -fsS "http://$etcd_ip:2381/health" | jq -r .health || true)" = true ] || die "etcd /health is not true"
 pass "etcd $etcd_ver is healthy (was $img_old_etcd)"
 # CoreDNS: the pinned image, rolled out, and a pod in the child resolves service names through it.
 KC -n kube-system rollout status deploy/coredns --timeout=300s >/dev/null || die "child coredns did not roll out"
