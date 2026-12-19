@@ -334,6 +334,15 @@ k get clusterrolebinding throwaway-probe >/dev/null 2>&1 && pass "(b) the throwa
 expect_refused "(b) the controller cannot delete a cluster-admin binding" "may delete only a binding it made" CTRL delete clusterrolebinding cluster-admin --dry-run=server
 ROOT label clusterrolebinding throwaway-probe breakglass.krateo.io/grant=probe >/dev/null 2>&1
 expect_refused "(b) a grant label alone is not enough: the name must start with pam-" "may delete only a binding it made" CTRL delete clusterrolebinding throwaway-probe
+# DELETE mirrors CREATE: the name must be pam-<grant>-<uid> from the binding's own labels, both labels present. throwaway-probe is
+# labelled grant=probe above; each case below relabels or renames it so only ONE of the three conditions fails.
+ROOT label clusterrolebinding throwaway-probe breakglass.krateo.io/grant-uid=u1 >/dev/null 2>&1
+expect_refused "(b) a name that does not match its labels is refused (both labels set, name throwaway-probe)" "may delete only a binding it made" CTRL delete clusterrolebinding throwaway-probe
+ROOT create clusterrolebinding pam-probe-nouid --clusterrole=empty-probe --group=probe-nobody >/dev/null 2>&1 && ROOT label clusterrolebinding pam-probe-nouid breakglass.krateo.io/grant=probe >/dev/null 2>&1 && pass "(setup) pam-probe-nouid: pam-* name, grant label, NO grant-uid label" || fail "could not create pam-probe-nouid"
+expect_refused "(b) a pam-* binding without the grant-uid label is refused" "may delete only a binding it made" CTRL delete clusterrolebinding pam-probe-nouid
+ROOT create clusterrolebinding pam-probe-u9 --clusterrole=empty-probe --group=probe-nobody >/dev/null 2>&1 && ROOT label clusterrolebinding pam-probe-u9 breakglass.krateo.io/grant=probe breakglass.krateo.io/grant-uid=u1 >/dev/null 2>&1 && pass "(setup) pam-probe-u9: both labels, but the name is not pam-probe-u1" || fail "could not create pam-probe-u9"
+expect_refused "(b) a pam-* binding whose name differs from pam-<grant>-<uid> of its labels is refused" "may delete only a binding it made" CTRL delete clusterrolebinding pam-probe-u9
+for b in pam-probe-nouid pam-probe-u9; do k get clusterrolebinding $b >/dev/null 2>&1 && pass "(b) $b is still there" || fail "(b) $b is gone"; done
 expect_refused "(b) a roleRef outside the declared scopes is refused" "may bind only the roles" CTRL create --dry-run=server -f "$S/bind-outside.yaml"
 expect_refused "(b) a second subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:u1"},{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"extra"}]')
 expect_refused "(b) a group that does not match the labels is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:other"}]')

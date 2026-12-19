@@ -148,7 +148,7 @@ could delete any ClusterRoleBinding in the cluster. `ValidatingAdmissionPolicy k
 | Operation | Allowed when |
 |---|---|
 | create | the name is `pam-<grant>-<uid>` with the labels `breakglass.krateo.io/grant` and `breakglass.krateo.io/grant-uid` holding that grant and uid; the `roleRef` is one of the declared `scopes` (a ClusterRole for a ClusterRoleBinding, a `<namespace>/<Role>` key for a RoleBinding; the scopes are rendered into the policy); the only subject is the one Group `<certGroupPrefix><grant>:<uid>` |
-| delete | the existing binding carries the label `breakglass.krateo.io/grant` and is named `pam-*` |
+| delete | the existing binding is named `pam-<grant>-<uid>` and carries the labels `breakglass.krateo.io/grant` and `breakglass.krateo.io/grant-uid` holding that grant and uid (the same name and labels `create` demands) |
 | update | never (the controller deletes and creates) |
 
 A change of `scopes` or `certGroupPrefix` therefore re-renders the policy; install it together with the controller.
