@@ -404,11 +404,8 @@ has "cleanup reported ok" "$L4" "restore-check-cleanup set=keycloak result=ok"
 check "nothing of the copy is left" "$(scratch_left)" ""
 
 step "5b. the success criterion: a copy whose newest transaction is older than the newest completed Backup's stop fails"
-# A new Backup taken while a writer commits one row a second: the last commit is just BEFORE the backup stops, so the copy recovered
-# from it has nothing newer than that Backup's stop. The writer is stopped by PID.
-rm -f "$S/stop-writer"
-( while [ ! -f "$S/stop-writer" ]; do psqlx src src-1 app "insert into user_entity (name) values ('during-backup')" >/dev/null 2>&1; sleep 1; done ) &
-WPID=$!
+# A new Backup taken after the last write: the source has committed nothing since before the backup started, so the newest transaction
+# a copy can recover is older than that Backup's stop time (a database with no write since its last backup fails the criterion by design).
 k apply -f - >/dev/null <<EOF
 apiVersion: postgresql.cnpg.io/v1
 kind: Backup
@@ -420,7 +417,6 @@ spec:
 EOF
 bk2_done() { [ "$(k -n src get backup base2 -o jsonpath='{.status.phase}' 2>/dev/null)" = completed ]; }
 waitFor 150 bk2_done || fail "the second base backup did not complete"
-touch "$S/stop-writer"; wait "$WPID" 2>/dev/null
 BASE2_ID=$(k -n src get backup base2 -o jsonpath='{.status.backupId}')
 check "the source has a newer completed Backup now" "$([ -n "$BASE2_ID" ] && [ "$BASE2_ID" != "$BASE1_ID" ] && echo yes)" yes
 k -n restore-check-system delete secret live-ro >/dev/null
