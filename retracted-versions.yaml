@@ -50,3 +50,30 @@ retracted:
       empty version, namespace and name, which its own values.schema.json refuses (minLength 1), so any install that
       does not supply them fails with ValuesSchemaViolation. Measured: a bare helm template of the chart fails on the
       schema. Superseded by 0.2.134, which removes the imageIndex node.
+  - version: 0.2.150
+    charts:
+      - blueprint-contract
+      - blueprint-rollout
+      - blueprint-sandbox
+      - child-parent-sso
+      - child-platform-status
+      - composition-images
+      - contract-fixture-bad-contract
+      - contract-fixture-conforming
+      - contract-fixture-metered
+      - contract-fixture-not-ready
+      - fixture-invalid-defaults
+      - fixture-valid-blueprint
+      - selfservice-krateo
+      - selfservice-status
+      - tenant-access
+      - tenant-admission
+      - tenant-capacity
+      - tenant-onboarding
+      - tenant-placement
+      - trial-reaper
+      - user-layouts
+    use: 0.2.149
+    reason: >-
+      Tagged, but the release refused at the changelog gate (CHANGELOG.md had no 0.2.150 heading), so no chart or image was
+      published. Measured: no manifest for selfservice-krateo:0.2.150 or blueprint-sandbox-runner:0.2.150 in ghcr.
