@@ -54,10 +54,13 @@ list_bindings() {
 # krateo:pam:<grant>:<uid>. A binding of the same grant NAME under another uid (a deleted grant's, not yet garbage collected) is
 # deleted first, so a re-created grant never inherits it and its old group is unbound before the new one is.
 ensure_binding() {
-  local g="$1" uid="$2" sc="$3" kind ns rk rn live err name="pam-$1-$2" b
+  local g="$1" uid="$2" sc="$3" kind ns rk rn live err name="pam-$1-$2" b names
   read -r kind ns rk rn <<<"$(binding_target "$sc")"
   local grp="$GROUP_PREFIX$g:$uid" want
-  for b in $(list_bindings "$kind" "$ns" "$LBL=$g") ; do
+  err=$(mktemp)
+  names=$(list_bindings "$kind" "$ns" "$LBL=$g" 2>"$err") || { log "ERROR listing $kind for grant $g: $(head -c 200 "$err")"; rm -f "$err"; return 1; }
+  rm -f "$err"
+  for b in $names; do
     [ "$b" = "$name" ] || { log "grant $g: removing stale binding $b (another uid)"; kdel "$kind" "$ns" "$b" >/dev/null || return 1; }
   done
   want=$(jq -n --arg g "$g" --arg uid "$uid" --arg grp "$grp" --arg kind "$kind" --arg ns "$ns" --arg name "$name" --arg rk "$rk" --arg rn "$rn" --arg lbl "$LBL" --arg lbluid "$LBLUID" '

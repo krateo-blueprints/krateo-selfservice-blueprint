@@ -38,6 +38,13 @@ tests:
       - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'name="pam-\$g"'}
       - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'sweep_orphans'}
 
+  - it: ensure_binding stops when the stale-binding listing fails
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'names=\$\(list_bindings "\$kind" "\$ns" "\$LBL=\$g" 2>"\$err"\) \|\| \{ log "ERROR listing'}
+      # planted control: the unchecked form swallowed a failed read
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'for b in \$\(list_bindings'}
+
   - it: the image is never :latest
     set:
       controller: {image: "docker.io/alpine/k8s:latest"}
