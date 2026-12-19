@@ -568,7 +568,7 @@ has no password anywhere in the rendered output (every document of every templat
         type: keycloak
       username: acme
   26: |
-    apiVersion: composition.krateo.io/v0-36-0
+    apiVersion: composition.krateo.io/v0-37-9
     kind: Vcluster
     metadata:
       labels:

@@ -105,7 +105,7 @@ $ helm show chart oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo --ve
 ```
 
 The `SelfServiceKrateo` CRD version is derived from the chart's own version, which is the tag;
-`templates/vcluster.yaml` emits `composition.krateo.io/v0-36-0` for the vcluster substrate
+`templates/vcluster.yaml` emits `composition.krateo.io/v0-37-9` for the vcluster substrate
 independently.
 
 > The child installer version in `child-platform-profile/values.yaml` is **not** rewritten by

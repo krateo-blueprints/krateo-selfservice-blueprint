@@ -44,14 +44,14 @@ All three lookups are COLLECTION reads filtered by name here (chart-inspector gr
       (a CI render) must go on. Discovery (Capabilities) answers first, the same guard the child access lookup uses. Where it says no, the CRD list
       is read before giving up (a collection read: chart-inspector grants it get/list/watch only), so a client whose Capabilities lack a served
       kind cannot silently skip the one lookup that keeps a password from being replaced. */}}
-{{-     $served := .Capabilities.APIVersions.Has "composition.krateo.io/v0-36-0/Vcluster" -}}
+{{-     $served := .Capabilities.APIVersions.Has "composition.krateo.io/v0-37-9/Vcluster" -}}
 {{-     if not $served -}}
 {{-       range $crd := (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "").items | default list -}}
 {{-         if eq $crd.metadata.name "vclusters.composition.krateo.io" -}}{{- $served = true -}}{{- end -}}
 {{-       end -}}
 {{-     end -}}
 {{-     $vcs := list -}}
-{{-     if $served -}}{{- $vcs = (lookup "composition.krateo.io/v0-36-0" "Vcluster" $ns "").items | default list -}}{{- end -}}
+{{-     if $served -}}{{- $vcs = (lookup "composition.krateo.io/v0-37-9" "Vcluster" $ns "").items | default list -}}{{- end -}}
 {{-     range $v := $vcs -}}
 {{-       if eq $v.metadata.name $cluster -}}
 {{-         $m := dig "spec" "experimental" "deploy" "vcluster" "manifests" "" $v -}}
