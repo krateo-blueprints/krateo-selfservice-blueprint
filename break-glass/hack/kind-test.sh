@@ -347,13 +347,14 @@ expect_ok "(c) and deletes the throwaway the controller was refused" ROOT delete
 k delete clusterrole empty-probe >/dev/null 2>&1
 
 step "9c. Admin groups are a list: both spellings of a group are accepted"
-install --set 'adminGroups={admins,/admins}' && pass "helm upgrade with adminGroups=[admins, /admins]" || fail "upgrade with two admin groups"
+# Step 7b replaced the grant policy by hand (kubectl replace), so helm's server-side apply meets that manager: take the fields back.
+install --force-conflicts --set 'adminGroups={admins,/admins}' && pass "helm upgrade with adminGroups=[admins, /admins]" || fail "upgrade with two admin groups"
 admin_d() { k --as=admin-d --as-group=/admins "$@"; }
 until_refused "the grant policy under two admin groups" "spec.requester must be the authenticated user" A create --dry-run=server -f "$S/probe.yaml"
 expect_ok "a member of the full-path group files a grant (dry run)" admin_d create --dry-run=server -f <(grant_yaml probe-d admin-d view 1m)
 expect_ok "(control) a member of the bare group still files one" A create --dry-run=server -f <(grant_yaml probe-a admin-a view 1m)
 expect_refused "(control) a member of neither is refused by the policy" "only a member of one of the groups admins, /admins" M create --dry-run=server -f <(grant_yaml probe-m mallory view 1m)
-install && pass "helm upgrade back to the default admin group" || fail "upgrade back"
+install --force-conflicts && pass "helm upgrade back to the default admin group" || fail "upgrade back"
 grant_yaml probe-m mallory view 1m > "$S/probe-m.yaml"
 until_refused "the single-group wording" "only a member of the group admins" M create --dry-run=server -f "$S/probe-m.yaml"
 
