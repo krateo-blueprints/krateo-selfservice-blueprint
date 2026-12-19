@@ -48,7 +48,7 @@ type Result struct {
 	EndTime         string `json:"end_time,omitempty"`          // its end_time, RFC 3339 UTC
 	OldestBeginTime string `json:"oldest_begin_time,omitempty"` // the begin_time of the oldest DONE backup: where recovery can start
 	NewestWAL       string `json:"newest_wal,omitempty"`        // the newest WAL segment name (24 hex digits)
-	Timeline        int    `json:"timeline,omitempty"`          // its timeline
+	Timeline        int32  `json:"timeline,omitempty"`          // its timeline
 	Backups         int    `json:"backups"`                     // DONE backups
 	WALs            int    `json:"wals"`                        // WAL segment files
 }
@@ -134,7 +134,7 @@ func Run(ctx context.Context, src store.Source, cfg Config) Result {
 		return res
 	}
 	var newest string
-	var tl int
+	var tl int32
 	for _, o := range wals {
 		base := o.Key[strings.LastIndex(o.Key, "/")+1:]
 		m := walName.FindStringSubmatch(base)
@@ -145,14 +145,14 @@ func Run(ctx context.Context, src store.Source, cfg Config) Result {
 			continue
 		}
 		res.WALs++
-		t, err := strconv.ParseUint(m[1], 16, 32)
+		t64, err := strconv.ParseInt(m[1], 16, 32)
 		if err != nil {
 			res.Reason = ReasonParse
 			return res
 		}
 		// The newest segment is the one furthest along the WAL (log, then segment), then the highest timeline.
-		if newest == "" || m[2] > newest[8:] || (m[2] == newest[8:] && int(t) > tl) {
-			newest, tl = m[1]+m[2], int(t)
+		if newest == "" || m[2] > newest[8:] || (m[2] == newest[8:] && int32(t64) > tl) {
+			newest, tl = m[1]+m[2], int32(t64)
 		}
 	}
 	if len(done) == 0 || newest == "" {

@@ -124,8 +124,8 @@ kind load docker-image backup-copier:rc-e2e --name "$NAME" > "$S/load.log" 2>&1 
 # and the node resolves a digest reference to the image it already has.
 INV_DIGEST=$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls | awk '$1 == "docker.io/library/backup-copier:rc-e2e" {print $3}' | head -1)
 [[ "$INV_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { ev "$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls | grep backup-copier)"; fail "the node has no digest for the backup-copier image"; exit 1; }
-INV_IMAGE="docker.io/library/backup-copier:rc-e2e@$INV_DIGEST"
-pass "the backup-copier image is in the node as $INV_IMAGE"
+INV_REF="backup-copier:rc-e2e@$INV_DIGEST"
+pass "the backup-copier image is in the node as $INV_REF"
 
 step "cert-manager, CloudNativePG 1.30.1, plugin-barman-cloud v0.16.0 (every manifest checked against its pinned sha256, every image pinned by digest)"
 fetch "$CERT_MANAGER_URL" "$CERT_MANAGER_SHA" "$S/cert-manager.yaml" && pass "cert-manager manifest matches its pinned sha256" || { fail "cert-manager manifest"; exit 1; }
@@ -311,7 +311,7 @@ out=$(AWS s3 cp /etc/hostname s3://backups/keycloak/ro-probe 2>&1); rc=$?
 if [ $rc -ne 0 ] && grep -qiE 'AccessDenied|Forbidden|denied|not allowed' <<<"$out"; then pass "the read-only key cannot write to the bucket"; ev "$out"; else fail "the read-only key WROTE or failed otherwise (rc=$rc): $out"; fi
 
 step "install restore-check (job image from the mirror, no alerts: this cluster has no alert provider)"
-HSET=(--set enabled=true --set alerts.enabled=false --set "image=$JOB_IMAGE" --set "inventory.image=$INV_IMAGE"
+HSET=(--set enabled=true --set alerts.enabled=false --set "image=$JOB_IMAGE" --set "inventory.image=$INV_REF"
   --set sets.keycloak.enabled=true --set sets.keycloak.objectStore.destinationPath=s3://backups/keycloak
   --set sets.keycloak.objectStore.endpointURL="$S3URL" --set sets.keycloak.objectStore.s3AddressingStyle=path
   --set sets.keycloak.serverName=src --set sets.keycloak.database=app
