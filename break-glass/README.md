@@ -7,6 +7,12 @@ certificate and writes it to Secret `pam-<grant>` (type `kubernetes.io/tls`) in 
 hold **no** privileged binding: the only thing that gives the group `krateo:pam:<grant>` any right is the binding this chart's
 controller creates while the grant is Active.
 
+> **Caveat: audit and session recording of the privileged-session hop.** In the gateway policies chart version that first ships the
+> hop (0.8.20), the hop writes one log line per request **without the caller's identity**, writes **no audit records** and records
+> **no sessions**. Keep the hop disabled on any cluster where privileged sessions are expected to be audited or recorded, until the
+> gateway chart ships audit records and session recording for it. Break-glass grants themselves (the request, the approval by a
+> second admin and the expiry) are audited independently of the hop.
+
 This chart owns:
 
 1. the `Grant` CRD and the admission policy that decides who may request, approve, deny and revoke one;
