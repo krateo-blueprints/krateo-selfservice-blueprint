@@ -15,17 +15,21 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    (`serverName` from `sets.keycloak.serverName`). The Cluster has no `plugins` and no `backup` stanza, so it can never archive into the
    live `serverName` path; the script refuses to create one that has either.
 3. Waits for the Cluster to be Ready, up to `readyTimeoutSeconds`. The wait is the **RTO** (the time from creating the Cluster).
-4. Reads the **RPO** from the restored data: the `last completed transaction was at log time` line PostgreSQL writes when WAL replay
-   ends. CloudNativePG replays the WAL in the recovery Job's pod and deletes that pod once the copy is up, so the script reads the line
-   from the Job's pod while the copy comes up. `pg_last_xact_replay_timestamp()` is tried first on the promoted copy, but the kind test
-   found it **NULL** there (the instance pod runs a fresh postgres after the Job), so the log line is the working source
-   (`rpo_source=log` on stderr). With neither the run fails (`reason: rpo_unknown`, with diagnostics on stderr). RPO is
-   `now - that timestamp`. It is an upper bound: a database with no write for hours reports that age.
+4. Reads what the copy holds, as evidence: the commit time of its last replayed transaction (`pg_last_xact_replay_timestamp()`, found
+   **NULL** on the promoted copy in the kind test, so the `last completed transaction was at log time` line of the recovery Job's pod
+   is the working source) and the LSN the recovery replayed to (`redo done at <lsn>` in the same pod log; CloudNativePG deletes that pod
+   once the copy is up, so the script reads it while the copy comes up). Both go to stderr (`evidence`). The last commit time is **not**
+   the RPO: an idle database has an old one.
 5. Checks the copy against the **source's own catalog**, read-only from the source namespace (`sets.keycloak.source`): the newest
-   completed plugin `Backup` of the source Cluster (its `backupId` is reported as `backup_id`; its `stoppedAt`) and the ObjectStore's
-   `status.serverRecoveryWindow.<serverName>.firstRecoverabilityPoint`. The copy passes only if its newest transaction (`newest`) is not
-   older than that Backup's `stoppedAt` and lies inside `[firstRecoverabilityPoint, now]`; otherwise `verify_failed`. A database with no
-   commit since its last backup fails this check (it has nothing newer than the Backup); Keycloak writes continuously.
+   completed plugin `Backup` of the source Cluster (`backupId` is reported as `backup_id`; its `stoppedAt` and `endLSN`) and the
+   ObjectStore's `status.serverRecoveryWindow.<serverName>.firstRecoverabilityPoint`. The copy must have replayed to at least the
+   Backup's `endLSN` (right for an idle database too; if either LSN is unreadable, its last commit must not be older than the
+   Backup's `stoppedAt`), and its recovered point must lie inside `[firstRecoverabilityPoint, now]`; otherwise `verify_failed`.
+   The **recovered point** (`newest`) is the later of the last commit and the Backup's `stoppedAt`, and the **RPO** is `now - newest`: it
+   is measured against the backup chain, so a quiet database does not age it, and it grows when backups stop. Neither CNPG 1.30's
+   Cluster status nor the plugin's ObjectStore status was found to carry the archive's newest WAL time (the kind test dumps the status
+   fields it has for this), so WAL archiving that stops while backups continue is not seen by this number; the Cluster's
+   `ContinuousArchiving` condition and the archiver metrics are the signal for that.
 6. Runs the read-only `counts` (a single SELECT each) in the copy through `psql` in its own container, and fails a run in which a count
    is below its `min`. With `live.enabled` it runs the same counts on the live database and fails unless the copy has no more rows than
    live and lags it by at most `toleranceRows`.
@@ -38,7 +42,7 @@ The result is **one JSON object per set per run on stdout**, closed-set values o
 ```
 
 - `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (the schema also reserves `download` and `chain_mismatch` for later sets).
-- A field that is not known is **omitted**, never 0 or -1: no `rto_seconds` when the copy never became Ready, no `rpo_seconds` and no `newest` when the RPO could not be read, no `backup_id` when the source's Backup could not be read.
+- A field that is not known is **omitted**, never 0 or -1: no `rto_seconds` when the copy never became Ready, no `rpo_seconds` and no `newest` when the recovered point could not be shown, no `backup_id` when the source's Backup could not be read.
 - Everything else (progress, the RPO source, the counts, diagnostics, the cleanup outcome, what the sweeper deleted) is free text on **stderr**, for people.
 
 ## Alerts

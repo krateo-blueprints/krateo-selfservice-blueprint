@@ -55,7 +55,7 @@ SIDECAR_DIGEST=c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
 N=0 FAILS=0
 pass() { N=$((N+1)); echo "PASS  $*"; }
 fail() { N=$((N+1)); FAILS=$((FAILS+1)); echo "FAIL  $*"; }
-ev() { echo "      evidence: $(echo "$*" | tr '\n' ' ' | cut -c1-500)"; }
+ev() { echo "      evidence: $(echo "$*" | tr '\n' ' ' | cut -c1-1500)"; }
 step() { echo; echo "== $* =="; }
 check() { # description, actual, expected
   if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want '$3', got '$2')"; fi; }
@@ -342,6 +342,14 @@ json() { grep -E '^\{"event":"krateo.backup.restore_check"' "$1"; }   # the resu
 jq1() { json "$1" | jq -c "$2"; }
 BASE1_ID=$(k -n src get backup base1 -o jsonpath='{.status.backupId}')
 
+step "3a. evidence: which status fields of the CNPG Cluster, Backup and plugin ObjectStore CRDs say how far the archive goes"
+for crd in clusters.postgresql.cnpg.io backups.postgresql.cnpg.io objectstores.barmancloud.cnpg.io; do
+  ev "$crd status properties: $(k get crd "$crd" -o json | jq -r '[.spec.versions[] | select(.served) | .schema.openAPIV3Schema.properties.status.properties // {} | keys[]] | unique | join(" ")')"
+done
+ev "ObjectStore src-store status: $(k -n src get objectstore src-store -o json | jq -c .status)"
+ev "Cluster src status (archive/backup fields): $(k -n src get cluster src -o json | jq -c '.status | {firstRecoverabilityPoint, lastSuccessfulBackup, lastSuccessfulBackupByMethod, lastFailedBackup, conditions: [.conditions[]? | {type, status, lastTransitionTime}]}')"
+ev "Backup base1 status: $(k -n src get backup base1 -o json | jq -c '.status | {phase, backupId, beginLSN, endLSN, beginWal, endWal, startedAt, stoppedAt}')"
+
 step "3. a good run: recover from the backup with the read-only key"
 run_job rc1 restore-check 360
 check "the job succeeded" "$(job_state rc1)" "1/"
@@ -403,21 +411,51 @@ check "result failed, reason count_mismatch" "$(jq1 "$S/rc4.log" '[.result,.reas
 has "cleanup reported ok" "$L4" "restore-check-cleanup set=keycloak result=ok"
 check "nothing of the copy is left" "$(scratch_left)" ""
 
-step "5b. the success criterion: a copy whose newest transaction is older than the newest completed Backup's stop fails"
-# Planted control on the source's catalog: the newest completed Backup is made to claim it stopped an hour from now, so no copy can hold
-# anything as new as it. (A real second Backup taken on a quiet source leaves the copy with no replayed commit at all: that is
-# rpo_unknown, covered separately.) The status is set by the cluster admin of the test; the job's own RBAC cannot write it (step 2).
-FUTURE=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
-k -n src patch backup base1 --subresource=status --type=merge -p "{\"status\":{\"stoppedAt\":\"$FUTURE\"}}" >/dev/null || fail "could not plant the future stoppedAt"
+step "5b. an idle source: a new Backup and no write after it. The copy has no newer commit, and still passes against the backup chain"
+k apply -f - >/dev/null <<EOF
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata: {name: base2, namespace: src}
+spec:
+  method: plugin
+  cluster: {name: src}
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
+EOF
+bk2_done() { [ "$(k -n src get backup base2 -o jsonpath='{.status.phase}' 2>/dev/null)" = completed ]; }
+waitFor 150 bk2_done || fail "the second base backup did not complete"
+BASE2_ID=$(k -n src get backup base2 -o jsonpath='{.status.backupId}')
+BASE2_STOP=$(k -n src get backup base2 -o jsonpath='{.status.stoppedAt}'); BASE2_LSN=$(k -n src get backup base2 -o jsonpath='{.status.endLSN}')
+ev "base2 id=$BASE2_ID stoppedAt=$BASE2_STOP endLSN=$BASE2_LSN"
 k -n restore-check-system delete secret live-ro >/dev/null 2>&1 || true
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.live.enabled=false --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (live off)"
 run_job rc5 restore-check 360
-check "the job failed" "$(job_state rc5)" "/1"
-ev "$(json "$S/rc5.log"); $(grep -E 'verify_failed|rpo_source' "$S/rc5.log" | head -3)"
-check "result failed, reason verify_failed" "$(jq1 "$S/rc5.log" '[.result,.reason]')" '["failed","verify_failed"]'
-check "backup_id is still the Backup's" "$(jq1 "$S/rc5.log" .backup_id)" "\"$BASE1_ID\""
-check "newest and rto_seconds are still reported" "$(jq1 "$S/rc5.log" '[has("newest"),has("rto_seconds")]')" '[true,true]'
+check "the job succeeded" "$(job_state rc5)" "1/"
+ev "$(json "$S/rc5.log"); $(grep -E 'evidence' "$S/rc5.log" | head -2)"
+check "result ok" "$(jq1 "$S/rc5.log" '[.result,.reason]')" '["ok","none"]'
+check "backup_id is the NEW Backup (base2)" "$(jq1 "$S/rc5.log" .backup_id)" "\"$BASE2_ID\""
+N5=$(date -u -d "$(json "$S/rc5.log" | jq -r .newest)" +%s); T5=$(date -u -d "$BASE2_STOP" +%s)
+check "newest is the Backup's stop (the last commit is older: the database is idle)" "$([ "$N5" -ge "$T5" ] && [ "$((N5 - T5))" -le 2 ] && echo yes)" yes
+check "rpo_seconds is the age of the backup chain, not of the last commit (under 15 minutes)" "$(jq1 "$S/rc5.log" '.rpo_seconds < 900')" true
 check "nothing of the copy is left" "$(scratch_left)" ""
+
+step "5c. planted controls on the source catalog: the criteria must fail a copy that does not reach the newest Backup"
+# The newest completed Backup's endLSN is made unreachable (a copy recovered to a point before the newest backup), then its stoppedAt is
+# made a future time (a recovered point outside [firstRecoverabilityPoint, now]). The job's own RBAC cannot write either (step 2).
+k -n src patch backup base2 --subresource=status --type=merge -p '{"status":{"endLSN":"FFFFFFFF/FFFFFFF0"}}' >/dev/null || fail "could not plant the endLSN"
+run_job rc6 restore-check 360
+check "the job failed" "$(job_state rc6)" "/1"
+ev "$(json "$S/rc6.log"); $(grep -E 'evidence|verify_failed|short of' "$S/rc6.log" | head -3)"
+check "result failed, reason verify_failed (the copy replayed to an LSN short of the Backup's end)" "$(jq1 "$S/rc6.log" '[.result,.reason]')" '["failed","verify_failed"]'
+check "no newest or rpo_seconds, rto_seconds present, backup_id present" "$(jq1 "$S/rc6.log" '[has("newest"),has("rpo_seconds"),has("rto_seconds"),has("backup_id")]')" '[false,false,true,true]'
+check "nothing of the copy is left" "$(scratch_left)" ""
+FUTURE=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
+k -n src patch backup base2 --subresource=status --type=merge -p "{\"status\":{\"endLSN\":\"$BASE2_LSN\",\"stoppedAt\":\"$FUTURE\"}}" >/dev/null || fail "could not plant the future stoppedAt"
+run_job rc7 restore-check 360
+check "the job failed" "$(job_state rc7)" "/1"
+ev "$(json "$S/rc7.log")"
+check "result failed, reason verify_failed (the recovered point is outside the recoverability window)" "$(jq1 "$S/rc7.log" '[.result,.reason]')" '["failed","verify_failed"]'
+check "nothing of the copy is left" "$(scratch_left)" ""
+k -n src patch backup base2 --subresource=status --type=merge -p "{\"status\":{\"stoppedAt\":\"$BASE2_STOP\"}}" >/dev/null || fail "could not restore the stoppedAt"
 
 step "6. the sweeper: expired labelled scratch objects only, in the scratch namespace only"
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set testing.ttlSeconds=5 --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (ttl)"

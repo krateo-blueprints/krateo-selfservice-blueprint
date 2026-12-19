@@ -106,12 +106,14 @@ kc_extract_ts() { # stdin: log text -> the timestamp, or nothing
     | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+[+-][0-9]{2}(:?[0-9]{2})?$' || true
 }
 KC_JOB_TS=""     # the newest such timestamp seen in a recovery job's pod
+KC_JOB_LSN=""    # the LSN of its "redo done at <lsn>" line: how far the archive was replayed (set even when the database is idle)
 KC_JOB_LINES=""  # its recovery-related lines, kept for the diagnostics
 kc_capture_job() { # <name>: remember what the recovery job's pod says (called while the copy is not Ready)
-  local p txt ts
+  local p txt ts lsn
   for p in $(k get pods -l "cnpg.io/cluster=$1" -o name 2>/dev/null | grep -- '-full-recovery-'); do
     txt=$(k logs "$p" --all-containers --tail=-1 2>/dev/null) || continue
     ts=$(kc_extract_ts <<<"$txt"); [ -z "$ts" ] || KC_JOB_TS=$ts
+    lsn=$(grep -o 'redo done at [0-9A-F]*/[0-9A-F]*' <<<"$txt" | tail -1 | sed 's/^redo done at //' || true); [ -z "$lsn" ] || KC_JOB_LSN=$lsn
     KC_JOB_LINES=$(grep -iE 'redo|recovery|last completed|restored log file|consistent|promot' <<<"$txt" | cut -c1-300 | tail -25)
   done
 }
@@ -136,15 +138,18 @@ kc_diag() { # <name>
 
 # The source's own catalog, read-only: the newest completed plugin Backup of the source Cluster (its id and when it stopped) and the
 # ObjectStore's recovery window for the serverName. Sets BACKUP_ID, SRC_STOP and SRC_FIRST (epoch seconds); each stays "" if unreadable.
-SRC_STOP=""; SRC_FIRST=""
+SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""
 kc_read_source() { # <source cluster> <source objectstore> <serverName>
   local b w
-  BACKUP_ID=""; SRC_STOP=""; SRC_FIRST=""
+  BACKUP_ID=""; SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""
   b=$(kr backups.postgresql.cnpg.io -o json 2>/dev/null | jq -r --arg c "$1" '
     [.items[] | select(.spec.cluster.name == $c and .spec.method == "plugin" and .status.phase == "completed" and (.status.stoppedAt // "") != "" and (.status.backupId // "") != "")]
     | sort_by(.status.stoppedAt) | last // empty
-    | [.status.backupId, (.status.stoppedAt | sub("\\.[0-9]+"; "") | fromdateiso8601)] | @tsv') || b=""
-  if [ -n "$b" ]; then BACKUP_ID=${b%%$'\t'*}; SRC_STOP=${b#*$'\t'}; fi
+    | [.status.backupId, (.status.stoppedAt | sub("\\.[0-9]+"; "") | fromdateiso8601), (.status.endLSN // "")] | @tsv') || b=""
+  if [ -n "$b" ]; then
+    BACKUP_ID=${b%%$'\t'*}; SRC_STOP=${b#*$'\t'}; SRC_END_LSN=${SRC_STOP#*$'\t'}; SRC_STOP=${SRC_STOP%%$'\t'*}
+    [[ "$SRC_END_LSN" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] || SRC_END_LSN=""
+  fi
   w=$(kr objectstores.barmancloud.cnpg.io "$2" -o json 2>/dev/null | jq -r --arg s "$3" '
     .status.serverRecoveryWindow[$s].firstRecoverabilityPoint // empty | sub("\\.[0-9]+"; "") | fromdateiso8601') || w=""
   [[ "$w" =~ ^[0-9]+$ ]] && SRC_FIRST=$w
@@ -175,7 +180,7 @@ run_set_keycloak() {
   printf '%s' "$store" | k apply -f - >/dev/null || { fail_set $set restore "create objectstore"; return 1; }
   t0=$(now)
   printf '%s' "$cluster" | k apply -f - >/dev/null || { fail_set $set restore "create cluster"; return 1; }
-  KC_JOB_TS=""; KC_JOB_LINES=""
+  KC_JOB_TS=""; KC_JOB_LSN=""; KC_JOB_LINES=""
   while ! kc_ready "$name"; do
     kc_capture_job "$name"
     if [ $(( $(now) - t0 )) -ge "$timeout" ]; then
@@ -186,44 +191,61 @@ run_set_keycloak() {
     sleep 2
   done
   RTO=$(( $(now) - t0 ))
+  kc_capture_job "$name"   # the recovery job's pod may still be there: read its log once more
 
   pod=$(k get clusters.postgresql.cnpg.io "$name" -o jsonpath='{.status.currentPrimary}' 2>/dev/null)
   [ -n "$pod" ] || { fail_set $set restore "no primary"; return 1; }
   KC_POD=$pod
 
-  # RPO: the commit time of the last transaction replayed during recovery, read from the restored data, never from backup metadata.
+  # What the copy holds, read from the restored data and the recovery job's own log, never from backup metadata:
+  #  - the commit time of the last transaction replayed (pg_last_xact_replay_timestamp(), else the "last completed transaction" log
+  #    line). It is evidence of what was replayed; an idle database has an old one, so it is NOT the RPO.
+  #  - the LSN the recovery replayed to ("redo done at"), which is how far along the archive the copy got whether or not anyone wrote.
   src=replay
-  out=$(kc_pg postgres "select coalesce(floor(extract(epoch from pg_last_xact_replay_timestamp()))::bigint::text, ''), coalesce(floor(extract(epoch from now() - pg_last_xact_replay_timestamp()))::bigint::text, '')" 2>/dev/null) || out=""
-  epoch=${out%%|*}; age=${out#*|}
-  if ! [[ "$epoch" =~ ^[0-9]+$ && "$age" =~ ^-?[0-9]+$ ]]; then
-    src=log; epoch=""; age=""
+  out=$(kc_pg postgres "select coalesce(floor(extract(epoch from pg_last_xact_replay_timestamp()))::bigint::text, '')" 2>/dev/null) || out=""
+  epoch=$out
+  if ! [[ "$epoch" =~ ^[0-9]+$ ]]; then
+    src=log; epoch=""
     local ts; ts=$(kc_log_timestamp "$name")
     if [ -n "$ts" ]; then
-      out=$(kc_pg postgres "select floor(extract(epoch from '$ts'::timestamptz))::bigint, floor(extract(epoch from now() - '$ts'::timestamptz))::bigint" 2>/dev/null) || out=""
-      epoch=${out%%|*}; age=${out#*|}
+      out=$(kc_pg postgres "select floor(extract(epoch from '$ts'::timestamptz))::bigint" 2>/dev/null) || out=""
+      epoch=$out
     fi
   fi
-  if ! [[ "$epoch" =~ ^[0-9]+$ && "$age" =~ ^-?[0-9]+$ ]]; then
-    fail_set $set rpo_unknown "no replay timestamp and no end-of-recovery log line"
+  [[ "$epoch" =~ ^[0-9]+$ ]] || epoch=""
+  local lsn=""; [[ "$KC_JOB_LSN" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] && lsn=$KC_JOB_LSN
+  if [ -z "$epoch" ] && [ -z "$lsn" ]; then
+    fail_set $set rpo_unknown "no replay timestamp, no end-of-recovery log line and no redo LSN"
     kc_diag "$name"
     return 1
   fi
-  [ "$age" -ge 0 ] || age=0
-  RPO=$age
-  NEWEST=$(jq -rn --argjson e "$epoch" '$e | todate')
-  log "restore-check: $set rpo_source=$src newest=$NEWEST backup_id=${BACKUP_ID:-unknown}"
+  log "restore-check: $set evidence replay_source=$src last_commit_epoch=${epoch:-none} redo_lsn=${lsn:-none} backup_end_lsn=${SRC_END_LSN:-none}"
 
-  # The success criteria, from the source's own catalog: the copy has everything up to the newest completed backup (its newest
-  # transaction is not older than the moment that backup stopped), and that point lies inside the recoverability window.
+  # The success criteria, from the source's own catalog (read-only): the copy has everything up to the newest completed backup, and
+  # that point lies inside the recoverability window. "Everything up to the backup" is the redo LSN reaching the Backup's endLSN
+  # (right for an idle database too); when either LSN is unreadable the last commit time must not be older than the Backup's stop.
   if [ -z "$SRC_STOP" ] || [ -z "$SRC_FIRST" ]; then
     fail_set $set verify_failed "the source's newest completed Backup or the ObjectStore recovery window could not be read"; return 1
   fi
-  if [ "$epoch" -lt "$SRC_STOP" ]; then
-    fail_set $set verify_failed "newest transaction of the copy ($epoch) is older than the newest backup's stop ($SRC_STOP)"; return 1
+  local reached=""
+  if [ -n "$lsn" ] && [ -n "$SRC_END_LSN" ]; then
+    reached=$(kc_pg postgres "select pg_wal_lsn_diff('$lsn', '$SRC_END_LSN') >= 0" 2>/dev/null) || reached=""
+    [ "$reached" = t ] || { fail_set $set verify_failed "the copy replayed to $lsn, short of the newest backup's end $SRC_END_LSN (or the comparison failed)"; return 1; }
+  elif [ -n "$epoch" ] && [ "$epoch" -ge "$SRC_STOP" ]; then
+    reached=t
+  else
+    fail_set $set verify_failed "cannot show the copy reaches the newest backup (last commit ${epoch:-unknown}, backup stop $SRC_STOP)"; return 1
   fi
-  if [ "$epoch" -lt "$SRC_FIRST" ] || [ "$epoch" -gt "$(now)" ]; then
-    fail_set $set verify_failed "newest transaction ($epoch) is outside the recoverability window [$SRC_FIRST, now]"; return 1
+  # The newest point the copy proves it holds: the later of its last commit and the newest backup's stop (the copy has everything up to
+  # that backup). RPO is measured from it to now, against the backup chain: a quiet database does not age it.
+  local point=$SRC_STOP
+  [ -z "$epoch" ] || [ "$epoch" -le "$point" ] || point=$epoch
+  if [ "$point" -lt "$SRC_FIRST" ] || [ "$point" -gt "$(now)" ]; then
+    fail_set $set verify_failed "the recovered point ($point) is outside the recoverability window [$SRC_FIRST, now]"; return 1
   fi
+  RPO=$(( $(now) - point ))
+  NEWEST=$(jq -rn --argjson e "$point" '$e | todate')
+  log "restore-check: $set newest=$NEWEST backup_id=${BACKUP_ID:-unknown}"
 
   # The checks: each count is a number, at least its minimum, and (when asked) consistent with the live database.
   local line="" n sql min v lv

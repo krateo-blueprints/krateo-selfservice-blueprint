@@ -66,7 +66,7 @@ case "$cmd" in
           [ -n "${NO_BACKUP:-}" ] && { echo '{"items":[]}'; exit 0; }
           cat <<J
 {"items":[
- {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"${BACKUP_ID:-20261218T020000}","stoppedAt":"${STOP:-2026-12-18T02:00:30.123456Z}"}},
+ {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"${BACKUP_ID:-20261218T020000}","stoppedAt":"${STOP:-2026-12-18T02:00:30.123456Z}","endLSN":"0/5000000"}},
  {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"20261201T000000","stoppedAt":"${OLD_STOP:-2026-12-01T00:00:10Z}"}},
  {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"failed","backupId":"20261219T020000","stoppedAt":"2026-12-19T02:00:30Z"}},
  {"spec":{"cluster":{"name":"another-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"other","stoppedAt":"2026-12-19T03:00:00Z"}}
@@ -86,14 +86,15 @@ J
           if [ -n "${NEVER_READY:-}" ]; then echo '{"status":{"phase":"Setting up primary"}}'; else echo '{"status":{"phase":"Cluster in healthy state","conditions":[{"type":"Ready","status":"True"}]}}'; fi
         else echo '{}'; fi ;;
       *currentPrimary*) echo rc-keycloak-pod-1 ;;
-      "pods -l"*"-o name"*) [ -z "${LOGS:-}" ] || echo pod/rc-keycloak-pod-1 ;;
+      "pods -l"*"-o name"*) [ -z "${LOGS:-}" ] || echo pod/rc-keycloak-full-recovery-abc ;;
       *) : ;;
     esac ;;
   exec)
     sql=${@: -1}
     case "$sql" in
       *pg_last_xact_replay_timestamp*) printf '%s\n' "${REPLAY:-}" ;;
-      *"::timestamptz"*) echo "1797600000|50" ;;
+      *pg_wal_lsn_diff*) if [ -n "${LSN_SHORT:-}" ]; then echo f; else echo t; fi ;;
+      *"::timestamptz"*) echo "${LOGTS_EPOCH:-1797600000}" ;;
       "select count(*) from realm") if [[ "$*" == *" -h "* ]]; then echo "${LIVE_REALMS:-1}"; else echo "${REALMS:-1}"; fi ;;
       "select count(*) from user_entity") if [[ "$*" == *" -h "* ]]; then echo "${LIVE_USERS:-10}"; else echo "${USERS:-10}"; fi ;;
       "select count(*) from client") echo "${CLIENTS:-5}" ;;
@@ -106,19 +107,27 @@ exit 0
 FAKE
 chmod +x "$work/bin/kubectl"
 echo '{"items":[]}' > "$work/empty.json"
+cat > "$work/bin/date" <<'FAKEDATE'
+#!/usr/bin/env bash
+# The fake clock: only `date -u +%s` is faked, and only when FAKE_NOW is set.
+if [ -n "${FAKE_NOW:-}" ] && [ "$*" = "-u +%s" ]; then echo "$FAKE_NOW"; else exec /bin/date "$@"; fi
+FAKEDATE
+chmod +x "$work/bin/date"
 
 # run <mode> [env...]: runs the rendered script with the fake kubectl; stdout (the JSON lines) in $work/out, the rest in $work/stderr.
 run() {
   local mode=$1; shift
   : > "$work/calls"; rm -f "$work"/violations "$work"/applied-*.json
-  env PATH="$work/bin:$PATH" FAKE="$work" CONFIG="$work/cfg/config.json" TEMPLATES="$work/cfg" SETS=keycloak "$@" \
+  local clock=(); [ "$mode" != run ] || clock=(FAKE_NOW="$FAKE_NOW_DEFAULT")
+  env PATH="$work/bin:$PATH" FAKE="$work" "${clock[@]}" CONFIG="$work/cfg/config.json" TEMPLATES="$work/cfg" SETS=keycloak "$@" \
     bash "$work/cfg/restore-check.sh" "$mode" >"$work/out" 2>"$work/stderr"
   RC=$?
 }
 J() { jq -c "$1" "$work/out"; }   # a jq filter over the one JSON line
 # The default newest Backup stopped 2026-12-18T02:00:30Z = epoch 1797559230. A replay at 1797600000 (2026-12-18T13:20:00Z) is after it
 # and before now.
-GOOD_REPLAY="1797600000|3600"
+GOOD_REPLAY="1797600000"
+FAKE_NOW_DEFAULT=1797603600   # the fake clock of a run: one hour after GOOD_REPLAY
 
 # --- 2. the sweeper -----------------------------------------------------------------------------------------------------------
 old=$(date -u -d '-10 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-10H +%Y-%m-%dT%H:%M:%SZ)
@@ -149,7 +158,7 @@ check "newest is the replay timestamp, RFC 3339 UTC" "$(J .newest)" '"2026-12-18
 check "rpo_seconds is the age read from the data" "$(J .rpo_seconds)" 3600
 check "the line carries the run id" "$(J '.run_id | test("^[0-9]{8}t[0-9]{6}z-[0-9a-f]{8}$")')" true
 contains "it cleaned up (stderr)" "$(cat "$work/stderr")" "restore-check-cleanup set=keycloak result=ok"
-contains "the free text is on stderr, with the RPO source" "$(cat "$work/stderr")" "rpo_source=replay"
+contains "the free text is on stderr, with the RPO source" "$(cat "$work/stderr")" "replay_source=replay"
 lacks "no free text on stdout" "$(cat "$work/out")" "restore-check"
 check "every kubectl call is in an allowed namespace and the source namespace only gets" "$(cat "$work/violations" 2>/dev/null)" ""
 check "it applied exactly the ObjectStore and the Cluster" "$(ls "$work"/applied-*.json | wc -l | tr -d ' ')" 2
@@ -160,7 +169,7 @@ contains "the applied objects carry the run label" "$applied" 'restore-check.kra
 lacks "the placeholder name is gone" "$applied" 'RC_NAME'
 
 # --- 4. the RPO target --------------------------------------------------------------------------------------------------------
-run run REPLAY="1797600000|100000"
+run run REPLAY="$GOOD_REPLAY" FAKE_NOW=1797700000
 check "an RPO above the target exits non-zero" "$RC" 1
 check "result failed, reason rpo_exceeded, with the numbers it knows" "$(J '[.result,.reason,.rpo_seconds,(.rto_seconds|type)]')" '["failed","rpo_exceeded",100000,"number"]'
 
@@ -170,7 +179,7 @@ check "no RPO source: result failed, reason rpo_unknown" "$(J '[.result,.reason]
 check "rpo_seconds and newest are OMITTED (never 0 or -1)" "$(J 'has("rpo_seconds") or has("newest")')" false
 check "rto_seconds is present (the copy was Ready)" "$(J 'has("rto_seconds")')" true
 jq '.sets.keycloak.readyTimeoutSeconds = 1' "$work/cfg/config.json" > "$work/cfg/c.json" && mv "$work/cfg/c.json" "$work/cfg/config.json"
-run run NEVER_READY=1 REPLAY="$GOOD_REPLAY"
+run run NEVER_READY=1 FAKE_NOW= REPLAY="$GOOD_REPLAY"
 check "a copy that never becomes Ready: result failed, reason timeout" "$(J '[.result,.reason]')" '["failed","timeout"]'
 check "rto_seconds, rpo_seconds and newest are all omitted" "$(J 'has("rto_seconds") or has("rpo_seconds") or has("newest")')" false
 check "backup_id is still present (read from the source)" "$(J .backup_id)" '"20261218T020000"'
@@ -180,23 +189,35 @@ run run NO_BACKUP=1 REPLAY="$GOOD_REPLAY"
 check "no completed Backup in the source: verify_failed, backup_id omitted" "$(J '[.result,.reason,has("backup_id")]')" '["failed","verify_failed",false]'
 
 # --- 6. the success criteria from the source's catalog ------------------------------------------------------------------------
-run run REPLAY="1797559229|10"
-check "a copy whose newest transaction is older than the newest Backup's stop fails (1 s too old)" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
-check "and still reports what it knows: newest, rpo, backup_id" "$(J '[has("newest"),has("rpo_seconds"),has("backup_id")]')" '[true,true,true]'
-run run REPLAY="1797559231|10"
+run run REPLAY="1797559229"
+check "a copy whose last commit is older than the newest Backup's stop fails when no LSN is known (1 s too old)" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+check "and still reports backup_id and rto, not newest or rpo" "$(J '[has("newest"),has("rpo_seconds"),has("backup_id"),has("rto_seconds")]')" '[false,false,true,true]'
+run run REPLAY="1797559231"
 check "a copy 1 s newer than the Backup's stop passes (the passing twin)" "$(J .result)" '"ok"'
-run run REPLAY="1797600000|10" FIRST=2027-01-01T00:00:00Z
+run run REPLAY="1797600000" FIRST=2027-01-01T00:00:00Z
 check "a recovery point before the recoverability window's start fails" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
-run run REPLAY="1900000000|10"
+run run REPLAY="1900000000"
 check "a newest transaction in the future fails (outside [first, now])" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+
+# --- 6b. the archive's position, not the last commit: an idle database ------------------------------------------------------------
+REDO='{"msg":"redo done at 0/5000060 system usage: CPU: user: 0.00 s"} last completed transaction was at log time 2026-12-01 00:00:00.000000+00'
+run run REPLAY="" LOGTS_EPOCH=1796100000 LOGS="$REDO"
+check "an idle copy (no commit newer than the backup) that replayed to the Backup's endLSN passes" "$(J '[.result,.reason]')" '["ok","none"]'
+check "its newest is the Backup's stop, and rpo is the age of that point, not of the last commit" "$(J '[.newest,.rpo_seconds]')" '["2026-12-18T02:00:30Z",44370]'
+contains "the evidence line shows the redo LSN and the Backup's end LSN" "$(cat "$work/stderr")" "redo_lsn=0/5000060 backup_end_lsn=0/5000000"
+run run REPLAY="" LOGTS_EPOCH=1796100000 LOGS="$REDO" LSN_SHORT=1
+check "a copy that replayed to an LSN short of the Backup's endLSN fails: verify_failed" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+check "and omits newest and rpo" "$(J 'has("newest") or has("rpo_seconds")')" false
+run run REPLAY="" LOGTS_EPOCH=1796100000 LOGS="$REDO" FAKE_NOW=1797700000
+check "an idle copy whose newest Backup is over the target old is rpo_exceeded (the chain is stale)" "$(J '[.result,.reason]')" '["failed","rpo_exceeded"]'
 
 # --- 7. the checks ------------------------------------------------------------------------------------------------------------
 run run REPLAY="$GOOD_REPLAY" USERS=0
 check "a count below its minimum fails the run: verify_failed" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
 check "and the exit code is non-zero" "$RC" 1
 contains "and it still cleans up" "$(cat "$work/stderr")" "restore-check-cleanup set=keycloak result=ok"
-run run REPLAY="" LOGS='{"msg":"x","record":{"message":"last completed transaction was at log time 2026-12-19 03:21:07.123456+00"}}'
-contains "the end-of-recovery log line is the fallback RPO source" "$(cat "$work/stderr")" "rpo_source=log"
+run run REPLAY="" FAKE_NOW=1797700000 LOGS='{"msg":"x","record":{"message":"last completed transaction was at log time 2026-12-19 03:21:07.123456+00"}}'
+contains "the end-of-recovery log line is the fallback RPO source" "$(cat "$work/stderr")" "replay_source=log"
 
 # --- 8. the live comparison ---------------------------------------------------------------------------------------------------
 render --set sets.keycloak.live.enabled=true --set sets.keycloak.live.connectionSecret=ro --set sets.keycloak.live.toleranceRows=5; extract "$work/cfg"
