@@ -88,7 +88,7 @@ fetch() { # <url> <sha256> <file>: checked against the pinned digest before anyt
 }
 pin_images() { # <file>: every image reference gets its digest; the file is refused if any `image:` is left without one
   local ref
-  for ref in "${!DIGEST[@]}"; do sed -i.bak "s#${ref}\([\"' ]\|\$\)#${ref}@sha256:${DIGEST[$ref]}\1#g" "$1"; done
+  for ref in "${!DIGEST[@]}"; do REF="$ref" NEW="$ref@sha256:${DIGEST[$ref]}" perl -pi -e 's#\Q$ENV{REF}\E(?=["\x27\s]|$)#$ENV{NEW}#g' "$1"; done
   rm -f "$1.bak"
   local bare; bare=$(grep -E "image:[[:space:]]+[\"']?[a-z0-9.-]+/" "$1" | grep -v '@sha256:' || true)
   [ -z "$bare" ] || { echo "an image in $1 is not pinned by digest: $bare"; return 1; }
@@ -348,8 +348,11 @@ pass "installed"
 check "two CronJobs, two NetworkPolicies, four Alerts" "$(k -n backup-copy-system get cronjob,networkpolicy -o name | wc -l | tr -d ' ')/$(k -n krateo-system get alerts.observability.krateo.io -o name | wc -l | tr -d ' ')" "4/4"
 check "the dedicated ServiceAccount has no RBAC bound" "$(k get rolebinding,clusterrolebinding -A -o json | jq '[.items[] | select(.subjects[]? | select(.kind=="ServiceAccount" and .name=="backup-copy" and .namespace=="backup-copy-system"))] | length')" 0
 check "the ServiceAccount cannot even read a Secret" "$(k auth can-i get secrets -n backup-copy-system --as=system:serviceaccount:backup-copy-system:backup-copy)" no
-bad=$(helm template x "$S/chart" -f "$S/jobs.yaml" 2>/dev/null | yq 'select(.kind=="Alert") | .spec.thresholdType = "sideways"' | k apply --dry-run=server -f - 2>&1 | head -3)
-if grep -qiE 'unsupported value|Invalid value|invalid' <<<"$bad"; then pass "the real Alert CRD refuses an Alert with an invalid thresholdType (planted control)"; else fail "an invalid Alert was admitted: $bad"; fi
+one_alert() { helm template x "$S/chart" -f "$S/jobs.yaml" -s templates/alerts.yaml | yq 'select(document_index == 0) | .metadata.name = "planted-control" | .metadata.namespace = "krateo-system"'; }
+good=$(one_alert | k create --dry-run=server -f - 2>&1); rc=$?
+[ $rc -eq 0 ] && pass "the real Alert CRD admits the chart's Alert (positive control, server-side dry run)" || fail "the chart's Alert is refused by the CRD: $good"
+bad=$(one_alert | yq '.spec.thresholdType = "sideways"' | k create --dry-run=server -f - 2>&1); rc=$?
+if [ $rc -ne 0 ] && grep -qi 'thresholdType' <<<"$bad"; then pass "the real Alert CRD refuses an Alert with an invalid thresholdType (planted control)"; ev "$bad"; else fail "an invalid Alert was admitted or refused for another reason (rc=$rc): $bad"; fi
 
 runjob() { # <job> <tag>: runs the CronJob once, leaves the result line in $S/<job>-<tag>.line and the log in .log, the job state in .state
   local j=$1 t=$2 name="bc-$1-$2"

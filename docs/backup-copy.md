@@ -1,0 +1,149 @@
+---
+type: Runbook
+title: Write-once backup copy
+description: The backup-copy chart keeps a destination bucket that refuses overwrite and delete a faithful, restorable copy of a source bucket, for a barman-cloud backup set or any prefix of write-once objects.
+tags: [backup, s3, barman, cloudnativepg, write-once, disaster-recovery]
+timestamp: 2026-12-19T00:00:00Z
+---
+
+# Write-once backup copy
+
+A backup tool writes to a bucket nobody retains. A second bucket, in another account or provider, has a retention policy that refuses
+every overwrite and every delete. The `backup-copy` chart keeps the second a faithful, restorable copy of the first.
+
+One entry of `jobs` is one CronJob, one NetworkPolicy and two Alerts. Each job has a `layout`:
+
+| layout | copies |
+|---|---|
+| `barman` | a barman-cloud server directory (what the CloudNativePG barman-cloud plugin writes): every object under `wals/`, and a `base/<id>/` directory only when that backup's `backup.info` at the source says `status=DONE`, with `backup.info` copied last |
+| `plain` | every object under the source prefix. For objects that are written once: session recordings, sealed audit exports |
+
+## What a run guarantees
+
+1. **Never overwrite, never delete.** The copier's destination type has no list and no delete operation, and a write is only attempted
+   after a per-object check said the key is free.
+2. **Skip what is already there.** An object that exists at the destination with the same size and the same SHA-256 is counted as skipped.
+3. **Fail on a different object.** An object that exists with other content (or another size) fails the run, reason `mismatch`. It is left
+   exactly as it is; the other objects are still copied.
+4. **Verify what it writes.** After each write the object is read back from the destination and its SHA-256 compared with the source's
+   (reason `verify`).
+5. **Never list the destination.** The destination credential cannot list the bucket (listing is bucket-level and its IAM is
+   prefix-conditional), so existence is a HEAD per object, never a listing. Only the source is listed.
+6. **Barman: `backup.info` means complete.** For each DONE backup the order is: its data files; then every object under `wals/`; then
+   its `backup.info`, and only if all of those are at the destination and verified. A `STARTED` or `FAILED` backup, or one with no
+   `backup.info`, is never copied. The backups are inspected before `wals/` is listed, so the WAL a backup needed at the time it was seen DONE
+   is in the listing.
+
+Re-running is always safe: a run that was cut short continues where it stopped, and a run on an unchanged source writes nothing.
+
+## The result line
+
+One JSON line on stdout per run, the keys in this order (the Alerts match the start of the line); free text goes to stderr.
+
+```json
+{"event":"krateo.backup.copy","job":"db-main","result":"ok","reason":"none","copied":12,"skipped":340,"bytes":41943040,"newest":"2026-12-19T10:31:07Z","run_id":"backup-copy-db-main-29412345"}
+```
+
+`result` is `ok` or `failed`; `reason` is `none`, or the first failure of the run: `source` (a listing or a read at the source failed or
+the source changed under the copier), `destination` (a HEAD or a write at the destination failed, or a 403 where `forbiddenIsAbsent`
+is off), `mismatch` (an object exists with other content), `verify` (what was read back differs). `newest` is the last-modified time of
+the newest source object that was copied or already present: the age of that value is how far behind the copy is. `run_id` is the Job's
+name. The exit code is 0 for ok, 1 for failed, 2 for a configuration error (no line: nothing ran).
+
+## Checksums, and why this is not rclone
+
+The first choice was rclone (`--immutable --checksum`, with `--no-traverse` so the destination is not listed). Its documentation
+(the S3 backend, "Hashes" and "Multipart uploads") shows why it cannot be the copier here:
+
+- For an S3 object the hash rclone compares is the `ETag` as an MD5. That holds only for a single-part upload. A barman-cloud base backup
+  is a multipart upload, its `ETag` is the MD5 of the part MD5s with the part count, and rclone's multipart hash lives in
+  `X-Amz-Meta-Md5chksum`, a metadata key that **rclone itself** writes when it uploads. An object written by barman has none. With no hash
+  on the source side `--checksum` compares size only, so two objects of the same size and different content are called equal.
+  That is the one case a write-once copy must catch.
+- The same holds for the Google Cloud Storage S3-compatible (XML) API: the `ETag` of an object that was not uploaded in a single request
+  (a multipart upload, or a composed object) is not an MD5 of its content, so it cannot be compared with another store's.
+- The barman ordering (a backup's `backup.info` last, only after its files are verified, only for DONE backups) and the
+  one-line result are not something rclone can express, so a wrapper script would have to drive rclone several times and parse its logs.
+
+So the copier is a small Go program (`backup-copier/`, the image `ghcr.io/krateo-blueprints/backup-copier`), using the S3 API through
+minio-go, which also speaks to AWS, to the compatible stores and to GCS's XML API. The checksum is a **SHA-256 computed over the bytes**,
+never an `ETag`:
+
+- On a write, the source object is read once to compute its SHA-256, then read again as the upload body (a change between the two
+  reads is reported), written with two user metadata keys (`krateo-copy-sha256` and `krateo-copy-src-etag`), then read back from
+  the destination and hashed again. A multipart upload is therefore verified by its content, not by a part-dependent `ETag`.
+- On a later run, an object whose destination metadata carries the source's current `ETag` is skipped without reading either side (it is
+  the very object the copier wrote). Otherwise the source is hashed and compared with the destination's `krateo-copy-sha256`. An
+  object with no such metadata (written by something else) is hashed by reading it from the destination. The metadata is a shortcut, never
+  the authority: an object without it is compared by content.
+
+## Credentials, network and permissions
+
+- **Credentials** are Secret references (`credentialsSecretRef`: the Secret name and the two keys, default `ACCESS_KEY_ID` and
+  `ACCESS_SECRET_KEY`). They reach the pod as `secretKeyRef` environment variables; the chart never renders a value, and the schema refuses an
+  inline key.
+- **The destination credential** needs `s3:PutObject` and `s3:GetObject` (HEAD) on the destination prefix, and nothing else. The source
+  credential needs `s3:GetObject` and `s3:ListBucket`.
+- **A 403 where a key is missing.** AWS S3 and several compatible stores answer 403, not 404, to a HEAD of a key that does not exist
+  when the caller cannot list the bucket. By default a 403 is a `destination` failure (a copier that read "forbidden" as "absent" would
+  write where it must not). Set `destination.forbiddenIsAbsent: true` for such a store: a 403 is then "absent" and every write carries
+  `If-None-Match: *`, so the store itself refuses to replace an object that exists after all. Google Cloud Storage answers 404 and
+  needs neither.
+- **The pod** runs as a non-root user, with a read-only root filesystem, no capabilities, no privilege escalation and the runtime default
+  seccomp profile. It uses a dedicated ServiceAccount that no Role or ClusterRole is bound to, and its token is not mounted.
+- **The NetworkPolicy** (one per job) allows no ingress and egress to cluster DNS and to the two endpoints on their ports (443, 80, or
+  the port in the endpoint, or `egress.port`). The peers of each endpoint (`egress.cidrs` and/or `egress.to`) have no default and the
+  chart refuses to render without them: an in-cluster store is a `namespaceSelector`/`podSelector`, a public one is the CIDRs its name
+  resolves to. This is the repository's pattern (see `blueprint-sandbox`); plain NetworkPolicy has no FQDN rule.
+- **One run at a time** per job (`concurrencyPolicy: Forbid`).
+
+## Alerts
+
+Per job, in `alerts.namespace`, both reading the result line (they need the platform's log shipping):
+
+- `backup-copy-<job>-missing`: no `"result":"ok"` line of the job in `alerts.missingAfterHours` (default 2) consecutive hourly windows.
+- `backup-copy-<job>-failed`: at least one `"result":"failed"` line of the job in an hourly window.
+
+They are modelled on the restore-check chart's. They are validated in the kind test against the real Alert CRD, the alert provider's
+`helm/alert-provider-crds/templates/crd.alert.yaml` at tag `0.2.99` (commit `1b1ffb9c1986e0170a50a5ed321cca6564ace86b`, in
+`krateo-platformops/alert-provider`), vendored unmodified in `backup-copy/hack/crds/`: the API server admits them with its schema and CEL
+rules, and an Alert with an invalid `thresholdType` is refused. Set `alerts.enabled: false` on a cluster without the alert provider.
+
+## Use
+
+```yaml
+jobs:
+  - name: db-main
+    schedule: "*/30 * * * *"
+    layout: barman
+    source:
+      endpoint: http://object-store.storage.svc:9000
+      bucket: <source bucket>
+      prefix: <cluster path>/<serverName>      # the directory that holds base/ and wals/
+      pathStyle: true
+      credentialsSecretRef: {name: copier-source}
+      egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: storage}}}]}
+    destination:
+      endpoint: https://storage.googleapis.com
+      bucket: <destination bucket>
+      prefix: <cluster path>/<serverName>
+      credentialsSecretRef: {name: copier-destination}
+      egress: {cidrs: [<the CIDRs the endpoint resolves to>]}
+```
+
+Restoring from the copy is an ordinary CloudNativePG recovery whose `ObjectStore` names the destination bucket and a credential that can
+read **and list** it (barman-cloud lists `base/` to find a backup; the copier's own destination credential cannot).
+
+## Limits
+
+- The copier never deletes, so the destination grows until its own retention expires objects. A backup removed at the source stays at
+  the destination.
+- A backup whose files all copied but whose WAL could not be, is not given its `backup.info`; the next run completes it.
+- An endpoint is `http(s)://host[:port]`; a private CA is not supported in this version.
+- Objects are verified by reading them back, so a run reads every new object twice at the source and once at the destination.
+
+## Tested
+
+`backup-copy/hack/kind-e2e.sh` (workflow `backup-copy-kind`), on a kind cluster the script creates and deletes. See the script header for
+the list of what it asserts; the unit tests of the copier (`backup-copier`, in-memory stores that record every call) and the render tests
+(`helm unittest backup-copy`) cover the rest.

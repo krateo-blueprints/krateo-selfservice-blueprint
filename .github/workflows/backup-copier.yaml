@@ -1,0 +1,57 @@
+# The backup copier (backup-copier/): its unit tests, and a build of its image that does not push. The image is pushed by release.yaml
+# on a tag, before the chart that references it (backup-copy) is published. The live proof is backup-copy-kind.yaml.
+name: backup-copier
+
+on:
+  pull_request:
+    paths:
+      - "backup-copier/**"
+      - ".github/workflows/backup-copier.yaml"
+  push:
+    branches:
+      - main
+    paths:
+      - "backup-copier/**"
+      - ".github/workflows/backup-copier.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backup-copier/go.mod
+          cache-dependency-path: backup-copier/go.sum
+      - name: gofmt, vet and tests
+        working-directory: backup-copier
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt"; exit 1; }
+          go vet ./...
+          go test -count=1 -race ./...
+          CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/backup-copier
+      - name: The destination interface has no List and no Delete (a write-once copy must not be able to ask for either)
+        working-directory: backup-copier
+        run: |
+          set -euo pipefail
+          block="$(sed -n '/^type Destination interface/,/^}/p' internal/store/store.go)"
+          if grep -qE '^\s+(List|Delete|Remove)' <<<"$block"; then echo "::error::store.Destination gained a List or Delete"; exit 1; fi
+          grep -q 'Stat(' <<<"$block"
+
+  # A build that does not push: it proves the Dockerfile and the multi-platform build, nothing is published.
+  image:
+    uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@8057cfba7e08f3cd13063be6c7775b69a44f9b17 # main 2026-12-16
+    permissions:
+      contents: read
+      packages: write
+    with:
+      modules: '[{"mod":"backup-copier","context":"backup-copier"}]'
+      push: false

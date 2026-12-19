@@ -405,6 +405,7 @@ jobs:
           helm unittest trial-reaper
           helm unittest break-glass
           helm unittest announcements
+          helm unittest backup-copy
 
       # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
       # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
@@ -669,6 +670,28 @@ jobs:
           helm package break-glass -d "$pkg" > /dev/null
           if tar tzf "$pkg"/break-glass-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then
             echo "::error::the packaged break-glass contains tests/, hack/ or ci/"; exit 1
+          fi
+      # Authoritative. backup-copy: strict lint of the rendered jobs, an empty default render, the kinds it renders, no RBAC object at all,
+      # no credential value anywhere in the render, and a package that carries neither tests/ nor hack/ nor ci/.
+      - name: backup-copy helm lint --strict and render
+        run: |
+          set -euo pipefail
+          helm lint --strict backup-copy -f backup-copy/ci/jobs.yaml
+          helm template backup-copy backup-copy > "$RUNNER_TEMP/bc-default.yaml"
+          if grep -q '[^[:space:]]' "$RUNNER_TEMP/bc-default.yaml"; then
+            echo "::error::backup-copy renders objects with no job configured"; exit 1
+          fi
+          helm template backup-copy backup-copy -f backup-copy/ci/jobs.yaml > "$RUNNER_TEMP/bc.yaml"
+          for kind in ServiceAccount:1 CronJob:2 NetworkPolicy:2 Alert:4; do
+            [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/bc.yaml")" = "${kind##*:}" ] || { echo "::error::backup-copy renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/bc.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
+          done
+          if grep -qE '^kind: (Role|RoleBinding|ClusterRole|ClusterRoleBinding|Secret|ConfigMap)$' "$RUNNER_TEMP/bc.yaml"; then
+            echo "::error::backup-copy renders an RBAC object, a Secret or a ConfigMap"; exit 1
+          fi
+          pkg="$(mktemp -d)"
+          helm package backup-copy -d "$pkg" > /dev/null
+          if tar tzf "$pkg"/backup-copy-*.tgz | grep -E '(^|/)(tests|hack|ci)(/|$)'; then
+            echo "::error::the packaged backup-copy contains tests/, hack/ or ci/"; exit 1
           fi
       # Authoritative. trial-reaper's tenant-to-user mapping (which session Secrets a teardown
       # deletes, the ledger key) against a fake kubectl; includes the X/Y aliasing case.

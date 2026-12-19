@@ -125,6 +125,7 @@ synced pods join the parent's Service Endpoints and break the parent's reconcile
 - [docs/usage.md](docs/usage.md) — prerequisites, registration, provisioning a child.
 - [docs/configuration.md](docs/configuration.md) — the whole config surface.
 - [docs/etcd-backup.md](docs/etcd-backup.md) — snapshots and restore of an etcd child.
+- [docs/backup-copy.md](docs/backup-copy.md) — the write-once S3 to S3 backup copier.
 - [docs/api.md](docs/api.md) — the `SelfServiceKrateo` CRD, the `CompositionDefinition`,
   and the emitted `Vcluster` CR.
 - [docs/examples.md](docs/examples.md) — the runnable examples.

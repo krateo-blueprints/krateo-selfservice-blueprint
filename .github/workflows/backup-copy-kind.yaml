@@ -1,0 +1,39 @@
+name: backup-copy-kind
+
+# Live proof of the backup-copy chart and its copier (backup-copy/hack/kind-e2e.sh): on a disposable kind cluster that the script creates
+# and deletes, two RustFS stores (the destination with Object Lock COMPLIANCE and versioning, its credential unable to list or delete),
+# CloudNativePG 1.30.1 with plugin-barman-cloud v0.16.0, and the copier image built from the pull request. A real Cluster archives two
+# base backups and WAL to the source; a STARTED and a FAILED backup are planted there. The copier leaves exactly the DONE backups and
+# all WAL at the destination, skips everything on a second run, fails (mismatch) on a planted different-content object and leaves it
+# alone, and a CloudNativePG point-in-time recovery from the DESTINATION restores the rows written before the target time. The renders,
+# the refusals and the copier's logic against in-memory stores are tested without a cluster (lint, backup-copier).
+on:
+  pull_request:
+    paths:
+      - "backup-copy/**"
+      - "backup-copier/**"
+      - ".github/workflows/backup-copy-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: backup-copy live run (backup-copy/hack/kind-e2e.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash backup-copy/hack/kind-e2e.sh

@@ -11,11 +11,11 @@
 #   - the index: it pulls each indexed chart back from GHCR, so the index stores the registry's exact bytes
 #     (rule 1), and calls the org's one index publisher once per channel.
 #
-# This file also builds and pushes the one image a chart here references, blueprint-sandbox-runner, before release-oci
+# This file also builds and pushes the two images the charts here reference, blueprint-sandbox-runner and backup-copier, before release-oci
 # runs (job `image`).
 #
 # This file supplies the trigger, our OCI path, the channel rule and three things the shared workflow does
-# not do: the commit being released passed lint (rule 10), the packages are exactly our twenty-eight charts, and the
+# not do: the commit being released passed lint (rule 10), the packages are exactly our twenty-nine charts, and the
 # stamped CompositionDefinition is attached to the GitHub release (release-oci is contents: read, so that is
 # a top-level job of the caller).
 #
@@ -121,7 +121,7 @@ jobs:
       contents: read
       packages: write
     with:
-      modules: '[{"mod":"blueprint-sandbox-runner","context":"blueprint-sandbox-runner"}]'
+      modules: '[{"mod":"blueprint-sandbox-runner","context":"blueprint-sandbox-runner"},{"mod":"backup-copier","context":"backup-copier"}]'
       push: true
       version: ${{ github.ref_name }}
 
@@ -141,7 +141,7 @@ jobs:
   # release-oci discovers what to publish from the repository layout and checks the index against the set it
   # discovered, so a chart that discovery missed (or an extra one, such as a fixture chart) would be missing
   # from, or added to, both and nothing would fail. This names the set: the packages it built (the
-  # release-oci-charts artifact) must be exactly these twenty-eight charts at the release version. It runs after the
+  # release-oci-charts artifact) must be exactly these twenty-nine charts at the release version. It runs after the
   # push, so it reports a wrong set rather than preventing it. The previous release workflow packaged every
   # Chart.yaml it found and pushed them all; this keeps the set explicit.
   packages-are-our-charts:
@@ -157,12 +157,12 @@ jobs:
         with:
           name: release-oci-charts
           path: built
-      - name: The packages are exactly our twenty-eight charts at this version
+      - name: The packages are exactly our twenty-nine charts at this version
         env:
           VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          charts="announcements blueprint-contract blueprint-rollout blueprint-sandbox break-glass child-parent-sso child-platform-profile child-platform-profile-crd child-platform-status composition-images contract-fixture-bad-contract contract-fixture-conforming contract-fixture-metered contract-fixture-not-ready fixture-invalid-defaults fixture-sandbox-values-not-a-map fixture-sandbox-values-oversize fixture-valid-blueprint git-provider-token selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
+          charts="announcements backup-copy blueprint-contract blueprint-rollout blueprint-sandbox break-glass child-parent-sso child-platform-profile child-platform-profile-crd child-platform-status composition-images contract-fixture-bad-contract contract-fixture-conforming contract-fixture-metered contract-fixture-not-ready fixture-invalid-defaults fixture-sandbox-values-not-a-map fixture-sandbox-values-oversize fixture-valid-blueprint git-provider-token selfservice-krateo selfservice-status tenant-access tenant-admission tenant-capacity tenant-onboarding tenant-placement trial-reaper user-layouts"
           want=""
           for c in ${charts}; do want="${want}${c}-${VERSION}.tgz "; done
           want="${want% }"
