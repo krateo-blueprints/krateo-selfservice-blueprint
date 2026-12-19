@@ -920,6 +920,7 @@ state would see a permanent difference, so the Alerts carry it only where the CR
 answers nothing and the answer is empty: the render is what it was before the field existed.
 The CRD list is read as a COLLECTION and filtered by name here, like the other CRD read in this chart (_child-admin.tpl): chart-inspector
 grants a collection read get/list/watch, but a named lookup of the same GVR would grant every verb on CustomResourceDefinitions.
+It lists every CRD of the cluster (each with its whole schema): call it once per render and reuse the result.
 */}}
 {{- define "selfservice-krateo.alertDeclaresMaintenancePolicy" -}}
 {{- $declares := false -}}
