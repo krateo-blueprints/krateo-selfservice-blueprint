@@ -37,8 +37,8 @@ pass() { echo "PASS: $1"; }
 die() { echo "FAIL: $1"; dump; exit 1; }
 dump() {
   echo "--- host pods ---"; K -n "$ns" get pods -o wide 2>&1 | head -40 || true
-  echo "--- control plane log (tail) ---"; K -n "$ns" logs "deploy/$name" --tail=60 2>&1 | tail -60 || true
-  echo "--- etcd log (tail) ---"; K -n "$ns" logs "$name-etcd-0" --tail=30 2>&1 | tail -30 || true
+  echo "--- control plane log (tail) ---"; K -n "$ns" logs "deploy/$name" --tail=400 2>&1 | grep -E "ERROR|WARN" | tail -15 || true
+  echo "--- etcd log (tail) ---"; K -n "$ns" logs "$name-etcd-0" --tail=200 2>&1 | grep -E "\"level\":\"(warn|error)" | tail -10 || true
 }
 poll() { local t=$1; shift; local i; for i in $(seq 1 "$t"); do "$@" && return 0; sleep 3; done; return 1; }
 
@@ -135,7 +135,7 @@ spec:
 YAML
 K wait --for=condition=Established crd/volumesnapshots.snapshot.storage.k8s.io --timeout=60s >/dev/null
 ( while true; do
-    for s in $(K -n "$ns" get volumesnapshots -o jsonpath='{range .items[?(@.status.readyToUse!=true)]}{.metadata.name}{"\n"}{end}' 2>/dev/null); do
+    for s in $(K -n "$ns" get volumesnapshots -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null); do
       K -n "$ns" patch volumesnapshot "$s" --subresource=status --type=merge -p '{"status":{"readyToUse":true}}' >/dev/null 2>&1 || true
     done; sleep 2
   done ) &
