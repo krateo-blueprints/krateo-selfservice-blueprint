@@ -4,6 +4,32 @@
 
 ## Unreleased
 
+## 0.2.155
+
+### Added
+
+- **A write-once backup copier: the `backup-copy` chart and its `backup-copier` image.** One CronJob per configured job copies a source S3 prefix to a destination bucket that refuses overwrite and delete: layout `barman` copies a barman-cloud backup set (every WAL object, and a base backup only when its `backup.info` says DONE, with `backup.info` written last so it always means a complete backup), layout `plain` copies any prefix of write-once objects. It never overwrites or deletes, skips an object already there with the same size and SHA-256, fails the run (`mismatch`) on one with other content, verifies every written object by reading it back, and never lists the destination, whose credential cannot list. Credentials are Secret references only; the pod is non-root with a read-only root filesystem and no capabilities, the ServiceAccount has no RBAC, and a NetworkPolicy allows DNS and the two endpoints. Each run prints one `krateo.backup.copy` JSON line; two Alerts per job (no ok line for two hours; any failed line) are validated against the real Alert CRD. Proven in CI on kind with two RustFS stores (the destination with Object Lock COMPLIANCE and versioning), a real CloudNativePG cluster archiving through the barman-cloud plugin, and a point-in-time recovery from the destination. See `docs/backup-copy.md`.
+
+## 0.2.154
+
+### Changed
+
+- **Third-party images are at their latest stable release, each pinned by version and digest.** The `alpine/k8s` tools image (trial reaper, break-glass controller, kagent settle, etcd snapshot job and the profile defaults) moves from 1.36.5 to 1.37.4 and now carries its digest; the Go builder of the sandbox runner moves to golang 1.27.5 and its runtime to distroless `static-debian13`. The test images of the kind scripts and workflows move too: kindest/node v1.37.0, ClickHouse 26.11.25.11, busybox 1.38.0, Python 3.15.3, curl 8.24.0, pause 3.10.2, nginx 1.30.9, the OpenTelemetry Collector contrib 0.167.0 and the distribution registry 3.1.4 (a major bump from 2.8.3, used by the sandbox's in-cluster chart registry). The vcluster, CoreDNS, etcd and child Kubernetes pins are untouched.
+
+### Fixed
+
+- **The trusted-tenant pin policy works on Kubernetes 1.37.** On 1.37.0 the apiserver refused `krateo-trusted-tenant-pin` for any pod carrying required node affinity (`type conversion error from struct type v1.NodeSelector to *structpb.Value`), because the policy re-wrote the required term as a JSON patch value. It now drops preferred node affinity and pod (anti-)affinity with `remove` operations and leaves the required term in place, so the resulting pods are identical on 1.36 and 1.37. The trusted-tenant kind test runs on both versions, with a pod without affinity as a control.
+
+### Security
+
+- **Child platforms move to vcluster 0.37.9 with newer, digest-pinned Kubernetes, etcd and CoreDNS.** The `vcluster` CompositionDefinition
+  chart pin moves from 0.36.0 to 0.37.9 (vcluster's current long-term line; 0.36 is out of support) and the blueprint now emits
+  `composition.krateo.io/v0-37-9`, which `selfservice-status` reads. `child-platform-profile` pins the child's virtual Kubernetes at
+  v1.36.8 (was v1.36.0), etcd at 3.6.18-0 (was 3.6.8-0, with three advisories fixed in 3.6.9 to 3.6.14) and CoreDNS at 1.15.0 (was 1.14.2,
+  with nine high advisories), each by version and digest. Existing children upgrade in place when their `Vcluster` is re-applied at the new
+  version: the control plane and etcd restart once, data and the in-child namespaces are kept. The CompositionDefinition pin is owned by
+  the installer and must be rolled first, because the blueprint's `Vcluster` kind is only served at `v0-37-9` once it is.
+
 ## 0.2.153
 
 ### Changed
