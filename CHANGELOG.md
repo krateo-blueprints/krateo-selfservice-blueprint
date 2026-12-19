@@ -4,6 +4,18 @@
 
 ## Unreleased
 
+## 0.2.156
+
+### Changed
+
+- **The backup copier now handles live barman archives and an already-populated destination more carefully.** **The copier in 0.2.155 did not skip `.partial` WAL files: it copied them, and this is fixed.** In layout `barman` it never copies a `.partial` WAL file (still being written, or abandoned) and does copy `.history` files, which a recovery onto a later timeline needs. The `newest` field of the result line is now the newest WAL segment copied or already present, ignoring history files and base-backup files, so its age is the copy's recovery point. A job's `schedule` is optional and defaults to hourly (`defaults.schedule`). A destination that already holds WAL written straight to it is handled by the usual rules: a segment with the same content is skipped, one with other content fails the run as a `mismatch` and is left alone, new ones are copied, and no `backup.info` is written while any WAL object is in doubt. The kind test now restores with an identity that can only read and checks the destination is unchanged afterwards, and a control shows a copy missing a needed WAL segment does not recover.
+
+## 0.2.155
+
+### Added
+
+- **A write-once backup copier: the `backup-copy` chart and its `backup-copier` image.** One CronJob per configured job copies a source S3 prefix to a destination bucket that refuses overwrite and delete: layout `barman` copies a barman-cloud backup set (every WAL object, and a base backup only when its `backup.info` says DONE, with `backup.info` written last so it always means a complete backup), layout `plain` copies any prefix of write-once objects. It never overwrites or deletes, skips an object already there with the same size and SHA-256, fails the run (`mismatch`) on one with other content, verifies every written object by reading it back, and never lists the destination, whose credential cannot list. Credentials are Secret references only; the pod is non-root with a read-only root filesystem and no capabilities, the ServiceAccount has no RBAC, and a NetworkPolicy allows DNS and the two endpoints. Each run prints one `krateo.backup.copy` JSON line; two Alerts per job (no ok line for two hours; any failed line) are validated against the real Alert CRD. Proven in CI on kind with two RustFS stores (the destination with Object Lock COMPLIANCE and versioning), a real CloudNativePG cluster archiving through the barman-cloud plugin, and a point-in-time recovery from the destination. See `docs/backup-copy.md`.
+
 ## 0.2.154
 
 ### Changed

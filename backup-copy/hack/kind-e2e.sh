@@ -20,8 +20,13 @@
 #      the run fails with reason mismatch, the planted object is untouched (one version, same bytes), every other object is copied
 #      and byte-identical; a re-run fails the same way and copies nothing.
 #   6. The Alerts the chart renders are admitted by the real Alert CRD (vendored, hack/crds), and an invalid one is refused.
-#   7. Point-in-time recovery from the DESTINATION: a CNPG Cluster whose ObjectStore names only the destination bucket and a credential
+#   5b. A destination that already holds WAL written straight there (no base backup): an identical segment is skipped, one with other
+#      content is a mismatch and is left alone, the rest is copied, and no backup.info is written while a WAL is in doubt.
+#   5c. A `.partial` WAL file at the source is not copied; `newest` of a barman run is the newest WAL SEGMENT, not the newest object.
+#   7. Point-in-time recovery from the DESTINATION, with an identity that can only read (the recovery writes nothing: the destination
+#      has the same versions after it as before): a CNPG Cluster whose ObjectStore names only the destination bucket and a credential
 #      that can read it recovers to a time between two batches of rows: the rows written before are there, the ones after are not.
+#   7b. Control: a copy that LACKS the WAL segment the recovery needs does not recover: the Cluster never becomes Ready.
 set -uo pipefail
 : "${SCRATCH:?an empty scratch directory for the kubeconfig}"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -269,6 +274,7 @@ backup base1 && pass "base backup 1 completed" || { fail "base backup 1"; k -n d
 psqlx db src-1 app "insert into t (phase) select 'second' from generate_series(1,10)" >/dev/null
 backup base2 && pass "base backup 2 completed" || { fail "base backup 2"; k -n db get backup base2 -o yaml | tail -15; exit 1; }
 psqlx db src-1 app "insert into t (phase) select 'before' from generate_series(1,10)" >/dev/null
+TWAL=$(psqlx db src-1 app "select pg_walfile_name(pg_current_wal_lsn())")
 sleep 2
 TARGET=$(psqlx db src-1 app "select to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-DD HH24:MI:SS.US') || '+00'")
 sleep 2
@@ -288,6 +294,7 @@ SH 'head -c 1024 /dev/urandom > /tmp/d.tar; printf "status=STARTED\nbackup_label
 RC cp /tmp/d.tar src/backups/pg/src/base/20990101T000000/data.tar >/dev/null && RC cp /tmp/started.info src/backups/pg/src/base/20990101T000000/backup.info >/dev/null \
   && RC cp /tmp/d.tar src/backups/pg/src/base/20990102T000000/data.tar >/dev/null && RC cp /tmp/failed.info src/backups/pg/src/base/20990102T000000/backup.info >/dev/null \
   && pass "a STARTED (20990101T000000) and a FAILED (20990102T000000) backup are at the source" || { fail "plant backups"; exit 1; }
+RC cp /tmp/d.tar src/backups/pg/src/wals/0000000100000000/000000010000000000000099.partial >/dev/null && pass "a .partial WAL file is at the source" || fail "plant .partial"
 SH 'head -c 1000 /dev/urandom > /tmp/a.bin; head -c 21000000 /dev/urandom > /tmp/big.bin; head -c 777 /dev/urandom > /tmp/b.bin; head -c 777 /dev/urandom > /tmp/b-other.bin'
 for f in a.bin big.bin; do RC cp "/tmp/$f" "src/backups/rec/$f" >/dev/null || { fail "plant rec/$f"; exit 1; }; done
 RC cp /tmp/b.bin src/backups/rec/dir/b.bin >/dev/null || { fail "plant rec/dir/b.bin"; exit 1; }
@@ -324,6 +331,24 @@ jobs:
       forbiddenIsAbsent: true
       credentialsSecretRef: {name: copier-dst}
       egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-dst}}}]}
+  - name: pgseed
+    schedule: "0 0 1 1 *"
+    layout: barman
+    source:
+      endpoint: $SRCEP
+      bucket: backups
+      prefix: pg/src
+      pathStyle: true
+      credentialsSecretRef: {name: copier-src}
+      egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-src}}}]}
+    destination:
+      endpoint: $DSTEP
+      bucket: offsite
+      prefix: seed/src
+      pathStyle: true
+      forbiddenIsAbsent: true
+      credentialsSecretRef: {name: copier-dst}
+      egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-dst}}}]}
   - name: rec
     schedule: "0 0 1 1 *"
     layout: plain
@@ -345,7 +370,7 @@ jobs:
 EOF
 h upgrade --install backup-copy "$S/chart" -n backup-copy-system --wait --timeout 3m -f "$S/jobs.yaml" > "$S/helm.log" 2>&1 || { tail -8 "$S/helm.log"; fail "helm install"; exit 1; }
 pass "installed"
-check "two CronJobs, two NetworkPolicies, four Alerts" "$(k -n backup-copy-system get cronjob,networkpolicy -o name | wc -l | tr -d ' ')/$(k -n krateo-system get alerts.observability.krateo.io -o name | wc -l | tr -d ' ')" "4/4"
+check "three CronJobs, three NetworkPolicies, six Alerts" "$(k -n backup-copy-system get cronjob,networkpolicy -o name | wc -l | tr -d ' ')/$(k -n krateo-system get alerts.observability.krateo.io -o name | wc -l | tr -d ' ')" "6/6"
 check "the dedicated ServiceAccount has no RBAC bound" "$(k get rolebinding,clusterrolebinding -A -o json | jq '[.items[] | select(.subjects[]? | select(.kind=="ServiceAccount" and .name=="backup-copy" and .namespace=="backup-copy-system"))] | length')" 0
 check "the ServiceAccount cannot even read a Secret" "$(k auth can-i get secrets -n backup-copy-system --as=system:serviceaccount:backup-copy-system:backup-copy)" no
 one_alert() { helm template x "$S/chart" -f "$S/jobs.yaml" -s templates/alerts.yaml | yq 'select(document_index == 0) | .metadata.name = "planted-control" | .metadata.namespace = "krateo-system"'; }
@@ -377,11 +402,14 @@ check "nothing was skipped on the first run" "$(f pg-r1 skipped)" 0
 [ -n "$(f pg-r1 run_id)" ] && pass "run_id is set: $(f pg-r1 run_id)" || fail "run_id empty"
 first_line=$(head -c 120 "$S/pg-r1.log"); has "stdout carries the JSON line and stderr the free text (both in the pod log)" "$(cat "$S/pg-r1.log")" 'level=INFO'
 SRC_ALL=$(SRC_KEYS pg/src); DST_ALL=$(RC ls -r --json dst/offsite/pg/src | jq -r '.items[] | select((.key|endswith("/"))|not) | .key' | sort)
-SRC_DONE=$(grep -v -e '/base/20990101T000000/' -e '/base/20990102T000000/' <<<"$SRC_ALL")
+SRC_DONE=$(grep -v -e '/base/20990101T000000/' -e '/base/20990102T000000/' -e '\.partial$' <<<"$SRC_ALL")
 echo "      source keys $(wc -l <<<"$SRC_ALL" | tr -d ' ') (of which the planted ones $(( $(wc -l <<<"$SRC_ALL") - $(wc -l <<<"$SRC_DONE") ))), destination keys $(wc -l <<<"$DST_ALL" | tr -d ' ')"
 check "the destination holds EXACTLY the source's keys minus the STARTED and FAILED backups" "$DST_ALL" "$SRC_DONE"
-check "the source has all of its WAL at the destination" "$(diff <(grep '/wals/' <<<"$SRC_ALL") <(grep '/wals/' <<<"$DST_ALL") >/dev/null && echo equal)" equal
+check "the source has all of its WAL at the destination" "$(diff <(grep '/wals/' <<<"$SRC_ALL" | grep -v '\.partial$') <(grep '/wals/' <<<"$DST_ALL") >/dev/null && echo equal)" equal
 check "backup.info is at the destination for the two DONE backups only" "$(grep '/backup.info$' <<<"$DST_ALL" | sed 's#.*/base/\([^/]*\)/backup.info#\1#' | tr '\n' ' ')" "$BASE_IDS "
+check "the .partial WAL file was not copied" "$(grep -c '\.partial$' <<<"$DST_ALL" || true)" 0
+newest_wal=$(RC ls -r --json src/backups/pg/src/wals | jq -r '[.items[] | select(.key | test("/[0-9A-F]{24}$")) | .last_modified | sub("\\.[0-9]+";"")] | max')
+check "newest is the newest WAL segment at the source (not a later base-backup file)" "$(f pg-r1 newest)" "$newest_wal"
 check "nothing of the STARTED or FAILED backup is at the destination" "$(grep -c -e 20990101T000000 -e 20990102T000000 <<<"$DST_ALL" || true)" 0
 has "the log says why the planted backups were left" "$(cat "$S/pg-r1.log")" "status=STARTED"
 # byte-for-byte: every copied object has the source's content
@@ -415,6 +443,22 @@ runjob rec r2 || { fail "run job rec r2"; exit 1; }
 ev "$(cat "$S/rec-r2.line")"
 check "a re-run fails the same way and copies nothing" "$(f rec-r2 result)/$(f rec-r2 reason)/$(f rec-r2 copied)/$(f rec-r2 skipped)" "failed/mismatch/0/2"
 
+step "5b. a destination pre-populated with WAL (no base backup): identical is skipped, different is a mismatch and is left alone, the rest is copied"
+WALS=$(grep -E '/wals/.*/[0-9A-F]{24}$' <<<"$SRC_DONE" | sort)
+WA=$(sed -n 1p <<<"$WALS"); WB=$(sed -n 2p <<<"$WALS")
+SIZE_B=$(RC ls -r --json "src/backups/$WB" | jq -r '.items[0].size_bytes')
+SH "head -c $SIZE_B /dev/urandom > /tmp/seed-b.bin"
+RC cp "src/backups/$WA" "dst/offsite/seed/src/${WA#pg/src/}" >/dev/null && RC cp /tmp/seed-b.bin "dst/offsite/seed/src/${WB#pg/src/}" >/dev/null && pass "seeded the destination with ${WA#pg/src/wals/} (identical) and ${WB#pg/src/wals/} (same size, other content)" || fail "seed"
+SEED_B_SHA=$(SH 'sha256sum /tmp/seed-b.bin | cut -d" " -f1')
+runjob pgseed r1 || { fail "run job pgseed"; exit 1; }
+ev "$(cat "$S/pgseed-r1.line")"
+check "result failed, reason mismatch" "$(f pgseed-r1 result)/$(f pgseed-r1 reason)" "failed/mismatch"
+check "the identical segment was skipped" "$(f pgseed-r1 skipped)" 1
+nk=$(wc -l <<<"$SRC_DONE" | tr -d ' ')
+check "every other object but the two backup.info files was copied" "$(f pgseed-r1 copied)" "$((nk - 4))"
+check "the different segment is untouched and has one version" "$(RC cat "dst/offsite/seed/src/${WB#pg/src/}" | sha256sum | cut -d' ' -f1)/$(RC ls --versions --json "dst/offsite/seed/src/" -r | jq --arg k "seed/src/${WB#pg/src/}" '[.items[]|select(.key==$k)]|length')" "$SEED_B_SHA/1"
+check "no backup.info while a WAL segment is in doubt" "$(RC ls -r --json dst/offsite/seed/src | jq '[.items[]|select(.key|endswith("backup.info"))]|length')" 0
+
 step "the NetworkPolicy, where the CNI enforces it"
 k apply -f - >/dev/null <<EOF
 apiVersion: v1
@@ -437,7 +481,11 @@ else
   echo "NOTE  this CNI does not enforce NetworkPolicy (the API server answered $blocked): the policy's shape is asserted by the render tests only"
 fi
 
-step "7. point-in-time recovery from the DESTINATION"
+step "7. point-in-time recovery from the DESTINATION, with a read-only identity"
+VERS_BEFORE=$(RC ls -r --versions --json dst/offsite | jq -r '.items[] | [.key,.version_id] | @tsv' | sort | sha256sum)
+RESTORER_PUT() { k -n s3 exec -i rc-admin -- sh -c 'rc alias set rr http://s3-dst:9000 restorero "$1" >/dev/null && echo x > /tmp/rr.txt && rc cp /tmp/rr.txt rr/offsite/pg/src/wals/should-not-exist 2>&1' sh "$RRO"; }
+out=$(RESTORER_PUT); rc=$?
+if [ $rc -ne 0 ] && grep -qiE 'denied|forbidden' <<<"$out"; then pass "the recovery identity (restorero) can only read: a write is denied"; else fail "restorero could write (rc=$rc): $out"; fi
 k create ns restore >/dev/null
 k -n restore create secret generic s3-ro --from-literal=ACCESS_KEY_ID=restorero --from-literal=ACCESS_SECRET_KEY="$RRO" >/dev/null
 k apply -f - >/dev/null <<EOF
@@ -480,5 +528,53 @@ else
   fail "the recovery did not become Ready"; k -n restore get cluster restored -o yaml | tail -25; k -n restore get pods
   for p in $(k -n restore get pods -o name); do k -n restore logs "$p" --all-containers --tail=15 2>&1 | head -30; done
 fi
+VERS_AFTER=$(RC ls -r --versions --json dst/offsite | jq -r '.items[] | [.key,.version_id] | @tsv' | sort | sha256sum)
+check "the recovery wrote nothing: the destination's keys and versions are exactly what they were" "$VERS_AFTER" "$VERS_BEFORE"
 # And the recovery used the destination and nothing else: its ObjectStore is the only one in the namespace and it points at s3-dst.
 check "the recovery's ObjectStore points at the destination store" "$(k -n restore get objectstore offsite -o jsonpath='{.spec.configuration.endpointURL}')" "$DSTEP"
+
+step "7b. control: a copy that lacks the WAL segment the recovery needs does not recover"
+ALLKEYS=$(RC ls -r --json dst/offsite/pg/src | jq -r '.items[] | select((.key|endswith("/"))|not) | .key' | sort)
+GAPKEYS=$(grep -v "/$TWAL\$" <<<"$ALLKEYS")
+check "the segment the target time falls in ($TWAL) is at the destination, so removing it is the only difference" "$(grep -c "/$TWAL\$" <<<"$ALLKEYS" || true)" 1
+okc=0; for key in $GAPKEYS; do RC cp "dst/offsite/$key" "dst/offsite/gap/${key#pg/}" >/dev/null && okc=$((okc+1)); done
+check "a gapped copy was built: every object of the real copy but $TWAL" "$okc" "$(wc -l <<<"$GAPKEYS" | tr -d ' ')"
+k apply -f - >/dev/null <<EOF
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata: {name: gapped, namespace: restore}
+spec:
+  configuration:
+    destinationPath: s3://offsite/gap
+    endpointURL: $DSTEP
+    s3AddressingStyle: path
+    s3Credentials:
+      accessKeyId: {name: s3-ro, key: ACCESS_KEY_ID}
+      secretAccessKey: {name: s3-ro, key: ACCESS_SECRET_KEY}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: gapped, namespace: restore}
+spec:
+  instances: 1
+  imageName: $PG_IMAGE
+  storage: {size: 1Gi}
+  bootstrap:
+    recovery:
+      source: origin
+      database: app
+      owner: app
+      recoveryTarget: {targetTime: "$TARGET"}
+  externalClusters:
+    - name: origin
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters: {barmanObjectName: gapped, serverName: src}
+EOF
+if waitFor 90 ready restore cluster/gapped; then
+  fail "the recovery from a copy with a missing WAL segment became Ready: it succeeded silently"
+else
+  pass "the recovery from a copy lacking $TWAL never became Ready (phase: $(k -n restore get cluster gapped -o jsonpath='{.status.phase}' 2>/dev/null))"
+  logs=""; for p in $(k -n restore get pods -l cnpg.io/cluster=gapped -o name 2>/dev/null); do logs="$logs$(k -n restore logs "$p" --all-containers --tail=60 2>&1 | grep -iE 'error|fatal|not found|ended before|missing' | head -4)"; done
+  ev "$logs"
+fi

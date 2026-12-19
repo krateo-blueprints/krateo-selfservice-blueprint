@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -15,6 +16,22 @@ import (
 )
 
 const maxBackupInfo = 1 << 20
+
+var walSegment = regexp.MustCompile(`^[0-9A-F]{24}(\.[A-Za-z0-9]+)?$`)
+
+// isWALSegment is a WAL segment file (24 hex digits, optionally compressed) under wals/: not a .history, .backup or .partial file.
+func isWALSegment(key string) bool {
+	name := key[strings.LastIndex(key, "/")+1:]
+	if strings.HasSuffix(name, ".partial") || strings.HasSuffix(name, ".backup") || strings.HasSuffix(name, ".history") {
+		return false
+	}
+	return walSegment.MatchString(name)
+}
+
+// isPartial is a WAL file that is still being written (or was abandoned) at the source: its content is not final, so it is never copied.
+func isPartial(key string) bool {
+	return strings.HasSuffix(key, ".partial") || strings.Contains(key, ".partial.")
+}
 
 // backupStatus returns the value of the status= line of a barman backup.info ("" if there is none).
 func backupStatus(info []byte) string {
@@ -42,9 +59,11 @@ type backup struct {
 //
 //  1. read every backup.info at the source and keep the backups whose status is DONE (STARTED, FAILED and the unreadable are left);
 //  2. copy the data files of each DONE backup;
-//  3. copy every object under wals/ (listed AFTER step 1, so the WAL a backup that was DONE in step 1 needs is in the listing);
+//  3. copy every object under wals/ except .partial files (history files included; listed AFTER step 1, so the WAL a backup that was DONE in step 1 needs is in the listing);
 //  4. copy each backup.info last, and only of a backup whose data files and the WAL all succeeded.
 func (c *Copier) runBarman(ctx context.Context) error {
+	// For a barman set, `newest` is the newest WAL segment copied or already present: the copy's recovery point.
+	c.newestFilter = isWALSegment
 	baseObjs, err := c.listSource(ctx, "base/")
 	if err != nil {
 		return err
@@ -101,7 +120,15 @@ func (c *Copier) runBarman(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	walsFine := c.copyAll(ctx, walObjs)
+	var wal []store.Object
+	for _, o := range walObjs {
+		if isPartial(o.Key) {
+			c.Log.Info("partial WAL file at the source, not copied", "key", o.Key)
+			continue
+		}
+		wal = append(wal, o)
+	}
+	walsFine := c.copyAll(ctx, wal)
 
 	for _, b := range done {
 		switch {
