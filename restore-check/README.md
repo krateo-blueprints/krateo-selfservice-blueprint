@@ -15,9 +15,12 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    (`serverName` from `sets.keycloak.serverName`). The Cluster has no `plugins` and no `backup` stanza, so it can never archive into the
    live `serverName` path; the script refuses to create one that has either.
 3. Waits for the Cluster to be Ready, up to `readyTimeoutSeconds`. The wait is the **RTO** (the time from creating the Cluster).
-4. Reads the **RPO** from the restored data: `pg_last_xact_replay_timestamp()` on the promoted copy; if that is NULL, the
-   `last completed transaction was at log time` line PostgreSQL wrote at the end of recovery; with neither the run fails
-   (`reason=rpo_unknown`). RPO is `now - that timestamp`. It is an upper bound: a database with no write for hours reports that age.
+4. Reads the **RPO** from the restored data: the `last completed transaction was at log time` line PostgreSQL writes when WAL replay
+   ends. CloudNativePG replays the WAL in the recovery Job's pod and deletes that pod once the copy is up, so the script reads the line
+   from the Job's pod while the copy comes up. `pg_last_xact_replay_timestamp()` is tried first on the promoted copy, but the kind test
+   found it **NULL** there (the instance pod runs a fresh postgres after the Job), so the log line is the working source
+   (`rpo_source=log` in the `restore-check-info` line). With neither the run fails (`reason=rpo_unknown`, with diagnostics). RPO is
+   `now - that timestamp`. It is an upper bound: a database with no write for hours reports that age.
 5. Runs the read-only `counts` (a single SELECT each) in the copy through `psql` in its own container, and fails a run in which a count
    is below its `min`. With `live.enabled` it runs the same counts on the live database and fails unless the copy has no more rows than
    live and lags it by at most `toleranceRows`.
