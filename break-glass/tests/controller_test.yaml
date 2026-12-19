@@ -24,7 +24,48 @@ tests:
     documentSelector: {path: kind, value: ConfigMap}
     asserts:
       - equal: {path: "data[\"scopes.json\"]", value: '[{"clusterRole":"cluster-admin","name":"cluster-admin"},{"clusterRole":"view","name":"view"}]'}
-      - matchRegex: {path: "data[\"controller.sh\"]", pattern: "krateo:pam:"}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: "GROUP_PREFIX=\"\\$\\{GROUP_PREFIX:\\?"}
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: "GROUP_PREFIX=\"krateo"}
+
+  - it: passes the group prefix explicitly, default and overridden
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GROUP_PREFIX, value: "krateo:pam:"}}
+  - it: a configured prefix is the one passed
+    documentSelector: {path: kind, value: Deployment}
+    set: {certGroupPrefix: "krateo:pam:prod:"}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GROUP_PREFIX, value: "krateo:pam:prod:"}}
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: GROUP_PREFIX, value: "krateo:pam:"}}
+
+  - it: "a prefix that does not begin with krateo:pam: is refused by the schema"
+    set: {certGroupPrefix: "admins:"}
+    asserts:
+      - failedTemplate: {}
+
+  - it: a prefix with a space is refused by the schema
+    set: {certGroupPrefix: "krateo:pam:a b:"}
+    asserts:
+      - failedTemplate: {}
+
+  - it: "the group bound is <prefix><grant>:<uid> and the old shape appears nowhere"
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'grp="\$GROUP_PREFIX\$g:\$uid"'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'name="pam-\$1-\$2"'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'name:\$grp'}
+      # planted control: these are the old-shape spellings; none may be present
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: '"krateo:pam:"\+\$g'}
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'name:\("krateo'}
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'name="pam-\$g"'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'sweep_orphans'}
+
+  - it: ensure_binding stops when the stale-binding listing fails
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'names=\$\(list_bindings "\$kind" "\$ns" "\$LBL=\$g" 2>"\$err"\) \|\| \{ log "ERROR listing'}
+      # planted control: the unchecked form swallowed a failed read
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'for b in \$\(list_bindings'}
 
   - it: the image is never :latest
     set:

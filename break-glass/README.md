@@ -2,9 +2,9 @@
 
 Privileged access to the cluster API is presentable **only through the PAM gateway route**, and only while a **Grant** is active. A
 gateway (the "pam-hop" proxy, built and released separately) authenticates a person's gateway token and forwards to the Kubernetes API
-with a short-lived client certificate whose subject is `CN=krateo:pam:user:<username>`, `O=krateo:pam:<grant>`. authn issues that
+with a short-lived client certificate whose subject is `CN=krateo:pam:user:<username>`, `O=<certGroupPrefix><grant>:<uid>` (`certGroupPrefix` is a chart value, default `krateo:pam:`, and MUST equal the identity service's `pam.certGroupPrefix`, otherwise no certificate matches any binding and nobody gets access; change both together. `<uid>` is the Grant's `metadata.uid`, a lower-case UUID; a grant name is a DNS label and cannot contain `:`, so the last `:` field is always the uid). authn issues that
 certificate and writes it to Secret `pam-<grant>` (type `kubernetes.io/tls`) in `krateo-pam-credentials`. Everyday admin identities
-hold **no** privileged binding: the only thing that gives the group `krateo:pam:<grant>` any right is the binding this chart's
+hold **no** privileged binding: the only thing that gives the group `krateo:pam:<grant>:<uid>` any right is the binding this chart's
 controller creates while the grant is Active.
 
 > **Caveat: audit and session recording of the privileged-session hop.** In the gateway policies chart version that first ships the
@@ -16,7 +16,7 @@ controller creates while the grant is Active.
 This chart owns:
 
 1. the `Grant` CRD and the admission policy that decides who may request, approve, deny and revoke one;
-2. a controller that binds, for the grant's duration, the group `krateo:pam:<grant>` and nothing else, and removes the binding and the
+2. a controller that binds, for the grant's duration, the group `krateo:pam:<grant>:<uid>` and nothing else, and removes the binding and the
    Secret at expiry or revoke;
 3. the `krateo-pam-credentials` namespace and its RBAC;
 4. a policy on certificate signing requests.
@@ -94,16 +94,25 @@ Every pass it lists the grants and, for each, re-reads it live (`kubectl` goes t
 acts; every phase write carries the `resourceVersion` of that read, so a revoke that lands in between wins.
 
 - `Approved`: stamps `approvedAt`, `expiresAt = now + duration`, phase `Active`.
-- `Active` before `expiresAt`: ensures `ClusterRoleBinding` (or `RoleBinding`) `pam-<grant>` exists, labelled `breakglass.krateo.io/grant`,
-  owned by the grant, whose **only subject is Group `krateo:pam:<grant>`**; a binding that differs is replaced; a foreign object with
-  that name is left alone and reported.
-- `Active` at `expiresAt`, `Revoked`, `Denied`, `Expired`: deletes the binding and Secret `pam-<grant>` in `krateo-pam-credentials`
+- `Active` before `expiresAt`: ensures `ClusterRoleBinding` (or `RoleBinding`) `pam-<grant>-<uid>` exists, labelled `breakglass.krateo.io/grant` and
+  `breakglass.krateo.io/grant-uid`, owned by the grant, whose **only subject is Group `krateo:pam:<grant>:<uid>`**, with the uid read
+  from the live grant at activation; a binding that differs is replaced; a foreign object with that name is left alone and reported.
+  Any binding labelled with the same grant name under another uid is deleted first.
+- `Active` at `expiresAt`, `Revoked`, `Denied`, `Expired`: deletes every binding labelled with the grant's name and Secret `pam-<grant>` in `krateo-pam-credentials`
   (on every pass for the terminal phases, so a credential authn writes after a revoke is swept too), then `Expired`.
 
-The binding is named `pam-<grant>`, not the bare grant name, so a grant called `cluster-admin` can never collide with, or delete, the
+**Why the uid.** A certificate cannot be revoked; revocation is "the binding is gone". If the group were `krateo:pam:<grant>`, deleting a
+grant and creating another of the same name would bind the same group again, and a certificate copied from the first grant's Secret
+would work again until it expired. With the uid in the group, a re-created grant is a different group: the old certificate matches no
+binding. The binding name carries the uid too (`pam-<grant>-<uid>`), so a re-created grant never finds, inherits or collides with a
+stale binding of its predecessor. Cleanup does not need the grant object: every pass the controller also deletes any binding that
+carries the grant label whose grant is gone or has another uid (the ownerReference makes the garbage collector do the same; the sweep
+makes it independent of the collector's timing). The old group shape `krateo:pam:<grant>` is bound nowhere.
+
+The binding is named after the grant, not the bare grant name, so a grant called `cluster-admin` can never collide with, or delete, the
 built-in object of that name. A scope removed from values while a grant still uses it leaves that grant's binding unreachable by the
 controller: remove scopes only when no grant of that scope is active (the ownerReference still removes the binding if the grant is
-deleted).
+deleted, and the orphan sweep covers only scopes still declared).
 
 ## The credential namespace
 
@@ -125,7 +134,9 @@ that parses a CSR or an X.509 name, so a policy cannot see the subject. What is 
 approved, approval is an update of `certificatesigningrequests/approval`, and that request carries the signer. `krateo-break-glass-csr`
 therefore refuses that update for `kubernetes.io/kube-apiserver-client` unless the approver is authn's ServiceAccount (or a user in
 `csrApproverUsers`). No one else, `system:masters` included, can make the API server sign a client certificate, so no one else can mint
-a `krateo:pam:` identity. Consequence: authn is the only approver of `kube-apiserver-client` CSRs on the cluster; other signers
+a `krateo:pam:` identity. Neither can it check the shape of the group (`krateo:pam:<grant>:<uid>`) or that a Grant of that name has that
+uid and is Active: a CSR's subject is opaque to CEL, and a policy cannot read other objects. That check is the controller's: only the
+exact group of a live Grant is bound, so any other Organization matches no binding. Consequence: authn is the only approver of `kube-apiserver-client` CSRs on the cluster; other signers
 (kubelet, third party) are untouched.
 
 ## The admin page

@@ -42,6 +42,7 @@ spec:
             - {name: HOME, value: /tmp}
             - {name: INTERVAL, value: {{ .Values.controller.intervalSeconds | quote }}}
             - {name: CREDENTIALS_NS, value: {{ .Values.credentialsNamespace | quote }}}
+            - {name: GROUP_PREFIX, value: {{ .Values.certGroupPrefix | quote }}}
             - {name: SCOPES_FILE, value: /config/scopes.json}
           resources:
             {{- toYaml .Values.controller.resources | nindent 12 }}

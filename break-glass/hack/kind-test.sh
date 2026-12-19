@@ -12,7 +12,7 @@
 #   admin-b            groups admins + krateo:loa:2: the second person, step-up done
 #   admin-c            group admins: no step-up
 #   mallory            group harness: may WRITE grants by RBAC (a harness binding) but is not an admin: the policy must refuse her
-#   pam-user           the identity of a gateway-forwarded request: no group of its own; the test adds krateo:pam:<grant>
+#   pam-user           the identity of a gateway-forwarded request: no group of its own; the test adds krateo:pam:<grant>:<uid>
 #   root               group system:masters: bypasses RBAC, not admission
 set -uo pipefail
 : "${SCRATCH:?an empty scratch directory for the kubeconfig}"
@@ -28,7 +28,10 @@ B() { k --as=admin-b --as-group=admins --as-group=krateo:loa:2 "$@"; }
 C() { k --as=admin-c --as-group=admins "$@"; }
 M() { k --as=mallory --as-group=harness "$@"; }
 ROOT() { k --as=root --as-group=system:masters "$@"; }
-PAM() { local g=$1; shift; k --as=pam-user --as-group="krateo:pam:$g" "$@"; }
+gid() { k get grants "$1" -o jsonpath='{.metadata.uid}' 2>/dev/null; }
+grp() { echo "krateo:pam:$1:$(gid "$1")"; }   # the group of the LIVE grant: krateo:pam:<name>:<uid>
+PAMG() { local grp=$1; shift; k --as=pam-user --as-group="$grp" "$@"; }
+PAM() { local g=$1; shift; PAMG "$(grp "$g")" "$@"; }
 N=0 FAILS=0
 pass() { N=$((N+1)); echo "PASS  $*"; }
 fail() { N=$((N+1)); FAILS=$((FAILS+1)); echo "FAIL  $*"; }
@@ -66,7 +69,7 @@ until_refused() { local what=$1 needle=$2 out; shift 2
 waitFor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
 phase() { k get grants "$1" -o jsonpath='{.status.phase}' 2>/dev/null; }
 has_secret() { k -n "$CRED" get secrets -o name 2>/dev/null | grep -qx "secret/pam-$1"; }   # names only
-has_crb() { k get clusterrolebinding "pam-$1" >/dev/null 2>&1; }
+has_crb() { [ -n "$(k get clusterrolebinding -l "breakglass.krateo.io/grant=$1" -o name 2>/dev/null)" ]; }
 grant_yaml() { # name requester scope duration
 cat <<Y
 apiVersion: breakglass.krateo.io/v1alpha1
@@ -148,16 +151,19 @@ plant_secret $G1; has_secret $G1 && pass "a dummy Secret pam-$G1 is planted in $
 expect_ok "(c) a second admin WITH krateo:loa:2 (admin-b) approves $G1" status_patch B $G1 "$(approve_patch admin-b)"
 waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G1 -o jsonpath='{.status.phase}')\" = Active ]" && pass "(c) $G1 is Active" || { fail "(c) $G1 did not become Active"; logs; }
 ev "$(k get grants $G1 -o jsonpath='phase={.status.phase} approvedBy={.status.approvedBy} approvedAt={.status.approvedAt} expiresAt={.status.expiresAt}')"
-waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G1" || { fail "(c) no binding pam-$G1 appeared"; logs; }
-out=$(k get clusterrolebinding pam-$G1 -o json 2>&1)
+UID1=$(gid $G1)
+waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G1-$UID1" || { fail "(c) no binding pam-$G1-$UID1 appeared"; logs; }
+out=$(k get clusterrolebinding pam-$G1-$UID1 -o json 2>&1)
+case "$UID1" in ????????-????-????-????-????????????) pass "(c) the grant's uid is a lower-case UUID: $UID1";; *) fail "(c) uid shape: $UID1";; esac
 subj=$(jq -c '.subjects' <<<"$out" 2>/dev/null)
-[ "$subj" = '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:'$G1'"}]' ] && pass "(c) the binding's ONLY subject is Group krateo:pam:$G1" || fail "(c) subjects: $subj"
+[ "$subj" = '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:'$G1:$UID1'"}]' ] && pass "(c) the binding's ONLY subject is Group krateo:pam:$G1:$UID1" || fail "(c) subjects: $subj"
 ev "$(jq -c '{name:.metadata.name,roleRef,subjects}' <<<"$out")"
 # (d)
 out=$(PAM $G1 get nodes 2>&1); rc=$?
-[ $rc = 0 ] && pass "(d) pam-user presenting group krateo:pam:$G1 can read nodes" || fail "(d) $out"; ev "$out"
+[ $rc = 0 ] && pass "(d) pam-user presenting group krateo:pam:$G1:<uid> can read nodes" || fail "(d) $out"; ev "$out"
 out=$(k --as=pam-user get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "(d, planted control) the same request WITHOUT the group is forbidden"; ev "$out"; } || fail "(d, control) $out"
 out=$(k --as=pam-user --as-group=krateo:pam:other get nodes 2>&1); echo "$out" | grep -q Forbidden && pass "(d, control) another grant's group is forbidden" || fail "(d, control) $out"
+out=$(k --as=pam-user --as-group="krateo:pam:$G1" get nodes 2>&1); echo "$out" | grep -q Forbidden && pass "(d, control) the OLD group shape krateo:pam:$G1 (no uid) is forbidden" || fail "(d, control) old shape: $out"
 out=$(A get nodes 2>&1); echo "$out" | grep -q Forbidden && pass "admin-a, the requester, still holds nothing while $G1 is active" || fail "admin-a can read nodes: $out"
 # (e) expiry
 step "5. (e) Expiry"
@@ -175,17 +181,58 @@ A create -f <(grant_yaml $G2 admin-a cluster-admin 4m) >/dev/null 2>&1 || fail "
 B patch grants $G2 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G2"
 waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G2 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G2 is Active" || { fail "$G2 did not become Active"; logs; }
 plant_secret $G2
-waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G2" || { fail "no binding pam-$G2 appeared"; logs; }
+waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G2-$(gid $G2)" || { fail "no binding pam-$G2 appeared"; logs; }
 PAM $G2 get nodes >/dev/null 2>&1 && pass "(f) the elevated action works while $G2 is Active" || fail "(f) the elevated action does not work while Active"
 expect_refused "a revoker cannot record someone else as revokedBy" "revokedBy must be the revoker's own username" status_patch A $G2 '{"status":{"phase":"Revoked","revokedBy":"admin-b"}}'
 expect_refused "a non-admin cannot revoke" "revoking needs membership of the group admins" status_patch M $G2 '{"status":{"phase":"Revoked","revokedBy":"mallory"}}'
 expect_ok "(f) admin-a revokes $G2" status_patch A $G2 '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}'
-waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G2" && pass "(f) the binding pam-$G2 is gone" || { fail "(f) the binding pam-$G2 is still there"; logs; }
+waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G2-$(gid $G2)" && pass "(f) the binding pam-$G2 is gone" || { fail "(f) the binding pam-$G2 is still there"; logs; }
 waitFor 15 bash -c "! kubectl --kubeconfig $KC --context $CTX -n $CRED get secrets -o name | grep -qx secret/pam-$G2"; has_secret $G2 && fail "(f) Secret pam-$G2 is still there" || pass "(f) Secret pam-$G2 is gone"
 out=$(PAM $G2 get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "(f) the elevated action is forbidden again"; ev "$out"; } || fail "(f) $out"
 # A credential written AFTER the revoke (authn issuing late) is swept on the next pass.
 plant_secret $G2; waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX -n $CRED get secrets -o name | grep -qx secret/pam-$G2" && pass "a Secret written after the revoke is removed" || fail "a late Secret survived the revoke"
 ev "$(k get grants $G2 -o jsonpath='phase={.status.phase} revokedBy={.status.revokedBy}')"
+
+step "6b. A re-created grant is another group (the certificate of the first one is dead)"
+# G1 is Expired; its object, its uid and its group G1grp are what a copied certificate would present.
+G1grp="krateo:pam:$G1:$UID1"
+ROOT delete grants $G1 --wait=true >/dev/null 2>&1 && pass "grant $G1 deleted" || fail "could not delete $G1"
+# Plant a STALE binding of the old uid under the grant's label, as if the garbage collector had not run: the sweep must remove it.
+ROOT create clusterrolebinding pam-$G1-$UID1 --clusterrole=cluster-admin --group="$G1grp" >/dev/null 2>&1 || fail "could not plant the stale binding"
+ROOT label clusterrolebinding pam-$G1-$UID1 breakglass.krateo.io/grant=$G1 breakglass.krateo.io/grant-uid=$UID1 >/dev/null 2>&1
+waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G1-$UID1" && pass "the orphan binding of the deleted grant is removed (no grant object needed)" || { fail "orphan binding pam-$G1-$UID1 survived"; logs; }
+A create -f <(grant_yaml $G1 admin-a cluster-admin 2m) >/dev/null 2>&1 || fail "could not re-create $G1"
+B patch grants $G1 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve the re-created $G1"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G1 -o jsonpath='{.status.phase}')\" = Active ]" && pass "the re-created $G1 is Active" || { fail "the re-created $G1 did not become Active"; logs; }
+UID1B=$(gid $G1); G1bgrp="krateo:pam:$G1:$UID1B"
+[ -n "$UID1B" ] && [ "$UID1B" != "$UID1" ] && [ "$G1bgrp" != "$G1grp" ] && pass "the re-created grant has a new uid, so a different group (G1 != G2)" || fail "uid/group unchanged: $UID1 -> $UID1B"
+waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G1-$UID1B" || { fail "no binding pam-$G1-$UID1B"; logs; }
+out=$(PAMG "$G1bgrp" get nodes 2>&1); [ $? = 0 ] && pass "(control) the NEW group $G1bgrp can read nodes" || fail "(control) new group: $out"
+out=$(PAMG "$G1grp" get nodes 2>&1); echo "$out" | grep -q Forbidden && { pass "the OLD group of the first grant is DENIED, though the grant name is the same"; ev "$out"; } || fail "old group works: $out"
+out=$(k --as=pam-user --as-group="$G1grp" auth can-i get nodes 2>/dev/null); [ "$out" = no ] && pass "SubjectAccessReview for the old group: no" || fail "can-i old group: $out"
+out=$(k --as=pam-user --as-group="$G1bgrp" auth can-i get nodes 2>/dev/null); [ "$out" = yes ] && pass "(control) SubjectAccessReview for the new group: yes" || fail "can-i new group: $out"
+n=$(k get clusterrolebindings -o json | jq --arg g "$G1grp" '[.items[]|select(.subjects//[]|any(.name==$g))]|length')
+[ "$n" = 0 ] && pass "no binding names the old group any more" || fail "$n binding(s) still name the old group"
+n=$(k get clusterrolebindings -o json | jq '[.items[]|select(.subjects//[]|any(.name|test("^krateo:pam:[^:]+$")))]|length')
+[ "$n" = 0 ] && pass "no binding names the old shape krateo:pam:<name>" || fail "$n binding(s) use the old shape"
+ROOT delete grants $G1 --wait=true >/dev/null 2>&1; waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G1-$UID1B" && pass "deleting the grant while Active removes its binding" || fail "binding of the deleted active grant survived"
+
+step "6c. The group prefix is a chart value (certGroupPrefix)"
+G7=g7; PFX="krateo:pam:prod:"
+A create -f <(grant_yaml $G7 admin-a cluster-admin 4m) >/dev/null 2>&1 || fail "could not file $G7"
+B patch grants $G7 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G7"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G7 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G7 is Active" || { fail "$G7 did not become Active"; logs; }
+UID7=$(gid $G7); DEF="krateo:pam:$G7:$UID7"; PROD="${PFX}$G7:$UID7"
+waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G7-$UID7" || fail "no binding for $G7"
+PAMG "$DEF" get nodes >/dev/null 2>&1 && pass "(default prefix) $DEF can read nodes" || fail "default group does not work"
+install --set certGroupPrefix=$PFX && pass "helm upgrade with certGroupPrefix=$PFX" || fail "upgrade with a prefix"
+waitFor 40 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G7-$UID7 -o jsonpath='{.subjects[0].name}')\" = '$PROD' ]" && pass "the binding's subject is now $PROD" || { fail "subject did not change to $PROD"; logs; }
+PAMG "$PROD" get nodes >/dev/null 2>&1 && pass "the prefixed group $PROD can read nodes" || fail "prefixed group does not work"
+out=$(PAMG "$DEF" get nodes 2>&1); echo "$out" | grep -q Forbidden && pass "(control) the DEFAULT-prefix group is forbidden under the configured prefix" || fail "default group still works: $out"
+install && pass "helm upgrade back to the default prefix" || fail "upgrade back"
+waitFor 40 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G7-$UID7 -o jsonpath='{.subjects[0].name}')\" = '$DEF' ]" && pass "the binding is back on $DEF" || { fail "subject did not return"; logs; }
+out=$(PAMG "$PROD" get nodes 2>&1); echo "$out" | grep -q Forbidden && pass "(control) the prefixed group is forbidden again" || fail "prefixed group still works: $out"
+A patch grants $G7 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
 
 step "7. Deny"
 G3=g3; A create -f <(grant_yaml $G3 admin-a view 1m) >/dev/null 2>&1
@@ -248,7 +295,7 @@ metadata: {name: $1}
 spec: {request: $(mkcsr "$2"), signerName: $3, usages: [client auth], expirationSeconds: 600}
 Y
 }
-csr pam-evil "/CN=krateo:pam:user:mallory/O=krateo:pam:g1" kubernetes.io/kube-apiserver-client && pass "a CSR with subject CN=krateo:pam:user:mallory O=krateo:pam:g1 exists (creating it is not what is refused)" || fail "could not create the CSR"
+csr pam-evil "/CN=krateo:pam:user:mallory/O=krateo:pam:g1:00000000-0000-0000-0000-000000000000" kubernetes.io/kube-apiserver-client && pass "a CSR with subject CN=krateo:pam:user:mallory O=krateo:pam:g1:<uid> exists (creating it is not what is refused)" || fail "could not create the CSR"
 expect_refused "(g) approval of the krateo:pam: CSR by a non-authn requester (even system:masters) is refused" "approved by authn only" ROOT certificate approve pam-evil
 csr plain "/CN=ordinary" kubernetes.io/kube-apiserver-client
 expect_refused "(g, consequence) any kube-apiserver-client approval by non-authn is refused, the subject is not what is checked" "approved by authn only" ROOT certificate approve plain
