@@ -113,3 +113,169 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "verifyRequest.id needs childKrateo.serviceDesk.conversation and childKrateo.serviceDesk.reply"
+
+  # History (zendesk-kog >= 0.5.0): read-only, independent of conversation and reply.
+  - it: "history only: no conversation or reply key, no Job"
+    set:
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.9.0"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n    restDefinitions:\n      history:\n        enabled: true\n  zendesk-organisations:'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'oauthClientId: "krateo-acme-public"\n      history: true\n  service-desk-page:'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "conversation|reply"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "zendesk-verify|zendeskrequesthistor"
+
+  - it: "history off, conversation on (control): no history key anywhere"
+    set:
+      childKrateo.serviceDesk.conversation: true
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "conversation: true"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "history"
+
+  - it: "all three kinds, next to the queue field, in a fixed order"
+    set:
+      childKrateo.serviceDesk.conversation: true
+      childKrateo.serviceDesk.reply: true
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.9.0"
+      childKrateo.serviceDesk.platform.queueFieldId: 32426575559324
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'fieldId: 32426575559324\n      conversation:\n        enabled: true\n      reply:\n        enabled: true\n      history:\n        enabled: true\n  zendesk-organisations:'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'conversation: true\n      reply: true\n      history: true\n  service-desk-page:'
+
+  - it: "history does nothing while the desk is off (control: conversation is ignored the same way)"
+    set:
+      childKrateo.serviceDesk.enabled: false
+      childKrateo.serviceDesk.history: true
+      childKrateo.serviceDesk.conversation: true
+    profile:
+      childKrateo.installer.version: "0.9.0"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?i)zendesk|conversation|history: true|history:\\n        enabled"
+
+  - it: "the Job without history is unchanged (control), with history it also reads the history kind and still mounts no Secret"
+    set:
+      childKrateo.serviceDesk.conversation: true
+      childKrateo.serviceDesk.reply: true
+      childKrateo.serviceDesk.verifyRequest.id: "4242"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "name: zendesk-verify-4242"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "history|histories"
+
+  - it: "the Job with history on reads the history kind read-only and holds no Secret"
+    set:
+      childKrateo.serviceDesk.conversation: true
+      childKrateo.serviceDesk.reply: true
+      childKrateo.serviceDesk.history: true
+      childKrateo.serviceDesk.verifyRequest.id: "4242"
+    profile:
+      childKrateo.installer.version: "0.9.0"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: 'resources: \["zendeskrequests", "zendeskrequestconversationconfigurations", "zendeskrequestreplyconfigurations", "zendeskrequesthistoryconfigurations"\]\n    verbs: \["get", "list"\]'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: 'resources: \["zendeskrequesthistories"\]'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: 'PASS history read: status and created time present|history read: status and created time present'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.manifests
+          pattern: "secretKeyRef|secretName|kind: Secret|resources: \\[\"secrets\"\\]|bearer|access_token|refresh_token"
+
+  - it: "history on with a child installer far below the floor is refused at render"
+    set:
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.3.855"
+    asserts:
+      - failedTemplate:
+          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= .* It is 0.3.855"
+
+  - it: "history on with a child installer far above the floor renders"
+    set:
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.9.0"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'history:\n        enabled: true'
+
+  - it: "control: history off with the low installer version still renders, with no history key"
+    set:
+      childKrateo.serviceDesk.conversation: true
+    profile:
+      childKrateo.installer.version: "0.3.855"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "conversation: true"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "history: true|history:\\n        enabled"
+
+  - it: "history on with the desk off and the low installer version is ignored, not refused (same as conversation)"
+    set:
+      childKrateo.serviceDesk.enabled: false
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.3.855"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?i)zendesk"
+
+  - it: "boundary: the installer just below the floor is refused"
+    set:
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.3.874"
+    asserts:
+      - failedTemplate:
+          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= 0.3.875 .* It is 0.3.874"
+
+  - it: "boundary: the floor itself is accepted"
+    set:
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.3.875"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'history:\n        enabled: true'

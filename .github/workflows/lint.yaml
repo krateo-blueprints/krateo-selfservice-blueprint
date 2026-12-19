@@ -42,8 +42,11 @@ jobs:
 
   # The release image gate, at pull-request time. release-oci runs this same reusable workflow (chart-images.yaml,
   # same SHA) just before it publishes, so a chart that cannot render with its default values, or that references an
-  # image that does not exist, used to be found only after the tag was pushed. chart_version is the latest release
-  # tag: a chart here derives some image tags from .Chart.Version (the sandbox runner), and the image of the version
+  # image that does not exist, used to be found only after the tag was pushed. chart_version is the newest version that is
+  # actually PUBLISHED, not the newest tag: a tag whose release workflow refused (an unassembled changelog, say) publishes
+  # nothing and stays a tag forever, and probing it fails this gate for every pull request. .github/scripts/latest-published.py
+  # walks the newest ten semver tags and takes the first with both its chart and its sandbox runner image in ghcr
+  # (anonymous HEAD), logging each skipped tag, and fails loudly when none qualifies. A chart here derives some image tags from .Chart.Version (the sandbox runner), and the image of the version
   # under development is built by the release itself, so only an already released version can be probed in a pull request.
   latest-release:
     runs-on: ubuntu-latest
@@ -52,15 +55,18 @@ jobs:
     outputs:
       version: ${{ steps.latest.outputs.version }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: latest
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          v="$(gh api "repos/${REPO}/tags" --paginate --jq '.[].name' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
-          [ -n "$v" ] || { echo "::error::no release tag found"; exit 1; }
-          echo "latest release tag: $v"
+          python3 -I .github/scripts/latest-published.py --self-test
+          gh api "repos/${REPO}/tags" --paginate --jq '.[].name' > "${RUNNER_TEMP}/tags.txt"
+          v="$(python3 -I .github/scripts/latest-published.py "${RUNNER_TEMP}/tags.txt")"
+          echo "latest published release: $v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
   chart-images:
