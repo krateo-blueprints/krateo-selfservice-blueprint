@@ -305,20 +305,7 @@ expect_ok "(g, scope) approval for another signer is not touched" ROOT certifica
 expect_ok "(g, control) authn's ServiceAccount approves the krateo:pam: CSR" k --as="$(sa $REL_NS authn)" --as-group=system:masters certificate approve pam-evil
 ev "$(ROOT get csr pam-evil -o jsonpath='conditions={.status.conditions[*].type}')"
 
-step "10. Planted control: remove the self-approval rule and the test must fail"
-G4=g4; A create -f <(grant_yaml $G4 admin-a view 60s) >/dev/null 2>&1
-k get validatingadmissionpolicy krateo-break-glass-grants -o json \
-  | jq '.spec.validations |= map(select(.message != "a requester can never approve their own grant")) | del(.metadata.managedFields)' | k replace -f - >/dev/null 2>&1 && pass "the self-approval rule is removed from the live policy" || fail "could not remove the rule"
-adm=no; for _ in $(seq 1 60); do
-  out=$(k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G4 --subresource=status --type=merge -p "$(approve_patch admin-a)" 2>&1) && { adm=yes; break; }; sleep 2; done
-[ $adm = yes ] && { pass "(control) without the rule the requester's self-approval is ADMITTED, so assertion (a) has teeth"; ev "$out"; } || fail "(control) self-approval was still refused with the rule removed: $out"
-A patch grants $G4 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1
-# helm does not repair drift inside an unchanged manifest, so the policy is re-applied from the chart's own render.
-h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -s templates/grant-policy.yaml | k replace -f - >/dev/null 2>&1 && pass "the policy is re-applied from the chart's render, restoring the rule" || fail "re-apply"
-G5=g5; A create -f <(grant_yaml $G5 admin-a view 60s) >/dev/null 2>&1
-until_refused "the restored self-approval rule" "a requester can never approve their own grant" \
-  k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G5 --subresource=status --type=merge -p "$(approve_patch admin-a)"
-step "10b. The controller's binding writes are limited to its own (krateo-break-glass-bindings)"
+step "9b. The controller's binding writes are limited to its own (krateo-break-glass-bindings)"
 CTRL() { k --as="$(sa $REL_NS break-glass-controller)" "$@"; }
 LBL_OK='{"breakglass.krateo.io/grant":"probe","breakglass.krateo.io/grant-uid":"u1"}'
 bind_yaml() { # <name> <roleKind> <roleName> <subjects json> [labels json]: a ClusterRoleBinding; the controller's own shape with the defaults
@@ -330,8 +317,9 @@ Y
 GOODSUBJ='[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:u1"}]'
 k get validatingadmissionpolicy krateo-break-glass-bindings >/dev/null 2>&1 && pass "the binding policy is installed" || fail "the binding policy is not installed"
 # A ClusterRole with no rules: bindable by anyone, so the refusal below is the policy's and not RBAC's escalation check.
-k create clusterrole empty-probe >/dev/null 2>&1 || true
-until_refused "the binding policy" "the break-glass controller may bind only the roles" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole empty-probe "$GOODSUBJ")
+printf '%s\n' '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"empty-probe"},"rules":[]}' | k apply -f - >/dev/null 2>&1 || fail "could not create the empty ClusterRole"
+bind_yaml pam-probe-u1 ClusterRole empty-probe "$GOODSUBJ" > "$S/bind-outside.yaml"
+until_refused "the binding policy" "the break-glass controller may bind only the roles" CTRL create --dry-run=server -f "$S/bind-outside.yaml"
 # Create and delete straight away: the controller's own orphan sweep would remove a binding whose grant does not exist within one pass.
 create_then_delete() { local out
   for _ in 1 2 3; do
@@ -346,7 +334,7 @@ k get clusterrolebinding throwaway-probe >/dev/null 2>&1 && pass "(b) the throwa
 expect_refused "(b) the controller cannot delete a cluster-admin binding" "may delete only a binding it made" CTRL delete clusterrolebinding cluster-admin --dry-run=server
 ROOT label clusterrolebinding throwaway-probe breakglass.krateo.io/grant=probe >/dev/null 2>&1
 expect_refused "(b) a grant label alone is not enough: the name must start with pam-" "may delete only a binding it made" CTRL delete clusterrolebinding throwaway-probe
-expect_refused "(b) a roleRef outside the declared scopes is refused" "may bind only the roles" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole empty-probe "$GOODSUBJ")
+expect_refused "(b) a roleRef outside the declared scopes is refused" "may bind only the roles" CTRL create --dry-run=server -f "$S/bind-outside.yaml"
 expect_refused "(b) a second subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:u1"},{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"extra"}]')
 expect_refused "(b) a group that does not match the labels is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:other"}]')
 expect_refused "(b) a User subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"krateo:pam:probe:u1"}]')
@@ -358,7 +346,7 @@ expect_ok "(c) the same identity deletes a ClusterRoleBinding that is not pam-* 
 expect_ok "(c) and deletes the throwaway the controller was refused" ROOT delete clusterrolebinding throwaway-probe
 k delete clusterrole empty-probe >/dev/null 2>&1
 
-step "10c. Admin groups are a list: both spellings of a group are accepted"
+step "9c. Admin groups are a list: both spellings of a group are accepted"
 install --set 'adminGroups={admins,/admins}' && pass "helm upgrade with adminGroups=[admins, /admins]" || fail "upgrade with two admin groups"
 admin_d() { k --as=admin-d --as-group=/admins "$@"; }
 until_refused "the grant policy under two admin groups" "spec.requester must be the authenticated user" A create --dry-run=server -f "$S/probe.yaml"
@@ -366,8 +354,22 @@ expect_ok "a member of the full-path group files a grant (dry run)" admin_d crea
 expect_ok "(control) a member of the bare group still files one" A create --dry-run=server -f <(grant_yaml probe-a admin-a view 1m)
 expect_refused "(control) a member of neither is refused by the policy" "only a member of one of the groups admins, /admins" M create --dry-run=server -f <(grant_yaml probe-m mallory view 1m)
 install && pass "helm upgrade back to the default admin group" || fail "upgrade back"
-until_refused "the single-group wording" "only a member of the group admins" M create --dry-run=server -f <(grant_yaml probe-m mallory view 1m)
+grant_yaml probe-m mallory view 1m > "$S/probe-m.yaml"
+until_refused "the single-group wording" "only a member of the group admins" M create --dry-run=server -f "$S/probe-m.yaml"
 
+step "10. Planted control: remove the self-approval rule and the test must fail"
+G4=g4; A create -f <(grant_yaml $G4 admin-a view 60s) >/dev/null 2>&1
+k get validatingadmissionpolicy krateo-break-glass-grants -o json \
+  | jq '.spec.validations |= map(select(.message != "a requester can never approve their own grant")) | del(.metadata.managedFields)' | k replace -f - >/dev/null 2>&1 && pass "the self-approval rule is removed from the live policy" || fail "could not remove the rule"
+adm=no; for _ in $(seq 1 60); do
+  out=$(k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G4 --subresource=status --type=merge -p "$(approve_patch admin-a)" 2>&1) && { adm=yes; break; }; sleep 2; done
+[ $adm = yes ] && { pass "(control) without the rule the requester's self-approval is ADMITTED, so assertion (a) has teeth"; ev "$out"; } || fail "(control) self-approval was still refused with the rule removed: $out"
+A patch grants $G4 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1
+# helm does not repair drift inside an unchanged manifest, so the policy is re-applied from the chart's own render.
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -s templates/grant-policy.yaml | k replace -f - >/dev/null 2>&1 && pass "the policy is re-applied from the chart's render, restoring the rule" || fail "re-apply"
+G5=g5; A create -f <(grant_yaml $G5 admin-a view 60s) >/dev/null 2>&1
+until_refused "the restored self-approval rule" "a requester can never approve their own grant" \
+  k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G5 --subresource=status --type=merge -p "$(approve_patch admin-a)"
 step "11. The admin page: who can read it, and what its request form writes"
 # The portal's widget kinds and snowplow's RESTAction kind are stand-in CRDs here (the real ones belong to the frontend and snowplow);
 # what is real is this chart's Role and RoleBinding, and the API server's own answers to impersonated people.
