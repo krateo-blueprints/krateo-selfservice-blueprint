@@ -6,7 +6,7 @@ s3Reader:
     store: {kind: ClusterSecretStore, name: example-store}
     remoteKeys: {accessKeyId: example-reader-access-id, secretAccessKey: example-reader-secret}
 inventory:
-  image: ghcr.io/example/backup-copier:1.2.3@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  image: ghcr.io/example/backup-copier:VERSION@sha256:0000000000000000000000000000000000000000000000000000000000000000
 sets:
   keycloak:
     enabled: true

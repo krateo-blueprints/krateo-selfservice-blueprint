@@ -77,7 +77,7 @@ tests:
     asserts:
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].name", value: inventory}
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].args", value: [inventory]}
-      - matchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", pattern: "^ghcr.io/example/backup-copier:1.2.3@sha256:[0-9a-f]{64}$"}
+      - matchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", pattern: "^ghcr.io/example/backup-copier:VERSION@sha256:[0-9a-f]{64}$"}
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem", value: true}
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.allowPrivilegeEscalation", value: false}
       - contains:

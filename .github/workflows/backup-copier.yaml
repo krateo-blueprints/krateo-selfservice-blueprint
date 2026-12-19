@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           # The Go test is the authority (it parses the package); this is the same rule as a second, independent line of defence.
-          if grep -nE 'Destination|internal/copier|\.Put\(|PutObject|\.Delete\(|\.Remove\(|RemoveObject|\.Stat\(' $(ls internal/inventory/*.go | grep -v _test.go); then
+          if grep -nE 'Destination|internal/copier|\.Put\(|PutObject|\.Delete\(|\.Remove\(|RemoveObject|\.Stat\(' $(ls internal/inventory/*.go | grep -v _test.go) | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
             echo "::error::the inventory path touches a Destination, the copier, or a write/delete call"; exit 1
           fi
           go test -count=1 -run 'TestTheInventoryPathCanNotWrite|TestTheGuardCatchesAWrite' ./internal/inventory

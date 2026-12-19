@@ -117,12 +117,13 @@ scratch_left() { # what is left of any copy in the scratch namespace
 step "kind cluster $NAME"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --image "$NODE_IMAGE" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
 
-step "the backup-copier image (its read-only `inventory` subcommand), built from this working tree, loaded into the cluster"
+step "the backup-copier image (its read-only inventory subcommand), built from this working tree, loaded into the cluster"
 docker build -q -t backup-copier:rc-e2e "$REPO/backup-copier" > "$S/build.log" 2>&1 || { tail -20 "$S/build.log"; fail "docker build of the backup-copier image"; exit 1; }
 kind load docker-image backup-copier:rc-e2e --name "$NAME" > "$S/load.log" 2>&1 || { tail -5 "$S/load.log"; fail "kind load"; exit 1; }
-# kind imports with --digests, so the node knows the image by digest too: the chart insists on tag@digest, as a real install does.
-INV_DIGEST=$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls -q | sed -n 's#^docker.io/library/backup-copier@##p' | head -1)
-[[ "$INV_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { ev "$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls -q | grep backup-copier)"; fail "the node has no digest for the backup-copier image"; exit 1; }
+# The node knows the loaded image by name and tag, and lists its manifest digest: the chart insists on tag@digest, as a real install does,
+# and the node resolves a digest reference to the image it already has.
+INV_DIGEST=$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls | awk '$1 == "docker.io/library/backup-copier:rc-e2e" {print $3}' | head -1)
+[[ "$INV_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { ev "$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls | grep backup-copier)"; fail "the node has no digest for the backup-copier image"; exit 1; }
 INV_IMAGE="docker.io/library/backup-copier:rc-e2e@$INV_DIGEST"
 pass "the backup-copier image is in the node as $INV_IMAGE"
 

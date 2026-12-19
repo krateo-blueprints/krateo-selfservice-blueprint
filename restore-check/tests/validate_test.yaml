@@ -30,7 +30,7 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "inventory.image is required"}
   - it: refuses an inventory image that is not pinned by digest
-    set: {inventory: {image: "ghcr.io/example/backup-copier:1.2.3"}}
+    set: {inventory: {image: "ghcr.io/example/backup-copier:VERSION"}}
     asserts:
       - failedTemplate: {}
   - it: refuses a private CA, which the inventory step does not take yet
