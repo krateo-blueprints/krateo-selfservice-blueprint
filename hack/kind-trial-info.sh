@@ -13,7 +13,7 @@
 # changes and is the negative control: it MUST restart. Output lines: STEP/PASS, GAP (measured seconds), STATE (the numbers compared).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 # The PREVIOUS chart is a FIXED commit, never the base of the pull request: once the trial facts moved out of the vcluster config (#166), main IS
 # the new chart, so a base-relative "previous chart" can no longer write the init-manifest tenant-trial ConfigMap and STEP 1's control could never hold.
 # b1db46bf is the parent of the commit that moved them (e20fff56), the last chart that still wrote tenant-trial into the init manifests. Pinned by
@@ -118,7 +118,7 @@ metadata: {name: probe}
 spec:
   containers:
     - name: kubectl
-      image: mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+      image: mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
       command: [sleep, "7200"]
       volumeMounts: [{name: kc, mountPath: /kc, readOnly: true}]
   volumes:

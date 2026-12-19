@@ -10,7 +10,7 @@
 # VolumeSnapshotClass: ConfigMap selfservice-platform, key etcd-snapshot-class. Platform-owned: a CR that
 # sets it is refused.
 etcdSnapshots:
-  image: docker.io/alpine/k8s:1.36.5
+  image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
   # How many ready snapshots are kept; a failed night never removes an older one.
   keep: 7
   # The job runs on this cron schedule (UTC); empty = every hour, at a minute that depends on the child's
@@ -356,7 +356,7 @@ childKrateo:
     # Image of the CronJob that restarts kagent-controller when an Agent is stuck on a reference that now
     # exists (kagent-dev/kagent#2599). bash + kubectl + jq, non-root, pinned; never :latest.
     kagentSettle:
-      image: docker.io/alpine/k8s:1.36.5
+      image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
   # Forward the child's metrics to the parent's telemetry gateway. OFF by default; with it off the
   # rendered output is unchanged. PLATFORM-OWNED: a CR that sets it is refused at admission, and on a
   # platform the only switch is the selfservice-platform key telemetry-gateway. On, the platform key

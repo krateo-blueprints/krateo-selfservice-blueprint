@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 60
     env:
       FIXTURE_SHA: 3faa7ecd0200c7bc560b4868ec72d347bfb430e6
-      CLICKHOUSE_IMAGE: mirror.gcr.io/clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce
+      CLICKHOUSE_IMAGE: mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11@sha256:4f474ff215a7c996cc6d780ec13d371fac5ebbd72a3109c20a355256cb685699
       # A local repository name: the image is loaded into kind, never pulled or pushed.
       RUNNER_REPO: bpsbx-runner-real
     steps:

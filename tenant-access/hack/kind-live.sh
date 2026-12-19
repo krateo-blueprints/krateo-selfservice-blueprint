@@ -43,7 +43,7 @@ Y
 for t in tenant-a tenant-b; do
   K create namespace "$t" >/dev/null
   K -n "$t" create rolebinding krateo-tenant-reader --clusterrole krateo-role-tenant-reader --user "$t" >/dev/null
-  K -n "$t" run probe --image=registry.k8s.io/pause:3.9 --restart=Never >/dev/null
+  K -n "$t" run probe --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --restart=Never >/dev/null
 done
 
 # the aggregation controller needs a moment to fold the rules in
