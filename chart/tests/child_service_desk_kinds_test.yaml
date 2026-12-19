@@ -218,10 +218,10 @@ tests:
     set:
       childKrateo.serviceDesk.history: true
     profile:
-      childKrateo.installer.version: "0.3.800"
+      childKrateo.installer.version: "0.3.855"
     asserts:
       - failedTemplate:
-          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= .* It is 0.3.800"
+          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= .* It is 0.3.855"
 
   - it: "history on with a child installer far above the floor renders"
     set:
@@ -238,7 +238,7 @@ tests:
     set:
       childKrateo.serviceDesk.conversation: true
     profile:
-      childKrateo.installer.version: "0.3.800"
+      childKrateo.installer.version: "0.3.855"
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
@@ -253,7 +253,7 @@ tests:
       childKrateo.serviceDesk.enabled: false
       childKrateo.serviceDesk.history: true
     profile:
-      childKrateo.installer.version: "0.3.800"
+      childKrateo.installer.version: "0.3.855"
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - notMatchRegex:
