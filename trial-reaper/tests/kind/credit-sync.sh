@@ -11,11 +11,11 @@
 #   2. a change of llm-credit-state updates the copies (suspended, monthly_limit with suspendedUntil), a removed key becomes metered=false/active;
 #   3. the selfservice chart's vcluster `sync` section, rendered by helm against this cluster (lookup), has the static fromHost.configMaps
 #      mapping and its hash is IDENTICAL before and after every change of llm-credit-state.
-# Needs kind, kubectl, helm, docker, python3 with PyYAML on PATH. Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.36.4, pinned by digest).
+# Needs kind, kubectl, helm, docker, python3 with PyYAML on PATH. Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5, pinned by digest).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 root="$(cd "$here/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 kyverno_chart=3.9.2
 cluster="credit-sync-e2e-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"

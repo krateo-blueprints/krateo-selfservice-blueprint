@@ -3,10 +3,10 @@
 # the platform runs (chart 3.9.2 = v1.19.2). Run by .github/workflows/trial-reaper-relogin.yaml; locally inside one heavy slot.
 # The cluster's life is inside this script (create, test, delete by exact name, trap); it writes only its own kubeconfig,
 # every kubectl/helm call names it, and it never reads a Secret's content (the Secrets it creates are empty).
-# Needs kind, kubectl, helm and docker on PATH. Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.36.4, pinned by digest).
+# Needs kind, kubectl, helm and docker on PATH. Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5, pinned by digest).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 kyverno_chart=3.9.2
 cluster="relogin-e2e-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"

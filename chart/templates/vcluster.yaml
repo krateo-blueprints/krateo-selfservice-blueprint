@@ -767,7 +767,7 @@ metadata:
 {{- end -}}
 {{/* Service desk verification Job (childKrateo.serviceDesk.verifyRequest.id), applied INSIDE the child. */}}
 {{- if and $sd.enabled $sdVerifyId -}}
-{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.serviceDeskVerify" (list $childNs $sdNs $sdName $sdVerifyId (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.36.5") $sdHist)) -}}
+{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.serviceDeskVerify" (list $childNs $sdNs $sdName $sdVerifyId (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887") $sdHist)) -}}
 {{- end -}}
 {{/* The child-side LLM broker key is NOT seeded here: the raw per-tenant key is synced from the tenant's host
      Secret $keyHostSecret (sync.fromHost.secrets.mappings.byName, below), so it never enters the Vcluster
@@ -775,7 +775,7 @@ metadata:
 {{- if $coreAgents -}}
 {{-   $settle := $agents.kagentSettle | default dict -}}
 {{-   if ne (toString $settle.enabled) "false" -}}
-{{-     $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.kagentSettle" (list $childNs ($settle.image | default "docker.io/alpine/k8s:1.36.5"))) -}}
+{{-     $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.kagentSettle" (list $childNs ($settle.image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887"))) -}}
 {{-   end -}}
 {{- end -}}
 {{/* Telemetry gateway, DNS side: a CoreDNS server block in the child's own CoreDNS. The vcluster

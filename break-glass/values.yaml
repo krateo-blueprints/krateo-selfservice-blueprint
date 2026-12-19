@@ -53,7 +53,7 @@ csrApproverUsers: []
 # The controller (one replica; a reconcile loop over live reads, like trial-reaper). Any image with bash, kubectl and jq that runs
 # as non-root on a read-only root filesystem. Pinned, never :latest.
 controller:
-  image: docker.io/alpine/k8s:1.36.5
+  image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
   intervalSeconds: 15
   resources:
     requests: {cpu: 10m, memory: 32Mi}

@@ -16,14 +16,14 @@
 #            at probe 2.0.0 within RECOVER_MINUTES, and `helm history` must show the rollback and the second upgrade. If it stays
 #            pending-upgrade (or failed), the script prints the evidence and fails: that is the finding, not something to paper over.
 set -euo pipefail
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 vc_version="${VCLUSTER_CHART_VERSION:-0.36.0}"
 hook_seconds="${HOOK_SECONDS:-60}"
 recover_minutes="${RECOVER_MINUTES:-12}"
 only="${SCENARIOS:-control kill}"
 cluster="vchk-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"
-busybox="mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
-tools="mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00"
+busybox="mirror.gcr.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
+tools="mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887"
 repo_url="http://charts.charts.svc.cluster.local:8080"
 cns=krateo-system; rel=probe
 cleanup() { kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 2>&1 || true; rm -rf "$work"; }
