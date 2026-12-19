@@ -44,4 +44,12 @@ git_ add -A && git_ commit -q -m "fragments on main"; base="$(git -C "$r" rev-pa
 printf '# Changelog\n\n## Unreleased\n\n## 3.0.0\n\n- two\n\n## 1.0.0\n\n- old entry\n' > "$r/CHANGELOG.md"; rm -f "$r"/changelog.d/f-*.md; try "hand-written version heading" fail
 ( cd "$r" && bash hack/changelog-assemble.sh 3.0.0 > /dev/null && printf '\n## 3.0.1\n\n- x\n' >> CHANGELOG.md ); try "assembly plus a second version heading" fail
 
+# A CHANGELOG.md far larger than a pipe buffer, Unreleased first: the Unreleased reader must consume all of `git show`
+# (an early exit from it made git die of SIGPIPE under pipefail on Linux, where the pipe holds 64 KB).
+{ printf '# Changelog\n\n## Unreleased\n\n'; for v in $(seq 1 3000); do printf '## 1.%d.0\n\n- entry number %d, padded so that this file passes 200 KB by a wide margin\n\n' "$v" "$v"; done; } > "$r/CHANGELOG.md"
+[ "$(wc -c < "$r/CHANGELOG.md")" -gt 200000 ] || { echo "FAIL the big CHANGELOG.md is under 200 KB"; bad=$((bad+1)); }
+git_ add -A && git_ commit -q -m "big changelog on main"; base="$(git -C "$r" rev-parse HEAD)"
+add_frag my-change '- a new bullet\n'; try "a CHANGELOG.md over 200 KB, a new fragment" pass
+sed 's/^## Unreleased$/## Unreleased\n\n- sneaked in/' "$r/CHANGELOG.md" > "$tmp/big" && cp "$tmp/big" "$r/CHANGELOG.md"; try "a CHANGELOG.md over 200 KB, a bullet added to Unreleased" fail
+
 echo "$((n-bad))/$n passed"; [ $bad = 0 ]
