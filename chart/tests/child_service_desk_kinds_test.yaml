@@ -259,3 +259,23 @@ tests:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "(?i)zendesk"
+
+  - it: "boundary: the installer just below the floor is refused"
+    set:
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.3.874"
+    asserts:
+      - failedTemplate:
+          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= 0.3.875 .* It is 0.3.874"
+
+  - it: "boundary: the floor itself is accepted"
+    set:
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.3.875"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'history:\n        enabled: true'

@@ -229,9 +229,9 @@ GONE under vcluster's syncer.
 {{-   $sdConv := eq (toString $sd.conversation) "true" -}}
 {{-   $sdReply := eq (toString $sd.reply) "true" -}}
 {{-   $sdHist = eq (toString $sd.history) "true" -}}
-{{/* Version floor for the history kind. PLACEHOLDER, not a real tag: the real number is the first installer tag that pins both
-     service desk charts (zendesk-kog and zendesk-organisations) at 0.5.0. Replace before this is marked ready. */}}
-{{-   $minInstallerDeskHistory := "0.3.999" -}}
+{{/* Version floor for the history kind: the first child installer release that pins both service desk charts
+     (zendesk-kog and zendesk-organisations) at 0.5.0. */}}
+{{-   $minInstallerDeskHistory := "0.3.875" -}}
 {{-   if and $sdHist (semverCompare (printf "<%s" $minInstallerDeskHistory) $ck.installer.version) -}}
 {{-     fail (printf "childKrateo.serviceDesk.history needs childKrateo.installer.version >= %s (the first child installer that pins zendesk-kog and zendesk-organisations 0.5.0; on an older one the organisation chart refuses the history key and the child's install fails). It is %s." $minInstallerDeskHistory $ck.installer.version) -}}
 {{-   end -}}
