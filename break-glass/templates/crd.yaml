@@ -2,7 +2,7 @@
 Grant: cluster-scoped. What it asks for (a ClusterRole or a namespaced Role) is cluster-wide in effect, the group the controller binds is
 cluster-wide, and the person is a cluster identity; there is no tenant namespace it could belong to.
 
-What the schema enforces on its own: a DNS-1123 label name of at most 63 characters (it names the group krateo:pam:<grant>:<uid>, the binding
+What the schema enforces on its own: a DNS-1123 label name of at most 63 characters (it names the group <certGroupPrefix><grant>:<uid>, the binding
 pam-<grant>-<uid> and the Secret pam-<grant>), a reason with a non-blank character, the scope enum (the scopes declared in values), a duration of h, m and s of
 at least {{ ternary "10s (the test-only override is ON)" "1m" .Values.testing.allowShortDurations }} and at most 4h, and that spec never changes after create. Status is a SUBRESOURCE: a
 write to the main resource can never touch it. WHO may write which status transition is the admission policy's (grant-policy.yaml).

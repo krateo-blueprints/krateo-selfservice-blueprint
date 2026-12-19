@@ -4,14 +4,14 @@
 #   (none)    stamp phase Requested
 #   Approved  activate: approvedAt = now, expiresAt = now + spec.duration, phase Active
 #   Active    before expiresAt: ensure ONE binding exists, named pam-<grant>-<uid>, whose only subject is the Group
-#             krateo:pam:<grant>:<uid> (<uid> = the live Grant's metadata.uid, so a re-created Grant of the same name is a new group);
+#             <GROUP_PREFIX><grant>:<uid> (<uid> = the live Grant's metadata.uid, so a re-created Grant of the same name is a new group);
 #             at or after expiresAt: delete the binding and the gateway's Secret pam-<grant>, then phase Expired
 #   Revoked, Denied, Expired   delete the binding(s) and the Secret, every pass (an idempotent sweep: a credential written by authn
 #             after the revoke is removed on the next pass)
 # Every pass also sweeps ORPHANS: a binding carrying the grant label whose grant is gone, or whose uid is not the live grant's, is deleted.
 # Every decision is made on a GET issued just before it; every phase write carries the resourceVersion that GET returned, so a
 # revoke that lands in between wins and the write is refused.
-# Env: INTERVAL (s), CREDENTIALS_NS, SCOPES_FILE (JSON list of {name, clusterRole | role:{namespace,name}}), ONESHOT=1 runs one pass.
+# Env: GROUP_PREFIX (certGroupPrefix, required), INTERVAL (s), CREDENTIALS_NS, SCOPES_FILE (JSON list of {name, clusterRole | role:{namespace,name}}), ONESHOT=1 runs one pass.
 set -uo pipefail
 INTERVAL="${INTERVAL:-15}"
 CRED_NS="${CREDENTIALS_NS:-krateo-pam-credentials}"
@@ -19,7 +19,7 @@ SCOPES_FILE="${SCOPES_FILE:-/config/scopes.json}"
 G=grants.breakglass.krateo.io
 LBL=breakglass.krateo.io/grant
 LBLUID=breakglass.krateo.io/grant-uid
-GROUP_PREFIX="krateo:pam:"
+GROUP_PREFIX="${GROUP_PREFIX:?GROUP_PREFIX is required (the chart value certGroupPrefix)}"
 log() { echo "$(date -u +%FT%TZ) $*"; }
 now() { date -u +%s; }
 iso() { jq -rn --argjson t "$1" '$t|todate'; }
@@ -51,7 +51,7 @@ list_bindings() {
 }
 
 # ensure_binding <grant> <uid> <scope json>: exactly the intended binding, named pam-<grant>-<uid>, its only subject the group
-# krateo:pam:<grant>:<uid>. A binding of the same grant NAME under another uid (a deleted grant's, not yet garbage collected) is
+# <GROUP_PREFIX><grant>:<uid>. A binding of the same grant NAME under another uid (a deleted grant's, not yet garbage collected) is
 # deleted first, so a re-created grant never inherits it and its old group is unbound before the new one is.
 ensure_binding() {
   local g="$1" uid="$2" sc="$3" kind ns rk rn live err name="pam-$1-$2" b names

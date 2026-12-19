@@ -217,6 +217,23 @@ n=$(k get clusterrolebindings -o json | jq '[.items[]|select(.subjects//[]|any(.
 [ "$n" = 0 ] && pass "no binding names the old shape krateo:pam:<name>" || fail "$n binding(s) use the old shape"
 ROOT delete grants $G1 --wait=true >/dev/null 2>&1; waitFor 30 bash -c "! kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G1-$UID1B" && pass "deleting the grant while Active removes its binding" || fail "binding of the deleted active grant survived"
 
+step "6c. The group prefix is a chart value (certGroupPrefix)"
+G7=g7; PFX="krateo:pam:prod:"
+A create -f <(grant_yaml $G7 admin-a cluster-admin 4m) >/dev/null 2>&1 || fail "could not file $G7"
+B patch grants $G7 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G7"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G7 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G7 is Active" || { fail "$G7 did not become Active"; logs; }
+UID7=$(gid $G7); DEF="krateo:pam:$G7:$UID7"; PROD="${PFX}$G7:$UID7"
+waitFor 30 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G7-$UID7" || fail "no binding for $G7"
+PAMG "$DEF" get nodes >/dev/null 2>&1 && pass "(default prefix) $DEF can read nodes" || fail "default group does not work"
+install --set certGroupPrefix=$PFX && pass "helm upgrade with certGroupPrefix=$PFX" || fail "upgrade with a prefix"
+waitFor 40 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G7-$UID7 -o jsonpath='{.subjects[0].name}')\" = '$PROD' ]" && pass "the binding's subject is now $PROD" || { fail "subject did not change to $PROD"; logs; }
+PAMG "$PROD" get nodes >/dev/null 2>&1 && pass "the prefixed group $PROD can read nodes" || fail "prefixed group does not work"
+out=$(PAMG "$DEF" get nodes 2>&1); echo "$out" | grep -q Forbidden && pass "(control) the DEFAULT-prefix group is forbidden under the configured prefix" || fail "default group still works: $out"
+install && pass "helm upgrade back to the default prefix" || fail "upgrade back"
+waitFor 40 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G7-$UID7 -o jsonpath='{.subjects[0].name}')\" = '$DEF' ]" && pass "the binding is back on $DEF" || { fail "subject did not return"; logs; }
+out=$(PAMG "$PROD" get nodes 2>&1); echo "$out" | grep -q Forbidden && pass "(control) the prefixed group is forbidden again" || fail "prefixed group still works: $out"
+A patch grants $G7 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
+
 step "7. Deny"
 G3=g3; A create -f <(grant_yaml $G3 admin-a view 1m) >/dev/null 2>&1
 expect_refused "denying needs the step-up group" "denying needs the step-up group krateo:loa:2" status_patch C $G3 '{"status":{"phase":"Denied","deniedBy":"admin-c"}}'

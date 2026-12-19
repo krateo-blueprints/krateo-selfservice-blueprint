@@ -9,6 +9,11 @@ stepUpGroup: krateo:loa:2
 # sign-in. Empty: the plain text only. No whitespace.
 stepUpAcr: gold
 
+# The prefix of the group the controller binds while a grant is Active: <certGroupPrefix><grant name>:<grant uid>. It MUST equal the
+# identity service's `pam.certGroupPrefix` (authn issues the client certificate whose Organization is that group); if the two differ no
+# issued certificate matches any binding (it fails closed: nobody gets access). Change both together. Must begin with krateo:pam:.
+certGroupPrefix: "krateo:pam:"
+
 # The duration a request carries when it names none: a Go duration of h, m and s, at most 4h (the CRD's fixed ceiling).
 defaultDuration: 1h
 

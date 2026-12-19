@@ -8,7 +8,7 @@ control that IS enforceable is on the APPROVAL: a CSR is signed only once approv
 subresource, and that write carries the signerName. So: an update of `certificatesigningrequests/approval` for the signer
 kubernetes.io/kube-apiserver-client is refused unless the approver is authn's ServiceAccount (or a user listed in csrApproverUsers).
 Nobody else, cluster-admin included, can make the API server sign a client certificate, so nobody else can mint krateo:pam:* identity.
-The same limit applies to the SHAPE of the group: the privileged Organization is exactly krateo:pam:<grant name>:<grant uid>, but a policy
+The same limit applies to the SHAPE of the group: the privileged Organization is exactly <certGroupPrefix><grant name>:<grant uid>, but a policy
 cannot read the subject of a CSR (nor another object, such as the Grant), so the shape and the uid are enforced where they can be: authn
 issues the certificate, and the controller binds only that group, so a certificate with any other Organization matches no binding.
 Consequence: authn becomes the only approver of kube-apiserver-client CSRs on the cluster. Kubelet signers are other signers and are

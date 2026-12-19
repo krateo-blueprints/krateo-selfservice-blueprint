@@ -2,7 +2,7 @@
 
 Privileged access to the cluster API is presentable **only through the PAM gateway route**, and only while a **Grant** is active. A
 gateway (the "pam-hop" proxy, built and released separately) authenticates a person's gateway token and forwards to the Kubernetes API
-with a short-lived client certificate whose subject is `CN=krateo:pam:user:<username>`, `O=krateo:pam:<grant>:<uid>` (`<uid>` is the Grant's `metadata.uid`, a lower-case UUID; a grant name is a DNS label and cannot contain `:`, so the last `:` field is always the uid). authn issues that
+with a short-lived client certificate whose subject is `CN=krateo:pam:user:<username>`, `O=<certGroupPrefix><grant>:<uid>` (`certGroupPrefix` is a chart value, default `krateo:pam:`, and MUST equal the identity service's `pam.certGroupPrefix`, otherwise no certificate matches any binding and nobody gets access; change both together. `<uid>` is the Grant's `metadata.uid`, a lower-case UUID; a grant name is a DNS label and cannot contain `:`, so the last `:` field is always the uid). authn issues that
 certificate and writes it to Secret `pam-<grant>` (type `kubernetes.io/tls`) in `krateo-pam-credentials`. Everyday admin identities
 hold **no** privileged binding: the only thing that gives the group `krateo:pam:<grant>:<uid>` any right is the binding this chart's
 controller creates while the grant is Active.

@@ -1,6 +1,6 @@
 {{- /*
 Who may do what. NO privileged ClusterRole is bound to a person or a group by this chart: privileged access exists only while a grant
-is Active, through the group krateo:pam:<grant>:<grant uid> the CONTROLLER binds (the uid of the live Grant, so a re-created Grant of the same name is another group). What the admin group gets here is the right to write grants;
+is Active, through the group <certGroupPrefix><grant>:<grant uid> (prefix default krateo:pam:) the CONTROLLER binds (the uid of the live Grant, so a re-created Grant of the same name is another group). What the admin group gets here is the right to write grants;
 which writes are valid is the admission policy's (grant-policy.yaml).
 */}}
 apiVersion: rbac.authorization.k8s.io/v1
