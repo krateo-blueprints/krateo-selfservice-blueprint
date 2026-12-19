@@ -88,6 +88,17 @@ kc_log_timestamp() { # <name> -> the timestamp, or nothing
     | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+[+-][0-9]{2}(:?[0-9]{2})?$' || true
 }
 
+# When no RPO source answers, say what the copy looked like so the cause can be read from the log: which pods ran, whether the
+# instance was ever in recovery in its current process, and the recovery-related lines of its logs. Names and numbers only.
+kc_diag() { # <name>
+  local p
+  k get pods -l "cnpg.io/cluster=$1" --no-headers 2>/dev/null | sed 's/^/restore-check-info diag pod /'
+  kc_pg postgres "select 'in_recovery=' || pg_is_in_recovery() || ' postmaster_start=' || pg_postmaster_start_time() || ' wal_lsn=' || pg_current_wal_lsn() || ' timeline=' || (select timeline_id from pg_control_checkpoint())" 2>&1 | sed 's/^/restore-check-info diag /'
+  for p in $(k get pods -l "cnpg.io/cluster=$1" -o name 2>/dev/null); do
+    k logs "$p" --all-containers --tail=-1 2>/dev/null | grep -iE 'redo|recovery|last completed|restored log file|consistent|promot|archive' | cut -c1-300 | head -25 | sed "s#^#restore-check-info diag $p #"
+  done
+}
+
 run_set_keycloak() {
   local set=keycloak cfg name suffix store cluster timeout target db t0 out pod src epoch age live_on tol
   cfg=$(jq -c .sets.keycloak "$CONFIG")
@@ -135,7 +146,11 @@ run_set_keycloak() {
       epoch=${out%%|*}; age=${out#*|}
     fi
   fi
-  if ! [[ "$epoch" =~ ^[0-9]+$ && "$age" =~ ^-?[0-9]+$ ]]; then fail_set $set rpo_unknown "no replay timestamp and no end-of-recovery log line"; return 1; fi
+  if ! [[ "$epoch" =~ ^[0-9]+$ && "$age" =~ ^-?[0-9]+$ ]]; then
+    fail_set $set rpo_unknown "no replay timestamp and no end-of-recovery log line"
+    kc_diag "$name"
+    return 1
+  fi
   [ "$age" -ge 0 ] || age=0
   RPO=$age
   log "restore-check-info set=$set run=$RUN_ID rpo_source=$src replay_epoch=$epoch"

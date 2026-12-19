@@ -388,22 +388,14 @@ check "nothing of the copy is left" "$(scratch_left)" ""
 step "6. the sweeper: expired labelled scratch objects only, in the scratch namespace only"
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set testing.ttlSeconds=5 --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (ttl)"
 plant() { # <ns> <name> [label]
-  k apply -f - >/dev/null <<EOF
-apiVersion: barmancloud.cnpg.io/v1
-kind: ObjectStore
-metadata:
-  name: $2
-  namespace: $1
-  ${3:+labels: {restore-check.krateo.io/run: planted}}
-spec:
-  configuration:
-    destinationPath: s3://backups/planted
-    endpointURL: $S3URL
-EOF
+  jq -n --arg ns "$1" --arg n "$2" --arg l "${3:-}" --arg url "$S3URL" '{apiVersion: "barmancloud.cnpg.io/v1", kind: "ObjectStore",
+    metadata: ({name: $n, namespace: $ns} + (if $l != "" then {labels: {"restore-check.krateo.io/run": "planted"}} else {} end)),
+    spec: {configuration: {destinationPath: "s3://backups/planted", endpointURL: $url}}}' | k apply -f - >/dev/null || fail "plant $1/$2"
 }
 plant restore-check-scratch rc-planted-expired label
 plant restore-check-scratch keep-me
 plant src rc-planted-elsewhere label
+check "the planted objects exist before the sweep" "$(k get objectstores.barmancloud.cnpg.io -A -o name | grep -c -E 'rc-planted-expired|keep-me|rc-planted-elsewhere')" 3
 sleep 8
 run_job sw1 restore-check-sweeper 120
 check "the sweeper job succeeded" "$(job_state sw1)" "1/"
