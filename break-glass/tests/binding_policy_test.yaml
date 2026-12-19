@@ -65,7 +65,7 @@ tests:
       - contains:
           path: spec.validations
           content:
-            expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in ["cluster-admin","view"]) : (object.roleRef.kind == "Role" && [request.namespace, object.roleRef.name] in []))'
+            expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in ["cluster-admin","view"]) : (object.roleRef.kind == "Role" && request.namespace + "/" + string(object.roleRef.name) in []))'
             message: "the break-glass controller may bind only the roles its declared scopes name"
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
@@ -83,14 +83,14 @@ tests:
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
-          content: {name: grant, expression: 'variables.obj.metadata.?labels[?"breakglass.krateo.io/grant"].orValue("")'}
+          content: {name: grant, expression: 'has(variables.obj.metadata.labels) && "breakglass.krateo.io/grant" in variables.obj.metadata.labels ? variables.obj.metadata.labels["breakglass.krateo.io/grant"] : ""'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
-          content: {name: grantUid, expression: 'variables.obj.metadata.?labels[?"breakglass.krateo.io/grant-uid"].orValue("")'}
+          content: {name: grantUid, expression: 'has(variables.obj.metadata.labels) && "breakglass.krateo.io/grant-uid" in variables.obj.metadata.labels ? variables.obj.metadata.labels["breakglass.krateo.io/grant-uid"] : ""'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
 
-  - it: a Role scope is rendered as a (namespace, name) pair, and a cluster scope is still listed (control)
+  - it: a Role scope is rendered as a namespace/name key, and a cluster scope is still listed (control)
     set:
       scopes:
         - {name: cluster-admin, clusterRole: cluster-admin}
@@ -99,7 +99,7 @@ tests:
       - contains:
           path: spec.validations
           content:
-            expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in ["cluster-admin"]) : (object.roleRef.kind == "Role" && [request.namespace, object.roleRef.name] in [["pay","ops-admin"]]))'
+            expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in ["cluster-admin"]) : (object.roleRef.kind == "Role" && request.namespace + "/" + string(object.roleRef.name) in ["pay/ops-admin"]))'
             message: "the break-glass controller may bind only the roles its declared scopes name"
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
 

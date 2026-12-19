@@ -9,7 +9,7 @@ that in the API server. It applies ONLY to the controller's own ServiceAccount (
 
 For the controller it allows:
   CREATE  a binding named pam-<grant>-<uid>, labelled with that grant and uid, whose roleRef is one of the DECLARED scopes (rendered
-          from `scopes` here: a ClusterRole for a ClusterRoleBinding, a (namespace, Role) pair for a RoleBinding) and whose only subject
+          from `scopes` here: a ClusterRole for a ClusterRoleBinding, a <namespace>/<Role> key for a RoleBinding (neither name can hold a slash)) and whose only subject
           is the one Group <certGroupPrefix><grant>:<uid>
   DELETE  a binding that carries the grant label and is named pam-*: its own, never another
   UPDATE  nothing: the controller deletes and creates, it never updates a binding (files/controller.sh)
@@ -18,7 +18,7 @@ For the controller it allows:
 {{- $roles := list }}
 {{- range .Values.scopes }}
 {{- if .clusterRole }}{{- $clusterRoles = append $clusterRoles .clusterRole }}{{- end }}
-{{- if .role }}{{- $roles = append $roles (list .role.namespace .role.name) }}{{- end }}
+{{- if .role }}{{- $roles = append $roles (printf "%s/%s" .role.namespace .role.name) }}{{- end }}
 {{- end }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -46,8 +46,8 @@ spec:
     # The object the decision is about: the one being removed on DELETE, else the one being written.
     - {name: obj, expression: 'request.operation == "DELETE" ? oldObject : object'}
     - {name: name, expression: 'variables.obj.metadata.name'}
-    - {name: grant, expression: 'variables.obj.metadata.?labels[?"breakglass.krateo.io/grant"].orValue("")'}
-    - {name: grantUid, expression: 'variables.obj.metadata.?labels[?"breakglass.krateo.io/grant-uid"].orValue("")'}
+    - {name: grant, expression: 'has(variables.obj.metadata.labels) && "breakglass.krateo.io/grant" in variables.obj.metadata.labels ? variables.obj.metadata.labels["breakglass.krateo.io/grant"] : ""'}
+    - {name: grantUid, expression: 'has(variables.obj.metadata.labels) && "breakglass.krateo.io/grant-uid" in variables.obj.metadata.labels ? variables.obj.metadata.labels["breakglass.krateo.io/grant-uid"] : ""'}
     - {name: isCluster, expression: 'request.resource.resource == "clusterrolebindings"'}
   validations:
     - expression: 'variables.op != "UPDATE"'
@@ -58,7 +58,7 @@ spec:
     # --- create: the exact shape it makes
     - expression: 'variables.op != "CREATE" || (variables.grant != "" && variables.grantUid != "" && variables.name == "pam-" + variables.grant + "-" + variables.grantUid)'
       message: "the break-glass controller may create only a binding named pam-<grant>-<uid> that carries the labels breakglass.krateo.io/grant and breakglass.krateo.io/grant-uid with those values"
-    - expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in {{ $clusterRoles | toJson }}) : (object.roleRef.kind == "Role" && [request.namespace, object.roleRef.name] in {{ $roles | toJson }}))'
+    - expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in {{ $clusterRoles | toJson }}) : (object.roleRef.kind == "Role" && request.namespace + "/" + string(object.roleRef.name) in {{ $roles | toJson }}))'
       message: "the break-glass controller may bind only the roles its declared scopes name"
     - expression: {{ printf `variables.op != "CREATE" || (has(object.subjects) && size(object.subjects) == 1 && object.subjects[0].kind == "Group" && object.subjects[0].name.startsWith(%s) && object.subjects[0].name == %s + variables.grant + ":" + variables.grantUid)` (toJson .Values.certGroupPrefix) (toJson .Values.certGroupPrefix) | quote }}
       message: {{ printf "the break-glass controller may bind only one Group, %s<grant>:<grant uid>" .Values.certGroupPrefix | quote }}
