@@ -73,6 +73,9 @@ case "$cmd" in
 ]}
 J
           ;;
+        clusters.postgresql.cnpg.io)
+          [ -n "${NO_IMAGE:-}" ] && { echo '{"status":{}}'; exit 0; }
+          echo '{"status":{"image":"ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie"}}' ;;
         objectstores.barmancloud.cnpg.io)
           echo "{\"status\":{\"serverRecoveryWindow\":{\"example-keycloak-db\":{\"firstRecoverabilityPoint\":\"${FIRST:-2026-12-01T00:00:00Z}\"}}}}" ;;
       esac
@@ -164,6 +167,8 @@ check "every kubectl call is in an allowed namespace and the source namespace on
 check "it applied exactly the ObjectStore and the Cluster" "$(ls "$work"/applied-*.json | wc -l | tr -d ' ')" 2
 applied=$(cat "$work"/applied-*.json)
 lacks "the applied objects have no plugins stanza" "$applied" '"plugins"'
+contains "the copy runs the SOURCE Cluster's status.image" "$applied" '"imageName":"ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie"'
+lacks "the image placeholder is gone" "$applied" 'RC_IMAGE'
 contains "the applied Cluster is named rc-keycloak-<suffix>" "$applied" '"name":"rc-keycloak-'
 contains "the applied objects carry the run label" "$applied" 'restore-check.krateo.io/run'
 lacks "the placeholder name is gone" "$applied" 'RC_NAME'
@@ -187,6 +192,12 @@ check "the run exits non-zero" "$RC" 1
 render; extract "$work/cfg"
 run run NO_BACKUP=1 REPLAY="$GOOD_REPLAY"
 check "no completed Backup in the source: verify_failed, backup_id omitted" "$(J '[.result,.reason,has("backup_id")]')" '["failed","verify_failed",false]'
+
+# --- 5b. the source's image ---------------------------------------------------------------------------------------------------
+run run NO_IMAGE=1 REPLAY="$GOOD_REPLAY"
+check "an unreadable source image fails with reason restore" "$(J '[.result,.reason]')" '["failed","restore"]'
+check "and nothing was applied: it fails before any restore starts" "$(ls "$work"/applied-*.json 2>/dev/null | wc -l | tr -d ' ')" 0
+check "and no rto_seconds, rpo_seconds or newest" "$(J 'has("rto_seconds") or has("rpo_seconds") or has("newest")')" false
 
 # --- 6. the success criteria from the source's catalog ------------------------------------------------------------------------
 run run REPLAY="1797559229"

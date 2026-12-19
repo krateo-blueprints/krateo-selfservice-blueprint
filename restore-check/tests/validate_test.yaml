@@ -41,11 +41,7 @@ tests:
     set: {sets: {keycloak: {database: ""}}}
     asserts:
       - failedTemplate: {errorPattern: "sets.keycloak.database is required"}
-  - it: refuses the Keycloak set without a PostgreSQL image
-    set: {sets: {keycloak: {postgres: {imageName: ""}}}}
-    asserts:
-      - failedTemplate: {errorPattern: "sets.keycloak.postgres.imageName is required"}
-  - it: refuses an image that is not pinned by digest
+  - it: refuses a PostgreSQL image value, the copy takes the source's own image
     set: {sets: {keycloak: {postgres: {imageName: "ghcr.io/cloudnative-pg/postgresql:17.9-system-trixie"}}}}
     asserts:
       - failedTemplate: {}

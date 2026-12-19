@@ -37,7 +37,7 @@ data:
 {{-     if .postgres.storage.storageClassName }}{{ $_ := set $storage "storageClass" .postgres.storage.storageClassName }}{{ end }}
 {{-     $recovery := dict "source" "origin" "database" .database "owner" (.owner | default .database) }}
 {{-     $plugin := dict "name" "barman-cloud.cloudnative-pg.io" "parameters" (dict "barmanObjectName" "RC_NAME" "serverName" .serverName) }}
-{{-     $cluster := dict "apiVersion" "postgresql.cnpg.io/v1" "kind" "Cluster" "metadata" (dict "name" "RC_NAME" "namespace" $.Values.scratchNamespace "labels" (dict "app.kubernetes.io/managed-by" "restore-check")) "spec" (dict "instances" 1 "imageName" .postgres.imageName "storage" $storage "resources" .postgres.resources "bootstrap" (dict "recovery" $recovery) "externalClusters" (list (dict "name" "origin" "plugin" $plugin))) }}
+{{-     $cluster := dict "apiVersion" "postgresql.cnpg.io/v1" "kind" "Cluster" "metadata" (dict "name" "RC_NAME" "namespace" $.Values.scratchNamespace "labels" (dict "app.kubernetes.io/managed-by" "restore-check")) "spec" (dict "instances" 1 "imageName" "RC_IMAGE" "storage" $storage "resources" .postgres.resources "bootstrap" (dict "recovery" $recovery) "externalClusters" (list (dict "name" "origin" "plugin" $plugin))) }}
   keycloak-objectstore.json: {{ $store | toJson | quote }}
   keycloak-cluster.json: {{ $cluster | toJson | quote }}
 {{-   end }}

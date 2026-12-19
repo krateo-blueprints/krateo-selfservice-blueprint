@@ -35,6 +35,7 @@ tests:
           value:
             - {apiGroups: [postgresql.cnpg.io], resources: [backups], verbs: [get, list]}
             - {apiGroups: [barmancloud.cnpg.io], resources: [objectstores], verbs: [get, list]}
+            - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [get]}
   - it: its binding is in the source namespace and binds the run ServiceAccount only
     documentIndex: 7
     asserts:

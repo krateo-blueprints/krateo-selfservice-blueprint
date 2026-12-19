@@ -30,6 +30,9 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    Cluster status nor the plugin's ObjectStore status was found to carry the archive's newest WAL time (the kind test dumps the status
    fields it has for this), so WAL archiving that stops while backups continue is not seen by this number; the Cluster's
    `ContinuousArchiving` condition and the archiver metrics are the signal for that.
+   The copy runs the **source Cluster's own image** (`status.image`, a `get` on the source Cluster), never a default: a Cluster with no
+   image gets the operator's current PostgreSQL major, and a physical restore needs the source's. If the image cannot be read, the run
+   fails with `reason: restore` before anything is created.
 6. Runs the read-only `counts` (a single SELECT each) in the copy through `psql` in its own container, and fails a run in which a count
    is below its `min`. With `live.enabled` it runs the same counts on the live database and fails unless the copy has no more rows than
    live and lags it by at most `toleranceRows`.
@@ -53,9 +56,9 @@ shipping, like the etcd snapshot Alert). Both match the start of the JSON line, 
 - `restore-check-<set>-missing`: no `"result":"ok"` line for the set in `alertAfterDays` consecutive daily windows (default 8, for a weekly run); `thresholdType: below`, threshold 1.
 - `restore-check-<set>-failed`: at least one `"result":"failed"` line for the set in a daily window; `thresholdType: above`, threshold 1 (a count of 1 or more). An RPO over its target is one of them (`reason: rpo_exceeded`).
 
-Set `alerts.enabled: false` on a cluster that has no alert provider. The Alert kind's CRD is not in this repository: the two Alerts use
-the same fields as the etcd snapshot Alert (`where`, `interval`, `consecutiveWindows`, `threshold`, `thresholdType`, `severity`) and are
-covered by render tests, not by a live alert provider.
+Set `alerts.enabled: false` on a cluster that has no alert provider. The Alerts are validated in the kind test against the real CRD, the
+alert provider's `helm/alert-provider-crds/templates/crd.alert.yaml` at tag `0.2.99` (commit `1b1ffb9c`), vendored unmodified in
+`hack/crds/`: both are admitted by the API server with its schema and CEL rules, and an Alert with an invalid `thresholdType` is refused.
 
 ## Credentials
 
@@ -74,7 +77,7 @@ never in an argument.
 
 - One run at a time: `concurrencyPolicy: Forbid`, plus the check above.
 - **Nothing outside the scratch namespace is written.** The chart renders no ClusterRole. Its two Roles (the job's and the sweeper's) are in
-  the scratch namespace, plus one read-only Role (get and list on Backups and ObjectStores) in the source namespace; the job creates and deletes only `clusters.postgresql.cnpg.io` and `objectstores.barmancloud.cnpg.io` there. The
+  the scratch namespace, plus one read-only Role (get and list on Backups and ObjectStores, get on the Cluster) in the source namespace; the job creates and deletes only `clusters.postgresql.cnpg.io` and `objectstores.barmancloud.cnpg.io` there. The
   script has two `kubectl` call sites: one pins the scratch namespace, the other can only `get` in the source namespace. The kind test proves it with impersonated access reviews.
 - Cleanup always runs (on success, failure, SIGTERM). A stuck finalizer is never removed by the job: it prints
   `restore-check-cleanup ... result=failed`, and the sweeper retries.
@@ -84,7 +87,7 @@ never in an argument.
 ## Values and refusals
 
 See `values.yaml`. The render is refused, naming the value, when: the chart is on and no set is; a set lacks its `serverName`,
-`objectStore.destinationPath`, `database` or `postgres.imageName` (pinned by tag and digest); the ExternalSecret is on without a store
+`objectStore.destinationPath`, or `database`; the ExternalSecret is on without a store
 name or a remote key; the live comparison is on without its connection Secret; the scratch namespace is the release namespace or does not
 start with `restore-check-`.
 

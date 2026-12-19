@@ -17,7 +17,7 @@ tests:
     asserts:
       - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"instances\":1"}
       - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"namespace\":\"restore-check-scratch\""}
-      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"imageName\":\"ghcr.io/cloudnative-pg/postgresql:17.9-system-trixie@sha256:[0-9a-f]{64}\""}
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"imageName\":\"RC_IMAGE\""}
   - it: the scratch ObjectStore copies the location and reads with the read-only Secret
     asserts:
       - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"destinationPath\":\"s3://example-bucket/example-prefix\""}
@@ -70,3 +70,10 @@ tests:
     asserts:
       - notMatchRegex: {path: "data[\"config.json\"]", pattern: "(?i)password|secret|token|accesskey"}
       - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "(?i)password|secret|token"}
+  - it: the RPO target is a per-set value, 26 h by default
+    asserts:
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"rpoTargetSeconds\":93600"}
+  - it: the RPO target of a set follows its own value
+    set: {sets: {keycloak: {rpoTargetSeconds: 7200}}}
+    asserts:
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"rpoTargetSeconds\":7200"}

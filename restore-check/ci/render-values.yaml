@@ -13,5 +13,3 @@ sets:
     serverName: example-keycloak-db
     source: {namespace: example-keycloak, clusterName: example-keycloak-db, objectStoreName: example-keycloak-store}
     database: keycloak
-    postgres:
-      imageName: ghcr.io/cloudnative-pg/postgresql:17.9-system-trixie@sha256:8fd8db26090e602458269741849e5c9cd7aff577a22af53c8a402c580fd1e729

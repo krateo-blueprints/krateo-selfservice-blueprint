@@ -302,7 +302,7 @@ step "install restore-check (job image from the mirror, no alerts: this cluster 
 HSET=(--set enabled=true --set alerts.enabled=false --set "image=$JOB_IMAGE"
   --set sets.keycloak.enabled=true --set sets.keycloak.objectStore.destinationPath=s3://backups/keycloak
   --set sets.keycloak.objectStore.endpointURL="$S3URL" --set sets.keycloak.objectStore.s3AddressingStyle=path
-  --set sets.keycloak.serverName=src --set sets.keycloak.database=app --set "sets.keycloak.postgres.imageName=$PG_IMAGE"
+  --set sets.keycloak.serverName=src --set sets.keycloak.database=app
   --set sets.keycloak.source.namespace=src --set sets.keycloak.source.clusterName=src --set sets.keycloak.source.objectStoreName=src-store
   --set sets.keycloak.postgres.storage.size=1Gi --set sets.keycloak.readyTimeoutSeconds=900)
 h upgrade --install restore-check "$S/chart" -n restore-check-system --create-namespace --wait --timeout 3m "${HSET[@]}" > "$S/rc.log" 2>&1 || { tail -8 "$S/rc.log"; fail "helm install"; exit 1; }
@@ -324,6 +324,8 @@ for ns in src default kube-system cnpg-system restore-check-system s3; do
   check "the job may NOT exec into pods in $ns" "$(can create pods --subresource=exec -n $ns --as=$RUNSA)" no
 done
 check "the job may get Backups in the source namespace (read-only, for the success criteria)" "$(can get backups.postgresql.cnpg.io -n src --as=$RUNSA)" yes
+check "the job may get the source Cluster (for its image)" "$(can get clusters.postgresql.cnpg.io -n src --as=$RUNSA)" yes
+check "the job may NOT list, patch or delete the source Cluster" "$(can list clusters.postgresql.cnpg.io -n src --as=$RUNSA)/$(can patch clusters.postgresql.cnpg.io -n src --as=$RUNSA)/$(can delete clusters.postgresql.cnpg.io -n src --as=$RUNSA)" no/no/no
 check "the job may get ObjectStores in the source namespace" "$(can get objectstores.barmancloud.cnpg.io -n src --as=$RUNSA)" yes
 check "the job may NOT create a Backup in the source namespace" "$(can create backups.postgresql.cnpg.io -n src --as=$RUNSA)" no
 check "the job may NOT delete or patch a Backup in the source namespace" "$(can delete backups.postgresql.cnpg.io -n src --as=$RUNSA)/$(can patch backups.postgresql.cnpg.io -n src --as=$RUNSA)" no/no
@@ -456,6 +458,21 @@ ev "$(json "$S/rc7.log")"
 check "result failed, reason verify_failed (the recovered point is outside the recoverability window)" "$(jq1 "$S/rc7.log" '[.result,.reason]')" '["failed","verify_failed"]'
 check "nothing of the copy is left" "$(scratch_left)" ""
 k -n src patch backup base2 --subresource=status --type=merge -p "{\"status\":{\"stoppedAt\":\"$BASE2_STOP\"}}" >/dev/null || fail "could not restore the stoppedAt"
+
+step "5d. the rendered Alerts are admitted by the real Alert CRD (alert-provider 0.2.99, vendored), CEL rules included"
+k apply -f "$HERE/hack/crds/alerts.observability.krateo.io.yaml" >/dev/null && k wait --for condition=Established crd/alerts.observability.krateo.io --timeout=60s >/dev/null && pass "the Alert CRD is installed"
+k create namespace krateo-system >/dev/null 2>&1 || true
+h template restore-check "$S/chart" -n restore-check-system "${HSET[@]}" --set alerts.enabled=true --show-only templates/alerts.yaml > "$S/alerts.yaml"
+check "two Alerts rendered" "$(grep -c '^kind: Alert' "$S/alerts.yaml")" 2
+out=$(k apply --server-side -f "$S/alerts.yaml" 2>&1); rc=$?
+ev "$out"
+check "both Alerts are admitted (schema and CEL rules)" "$rc" 0
+check "they are stored with the fields the chart set" "$(k -n krateo-system get alerts.observability.krateo.io -l app.kubernetes.io/name=restore-check -o json | jq -c '[.items[] | {n: .metadata.name, i: .spec.interval, t: .spec.threshold, tt: .spec.thresholdType, c: .spec.consecutiveWindows}] | sort_by(.n)')" '[{"n":"restore-check-keycloak-failed","i":"1d","t":1,"tt":"above","c":1},{"n":"restore-check-keycloak-missing","i":"1d","t":1,"tt":"below","c":8}]'
+# Planted control: the same admission refuses an invalid Alert, so the checks above are not vacuous.
+bad=$(sed 's/thresholdType: above/thresholdType: sideways/; s/name: restore-check-keycloak-failed/name: restore-check-planted-bad/' "$S/alerts.yaml")
+out=$(printf '%s\n' "$bad" | k apply --server-side -f - 2>&1); rc=$?
+check "an Alert with an invalid thresholdType is refused by the same CRD" "$([ "$rc" -ne 0 ] && grep -q 'sideways\|Unsupported value\|thresholdType' <<<"$out" && echo refused)" refused
+k -n krateo-system delete alerts.observability.krateo.io -l app.kubernetes.io/name=restore-check >/dev/null 2>&1 || true
 
 step "6. the sweeper: expired labelled scratch objects only, in the scratch namespace only"
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set testing.ttlSeconds=5 --wait --timeout 3m > "$S/rc.log" 2>&1 || fail "helm upgrade (ttl)"

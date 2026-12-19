@@ -99,7 +99,6 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "imageName": {"type": "string", "pattern": "^(\\S+:[^\\s@]+@sha256:[0-9a-f]{64})?$"},
                 "storage": {
                   "type": "object",
                   "additionalProperties": false,

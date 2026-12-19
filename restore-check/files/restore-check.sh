@@ -138,10 +138,14 @@ kc_diag() { # <name>
 
 # The source's own catalog, read-only: the newest completed plugin Backup of the source Cluster (its id and when it stopped) and the
 # ObjectStore's recovery window for the serverName. Sets BACKUP_ID, SRC_STOP and SRC_FIRST (epoch seconds); each stays "" if unreadable.
-SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""
+SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""; SRC_IMAGE=""
 kc_read_source() { # <source cluster> <source objectstore> <serverName>
   local b w
-  BACKUP_ID=""; SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""
+  BACKUP_ID=""; SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""; SRC_IMAGE=""
+  # The copy runs the source's own image (status.image): a Cluster with no image gets the operator's current default, and a physical
+  # restore onto another major version fails.
+  SRC_IMAGE=$(kr clusters.postgresql.cnpg.io "$1" -o json 2>/dev/null | jq -r '.status.image // empty') || SRC_IMAGE=""
+  [[ "$SRC_IMAGE" =~ ^[A-Za-z0-9._/:@-]+$ ]] || SRC_IMAGE=""
   b=$(kr backups.postgresql.cnpg.io -o json 2>/dev/null | jq -r --arg c "$1" '
     [.items[] | select(.spec.cluster.name == $c and .spec.method == "plugin" and .status.phase == "completed" and (.status.stoppedAt // "") != "" and (.status.backupId // "") != "")]
     | sort_by(.status.stoppedAt) | last // empty
@@ -166,10 +170,14 @@ run_set_keycloak() {
   suffix=${RUN_ID##*-}; name="rc-$set-$suffix"; CURRENT_NAME=$name
   kc_read_source "$(jq -r .source.cluster <<<"$cfg")" "$(jq -r .source.objectStore <<<"$cfg")" "$(jq -r .serverName <<<"$cfg")"
 
+  if [ -z "$SRC_IMAGE" ]; then
+    fail_set $set restore "the source Cluster's status.image could not be read: the copy must run the source's own image, never a default"; return 1
+  fi
+
   store=$(jq -c --arg n "$name" --arg run "$RUN_ID" --arg l "$RUN_LABEL" \
     '.metadata.name = $n | .metadata.labels[$l] = $run' "$TEMPLATES/keycloak-objectstore.json") || { fail_set $set restore "bad template"; return 1; }
-  cluster=$(jq -c --arg n "$name" --arg run "$RUN_ID" --arg l "$RUN_LABEL" \
-    '.metadata.name = $n | .metadata.labels[$l] = $run | .spec.externalClusters[0].plugin.parameters.barmanObjectName = $n' \
+  cluster=$(jq -c --arg n "$name" --arg run "$RUN_ID" --arg l "$RUN_LABEL" --arg img "$SRC_IMAGE" \
+    '.spec.imageName = $img | .metadata.name = $n | .metadata.labels[$l] = $run | .spec.externalClusters[0].plugin.parameters.barmanObjectName = $n' \
     "$TEMPLATES/keycloak-cluster.json") || { fail_set $set restore "bad template"; return 1; }
   # The guard: a copy that archives would write into the live serverName's path. Refuse to create one.
   if ! jq -e --arg ns "$NS" '(.spec | has("plugins") | not) and (.spec | has("backup") | not)
