@@ -1,0 +1,10 @@
+suite: backup-copy defaults
+templates:
+  - templates/cronjobs.yaml
+  - templates/networkpolicy.yaml
+  - templates/alerts.yaml
+  - templates/serviceaccount.yaml
+tests:
+  - it: renders nothing with no job configured
+    asserts:
+      - hasDocuments: {count: 0}

@@ -1,0 +1,48 @@
+{{- if .Values.alerts.enabled }}
+{{- /*
+Two Alerts per job, both reading the run's JSON line (the platform's log shipper carries it to otel_logs). The line starts
+{"event":"krateo.backup.copy","job":"<job>","result":"..." in that key order (the copier writes it so).
+  missing: no result "ok" line of the job in missingAfterHours hourly windows (thresholdType below 1: fewer than one line in the window).
+  failed:  at least one result "failed" line of the job in an hourly window (thresholdType above, threshold 1: a count of 1 or more).
+They live in alerts.namespace, the one the alert provider reads. The job name is a DNS label (schema), so it is safe in the filter.
+*/}}
+{{- $a := .Values.alerts }}
+{{- range $j := .Values.jobs }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ printf "backup-copy-%s-missing" $j.name }}
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "backup-copy.labels" $ | nindent 4 }}
+spec:
+  displayName: {{ printf "No successful backup copy of %s" $j.name | quote }}
+  description: {{ printf "The backup copy job %s has printed no result ok line for %d hours: it failed, did not run, or its log lines are not shipped. The destination is then falling behind the source. See the backup-copy chart documentation." $j.name ($a.missingAfterHours | int) | quote }}
+  where: >-
+    {{ printf "Body LIKE '%%{\"event\":\"krateo.backup.copy\",\"job\":\"%s\",\"result\":\"ok\"%%'" $j.name }}
+  interval: 1h
+  consecutiveWindows: {{ $a.missingAfterHours }}
+  threshold: 1
+  thresholdType: below
+  severity: {{ $a.severity }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ printf "backup-copy-%s-failed" $j.name }}
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "backup-copy.labels" $ | nindent 4 }}
+spec:
+  displayName: {{ printf "Backup copy of %s failed" $j.name | quote }}
+  description: {{ printf "The backup copy job %s printed a result failed line: its reason (source, destination, mismatch, verify) is in the line, the detail in the job's log. A mismatch means an object exists at the destination with other content than the source; it is never replaced." $j.name | quote }}
+  where: >-
+    {{ printf "Body LIKE '%%{\"event\":\"krateo.backup.copy\",\"job\":\"%s\",\"result\":\"failed\"%%'" $j.name }}
+  interval: 1h
+  consecutiveWindows: 1
+  threshold: 1
+  thresholdType: above
+  severity: {{ $a.severity }}
+{{- end }}
+{{- end }}

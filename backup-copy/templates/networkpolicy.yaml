@@ -1,0 +1,42 @@
+{{- /*
+One NetworkPolicy per job, selecting that job's pods. Ingress: none (the copier serves nothing). Egress: cluster DNS, the source
+endpoint and the destination endpoint, each on its port and to the peers the job names; nothing else, so not the API server, not
+the node's metadata service, not another pod.
+*/ -}}
+{{- $np := .Values.networkPolicy }}
+{{- range $j := .Values.jobs }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "backup-copy-%s" $j.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "backup-copy.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      krateo.io/backup-copy-job: {{ $j.name | quote }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.dnsNamespace | quote }}
+          podSelector:
+            matchLabels: {{ $np.dnsPodLabels | toJson }}
+        {{- range $np.dnsCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- range $side := list "source" "destination" }}
+    {{- $e := index $j $side }}
+    - to:
+        {{- include "backup-copy.peers" $e | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ include "backup-copy.port" $e }}}
+    {{- end }}
+{{- end }}

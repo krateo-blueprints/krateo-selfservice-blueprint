@@ -1,0 +1,44 @@
+suite: backup-copy alerts
+templates:
+  - templates/alerts.yaml
+values:
+  - ../ci/jobs.yaml
+tests:
+  - it: the missing Alert fires when no result ok line of the job is present for two hourly windows
+    documentIndex: 0
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: kind, value: Alert}
+      - equal: {path: apiVersion, value: observability.krateo.io/v1alpha1}
+      - equal: {path: metadata.name, value: backup-copy-db-main-missing}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: spec.where, value: "Body LIKE '%{\"event\":\"krateo.backup.copy\",\"job\":\"db-main\",\"result\":\"ok\"%'"}
+      - equal: {path: spec.interval, value: 1h}
+      - equal: {path: spec.consecutiveWindows, value: 2}
+      - equal: {path: spec.threshold, value: 1}
+      - equal: {path: spec.thresholdType, value: below}
+      - equal: {path: spec.severity, value: High}
+  - it: the failed Alert fires on any failed line of the job
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: backup-copy-db-main-failed}
+      - equal: {path: spec.where, value: "Body LIKE '%{\"event\":\"krateo.backup.copy\",\"job\":\"db-main\",\"result\":\"failed\"%'"}
+      - equal: {path: spec.interval, value: 1h}
+      - equal: {path: spec.thresholdType, value: above}
+      - equal: {path: spec.consecutiveWindows, value: 1}
+  - it: the second job has its own two Alerts, each filtering on its own name
+    documentIndex: 2
+    asserts:
+      - equal: {path: metadata.name, value: backup-copy-recordings-missing}
+      - matchRegex: {path: spec.where, pattern: 'job.:.recordings'}
+  - it: window count, namespace and severity follow the values
+    set: {alerts: {missingAfterHours: 5, namespace: monitoring, severity: Critical}}
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.consecutiveWindows, value: 5}
+      - equal: {path: metadata.namespace, value: monitoring}
+      - equal: {path: spec.severity, value: Critical}
+  - it: alerts can be turned off for a cluster without the alert provider
+    set: {alerts: {enabled: false}}
+    asserts:
+      - hasDocuments: {count: 0}

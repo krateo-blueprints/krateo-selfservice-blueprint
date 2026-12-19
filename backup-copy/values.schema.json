@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "title": "backup-copy",
+  "additionalProperties": false,
+  "definitions": {
+    "secretRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
+        "accessKeyIdKey": {"type": "string", "pattern": "^[-._a-zA-Z0-9]+$"},
+        "secretAccessKeyKey": {"type": "string", "pattern": "^[-._a-zA-Z0-9]+$"}
+      }
+    },
+    "egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cidrs": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"}},
+        "to": {"type": "array", "items": {"type": "object"}},
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535}
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint", "bucket", "credentialsSecretRef"],
+      "properties": {
+        "endpoint": {"type": "string", "pattern": "^https?://[^/\\s]+$"},
+        "bucket": {"type": "string", "minLength": 3, "maxLength": 63},
+        "prefix": {"type": "string", "maxLength": 1024},
+        "region": {"type": "string", "maxLength": 64},
+        "pathStyle": {"type": "boolean"},
+        "forbiddenIsAbsent": {"type": "boolean"},
+        "credentialsSecretRef": {"$ref": "#/definitions/secretRef"},
+        "egress": {"$ref": "#/definitions/egress"}
+      }
+    }
+  },
+  "properties": {
+    "global": {"type": "object", "additionalProperties": true},
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"},
+        "pullPolicy": {"type": "string", "enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {"type": "array", "items": {"type": "object"}},
+    "resources": {"type": "object"},
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "activeDeadlineSeconds": {"type": "integer", "minimum": 60},
+        "startingDeadlineSeconds": {"type": "integer", "minimum": 60},
+        "maxErrors": {"type": "integer", "minimum": 1}
+      }
+    },
+    "jobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "schedule", "layout", "source", "destination"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+          "schedule": {"type": "string", "minLength": 9},
+          "layout": {"type": "string", "enum": ["barman", "plain"]},
+          "activeDeadlineSeconds": {"type": "integer", "minimum": 60},
+          "startingDeadlineSeconds": {"type": "integer", "minimum": 60},
+          "maxErrors": {"type": "integer", "minimum": 1},
+          "source": {"$ref": "#/definitions/endpoint"},
+          "destination": {"$ref": "#/definitions/endpoint"}
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dnsNamespace": {"type": "string", "minLength": 1},
+        "dnsPodLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "dnsCIDRs": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "alerts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "namespace": {"type": "string", "minLength": 1},
+        "severity": {"type": "string", "enum": ["Critical", "High", "Medium", "Low"]},
+        "missingAfterHours": {"type": "integer", "minimum": 1, "maximum": 60}
+      }
+    }
+  }
+}

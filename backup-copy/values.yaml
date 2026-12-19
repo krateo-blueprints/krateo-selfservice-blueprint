@@ -1,0 +1,71 @@
+# backup-copy: no job is configured by default, so the default render is empty. Each entry of `jobs` is one CronJob (and, with the
+# defaults below, one NetworkPolicy and two Alerts). Credentials are only ever Secret references: the kubelet puts them into the
+# pod's environment, the chart never renders a value. Bucket names, endpoints and prefixes have no default: they are yours.
+
+# The copier image. The tag is this chart's version (.Chart.Version) unless set: the release that stamps the chart builds the image
+# with the same tag, so the two are always the same version. digest, when set, is appended (tag@digest) and is what the node pulls.
+image:
+  repository: ghcr.io/krateo-blueprints/backup-copier
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+# Per-job defaults, each overridable on the job.
+defaults:
+  # The run is killed after this many seconds (a stuck connection must not hold the next run off forever).
+  activeDeadlineSeconds: 21600
+  startingDeadlineSeconds: 3600
+  # The run stops, failed, after this many failed objects.
+  maxErrors: 10
+
+# One entry per job:
+#
+# jobs:
+#   - name: db-main                      # a DNS label, at most 40 characters; the CronJob is backup-copy-<name>
+#     schedule: "*/30 * * * *"           # UTC
+#     layout: barman                     # barman | plain
+#     source:
+#       endpoint: https://s3.example.invalid     # https://host[:port] or http://host[:port], no path
+#       bucket: my-source-bucket
+#       prefix: cluster/server-name              # for barman: the directory that holds base/ and wals/
+#       region: ""                               # optional; empty lets the client discover it
+#       pathStyle: false                         # true for stores without virtual-host buckets (in-cluster stores)
+#       credentialsSecretRef: {name: source-s3, accessKeyIdKey: ACCESS_KEY_ID, secretAccessKeyKey: ACCESS_SECRET_KEY}
+#       egress:                                  # who the NetworkPolicy lets the pod reach (required, no default)
+#         cidrs: ["203.0.113.0/24"]              #   ip blocks, and/or
+#         to: []                                 #   raw NetworkPolicyPeers (namespaceSelector/podSelector) for an in-cluster store
+#         port: 0                                #   0 = the endpoint's port, else 443 (https) or 80 (http)
+#     destination:                               # the same, plus:
+#       endpoint: https://storage.googleapis.com
+#       bucket: my-offsite-bucket
+#       prefix: copy/cluster/server-name
+#       credentialsSecretRef: {name: destination-s3}
+#       egress: {cidrs: ["198.51.100.0/24"]}
+#       # The destination credential cannot list the bucket. AWS S3 and several compatible stores then answer 403, not 404, to a HEAD of
+#       # a key that does not exist. Set true to read that 403 as "absent"; every write then carries If-None-Match: *, so the store
+#       # itself refuses to replace an object that was there after all. Leave false for a store that answers 404 (Google Cloud Storage).
+#       forbiddenIsAbsent: false
+jobs: []
+
+# Egress of the copier pods: DNS, and per job the two endpoints on their port. Nothing else (no API server, no other pod).
+networkPolicy:
+  dnsNamespace: kube-system
+  dnsPodLabels:
+    k8s-app: kube-dns
+  # A node-local DNS cache answers on the node, not in a pod: list its addresses here.
+  dnsCIDRs: []
+
+# Two Alerts per job (alerts.observability.krateo.io, read by the alert provider; they need the platform's log shipping):
+#   backup-copy-<job>-missing: no `"result":"ok"` line of the job in missingAfterHours hourly windows.
+#   backup-copy-<job>-failed:  at least one `"result":"failed"` line of the job in an hourly window.
+# Set enabled: false on a cluster that has no alert provider.
+alerts:
+  enabled: true
+  namespace: krateo-system
+  severity: High
+  missingAfterHours: 2
