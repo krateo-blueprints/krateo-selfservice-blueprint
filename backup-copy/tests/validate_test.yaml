@@ -1,0 +1,41 @@
+suite: backup-copy refusals
+templates:
+  - templates/validate.yaml
+  - templates/cronjobs.yaml
+values:
+  - ../ci/jobs.yaml
+tests:
+  - it: a valid configuration renders
+    templates: [templates/validate.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: two jobs with one name are refused
+    set: {jobs: [{name: a, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}, {name: a, schedule: "8 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt3, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt4, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/validate.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'the name "a" is used twice'}
+  - it: an endpoint with no egress peers is refused
+    set: {jobs: [{name: a, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/validate.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'jobs\[a\]\.source\.egress needs cidrs or to'}
+  - it: copying a bucket onto itself is refused
+    set: {jobs: [{name: a, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, prefix: p, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "http://s:9000", bucket: bkt, prefix: p, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/validate.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'same bucket and prefix'}
+  - it: an unknown layout is refused by the schema
+    set: {jobs: [{name: a, schedule: "7 * * * *", layout: zip, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/cronjobs.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'layout'}
+  - it: an inline credential is refused by the schema (credentials are Secret references only)
+    set: {jobs: [{name: a, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, accessKey: AKIAXXXX, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/cronjobs.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'accessKey'}
+  - it: an endpoint with a path is refused by the schema
+    set: {jobs: [{name: a, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000/x", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/cronjobs.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'endpoint'}

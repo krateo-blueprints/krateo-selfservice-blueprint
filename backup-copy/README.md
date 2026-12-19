@@ -1,0 +1,12 @@
+# backup-copy
+
+A write-once S3 to S3 copier. One CronJob per entry of `jobs` keeps a destination bucket that refuses overwrite and delete a
+faithful, restorable copy of a source bucket: layout `barman` for a barman-cloud backup set (WAL, and a base backup only when it is DONE,
+its `backup.info` last), layout `plain` for any prefix of write-once objects. It never overwrites, never deletes, verifies every object
+it writes by its SHA-256 and never lists the destination. Nothing is configured by default.
+
+Everything about it (guarantees, the result line, the checksum and why rclone is not used, credentials, network, Alerts, limits) is in
+[docs/backup-copy.md](../docs/backup-copy.md). The values and their placeholders are in `values.yaml`; `ci/jobs.yaml` is a complete example.
+
+- Tests: `helm unittest backup-copy`; the copier's `go test ./...` in `backup-copier/`; the live proof `hack/kind-e2e.sh`.
+- Released by this repository's release workflow together with the image it runs (`backup-copier`, the same version). Not indexed.

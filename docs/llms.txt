@@ -6,6 +6,7 @@ docs/index.md: the map — what the blueprint is + links to the whole bundle and
 docs/overview.md: the design — zero-Job vcluster substrate, child-installer catalog registration, one-namespace-per-tenant, the k3k -> vcluster migration
 docs/usage.md: prerequisites (vcluster CompositionDefinition, k8s floors), register this blueprint, create a SelfServiceKrateo CR in a per-tenant namespace, reach the child, self-serve OpenStack
 docs/etcd-backup.md: nightly snapshots of an etcd child's disk, and restoring one
+docs/backup-copy.md: the backup-copy chart, a write-once S3 to S3 copier (barman and plain layouts): guarantees, SHA-256 checksum, the krateo.backup.copy result line, Alerts, limits
 docs/child-substrate-upgrade.md: where a child's vcluster, Kubernetes, etcd and CoreDNS are pinned, and the upgrade order
 docs/configuration.md: the whole surface — form fields, vcluster substrate, child installer + catalog blueprints, per-tenant ingress, SSO federation, prereq operators
 docs/api.md: the SelfServiceKrateo CRD (from values.schema.json), the CompositionDefinition, the Vcluster CR the chart emits, the per-tenant edge resources

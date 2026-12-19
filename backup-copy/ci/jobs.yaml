@@ -1,0 +1,44 @@
+# Values the lint gates render this chart with (the defaults render nothing). Placeholders only: no real store, bucket or key.
+#
+# Not named *-values.yaml on purpose. The release image gate renders every ci/*-values.yaml of every chart and probes each image
+# it finds; the copier image of the version under development does not exist until the release that stamps this chart builds it
+# (release.yaml job `image`), so the pull-request gate would refuse it. blueprint-sandbox avoids the same chicken and egg with a stub mode.
+jobs:
+  - name: db-main
+    schedule: "*/30 * * * *"
+    layout: barman
+    source:
+      endpoint: http://s3.example-store.svc:9000
+      bucket: example-source
+      prefix: example/server
+      pathStyle: true
+      credentialsSecretRef: {name: example-source-s3}
+      egress:
+        to:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: example-store}}
+            podSelector: {matchLabels: {app: example-store}}
+    destination:
+      endpoint: https://storage.example.invalid
+      bucket: example-offsite
+      prefix: copy/example/server
+      forbiddenIsAbsent: false
+      credentialsSecretRef: {name: example-destination-s3}
+      egress: {cidrs: ["203.0.113.0/24"]}
+  - name: recordings
+    schedule: "7 * * * *"
+    layout: plain
+    source:
+      endpoint: http://s3.example-store.svc:9000
+      bucket: example-recordings
+      prefix: sessions
+      pathStyle: true
+      credentialsSecretRef: {name: example-source-s3}
+      egress:
+        to:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: example-store}}
+    destination:
+      endpoint: https://storage.example.invalid
+      bucket: example-offsite
+      prefix: copy/recordings
+      credentialsSecretRef: {name: example-destination-s3, accessKeyIdKey: id, secretAccessKeyKey: key}
+      egress: {cidrs: ["203.0.113.0/24"], port: 8443}

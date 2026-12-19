@@ -1,0 +1,24 @@
+apiVersion: v2
+# backup-copy: a write-once S3 to S3 copier. A backup tool writes to a source bucket nobody retains; the destination bucket has a
+# retention policy that refuses any overwrite or delete. One CronJob per configured job keeps the destination a faithful, restorable
+# copy: it never overwrites, never deletes, verifies every object it writes, and never lists the destination. Layout `barman` copies a
+# barman-cloud backup set (WAL, and a base backup only when it is DONE, its backup.info last); layout `plain` copies every object of
+# a prefix. Prints one JSON line per run that two Alerts per job watch. See README.md and docs/backup-copy.md.
+# Released by this repo's release workflow (the image it runs is built by the same workflow); not indexed.
+name: backup-copy
+description: "Write-once S3 to S3 backup copier: one CronJob per job copies a barman-cloud backup set (or any prefix of write-once objects) to a destination bucket that refuses overwrite and delete, verifying every object and never listing the destination. Prints one JSON line per run; two Alerts per job."
+type: application
+version: CHART_VERSION
+kubeVersion: ">=1.30.0-0"
+home: https://krateo.io
+keywords:
+  - krateo
+  - backup
+  - s3
+  - write-once
+  - disaster-recovery
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
+annotations:
+  krateo.io/category: operations
+  krateo.io/maturity: alpha
