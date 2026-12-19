@@ -1,6 +1,8 @@
 {{/*
-Nightly snapshots of an etcd child's disk (docs/etcd-backup.md): a CronJob asks Kubernetes for a
-VolumeSnapshot and keeps the newest ready ones. Only for a child on etcd, and only when the platform
+Daily snapshots of an etcd child's disk (docs/etcd-backup.md): a CronJob, run hourly, asks Kubernetes for a
+VolumeSnapshot when the newest ready one is older than etcdSnapshots.maxAgeHours, and keeps the newest ready ones.
+It runs hourly, not nightly, because the cluster may have no nodes at night: the first hour it is up after a gap
+takes the backup. An Alert (below) fires when no good snapshot has been seen for etcdSnapshots.alertAfterHours. Only for a child on etcd, and only when the platform
 names a VolumeSnapshotClass (admin-owned ConfigMap selfservice-platform, key etcd-snapshot-class).
 
 The class must DELETE the cloud snapshot with its VolumeSnapshot (deletionPolicy: Delete): pruning and
@@ -45,8 +47,19 @@ deleted, held by the snapshot controller's finalizer. So a mismatch, or no defau
 {{- $cluster := include "selfservice-krateo.clusterName" . -}}
 {{- $sts := printf "%s-etcd" $cluster -}}
 {{- $name := printf "%s-snapshots" $sts -}}
-{{- /* Spread over 01:00 to 04:59 UTC by namespace, so that a platform's children don't all snapshot at once. */ -}}
+{{- /* Hourly, at a minute spread by namespace, so that a platform's children don't all snapshot at once. A profile that sets
+       etcdSnapshots.schedule replaces it. The numbers a profile written before these keys existed lacks default here. */ -}}
 {{- $n := adler32sum .Release.Namespace | int64 -}}
+{{- $snap := .Values.etcdSnapshots -}}
+{{- $schedule := $snap.schedule | default (printf "%d * * * *" (mod $n 60)) -}}
+{{- $maxAge := $snap.maxAgeHours | default 24 | int -}}
+{{- $alertAfter := $snap.alertAfterHours | default 26 | int -}}
+{{- if lt $alertAfter $maxAge -}}
+{{-   fail (printf "etcdSnapshots.alertAfterHours (%d) must not be less than etcdSnapshots.maxAgeHours (%d): the alert would fire on a healthy child" $alertAfter $maxAge) -}}
+{{- end -}}
+{{- if gt $alertAfter 60 -}}
+{{-   fail (printf "etcdSnapshots.alertAfterHours (%d) is above 60, the most hourly windows an Alert can count" $alertAfter) -}}
+{{- end -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -95,16 +108,21 @@ metadata:
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
 spec:
-  schedule: {{ printf "%d %d * * *" (mod $n 60) (add 1 (mod (div $n 60) 4)) | quote }}
+  schedule: {{ $schedule | quote }}
   timeZone: Etc/UTC
-  concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 7200
+  {{- /* Replace, not Forbid: a Job created while the cluster has no nodes sits Pending, and the next hour deletes it and starts a fresh one, so no
+         Failed Job (DeadlineExceeded) is left behind for every hour of a night. A run that works ends in minutes, long before the next one. */}}
+  concurrencyPolicy: Replace
+  {{- /* A start later than half an hour after its time is skipped: the next hour's run takes over, and a late one never overlaps it. */}}
+  startingDeadlineSeconds: 1800
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
       backoffLimit: 2
-      activeDeadlineSeconds: 1800
+      {{- /* Longer than the hour between runs, on purpose: the deadline must not fire first on a Pending Job (Replace
+             does, an hour in, and leaves no failed Job); a run that works ends in minutes (20 minutes at most waiting for the snapshot). */}}
+      activeDeadlineSeconds: 7200
       template:
         metadata:
           labels:
@@ -132,6 +150,8 @@ spec:
                   value: {{ $class }}
                 - name: KEEP
                   value: {{ .Values.etcdSnapshots.keep | quote }}
+                - name: MAX_AGE_HOURS
+                  value: {{ $maxAge | quote }}
                 - name: HOME
                   value: /tmp
               command: ["/bin/bash", "-c"]
@@ -156,4 +176,31 @@ spec:
           volumes:
             - name: tmp
               emptyDir: {}
+{{- /* The Alert. The job prints "etcd-snapshot-good namespace=<ns> cluster=<child>" on every run that leaves a snapshot younger than
+       maxAgeHours (taken or skipped); the platform's log shipper carries it to otel_logs. An hourly Alert that finds no such line fires
+       after alertAfterHours consecutive hours (consecutiveWindows, at most 60). It lives in the broker namespace, the only one
+       alert-provider reads, like llm-unpriced-*. The names go into a ClickHouse filter: a DNS label only. */ -}}
+{{- $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
+{{- if not (and (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Release.Namespace) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $cluster)) -}}
+{{-   fail (printf "the etcd snapshot Alert needs DNS labels for the namespace (%q) and the child (%q)" .Release.Namespace $cluster) -}}
+{{- end }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ printf "%s-snapshot" $sts }}
+  namespace: {{ $brokerNs }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  displayName: {{ printf "No good etcd snapshot of %s" $cluster | quote }}
+  description: {{ printf "No snapshot of the etcd disk of %s (namespace %s) has been confirmed good for %d hours: the hourly snapshot job found none younger than %d hours and could not take one. See docs/etcd-backup.md." $cluster .Release.Namespace $alertAfter $maxAge | quote }}
+  where: >-
+    {{ printf "Body LIKE '%%etcd-snapshot-good namespace=%s cluster=%s%%'" .Release.Namespace $cluster }}
+  interval: 1h
+  consecutiveWindows: {{ $alertAfter }}
+  threshold: 1
+  thresholdType: below
+  {{- /* High: with no good snapshot, a lost etcd disk loses the child. */}}
+  severity: High
 {{- end }}
