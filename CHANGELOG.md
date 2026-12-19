@@ -20,6 +20,10 @@
   accepted for a window. The values schema is closed, so a stale `adminGroup` fails the install. This is a breaking values change for
   anyone who set `adminGroup`; the chart is not installed anywhere known.
 
+### Added
+
+- **`selfservice`: the service desk can read a request's status and timestamps, per instance, off by default.** New value `childKrateo.serviceDesk.history` (default `false`; byte-identical render while off) enables the `zendesk-kog` 0.5.0 kind `ZendeskRequestHistory` in the child, through the existing organisation: `restDefinitions.history.enabled` in the child installer values and `history: true` on the organisation, whose Configuration names the same end-user token Secret and whose Role for `requesterGroups` gains the kind's read rules. The kind is read-only and writes nothing to the ticketing system. Needs a child installer release that pins both `zendesk-kog` and `zendesk-organisations` at 0.5.0 or later: the render refuses the option when `childKrateo.installer.version` is older than that release, because `zendesk-organisations` would refuse `history` and the child's install would fail. With `verifyRequest.id` set and `history` on, the verification Job also checks that the request's history object carries a status and a created time. Tests: `child_service_desk_kinds_test`; `hack/check-child-installer-schema.sh` renders the shape once the pinned installer declares it. See docs/service-desk.md.
+
 ### Changed
 
 - **The LLM budget and unpriced-usage alerts keep firing during a planned maintenance window.** Both Alerts now carry `spec.maintenancePolicy: Ignore`, because a spending limit and a metering gap are not about availability. The field is rendered only where the cluster's Alert CRD declares it (alert-provider CRD chart 0.2.98 or later); on an older CRD the Alerts render as before.
