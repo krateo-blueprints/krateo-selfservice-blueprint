@@ -22,11 +22,11 @@
 #   (g)          fail closed: with the cleanup controller's Secret read removed, the ConfigMap is kept
 #   (h)          a live user is untouched throughout
 # Needs kind, kubectl, helm, python3, git and docker on PATH, and the history to include PREV_REF.
-# Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.36.4, pinned by digest), PREV_REF (the commit whose chart is "the current one").
+# Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5, pinned by digest), PREV_REF (the commit whose chart is "the current one").
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 repo="$(cd "$here/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 prev_ref="${PREV_REF:-16a8a15}"
 kyverno_chart=3.9.2
 cluster="ulayouts-e2e-$$"

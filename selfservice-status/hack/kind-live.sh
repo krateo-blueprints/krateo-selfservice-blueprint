@@ -29,10 +29,10 @@
 #      then one NotReady, then Ready again, with ready:true only when all three are Ready.
 #
 # Needs kind, kubectl, helm, docker, jq, yq (mikefarah v4), curl and openssl on PATH.
-# Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.36.4, pinned by digest).
+# Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5, pinned by digest).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 cluster="child-ready-e2e-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
 pids=()
@@ -44,8 +44,8 @@ GATEWAY_API_VERSION=v1.3.0
 ocirepo=oci://ghcr.io/krateo-platformops/charts
 ns=krateo-system
 tenant=tenant-ci
-img_busybox=public.ecr.aws/docker/library/busybox:1.37
-img_nginx=public.ecr.aws/docker/library/nginx:1.27-alpine
+img_busybox=public.ecr.aws/docker/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+img_nginx=public.ecr.aws/docker/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }

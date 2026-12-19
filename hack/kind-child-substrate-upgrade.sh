@@ -16,12 +16,12 @@
 # the upgrade are unchanged; the etcd and CoreDNS images are the pinned ones and healthy; a pod resolves a service name; the snapshot job
 # succeeds and prints its success line.
 set -euo pipefail
-node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 vc_old="${VC_OLD:-0.36.0}"
 vc_new="${VC_NEW:-0.37.9}"
 cluster="vsub-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"
-busybox="mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
-tools="mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00"
+busybox="mirror.gcr.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
+tools="mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887"
 ns=tenant-up; name=vc
 snap_pid=""
 cleanup() {

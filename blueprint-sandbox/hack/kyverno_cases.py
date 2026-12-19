@@ -219,7 +219,7 @@ def generated(bp, uid, digest, requester, real=False, metering="host", usage="",
          "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 2700, "template": {"metadata": {"labels": labels}, "spec": {
              "serviceAccountName": "sandbox-runner", "restartPolicy": "Never",
              "securityContext": {"runAsNonRoot": True, "runAsUser": 100, "seccompProfile": {"type": "RuntimeDefault"}},
-             "containers": [{"name": "runner", "image": "curlimages/curl:8.11.1", "command": ["sh", "/stub/run.sh"],
+             "containers": [{"name": "runner", "image": "curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c", "command": ["sh", "/stub/run.sh"],
                  "env": [{"name": "BLUEPRINT", "value": bp}, {"name": "SLEEP", "value": "5"},
                          {"name": "NS", "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}}},
                          {"name": "POD", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},

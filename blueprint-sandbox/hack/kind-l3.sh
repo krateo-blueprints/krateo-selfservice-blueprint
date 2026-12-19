@@ -40,11 +40,11 @@ set -uo pipefail
 : "${SCRATCH:?}" "${RUNNER_REPO:?}" "${FIXTURE_DIR:?}" "${CLICKHOUSE_IMAGE:?}" "${CHART_PUSH:?}"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 NAME=${NAME:-bpsbx-l3}
-NGINX_IMAGE=${NGINX_IMAGE:-public.ecr.aws/docker/library/nginx:1.27-alpine}
+NGINX_IMAGE=${NGINX_IMAGE:-public.ecr.aws/docker/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce}
 HRNS=helmrepo
 HELM_HOST="helmrepo.$HRNS.svc"
-REGISTRY_IMAGE=${REGISTRY_IMAGE:-registry:2.8.3}
-PAUSE_IMAGE=${PAUSE_IMAGE:-registry.k8s.io/pause:3.10}
+REGISTRY_IMAGE=${REGISTRY_IMAGE:-mirror.gcr.io/library/registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a}
+PAUSE_IMAGE=${PAUSE_IMAGE:-registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4}
 # The stand-in gateway's image: the OpenTelemetry Collector, contrib distribution, the very image the metered fixture runs.
 GATEWAY_IMAGE=${GATEWAY_IMAGE:-$(sed -n 's/^image: //p' "$(cd "$(dirname "$0")/.." && pwd)/../contract-fixture-metered/values.yaml")}
 RUNNER_IMAGE="$RUNNER_REPO:0.0.0-ci"
@@ -552,7 +552,7 @@ nopods() { [ "$(k get pods -A -l "krateo.io/sandbox-run-id=$1" -o name 2>/dev/nu
 nojobs() { [ "$(k get jobs -A -o name 2>/dev/null | grep -cF "$1")" = 0 ]; }
 # Planted control: a pod of a run whose namespace never existed, in the verdict namespace, is what a verdict Job leaves
 # behind. The any-namespace assertion below must see it (nopods fails while it stands), and the policy must reap it.
-k -n $VNS run orphan-control --image=registry.k8s.io/pause:3.9 --restart=Never --labels="krateo.io/sandbox-run-id=rctl" >/dev/null 2>&1
+k -n $VNS run orphan-control --image=registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4 --restart=Never --labels="krateo.io/sandbox-run-id=rctl" >/dev/null 2>&1
 nopods rctl && fail "planted control: the any-namespace check did not see the orphan pod in $VNS" || pass "planted control: the any-namespace check sees an orphan pod in $VNS"
 waitFor 150 nopods rctl && pass "the orphan pod planted in $VNS was reaped by krateo-sandbox-teardown-pods" || fail "the orphan pod planted in $VNS remains"
 for n in lclus lfail lpass ladapt contract-fixture-metered; do

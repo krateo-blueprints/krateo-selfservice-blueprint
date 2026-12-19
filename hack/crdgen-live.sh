@@ -28,7 +28,7 @@
 # on the installer's main branch) and fails when they differ. To bump: set the new version in that file, run this
 # script, and read any new finding as a change in the generator. CRDGEN_SKIP_PIN_CHECK=1 skips the comparison (offline).
 #
-# Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.36.4, pinned by digest), CORE_PROVIDER_DIR (an existing checkout at the pinned tag).
+# Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5, pinned by digest), CORE_PROVIDER_DIR (an existing checkout at the pinned tag).
 # Needs kind, kubectl, go (the version in core-provider's go.mod), git, python3 with PyYAML. Prints no credentials.
 set -euo pipefail
 
@@ -36,7 +36,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HACK="$ROOT/hack"
 CHART="$ROOT/chart"
 VERSION="$(grep -v '^[[:space:]]*#' "$HACK/crdgen/core-provider.version" | head -1 | tr -d '[:space:]')"
-NODE_IMAGE="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}"
+NODE_IMAGE="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 WORK="$(mktemp -d)"
 CLUSTER="crdgen-$$"
 export KUBECONFIG="$WORK/kubeconfig"

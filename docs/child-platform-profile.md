@@ -151,7 +151,7 @@ The shared image gate renders `chart/` with `helm template --dry-run=server` aft
 `hack/gen-chart-ci.sh` generates the CRD and the profile document from the profile chart (CI runs `--check`), so they cannot
 drift. **One platform reaches every image the chart can emit.** The chart emits two image refs from three places: the settle
 image (`childKrateo.agents.kagentSettle.image`, the settle CronJob in the child) and the etcd snapshot image (`etcdSnapshots.image`,
-the snapshot CronJob) are both `docker.io/alpine/k8s:1.36.5` by default and are separate profile fields, and the Keystone image
+the snapshot CronJob) are both `docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887` by default and are separate profile fields, and the Keystone image
 (`childKrateo.ssoFederation.keystoneImage`) is passed to the federation chart as `keystoneImage:`, not `image:`: the gate's plain scan
 would miss it, so `chart/Chart.yaml` declares it in the `krateo.io/images` annotation (verified present in the render and in the registry),
 and `hack/check-declared-images.sh` keeps the declaration equal to the profile key. No two profile
