@@ -1,0 +1,121 @@
+# The hourly job: skip threshold, schedule and alert wiring. A cluster that scales to zero nodes at night runs it the first hour it is up.
+suite: etcd snapshots, hourly with skip and alert
+templates:
+  - templates/etcd-snapshots.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  datastore: etcd
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "snapshot.storage.k8s.io/v1/VolumeSnapshotClass":
+      gvr: {group: snapshot.storage.k8s.io, version: v1, resource: volumesnapshotclasses}
+      namespaced: false
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "storage.k8s.io/v1/StorageClass":
+      gvr: {group: storage.k8s.io, version: v1, resource: storageclasses}
+      namespaced: false
+  objects:
+    - apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: standard-rwo
+        annotations: {storageclass.kubernetes.io/is-default-class: "true"}
+      provisioner: pd.csi.storage.gke.io
+    - apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata: {name: standard}
+      provisioner: kubernetes.io/gce-pd
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: acme-etcd, namespace: tenant-acme}
+    - apiVersion: snapshot.storage.k8s.io/v1
+      kind: VolumeSnapshotClass
+      metadata: {name: etcd-delete}
+      driver: pd.csi.storage.gke.io
+      deletionPolicy: Delete
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data: { etcd-snapshot-class: etcd-delete }
+tests:
+  - it: skips unless the newest ready snapshot is older than 24 hours, by default
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: MAX_AGE_HOURS, value: "24"}}
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args[0]
+          pattern: '(?s)readyToUse == true.*MAX_AGE_HOURS \* 3600.*last good snapshot .* old, skipping.*exit 0'
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args[0]
+          pattern: 'krateo.io/etcd-snapshot=\$\{CLUSTER\}'
+  - it: the skip window is a profile value
+    profile:
+      etcdSnapshots.maxAgeHours: 12
+      etcdSnapshots.alertAfterHours: 14
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: MAX_AGE_HOURS, value: "12"}}
+  - it: the schedule is a profile value
+    profile:
+      etcdSnapshots.schedule: "5 */2 * * *"
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.schedule, value: "5 */2 * * *"}
+  - it: no Failed Job for a night without nodes, and no pile-up of Jobs
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.concurrencyPolicy, value: Replace}
+      - equal: {path: spec.startingDeadlineSeconds, value: 1800}
+      - equal: {path: spec.jobTemplate.spec.activeDeadlineSeconds, value: 7200}
+      - equal: {path: spec.failedJobsHistoryLimit, value: 3}
+  - it: raises the Alert in the broker namespace after 26 hours without a good snapshot
+    documentSelector: {path: kind, value: Alert}
+    asserts:
+      - equal: {path: metadata.name, value: acme-etcd-snapshot}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: spec.interval, value: 1h}
+      - equal: {path: spec.consecutiveWindows, value: 26}
+      - equal: {path: spec.threshold, value: 1}
+      - equal: {path: spec.thresholdType, value: below}
+      - equal: {path: spec.severity, value: High}
+      - equal: {path: spec.where, value: "Body LIKE '%etcd-snapshot-good namespace=tenant-acme cluster=acme%'"}
+  - it: the Alert delay is a profile value
+    profile:
+      etcdSnapshots.alertAfterHours: 30
+    documentSelector: {path: kind, value: Alert}
+    asserts:
+      - equal: {path: spec.consecutiveWindows, value: 30}
+  - it: an Alert that would fire on a healthy child is refused
+    profile:
+      etcdSnapshots.maxAgeHours: 24
+      etcdSnapshots.alertAfterHours: 20
+    asserts:
+      - failedTemplate: {errorPattern: 'alertAfterHours \(20\) must not be less than etcdSnapshots.maxAgeHours \(24\)'}
+  - it: an Alert delay beyond what the Alert can count is refused
+    profile:
+      etcdSnapshots.maxAgeHours: 24
+      etcdSnapshots.alertAfterHours: 61
+    asserts:
+      - failedTemplate: {errorPattern: 'above 60'}
+  - it: the job prints the line the Alert reads, taken or skipped, and a failed attempt leaves nothing behind
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args[0]
+          pattern: 'good\(\) \{ echo "etcd-snapshot-good namespace=\$\{NAMESPACE\} cluster=\$\{CLUSTER\}"'
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args[0]
+          pattern: '(?s)the snapshot failed.*drop; exit 1.*not ready after 20 minutes.*drop; exit 1'
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args[0]
+          pattern: '(?s)kubectl delete volumesnapshot "\$old".*\ngood\n$'

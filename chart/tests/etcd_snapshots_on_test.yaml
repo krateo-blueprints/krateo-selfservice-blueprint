@@ -50,20 +50,20 @@ kubernetesProvider:
 tests:
   - it: renders the job and only the rights it needs
     asserts:
-      - hasDocuments: {count: 4}
+      - hasDocuments: {count: 5}
       - documentSelector: {path: kind, value: Role}
         equal:
           path: rules
           value:
             - {apiGroups: ["apps"], resources: ["statefulsets"], resourceNames: ["acme-etcd"], verbs: ["get"]}
             - {apiGroups: ["snapshot.storage.k8s.io"], resources: ["volumesnapshots"], verbs: ["get", "list", "watch", "create", "delete"]}
-  - it: at night, one at a time, with the platform's class
+  - it: hourly, with the platform's class, and the newest run replaces a stuck one
     documentSelector: {path: kind, value: CronJob}
     asserts:
       - matchRegex:
           path: spec.schedule
-          pattern: '^[0-9]{1,2} [1-4] \* \* \*$'
-      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+          pattern: '^[0-9]{1,2} \* \* \* \*$'
+      - equal: {path: spec.concurrencyPolicy, value: Replace}
       - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: CLASS, value: etcd-delete}}
       - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: STATEFULSET, value: acme-etcd}}
       - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: KEEP, value: "7"}}

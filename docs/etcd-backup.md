@@ -9,7 +9,7 @@ timestamp: 2026-11-24T00:00:00Z
 # Backup and restore of an etcd child
 
 A child whose `datastore` is `etcd` keeps its whole control plane (every Kubernetes object in it) on one
-disk, `data-<child>-etcd-0`. When the platform asks for it, a job takes a snapshot of that disk every night.
+disk, `data-<child>-etcd-0`. When the platform asks for it, a job takes a snapshot of that disk once a day.
 The disks of the child's own apps (its databases, for example) are not part of it.
 
 ## Turning it on
@@ -44,9 +44,25 @@ A child on SQLite gets no job.
 
 ## What it does
 
-- Between 01:00 and 04:59 UTC, at a minute derived from the namespace, so a platform's children don't all
-  snapshot at once.
-- The newest 7 ready snapshots are kept (`etcdSnapshots.keep`). A night that fails removes nothing.
+- Runs **every hour**, at a minute derived from the namespace (so a platform's children don't all snapshot at
+  once), or on `etcdSnapshots.schedule` (cron, UTC). It takes a snapshot only when the newest *ready* one of the
+  child is older than `etcdSnapshots.maxAgeHours` (24); otherwise it logs `last good snapshot <age> old,
+  skipping` and ends. So on a cluster that has no nodes at night, the first hour it is up after a gap takes the
+  backup, and the other hours of the day cost one short job.
+- The newest 7 ready snapshots are kept (`etcdSnapshots.keep`). A run that fails removes no good snapshot, and a
+  skipped run removes nothing. A snapshot that failed, or was not ready after 20 minutes, is deleted by the run
+  that took it (the next hour tries again), so a long failure doesn't pile them up.
+- A Job created while the cluster has no nodes stays Pending. The CronJob uses `concurrencyPolicy: Replace` and
+  `activeDeadlineSeconds: 7200` (longer than the hour between runs): the next hour deletes the stuck Job and starts
+  a new one, so no Failed Job (`DeadlineExceeded`) is left for each hour without nodes. A run that works ends in
+  minutes (20 at most waiting for the snapshot). `startingDeadlineSeconds: 1800` drops a run that could not
+  start within half an hour; the next hour takes over.
+- **Alert.** Every run that leaves a good snapshot younger than `maxAgeHours` (taken or skipped) prints
+  `etcd-snapshot-good namespace=<ns> cluster=<child>`. The Alert `<child>-etcd-snapshot`, in `krateo-system`
+  (the namespace alert-provider reads), fires, severity High, when an hour passes this line absent for
+  `etcdSnapshots.alertAfterHours` (26, at most 60) hours in a row. It relies on the platform's log shipper
+  carrying the job's log to `otel_logs`, and it also fires when the cluster is down for longer than that (a long
+  weekend): raise `alertAfterHours` if the platform is meant to be off that long.
 - Each snapshot is owned by the child's etcd StatefulSet: **deleting the child deletes its snapshots**. Turning
   the setting off removes only the job.
 
