@@ -165,7 +165,7 @@ run_set_keycloak() {
   local set=keycloak cfg name suffix store cluster timeout target db t0 out pod src epoch age live_on tol
   RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
   cfg=$(jq -c .sets.keycloak "$CONFIG")
-  timeout=$(jq -r .readyTimeoutSeconds <<<"$cfg"); target=$(jq -r .rpoTargetSeconds <<<"$cfg")
+  timeout=$(jq -r .readyTimeoutSeconds <<<"$cfg"); target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
   db=$(jq -r .database <<<"$cfg"); live_on=$(jq -r .live.enabled <<<"$cfg"); tol=$(jq -r .live.toleranceRows <<<"$cfg")
   suffix=${RUN_ID##*-}; name="rc-$set-$suffix"; CURRENT_NAME=$name
   kc_read_source "$(jq -r .source.cluster <<<"$cfg")" "$(jq -r .source.objectStore <<<"$cfg")" "$(jq -r .serverName <<<"$cfg")"
@@ -222,28 +222,23 @@ run_set_keycloak() {
   fi
   [[ "$epoch" =~ ^[0-9]+$ ]] || epoch=""
   local lsn=""; [[ "$KC_JOB_LSN" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] && lsn=$KC_JOB_LSN
-  if [ -z "$epoch" ] && [ -z "$lsn" ]; then
-    fail_set $set rpo_unknown "no replay timestamp, no end-of-recovery log line and no redo LSN"
-    kc_diag "$name"
-    return 1
-  fi
   log "restore-check: $set evidence replay_source=$src last_commit_epoch=${epoch:-none} redo_lsn=${lsn:-none} backup_end_lsn=${SRC_END_LSN:-none}"
 
   # The success criteria, from the source's own catalog (read-only): the copy has everything up to the newest completed backup, and
-  # that point lies inside the recoverability window. "Everything up to the backup" is the redo LSN reaching the Backup's endLSN
-  # (right for an idle database too); when either LSN is unreadable the last commit time must not be older than the Backup's stop.
+  # that point lies inside the recoverability window. "Everything up to the backup" is the redo LSN of the recovery reaching the
+  # Backup's endLSN, right for an idle database too. There is no weaker criterion to fall back to: an LSN that cannot be read fails.
   if [ -z "$SRC_STOP" ] || [ -z "$SRC_FIRST" ]; then
     fail_set $set verify_failed "the source's newest completed Backup or the ObjectStore recovery window could not be read"; return 1
   fi
-  local reached=""
-  if [ -n "$lsn" ] && [ -n "$SRC_END_LSN" ]; then
-    reached=$(kc_pg postgres "select pg_wal_lsn_diff('$lsn', '$SRC_END_LSN') >= 0" 2>/dev/null) || reached=""
-    [ "$reached" = t ] || { fail_set $set verify_failed "the copy replayed to $lsn, short of the newest backup's end $SRC_END_LSN (or the comparison failed)"; return 1; }
-  elif [ -n "$epoch" ] && [ "$epoch" -ge "$SRC_STOP" ]; then
-    reached=t
-  else
-    fail_set $set verify_failed "cannot show the copy reaches the newest backup (last commit ${epoch:-unknown}, backup stop $SRC_STOP)"; return 1
+  if [ -z "$SRC_END_LSN" ]; then
+    fail_set $set verify_failed "the newest Backup's status.endLSN is unreadable: cannot show the copy reaches it"; kc_diag "$name"; return 1
   fi
+  if [ -z "$lsn" ]; then
+    fail_set $set verify_failed "the recovery's \"redo done at\" LSN is unreadable: cannot show the copy reaches the newest Backup"; kc_diag "$name"; return 1
+  fi
+  local reached
+  reached=$(kc_pg postgres "select pg_wal_lsn_diff('$lsn', '$SRC_END_LSN') >= 0" 2>/dev/null) || reached=""
+  [ "$reached" = t ] || { fail_set $set verify_failed "the copy replayed to $lsn, short of the newest backup's end $SRC_END_LSN (or the comparison failed)"; return 1; }
   # The newest point the copy proves it holds: the later of its last commit and the newest backup's stop (the copy has everything up to
   # that backup). RPO is measured from it to now, against the backup chain: a quiet database does not age it.
   local point=$SRC_STOP

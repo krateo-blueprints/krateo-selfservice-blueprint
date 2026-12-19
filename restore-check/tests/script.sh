@@ -64,9 +64,10 @@ case "$cmd" in
       case "$res" in
         backups.postgresql.cnpg.io)
           [ -n "${NO_BACKUP:-}" ] && { echo '{"items":[]}'; exit 0; }
+          if [ -n "${NO_ENDLSN:-}" ]; then EL=''; else EL=',"endLSN":"0/5000000"'; fi
           cat <<J
 {"items":[
- {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"${BACKUP_ID:-20261218T020000}","stoppedAt":"${STOP:-2026-12-18T02:00:30.123456Z}","endLSN":"0/5000000"}},
+ {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"${BACKUP_ID:-20261218T020000}","stoppedAt":"${STOP:-2026-12-18T02:00:30.123456Z}"${EL}}},
  {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"20261201T000000","stoppedAt":"${OLD_STOP:-2026-12-01T00:00:10Z}"}},
  {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"failed","backupId":"20261219T020000","stoppedAt":"2026-12-19T02:00:30Z"}},
  {"spec":{"cluster":{"name":"another-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"other","stoppedAt":"2026-12-19T03:00:00Z"}}
@@ -122,7 +123,7 @@ run() {
   local mode=$1; shift
   : > "$work/calls"; rm -f "$work"/violations "$work"/applied-*.json
   local clock=(); [ "$mode" != run ] || clock=(FAKE_NOW="$FAKE_NOW_DEFAULT")
-  env PATH="$work/bin:$PATH" FAKE="$work" "${clock[@]}" CONFIG="$work/cfg/config.json" TEMPLATES="$work/cfg" SETS=keycloak "$@" \
+  env PATH="$work/bin:$PATH" FAKE="$work" "${clock[@]}" LOGS="$REDO" CONFIG="$work/cfg/config.json" TEMPLATES="$work/cfg" SETS=keycloak "$@" \
     bash "$work/cfg/restore-check.sh" "$mode" >"$work/out" 2>"$work/stderr"
   RC=$?
 }
@@ -130,6 +131,7 @@ J() { jq -c "$1" "$work/out"; }   # a jq filter over the one JSON line
 # The default newest Backup stopped 2026-12-18T02:00:30Z = epoch 1797559230. A replay at 1797600000 (2026-12-18T13:20:00Z) is after it
 # and before now.
 GOOD_REPLAY="1797600000"
+REDO='{"msg":"redo done at 0/5000060 system usage: CPU: user: 0.00 s"} last completed transaction was at log time 2026-12-01 00:00:00.000000+00'
 FAKE_NOW_DEFAULT=1797603600   # the fake clock of a run: one hour after GOOD_REPLAY
 
 # --- 2. the sweeper -----------------------------------------------------------------------------------------------------------
@@ -179,9 +181,16 @@ check "an RPO above the target exits non-zero" "$RC" 1
 check "result failed, reason rpo_exceeded, with the numbers it knows" "$(J '[.result,.reason,.rpo_seconds,(.rto_seconds|type)]')" '["failed","rpo_exceeded",100000,"number"]'
 
 # --- 5. omitted fields --------------------------------------------------------------------------------------------------------
-run run REPLAY=""
-check "no RPO source: result failed, reason rpo_unknown" "$(J '[.result,.reason]')" '["failed","rpo_unknown"]'
-check "rpo_seconds and newest are OMITTED (never 0 or -1)" "$(J 'has("rpo_seconds") or has("newest")')" false
+run run REPLAY="" LOGS=
+check "no redo LSN: result failed, reason verify_failed (never a weaker criterion)" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+contains "stderr says WHICH LSN was unreadable: the recovery's redo LSN" "$(cat "$work/stderr")" 'redo done at'
+check "newest and rpo_seconds are OMITTED (never 0 or -1)" "$(J 'has("rpo_seconds") or has("newest")')" false
+run run REPLAY="$GOOD_REPLAY" NO_ENDLSN=1
+check "no endLSN on the Backup: result failed, reason verify_failed" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+contains "stderr says WHICH LSN was unreadable: the Backup's endLSN" "$(cat "$work/stderr")" "status.endLSN is unreadable"
+check "newest and rpo_seconds are omitted" "$(J 'has("rpo_seconds") or has("newest")')" false
+run run REPLAY="$GOOD_REPLAY" LOGS='{"msg":"last completed transaction was at log time 2026-12-18 13:00:00+00"}'
+check "a last-commit time alone, with no redo LSN, does not pass (no fallback)" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
 check "rto_seconds is present (the copy was Ready)" "$(J 'has("rto_seconds")')" true
 jq '.sets.keycloak.readyTimeoutSeconds = 1' "$work/cfg/config.json" > "$work/cfg/c.json" && mv "$work/cfg/c.json" "$work/cfg/config.json"
 run run NEVER_READY=1 FAKE_NOW= REPLAY="$GOOD_REPLAY"
@@ -201,17 +210,13 @@ check "and no rto_seconds, rpo_seconds or newest" "$(J 'has("rto_seconds") or ha
 
 # --- 6. the success criteria from the source's catalog ------------------------------------------------------------------------
 run run REPLAY="1797559229"
-check "a copy whose last commit is older than the newest Backup's stop fails when no LSN is known (1 s too old)" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
-check "and still reports backup_id and rto, not newest or rpo" "$(J '[has("newest"),has("rpo_seconds"),has("backup_id"),has("rto_seconds")]')" '[false,false,true,true]'
-run run REPLAY="1797559231"
-check "a copy 1 s newer than the Backup's stop passes (the passing twin)" "$(J .result)" '"ok"'
+check "a last commit older than the Backup's stop does not matter once the copy has replayed to the endLSN: newest is the stop" "$(J '[.result,.newest]')" '["ok","2026-12-18T02:00:30Z"]'
 run run REPLAY="1797600000" FIRST=2027-01-01T00:00:00Z
 check "a recovery point before the recoverability window's start fails" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
 run run REPLAY="1900000000"
 check "a newest transaction in the future fails (outside [first, now])" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
 
 # --- 6b. the archive's position, not the last commit: an idle database ------------------------------------------------------------
-REDO='{"msg":"redo done at 0/5000060 system usage: CPU: user: 0.00 s"} last completed transaction was at log time 2026-12-01 00:00:00.000000+00'
 run run REPLAY="" LOGTS_EPOCH=1796100000 LOGS="$REDO"
 check "an idle copy (no commit newer than the backup) that replayed to the Backup's endLSN passes" "$(J '[.result,.reason]')" '["ok","none"]'
 check "its newest is the Backup's stop, and rpo is the age of that point, not of the last commit" "$(J '[.newest,.rpo_seconds]')" '["2026-12-18T02:00:30Z",44370]'

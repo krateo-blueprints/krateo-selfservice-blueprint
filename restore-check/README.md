@@ -23,13 +23,18 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
 5. Checks the copy against the **source's own catalog**, read-only from the source namespace (`sets.keycloak.source`): the newest
    completed plugin `Backup` of the source Cluster (`backupId` is reported as `backup_id`; its `stoppedAt` and `endLSN`) and the
    ObjectStore's `status.serverRecoveryWindow.<serverName>.firstRecoverabilityPoint`. The copy must have replayed to at least the
-   Backup's `endLSN` (right for an idle database too; if either LSN is unreadable, its last commit must not be older than the
-   Backup's `stoppedAt`), and its recovered point must lie inside `[firstRecoverabilityPoint, now]`; otherwise `verify_failed`.
-   The **recovered point** (`newest`) is the later of the last commit and the Backup's `stoppedAt`, and the **RPO** is `now - newest`: it
-   is measured against the backup chain, so a quiet database does not age it, and it grows when backups stop. Neither CNPG 1.30's
-   Cluster status nor the plugin's ObjectStore status was found to carry the archive's newest WAL time (the kind test dumps the status
-   fields it has for this), so WAL archiving that stops while backups continue is not seen by this number; the Cluster's
-   `ContinuousArchiving` condition and the archiver metrics are the signal for that.
+   Backup's `endLSN` (right for an idle database too), and its recovered point must lie inside `[firstRecoverabilityPoint, now]`;
+   otherwise `verify_failed`. **There is no weaker fallback:** if the Backup's `endLSN` or the recovery's `redo done at` LSN cannot be
+   read, the set fails with `verify_failed` and stderr says which one. The **recovered point** (`newest`) is the later of the last commit
+   and the Backup's `stoppedAt`, and the **RPO** is `now - newest`, against the per-set target `rpoTargetSeconds.<set>` (values: audit
+   7200 s because it keeps hourly incrementals, every other set 93600 s; only keycloak runs in this version). It is measured against
+   the backup chain, so a quiet database does not age it, and it grows when backups stop.
+
+   **What this test does not cover:** WAL archiving that stops while backups continue. Neither CNPG 1.30's Cluster status nor the
+   plugin's ObjectStore status carries the archive's newest WAL time (the kind test dumps the fields they have). The existing signal is
+   the source Cluster's `ContinuousArchiving` condition and the archiver metrics (`cnpg_pg_stat_archiver_*`, last archived time and
+   failed count). A search of the krateo-platformops and krateo-blueprints organisations found no Alert or other runtime alert on
+   either; the Keycloak blueprint's end-to-end test only asserts the condition once at install. So nothing alerts on it today.
    The copy runs the **source Cluster's own image** (`status.image`, a `get` on the source Cluster), never a default: a Cluster with no
    image gets the operator's current PostgreSQL major, and a physical restore needs the source's. If the image cannot be read, the run
    fails with `reason: restore` before anything is created.
@@ -44,7 +49,7 @@ The result is **one JSON object per set per run on stdout**, closed-set values o
 {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok","reason":"none","backup_id":"20261218T020000","newest":"2026-12-18T13:20:00Z","rto_seconds":53,"rpo_seconds":3600,"run_id":"20261219t033000z-1a2b3c4d"}
 ```
 
-- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (the schema also reserves `download` and `chain_mismatch` for later sets).
+- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (reserved, no longer printed; the schema also reserves `download` and `chain_mismatch` for later sets).
 - A field that is not known is **omitted**, never 0 or -1: no `rto_seconds` when the copy never became Ready, no `rpo_seconds` and no `newest` when the recovered point could not be shown, no `backup_id` when the source's Backup could not be read.
 - Everything else (progress, the RPO source, the counts, diagnostics, the cleanup outcome, what the sweeper deleted) is free text on **stderr**, for people.
 

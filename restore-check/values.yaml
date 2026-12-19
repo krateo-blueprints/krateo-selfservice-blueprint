@@ -52,6 +52,15 @@ alerts:
   namespace: krateo-system
   severity: High
 
+# The RPO target of each set, in seconds: a run whose RPO (now minus the newest point the copy holds) is above it prints result failed,
+# reason rpo_exceeded (its Alert fires) and the job fails. The audit set keeps hourly incrementals, so 2 h; every other set 26 h.
+# Only the keycloak set exists in this version; the others are declared so a later set needs no schema change.
+rpoTargetSeconds:
+  audit: 7200
+  billing: 93600
+  keycloak: 93600
+  hyperdx: 93600
+
 sets:
   # Set 1: the Keycloak PostgreSQL database, backed up by CloudNativePG through plugin-barman-cloud (CNPG 1.30, plugin 0.16).
   keycloak:
@@ -88,8 +97,6 @@ sets:
         limits: {memory: 1Gi}
     # How long the copy may take to become Ready, restore and WAL replay included. The run fails (reason=timeout) after it.
     readyTimeoutSeconds: 2700
-    # A run whose RPO is above this prints result failed, reason rpo_exceeded (and its Alert fires) and the job fails. 93600 = 26 h.
-    rpoTargetSeconds: 93600
     # The success-line Alert fires after this many consecutive daily windows without one (at most 60). 8 days for a weekly test.
     alertAfterDays: 8
     # Read-only checks on the copy: each is a single SELECT returning one number. A result below `min` fails the run (a copy that

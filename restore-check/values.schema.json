@@ -51,6 +51,16 @@
         }
       }
     },
+    "rpoTargetSeconds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "audit": {"type": "integer", "minimum": 60},
+        "billing": {"type": "integer", "minimum": 60},
+        "keycloak": {"type": "integer", "minimum": 60},
+        "hyperdx": {"type": "integer", "minimum": 60}
+      }
+    },
     "alerts": {
       "type": "object",
       "additionalProperties": false,
@@ -111,7 +121,6 @@
               }
             },
             "readyTimeoutSeconds": {"type": "integer", "minimum": 60, "maximum": 14400},
-            "rpoTargetSeconds": {"type": "integer", "minimum": 60},
             "alertAfterDays": {"type": "integer", "minimum": 1, "maximum": 60},
             "counts": {
               "type": "array",

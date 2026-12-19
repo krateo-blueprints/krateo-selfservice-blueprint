@@ -50,7 +50,6 @@ tests:
     asserts:
       - matchRegex: {path: "data[\"config.json\"]", pattern: "\"scratchNamespace\":\"restore-check-scratch\""}
       - matchRegex: {path: "data[\"config.json\"]", pattern: "\"ttlSeconds\":21600"}
-      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"rpoTargetSeconds\":93600"}
       - matchRegex: {path: "data[\"config.json\"]", pattern: "select count\\(\\*\\) from realm"}
   - it: the TTL is the value in hours, and the test-only seconds replace it only when positive
     set: {ttlHours: 2}
@@ -70,10 +69,10 @@ tests:
     asserts:
       - notMatchRegex: {path: "data[\"config.json\"]", pattern: "(?i)password|secret|token|accesskey"}
       - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "(?i)password|secret|token"}
-  - it: the RPO target is a per-set value, 26 h by default
+  - it: the RPO targets are per set, audit 2 h and every other set 26 h
     asserts:
-      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"rpoTargetSeconds\":93600"}
-  - it: the RPO target of a set follows its own value
-    set: {sets: {keycloak: {rpoTargetSeconds: 7200}}}
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"rpoTargetSeconds\":\\{\"audit\":7200,\"billing\":93600,\"hyperdx\":93600,\"keycloak\":93600\\}"}
+  - it: the RPO target of a set follows its own value and no other
+    set: {rpoTargetSeconds: {keycloak: 3600}}
     asserts:
-      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"rpoTargetSeconds\":7200"}
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"audit\":7200,\"billing\":93600,\"hyperdx\":93600,\"keycloak\":3600"}
