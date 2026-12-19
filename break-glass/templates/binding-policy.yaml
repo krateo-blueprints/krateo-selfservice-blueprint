@@ -11,7 +11,8 @@ For the controller it allows:
   CREATE  a binding named pam-<grant>-<uid>, labelled with that grant and uid, whose roleRef is one of the DECLARED scopes (rendered
           from `scopes` here: a ClusterRole for a ClusterRoleBinding, a <namespace>/<Role> key for a RoleBinding (neither name can hold a slash)) and whose only subject
           is the one Group <certGroupPrefix><grant>:<uid>
-  DELETE  a binding that carries the grant label and is named pam-*: its own, never another
+  DELETE  a binding named pam-<grant>-<uid> carrying that grant and uid in its labels: the same name and labels CREATE demands, so
+          the controller removes only what it could have made, never another
   UPDATE  nothing: the controller deletes and creates, it never updates a binding (files/controller.sh)
 */}}
 {{- $clusterRoles := list }}
@@ -53,8 +54,8 @@ spec:
     - expression: 'variables.op != "UPDATE"'
       message: "the break-glass controller never updates a binding: it deletes and creates"
     # --- delete: its own bindings only
-    - expression: 'variables.op != "DELETE" || (variables.grant != "" && variables.name.startsWith("pam-"))'
-      message: "the break-glass controller may delete only a binding it made: one named pam-<grant>-<uid> that carries the label breakglass.krateo.io/grant"
+    - expression: 'variables.op != "DELETE" || (variables.grant != "" && variables.grantUid != "" && variables.name == "pam-" + variables.grant + "-" + variables.grantUid)'
+      message: "the break-glass controller may delete only a binding it made: one named pam-<grant>-<uid> that carries the labels breakglass.krateo.io/grant and breakglass.krateo.io/grant-uid with those values"
     # --- create: the exact shape it makes
     - expression: 'variables.op != "CREATE" || (variables.grant != "" && variables.grantUid != "" && variables.name == "pam-" + variables.grant + "-" + variables.grantUid)'
       message: "the break-glass controller may create only a binding named pam-<grant>-<uid> that carries the labels breakglass.krateo.io/grant and breakglass.krateo.io/grant-uid with those values"

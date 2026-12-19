@@ -53,8 +53,8 @@ tests:
       - contains:
           path: spec.validations
           content:
-            expression: 'variables.op != "DELETE" || (variables.grant != "" && variables.name.startsWith("pam-"))'
-            message: "the break-glass controller may delete only a binding it made: one named pam-<grant>-<uid> that carries the label breakglass.krateo.io/grant"
+            expression: 'variables.op != "DELETE" || (variables.grant != "" && variables.grantUid != "" && variables.name == "pam-" + variables.grant + "-" + variables.grantUid)'
+            message: "the break-glass controller may delete only a binding it made: one named pam-<grant>-<uid> that carries the labels breakglass.krateo.io/grant and breakglass.krateo.io/grant-uid with those values"
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
