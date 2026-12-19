@@ -245,7 +245,7 @@ spec:
         - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-ro, key: ACCESS_SECRET_KEY}}}
 EOF
 k -n s3 wait --for=condition=Ready pod/awscli --timeout=180s >/dev/null || { fail "awscli pod"; exit 1; }
-AWSRW() { k -n s3 exec awscli -- env AWS_ACCESS_KEY_ID="$RW_ID" AWS_SECRET_ACCESS_KEY="$RW_SECRET" sh -c 'aws configure set default.s3.addressing_style path; exec aws --endpoint-url "$0" "$@"' "$S3URL" "$@"; }
+AWSRW() { k -n s3 exec -i awscli -- env AWS_ACCESS_KEY_ID="$RW_ID" AWS_SECRET_ACCESS_KEY="$RW_SECRET" sh -c 'aws configure set default.s3.addressing_style path; exec aws --endpoint-url "$0" "$@"' "$S3URL" "$@"; }
 AWS() { k -n s3 exec awscli -- sh -c 'aws configure set default.s3.addressing_style path; exec aws --endpoint-url "$0" "$@"' "$S3URL" "$@"; }
 
 step "the source Cluster archives to the bucket (read-write key); a base backup; more rows after it; the WAL archived"
@@ -402,14 +402,15 @@ hasnt "the log carries no S3 secret" "$L1" "$RO_SECRET"
 AWSLS=$(AWS s3 ls s3://backups/keycloak/ 2>&1)
 check "the bucket holds only the source's serverName: the copy wrote nothing" "$(grep -c PRE <<<"$AWSLS")/$(grep -c 'PRE src/' <<<"$AWSLS")" "1/1"
 
-step "4. planted control: a wrong serverName prints no ok line, omits the fields it cannot know, and still cleans up"
+step "4. planted control: a wrong serverName has no backup to restore from: failed before anything is created, no ok line, nothing left"
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=no-such-server --set sets.keycloak.readyTimeoutSeconds=150 --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade (wrong serverName)"; }
 run_job rc2 restore-check 240
 check "the job failed" "$(job_state rc2)" "/1"
 L2=$(cat "$S/rc2.log"); ev "$(json "$S/rc2.log")"
 check "exactly one result line" "$(json "$S/rc2.log" | wc -l | tr -d ' ')" 1
-check "result failed, reason timeout" "$(jq1 "$S/rc2.log" '[.result,.reason]')" '["failed","timeout"]'
-check "no rto_seconds, rpo_seconds or newest (the copy never finished)" "$(jq1 "$S/rc2.log" 'has("rto_seconds") or has("rpo_seconds") or has("newest")')" false
+check "result failed, reason verify_failed (the backup copy at that serverName holds no DONE backup: nothing to restore from)" "$(jq1 "$S/rc2.log" '[.result,.reason]')" '["failed","verify_failed"]'
+check "no rto_seconds, rpo_seconds, newest or backup_id (nothing was restored, nothing is known)" "$(jq1 "$S/rc2.log" 'has("rto_seconds") or has("rpo_seconds") or has("newest") or has("backup_id")')" false
+has "stderr says what the inventory found" "$L2" "inventory of the locked copy failed: reason empty"
 check "no result ok line" "$(json "$S/rc2.log" | grep -c '"result":"ok"' || true)" 0
 has "cleanup reported ok" "$L2" "restore-check-cleanup set=keycloak result=ok"
 check "no Cluster, ObjectStore, pod or PVC of the copy is left" "$(scratch_left)" ""
