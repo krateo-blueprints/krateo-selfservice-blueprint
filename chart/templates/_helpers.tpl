@@ -912,3 +912,24 @@ Sets on .Values.childKrateo.agents: clientKey (what the host Secret holds), _rot
 {{- end -}}
 {{- $_ := set $agents "_rotationHashes" $out -}}
 {{- end -}}
+
+{{/*
+"true" when the cluster's Alert CRD (alerts.observability.krateo.io) declares spec.maintenancePolicy in a SERVED version, else empty.
+The field exists from alert-provider CRD chart 0.2.98; an older CRD would prune it silently and a controller comparing desired and live
+state would see a permanent difference, so the Alerts carry it only where the CRD declares it. With no cluster (helm template, CI) the lookup
+answers nothing and the answer is empty: the render is what it was before the field existed.
+The CRD list is read as a COLLECTION and filtered by name here, like the other CRD read in this chart (_child-admin.tpl): chart-inspector
+grants a collection read get/list/watch, but a named lookup of the same GVR would grant every verb on CustomResourceDefinitions.
+It lists every CRD of the cluster (each with its whole schema): call it once per render and reuse the result.
+*/}}
+{{- define "selfservice-krateo.alertDeclaresMaintenancePolicy" -}}
+{{- $declares := false -}}
+{{- range $crd := (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "").items | default list -}}
+{{-   if eq $crd.metadata.name "alerts.observability.krateo.io" -}}
+{{-     range $v := (dig "spec" "versions" list $crd) -}}
+{{-       if and $v.served (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $v) "maintenancePolicy") -}}{{- $declares = true -}}{{- end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- if $declares -}}true{{- end -}}
+{{- end -}}
