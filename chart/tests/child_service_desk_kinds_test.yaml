@@ -118,6 +118,8 @@ tests:
   - it: "history only: no conversation or reply key, no Job"
     set:
       childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.9.0"
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
@@ -151,6 +153,7 @@ tests:
       childKrateo.serviceDesk.reply: true
       childKrateo.serviceDesk.history: true
     profile:
+      childKrateo.installer.version: "0.9.0"
       childKrateo.serviceDesk.platform.queueFieldId: 32426575559324
     documentSelector: {path: kind, value: Vcluster}
     asserts:
@@ -166,6 +169,8 @@ tests:
       childKrateo.serviceDesk.enabled: false
       childKrateo.serviceDesk.history: true
       childKrateo.serviceDesk.conversation: true
+    profile:
+      childKrateo.installer.version: "0.9.0"
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - notMatchRegex:
@@ -192,6 +197,8 @@ tests:
       childKrateo.serviceDesk.reply: true
       childKrateo.serviceDesk.history: true
       childKrateo.serviceDesk.verifyRequest.id: "4242"
+    profile:
+      childKrateo.installer.version: "0.9.0"
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
@@ -206,3 +213,49 @@ tests:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "secretKeyRef|secretName|kind: Secret|resources: \\[\"secrets\"\\]|bearer|access_token|refresh_token"
+
+  - it: "history on with a child installer far below the floor is refused at render"
+    set:
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.3.800"
+    asserts:
+      - failedTemplate:
+          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= .* It is 0.3.800"
+
+  - it: "history on with a child installer far above the floor renders"
+    set:
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.9.0"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'history:\n        enabled: true'
+
+  - it: "control: history off with the low installer version still renders, with no history key"
+    set:
+      childKrateo.serviceDesk.conversation: true
+    profile:
+      childKrateo.installer.version: "0.3.800"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "conversation: true"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "history: true|history:\\n        enabled"
+
+  - it: "history on with the desk off and the low installer version is ignored, not refused (same as conversation)"
+    set:
+      childKrateo.serviceDesk.enabled: false
+      childKrateo.serviceDesk.history: true
+    profile:
+      childKrateo.installer.version: "0.3.800"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?i)zendesk"

@@ -360,7 +360,7 @@
               "type": "boolean",
               "default": false,
               "title": "Read a request's status and timestamps",
-              "description": "Default false. On (with enabled), the child installer gets zendesk-kog restDefinitions.history.enabled and the organisation gets a ZendeskRequestHistoryConfiguration and the matching read rules for requesterGroups. Read-only: nothing is written to the ticketing system. Needs a child installer release that pins both zendesk-kog and zendesk-organisations at 0.5.0 or later. On an installer that does not declare the keys the option has no effect; on one that declares them but pins 0.4.0, turning it on breaks the child's install. Keep it off until the child runs such a release."
+              "description": "Default false. On (with enabled), the child installer gets zendesk-kog restDefinitions.history.enabled and the organisation gets a ZendeskRequestHistoryConfiguration and the matching read rules for requesterGroups. Read-only: nothing is written to the ticketing system. Needs a child installer release that pins both zendesk-kog and zendesk-organisations at 0.5.0 or later. The chart refuses the option at render when childKrateo.installer.version is older than that release, because the organisation chart would refuse the key and the child's install would fail."
             },
             "verifyRequest": {
               "type": "object",
