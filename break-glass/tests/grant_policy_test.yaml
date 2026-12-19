@@ -30,7 +30,7 @@ tests:
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
-          content: {name: isAdmin, expression: 'variables.groups.exists(g, g == "admins")'}
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins"])'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
@@ -62,12 +62,12 @@ tests:
 
   - it: the groups come from values
     set:
-      adminGroup: ops
+      adminGroups: [ops]
       stepUpGroup: loa:3
     asserts:
       - contains:
           path: spec.variables
-          content: {name: isAdmin, expression: 'variables.groups.exists(g, g == "ops")'}
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["ops"])'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.variables
@@ -102,3 +102,82 @@ tests:
           path: spec.validations
           content: {expression: '!variables.isApprove || variables.hasStepUp', message: "approving needs the step-up group krateo:loa:2: sign in again with the second factor"}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: two admin groups (a bare name and a full path) are both accepted, and the messages name both
+    set:
+      adminGroups: [admins, /admins]
+    asserts:
+      - contains:
+          path: spec.variables
+          content: {name: isAdmin, expression: 'variables.groups.exists(g, g in ["admins","/admins"])'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content: {expression: 'variables.op != "CREATE" || variables.isAdmin', message: "only a member of one of the groups admins, /admins may file a grant"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content: {expression: '!variables.isApprove || variables.isAdmin', message: "approving needs membership of one of the groups admins, /admins"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content: {expression: '!variables.isRevoke || variables.isAdmin', message: "revoking needs membership of one of the groups admins, /admins"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: one admin group keeps the single-group wording (control for the two-group case)
+    asserts:
+      - contains:
+          path: spec.validations
+          content: {expression: '!variables.isRevoke || variables.isAdmin', message: "revoking needs membership of the group admins"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: the step-up group stays one string, whatever the admin groups are
+    set:
+      adminGroups: [admins, /admins]
+    asserts:
+      - contains:
+          path: spec.variables
+          content: {name: hasStepUp, expression: 'variables.groups.exists(g, g == "krateo:loa:2")'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: refuses an admin group of system:*, krateo:* or *, and an empty entry
+    set:
+      adminGroups: [system:authenticated]
+    asserts:
+      - failedTemplate:
+          errorMessage: "break-glass: adminGroups: \"system:authenticated\" is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins)"
+
+  - it: refuses krateo:* as an admin group
+    set:
+      adminGroups: [admins, "krateo:pam:x"]
+    asserts:
+      - failedTemplate:
+          errorMessage: "break-glass: adminGroups: \"krateo:pam:x\" is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins)"
+
+  - it: refuses * as an admin group
+    set:
+      adminGroups: ["*"]
+    asserts:
+      - failedTemplate:
+          errorMessage: "break-glass: adminGroups: \"*\" is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins)"
+
+  - it: the schema refuses an empty entry
+    set:
+      adminGroups: [""]
+    asserts:
+      - failedTemplate:
+          errorPattern: "adminGroups/0.*minLength"
+
+  - it: the schema refuses the old single-string key, so a stale value is loud
+    set:
+      adminGroup: ops
+    asserts:
+      - failedTemplate:
+          errorPattern: "adminGroup.*(additional|not allowed)"
+
+  - it: the schema refuses an empty list
+    set:
+      adminGroups: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "adminGroups.*minItems"

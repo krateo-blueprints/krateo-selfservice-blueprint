@@ -1,0 +1,120 @@
+suite: break-glass binding policy (what the controller may do to a binding)
+templates:
+  - templates/binding-policy.yaml
+set:
+  pamHop: {serviceAccount: {name: gw-pam-hop}}
+release:
+  namespace: NAMESPACE
+tests:
+  - it: renders a policy that fails closed, and a binding that denies
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: metadata.name, value: krateo-break-glass-bindings}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+      - equal: {path: spec.policyName, value: krateo-break-glass-bindings}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+
+  - it: covers create, update and delete of both binding kinds
+    asserts:
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [clusterrolebindings]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.matchConstraints.resourceRules[1].resources", value: [rolebindings]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [CREATE, UPDATE, DELETE]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.matchConstraints.resourceRules[1].operations", value: [CREATE, UPDATE, DELETE]}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: applies to the controller's ServiceAccount only, in the release namespace
+    asserts:
+      - equal:
+          path: spec.matchConditions
+          value:
+            - name: controller-only
+              expression: 'request.userInfo.username == "system:serviceaccount:NAMESPACE:break-glass-controller"'
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: another release namespace moves the identity with it (control for the one above)
+    release: {namespace: other-ns}
+    asserts:
+      - equal: {path: "spec.matchConditions[0].expression", value: 'request.userInfo.username == "system:serviceaccount:other-ns:break-glass-controller"'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: carries every rule, with the declared scopes rendered into the roleRef check
+    asserts:
+      - contains:
+          path: spec.validations
+          content: {expression: 'variables.op != "UPDATE"', message: "the break-glass controller never updates a binding: it deletes and creates"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content:
+            expression: 'variables.op != "DELETE" || (variables.grant != "" && variables.name.startsWith("pam-"))'
+            message: "the break-glass controller may delete only a binding it made: one named pam-<grant>-<uid> that carries the label breakglass.krateo.io/grant"
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content:
+            expression: 'variables.op != "CREATE" || (variables.grant != "" && variables.grantUid != "" && variables.name == "pam-" + variables.grant + "-" + variables.grantUid)'
+            message: "the break-glass controller may create only a binding named pam-<grant>-<uid> that carries the labels breakglass.krateo.io/grant and breakglass.krateo.io/grant-uid with those values"
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content:
+            expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in ["cluster-admin","view"]) : (object.roleRef.kind == "Role" && [request.namespace, object.roleRef.name] in []))'
+            message: "the break-glass controller may bind only the roles its declared scopes name"
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.validations
+          content:
+            expression: 'variables.op != "CREATE" || (has(object.subjects) && size(object.subjects) == 1 && object.subjects[0].kind == "Group" && object.subjects[0].name.startsWith("krateo:pam:") && object.subjects[0].name == "krateo:pam:" + variables.grant + ":" + variables.grantUid)'
+            message: "the break-glass controller may bind only one Group, krateo:pam:<grant>:<grant uid>"
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: reads the labels from the old object on delete and the new one otherwise
+    asserts:
+      - contains:
+          path: spec.variables
+          content: {name: obj, expression: 'request.operation == "DELETE" ? oldObject : object'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.variables
+          content: {name: grant, expression: 'variables.obj.metadata.?labels[?"breakglass.krateo.io/grant"].orValue("")'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - contains:
+          path: spec.variables
+          content: {name: grantUid, expression: 'variables.obj.metadata.?labels[?"breakglass.krateo.io/grant-uid"].orValue("")'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: a Role scope is rendered as a (namespace, name) pair, and a cluster scope is still listed (control)
+    set:
+      scopes:
+        - {name: cluster-admin, clusterRole: cluster-admin}
+        - {name: ops, role: {namespace: pay, name: ops-admin}}
+    asserts:
+      - contains:
+          path: spec.validations
+          content:
+            expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in ["cluster-admin"]) : (object.roleRef.kind == "Role" && [request.namespace, object.roleRef.name] in [["pay","ops-admin"]]))'
+            message: "the break-glass controller may bind only the roles its declared scopes name"
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: a role named by no scope appears nowhere in the rendered policy (cluster-only scopes list no Role pair)
+    asserts:
+      - notMatchRegex: {path: "spec.validations[3].expression", pattern: 'ops-admin'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: the group prefix is a value, and is rendered as a quoted literal
+    set:
+      certGroupPrefix: "krateo:pam:prod:"
+    asserts:
+      - contains:
+          path: spec.validations
+          content:
+            expression: 'variables.op != "CREATE" || (has(object.subjects) && size(object.subjects) == 1 && object.subjects[0].kind == "Group" && object.subjects[0].name.startsWith("krateo:pam:prod:") && object.subjects[0].name == "krateo:pam:prod:" + variables.grant + ":" + variables.grantUid)'
+            message: "the break-glass controller may bind only one Group, krateo:pam:prod:<grant>:<grant uid>"
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}

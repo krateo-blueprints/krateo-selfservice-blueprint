@@ -52,9 +52,29 @@ sign-in instead of an ordinary refusal. Empty stepUpAcr: the text alone.
 {{ .text }}
 {{- end -}}
 {{- end }}
-{{- /* The groups that may open the admin page: portal.adminGroups, else the admin group. system:* groups and * are never granted it. */}}
+{{- /*
+The admin groups, as a JSON list: who may file a grant, approve, deny and revoke. A list so that two spellings of one group (a bare
+name and a full path) are accepted together while a platform moves from one to the other. system:* groups, krateo:* groups and * are
+refused: those are platform identities or wildcards, never a set of admins.
+*/}}
+{{- define "break-glass.adminGroups" -}}
+{{- if not .Values.adminGroups -}}{{- fail "break-glass: adminGroups must name at least one group" -}}{{- end -}}
+{{- range .Values.adminGroups -}}
+{{- if or (not .) (hasPrefix "system:" .) (hasPrefix "krateo:" .) (contains "*" .) -}}
+{{- fail (printf "break-glass: adminGroups: %q is refused (it must be non-empty, and system:* groups, krateo:* groups and * are never admins)" .) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson .Values.adminGroups -}}
+{{- end }}
+{{- /* The admin groups as the CEL list literal, and as the words a refusal message uses. */}}
+{{- define "break-glass.adminGroupsCel" -}}{{ include "break-glass.adminGroups" . }}{{- end }}
+{{- define "break-glass.adminGroupsPhrase" -}}
+{{- $g := include "break-glass.adminGroups" . | fromJsonArray -}}
+{{- if eq (len $g) 1 -}}the group {{ first $g }}{{- else -}}one of the groups {{ join ", " $g }}{{- end -}}
+{{- end }}
+{{- /* The groups that may open the admin page: portal.adminGroups, else the admin groups. system:* groups and * are never granted it. */}}
 {{- define "break-glass.portalAdmins" -}}
-{{- $g := .Values.portal.adminGroups | default (list .Values.adminGroup) -}}
+{{- $g := .Values.portal.adminGroups | default (include "break-glass.adminGroups" . | fromJsonArray) -}}
 {{- range $g -}}
 {{- if or (hasPrefix "system:" .) (contains "*" .) -}}
 {{- fail (printf "break-glass: portal.adminGroups: %q is refused (system:* groups and * are never granted the admin page)" .) -}}

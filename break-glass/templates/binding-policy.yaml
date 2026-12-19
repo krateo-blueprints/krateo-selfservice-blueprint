@@ -1,0 +1,72 @@
+{{- /*
+WHAT THE CONTROLLER MAY DO TO A BINDING: its own bindings, nothing else.
+
+RBAC cannot say it. The controller creates and deletes bindings whose names are dynamic (pam-<grant>-<uid>), so its ClusterRole cannot
+name them (resourceNames does not apply to create, and the delete names are not known at install), and it holds create and delete on
+clusterrolebindings in general, and on rolebindings in each namespace a Role scope names. Left alone, a compromised or buggy controller
+could delete the binding of cluster-admin or of any system component, or create a binding to any role it can bind. This policy closes
+that in the API server. It applies ONLY to the controller's own ServiceAccount (matchConditions): no other identity is touched.
+
+For the controller it allows:
+  CREATE  a binding named pam-<grant>-<uid>, labelled with that grant and uid, whose roleRef is one of the DECLARED scopes (rendered
+          from `scopes` here: a ClusterRole for a ClusterRoleBinding, a (namespace, Role) pair for a RoleBinding) and whose only subject
+          is the one Group <certGroupPrefix><grant>:<uid>
+  DELETE  a binding that carries the grant label and is named pam-*: its own, never another
+  UPDATE  nothing: the controller deletes and creates, it never updates a binding (files/controller.sh)
+*/}}
+{{- $clusterRoles := list }}
+{{- $roles := list }}
+{{- range .Values.scopes }}
+{{- if .clusterRole }}{{- $clusterRoles = append $clusterRoles .clusterRole }}{{- end }}
+{{- if .role }}{{- $roles = append $roles (list .role.namespace .role.name) }}{{- end }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-break-glass-bindings
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [clusterrolebindings]
+        scope: Cluster
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [rolebindings]
+        scope: Namespaced
+  matchConditions:
+    - name: controller-only
+      expression: {{ printf `request.userInfo.username == "%s"` (include "break-glass.controllerUser" .) | quote }}
+  variables:
+    - {name: op, expression: "request.operation"}
+    # The object the decision is about: the one being removed on DELETE, else the one being written.
+    - {name: obj, expression: 'request.operation == "DELETE" ? oldObject : object'}
+    - {name: name, expression: 'variables.obj.metadata.name'}
+    - {name: grant, expression: 'variables.obj.metadata.?labels[?"breakglass.krateo.io/grant"].orValue("")'}
+    - {name: grantUid, expression: 'variables.obj.metadata.?labels[?"breakglass.krateo.io/grant-uid"].orValue("")'}
+    - {name: isCluster, expression: 'request.resource.resource == "clusterrolebindings"'}
+  validations:
+    - expression: 'variables.op != "UPDATE"'
+      message: "the break-glass controller never updates a binding: it deletes and creates"
+    # --- delete: its own bindings only
+    - expression: 'variables.op != "DELETE" || (variables.grant != "" && variables.name.startsWith("pam-"))'
+      message: "the break-glass controller may delete only a binding it made: one named pam-<grant>-<uid> that carries the label breakglass.krateo.io/grant"
+    # --- create: the exact shape it makes
+    - expression: 'variables.op != "CREATE" || (variables.grant != "" && variables.grantUid != "" && variables.name == "pam-" + variables.grant + "-" + variables.grantUid)'
+      message: "the break-glass controller may create only a binding named pam-<grant>-<uid> that carries the labels breakglass.krateo.io/grant and breakglass.krateo.io/grant-uid with those values"
+    - expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in {{ $clusterRoles | toJson }}) : (object.roleRef.kind == "Role" && [request.namespace, object.roleRef.name] in {{ $roles | toJson }}))'
+      message: "the break-glass controller may bind only the roles its declared scopes name"
+    - expression: {{ printf `variables.op != "CREATE" || (has(object.subjects) && size(object.subjects) == 1 && object.subjects[0].kind == "Group" && object.subjects[0].name.startsWith(%s) && object.subjects[0].name == %s + variables.grant + ":" + variables.grantUid)` (toJson .Values.certGroupPrefix) (toJson .Values.certGroupPrefix) | quote }}
+      message: {{ printf "the break-glass controller may bind only one Group, %s<grant>:<grant uid>" .Values.certGroupPrefix | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-break-glass-bindings
+spec:
+  policyName: krateo-break-glass-bindings
+  validationActions: [Deny]

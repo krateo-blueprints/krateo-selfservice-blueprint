@@ -281,6 +281,16 @@ tests:
       - equal: {path: metadata.namespace, value: ops}
       - equal: {path: 'subjects[0].name', value: ops-admins}
 
+  - it: the page groups default to every admin group
+    set:
+      portal: {enabled: true}
+      adminGroups: [admins, /admins]
+    template: templates/portal/rbac.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: 'subjects[0].name', value: admins}
+      - equal: {path: 'subjects[1].name', value: /admins}
+
   - it: refuses system:authenticated and a wildcard as a page group
     template: templates/portal/rbac.yaml
     set:

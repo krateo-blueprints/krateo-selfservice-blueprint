@@ -1,7 +1,9 @@
-# Who may request a grant, and who may approve, deny or revoke one (one group). A requester can never approve their own grant: a
-# DIFFERENT member of this group decides, and only one who also carries stepUpGroup (the step-up level-of-assurance group authn puts on
-# a user who re-authenticated).
-adminGroup: admins
+# Who may request a grant, and who may approve, deny or revoke one: a member of ANY of these groups. A list, so that two spellings of
+# one group (a bare name and a full path, `admins` and `/admins`) are accepted together while the group names of a platform change from
+# one form to the other. At least one entry; `system:*` groups, `krateo:*` groups and `*` are refused at render. A requester can never
+# approve their own grant: a DIFFERENT member decides, and only one who also carries stepUpGroup (the step-up level-of-assurance
+# group authn puts on a user who re-authenticated). stepUpGroup stays ONE platform group.
+adminGroups: [admins]
 stepUpGroup: krateo:loa:2
 # The ID-token acr value that earns stepUpGroup: one of the OIDCConfig's stepUp.acrValues (child-parent-sso defaults to gold, as the
 # gated actions of the child profile do). The two step-up refusals (approve, deny) start with the marker
@@ -68,7 +70,7 @@ portal:
   # Namespace of the page objects. Admin pages live in the platform namespace and are readable by the admin group only; a tenant
   # never gets a Role there.
   namespace: krateo-system
-  # Groups that may open the page. Empty: [adminGroup]. `system:*` groups and `*` are refused.
+  # Groups that may open the page. Empty: adminGroups. `system:*` groups and `*` are refused.
   adminGroups: []
   # The durations the request form offers (Go durations, each from the shortest grant to 4h; defaultDuration must be one of them).
   durations: ["15m", "30m", "1h", "2h", "3h", "4h"]

@@ -651,7 +651,7 @@ jobs:
             echo "::error::break-glass with the page binds a privileged role"; exit 1
           fi
           helm template break-glass break-glass --set pamHop.serviceAccount.name=ci-pam-hop > "$RUNNER_TEMP/break-glass.yaml"
-          for kind in CustomResourceDefinition:1 ValidatingAdmissionPolicy:2 ValidatingAdmissionPolicyBinding:2 Deployment:1 ClusterRole:3 ClusterRoleBinding:3 Role:3 RoleBinding:3 Namespace:1; do
+          for kind in CustomResourceDefinition:1 ValidatingAdmissionPolicy:3 ValidatingAdmissionPolicyBinding:3 Deployment:1 ClusterRole:3 ClusterRoleBinding:3 Role:3 RoleBinding:3 Namespace:1; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml")" = "${kind##*:}" ] || { echo "::error::break-glass renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
           if grep -A3 'roleRef:' "$RUNNER_TEMP/break-glass.yaml" | grep -qE 'name: (cluster-admin|admin|edit)$'; then

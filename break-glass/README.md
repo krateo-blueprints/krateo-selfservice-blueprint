@@ -19,7 +19,8 @@ This chart owns:
 2. a controller that binds, for the grant's duration, the group `krateo:pam:<grant>:<uid>` and nothing else, and removes the binding and the
    Secret at expiry or revoke;
 3. the `krateo-pam-credentials` namespace and its RBAC;
-4. a policy on certificate signing requests.
+4. a policy on certificate signing requests;
+5. a policy that limits what the controller may write to a binding.
 
 It is a platform singleton. It needs no Kyverno and no webhook: the policies are `ValidatingAdmissionPolicy` objects evaluated inside the
 API server (GA from Kubernetes 1.30).
@@ -64,10 +65,10 @@ The CRD's `scope` is an enum of these names, and the controller's RBAC carries `
 
 | Step | Who may write it |
 |---|---|
-| create | a member of `adminGroup`, with `spec.requester` equal to their own username |
-| approve (`Requested` to `Approved`, `status.approvedBy` = themselves) | a DIFFERENT member of `adminGroup` who also carries `stepUpGroup` (`krateo:loa:2`) |
+| create | a member of one of `adminGroups`, with `spec.requester` equal to their own username |
+| approve (`Requested` to `Approved`, `status.approvedBy` = themselves) | a DIFFERENT member of one of `adminGroups` who also carries `stepUpGroup` (`krateo:loa:2`) |
 | deny | the same people as approval |
-| revoke (`Approved` or `Active` to `Revoked`, `status.revokedBy` = themselves) | any member of `adminGroup` |
+| revoke (`Approved` or `Active` to `Revoked`, `status.revokedBy` = themselves) | any member of one of `adminGroups` |
 | `Active`, `Expired`, and the `Requested` stamp | the controller's ServiceAccount only |
 | spec change | nobody (immutable) |
 
@@ -126,6 +127,32 @@ deleted, and the orphan sweep covers only scopes still declared).
 
 Nobody else is bound to anything in the namespace. (A cluster-admin of the cluster can of course read it: that is what a cluster-admin is.)
 
+## Admin groups
+
+`adminGroups` is a list (default `[admins]`, at least one entry): a member of ANY listed group may file, approve (with the step-up
+group), deny and revoke. A list because a platform that changes its group names from bare names to full paths (`admins` to `/admins`)
+must accept both spellings for a window; list both, then drop the old one. Each entry is a non-empty string; `system:*` groups,
+`krateo:*` groups and `*` are refused at render. The ClusterRoleBinding `krateo-break-glass-grants` gets one Group subject per entry, and
+`portal.adminGroups` defaults to the same list. `stepUpGroup` stays ONE group (a platform group, not a directory group). The old
+single-string `adminGroup` no longer exists: the values schema is closed, so setting it fails the install loudly instead of being
+ignored.
+
+## What the controller may write to a binding
+
+The controller holds `create` and `delete` on `clusterrolebindings` (and on `rolebindings` in each namespace a Role scope names). RBAC
+cannot narrow that: the binding names are dynamic, and `resourceNames` does not apply to `create`. So a compromised or buggy controller
+could delete any ClusterRoleBinding in the cluster. `ValidatingAdmissionPolicy krateo-break-glass-bindings`
+(`templates/binding-policy.yaml`) closes it in the API server. It has a `matchCondition` on the controller's own username
+(`system:serviceaccount:<release namespace>:break-glass-controller`), so nobody else is affected. For the controller it allows only:
+
+| Operation | Allowed when |
+|---|---|
+| create | the name is `pam-<grant>-<uid>` with the labels `breakglass.krateo.io/grant` and `breakglass.krateo.io/grant-uid` holding that grant and uid; the `roleRef` is one of the declared `scopes` (a ClusterRole for a ClusterRoleBinding, a namespace and Role pair for a RoleBinding; the scopes are rendered into the policy); the only subject is the one Group `<certGroupPrefix><grant>:<uid>` |
+| delete | the existing binding carries the label `breakglass.krateo.io/grant` and is named `pam-*` |
+| update | never (the controller deletes and creates) |
+
+A change of `scopes` or `certGroupPrefix` therefore re-renders the policy; install it together with the controller.
+
 ## Certificate signing requests
 
 The brief was to refuse a CSR for signer `kubernetes.io/kube-apiserver-client` whose subject has an `O` or `CN` starting `krateo:pam:` unless
@@ -163,7 +190,7 @@ Behind `portal.enabled` (default **false**; the page needs the portal's widget C
   the form has no write ref, so it cannot be submitted. If anything did send another requester, the policy refuses it
   ("spec.requester must be the authenticated user filing the grant"); the page does not rely on that.
 - **Who sees it.** The page objects live in `portal.namespace` (default `krateo-system`). A namespaced Role
-  `krateo-break-glass-page-reader` lets `portal.adminGroups` (default `[adminGroup]`) `list` flexes (the sidebar's discovery) and
+  `krateo-break-glass-page-reader` lets `portal.adminGroups` (default `adminGroups`) `list` flexes (the sidebar's discovery) and
   `get` the page's widgets and the two RESTActions **by name**, and nothing else; no write, no Secret (the writes are the caller's own right on `grants`, `rbac.yaml`). Nobody else holds it: no tenant,
   not `system:authenticated`, and `system:*` groups and `*` are refused at render. A tenant has no menu entry, and a deep link meets
   the portal's denied state. Filing a grant is the admin group's own right on `grants` (`rbac.yaml`).
@@ -186,14 +213,14 @@ admission policy sees that person. No RESTAction writes and no ServiceAccount ac
 - **The contract is the CRD and the policy.** `status.phase`, `approvedBy`, `deniedBy` and `revokedBy` are the CRD's own status fields
   (`templates/crd.yaml`); the controller (`files/controller.sh`) writes only `Requested`, `Active` and `Expired`, and reacts to the
   decisions. Which write is valid, and who may send it, is `krateo-break-glass-grants` (`templates/grant-policy.yaml`): the decider must
-  be in `adminGroup` and a **different** person from the requester (approve and deny; "a requester can never approve their own grant"),
+  be in one of `adminGroups` and a **different** person from the requester (approve and deny; "a requester can never approve their own grant"),
   and `approvedBy`, `deniedBy` and `revokedBy` must equal the authenticated user. The page does not decide any of that.
 - **Who is recorded.** The decider's name is `username` from snowplow (the table declares `identityContext: [username]`, as the request
   form does), written into the body by `widgetDataTemplate`. If it were wrong the policy would refuse the write ("must be the approver's
   own username"). While the name is unknown no action is drawn.
 - **Convenience, not control.** Approve and Deny are hidden on the viewer's own grants; Revoke is offered to any signed-in admin (the
   policy lets any admin revoke, the requester included). Whoever is drawn an action, the policy refuses what it does not allow.
-- **RBAC.** `krateo-break-glass-grants` gives `adminGroup` `get` and `patch` on `grants/status` and nothing else on it (no `update`; `get` is there because `kubectl patch --subresource=status` reads the subresource, the portal's own PATCH needs only `patch`),
+- **RBAC.** `krateo-break-glass-grants` gives every group in `adminGroups` `get` and `patch` on `grants/status` and nothing else on it (no `update`; `get` is there because `kubectl patch --subresource=status` reads the subresource, the portal's own PATCH needs only `patch`),
   and nothing but `create`, `get`, `list`, `watch` on `grants` itself: an approver can never patch or replace a grant, so never its spec.
   No other subject holds `grants/status`, except the controller's ServiceAccount (which stamps and activates).
 - **Step-up.** Approve and Deny need the step-up group (`stepUpGroup`); Revoke does not (taking access away is not the dangerous
@@ -222,7 +249,7 @@ kinds, that the page's Role is by name and tenant-proof; the unit tests prove th
 helm install break-glass oci://... --set pamHop.serviceAccount.name=<gateway release fullname>-pam-hop
 ```
 
-Values worth knowing: `adminGroup`, `stepUpGroup`, `stepUpAcr`, `defaultDuration`, `scopes`, `credentialsNamespace`, `pamHop`, `authn`,
+Values worth knowing: `adminGroups`, `stepUpGroup`, `stepUpAcr`, `defaultDuration`, `scopes`, `credentialsNamespace`, `pamHop`, `authn`,
 `csrApproverUsers`, `controller.*`, `portal.*` (the admin page, off by default). `testing.allowShortDurations` lowers the shortest grant from 1m to 10s so a live test can watch an
 expiry; it is off by default and must stay off in a real install.
 
