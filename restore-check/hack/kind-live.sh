@@ -353,12 +353,12 @@ ev "Backup base1 status: $(k -n src get backup base1 -o json | jq -c '.status | 
 step "3. a good run: recover from the backup with the read-only key"
 run_job rc1 restore-check 360
 check "the job succeeded" "$(job_state rc1)" "1/"
-L1=$(cat "$S/rc1.log"); ev "$(json "$S/rc1.log"); $(grep -E 'rpo_source|counts ' "$S/rc1.log" | head -3)"
+L1=$(cat "$S/rc1.log"); ev "$(json "$S/rc1.log"); $(grep -E 'evidence|counts ' "$S/rc1.log" | head -3)"
 check "exactly one result line" "$(json "$S/rc1.log" | wc -l | tr -d ' ')" 1
 check "result ok, reason none, set keycloak" "$(jq1 "$S/rc1.log" '[.event,.set,.result,.reason]')" '["krateo.backup.restore_check","keycloak","ok","none"]'
 check "backup_id is the source's newest completed Backup (base1)" "$(jq1 "$S/rc1.log" .backup_id)" "\"$BASE1_ID\""
 check "rto_seconds and rpo_seconds are numbers" "$(jq1 "$S/rc1.log" '[(.rto_seconds|type),(.rpo_seconds|type)]')" '["number","number"]'
-SRC=$(sed -n 's/.*rpo_source=\([a-z]*\).*/\1/p' "$S/rc1.log" | head -1)
+SRC=$(sed -n 's/.*replay_source=\([a-z]*\).*/\1/p' "$S/rc1.log" | head -1)
 ev "RPO source: $SRC (replay = pg_last_xact_replay_timestamp() on the promoted copy; log = the end-of-recovery line of the recovery job's pod)"
 case "$SRC" in replay|log) pass "an RPO source answered ($SRC)";; *) fail "no RPO source answered";; esac
 EPOCH=$(date -u -d "$(json "$S/rc1.log" | jq -r .newest)" +%s 2>/dev/null || true)
