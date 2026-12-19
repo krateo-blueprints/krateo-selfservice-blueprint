@@ -1,2 +1,0 @@
-### Changed
-- **`break-glass`: the step-up refusals carry the portal's step-up marker.** The approve and deny refusals for a missing step-up group now start with `krateo:step-up-required acr=<stepUpAcr> capability=break-glass-approve|break-glass-deny;` (new value `stepUpAcr`, default `gold`, empty drops it), so the portal offers the step-up sign-in when the status write exists. Deny's rule is split so the marker appears only when the step-up group is the missing thing. Kind test asserts the marker on both refusals, its absence on an unrelated refusal, and a planted control.

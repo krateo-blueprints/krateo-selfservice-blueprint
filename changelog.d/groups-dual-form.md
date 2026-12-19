@@ -1,2 +1,0 @@
-### Added
-- **`selfservice`: platform key `groups-dual-form` (default `"false"`) passes the step-up admin group in both forms.** `"true"` adds `mfa.adminGroups: [<group>, /<group>]` to the `child-sso-federation` release values, beside the single `mfa.adminGroup`, so the membership check accepts the bare and the full-path form while a platform moves between them (needs a `child-sso-federation` that reads `mfa.adminGroups`). Off, the release values are byte-identical. Tests: `groups_dual_form_*`.
