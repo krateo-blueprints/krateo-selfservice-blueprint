@@ -202,6 +202,7 @@ GONE under vcluster's syncer.
 {{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
 {{- $sdVerifyId := "" -}}
+{{- $sdHist := false -}}
 {{- $sdName := "" -}}
 {{- $sdNs := "" -}}
 {{- if $sd.enabled -}}
@@ -227,6 +228,7 @@ GONE under vcluster's syncer.
 {{-   $serviceDeskOwned = "\n  - serviceDesk" -}}
 {{-   $sdConv := eq (toString $sd.conversation) "true" -}}
 {{-   $sdReply := eq (toString $sd.reply) "true" -}}
+{{-   $sdHist = eq (toString $sd.history) "true" -}}
 {{-   $sdVerifyId = toString ((($sd.verifyRequest | default dict).id) | default "") -}}
 {{-   if and $sdVerifyId (not (and $sdConv $sdReply)) -}}
 {{-     fail "childKrateo.serviceDesk.verifyRequest.id needs childKrateo.serviceDesk.conversation and childKrateo.serviceDesk.reply: the Job reads the conversation and replies to the request" -}}
@@ -238,11 +240,13 @@ GONE under vcluster's syncer.
 {{-   end -}}
 {{-   if $sdConv -}}{{- $sdRD = printf "%s\n      conversation:\n        enabled: true" $sdRD -}}{{- end -}}
 {{-   if $sdReply -}}{{- $sdRD = printf "%s\n      reply:\n        enabled: true" $sdRD -}}{{- end -}}
+{{-   if $sdHist -}}{{- $sdRD = printf "%s\n      history:\n        enabled: true" $sdRD -}}{{- end -}}
 {{-   if $sdRD -}}{{- $sdKog = printf "%s\n    restDefinitions:%s" $sdKog $sdRD -}}{{- end -}}
 {{-   $sdOrg := printf "\n  zendesk-organisations:\n    zendesk:\n      baseUrl: %s\n    organisations:\n    - name: %s\n      namespace: %s\n      createNamespace: true\n      tokenSecretRef:\n        name: %s\n        key: %s\n      requesterGroups: %s\n      tokenRotation: %v" ($sdBase | toJson) $sdName $sdNs ($sdSecret.name | default "zendesk-request-token") ($sdSecret.key | default "token") ($sdGroups | toJson) $sdRotate -}}
 {{-   if $sdRotate -}}{{- $sdOrg = printf "%s\n      oauthClientId: %s" $sdOrg ($sdClient | toJson) -}}{{- end -}}
 {{-   if $sdConv -}}{{- $sdOrg = printf "%s\n      conversation: true" $sdOrg -}}{{- end -}}
 {{-   if $sdReply -}}{{- $sdOrg = printf "%s\n      reply: true" $sdOrg -}}{{- end -}}
+{{-   if $sdHist -}}{{- $sdOrg = printf "%s\n      history: true" $sdOrg -}}{{- end -}}
 {{-   $serviceDeskValues = printf "%s%s%s" $sdKog $sdOrg (printf "\n  service-desk-page:\n    readerGroups: %s" ($sdGroups | toJson)) -}}
 {{- end -}}
 {{/* Child installer helm values. Mirrors the k3k-validated 0.2.310+ contract:
@@ -757,7 +761,7 @@ metadata:
 {{- end -}}
 {{/* Service desk verification Job (childKrateo.serviceDesk.verifyRequest.id), applied INSIDE the child. */}}
 {{- if and $sd.enabled $sdVerifyId -}}
-{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.serviceDeskVerify" (list $childNs $sdNs $sdName $sdVerifyId (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.36.5"))) -}}
+{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.serviceDeskVerify" (list $childNs $sdNs $sdName $sdVerifyId (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.36.5") $sdHist)) -}}
 {{- end -}}
 {{/* The child-side LLM broker key is NOT seeded here: the raw per-tenant key is synced from the tenant's host
      Secret $keyHostSecret (sync.fromHost.secrets.mappings.byName, below), so it never enters the Vcluster

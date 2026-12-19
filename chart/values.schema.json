@@ -356,6 +356,12 @@
               "title": "Reply to a request",
               "description": "Default false. On (with enabled), the child installer gets zendesk-kog restDefinitions.reply.enabled and the organisation gets a ZendeskRequestReplyConfiguration and the matching rules for requesterGroups. Needs a child installer that pins zendesk-kog 0.4.0 or later."
             },
+            "history": {
+              "type": "boolean",
+              "default": false,
+              "title": "Read a request's status and timestamps",
+              "description": "Default false. On (with enabled), the child installer gets zendesk-kog restDefinitions.history.enabled and the organisation gets a ZendeskRequestHistoryConfiguration and the matching read rules for requesterGroups. Read-only: nothing is written to the ticketing system. Needs a child installer that pins zendesk-kog and zendesk-organisations 0.5.0 or later and declares these keys."
+            },
             "verifyRequest": {
               "type": "object",
               "additionalProperties": false,
