@@ -1,0 +1,297 @@
+# spec.maintenancePolicy: Ignore on both per-tenant Alerts keeps a spending limit and a metering gap audible during a planned
+# maintenance window. The field exists from the Alert CRD in alert-provider CRD chart 0.2.98; the chart renders it only where the
+# Alert CRD (alerts.observability.krateo.io) declares it in a SERVED version, so an older CRD never prunes it and no controller sees a
+# permanent difference. The first case is the positive control for the negative ones.
+suite: The Alerts carry maintenancePolicy Ignore only where the Alert CRD declares it
+templates:
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: k
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: tenant-acme, labels: {krateo.io/tenant-user: alice}}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        llm-budget-daily-usd-trial: "11"
+        llm-cost-sources: '[{"serviceName":"krateo-gateway","scopeName":"agentgateway.access"},{"serviceName":"krateo-llm-relay","scopeName":"krateo.llm.relay","kind":"interval"}]'
+tests:
+- it: 'CRD declares the field in a served version: both Alerts ignore maintenance windows (positive control)'
+  kubernetesProvider:
+    objects:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: alerts.observability.krateo.io
+      spec:
+        group: observability.krateo.io
+        versions:
+        - name: v1alpha1
+          served: true
+          storage: false
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  properties:
+                    displayName:
+                      type: string
+                    maintenancePolicy:
+                      type: string
+                      enum:
+                      - Suppress
+                      - Ignore
+  asserts:
+  - hasDocuments:
+      count: 2
+  - equal:
+      path: metadata.name
+      value: llm-budget-acme
+    documentIndex: 0
+  - equal:
+      path: spec.maintenancePolicy
+      value: Ignore
+    documentIndex: 0
+  - equal:
+      path: metadata.name
+      value: llm-unpriced-acme
+    documentIndex: 1
+  - equal:
+      path: spec.maintenancePolicy
+      value: Ignore
+    documentIndex: 1
+- it: 'CRD exists without the field: neither Alert carries it'
+  kubernetesProvider:
+    objects:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: alerts.observability.krateo.io
+      spec:
+        group: observability.krateo.io
+        versions:
+        - name: v1alpha1
+          served: true
+          storage: false
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  properties:
+                    displayName:
+                      type: string
+  asserts:
+  - hasDocuments:
+      count: 2
+  - equal:
+      path: metadata.name
+      value: llm-budget-acme
+    documentIndex: 0
+  - notExists:
+      path: spec.maintenancePolicy
+    documentIndex: 0
+  - equal:
+      path: metadata.name
+      value: llm-unpriced-acme
+    documentIndex: 1
+  - notExists:
+      path: spec.maintenancePolicy
+    documentIndex: 1
+- it: 'no Alert CRD in the cluster, as in a plain render: neither Alert carries it and the render goes on'
+  asserts:
+  - hasDocuments:
+      count: 2
+  - equal:
+      path: metadata.name
+      value: llm-budget-acme
+    documentIndex: 0
+  - notExists:
+      path: spec.maintenancePolicy
+    documentIndex: 0
+  - equal:
+      path: metadata.name
+      value: llm-unpriced-acme
+    documentIndex: 1
+  - notExists:
+      path: spec.maintenancePolicy
+    documentIndex: 1
+- it: 'only a version that is not served declares the field: neither Alert carries it'
+  kubernetesProvider:
+    objects:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: alerts.observability.krateo.io
+      spec:
+        group: observability.krateo.io
+        versions:
+        - name: v1alpha1
+          served: true
+          storage: false
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  properties:
+                    displayName:
+                      type: string
+        - name: v1alpha2
+          served: false
+          storage: false
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  properties:
+                    displayName:
+                      type: string
+                    maintenancePolicy:
+                      type: string
+                      enum:
+                      - Suppress
+                      - Ignore
+  asserts:
+  - hasDocuments:
+      count: 2
+  - equal:
+      path: metadata.name
+      value: llm-budget-acme
+    documentIndex: 0
+  - notExists:
+      path: spec.maintenancePolicy
+    documentIndex: 0
+  - equal:
+      path: metadata.name
+      value: llm-unpriced-acme
+    documentIndex: 1
+  - notExists:
+      path: spec.maintenancePolicy
+    documentIndex: 1
+- it: 'the served version is not the first one: both Alerts carry it (control for the case above)'
+  kubernetesProvider:
+    objects:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: alerts.observability.krateo.io
+      spec:
+        group: observability.krateo.io
+        versions:
+        - name: v1alpha0
+          served: false
+          storage: false
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  properties:
+                    displayName:
+                      type: string
+        - name: v1alpha1
+          served: true
+          storage: false
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  properties:
+                    displayName:
+                      type: string
+                    maintenancePolicy:
+                      type: string
+                      enum:
+                      - Suppress
+                      - Ignore
+  asserts:
+  - hasDocuments:
+      count: 2
+  - equal:
+      path: metadata.name
+      value: llm-budget-acme
+    documentIndex: 0
+  - equal:
+      path: spec.maintenancePolicy
+      value: Ignore
+    documentIndex: 0
+  - equal:
+      path: metadata.name
+      value: llm-unpriced-acme
+    documentIndex: 1
+  - equal:
+      path: spec.maintenancePolicy
+      value: Ignore
+    documentIndex: 1
+- it: 'a different CRD declares the field, the Alert CRD is absent: neither Alert carries it'
+  kubernetesProvider:
+    objects:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: other.observability.krateo.io
+      spec:
+        group: observability.krateo.io
+        versions:
+        - name: v1alpha1
+          served: true
+          storage: false
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  properties:
+                    displayName:
+                      type: string
+                    maintenancePolicy:
+                      type: string
+                      enum:
+                      - Suppress
+                      - Ignore
+  asserts:
+  - hasDocuments:
+      count: 2
+  - equal:
+      path: metadata.name
+      value: llm-budget-acme
+    documentIndex: 0
+  - notExists:
+      path: spec.maintenancePolicy
+    documentIndex: 0
+  - equal:
+      path: metadata.name
+      value: llm-unpriced-acme
+    documentIndex: 1
+  - notExists:
+      path: spec.maintenancePolicy
+    documentIndex: 1
