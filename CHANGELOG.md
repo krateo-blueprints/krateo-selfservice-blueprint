@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+## 0.2.152
+
+### Fixed
+
+- **The etcd snapshot of a tenant child is taken on a cluster that has no nodes at night.** The CronJob ran once, between 01:00 and 04:59 UTC, so a night without nodes meant no snapshot and a Failed Job (`DeadlineExceeded`). It now runs every hour and takes a snapshot only when the child's newest ready one is older than `etcdSnapshots.maxAgeHours` (24, new profile value): the first hour the cluster is up after a gap takes the backup, the other runs log `last good snapshot <age> old, skipping` and prune nothing. The schedule is `etcdSnapshots.schedule` (empty: hourly at a per-namespace minute). The Job uses `concurrencyPolicy: Replace` and a 2 h deadline, so a Job that waited for a node is replaced the next hour and leaves no Failed Job. A snapshot attempt that fails is deleted by its own run instead of staying until the next success. A new Alert `<child>-etcd-snapshot` in `krateo-system` fires when no good snapshot was confirmed for `etcdSnapshots.alertAfterHours` (26, at most 60) hours; it reads the job's log line `etcd-snapshot-good`, so it needs the platform's log shipping.
+
 ## 0.2.151
 
 ### Breaking
