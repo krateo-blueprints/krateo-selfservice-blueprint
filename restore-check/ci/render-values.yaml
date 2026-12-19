@@ -5,11 +5,13 @@ s3Reader:
     enabled: true
     store: {kind: ClusterSecretStore, name: example-store}
     remoteKeys: {accessKeyId: example-reader-access-id, secretAccessKey: example-reader-secret}
+inventory:
+  image: ghcr.io/example/backup-copier:1.2.3@sha256:0000000000000000000000000000000000000000000000000000000000000000
 sets:
   keycloak:
     enabled: true
     objectStore:
       destinationPath: s3://example-bucket/example-prefix
     serverName: example-keycloak-db
-    source: {namespace: example-keycloak, clusterName: example-keycloak-db, objectStoreName: example-keycloak-store}
+    source: {namespace: example-keycloak, clusterName: example-keycloak-db}
     database: keycloak

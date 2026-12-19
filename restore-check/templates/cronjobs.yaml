@@ -40,6 +40,37 @@ spec:
             runAsUser: 65532
             runAsGroup: 65532
             seccompProfile: {type: RuntimeDefault}
+          {{- with .Values.sets.keycloak }}{{ if .enabled }}
+          {{- /* The inventory of the backup copy: which backup is the newest DONE one, how far back it goes, the newest WAL segment. Read-only. */}}
+          {{- $path := trimPrefix "s3://" .objectStore.destinationPath }}
+          {{- $bucket := first (splitList "/" $path) }}
+          {{- $rest := trimPrefix "/" (trimPrefix $bucket $path) | trimSuffix "/" }}
+          initContainers:
+            - name: inventory
+              image: {{ $.Values.inventory.image | quote }}
+              args: ["inventory"]
+              env:
+                - {name: LAYOUT, value: barman}
+                - {name: SRC_ENDPOINT, value: {{ .objectStore.endpointURL | default "https://s3.amazonaws.com" | quote }}}
+                - {name: SRC_BUCKET, value: {{ $bucket | quote }}}
+                - {name: SRC_PREFIX, value: {{ ternary .serverName (printf "%s/%s" $rest .serverName) (eq $rest "") | quote }}}
+                - {name: SRC_PATH_STYLE, value: {{ eq .objectStore.s3AddressingStyle "path" | quote }}}
+                - {name: INVENTORY_OUT, value: /inventory/inventory.json}
+                - name: SRC_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef: {name: {{ $.Values.s3Reader.secretName | quote }}, key: {{ $.Values.s3Reader.accessKeyIdKey | quote }}}
+                - name: SRC_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: {name: {{ $.Values.s3Reader.secretName | quote }}, key: {{ $.Values.s3Reader.secretAccessKeyKey | quote }}}
+              resources:
+                {{- toYaml $.Values.inventory.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: inventory, mountPath: /inventory}
+          {{- end }}{{ end }}
           containers:
             - name: restore-check
               image: {{ .Values.image | quote }}
@@ -49,6 +80,7 @@ spec:
                 - {name: CONFIG, value: /config/config.json}
                 - {name: SETS, value: {{ join " " $sets | quote }}}
                 - {name: TEMPLATES, value: /config}
+                - {name: INVENTORY_FILE, value: /inventory/inventory.json}
                 {{- with .Values.sets.keycloak }}{{ if and .enabled .live.enabled }}
                 {{- /* The live comparison's connection, from a read-only Secret: names only here, the kubelet resolves the values. */}}
                 {{- range $k, $env := dict "host" "LIVE_KEYCLOAK_HOST" "port" "LIVE_KEYCLOAK_PORT" "dbname" "LIVE_KEYCLOAK_DBNAME" "user" "LIVE_KEYCLOAK_USER" "password" "LIVE_KEYCLOAK_PASSWORD" }}
@@ -66,10 +98,13 @@ spec:
               volumeMounts:
                 - {name: config, mountPath: /config, readOnly: true}
                 - {name: tmp, mountPath: /tmp}
+                - {name: inventory, mountPath: /inventory, readOnly: true}
           volumes:
             - name: config
               configMap: {name: restore-check}
             - name: tmp
+              emptyDir: {}
+            - name: inventory
               emptyDir: {}
 ---
 apiVersion: batch/v1

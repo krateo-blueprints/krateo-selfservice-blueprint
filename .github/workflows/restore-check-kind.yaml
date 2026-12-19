@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - "restore-check/**"
+      - "backup-copier/**"
       - ".github/workflows/restore-check-kind.yaml"
   workflow_dispatch:
 

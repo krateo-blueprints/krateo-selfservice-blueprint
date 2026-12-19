@@ -20,22 +20,28 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    is the working source) and the LSN the recovery replayed to (`redo done at <lsn>` in the same pod log; CloudNativePG deletes that pod
    once the copy is up, so the script reads it while the copy comes up). Both go to stderr (`evidence`). The last commit time is **not**
    the RPO: an idle database has an old one.
-5. Checks the copy against the **source's own catalog**, read-only from the source namespace (`sets.keycloak.source`): the newest
-   completed plugin `Backup` of the source Cluster (`backupId` is reported as `backup_id`; its `stoppedAt` and `endLSN`) and the
-   ObjectStore's `status.serverRecoveryWindow.<serverName>.firstRecoverabilityPoint`. The copy must have replayed to at least the
-   Backup's `endLSN` (right for an idle database too), and its recovered point must lie inside `[firstRecoverabilityPoint, now]`;
-   otherwise `verify_failed`. **There is no weaker fallback:** if the Backup's `endLSN` or the recovery's `redo done at` LSN cannot be
-   read, the set fails with `verify_failed` and stderr says which one. The **recovered point** (`newest`) is the later of the last commit
-   and the Backup's `stoppedAt`, and the **RPO** is `now - newest`, against the per-set target `rpoTargetSeconds.<set>` (values: audit
-   7200 s because it keeps hourly incrementals, every other set 93600 s; only keycloak runs in this version). It is measured against
-   the backup chain, so a quiet database does not age it, and it grows when backups stop.
+5. Checks the copy against **the backup copy itself**, not the live cluster. Before the run, an init container runs
+   `backup-copier inventory` (the read-only subcommand of the backup copier, `docs/backup-copy.md`; image `inventory.image`) with the
+   read-only restore credential. It lists `base/` and `wals/` of the backup copy and reads each `backup.info`, and writes one JSON line:
+   the newest **DONE** backup (its `backup.info` exists; the copier writes that last), its `end_xlog`, `end_time` and `begin_time`, the
+   oldest DONE backup's `begin_time`, and the newest WAL segment. The test then requires the copy's redo LSN to reach that backup's
+   `end_xlog`, the copy's redo position to be at or after the newest WAL segment of the backup copy (compared by the copy's own
+   `pg_walfile_name`, so its segment size is respected), and the recovered point to lie inside `[oldest begin_time, now]`; otherwise
+   `verify_failed`. **There is no weaker fallback:** an inventory that is missing, failed or unreadable, an unreadable LSN or segment
+   name, all fail the set with `verify_failed` and stderr says which, before anything is created when the inventory is the problem.
+   `backup_id` is that newest DONE backup. The **recovered point** (`newest`) is the later of the last commit and that backup's
+   `end_time`, and the **RPO** is `now - newest`, against the per-set target `rpoTargetSeconds.<set>` (values: audit 7200 s because
+   it keeps hourly incrementals, every other set 93600 s; only keycloak runs in this version). It is measured against the backup chain,
+   so a quiet database does not age it, and a copier that stops makes the newest `backup.info` age until `rpo_exceeded`. The inventory
+   cannot write: it takes a `store.Source` (list and read), names no destination, and a Go test and a CI step fail if its package ever
+   imports the copier, names `Destination` or calls a write, delete or stat. A private CA (`endpointCA`) is not supported by it yet.
 
    **What this test does not cover:** WAL archiving that stops while backups continue. Neither CNPG 1.30's Cluster status nor the
-   plugin's ObjectStore status carries the archive's newest WAL time (the kind test dumps the fields they have). The existing signal is
+   plugin's ObjectStore status (empty for a recovery-only store, measured in kind) carries the archive's newest WAL time (the kind test dumps the fields they have). The existing signal is
    the source Cluster's `ContinuousArchiving` condition and the archiver metrics (`cnpg_pg_stat_archiver_*`, last archived time and
    failed count). A search of the krateo-platformops and krateo-blueprints organisations found no Alert or other runtime alert on
    either; the Keycloak blueprint's end-to-end test only asserts the condition once at install. So nothing alerts on it today.
-   The copy runs the **source Cluster's own image** (`status.image`, a `get` on the source Cluster), never a default: a Cluster with no
+   The copy runs the **source Cluster's own image** (`status.image`, a `get` of the source Cluster: the only thing read from the live cluster), never a default: a Cluster with no
    image gets the operator's current PostgreSQL major, and a physical restore needs the source's. If the image cannot be read, the run
    fails with `reason: restore` before anything is created.
 6. Runs the read-only `counts` (a single SELECT each) in the copy through `psql` in its own container, and fails a run in which a count
@@ -82,7 +88,7 @@ never in an argument.
 
 - One run at a time: `concurrencyPolicy: Forbid`, plus the check above.
 - **Nothing outside the scratch namespace is written.** The chart renders no ClusterRole. Its two Roles (the job's and the sweeper's) are in
-  the scratch namespace, plus one read-only Role (get and list on Backups and ObjectStores, get on the Cluster) in the source namespace; the job creates and deletes only `clusters.postgresql.cnpg.io` and `objectstores.barmancloud.cnpg.io` there. The
+  the scratch namespace, plus one read-only Role (`get` on the one Cluster, for its image) in the source namespace; the job creates and deletes only `clusters.postgresql.cnpg.io` and `objectstores.barmancloud.cnpg.io` there. The
   script has two `kubectl` call sites: one pins the scratch namespace, the other can only `get` in the source namespace. The kind test proves it with impersonated access reviews.
 - Cleanup always runs (on success, failure, SIGTERM). A stuck finalizer is never removed by the job: it prints
   `restore-check-cleanup ... result=failed`, and the sweeper retries.

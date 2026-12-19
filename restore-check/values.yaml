@@ -8,6 +8,17 @@ resources:
   requests: {cpu: 50m, memory: 64Mi}
   limits: {memory: 256Mi}
 
+# The inventory step: an init container that runs `backup-copier inventory` (the read-only subcommand of the backup copier, see
+# docs/backup-copy.md) with the read-only restore credential (s3Reader). It lists the backup copy's base/ and wals/ and reads each
+# backup.info, and tells the test which backup is the newest DONE one, where it ends, how far back the copy goes and which WAL
+# segment is the newest. The test restores from that copy and fails unless the restore reached all of it. It can only list and read:
+# it builds no destination. Pinned by tag and digest, never :latest. No default.
+inventory:
+  image: ""
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
 # The ONLY namespace the chart writes restore copies into. The chart creates it; the job's and the sweeper's Roles live in it and
 # nowhere else (no ClusterRole). The name must begin with `restore-check-`, so it can never be a platform or tenant namespace.
 scratchNamespace: restore-check-scratch
@@ -74,14 +85,12 @@ sets:
       endpointCA: {}             # {name: <Secret in the scratch namespace>, key: <key>} for a private CA
     # The serverName of the source cluster in the backup (the path under destinationPath that holds its base backups and WAL).
     serverName: ""
-    # The SOURCE cluster's own catalog, which the test reads (read-only, by get on two kinds in this namespace only) for its success
-    # criteria: the newest completed plugin Backup of `clusterName` (postgresql.cnpg.io/v1) and the status.serverRecoveryWindow of the
-    # ObjectStore `objectStoreName` for `serverName`. The copy passes only if its newest transaction is not older than that Backup's stop
-    # time and lies inside the recoverability window. No defaults.
+    # The SOURCE Cluster: the one thing the test reads from it (a `get` of the Cluster, in this namespace only) is its status.image, the
+    # PostgreSQL image the copy must run. What is restorable is read from the backup copy itself (the inventory step below), never
+    # from the live cluster. No defaults.
     source:
       namespace: ""
       clusterName: ""
-      objectStoreName: ""
     # The database and its owner in the source (owner defaults to the database name). The copy is checked in this database.
     database: ""
     owner: ""

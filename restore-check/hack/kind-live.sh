@@ -24,6 +24,7 @@
 set -uo pipefail
 : "${SCRATCH:?an empty scratch directory for the kubeconfig}"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$HERE/.." && pwd)
 NAME=${NAME:-rc-live}
 KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
 k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
@@ -115,6 +116,15 @@ scratch_left() { # what is left of any copy in the scratch namespace
 
 step "kind cluster $NAME"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --image "$NODE_IMAGE" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+
+step "the backup-copier image (its read-only `inventory` subcommand), built from this working tree, loaded into the cluster"
+docker build -q -t backup-copier:rc-e2e "$REPO/backup-copier" > "$S/build.log" 2>&1 || { tail -20 "$S/build.log"; fail "docker build of the backup-copier image"; exit 1; }
+kind load docker-image backup-copier:rc-e2e --name "$NAME" > "$S/load.log" 2>&1 || { tail -5 "$S/load.log"; fail "kind load"; exit 1; }
+# kind imports with --digests, so the node knows the image by digest too: the chart insists on tag@digest, as a real install does.
+INV_DIGEST=$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls -q | sed -n 's#^docker.io/library/backup-copier@##p' | head -1)
+[[ "$INV_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { ev "$(docker exec "$NAME-control-plane" ctr -n k8s.io images ls -q | grep backup-copier)"; fail "the node has no digest for the backup-copier image"; exit 1; }
+INV_IMAGE="docker.io/library/backup-copier:rc-e2e@$INV_DIGEST"
+pass "the backup-copier image is in the node as $INV_IMAGE"
 
 step "cert-manager, CloudNativePG 1.30.1, plugin-barman-cloud v0.16.0 (every manifest checked against its pinned sha256, every image pinned by digest)"
 fetch "$CERT_MANAGER_URL" "$CERT_MANAGER_SHA" "$S/cert-manager.yaml" && pass "cert-manager manifest matches its pinned sha256" || { fail "cert-manager manifest"; exit 1; }
@@ -219,6 +229,7 @@ spec:
         - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-ro, key: ACCESS_SECRET_KEY}}}
 EOF
 k -n s3 wait --for=condition=Ready pod/awscli --timeout=180s >/dev/null || { fail "awscli pod"; exit 1; }
+AWSRW() { k -n s3 exec awscli -- env AWS_ACCESS_KEY_ID="$RW_ID" AWS_SECRET_ACCESS_KEY="$RW_SECRET" sh -c 'aws configure set default.s3.addressing_style path; exec aws --endpoint-url "$0" "$@"' "$S3URL" "$@"; }
 AWS() { k -n s3 exec awscli -- sh -c 'aws configure set default.s3.addressing_style path; exec aws --endpoint-url "$0" "$@"' "$S3URL" "$@"; }
 
 step "the source Cluster archives to the bucket (read-write key); a base backup; more rows after it; the WAL archived"
@@ -299,15 +310,17 @@ out=$(AWS s3 cp /etc/hostname s3://backups/keycloak/ro-probe 2>&1); rc=$?
 if [ $rc -ne 0 ] && grep -qiE 'AccessDenied|Forbidden|denied|not allowed' <<<"$out"; then pass "the read-only key cannot write to the bucket"; ev "$out"; else fail "the read-only key WROTE or failed otherwise (rc=$rc): $out"; fi
 
 step "install restore-check (job image from the mirror, no alerts: this cluster has no alert provider)"
-HSET=(--set enabled=true --set alerts.enabled=false --set "image=$JOB_IMAGE"
+HSET=(--set enabled=true --set alerts.enabled=false --set "image=$JOB_IMAGE" --set "inventory.image=$INV_IMAGE"
   --set sets.keycloak.enabled=true --set sets.keycloak.objectStore.destinationPath=s3://backups/keycloak
   --set sets.keycloak.objectStore.endpointURL="$S3URL" --set sets.keycloak.objectStore.s3AddressingStyle=path
   --set sets.keycloak.serverName=src --set sets.keycloak.database=app
-  --set sets.keycloak.source.namespace=src --set sets.keycloak.source.clusterName=src --set sets.keycloak.source.objectStoreName=src-store
+  --set sets.keycloak.source.namespace=src --set sets.keycloak.source.clusterName=src
   --set sets.keycloak.postgres.storage.size=1Gi --set sets.keycloak.readyTimeoutSeconds=900)
 h upgrade --install restore-check "$S/chart" -n restore-check-system --create-namespace --wait --timeout 3m "${HSET[@]}" > "$S/rc.log" 2>&1 || { tail -8 "$S/rc.log"; fail "helm install"; exit 1; }
 pass "installed; the scratch namespace exists"
-# The reader Secret, as the chart's ExternalSecret would make it (this cluster has no ESO). Only the read-only key.
+# The reader Secret, as the chart's ExternalSecret would make it (this cluster has no ESO). Only the read-only key. One in the scratch
+# namespace (the restore) and one in the release namespace (the inventory step).
+k -n restore-check-system create secret generic restore-check-s3-reader --from-literal=ACCESS_KEY_ID="$RO_ID" --from-literal=ACCESS_SECRET_KEY="$RO_SECRET" >/dev/null && pass "reader Secret (read-only key) in the release namespace"
 k -n restore-check-scratch create secret generic restore-check-s3-reader --from-literal=ACCESS_KEY_ID="$RO_ID" --from-literal=ACCESS_SECRET_KEY="$RO_SECRET" >/dev/null && pass "reader Secret (read-only key) in the scratch namespace"
 
 step "1. RBAC: the job reaches the scratch namespace and nothing else"
@@ -323,13 +336,9 @@ for ns in src default kube-system cnpg-system restore-check-system s3; do
   check "the job may NOT create an ObjectStore in $ns" "$(can create objectstores.barmancloud.cnpg.io -n $ns --as=$RUNSA)" no
   check "the job may NOT exec into pods in $ns" "$(can create pods --subresource=exec -n $ns --as=$RUNSA)" no
 done
-check "the job may get Backups in the source namespace (read-only, for the success criteria)" "$(can get backups.postgresql.cnpg.io -n src --as=$RUNSA)" yes
 check "the job may get the source Cluster (for its image)" "$(can get clusters.postgresql.cnpg.io -n src --as=$RUNSA)" yes
 check "the job may NOT list, patch or delete the source Cluster" "$(can list clusters.postgresql.cnpg.io -n src --as=$RUNSA)/$(can patch clusters.postgresql.cnpg.io -n src --as=$RUNSA)/$(can delete clusters.postgresql.cnpg.io -n src --as=$RUNSA)" no/no/no
-check "the job may get ObjectStores in the source namespace" "$(can get objectstores.barmancloud.cnpg.io -n src --as=$RUNSA)" yes
-check "the job may NOT create a Backup in the source namespace" "$(can create backups.postgresql.cnpg.io -n src --as=$RUNSA)" no
-check "the job may NOT delete or patch a Backup in the source namespace" "$(can delete backups.postgresql.cnpg.io -n src --as=$RUNSA)/$(can patch backups.postgresql.cnpg.io -n src --as=$RUNSA)" no/no
-check "the job may NOT modify the source's ObjectStore" "$(can update objectstores.barmancloud.cnpg.io -n src --as=$RUNSA)/$(can delete objectstores.barmancloud.cnpg.io -n src --as=$RUNSA)" no/no
+check "the job may NOT read Backups or ObjectStores in the source namespace (what is restorable comes from the backup copy)" "$(can get backups.postgresql.cnpg.io -n src --as=$RUNSA)/$(can get objectstores.barmancloud.cnpg.io -n src --as=$RUNSA)" no/no
 check "the job may NOT read Secrets in the scratch namespace" "$(can get secrets -n restore-check-scratch --as=$RUNSA)" no
 check "the job may NOT read Secrets in the source namespace" "$(can get secrets -n src --as=$RUNSA)" no
 check "the job may NOT create a Namespace" "$(can create namespaces --as=$RUNSA)" no
@@ -436,28 +445,39 @@ ev "$(json "$S/rc5.log"); $(grep -E 'evidence' "$S/rc5.log" | head -2)"
 check "result ok" "$(jq1 "$S/rc5.log" '[.result,.reason]')" '["ok","none"]'
 check "backup_id is the NEW Backup (base2)" "$(jq1 "$S/rc5.log" .backup_id)" "\"$BASE2_ID\""
 N5=$(date -u -d "$(json "$S/rc5.log" | jq -r .newest)" +%s); T5=$(date -u -d "$BASE2_STOP" +%s)
-check "newest is the Backup's stop (the last commit is older: the database is idle)" "$([ "$N5" -ge "$T5" ] && [ "$((N5 - T5))" -le 2 ] && echo yes)" yes
+check "newest is the newest backup's end (within 30 s of the Backup object's stop; the last commit is older: the database is idle)" "$([ "$N5" -ge "$T5" ] && [ "$((N5 - T5))" -le 30 ] && echo yes)" yes
 check "rpo_seconds is the age of the backup chain, not of the last commit (under 15 minutes)" "$(jq1 "$S/rc5.log" '.rpo_seconds < 900')" true
 check "nothing of the copy is left" "$(scratch_left)" ""
 
-step "5c. planted controls on the source catalog: the criteria must fail a copy that does not reach the newest Backup"
-# The newest completed Backup's endLSN is made unreachable (a copy recovered to a point before the newest backup), then its stoppedAt is
-# made a future time (a recovered point outside [firstRecoverabilityPoint, now]). The job's own RBAC cannot write either (step 2).
-k -n src patch backup base2 --subresource=status --type=merge -p '{"status":{"endLSN":"FFFFFFFF/FFFFFFF0"}}' >/dev/null || fail "could not plant the endLSN"
+step "5c. planted controls on the locked copy: the criteria must fail a copy that does not reach the newest backup"
+# The newest backup.info in the bucket is rewritten (with the read-write key; the job's read-only key cannot): first its end_xlog is made
+# unreachable (a copy that did not reach the newest backup's end), then its end_time a future time (a recovered point outside the
+# recoverability window). The original is put back afterwards.
+BI_KEY="s3://backups/keycloak/src/base/$BASE2_ID/backup.info"
+BI_ORIG=$(AWS s3 cp "$BI_KEY" - 2>/dev/null)
+has "the newest backup.info is readable and DONE" "$BI_ORIG" "status=DONE"
+put_bi() { printf '%s\n' "$1" | AWSRW s3 cp - "$BI_KEY" >/dev/null 2>&1; }
+BI_LSN=$(sed 's/^end_xlog=.*/end_xlog=FFFFFFFF\/FFFFFFF0/' <<<"$BI_ORIG")
+put_bi "$BI_LSN" || fail "could not plant the end_xlog"
 run_job rc6 restore-check 360
 check "the job failed" "$(job_state rc6)" "/1"
 ev "$(json "$S/rc6.log"); $(grep -E 'evidence|verify_failed|short of' "$S/rc6.log" | head -3)"
-check "result failed, reason verify_failed (the copy replayed to an LSN short of the Backup's end)" "$(jq1 "$S/rc6.log" '[.result,.reason]')" '["failed","verify_failed"]'
+check "result failed, reason verify_failed (the copy replayed to an LSN short of the newest backup's end)" "$(jq1 "$S/rc6.log" '[.result,.reason]')" '["failed","verify_failed"]'
 check "no newest or rpo_seconds, rto_seconds present, backup_id present" "$(jq1 "$S/rc6.log" '[has("newest"),has("rpo_seconds"),has("rto_seconds"),has("backup_id")]')" '[false,false,true,true]'
 check "nothing of the copy is left" "$(scratch_left)" ""
-FUTURE=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
-k -n src patch backup base2 --subresource=status --type=merge -p "{\"status\":{\"endLSN\":\"$BASE2_LSN\",\"stoppedAt\":\"$FUTURE\"}}" >/dev/null || fail "could not plant the future stoppedAt"
+FUTURE=$(date -u -d '+1 hour' '+%Y-%m-%d %H:%M:%S.000000+00:00')
+BI_FUT=$(sed "s/^end_time=.*/end_time=$FUTURE/" <<<"$BI_ORIG")
+put_bi "$BI_FUT" || fail "could not plant the future end_time"
 run_job rc7 restore-check 360
 check "the job failed" "$(job_state rc7)" "/1"
 ev "$(json "$S/rc7.log")"
 check "result failed, reason verify_failed (the recovered point is outside the recoverability window)" "$(jq1 "$S/rc7.log" '[.result,.reason]')" '["failed","verify_failed"]'
 check "nothing of the copy is left" "$(scratch_left)" ""
-k -n src patch backup base2 --subresource=status --type=merge -p "{\"status\":{\"stoppedAt\":\"$BASE2_STOP\"}}" >/dev/null || fail "could not restore the stoppedAt"
+put_bi "$BI_ORIG" || fail "could not put the original backup.info back"
+
+step "5c2. the inventory is a read-only path: with the read-only key it lists and reads, and the pod's init container has no write path"
+check "the init container of the job is the backup-copier image's inventory subcommand" "$(k -n restore-check-system get cronjob restore-check -o jsonpath='{.spec.jobTemplate.spec.template.spec.initContainers[0].args[0]}')" inventory
+check "the bucket still holds only the source's serverName, and the planted-then-restored backup.info is the original" "$(AWS s3 cp "$BI_KEY" - 2>/dev/null | cmp -s - <(printf '%s\n' "$BI_ORIG") && echo same)" same
 
 step "5d. the rendered Alerts are admitted by the real Alert CRD (alert-provider 0.2.99, vendored), CEL rules included"
 k apply -f "$HERE/hack/crds/alerts.observability.krateo.io.yaml" >/dev/null && k wait --for condition=Established crd/alerts.observability.krateo.io --timeout=60s >/dev/null && pass "the Alert CRD is installed"

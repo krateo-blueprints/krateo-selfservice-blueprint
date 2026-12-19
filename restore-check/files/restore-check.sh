@@ -9,12 +9,12 @@
 #    chain_mismatch|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
 #    "rpo_seconds":N,"run_id":".."}
 # A field that is not known is OMITTED (never 0 or -1): no rto_seconds when the copy never became Ready, no rpo_seconds and no newest
-# when the RPO could not be read, no backup_id when the source's backup could not be read. Everything else (progress, diagnostics, the
+# when the RPO could not be read, no backup_id when the locked copy's inventory could not be read. Everything else (progress, diagnostics, the
 # cleanup outcome, what the sweeper deleted) goes to STDERR as free text for people.
 #
 # Rules this script keeps (the chart's tests assert them):
-#   * Two kubectl call sites: `k`, which pins the namespace to the scratch namespace, and `kr`, which can only `get`, in the SOURCE
-#     namespace. No other kubectl line exists here.
+#   * Two kubectl call sites: `k`, which pins the namespace to the scratch namespace, and `kr`, which can only `get` the source Cluster
+#     (its image), in the SOURCE namespace. No other kubectl line exists here.
 #   * It creates and deletes only objects whose name starts `rc-` and that carry the run label.
 #   * The scratch Cluster it applies has no `plugins` and no `backup` stanza (it would write into the live serverName's path).
 #   * It reads no Secret and prints no credential. The live comparison's password travels on stdin, never in an argument.
@@ -136,28 +136,35 @@ kc_diag() { # <name>
   k get jobs --no-headers 2>/dev/null | sed 's/^/restore-check-info diag job /' || true
 }
 
-# The source's own catalog, read-only: the newest completed plugin Backup of the source Cluster (its id and when it stopped) and the
-# ObjectStore's recovery window for the serverName. Sets BACKUP_ID, SRC_STOP and SRC_FIRST (epoch seconds); each stays "" if unreadable.
-SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""; SRC_IMAGE=""
-kc_read_source() { # <source cluster> <source objectstore> <serverName>
-  local b w
-  BACKUP_ID=""; SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""; SRC_IMAGE=""
+# What is restorable, read from the LOCKED COPY ITSELF and not from the live cluster: the inventory step (`backup-copier inventory`, an
+# init container with the read-only restore credential) lists the copy's base/ and wals/ and writes one JSON line to INVENTORY_FILE:
+# the newest DONE backup (its backup.info exists, and the copier writes that last), its end_xlog, end_time and begin_time, the oldest
+# DONE backup's begin_time, and the newest WAL segment. Sets BACKUP_ID, SRC_END_LSN, SRC_STOP (the newest backup's end_time),
+# SRC_FIRST (the oldest backup's begin_time), INV_WAL (24 hex digits) and INV_WHY (why the inventory is unusable, "" if usable).
+SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""; SRC_IMAGE=""; INV_WAL=""; INV_WHY=""
+kc_read_source() { # <source cluster>
+  local inv
+  BACKUP_ID=""; SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""; SRC_IMAGE=""; INV_WAL=""; INV_WHY=""
   # The copy runs the source's own image (status.image): a Cluster with no image gets the operator's current default, and a physical
-  # restore onto another major version fails.
+  # restore onto another major version fails. This is the one thing read from the live cluster (get on its Cluster).
   SRC_IMAGE=$(kr clusters.postgresql.cnpg.io "$1" -o json 2>/dev/null | jq -r '.status.image // empty') || SRC_IMAGE=""
   [[ "$SRC_IMAGE" =~ ^[A-Za-z0-9._/:@-]+$ ]] || SRC_IMAGE=""
-  b=$(kr backups.postgresql.cnpg.io -o json 2>/dev/null | jq -r --arg c "$1" '
-    [.items[] | select(.spec.cluster.name == $c and .spec.method == "plugin" and .status.phase == "completed" and (.status.stoppedAt // "") != "" and (.status.backupId // "") != "")]
-    | sort_by(.status.stoppedAt) | last // empty
-    | [.status.backupId, (.status.stoppedAt | sub("\\.[0-9]+"; "") | fromdateiso8601), (.status.endLSN // "")] | @tsv') || b=""
-  if [ -n "$b" ]; then
-    BACKUP_ID=${b%%$'\t'*}; SRC_STOP=${b#*$'\t'}; SRC_END_LSN=${SRC_STOP#*$'\t'}; SRC_STOP=${SRC_STOP%%$'\t'*}
-    [[ "$SRC_END_LSN" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] || SRC_END_LSN=""
+  if ! inv=$(jq -c . "${INVENTORY_FILE:-/nonexistent}" 2>/dev/null) || [ -z "$inv" ]; then
+    INV_WHY="no inventory of the locked copy (the inventory step did not write one)"; return 0
   fi
-  w=$(kr objectstores.barmancloud.cnpg.io "$2" -o json 2>/dev/null | jq -r --arg s "$3" '
-    .status.serverRecoveryWindow[$s].firstRecoverabilityPoint // empty | sub("\\.[0-9]+"; "") | fromdateiso8601') || w=""
-  [[ "$w" =~ ^[0-9]+$ ]] && SRC_FIRST=$w
-  [[ "$SRC_STOP" =~ ^[0-9]+$ ]] || SRC_STOP=""
+  if [ "$(jq -r '.event' <<<"$inv")" != krateo.backup.inventory ] || [ "$(jq -r '.result' <<<"$inv")" != ok ]; then
+    INV_WHY="the inventory of the locked copy failed: reason $(jq -r '.reason // "unknown"' <<<"$inv" | tr -cd 'a-z_')"; return 0
+  fi
+  BACKUP_ID=$(jq -r '.backup_id // empty' <<<"$inv")
+  SRC_END_LSN=$(jq -r '.end_xlog // empty' <<<"$inv")
+  SRC_STOP=$(jq -r '.end_time // empty | fromdateiso8601? // empty' <<<"$inv")
+  SRC_FIRST=$(jq -r '.oldest_begin_time // empty | fromdateiso8601? // empty' <<<"$inv")
+  INV_WAL=$(jq -r '.newest_wal // empty' <<<"$inv")
+  [[ "$SRC_END_LSN" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] || { SRC_END_LSN=""; INV_WHY="the newest backup's end_xlog is not an LSN"; }
+  [[ "$SRC_STOP" =~ ^[0-9]+$ ]] || { SRC_STOP=""; INV_WHY="the newest backup's end_time is unreadable"; }
+  [[ "$SRC_FIRST" =~ ^[0-9]+$ ]] || { SRC_FIRST=""; INV_WHY="the oldest backup's begin_time is unreadable"; }
+  [[ "$INV_WAL" =~ ^[0-9A-F]{24}$ ]] || { INV_WAL=""; INV_WHY="the newest WAL segment name is unreadable"; }
+  [ -n "$BACKUP_ID" ] || INV_WHY="the newest backup has no id"
   return 0
 }
 
@@ -168,8 +175,11 @@ run_set_keycloak() {
   timeout=$(jq -r .readyTimeoutSeconds <<<"$cfg"); target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
   db=$(jq -r .database <<<"$cfg"); live_on=$(jq -r .live.enabled <<<"$cfg"); tol=$(jq -r .live.toleranceRows <<<"$cfg")
   suffix=${RUN_ID##*-}; name="rc-$set-$suffix"; CURRENT_NAME=$name
-  kc_read_source "$(jq -r .source.cluster <<<"$cfg")" "$(jq -r .source.objectStore <<<"$cfg")" "$(jq -r .serverName <<<"$cfg")"
+  kc_read_source "$(jq -r .source.cluster <<<"$cfg")"
 
+  if [ -n "$INV_WHY" ]; then
+    fail_set $set verify_failed "$INV_WHY: there is nothing to restore from or to check the copy against"; return 1
+  fi
   if [ -z "$SRC_IMAGE" ]; then
     fail_set $set restore "the source Cluster's status.image could not be read: the copy must run the source's own image, never a default"; return 1
   fi
@@ -222,25 +232,21 @@ run_set_keycloak() {
   fi
   [[ "$epoch" =~ ^[0-9]+$ ]] || epoch=""
   local lsn=""; [[ "$KC_JOB_LSN" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] && lsn=$KC_JOB_LSN
-  # Evidence for a design question (does the plugin fill serverRecoveryWindow of an ObjectStore that only has a read-only credential?)
-  log "restore-check: $set evidence scratch_objectstore_status=$(k get objectstores.barmancloud.cnpg.io "$name" -o json 2>/dev/null | jq -c '.status // {}' 2>/dev/null | cut -c1-300)"
   log "restore-check: $set evidence replay_source=$src last_commit_epoch=${epoch:-none} redo_lsn=${lsn:-none} backup_end_lsn=${SRC_END_LSN:-none}"
 
-  # The success criteria, from the source's own catalog (read-only): the copy has everything up to the newest completed backup, and
-  # that point lies inside the recoverability window. "Everything up to the backup" is the redo LSN of the recovery reaching the
-  # Backup's endLSN, right for an idle database too. There is no weaker criterion to fall back to: an LSN that cannot be read fails.
-  if [ -z "$SRC_STOP" ] || [ -z "$SRC_FIRST" ]; then
-    fail_set $set verify_failed "the source's newest completed Backup or the ObjectStore recovery window could not be read"; return 1
-  fi
-  if [ -z "$SRC_END_LSN" ]; then
-    fail_set $set verify_failed "the newest Backup's status.endLSN is unreadable: cannot show the copy reaches it"; kc_diag "$name"; return 1
-  fi
+  # The success criteria, from the locked copy's own inventory: the copy has everything up to the newest DONE backup in it, and has
+  # consumed the newest WAL segment in it, and the recovered point lies inside [oldest backup's begin, now]. There is no weaker
+  # criterion to fall back to: an LSN that cannot be read fails.
   if [ -z "$lsn" ]; then
-    fail_set $set verify_failed "the recovery's \"redo done at\" LSN is unreadable: cannot show the copy reaches the newest Backup"; kc_diag "$name"; return 1
+    fail_set $set verify_failed "the recovery's \"redo done at\" LSN is unreadable: cannot show the copy reaches the newest backup"; kc_diag "$name"; return 1
   fi
-  local reached
+  local reached walok
   reached=$(kc_pg postgres "select pg_wal_lsn_diff('$lsn', '$SRC_END_LSN') >= 0" 2>/dev/null) || reached=""
   [ "$reached" = t ] || { fail_set $set verify_failed "the copy replayed to $lsn, short of the newest backup's end $SRC_END_LSN (or the comparison failed)"; return 1; }
+  # The newest WAL segment of the locked copy: the segment name is the timeline (8 digits) then the position (16 digits); the copy's
+  # redo position, as a segment name of its own server (its segment size), must not be before the copy's newest segment.
+  walok=$(kc_pg postgres "select substr(pg_walfile_name('$lsn'), 9) >= '${INV_WAL:8}'" 2>/dev/null) || walok=""
+  [ "$walok" = t ] || { fail_set $set verify_failed "the copy replayed to $lsn, before the newest WAL segment $INV_WAL of the locked copy (or the comparison failed)"; return 1; }
   # The newest point the copy proves it holds: the later of its last commit and the newest backup's stop (the copy has everything up to
   # that backup). RPO is measured from it to now, against the backup chain: a quiet database does not age it.
   local point=$SRC_STOP

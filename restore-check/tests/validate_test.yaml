@@ -25,10 +25,18 @@ tests:
     set: {sets: {keycloak: {source: {namespace: ""}}}}
     asserts:
       - failedTemplate: {errorPattern: "sets.keycloak.source"}
-  - it: refuses the Keycloak set without the source's ObjectStore name
-    set: {sets: {keycloak: {source: {objectStoreName: ""}}}}
+  - it: refuses the Keycloak set without the inventory image
+    set: {inventory: {image: ""}}
     asserts:
-      - failedTemplate: {errorPattern: "sets.keycloak.source"}
+      - failedTemplate: {errorPattern: "inventory.image is required"}
+  - it: refuses an inventory image that is not pinned by digest
+    set: {inventory: {image: "ghcr.io/example/backup-copier:1.2.3"}}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses a private CA, which the inventory step does not take yet
+    set: {sets: {keycloak: {objectStore: {endpointCA: {name: ca, key: ca.crt}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "endpointCA is not supported"}
   - it: refuses the Keycloak set without the source's Cluster name
     set: {sets: {keycloak: {source: {clusterName: ""}}}}
     asserts:
@@ -81,10 +89,6 @@ tests:
     set: {scratchNamespace: restore-check-system}
     asserts:
       - failedTemplate: {errorPattern: "is the release namespace"}
-  - it: refuses an endpointCA without its key
-    set: {sets: {keycloak: {objectStore: {endpointCA: {name: ca}}}}}
-    asserts:
-      - failedTemplate: {errorPattern: "endpointCA needs both name and key"}
   - it: refuses a count that is not a single SELECT
     set: {sets: {keycloak: {counts: [{name: x, sql: "delete from realm"}]}}}
     asserts:

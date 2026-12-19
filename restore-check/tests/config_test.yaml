@@ -42,9 +42,9 @@ tests:
     asserts:
       - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"owner\":\"kc_owner\""}
       - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"storage\":\\{\"size\":\"40Gi\",\"storageClass\":\"fast\"\\}"}
-  - it: the config names the source's catalog the success criteria are read from
+  - it: the config names the source Cluster (its image is read from it)
     asserts:
-      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"source\":\\{\"cluster\":\"example-keycloak-db\",\"namespace\":\"example-keycloak\",\"objectStore\":\"example-keycloak-store\"\\}"}
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"source\":\\{\"cluster\":\"example-keycloak-db\",\"namespace\":\"example-keycloak\"\\}"}
       - matchRegex: {path: "data[\"config.json\"]", pattern: "\"serverName\":\"example-keycloak-db\""}
   - it: the config names the scratch namespace, the TTL and the set's checks
     asserts:

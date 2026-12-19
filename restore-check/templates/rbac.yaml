@@ -1,7 +1,7 @@
 {{- if .Values.enabled }}
 {{- /*
 Two ServiceAccounts, no ClusterRole. Roles: the scratch namespace (create/delete of the copy), and one READ-ONLY Role (get, list on
-Backups and ObjectStores, get on the Cluster for its image) in the source namespace of each enabled set, for the success criteria. Neither reads a Secret: the scratch ObjectStore
+get on the one Cluster kind, for its image) in the source namespace of each enabled set, for the success criteria. Neither reads a Secret: the scratch ObjectStore
 names the read-only credential Secret and the plugin's sidecar reads it, and the live connection Secret reaches the job as
 environment through the kubelet. The job creates and deletes ONLY the two kinds a restore copy is made of; the sweeper only
 lists and deletes them.
@@ -109,12 +109,6 @@ metadata:
   labels:
     {{- include "restore-check.labels" $ | nindent 4 }}
 rules:
-  - apiGroups: [postgresql.cnpg.io]
-    resources: [backups]
-    verbs: [get, list]
-  - apiGroups: [barmancloud.cnpg.io]
-    resources: [objectstores]
-    verbs: [get, list]
   - apiGroups: [postgresql.cnpg.io]
     resources: [clusters]
     verbs: [get]

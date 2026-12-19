@@ -77,6 +77,23 @@ never an `ETag`:
   object with no such metadata (written by something else) is hashed by reading it from the destination. The metadata is a shortcut, never
   the authority: an object without it is compared by content.
 
+## `backup-copier inventory`: what is in a copy (read-only)
+
+`backup-copier inventory` (layout `barman`) is the read-only subcommand the restore-check chart runs as an init container, with the
+read-only restore credential, before it restores from the copy. It builds only the **source** side (the `store.Source` interface: list
+and read), so it has no way to write, delete or even stat; `internal/inventory` is guarded by a Go test and a CI step that fail if it
+ever imports the copier, names `Destination` or calls a write. It reads the `SRC_*` variables (and `LAYOUT=barman`, `SRC_PREFIX` = the
+server directory) and prints one line, also written to `INVENTORY_OUT` when set (a read-only root filesystem shares it through an
+emptyDir). Exit code 0 when an inventory was made (its line says ok or failed), 2 for a configuration error.
+
+```json
+{"event":"krateo.backup.inventory","layout":"barman","result":"ok","reason":"none","backup_id":"20261218T020000","end_xlog":"0/30110B8","begin_time":"2026-12-18T02:00:10Z","end_time":"2026-12-18T02:00:30Z","oldest_begin_time":"2026-12-01T00:00:00Z","newest_wal":"000000010000000000000005","timeline":1,"backups":2,"wals":3}
+```
+
+The newest DONE backup is the newest id whose `backup.info` exists and says `status=DONE` (the copier writes `backup.info` last, so one
+that exists is complete). `result` is `failed` with `reason` `source` (a list or read failed), `empty` (no DONE backup or no WAL) or
+`parse` (a `backup.info` or its `end_xlog`/times cannot be read: never skipped silently).
+
 ## Credentials, network and permissions
 
 - **Credentials** are Secret references (`credentialsSecretRef`: the Secret name and the two keys, default `ACCESS_KEY_ID` and

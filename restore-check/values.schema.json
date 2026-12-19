@@ -61,6 +61,14 @@
         "hyperdx": {"type": "integer", "minimum": 60}
       }
     },
+    "inventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {"type": "string", "pattern": "^(\\S+:[^\\s@]+@sha256:[0-9a-f]{64})?$"},
+        "resources": {"type": "object"}
+      }
+    },
     "alerts": {
       "type": "object",
       "additionalProperties": false,
@@ -99,8 +107,7 @@
               "additionalProperties": false,
               "properties": {
                 "namespace": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
-                "clusterName": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
-                "objectStoreName": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"}
+                "clusterName": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"}
               }
             },
             "database": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$|^$"},

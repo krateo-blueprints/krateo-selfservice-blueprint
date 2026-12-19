@@ -62,23 +62,9 @@ case "$cmd" in
     res=$1
     if [ "$ns" = example-keycloak ]; then
       case "$res" in
-        backups.postgresql.cnpg.io)
-          [ -n "${NO_BACKUP:-}" ] && { echo '{"items":[]}'; exit 0; }
-          if [ -n "${NO_ENDLSN:-}" ]; then EL=''; else EL=',"endLSN":"0/5000000"'; fi
-          cat <<J
-{"items":[
- {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"${BACKUP_ID:-20261218T020000}","stoppedAt":"${STOP:-2026-12-18T02:00:30.123456Z}"${EL}}},
- {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"20261201T000000","stoppedAt":"${OLD_STOP:-2026-12-01T00:00:10Z}"}},
- {"spec":{"cluster":{"name":"example-keycloak-db"},"method":"plugin"},"status":{"phase":"failed","backupId":"20261219T020000","stoppedAt":"2026-12-19T02:00:30Z"}},
- {"spec":{"cluster":{"name":"another-db"},"method":"plugin"},"status":{"phase":"completed","backupId":"other","stoppedAt":"2026-12-19T03:00:00Z"}}
-]}
-J
-          ;;
         clusters.postgresql.cnpg.io)
           [ -n "${NO_IMAGE:-}" ] && { echo '{"status":{}}'; exit 0; }
           echo '{"status":{"image":"ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie"}}' ;;
-        objectstores.barmancloud.cnpg.io)
-          echo "{\"status\":{\"serverRecoveryWindow\":{\"example-keycloak-db\":{\"firstRecoverabilityPoint\":\"${FIRST:-2026-12-01T00:00:00Z}\"}}}}" ;;
       esac
       exit 0
     fi
@@ -97,6 +83,7 @@ J
     sql=${@: -1}
     case "$sql" in
       *pg_last_xact_replay_timestamp*) printf '%s\n' "${REPLAY:-}" ;;
+      *pg_walfile_name*) if [ -n "${WAL_SHORT:-}" ]; then echo f; else echo t; fi ;;
       *pg_wal_lsn_diff*) if [ -n "${LSN_SHORT:-}" ]; then echo f; else echo t; fi ;;
       *"::timestamptz"*) echo "${LOGTS_EPOCH:-1797600000}" ;;
       "select count(*) from realm") if [[ "$*" == *" -h "* ]]; then echo "${LIVE_REALMS:-1}"; else echo "${REALMS:-1}"; fi ;;
@@ -118,12 +105,26 @@ if [ -n "${FAKE_NOW:-}" ] && [ "$*" = "-u +%s" ]; then echo "$FAKE_NOW"; else ex
 FAKEDATE
 chmod +x "$work/bin/date"
 
+# The inventory the init container (backup-copier inventory) would have written, from the scenario's variables (exported by run()).
+mkinv() {
+  if [ -n "${NO_INV:-}" ]; then :
+  elif [ -n "${NO_BACKUP:-}" ]; then echo '{"event":"krateo.backup.inventory","layout":"barman","result":"failed","reason":"empty","backups":0,"wals":3}' > "$work/inventory.json"
+  elif [ -n "${INV_SOURCE_FAIL:-}" ]; then echo '{"event":"krateo.backup.inventory","layout":"barman","result":"failed","reason":"source","backups":0,"wals":0}' > "$work/inventory.json"
+  else
+    jq -nc --arg id "${BACKUP_ID:-20261218T020000}" --arg x "${END_XLOG-0/5000000}" --arg et "${STOP:-2026-12-18T02:00:30Z}" \
+      --arg ob "${FIRST:-2026-12-01T00:00:00Z}" --arg w "${NEWEST_WAL-000000010000000000000005}" '
+      {event:"krateo.backup.inventory",layout:"barman",result:"ok",reason:"none",backup_id:$id,end_xlog:$x,begin_time:"2026-12-18T02:00:10Z",
+       end_time:$et,oldest_begin_time:$ob,newest_wal:$w,timeline:1,backups:2,wals:3}' > "$work/inventory.json"
+  fi
+}
+
 # run <mode> [env...]: runs the rendered script with the fake kubectl; stdout (the JSON lines) in $work/out, the rest in $work/stderr.
 run() {
   local mode=$1; shift
-  : > "$work/calls"; rm -f "$work"/violations "$work"/applied-*.json
+  : > "$work/calls"; rm -f "$work"/violations "$work"/applied-*.json "$work/inventory.json"
+  ( for a in "$@"; do export "$a"; done; mkinv )
   local clock=(); [ "$mode" != run ] || clock=(FAKE_NOW="$FAKE_NOW_DEFAULT")
-  env PATH="$work/bin:$PATH" FAKE="$work" "${clock[@]}" LOGS="$REDO" CONFIG="$work/cfg/config.json" TEMPLATES="$work/cfg" SETS=keycloak "$@" \
+  env PATH="$work/bin:$PATH" FAKE="$work" "${clock[@]}" LOGS="$REDO" CONFIG="$work/cfg/config.json" TEMPLATES="$work/cfg" SETS=keycloak INVENTORY_FILE="$work/inventory.json" "$@" \
     bash "$work/cfg/restore-check.sh" "$mode" >"$work/out" 2>"$work/stderr"
   RC=$?
 }
@@ -185,9 +186,9 @@ run run REPLAY="" LOGS=
 check "no redo LSN: result failed, reason verify_failed (never a weaker criterion)" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
 contains "stderr says WHICH LSN was unreadable: the recovery's redo LSN" "$(cat "$work/stderr")" 'redo done at'
 check "newest and rpo_seconds are OMITTED (never 0 or -1)" "$(J 'has("rpo_seconds") or has("newest")')" false
-run run REPLAY="$GOOD_REPLAY" NO_ENDLSN=1
+run run REPLAY="$GOOD_REPLAY" END_XLOG=
 check "no endLSN on the Backup: result failed, reason verify_failed" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
-contains "stderr says WHICH LSN was unreadable: the Backup's endLSN" "$(cat "$work/stderr")" "status.endLSN is unreadable"
+contains "stderr says which value was unreadable: the newest backup's end_xlog" "$(cat "$work/stderr")" "end_xlog is not an LSN"
 check "newest and rpo_seconds are omitted" "$(J 'has("rpo_seconds") or has("newest")')" false
 run run REPLAY="$GOOD_REPLAY" LOGS='{"msg":"last completed transaction was at log time 2026-12-18 13:00:00+00"}'
 check "a last-commit time alone, with no redo LSN, does not pass (no fallback)" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
@@ -200,13 +201,29 @@ check "backup_id is still present (read from the source)" "$(J .backup_id)" '"20
 check "the run exits non-zero" "$RC" 1
 render; extract "$work/cfg"
 run run NO_BACKUP=1 REPLAY="$GOOD_REPLAY"
-check "no completed Backup in the source: verify_failed, backup_id omitted" "$(J '[.result,.reason,has("backup_id")]')" '["failed","verify_failed",false]'
+check "no DONE backup in the locked copy: verify_failed, backup_id omitted" "$(J '[.result,.reason,has("backup_id")]')" '["failed","verify_failed",false]'
 
 # --- 5b. the source's image ---------------------------------------------------------------------------------------------------
 run run NO_IMAGE=1 REPLAY="$GOOD_REPLAY"
 check "an unreadable source image fails with reason restore" "$(J '[.result,.reason]')" '["failed","restore"]'
 check "and nothing was applied: it fails before any restore starts" "$(ls "$work"/applied-*.json 2>/dev/null | wc -l | tr -d ' ')" 0
 check "and no rto_seconds, rpo_seconds or newest" "$(J 'has("rto_seconds") or has("rpo_seconds") or has("newest")')" false
+
+# --- 5c. the inventory of the locked copy ------------------------------------------------------------------------------------------
+run run NO_INV=1 REPLAY="$GOOD_REPLAY"
+check "no inventory file (the init step wrote none): verify_failed, and nothing was applied" "$(J '[.result,.reason]')/$(ls "$work"/applied-*.json 2>/dev/null | wc -l | tr -d ' ')" '["failed","verify_failed"]/0'
+contains "stderr says there is no inventory" "$(cat "$work/stderr")" "no inventory of the locked copy"
+run run INV_SOURCE_FAIL=1 REPLAY="$GOOD_REPLAY"
+check "an inventory that failed (reason source): verify_failed, nothing applied" "$(J '[.result,.reason]')/$(ls "$work"/applied-*.json 2>/dev/null | wc -l | tr -d ' ')" '["failed","verify_failed"]/0'
+contains "stderr carries the inventory's reason" "$(cat "$work/stderr")" "reason source"
+run run NEWEST_WAL=banana REPLAY="$GOOD_REPLAY"
+check "an unreadable newest WAL name fails: verify_failed, nothing applied" "$(J '[.result,.reason]')/$(ls "$work"/applied-*.json 2>/dev/null | wc -l | tr -d ' ')" '["failed","verify_failed"]/0'
+run run WAL_SHORT=1 REPLAY="$GOOD_REPLAY"
+check "a copy that did not reach the locked copy's newest WAL segment fails: verify_failed" "$(J '[.result,.reason]')" '["failed","verify_failed"]'
+contains "stderr names the segment" "$(cat "$work/stderr")" "before the newest WAL segment 000000010000000000000005"
+check "newest and rpo_seconds omitted" "$(J 'has("newest") or has("rpo_seconds")')" false
+run run REPLAY="$GOOD_REPLAY"
+check "the passing twin: the same copy against a reachable newest WAL passes" "$(J .result)" '"ok"'
 
 # --- 6. the success criteria from the source's catalog ------------------------------------------------------------------------
 run run REPLAY="1797559229"
