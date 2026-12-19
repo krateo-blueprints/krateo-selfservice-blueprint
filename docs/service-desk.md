@@ -160,11 +160,19 @@ naming the same token Secret and adds `zendeskrequesthistories` (get, list, watc
 kind to the organisation's Role for `requesterGroups`: the existing authorization path, no second one. It defaults
 to `false` and then the render is byte-identical. It is independent of `conversation` and `reply`.
 
-**It needs a child installer that pins `zendesk-kog` and `zendesk-organisations` at 0.5.0 or later AND whose values
-schema declares `restDefinitions.history` and `organisations[].history`.** The installer's schema for these nodes is
-closed and silently drops undeclared keys, so on an older installer the option has no effect: no history kind is
-installed. Use a child installer release that declares these keys; `hack/check-child-installer-schema.sh` renders the
-shape and skips it, saying so, until the pinned installer does.
+**It needs a child installer release that pins both `zendesk-kog` and `zendesk-organisations` at 0.5.0 or later** (such a
+release also declares `restDefinitions.history` and `organisations[].history`). Three cases:
+
+1. The installer does not declare the keys: its schema for these nodes is closed and silently drops them, so the
+   option has no effect and no history kind is installed.
+2. The installer declares the keys but still pins the charts at 0.4.0: `zendesk-kog` silently ignores
+   `restDefinitions.history.enabled`, but `zendesk-organisations` refuses an organisation carrying `history: true`
+   (its item schema is closed: "additional properties 'history' not allowed"). Turning the option on then **breaks the
+   child's install** until it is turned off.
+3. The installer pins 0.5.0 or later of both: it works.
+
+Keep `history` off until the child runs a release of case 3. `hack/check-child-installer-schema.sh` renders the shape
+and skips it, saying so, until the pinned installer declares the keys; it cannot see the pinned chart versions.
 
 With `verifyRequest.id` set and `history` on, the verification Job also reads the request's history object and checks
 that its status and created time are present (read-only; it adds the kind's read rules to the Job's ClusterRole and
