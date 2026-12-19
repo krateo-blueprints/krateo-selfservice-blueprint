@@ -4,6 +4,21 @@
 
 ## Unreleased
 
+## 0.2.149
+
+### Added
+
+- **`selfservice`: the service desk can read a request's conversation and reply to it, per instance, off by default.** New values `childKrateo.serviceDesk.conversation` and `.reply` (default `false`; byte-identical render while off) enable the `zendesk-kog` 0.4.0 kinds `ZendeskRequestConversation` and `ZendeskRequestReply` in the child, through the existing organisation: `restDefinitions.conversation/reply.enabled` in the child installer values and `conversation: true` / `reply: true` on the organisation, whose Configurations name the same end-user token Secret and whose Role for `requesterGroups` gains the kinds' rules. Needs a child installer that pins `zendesk-kog` 0.4.0 or later (the installer owns the pin; 0.3.860 pins 0.3.5 and refuses the keys). New value `childKrateo.serviceDesk.verifyRequest.id` (default empty) renders a one-shot Job in the child that checks conversation order, the reference line, a reply read back and no duplicate send on a retry, printing PASS/FAIL lines only and reading no Secret. Tests: `child_service_desk_kinds_test`; `hack/check-child-installer-schema.sh` renders the shape once the pinned installer declares it. See docs/service-desk.md.
+
+### Changed
+
+- **The break-glass group is now bound to the Grant's uid.** While a Grant is Active, the controller binds the group
+  `krateo:pam:<grant>:<uid>` (the live Grant's `metadata.uid`) instead of `krateo:pam:<grant>`, in a binding named `pam-<grant>-<uid>`, so
+  a Grant deleted and re-created under the same name is a different group and a client certificate copied from the old one matches no
+  binding. The controller also sweeps bindings whose grant is gone or has another uid (it now holds `list` on bindings). The old group
+  shape is bound and accepted nowhere. The group prefix is the new value `certGroupPrefix` (default `krateo:pam:`, must begin with it), which MUST equal the identity service's `pam.certGroupPrefix`. The Secret `pam-<grant>` and the Grant CRD are unchanged.
+- **`break-glass` docs: the privileged-session hop does not yet audit or record.** The README now states that the hop, as first shipped in gateway policies 0.8.20, logs one line per request without the caller's identity, writes no audit records and records no sessions, so it must stay disabled where privileged sessions must be audited or recorded; grants themselves are audited independently.
+
 ## 0.2.148
 
 - CI and release process: **changelog entries are now one file per pull request** in `changelog.d/<slug>.md` instead of a bullet at the top of the "Unreleased" section of `CHANGELOG.md`, which made every merge conflict every other open pull request. `hack/changelog-assemble.sh X.Y.Z` moves the fragments under a `## X.Y.Z` heading (deterministic order, fragments deleted) and the release workflow refuses a tag whose `CHANGELOG.md` has no such heading or whose `changelog.d/` still holds fragments, so the assembly pull request is merged BEFORE the tag is cut (`docs/release.md`, "Before the tag"). The `changelog` job of `lint.yaml` fails a pull request that edits the Unreleased section and accepts only the script's exact output. Tests: `hack/test-changelog-assemble.sh`, `hack/test-changelog-check.sh`. No chart change.

@@ -1,2 +1,0 @@
-### Changed
-- **`break-glass` docs: the privileged-session hop does not yet audit or record.** The README now states that the hop, as first shipped in gateway policies 0.8.20, logs one line per request without the caller's identity, writes no audit records and records no sessions, so it must stay disabled where privileged sessions must be audited or recorded; grants themselves are audited independently.
