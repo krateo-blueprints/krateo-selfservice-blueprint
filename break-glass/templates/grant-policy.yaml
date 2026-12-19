@@ -36,7 +36,7 @@ spec:
     - {name: user, expression: "request.userInfo.username"}
     - {name: groups, expression: "has(request.userInfo.groups) ? request.userInfo.groups : []"}
     - {name: isController, expression: {{ printf `variables.user == "%s"` (include "break-glass.controllerUser" .) | quote }}}
-    - {name: isAdmin, expression: {{ printf `variables.groups.exists(g, g == "%s")` .Values.adminGroup | quote }}}
+    - {name: isAdmin, expression: {{ printf `variables.groups.exists(g, g in %s)` (include "break-glass.adminGroupsCel" .) | quote }}}
     - {name: hasStepUp, expression: {{ printf `variables.groups.exists(g, g == "%s")` .Values.stepUpGroup | quote }}}
     - {name: requester0, expression: 'variables.op == "UPDATE" ? oldObject.spec.requester : ""'}
     - {name: raw0, expression: 'variables.op == "UPDATE" ? oldObject.?status.?phase.orValue("") : ""'}
@@ -61,7 +61,7 @@ spec:
     - expression: 'variables.op != "CREATE" || object.spec.requester == variables.user'
       message: "spec.requester must be the authenticated user filing the grant"
     - expression: 'variables.op != "CREATE" || variables.isAdmin'
-      message: {{ printf "only a member of the group %s may file a grant" .Values.adminGroup | quote }}
+      message: {{ printf "only a member of %s may file a grant" (include "break-glass.adminGroupsPhrase" .) | quote }}
     # --- the spec never changes after create (the CRD refuses it too)
     - expression: 'variables.op == "CREATE" || object.spec == oldObject.spec'
       message: "a grant's spec is immutable"
@@ -78,7 +78,7 @@ spec:
       message: "the Requested stamp carries no other field"
     # --- approval
     - expression: '!variables.isApprove || variables.isAdmin'
-      message: {{ printf "approving needs membership of the group %s" .Values.adminGroup | quote }}
+      message: {{ printf "approving needs membership of %s" (include "break-glass.adminGroupsPhrase" .) | quote }}
     - expression: '!variables.isApprove || variables.hasStepUp'
       message: {{ include "break-glass.stepUpMessage" (dict "root" . "capability" "break-glass-approve" "text" (printf "approving needs the step-up group %s: sign in again with the second factor" .Values.stepUpGroup)) | quote }}
     - expression: '!variables.isApprove || variables.user != variables.requester0'
@@ -96,7 +96,7 @@ spec:
       message: "only a Requested grant is denied, status.deniedBy must be the decider's own username, and nothing else changes"
     # --- revoke: any admin, the requester included (taking access away is never the dangerous direction)
     - expression: '!variables.isRevoke || variables.isAdmin'
-      message: {{ printf "revoking needs membership of the group %s" .Values.adminGroup | quote }}
+      message: {{ printf "revoking needs membership of %s" (include "break-glass.adminGroupsPhrase" .) | quote }}
     - expression: '!variables.isRevoke || ((variables.ph0 == "Approved" || variables.ph0 == "Active") && variables.n_revokedBy == variables.user && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_deniedBy == variables.o_deniedBy)'
       message: "only an Approved or Active grant is revoked, status.revokedBy must be the revoker's own username, and nothing else changes"
     # --- nothing else

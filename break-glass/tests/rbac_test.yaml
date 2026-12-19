@@ -48,6 +48,20 @@ tests:
       - equal: {path: "subjects[0].kind", value: ServiceAccount}
         documentIndex: 3
 
+  - it: one subject per admin group, in order, each rendered exactly as a bare entry is
+    template: templates/rbac.yaml
+    set:
+      adminGroups: [admins, /admins]
+    asserts:
+      - equal:
+          path: subjects
+          value:
+            - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}
+            - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: /admins}
+        documentIndex: 1
+      - equal: {path: metadata.name, value: krateo-break-glass-grants}
+        documentIndex: 1
+
   - it: admins write grants and get and patch their status, never a binding
     template: templates/rbac.yaml
     asserts:

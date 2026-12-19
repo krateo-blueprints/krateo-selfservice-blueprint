@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "properties": {
     "global": {"type": "object", "additionalProperties": true},
-    "adminGroup": {"type": "string", "minLength": 1, "not": {"pattern": "^system:"}},
+    "adminGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
     "certGroupPrefix": {"type": "string", "pattern": "^krateo:pam:\\S*$"},
     "stepUpAcr": {"type": "string", "pattern": "^[^\\s;]*$"},
     "stepUpGroup": {"type": "string", "minLength": 1, "not": {"pattern": "^system:"}},

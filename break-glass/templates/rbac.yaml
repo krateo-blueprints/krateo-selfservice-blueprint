@@ -28,9 +28,11 @@ roleRef:
   kind: ClusterRole
   name: krateo-break-glass-grants
 subjects:
+{{- range (include "break-glass.adminGroups" . | fromJsonArray) }}
   - apiGroup: rbac.authorization.k8s.io
     kind: Group
-    name: {{ .Values.adminGroup | quote }}
+    name: {{ . | quote }}
+{{- end }}
 ---
 {{- /*
 The controller. It binds a role it does not hold through `bind` on exactly the declared scopes, creates, lists (to sweep orphans) and deletes the bindings, writes

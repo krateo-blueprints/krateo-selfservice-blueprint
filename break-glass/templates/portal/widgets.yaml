@@ -62,7 +62,7 @@ metadata:
 spec:
   widgetData:
     title: {{ $nav.label | quote }}
-    subtitle: {{ printf "Time-bound privileged access, decided by a second person. A grant gives access only while it is Active, and only through the PAM gateway route; nothing else is bound to a person. A request is approved by a different member of %s who has signed in again with the second factor." .Values.adminGroup | quote }}
+    subtitle: {{ printf "Time-bound privileged access, decided by a second person. A grant gives access only while it is Active, and only through the PAM gateway route; nothing else is bound to a person. A request is approved by a different member of %s who has signed in again with the second factor." (include "break-glass.adminGroups" . | fromJsonArray | join " or ") | quote }}
   resourcesRefs:
     items: []
 ---
@@ -214,7 +214,7 @@ spec:
   widgetData:
     layout: vertical
     submitActionId: submit
-    notice: {{ printf "You are asking for access in your own name. A different member of %s must approve it, and access then exists only through the PAM gateway route until the grant expires or is revoked." .Values.adminGroup | quote }}
+    notice: {{ printf "You are asking for access in your own name. A different member of %s must approve it, and access then exists only through the PAM gateway route until the grant expires or is revoked." (include "break-glass.adminGroups" . | fromJsonArray | join " or ") | quote }}
     noticeVariant: alert
     schema:
       type: object
