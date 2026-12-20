@@ -16,7 +16,7 @@ kubectl() { # canned: the grant, no bindings, an absent Secret; every write is r
     *"get $CRB -l "*) ;;
     *"get $CRB pam-"*) echo 'Error from server (NotFound): not found' >&2; return 1;;
     *"delete secrets"*) ;;
-    "create -f -") cat >/dev/null;;
+    "create -f -") cat >/dev/null; [ "${CREATE_RC:-0}" = 0 ] || { echo "denied by policy" >&2; return "$CREATE_RC"; };;
     "patch "*) [ "${PATCH_RC:-0}" = 0 ] || { echo "patch refused" >&2; return "$PATCH_RC"; };;
   esac
 }
@@ -71,6 +71,12 @@ check "an unknown phase is logged as an ERROR" "unknown phase 'Weird'" "$OUT"
 live Active "$PAST"; PATCH_RC=1 run; unset PATCH_RC
 check "a refused status patch logs its rc and stderr" "status patch" "$OUT"
 check "a refused status patch names the stderr" "patch refused" "$OUT"
+
+live Active "$FUT"; run
+check "the create outcome is logged with its rc" "created rc=0" "$OUT"
+live Active "$FUT"; CREATE_RC=1 run; unset CREATE_RC
+check "a refused create logs its rc and stderr" "ERROR creating" "$OUT"
+check "a refused create names the stderr" "rc=1: denied by policy" "$OUT"
 
 # a second pass with nothing changed logs no decision line again
 live Active "$FUT"; : > "$CALLS"; unset 'SEEND[g]' 'SEEN[g]'; reconcile g >/dev/null 2>&1; reconcile g > "$OUT" 2>&1

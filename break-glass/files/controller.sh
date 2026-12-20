@@ -105,7 +105,10 @@ ensure_binding() {
     kdel "$kind" "$ns" "$name" >/dev/null || return 1
   elif grep -q NotFound "$err"; then rm -f "$err"
   else log "ERROR reading $kind $name: $(head -c 200 "$err")"; rm -f "$err"; return 1; fi
-  if kubectl create -f - <<<"$want" >/dev/null; then log "grant $g: bound group $grp ($kind $name -> $rk $rn)"; else log "ERROR creating $kind $name"; return 1; fi
+  err=$(mktemp) || { log "ERROR grant $g: mktemp failed, $kind $name not created"; return 1; }
+  kubectl create -f - <<<"$want" >/dev/null 2>"$err"; local crc=$?
+  if [ $crc -eq 0 ]; then log "grant $g: bound group $grp ($kind $name -> $rk $rn), created rc=0"; rm -f "$err"
+  else log "ERROR creating $kind $name, rc=$crc: $(head -c 300 "$err" | tr '\n' ' ')"; rm -f "$err"; return 1; fi
 }
 
 # teardown <grant> <scope json or empty>: every binding labelled with this grant's NAME (whatever uid it was made for) and the Secret
