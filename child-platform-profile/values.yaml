@@ -335,6 +335,13 @@ childKrateo:
     # blueprint-onboarding-page, git-provider-token) and core-provider and core-provider-crds 2.13.175 -> 2.13.177, so each existing child's
     # composition controllers also roll once, on top of the one control-plane restart.
     #
+    # Bumped 0.3.861 -> 0.3.902 (the parent installer tag, which children follow; it runs on the demo parent). The reason is
+    # oasgen-provider: 0.3.902 pins oasgen-provider, oasgen-provider-crd and controller-render-service 1.17.0 (0.3.861: 1.11.0),
+    # which child-sso-federation 0.1.25 needs, and its chart default is features.oasgenProvider: true. Measured on the two
+    # files/component-pins.yaml (read at each tag): 57 pins move (among them authn 0.70.0 -> 0.76.0, keycloak and keycloak-operator
+    # 0.5.3 -> 0.11.0, keycloak-config-kog 0.21.1 -> 0.26.0, alert-provider 0.2.95 -> 0.2.101, frontend 1.8.221 -> 1.8.224, the portal
+    # line 1.8.306 -> 1.8.308), 2 are added (otel-collector-export, plugin-barman-cloud) and none removed (118 -> 120 components).
+    #
     # Bumped 0.3.858 -> 0.3.861 (the parent installer tag, which children follow; it had rolled on the demo parent before this bump merged,
     # as this profile's rule requires). 6 pins move, none added or removed: frontend, frontend-crd and builder-gate 1.8.220 -> 1.8.221
     # (the portal line stays 1.8.306), kagent 0.1.30 -> 0.1.31 and agentgateway-policies 0.8.18 -> 0.8.19 (both only with agents on:
@@ -347,7 +354,7 @@ childKrateo:
     # blueprint-onboarding-page, git-provider-token) and core-provider and core-provider-crds 2.13.175 -> 2.13.179, so each existing
     # child's composition controllers roll once on top of the one control-plane restart. Rolling this selfservice upgrades EVERY existing
     # child's installer through the composition update.
-    version: "0.3.861"
+    version: "0.3.902"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
   # 0.3.6: the SSO-federated build. The child-sso-federation chart bakes the
   # federation componentValues onto the Openstack CR at creation (DESIGN-A), so
