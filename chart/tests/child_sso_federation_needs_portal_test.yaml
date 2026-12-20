@@ -1,0 +1,42 @@
+# child-sso-federation renders Krateo portal kinds (a Markdown widget and a basic-auth User), whose CRDs the child has
+# only when its portal feature is on. The chart refuses the combination instead of deriving the portal on.
+suite: child SSO federation needs the portal feature
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: user-one
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.domain: cmp.example.test
+  childKrateo.ingress.clusterIssuer: issuer
+tests:
+  - it: refuses federation on with the portal off
+    set:
+      childKrateo.ssoFederation.enabled: true
+      childKrateo.features.portal: false
+    asserts:
+      - failedTemplate:
+          errorPattern: childKrateo.ssoFederation.enabled needs the child's portal feature
+  - it: renders federation on with the portal on
+    set:
+      childKrateo.ssoFederation.enabled: true
+      childKrateo.features.portal: true
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^  portal: true$"
+  - it: renders federation off with the portal off
+    set:
+      childKrateo.ssoFederation.enabled: false
+      childKrateo.features.portal: false
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: "(?m)^  portal: false$"
