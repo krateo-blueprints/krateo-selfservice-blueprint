@@ -717,7 +717,7 @@ jobs:
             echo "::error::backup-copy renders objects with no job configured"; exit 1
           fi
           helm template backup-copy backup-copy -f backup-copy/ci/jobs.yaml > "$RUNNER_TEMP/bc.yaml"
-          for kind in ServiceAccount:1 CronJob:2 NetworkPolicy:2 Alert:4; do
+          for kind in ServiceAccount:1 CronJob:2 NetworkPolicy:2 Alert:4 ExternalSecret:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/bc.yaml")" = "${kind##*:}" ] || { echo "::error::backup-copy renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/bc.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
           if grep -qE '^kind: (Role|RoleBinding|ClusterRole|ClusterRoleBinding|Secret|ConfigMap)$' "$RUNNER_TEMP/bc.yaml"; then

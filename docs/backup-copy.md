@@ -109,6 +109,24 @@ that exists is complete). `result` is `failed` with `reason` `source` (a list or
 - **Credentials** are Secret references (`credentialsSecretRef`: the Secret name and the two keys, default `ACCESS_KEY_ID` and
   `ACCESS_SECRET_KEY`). They reach the pod as `secretKeyRef` environment variables; the chart never renders a value, and the schema refuses an
   inline key.
+- **Declaring the Secret with External Secrets Operator.** Where the credential lives in a secret store, set `externalSecret` next to
+  `credentialsSecretRef` on the endpoint and the chart declares the Secret itself:
+
+  ```yaml
+  credentialsSecretRef: {name: copier-destination}          # the Secret the copier reads, and the ExternalSecret's target
+  externalSecret:
+    enabled: true
+    storeRef: {kind: ClusterSecretStore, name: <store>}      # kind defaults to ClusterSecretStore
+    accessKeyIdRemoteKey: <remote key of the access key id>
+    secretAccessKeyRemoteKey: <remote key of the secret access key>
+    refreshInterval: 1h                                      # the default
+  ```
+
+  It renders an `external-secrets.io/v1` ExternalSecret named and targeting `credentialsSecretRef.name`, whose two entries are written under
+  `credentialsSecretRef.accessKeyIdKey` and `secretAccessKeyKey` (default `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`). The chart still renders no
+  value and the pod still reads the Secret through `secretKeyRef`. When enabled, the store name and both remote keys are required. Several
+  endpoints that name the same Secret with the same definition get one ExternalSecret; the same Secret with another store, remote key, key
+  name or interval is refused at render time. Off by default: with it off the Secret is yours to create.
 - **The destination credential** needs `s3:PutObject` and `s3:GetObject` (HEAD) on the destination prefix, and nothing else. The source
   credential needs `s3:GetObject` and `s3:ListBucket`.
 - **A 403 where a key is missing.** AWS S3 and several compatible stores answer 403, not 404, to a HEAD of a key that does not exist
@@ -173,6 +191,7 @@ recovery. A copy that lacks a WAL segment the recovery needs does not recover si
 
 ## Tested
 
-`backup-copy/hack/kind-e2e.sh` (workflow `backup-copy-kind`), on a kind cluster the script creates and deletes. See the script header for
+`backup-copy/hack/kind-e2e.sh` (workflow `backup-copy-kind`), on a kind cluster the script creates and deletes; its copier credentials are
+synced by the External Secrets Operator (fake provider) from the chart's own ExternalSecrets. See the script header for
 the list of what it asserts; the unit tests of the copier (`backup-copier`, in-memory stores that record every call) and the render tests
 (`helm unittest backup-copy`) cover the rest.

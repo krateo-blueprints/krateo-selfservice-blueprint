@@ -13,6 +13,11 @@ jobs:
       prefix: example/server
       pathStyle: true
       credentialsSecretRef: {name: example-source-s3}
+      externalSecret:
+        enabled: true
+        storeRef: {kind: ClusterSecretStore, name: example-store}
+        accessKeyIdRemoteKey: example-source-access-id
+        secretAccessKeyRemoteKey: example-source-secret
       egress:
         to:
           - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: example-store}}
@@ -23,6 +28,12 @@ jobs:
       prefix: copy/example/server
       forbiddenIsAbsent: false
       credentialsSecretRef: {name: example-destination-s3}
+      externalSecret:
+        enabled: true
+        storeRef: {name: example-store}
+        accessKeyIdRemoteKey: example-destination-access-id
+        secretAccessKeyRemoteKey: example-destination-secret
+        refreshInterval: 30m
       egress: {cidrs: ["203.0.113.0/24"]}
   - name: recordings
     schedule: "7 * * * *"

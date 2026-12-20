@@ -39,3 +39,28 @@ tests:
     templates: [templates/cronjobs.yaml]
     asserts:
       - failedTemplate: {errorPattern: 'endpoint'}
+  - it: the same Secret declared with another remote key is refused
+    set: {jobs: [{name: a, layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: shared}, externalSecret: {enabled: true, storeRef: {name: st}, accessKeyIdRemoteKey: r1, secretAccessKeyRemoteKey: r2}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: shared}, externalSecret: {enabled: true, storeRef: {name: st}, accessKeyIdRemoteKey: r1, secretAccessKeyRemoteKey: OTHER}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/validate.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'the Secret "shared" is declared twice with different definitions'}
+  - it: the same Secret declared with another store is refused
+    set: {jobs: [{name: a, layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: shared}, externalSecret: {enabled: true, storeRef: {name: st}, accessKeyIdRemoteKey: r1, secretAccessKeyRemoteKey: r2}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: shared}, externalSecret: {enabled: true, storeRef: {name: other-store}, accessKeyIdRemoteKey: r1, secretAccessKeyRemoteKey: r2}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/validate.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'declared twice with different definitions'}
+  - it: an enabled ExternalSecret needs its store name and both remote keys (the schema says so)
+    set: {jobs: [{name: a, layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, externalSecret: {enabled: true, storeRef: {name: st}, accessKeyIdRemoteKey: r1}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/cronjobs.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'secretAccessKeyRemoteKey'}
+  - it: an enabled ExternalSecret with no store name is refused
+    set: {jobs: [{name: a, layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, externalSecret: {enabled: true, accessKeyIdRemoteKey: r1, secretAccessKeyRemoteKey: r2}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/cronjobs.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'storeRef'}
+  - it: an unknown externalSecret key is refused (the schema is closed)
+    set: {jobs: [{name: a, layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, externalSecret: {enabled: false, accessKey: x}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    templates: [templates/cronjobs.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: 'accessKey'}
