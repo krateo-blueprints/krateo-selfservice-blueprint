@@ -75,3 +75,11 @@ tests:
       childKrateo.ssoFederation.chart.version: "0.1.25"
     asserts:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'compositionVersion'}
+  - it: with federation off, the demo-like profile (openstack 0.3.6, federation 0.1.22) renders and passes nothing
+    set:
+      childKrateo.ssoFederation.enabled: false
+    profile:
+      childKrateo.openstack.version: "0.3.6"
+      childKrateo.ssoFederation.chart.version: "0.1.22"
+    asserts:
+      - notFailedTemplate: {}
