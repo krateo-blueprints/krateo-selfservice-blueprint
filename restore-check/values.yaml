@@ -76,13 +76,20 @@ sets:
   # Set 1: the Keycloak PostgreSQL database, backed up by CloudNativePG through plugin-barman-cloud (CNPG 1.30, plugin 0.16).
   keycloak:
     enabled: false
-    # Where the backup is: the SAME bucket and prefix the live cluster's ObjectStore writes to. The chart renders its own ObjectStore
-    # copy of it in the scratch namespace, using the read-only credential above.
+    # Where the backup is: the protected COPY of the backup (the bucket the backup copier fills), never the live ObjectStore. The chart
+    # renders its OWN recovery-only ObjectStore for it in the scratch namespace, using the read-only credential above: no
+    # retentionPolicy, and the scratch Cluster never archives, so nothing is ever written to the bucket. No default: the chart refuses
+    # to render enabled with it empty.
     objectStore:
       destinationPath: ""        # s3://<bucket>/<prefix>
       endpointURL: ""            # empty: AWS; set for any other S3 API (path-style stores need s3AddressingStyle: path)
       s3AddressingStyle: auto    # auto | path | virtual
       endpointCA: {}             # {name: <Secret in the scratch namespace>, key: <key>} for a private CA
+      sidecar:
+        # true sets AWS_REQUEST_CHECKSUM_CALCULATION and AWS_RESPONSE_CHECKSUM_VALIDATION to when_required on the plugin sidecar
+        # (instanceSidecarConfiguration.env): the plugin's documented workaround for S3-compatible stores (Google Cloud Storage)
+        # that reject boto3's default checksums. Same switch as the Keycloak blueprint's recovery-only store.
+        checksumsWhenRequired: false
     # The serverName of the source cluster in the backup (the path under destinationPath that holds its base backups and WAL).
     serverName: ""
     # The SOURCE Cluster: the one thing the test reads from it (a `get` of the Cluster, in this namespace only) is its status.image, the

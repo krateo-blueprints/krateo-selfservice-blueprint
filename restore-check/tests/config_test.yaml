@@ -37,6 +37,21 @@ tests:
       - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"endpointURL\":\"https://s3.example.test\""}
       - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"s3AddressingStyle\":\"path\""}
       - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"endpointCA\":\\{\"key\":\"ca.crt\",\"name\":\"ca-bundle\"\\}"}
+  - it: the ObjectStore is recovery-only, read-only by credential, and the scratch Cluster is never an archiver
+    set: {s3Reader: {secretName: reader-keys, accessKeyIdKey: ID, secretAccessKeyKey: KEY}}
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"s3Credentials\":\\{\"accessKeyId\":\\{\"key\":\"ID\",\"name\":\"reader-keys\"\\},\"secretAccessKey\":\\{\"key\":\"KEY\",\"name\":\"reader-keys\"\\}\\}"}
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "retentionPolicy|backupRetentionPolicy|compression|encryption|google|azure|inheritFromIAMRole"}
+      - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "plugins|\"backup\"|barmanObjectName\":\"keycloak-db-objectstore|isWALArchiver|archive"}
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"imageName\":\"RC_IMAGE\""}
+  - it: the checksum switch is off by default and renders the two sidecar variables when on
+    asserts:
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "instanceSidecarConfiguration"}
+  - it: sidecar.checksumsWhenRequired sets the two boto3 variables on the sidecar
+    set: {sets: {keycloak: {objectStore: {sidecar: {checksumsWhenRequired: true}}}}}
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"instanceSidecarConfiguration\":\\{\"env\":\\[\\{\"name\":\"AWS_REQUEST_CHECKSUM_CALCULATION\",\"value\":\"when_required\"\\},\\{\"name\":\"AWS_RESPONSE_CHECKSUM_VALIDATION\",\"value\":\"when_required\"\\}\\]\\}"}
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "retentionPolicy"}
   - it: the owner, the storage class and the storage size are carried
     set: {sets: {keycloak: {owner: kc_owner, postgres: {storage: {size: 40Gi, storageClassName: fast}}}}}
     asserts:

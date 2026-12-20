@@ -215,6 +215,17 @@ run_set_keycloak() {
   [ -n "$pod" ] || { fail_set $set restore "no primary"; return 1; }
   KC_POD=$pod
 
+  # The copy must run the SOURCE's PostgreSQL major: a physical restore cannot cross majors. The image is the source's own, so this
+  # holds unless the image tag names another major than the server that came up; say so plainly instead of failing on a later count.
+  local want_major got_ver
+  want_major=$(sed -nE 's#^.*:([0-9]+)([.@-].*)?$#\1#p' <<<"$SRC_IMAGE")
+  if [ -n "$want_major" ]; then
+    got_ver=$(kc_pg postgres "show server_version_num" 2>/dev/null) || got_ver=""
+    if ! [[ "$got_ver" =~ ^[0-9]+$ ]] || [ $(( got_ver / 10000 )) -ne "$want_major" ]; then
+      fail_set $set restore "PostgreSQL major mismatch: the source image $SRC_IMAGE is major $want_major, the copy reports server_version_num=${got_ver:-unknown}"; return 1
+    fi
+  fi
+
   # What the copy holds, read from the restored data and the recovery job's own log, never from backup metadata:
   #  - the commit time of the last transaction replayed (pg_last_xact_replay_timestamp(), else the "last completed transaction" log
   #    line). It is evidence of what was replayed; an idle database has an old one, so it is NOT the RPO.

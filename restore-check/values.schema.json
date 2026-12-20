@@ -94,6 +94,11 @@
                 "destinationPath": {"type": "string", "pattern": "^(s3://\\S+)?$"},
                 "endpointURL": {"type": "string", "pattern": "^(https?://\\S+)?$"},
                 "s3AddressingStyle": {"type": "string", "enum": ["auto", "path", "virtual"]},
+                "sidecar": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {"checksumsWhenRequired": {"type": "boolean"}}
+                },
                 "endpointCA": {
                   "type": "object",
                   "additionalProperties": false,

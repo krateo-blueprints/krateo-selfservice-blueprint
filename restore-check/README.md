@@ -10,8 +10,9 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
 ## What a run does (set `keycloak`)
 
 1. Takes no action if a copy from another run is still in the scratch namespace (`restore-check-skipped reason=other_run_in_progress`).
-2. In the scratch namespace, creates an **ObjectStore copy** that points at the same `destinationPath` and reads it with the
-   **read-only** credential, then a one-instance **Cluster** with `bootstrap.recovery` from `externalClusters` through the plugin
+2. In the scratch namespace, creates its OWN **recovery-only ObjectStore** that points at `destinationPath` (the protected COPY of the backup, never the live
+   cluster's ObjectStore, which holds a writer credential and a retention policy) and reads it with the
+   **read-only** credential (no `retentionPolicy`; `sets.keycloak.objectStore.sidecar.checksumsWhenRequired: true` sets the two boto3 checksum variables for S3-compatible stores such as Google Cloud Storage), then a one-instance **Cluster** with `bootstrap.recovery` from `externalClusters` through the plugin
    (`serverName` from `sets.keycloak.serverName`). The Cluster has no `plugins` and no `backup` stanza, so it can never archive into the
    live `serverName` path; the script refuses to create one that has either.
 3. Waits for the Cluster to be Ready, up to `readyTimeoutSeconds`. The wait is the **RTO** (the time from creating the Cluster).
@@ -44,6 +45,7 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    The copy runs the **source Cluster's own image** (`status.image`, a `get` of the source Cluster: the only thing read from the live cluster), never a default: a Cluster with no
    image gets the operator's current PostgreSQL major, and a physical restore needs the source's. If the image cannot be read, the run
    fails with `reason: restore` before anything is created.
+   Once the copy is up, its `server_version_num` major must equal the major in the source image's tag, else the run fails with `reason: restore` and a stderr line naming the PostgreSQL major mismatch (a copy restored from a backup of an older major cannot start).
 6. Runs the read-only `counts` (a single SELECT each) in the copy through `psql` in its own container, and fails a run in which a count
    is below its `min`. With `live.enabled` it runs the same counts on the live database and fails unless the copy has no more rows than
    live and lags it by at most `toleranceRows`.

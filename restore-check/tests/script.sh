@@ -83,6 +83,7 @@ case "$cmd" in
     sql=${@: -1}
     case "$sql" in
       *pg_last_xact_replay_timestamp*) printf '%s\n' "${REPLAY:-}" ;;
+      *server_version_num*) echo "${PGVER:-180006}" ;;
       *pg_walfile_name*) if [ -n "${WAL_SHORT:-}" ]; then echo f; else echo t; fi ;;
       *pg_wal_lsn_diff*) if [ -n "${LSN_SHORT:-}" ]; then echo f; else echo t; fi ;;
       *"::timestamptz"*) echo "${LOGTS_EPOCH:-1797600000}" ;;
@@ -175,6 +176,10 @@ lacks "the image placeholder is gone" "$applied" 'RC_IMAGE'
 contains "the applied Cluster is named rc-keycloak-<suffix>" "$applied" '"name":"rc-keycloak-'
 contains "the applied objects carry the run label" "$applied" 'restore-check.krateo.io/run'
 lacks "the placeholder name is gone" "$applied" 'RC_NAME'
+
+run run REPLAY="$GOOD_REPLAY" PGVER=170004
+check "a copy on another PostgreSQL major than the source image: failed, reason restore" "$(J '[.result,.reason]')" '["failed","restore"]'
+contains "stderr names the major mismatch" "$(cat "$work/stderr")" "PostgreSQL major mismatch"
 
 # --- 4. the RPO target --------------------------------------------------------------------------------------------------------
 run run REPLAY="$GOOD_REPLAY" FAKE_NOW=1797700000
