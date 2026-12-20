@@ -115,7 +115,7 @@ served but no Composition is auto-emitted:
 
 | key | default | effect |
 |---|---|---|
-| `childKrateo.openstack.kind` / `.version` / `.repo` / `.chart` | `Openstack` / `0.3.2` / `oci://ghcr.io/krateo-blueprints/charts` / `openstack` | the OpenStack catalog blueprint. `0.3.2` is the SSO-federated build; the registered and instantiated version must match. |
+| `childKrateo.openstack.kind` / `.version` / `.repo` / `.chart` | `Openstack` / `0.3.77` / `oci://ghcr.io/krateo-blueprints/charts` / `openstack` | the OpenStack catalog blueprint. The one OpenStack version of a child: it is the version registered in the child and is passed to child-sso-federation (>= 0.1.26) as `openstack.compositionVersion`, which derives the Openstack object's apiVersion from it, so the registered and instantiated versions cannot differ. The federation chart refuses a version below 0.3.74. |
 | `childKrateo.authBasic.kind` / `.version` / `.repo` / `.chart` | `KrateoAuthBasic` / `0.1.0` / `oci://ghcr.io/krateo-blueprints/charts` / `krateo-auth-basic` | installer 0.2.310+ ships no `krateo-auth-basic` CompositionDefinition, so it is registered here as a catalog component to serve the `KrateoAuthBasic` CRD. |
 
 The `otel-collector-daemonset` component is also demoted to `registerOnly` in the
@@ -156,7 +156,7 @@ new form fields. Empty domain → the whole SSO block is skipped (substrate-only
 | key | default | effect |
 |---|---|---|
 | `childKrateo.ssoFederation.enabled` | `true` | enable federation (still gated on a non-empty `ingress.domain`). |
-| `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / `0.1.25` | the published federation chart. 0.1.25 declares the Keystone federation objects as keystone KOG resources: it needs keystone KOG 0.4.4 (the chart pins it) and oasgen-provider >= 1.17.0 running in the child (this chart does not install or pin it). |
+| `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / `0.1.26` | the published federation chart. 0.1.26 takes the OpenStack version from `childKrateo.openstack.version` (the render refuses an older chart); 0.1.25 declared the Keystone federation objects as keystone KOG resources: it needs keystone KOG 0.4.4 (the chart pins it) and oasgen-provider >= 1.17.0 running in the child (this chart does not install or pin it). |
 | `childKrateo.ssoFederation.keystoneImage` | `ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy` | the `mod_auth_openidc`-enabled Keystone image, baked onto the Openstack CR at creation so Keystone comes up already federated. |
 | `childKrateo.ssoFederation.username` | `""` | the tenant's login username (portal basic-auth user and step-up user). Empty → the `krateo.io/tenant-username` annotation on the composition's namespace, then `childAdmin.username`; none of them → the render fails. |
 | `childKrateo.ssoFederation.adminGroup` | `""` | Keycloak group allowed to delete Compositions after a step-up. Empty → the parent SSO instance group, else `<instanceName>-admins`. |

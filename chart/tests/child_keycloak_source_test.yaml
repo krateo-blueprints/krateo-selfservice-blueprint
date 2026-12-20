@@ -76,7 +76,7 @@ tests:
       childKrateo.keycloak.installerSource.federationMinVersion: "0.2.0"
     asserts:
       - failedTemplate:
-          errorPattern: 'needs child-sso-federation >= 0.2.0 .*is 0.1.25'
+          errorPattern: 'needs child-sso-federation >= 0.2.0 .*is 0.1.26'
   - it: an unknown source is refused
     profile:
       childKrateo.keycloak.source: both

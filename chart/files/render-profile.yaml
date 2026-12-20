@@ -253,7 +253,7 @@ spec:
       chart: openstack
       kind: Openstack
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: 0.3.6
+      version: 0.3.77
     operators:
       cnpg:
         name: cloudnative-pg
@@ -286,11 +286,11 @@ spec:
       chart:
         name: child-sso-federation
         repo: oci://ghcr.io/krateo-blueprints/charts
-        version: 0.1.25
+        version: 0.1.26
       identityChart:
         name: child-sso-identity
         repo: oci://ghcr.io/krateo-blueprints/charts
-        version: 0.1.25
+        version: 0.1.26
       keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
     telemetryGateway:
       enabled: false
