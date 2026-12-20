@@ -1,3 +1,11 @@
+---
+type: Runbook
+title: Alerts and maintenance windows
+description: Every Alert the charts render, its interval and spec.maintenancePolicy, and the alert-provider-crds version the field needs.
+tags: [alerts, maintenance, alert-provider]
+timestamp: 2026-12-20T00:00:00Z
+---
+
 # Alerts and maintenance windows
 
 alert-provider consults the declared `MaintenanceWindow`s before it opens an incident for a firing Alert. By default (`spec.maintenancePolicy` unset, which means `Suppress`) a firing that a window explains opens no incident, until the window's end plus its settle time plus the Alert's own `interval`. With an Alert whose `interval` is a day, a platform that is scaled to zero every night therefore never opens an incident for it. `spec.maintenancePolicy: Ignore` makes the Alert ignore windows.
