@@ -1,0 +1,21 @@
+apiVersion: v2
+# restore-check: a weekly automated restore test of the platform's backups. A backup that was never restored is a hope: this chart
+# restores each enabled backup set into a throwaway copy in its own namespace, checks the data, prints one structured line per set
+# (restore-check-ok ...) that an Alert watches for, and deletes the copy. Live data is never written. A PLATFORM singleton.
+# See README.md. Released by this repo's release workflow; not indexed.
+name: restore-check
+description: "Weekly automated restore test: restores the Keycloak PostgreSQL backup (CloudNativePG + plugin-barman-cloud) into a throwaway cluster in a scratch namespace, checks the data, records RTO and RPO as log lines that Alerts watch, and deletes the copy."
+type: application
+version: CHART_VERSION
+kubeVersion: ">=1.30.0-0"
+home: https://krateo.io
+keywords:
+  - krateo
+  - backup
+  - restore
+  - disaster-recovery
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
+annotations:
+  krateo.io/category: operations
+  krateo.io/maturity: alpha

@@ -1,0 +1,140 @@
+# Off by default: the default render is empty. Turn it on, and at least one backup set, to render anything.
+enabled: false
+
+# The image of the orchestrator and the sweeper: any image with bash, kubectl and jq that runs as non-root on a read-only root
+# filesystem. Pinned by tag and digest, never :latest.
+image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+# The inventory step: an init container that runs `backup-copier inventory` (the read-only subcommand of the backup copier, see
+# docs/backup-copy.md) with the read-only restore credential (s3Reader). It lists the backup copy's base/ and wals/ and reads each
+# backup.info, and tells the test which backup is the newest DONE one, where it ends, how far back the copy goes and which WAL
+# segment is the newest. The test restores from that copy and fails unless the restore reached all of it. It can only list and read:
+# it builds no destination. The image is the backup copier of THIS release: the tag is the chart's own version (the release stamps the
+# chart and builds the image with the same tag, as the backup-copy chart does), so the subcommand always exists in it. tag overrides it;
+# digest, when set, is appended (tag@digest) and is what the node pulls. Never :latest.
+inventory:
+  image:
+    repository: ghcr.io/krateo-blueprints/backup-copier
+    tag: ""
+    digest: ""
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# The ONLY namespace the chart writes restore copies into. The chart creates it; the job's and the sweeper's Roles live in it and
+# nowhere else (no ClusterRole). The name must begin with `restore-check-`, so it can never be a platform or tenant namespace.
+scratchNamespace: restore-check-scratch
+
+# When the test runs: weekly, off-peak, UTC. One run at a time (concurrencyPolicy Forbid).
+schedule: "20 3 * * 0"
+startingDeadlineSeconds: 3600
+# The whole run, all sets: a pod still running after this is killed (the sweeper then removes what it left).
+activeDeadlineSeconds: 10800
+
+# Scratch objects (they carry the label restore-check.krateo.io/run) older than this are deleted by the sweeper, whatever happened to
+# the run that made them: a killed pod, a lost node. Longer than a run, so a run in progress is never swept.
+ttlHours: 6
+sweeper:
+  schedule: "35 * * * *"
+
+# The credential the scratch copy reads the backup with. READ-ONLY on the bucket: this chart never references a writer credential.
+# The Secret lives in the scratch namespace. With externalSecret.enabled the chart renders the ExternalSecret that makes it; without,
+# create a Secret of that name and keys there yourself (the chart never holds a value either way).
+s3Reader:
+  secretName: restore-check-s3-reader
+  accessKeyIdKey: ACCESS_KEY_ID
+  secretAccessKeyKey: ACCESS_SECRET_KEY
+  externalSecret:
+    enabled: false
+    refreshInterval: 1h
+    # Who serves the two remote keys: SecretStore or ClusterSecretStore, and its name. No default for the name.
+    store:
+      kind: ClusterSecretStore
+      name: ""
+    # The remote key of each half of the read-only credential, in that store. No defaults.
+    remoteKeys:
+      accessKeyId: ""
+      secretAccessKey: ""
+
+# Alerts (alerts.observability.krateo.io): per set, one that fires when no result "ok" line was printed for alertAfterDays days, and
+# one that fires on any result "failed" line (an RPO over its target is one of them). They read the job's log lines, so they need the platform's log
+# shipping. Off for a cluster without the alert provider's CRD.
+alerts:
+  enabled: true
+  # The namespace the alert provider reads.
+  namespace: krateo-system
+  severity: High
+
+# The RPO target of each set, in seconds: a run whose RPO (now minus the newest point the copy holds) is above it prints result failed,
+# reason rpo_exceeded (its Alert fires) and the job fails. The audit set keeps hourly incrementals, so 2 h; every other set 26 h.
+# Only the keycloak set exists in this version; the others are declared so a later set needs no schema change.
+rpoTargetSeconds:
+  audit: 7200
+  billing: 93600
+  keycloak: 93600
+  hyperdx: 93600
+
+sets:
+  # Set 1: the Keycloak PostgreSQL database, backed up by CloudNativePG through plugin-barman-cloud (CNPG 1.30, plugin 0.16).
+  keycloak:
+    enabled: false
+    # Where the backup is: the protected COPY of the backup (the bucket the backup copier fills), never the live ObjectStore. The chart
+    # renders its OWN recovery-only ObjectStore for it in the scratch namespace, using the read-only credential above: no
+    # retentionPolicy, and the scratch Cluster never archives, so nothing is ever written to the bucket. No default: the chart refuses
+    # to render enabled with it empty.
+    objectStore:
+      destinationPath: ""        # s3://<bucket>/<prefix>
+      endpointURL: ""            # empty: AWS; set for any other S3 API (path-style stores need s3AddressingStyle: path)
+      s3AddressingStyle: auto    # auto | path | virtual
+      endpointCA: {}             # {name: <Secret in the scratch namespace>, key: <key>} for a private CA
+      sidecar:
+        # true sets AWS_REQUEST_CHECKSUM_CALCULATION and AWS_RESPONSE_CHECKSUM_VALIDATION to when_required on the plugin sidecar
+        # (instanceSidecarConfiguration.env): the plugin's documented workaround for S3-compatible stores (Google Cloud Storage)
+        # that reject boto3's default checksums. Same switch as the Keycloak blueprint's recovery-only store.
+        checksumsWhenRequired: false
+    # The serverName of the source cluster in the backup (the path under destinationPath that holds its base backups and WAL).
+    serverName: ""
+    # The SOURCE Cluster: the one thing the test reads from it (a `get` of the Cluster, in this namespace only) is its status.image, the
+    # PostgreSQL image the copy must run. What is restorable is read from the backup copy itself (the inventory step below), never
+    # from the live cluster. No defaults.
+    source:
+      namespace: ""
+      clusterName: ""
+    # The database and its owner in the source (owner defaults to the database name). The copy is checked in this database.
+    database: ""
+    owner: ""
+    postgres:
+      # There is no image value: the copy runs the SOURCE Cluster's own image (its status.image, read at run time). A Cluster with
+      # no image gets the operator's current default, and a physical restore needs the major version of the source. If that image
+      # cannot be read the run fails before anything is created (reason restore).
+      storage:
+        size: 10Gi               # at least the source's data size
+        storageClassName: ""
+      resources:
+        requests: {cpu: 250m, memory: 512Mi}
+        limits: {memory: 1Gi}
+    # How long the copy may take to become Ready, restore and WAL replay included. The run fails (reason=timeout) after it.
+    readyTimeoutSeconds: 2700
+    # The success-line Alert fires after this many consecutive daily windows without one (at most 60). 8 days for a weekly test.
+    alertAfterDays: 8
+    # Read-only checks on the copy: each is a single SELECT returning one number. A result below `min` fails the run (a copy that
+    # restored but is empty is not a restore). The Keycloak defaults: a realm (the master realm), a user and a client always exist.
+    counts:
+      - {name: realms, sql: "select count(*) from realm", min: 1}
+      - {name: users, sql: "select count(*) from user_entity", min: 1}
+      - {name: clients, sql: "select count(*) from client", min: 1}
+    # OPTIONAL, off by default: also run the same counts on the live database and compare. A read-only connection Secret (keys host,
+    # port, dbname, user, password: the names of a CloudNativePG application Secret) must exist in the RELEASE namespace; use a role
+    # that can only SELECT. The scratch copy reaches the live database over the network, so a NetworkPolicy must allow it.
+    # The copy may lag the live database by up to toleranceRows and may never have more rows than it.
+    live:
+      enabled: false
+      connectionSecret: ""
+      toleranceRows: 50
+
+# TEST ONLY. A positive number replaces ttlHours, in seconds, so a live test can watch the sweeper. Never set in a real install.
+testing:
+  ttlSeconds: 0

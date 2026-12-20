@@ -1,0 +1,341 @@
+#!/usr/bin/env bash
+# restore-check: restore each enabled backup set into a throwaway copy, check it, print one structured line, delete the copy.
+#
+#   restore-check.sh run     the weekly test (CronJob restore-check)
+#   restore-check.sh sweep   delete scratch objects older than the TTL (CronJob restore-check-sweeper)
+#
+# What it prints: on STDOUT, ONE JSON object per set per run, closed-set values only, no free text (the Alerts read it):
+#   {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok|failed","reason":"none|download|restore|count_mismatch|
+#    chain_mismatch|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
+#    "rpo_seconds":N,"run_id":".."}
+# A field that is not known is OMITTED (never 0 or -1): no rto_seconds when the copy never became Ready, no rpo_seconds and no newest
+# when the RPO could not be read, no backup_id when the locked copy's inventory could not be read. Everything else (progress, diagnostics, the
+# cleanup outcome, what the sweeper deleted) goes to STDERR as free text for people.
+#
+# Rules this script keeps (the chart's tests assert them):
+#   * Two kubectl call sites: `k`, which pins the namespace to the scratch namespace, and `kr`, which can only `get` the source Cluster
+#     (its image), in the SOURCE namespace. No other kubectl line exists here.
+#   * It creates and deletes only objects whose name starts `rc-` and that carry the run label.
+#   * The scratch Cluster it applies has no `plugins` and no `backup` stanza (it would write into the live serverName's path).
+#   * It reads no Secret and prints no credential. The live comparison's password travels on stdin, never in an argument.
+#
+# A new backup set is a function run_set_<name> below plus its templates and values in the chart: it sets RTO and RPO (seconds),
+# returns 0 when its copy checked out, and otherwise calls fail_set <reason> and returns 1. Cleanup is common (cleanup_run).
+set -uo pipefail
+SRC_NS=$(jq -r '.sets.keycloak.source.namespace // empty' "${CONFIG:?CONFIG is required}")
+kr() { kubectl -n "$SRC_NS" get "$@"; }   # READ-ONLY, in the source namespace: the only call that leaves the scratch namespace
+
+CONFIG=${CONFIG:?CONFIG is required}
+TEMPLATES=${TEMPLATES:-/config}
+NS=$(jq -r .scratchNamespace "$CONFIG")
+case "$NS" in restore-check-?*) ;; *) echo "restore-check-failed reason=bad_scratch_namespace"; exit 2 ;; esac
+RUN_LABEL=restore-check.krateo.io/run
+KINDS="clusters.postgresql.cnpg.io objectstores.barmancloud.cnpg.io"
+
+k() { kubectl -n "$NS" "$@"; }
+now() { date -u +%s; }
+# STDOUT is for the one JSON line per set (fd 3); everything else is for people, on stderr.
+exec 3>&1 1>&2
+log() { printf '%s\n' "$*"; }
+
+RUN_ID=""        # the run being made, for the label and the lines
+CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
+# What is known of the run so far; "" means unknown and the field is left out of the line.
+RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
+
+emit() { # <set> <result> <reason>
+  jq -nc --arg set "$1" --arg result "$2" --arg reason "$3" --arg run "$RUN_ID" --arg bid "$BACKUP_ID" --arg newest "$NEWEST" \
+    --arg rto "$RTO" --arg rpo "$RPO" \
+    '{event: "krateo.backup.restore_check", set: $set, result: $result, reason: $reason}
+     + (if $bid != "" then {backup_id: $bid} else {} end)
+     + (if $newest != "" then {newest: $newest} else {} end)
+     + (if $rto != "" then {rto_seconds: ($rto | tonumber)} else {} end)
+     + (if $rpo != "" then {rpo_seconds: ($rpo | tonumber)} else {} end)
+     + {run_id: $run}' >&3
+}
+fail_set() { # <set> <reason> [detail for people, on stderr]
+  [ -z "${3:-}" ] || log "restore-check: $1 failed ($2): $3"
+  emit "$1" failed "$2"
+}
+
+# cleanup_run: delete this run's copy (Cluster first, then its ObjectStore) and prove the disks are gone. Always runs.
+cleanup_run() { # <set>
+  local set=$1 name=$CURRENT_NAME rc=0 left
+  [ -n "$name" ] || return 0
+  case "$name" in rc-*) ;; *) log "restore-check-cleanup set=$set result=refused name=$name"; return 1 ;; esac
+  k delete clusters.postgresql.cnpg.io -l "$RUN_LABEL=$RUN_ID" --wait=false --ignore-not-found >/dev/null 2>&1 || rc=1
+  local i
+  for i in $(seq 1 120); do
+    left=$(k get clusters.postgresql.cnpg.io,pods,persistentvolumeclaims -l "cnpg.io/cluster=$name" -o name 2>/dev/null | wc -l | tr -d ' ')
+    left=$((left + $(k get clusters.postgresql.cnpg.io -l "$RUN_LABEL=$RUN_ID" -o name 2>/dev/null | wc -l)))
+    [ "$left" = 0 ] && break
+    sleep 5
+  done
+  [ "$left" = 0 ] || rc=1
+  k delete objectstores.barmancloud.cnpg.io -l "$RUN_LABEL=$RUN_ID" --wait=true --timeout=120s --ignore-not-found >/dev/null 2>&1 || rc=1
+  if [ "$rc" = 0 ]; then log "restore-check-cleanup set=$set result=ok run=$RUN_ID"
+  else log "restore-check-cleanup set=$set result=failed run=$RUN_ID left=${left:-?} (a human decision: a stuck finalizer is never removed by this job; the sweeper retries)"; fi
+  CURRENT_NAME=""
+  return "$rc"
+}
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# Set: keycloak (CloudNativePG + plugin-barman-cloud)
+# ---------------------------------------------------------------------------------------------------------------------------
+
+kc_pg() { # <db> <sql>: a read-only statement in the copy's primary, as the local superuser over the socket
+  k exec "$KC_POD" -c postgres -- psql -X -At -v ON_ERROR_STOP=1 -U postgres -d "$1" -c "$2"
+}
+kc_live() { # <sql>: the same statement on the live database, run FROM the copy's pod; the password goes in on stdin
+  printf '%s\n' "$LIVE_KEYCLOAK_PASSWORD" | k exec -i "$KC_POD" -c postgres -- bash -c \
+    'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -X -At -v ON_ERROR_STOP=1 -h "$1" -p "$2" -U "$3" -d "$4" -c "$5"' \
+    _ "$LIVE_KEYCLOAK_HOST" "$LIVE_KEYCLOAK_PORT" "$LIVE_KEYCLOAK_USER" "$LIVE_KEYCLOAK_DBNAME" "$1"
+}
+kc_ready() { # <name>
+  k get clusters.postgresql.cnpg.io "$1" -o json 2>/dev/null | jq -e '
+    ([.status.conditions[]? | select(.type == "Ready" and .status == "True")] | length > 0)
+    or (.status.phase == "Cluster in healthy state")' >/dev/null
+}
+
+# The end-of-recovery line PostgreSQL writes when WAL replay ends: "last completed transaction was at log time <timestamp>". CNPG
+# replays the WAL in the recovery JOB's pod (the promoted instance pod starts a fresh postgres, so pg_last_xact_replay_timestamp() is
+# NULL there), and deletes that pod once the copy is up: the line is read from the job's pod while the copy is coming up.
+kc_extract_ts() { # stdin: log text -> the timestamp, or nothing
+  grep -o 'last completed transaction was at log time [^"\\]*' | tail -1 \
+    | sed 's/^last completed transaction was at log time //' \
+    | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+[+-][0-9]{2}(:?[0-9]{2})?$' || true
+}
+KC_JOB_TS=""     # the newest such timestamp seen in a recovery job's pod
+KC_JOB_LSN=""    # the LSN of its "redo done at <lsn>" line: how far the archive was replayed (set even when the database is idle)
+KC_JOB_LINES=""  # its recovery-related lines, kept for the diagnostics
+kc_capture_job() { # <name>: remember what the recovery job's pod says (called while the copy is not Ready)
+  local p txt ts lsn
+  for p in $(k get pods -l "cnpg.io/cluster=$1" -o name 2>/dev/null | grep -- '-full-recovery-'); do
+    txt=$(k logs "$p" --all-containers --tail=-1 2>/dev/null) || continue
+    ts=$(kc_extract_ts <<<"$txt"); [ -z "$ts" ] || KC_JOB_TS=$ts
+    lsn=$(grep -o 'redo done at [0-9A-F]*/[0-9A-F]*' <<<"$txt" | tail -1 | sed 's/^redo done at //' || true); [ -z "$lsn" ] || KC_JOB_LSN=$lsn
+    KC_JOB_LINES=$(grep -iE 'redo|recovery|last completed|restored log file|consistent|promot' <<<"$txt" | cut -c1-300 | tail -25)
+  done
+}
+kc_log_timestamp() { # <name> -> the timestamp, or nothing: the recovery job's, else any pod of the copy still there
+  local p
+  if [ -n "$KC_JOB_TS" ]; then printf '%s\n' "$KC_JOB_TS"; return; fi
+  for p in $(k get pods -l "cnpg.io/cluster=$1" -o name 2>/dev/null); do k logs "$p" --all-containers --tail=-1 2>/dev/null; done | kc_extract_ts
+}
+
+# When no RPO source answers, say what the copy looked like so the cause can be read from the log: which pods ran, whether the
+# instance was ever in recovery in its current process, and the recovery-related lines of its logs. Names and numbers only.
+kc_diag() { # <name>
+  local p
+  k get pods -l "cnpg.io/cluster=$1" --no-headers 2>/dev/null | sed 's/^/restore-check-info diag pod /'
+  kc_pg postgres "select 'in_recovery=' || pg_is_in_recovery() || ' postmaster_start=' || pg_postmaster_start_time() || ' wal_lsn=' || pg_current_wal_lsn() || ' timeline=' || (select timeline_id from pg_control_checkpoint())" 2>&1 | sed 's/^/restore-check-info diag /'
+  for p in $(k get pods -l "cnpg.io/cluster=$1" -o name 2>/dev/null); do
+    k logs "$p" --all-containers --tail=-1 2>/dev/null | grep -iE 'redo|recovery|last completed|restored log file|consistent|promot|archive' | cut -c1-300 | head -25 | sed "s#^#restore-check-info diag $p #"
+  done
+  printf '%s\n' "$KC_JOB_LINES" | sed 's/^/restore-check-info diag recovery-job /'
+  k get jobs --no-headers 2>/dev/null | sed 's/^/restore-check-info diag job /' || true
+}
+
+# What is restorable, read from the LOCKED COPY ITSELF and not from the live cluster: the inventory step (`backup-copier inventory`, an
+# init container with the read-only restore credential) lists the copy's base/ and wals/ and writes one JSON line to INVENTORY_FILE:
+# the newest DONE backup (its backup.info exists, and the copier writes that last), its end_xlog, end_time and begin_time, the oldest
+# DONE backup's begin_time, and the newest WAL segment. Sets BACKUP_ID, SRC_END_LSN, SRC_STOP (the newest backup's end_time),
+# SRC_FIRST (the oldest backup's begin_time), INV_WAL (24 hex digits) and INV_WHY (why the inventory is unusable, "" if usable).
+SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""; SRC_IMAGE=""; INV_WAL=""; INV_WHY=""
+kc_read_source() { # <source cluster>
+  local inv
+  BACKUP_ID=""; SRC_STOP=""; SRC_FIRST=""; SRC_END_LSN=""; SRC_IMAGE=""; INV_WAL=""; INV_WHY=""
+  # The copy runs the source's own image (status.image): a Cluster with no image gets the operator's current default, and a physical
+  # restore onto another major version fails. This is the one thing read from the live cluster (get on its Cluster).
+  SRC_IMAGE=$(kr clusters.postgresql.cnpg.io "$1" -o json 2>/dev/null | jq -r '.status.image // empty') || SRC_IMAGE=""
+  [[ "$SRC_IMAGE" =~ ^[A-Za-z0-9._/:@-]+$ ]] || SRC_IMAGE=""
+  if ! inv=$(jq -c . "${INVENTORY_FILE:-/nonexistent}" 2>/dev/null) || [ -z "$inv" ]; then
+    INV_WHY="no inventory of the locked copy (the inventory step did not write one)"; return 0
+  fi
+  if [ "$(jq -r '.event' <<<"$inv")" != krateo.backup.inventory ] || [ "$(jq -r '.result' <<<"$inv")" != ok ]; then
+    INV_WHY="the inventory of the locked copy failed: reason $(jq -r '.reason // "unknown"' <<<"$inv" | tr -cd 'a-z_')"; return 0
+  fi
+  BACKUP_ID=$(jq -r '.backup_id // empty' <<<"$inv")
+  SRC_END_LSN=$(jq -r '.end_xlog // empty' <<<"$inv")
+  SRC_STOP=$(jq -r '.end_time // empty | fromdateiso8601? // empty' <<<"$inv")
+  SRC_FIRST=$(jq -r '.oldest_begin_time // empty | fromdateiso8601? // empty' <<<"$inv")
+  INV_WAL=$(jq -r '.newest_wal // empty' <<<"$inv")
+  [[ "$SRC_END_LSN" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] || { SRC_END_LSN=""; INV_WHY="the newest backup's end_xlog is not an LSN"; }
+  [[ "$SRC_STOP" =~ ^[0-9]+$ ]] || { SRC_STOP=""; INV_WHY="the newest backup's end_time is unreadable"; }
+  [[ "$SRC_FIRST" =~ ^[0-9]+$ ]] || { SRC_FIRST=""; INV_WHY="the oldest backup's begin_time is unreadable"; }
+  [[ "$INV_WAL" =~ ^[0-9A-F]{24}$ ]] || { INV_WAL=""; INV_WHY="the newest WAL segment name is unreadable"; }
+  [ -n "$BACKUP_ID" ] || INV_WHY="the newest backup has no id"
+  return 0
+}
+
+run_set_keycloak() {
+  local set=keycloak cfg name suffix store cluster timeout target db t0 out pod src epoch age live_on tol
+  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
+  cfg=$(jq -c .sets.keycloak "$CONFIG")
+  timeout=$(jq -r .readyTimeoutSeconds <<<"$cfg"); target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
+  db=$(jq -r .database <<<"$cfg"); live_on=$(jq -r .live.enabled <<<"$cfg"); tol=$(jq -r .live.toleranceRows <<<"$cfg")
+  suffix=${RUN_ID##*-}; name="rc-$set-$suffix"; CURRENT_NAME=$name
+  kc_read_source "$(jq -r .source.cluster <<<"$cfg")"
+
+  if [ -n "$INV_WHY" ]; then
+    fail_set $set verify_failed "$INV_WHY: there is nothing to restore from or to check the copy against"; return 1
+  fi
+  if [ -z "$SRC_IMAGE" ]; then
+    fail_set $set restore "the source Cluster's status.image could not be read: the copy must run the source's own image, never a default"; return 1
+  fi
+
+  store=$(jq -c --arg n "$name" --arg run "$RUN_ID" --arg l "$RUN_LABEL" \
+    '.metadata.name = $n | .metadata.labels[$l] = $run' "$TEMPLATES/keycloak-objectstore.json") || { fail_set $set restore "bad template"; return 1; }
+  cluster=$(jq -c --arg n "$name" --arg run "$RUN_ID" --arg l "$RUN_LABEL" --arg img "$SRC_IMAGE" \
+    '.spec.imageName = $img | .metadata.name = $n | .metadata.labels[$l] = $run | .spec.externalClusters[0].plugin.parameters.barmanObjectName = $n' \
+    "$TEMPLATES/keycloak-cluster.json") || { fail_set $set restore "bad template"; return 1; }
+  # The guard: a copy that archives would write into the live serverName's path. Refuse to create one.
+  if ! jq -e --arg ns "$NS" '(.spec | has("plugins") | not) and (.spec | has("backup") | not)
+        and (.metadata.name | startswith("rc-")) and (.metadata.namespace == $ns) and (.spec.instances == 1)' <<<"$cluster" >/dev/null; then
+    fail_set $set restore "the scratch Cluster would archive or sit outside the scratch namespace"; return 1
+  fi
+
+  printf '%s' "$store" | k apply -f - >/dev/null || { fail_set $set restore "create objectstore"; return 1; }
+  t0=$(now)
+  printf '%s' "$cluster" | k apply -f - >/dev/null || { fail_set $set restore "create cluster"; return 1; }
+  KC_JOB_TS=""; KC_JOB_LSN=""; KC_JOB_LINES=""
+  while ! kc_ready "$name"; do
+    kc_capture_job "$name"
+    if [ $(( $(now) - t0 )) -ge "$timeout" ]; then
+      fail_set $set timeout "copy not Ready after ${timeout}s; phase: $(k get clusters.postgresql.cnpg.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null)"
+      k get pods -l "cnpg.io/cluster=$name" --no-headers 2>/dev/null | sed 's/^/restore-check-info pod /' || true
+      return 1
+    fi
+    sleep 2
+  done
+  RTO=$(( $(now) - t0 ))
+  kc_capture_job "$name"   # the recovery job's pod may still be there: read its log once more
+
+  pod=$(k get clusters.postgresql.cnpg.io "$name" -o jsonpath='{.status.currentPrimary}' 2>/dev/null)
+  [ -n "$pod" ] || { fail_set $set restore "no primary"; return 1; }
+  KC_POD=$pod
+
+  # The copy must run the SOURCE's PostgreSQL major: a physical restore cannot cross majors. The image is the source's own, so this
+  # holds unless the image tag names another major than the server that came up; say so plainly instead of failing on a later count.
+  local want_major got_ver
+  want_major=$(sed -nE 's#^.*:([0-9]+)([.@-].*)?$#\1#p' <<<"$SRC_IMAGE")
+  if [ -n "$want_major" ]; then
+    got_ver=$(kc_pg postgres "show server_version_num" 2>/dev/null) || got_ver=""
+    [ -n "$got_ver" ] || got_ver=unknown
+    if ! [[ "$got_ver" =~ ^[0-9]+$ ]] || [ $(( got_ver / 10000 )) -ne "$want_major" ]; then
+      fail_set $set restore "PostgreSQL major mismatch: the source is major $want_major, the copy reports server_version_num=$got_ver"; return 1
+    fi
+  fi
+
+  # What the copy holds, read from the restored data and the recovery job's own log, never from backup metadata:
+  #  - the commit time of the last transaction replayed (pg_last_xact_replay_timestamp(), else the "last completed transaction" log
+  #    line). It is evidence of what was replayed; an idle database has an old one, so it is NOT the RPO.
+  #  - the LSN the recovery replayed to ("redo done at"), which is how far along the archive the copy got whether or not anyone wrote.
+  src=replay
+  out=$(kc_pg postgres "select coalesce(floor(extract(epoch from pg_last_xact_replay_timestamp()))::bigint::text, '')" 2>/dev/null) || out=""
+  epoch=$out
+  if ! [[ "$epoch" =~ ^[0-9]+$ ]]; then
+    src=log; epoch=""
+    local ts; ts=$(kc_log_timestamp "$name")
+    if [ -n "$ts" ]; then
+      out=$(kc_pg postgres "select floor(extract(epoch from '$ts'::timestamptz))::bigint" 2>/dev/null) || out=""
+      epoch=$out
+    fi
+  fi
+  [[ "$epoch" =~ ^[0-9]+$ ]] || epoch=""
+  local lsn=""; [[ "$KC_JOB_LSN" =~ ^[0-9A-F]+/[0-9A-F]+$ ]] && lsn=$KC_JOB_LSN
+  log "restore-check: $set evidence replay_source=$src last_commit_epoch=${epoch:-none} redo_lsn=${lsn:-none} backup_end_lsn=${SRC_END_LSN:-none}"
+
+  # The success criteria, from the locked copy's own inventory: the copy has everything up to the newest DONE backup in it, and has
+  # consumed the newest WAL segment in it, and the recovered point lies inside [oldest backup's begin, now]. There is no weaker
+  # criterion to fall back to: an LSN that cannot be read fails.
+  if [ -z "$lsn" ]; then
+    fail_set $set verify_failed "the recovery's \"redo done at\" LSN is unreadable: cannot show the copy reaches the newest backup"; kc_diag "$name"; return 1
+  fi
+  local reached walok
+  reached=$(kc_pg postgres "select pg_wal_lsn_diff('$lsn', '$SRC_END_LSN') >= 0" 2>/dev/null) || reached=""
+  [ "$reached" = t ] || { fail_set $set verify_failed "the copy replayed to $lsn, short of the newest backup's end $SRC_END_LSN (or the comparison failed)"; return 1; }
+  # The newest WAL segment of the locked copy: the segment name is the timeline (8 digits) then the position (16 digits); the copy's
+  # redo position, as a segment name of its own server (its segment size), must not be before the copy's newest segment.
+  walok=$(kc_pg postgres "select substr(pg_walfile_name('$lsn'), 9) >= '${INV_WAL:8}'" 2>/dev/null) || walok=""
+  [ "$walok" = t ] || { fail_set $set verify_failed "the copy replayed to $lsn, before the newest WAL segment $INV_WAL of the locked copy (or the comparison failed)"; return 1; }
+  # The newest point the copy proves it holds: the later of its last commit and the newest backup's stop (the copy has everything up to
+  # that backup). RPO is measured from it to now, against the backup chain: a quiet database does not age it.
+  local point=$SRC_STOP
+  [ -z "$epoch" ] || [ "$epoch" -le "$point" ] || point=$epoch
+  if [ "$point" -lt "$SRC_FIRST" ] || [ "$point" -gt "$(now)" ]; then
+    fail_set $set verify_failed "the recovered point ($point) is outside the recoverability window [$SRC_FIRST, now]"; return 1
+  fi
+  RPO=$(( $(now) - point ))
+  NEWEST=$(jq -rn --argjson e "$point" '$e | todate')
+  log "restore-check: $set newest=$NEWEST backup_id=${BACKUP_ID:-unknown}"
+
+  # The checks: each count is a number, at least its minimum, and (when asked) consistent with the live database.
+  local line="" n sql min v lv
+  while IFS=$'\t' read -r n sql min; do
+    v=$(kc_pg "$db" "$sql" 2>/dev/null) || v=""
+    if ! [[ "$v" =~ ^[0-9]+$ ]]; then fail_set $set verify_failed "count $n"; return 1; fi
+    if [ "$v" -lt "$min" ]; then fail_set $set verify_failed "count $n=$v below min $min"; return 1; fi
+    line="$line $n=$v"
+    if [ "$live_on" = true ]; then
+      lv=$(kc_live "$sql" 2>/dev/null) || lv=""
+      if ! [[ "$lv" =~ ^[0-9]+$ ]]; then fail_set $set verify_failed "live count $n unreachable"; return 1; fi
+      if [ "$v" -gt "$lv" ] || [ $(( lv - v )) -gt "$tol" ]; then fail_set $set count_mismatch "$n restored=$v live=$lv tolerance=$tol"; return 1; fi
+      line="$line live_$n=$lv"
+    fi
+  done < <(jq -r '.counts[] | [.name, .sql, (.min // 0)] | @tsv' <<<"$cfg")
+  log "restore-check: $set counts$line"
+
+  if [ "$RPO" -gt "$target" ]; then
+    fail_set $set rpo_exceeded "rpo $RPO s over the target $target s"
+    return 3
+  fi
+  emit $set ok none
+  return 0
+}
+
+# ---------------------------------------------------------------------------------------------------------------------------
+
+make_run_id() { printf '%s-%s' "$(date -u +%Y%m%dt%H%M%Sz)" "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"; }
+
+on_exit() { [ -z "$CURRENT_NAME" ] || cleanup_run "${CURRENT_SET:-unknown}" || true; }
+trap on_exit EXIT
+trap 'exit 143' TERM INT
+
+young_runs() { # the number of scratch Clusters that carry a run label and are younger than the TTL (a run in progress)
+  local ttl; ttl=$(jq -r .ttlSeconds "$CONFIG")
+  k get clusters.postgresql.cnpg.io -l "$RUN_LABEL" -o json 2>/dev/null \
+    | jq --argjson ttl "$ttl" '[.items[] | select((now - (.metadata.creationTimestamp | fromdateiso8601)) <= $ttl)] | length'
+}
+
+mode_run() {
+  local rc=0 set r busy
+  busy=$(young_runs)
+  if [ "${busy:-0}" != 0 ]; then log "restore-check-skipped reason=other_run_in_progress"; return 0; fi
+  for set in ${SETS:?SETS is required}; do
+    RUN_ID=$(make_run_id); CURRENT_SET=$set
+    if ! declare -F "run_set_$set" >/dev/null; then fail_set "$set" restore "unknown set"; rc=1; continue; fi
+    "run_set_$set"; r=$?
+    [ "$r" = 0 ] || rc=1
+    cleanup_run "$set" || rc=1
+  done
+  return "$rc"
+}
+
+mode_sweep() {
+  local ttl kind n found=0
+  ttl=$(jq -r .ttlSeconds "$CONFIG")
+  for kind in $KINDS; do
+    for n in $(k get "$kind" -l "$RUN_LABEL" -o json 2>/dev/null \
+        | jq -r --argjson ttl "$ttl" '.items[] | select(.metadata.name | startswith("rc-")) | select((now - (.metadata.creationTimestamp | fromdateiso8601)) > $ttl) | .metadata.name'); do
+      k delete "$kind" "$n" --wait=false --ignore-not-found >/dev/null && { log "restore-check-swept kind=$kind name=$n"; found=1; }
+    done
+  done
+  [ "$found" = 1 ] || log "restore-check-swept none"
+}
+
+case "${1:-}" in
+  run) mode_run ;;
+  sweep) mode_sweep ;;
+  *) echo "usage: restore-check.sh run|sweep" >&2; exit 2 ;;
+esac

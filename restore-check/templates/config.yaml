@@ -1,0 +1,47 @@
+{{- if .Values.enabled }}
+{{- /*
+The orchestrator script and everything it is configured with, in one ConfigMap (no Secret value in it). The scratch objects are
+TEMPLATES here, not built by the script, so the render tests can assert what they contain: the script only sets the name and the
+run label. The Cluster template has NO `plugins` and NO `backup` stanza: a copy that archived would write into the live serverName's
+path. The script refuses to create one that has either.
+*/}}
+{{- $s3 := .Values.s3Reader }}
+{{- $ttl := ternary (.Values.testing.ttlSeconds | int) (mul (.Values.ttlHours | int) 3600) (gt (.Values.testing.ttlSeconds | int) 0) }}
+{{- $cfg := dict "scratchNamespace" .Values.scratchNamespace "ttlSeconds" $ttl "rpoTargetSeconds" .Values.rpoTargetSeconds "sets" (list) -}}
+{{- $sets := dict -}}
+{{- with .Values.sets.keycloak }}
+{{-   if .enabled }}
+{{-     $_ := set $sets "keycloak" (dict "serverName" .serverName "source" (dict "namespace" .source.namespace "cluster" .source.clusterName) "database" .database "readyTimeoutSeconds" .readyTimeoutSeconds "counts" .counts "live" (dict "enabled" .live.enabled "toleranceRows" .live.toleranceRows)) }}
+{{-   end }}
+{{- end }}
+{{- $_ := set $cfg "sets" $sets }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: restore-check
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+data:
+  restore-check.sh: |
+{{ .Files.Get "files/restore-check.sh" | indent 4 }}
+  config.json: {{ $cfg | toJson | quote }}
+{{- with .Values.sets.keycloak }}
+{{-   if .enabled }}
+{{-     $os := dict "destinationPath" .objectStore.destinationPath "s3Credentials" (dict "accessKeyId" (dict "name" $s3.secretName "key" $s3.accessKeyIdKey) "secretAccessKey" (dict "name" $s3.secretName "key" $s3.secretAccessKeyKey)) }}
+{{-     if .objectStore.endpointURL }}{{ $_ := set $os "endpointURL" .objectStore.endpointURL }}{{ end }}
+{{-     if ne .objectStore.s3AddressingStyle "auto" }}{{ $_ := set $os "s3AddressingStyle" .objectStore.s3AddressingStyle }}{{ end }}
+{{-     if .objectStore.endpointCA }}{{ $_ := set $os "endpointCA" (dict "name" .objectStore.endpointCA.name "key" .objectStore.endpointCA.key) }}{{ end }}
+{{-     $spec := dict "configuration" $os }}
+{{-     if .objectStore.sidecar.checksumsWhenRequired }}{{ $_ := set $spec "instanceSidecarConfiguration" (dict "env" (list (dict "name" "AWS_REQUEST_CHECKSUM_CALCULATION" "value" "when_required") (dict "name" "AWS_RESPONSE_CHECKSUM_VALIDATION" "value" "when_required"))) }}{{ end }}
+{{-     $store := dict "apiVersion" "barmancloud.cnpg.io/v1" "kind" "ObjectStore" "metadata" (dict "name" "RC_NAME" "namespace" $.Values.scratchNamespace "labels" (dict "app.kubernetes.io/managed-by" "restore-check")) "spec" $spec }}
+{{-     $storage := dict "size" .postgres.storage.size }}
+{{-     if .postgres.storage.storageClassName }}{{ $_ := set $storage "storageClass" .postgres.storage.storageClassName }}{{ end }}
+{{-     $recovery := dict "source" "origin" "database" .database "owner" (.owner | default .database) }}
+{{-     $plugin := dict "name" "barman-cloud.cloudnative-pg.io" "parameters" (dict "barmanObjectName" "RC_NAME" "serverName" .serverName) }}
+{{-     $cluster := dict "apiVersion" "postgresql.cnpg.io/v1" "kind" "Cluster" "metadata" (dict "name" "RC_NAME" "namespace" $.Values.scratchNamespace "labels" (dict "app.kubernetes.io/managed-by" "restore-check")) "spec" (dict "instances" 1 "imageName" "RC_IMAGE" "storage" $storage "resources" .postgres.resources "bootstrap" (dict "recovery" $recovery) "externalClusters" (list (dict "name" "origin" "plugin" $plugin))) }}
+  keycloak-objectstore.json: {{ $store | toJson | quote }}
+  keycloak-cluster.json: {{ $cluster | toJson | quote }}
+{{-   end }}
+{{- end }}
+{{- end }}

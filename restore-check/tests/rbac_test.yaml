@@ -1,0 +1,74 @@
+suite: restore-check RBAC reaches only the scratch namespace
+templates:
+  - templates/rbac.yaml
+values:
+  - ../ci/render-values.yaml
+release:
+  namespace: restore-check-system
+tests:
+  - it: renders two ServiceAccounts, three Roles and three RoleBindings, and nothing else
+    asserts:
+      - hasDocuments: {count: 8}
+  - it: renders no ClusterRole
+    documentSelector: {path: kind, value: ClusterRole, skipEmptyTemplates: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders no ClusterRoleBinding
+    documentSelector: {path: kind, value: ClusterRoleBinding, skipEmptyTemplates: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the job's Role is in the scratch namespace
+    documentIndex: 2
+    asserts:
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+  - it: the sweeper's Role is in the scratch namespace
+    documentIndex: 4
+    asserts:
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+  - it: the third Role is READ-ONLY, in the source namespace, on the Cluster only (its image)
+    documentIndex: 6
+    asserts:
+      - equal: {path: kind, value: Role}
+      - equal: {path: metadata.namespace, value: example-keycloak}
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [get]}
+  - it: its binding is in the source namespace and binds the run ServiceAccount only
+    documentIndex: 7
+    asserts:
+      - equal: {path: metadata.namespace, value: example-keycloak}
+      - equal: {path: "subjects", value: [{kind: ServiceAccount, name: restore-check, namespace: restore-check-system}]}
+  - it: every RoleBinding binds a ServiceAccount of the release namespace
+    documentSelector: {path: kind, value: RoleBinding, matchMany: true}
+    asserts:
+      - equal: {path: "subjects[0].namespace", value: restore-check-system}
+      - equal: {path: "subjects[0].kind", value: ServiceAccount}
+      - equal: {path: roleRef.kind, value: Role}
+  - it: the scratch namespace follows the value
+    set: {scratchNamespace: restore-check-other}
+    documentIndex: 2
+    asserts:
+      - equal: {path: metadata.namespace, value: restore-check-other}
+  - it: the run Role holds exactly these rules, which name no Secret, ConfigMap, Namespace or wildcard
+    documentIndex: 2
+    asserts:
+      - equal: {path: metadata.name, value: restore-check}
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [get, list, watch, create, delete]}
+            - {apiGroups: [barmancloud.cnpg.io], resources: [objectstores], verbs: [get, list, watch, create, delete]}
+            - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+            - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+            - {apiGroups: [""], resources: [pods/exec], verbs: [create]}
+            - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list]}
+  - it: the sweeper Role can only list and delete the two kinds, and create nothing
+    documentIndex: 4
+    asserts:
+      - equal: {path: metadata.name, value: restore-check-sweeper}
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [get, list, delete]}
+            - {apiGroups: [barmancloud.cnpg.io], resources: [objectstores], verbs: [get, list, delete]}

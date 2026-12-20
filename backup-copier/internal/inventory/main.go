@@ -1,0 +1,63 @@
+package inventory
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/store"
+)
+
+// Main is `backup-copier inventory`: it reads the source endpoint and credential from the environment (the same SRC_* names the copier
+// uses; the credential arrives only as variables the kubelet fills from a Secret reference), builds the SOURCE side only, and prints
+// one JSON line. If INVENTORY_OUT is set the line is also written to that file (a pod with a read-only root can share it through an
+// emptyDir).
+//
+// Exit codes: 0 an inventory was made (its line says ok or failed), 2 the configuration is invalid (no line: nothing ran).
+func Main(getenv func(string) string, stdout, stderr io.Writer) int {
+	var errs []error
+	req := func(name string) string {
+		v := getenv(name)
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s is not set", name))
+		}
+		return v
+	}
+	if l := getenv("LAYOUT"); l != "barman" {
+		errs = append(errs, errors.New("LAYOUT must be barman"))
+	}
+	ep := store.Endpoint{
+		URL: req("SRC_ENDPOINT"), Bucket: req("SRC_BUCKET"), Region: getenv("SRC_REGION"),
+		PathStyle: strings.EqualFold(getenv("SRC_PATH_STYLE"), "true"),
+		AccessKey: req("SRC_ACCESS_KEY_ID"), SecretKey: req("SRC_SECRET_ACCESS_KEY"),
+	}
+	if err := errors.Join(errs...); err != nil {
+		fmt.Fprintf(stderr, "invalid configuration:\n%v\n", err)
+		return 2
+	}
+	var src store.Source // the only interface the inventory is ever given
+	s3, err := store.NewS3(ep)
+	if err != nil {
+		fmt.Fprintf(stderr, "source: %v\n", err)
+		return 2
+	}
+	src = s3
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	res := Run(ctx, src, Config{Prefix: getenv("SRC_PREFIX")})
+	line, _ := json.Marshal(res)
+	fmt.Fprintln(stdout, string(line))
+	if out := getenv("INVENTORY_OUT"); out != "" {
+		if err := os.WriteFile(out, append(line, '\n'), 0o644); err != nil {
+			fmt.Fprintf(stderr, "INVENTORY_OUT: %v\n", err)
+			return 2
+		}
+	}
+	return 0
+}

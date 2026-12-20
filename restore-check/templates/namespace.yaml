@@ -1,0 +1,13 @@
+{{- if .Values.enabled }}
+{{- /*
+The scratch namespace: the only place the chart's job creates anything. Created here at install, never by the job, so the job
+holds no right on namespaces. Deleted with the release (and everything in it).
+*/}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.scratchNamespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+    restore-check.krateo.io/scratch: "true"
+{{- end }}

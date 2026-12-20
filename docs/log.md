@@ -15,6 +15,10 @@ Curated history; release notes live in GitHub Releases.
 
 - A change of a tenant's trial length or plan no longer rolls the child's control plane: the trial's end and plan travel as the host ConfigMap `<cluster>-trial-info`, mapped by a static `sync.fromHost` entry to `krateo-system/tenant-trial-info`, instead of an init-manifest ConfigMap (hashed into `vClusterConfigHash`). The child portal must read the new name: from the installers' `files/component-pins.yaml` at their tags, installer 0.3.853 pins portal 1.8.305 and 0.3.854 pins portal 1.8.306, the first to read `tenant-trial-info` (falling back to `tenant-trial`). The chart therefore fails the render below `childKrateo.installer.version` 0.3.854 (`trial_info_installer_floor`); the profile's 0.3.858 satisfies it. Tests that used older pins moved to 0.3.854.
 
+## 2026-12-20 — restore-check reads a recovery-only copy store
+
+- The `restore-check` chart (weekly restore test of the Keycloak backup) restores from its own recovery-only ObjectStore for the protected backup copy, never the live ObjectStore: the live one carries a writer credential and a retention policy, and a misconfigured scratch Cluster could archive into the live folder. The scratch Cluster has no archive or backup stanza and runs the source's PostgreSQL image (read from the source Cluster's status at run time, so no value to keep in step); a major mismatch fails the run with a clear message. Enabled is off by default, and the bucket, prefix and credential names are values with no defaults.
+
 ## 2026-12-20 — child Keycloak from the installer: designed, behind a flag
 
 - `childKrateo.keycloak.source` (profile key, default `profile`) chooses where a child's Keycloak and its Postgres operator come from: the profile's init-helm entries (as before) or the child installer's `keycloak` feature. `installer` is refused until a `child-sso-federation` release that skips its own Keycloak exists (`installerSource.federationMinVersion`). The design, the handover Job for an existing child and its open questions: `docs/child-keycloak-one-source.md`; the proof on kind: `hack/kind-child-keycloak-source.sh`.

@@ -1,0 +1,40 @@
+name: restore-check-kind
+
+# Live proof of the restore-check chart (restore-check/hack/kind-live.sh): on a disposable kind cluster that the script creates and
+# deletes, CloudNativePG 1.30.1 with plugin-barman-cloud v0.16.0 and an S3 stand-in. A source Cluster archives to a bucket, a base
+# backup is taken, more rows are written, and the chart's job, holding a key that is READ-ONLY on the bucket, recovers a scratch
+# Cluster from that backup: counts match the source, the replay timestamp is non-NULL and close to the last write, one success line
+# is printed, and the scratch objects are gone afterwards. A wrong serverName (the planted control) prints no success line and still
+# cleans up. The ServiceAccount's reach is checked with impersonated access reviews, the optional live comparison with a match and a
+# mismatch, and the sweeper with an expired and a kept object. The renders, the refusals and the script's logic against a fake
+# kubectl are tested without a cluster in lint.
+on:
+  pull_request:
+    paths:
+      - "restore-check/**"
+      - "backup-copier/**"
+      - ".github/workflows/restore-check-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: restore-check live run (restore-check/hack/kind-live.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash restore-check/hack/kind-live.sh
