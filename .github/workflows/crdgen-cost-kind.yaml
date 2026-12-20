@@ -1,0 +1,63 @@
+name: crdgen-cost-kind
+
+# The CRD core-provider generates from EVERY chart's values.schema.json, offered to a real kube-apiserver (hack/crdgen-cost-live.sh; its
+# header says what is built, offered and asserted). The API server estimates the cost of every CEL rule (x-kubernetes-validations) of a CRD
+# and refuses the CRD when a rule is too costly; the generator turns an `if/then` or `oneOf` of a schema into such rules, and the cost grows
+# with each unbounded array, map and string in the rule's path. Jsonschema checks, helm render and unit tests cannot see it: the blueprint
+# then fails to install at core-provider with "estimated rule cost exceeds budget". A planted control (backup-copy without its jobs.maxItems)
+# must be refused, so the gate cannot go blind. Runs on Kubernetes 1.36 and 1.37, whose estimators may differ.
+# A separate workflow: it needs the network and a Go build, and a live run must not hold release.yaml's lint gate.
+on:
+  pull_request:
+    paths:
+      - "*/values.schema.json"
+      - "*/Chart.yaml"
+      - "hack/crdgen-cost-live.sh"
+      - "hack/crdgen/**"
+      - "hack/crdgen-lib.sh"
+      - ".github/workflows/crdgen-cost-kind.yaml"
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node_image:
+          - mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          - mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: ${{ matrix.node_image }}
+
+      - name: Read the pinned core-provider version
+        id: pin
+        run: echo "version=$(grep -v '^[[:space:]]*#' hack/crdgen/core-provider.version | head -1 | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch core-provider at the pin (for its go.mod and the generator build)
+        run: git clone -q --depth 1 --branch "${{ steps.pin.outputs.version }}" https://github.com/krateo-platformops/core-provider.git "$RUNNER_TEMP/core-provider"
+
+      - name: Set up Go (the version core-provider's go.mod asks for)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ runner.temp }}/core-provider/go/core-provider/go.mod
+          cache-dependency-path: ${{ runner.temp }}/core-provider/go/core-provider/go.sum
+
+      - name: Every chart's generated CRD against the API server (hack/crdgen-cost-live.sh)
+        env:
+          CORE_PROVIDER_DIR: ${{ runner.temp }}/core-provider
+          KIND_NODE_IMAGE: ${{ matrix.node_image }}
+        run: bash hack/crdgen-cost-live.sh
