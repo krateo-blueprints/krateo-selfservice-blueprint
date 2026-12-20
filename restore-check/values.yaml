@@ -12,9 +12,14 @@ resources:
 # docs/backup-copy.md) with the read-only restore credential (s3Reader). It lists the backup copy's base/ and wals/ and reads each
 # backup.info, and tells the test which backup is the newest DONE one, where it ends, how far back the copy goes and which WAL
 # segment is the newest. The test restores from that copy and fails unless the restore reached all of it. It can only list and read:
-# it builds no destination. Pinned by tag and digest, never :latest. No default.
+# it builds no destination. The image is the backup copier of THIS release: the tag is the chart's own version (the release stamps the
+# chart and builds the image with the same tag, as the backup-copy chart does), so the subcommand always exists in it. tag overrides it;
+# digest, when set, is appended (tag@digest) and is what the node pulls. Never :latest.
 inventory:
-  image: ""
+  image:
+    repository: ghcr.io/krateo-blueprints/backup-copier
+    tag: ""
+    digest: ""
   resources:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {memory: 256Mi}

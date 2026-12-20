@@ -47,7 +47,7 @@ spec:
           {{- $rest := trimPrefix "/" (trimPrefix $bucket $path) | trimSuffix "/" }}
           initContainers:
             - name: inventory
-              image: {{ $.Values.inventory.image | quote }}
+              image: {{ include "restore-check.inventoryImage" $ | quote }}
               args: ["inventory"]
               env:
                 - {name: LAYOUT, value: barman}

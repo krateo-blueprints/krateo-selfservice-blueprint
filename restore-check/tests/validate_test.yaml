@@ -25,12 +25,8 @@ tests:
     set: {sets: {keycloak: {source: {namespace: ""}}}}
     asserts:
       - failedTemplate: {errorPattern: "sets.keycloak.source"}
-  - it: refuses the Keycloak set without the inventory image
-    set: {inventory: {image: ""}}
-    asserts:
-      - failedTemplate: {errorPattern: "inventory.image is required"}
-  - it: refuses an inventory image that is not pinned by digest
-    set: {inventory: {image: "ghcr.io/example/backup-copier:VERSION"}}
+  - it: refuses a malformed inventory image digest
+    set: {inventory: {image: {digest: "sha256:abc"}}}
     asserts:
       - failedTemplate: {}
   - it: refuses a private CA, which the inventory step does not take yet

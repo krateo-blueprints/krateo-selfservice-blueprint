@@ -22,7 +22,7 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    once the copy is up, so the script reads it while the copy comes up). Both go to stderr (`evidence`). The last commit time is **not**
    the RPO: an idle database has an old one.
 5. Checks the copy against **the backup copy itself**, not the live cluster. Before the run, an init container runs
-   `backup-copier inventory` (the read-only subcommand of the backup copier, `docs/backup-copy.md`; image `inventory.image`) with the
+   `backup-copier inventory` (the read-only subcommand of the backup copier, `docs/backup-copy.md`; image `inventory.image`, by default the backup copier of the same release: the tag is the chart version, as in backup-copy) with the
    read-only restore credential. It lists `base/` and `wals/` of the backup copy and reads each `backup.info`, and writes one JSON line:
    the newest **DONE** backup (its `backup.info` exists; the copier writes that last), its `end_xlog`, `end_time` and `begin_time`, the
    oldest DONE backup's `begin_time`, and the newest WAL segment. The test then requires the copy's redo LSN to reach that backup's

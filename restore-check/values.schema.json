@@ -65,7 +65,15 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "image": {"type": "string", "pattern": "^(\\S+:[^\\s@]+@sha256:[0-9a-f]{64})?$"},
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {"type": "string", "minLength": 1},
+            "tag": {"type": "string"},
+            "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"}
+          }
+        },
         "resources": {"type": "object"}
       }
     },

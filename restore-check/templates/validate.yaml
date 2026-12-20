@@ -22,7 +22,6 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-     if not .serverName -}}{{ fail "sets.keycloak.serverName is required: the serverName of the source cluster in the backup" }}{{- end -}}
 {{-     if not (and .source.namespace .source.clusterName) -}}{{ fail "sets.keycloak.source.namespace and .clusterName are required: the source cluster whose PostgreSQL image the copy must run" }}{{- end -}}
 {{-     if .objectStore.endpointCA -}}{{ fail "sets.keycloak.objectStore.endpointCA is not supported yet: the inventory step (backup-copier inventory) does not take a private CA" }}{{- end -}}
-{{-     if not $.Values.inventory.image -}}{{ fail "inventory.image is required: the backup-copier image (tag and digest) whose `inventory` subcommand reads the backup copy" }}{{- end -}}
 {{-     if eq .source.namespace $.Values.scratchNamespace -}}{{ fail "sets.keycloak.source.namespace is the scratch namespace: the source must be the live cluster's namespace" }}{{- end -}}
 {{-     if not .database -}}{{ fail "sets.keycloak.database is required: the Keycloak database name in the source cluster" }}{{- end -}}
 {{-     if and .live.enabled (not .live.connectionSecret) -}}{{ fail "sets.keycloak.live.connectionSecret is required when sets.keycloak.live.enabled: the read-only connection Secret in the release namespace" }}{{- end -}}
