@@ -794,7 +794,7 @@ has no password anywhere in the rendered output (every document of every templat
               - chart:
                   name: child-sso-federation
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.23
+                  version: 0.1.25
                 release:
                   name: sso-federation
                   namespace: krateo-system

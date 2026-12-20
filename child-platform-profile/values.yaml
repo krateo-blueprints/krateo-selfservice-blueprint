@@ -635,10 +635,17 @@ childKrateo:
     edgeType: Gateway
   ssoFederation:
     # The published federation chart (vcluster init-helm addressing: name + OCI repo).
+    # 0.1.25 declares the Keystone federation objects (domain, project, provider, mapping, protocol) as resources of the
+    # keystone KOG instead of calling the Keystone REST API from a Job. It needs keystone KOG 0.4.4 (its own pin: domain
+    # and project carry a findby) and oasgen-provider >= 1.17.0 running in the child. This profile does not install
+    # or pin oasgen-provider; the child installer's pins decide it, and a child below 1.17.0 can leave a declared
+    # object not converging. It instantiates
+    # composition.krateo.io/v0-3-76 (Openstack), v0-4-4 (keystone KOG) and v0-3-0 (neutron KOG), unchanged by this
+    # profile: the Openstack catalog entry below stays as it is.
     chart:
       name: child-sso-federation
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.23"
+      version: "0.1.25"
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
@@ -651,7 +658,7 @@ childKrateo:
     identityChart:
       name: child-sso-identity
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.23"
+      version: "0.1.25"
   # -------------------------------------------------------------------------
   # Prereq operators for the SSO-federation chart (DESIGN-A wave W0).
   # -------------------------------------------------------------------------
