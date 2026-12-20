@@ -49,4 +49,4 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "valuesOwnedFeatures:\\n  - portal\\n  - coreAgents\\n  - specialistAgents\\n  - agentGateway\\n  - githubProviderKogConfig\\n"
+          pattern: "valuesOwnedFeatures:\\n  - portal\\n  - coreAgents\\n  - specialistAgents\\n  - agentGateway\\n  - oasgenProvider\\n  - githubProviderKogConfig\\n"

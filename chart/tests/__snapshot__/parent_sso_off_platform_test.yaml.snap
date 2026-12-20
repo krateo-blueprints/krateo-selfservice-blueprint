@@ -151,6 +151,9 @@ renders the Vcluster as before:
                     coreAgents: false
                     specialistAgents: false
                     agentGateway: false
+                    # The OpenAPI-generated controllers child-sso-federation 0.1.25 relies on (needs 1.17.0 or later). Values-owned (below), so
+                    # an existing child's Installer CR gets it on upgrade. No componentValues are set for it: the chart default must survive.
+                    oasgenProvider: true
                     # The two Configurations builder publishing needs. A tenant supplies the token: Secret
                     # git-provider-credentials, keys token and username, set inside their child.
                     githubProviderKogConfig: true
@@ -161,6 +164,7 @@ renders the Vcluster as before:
                     - coreAgents
                     - specialistAgents
                     - agentGateway
+                    - oasgenProvider
                     - githubProviderKogConfig
                   vertexAI:
                     enabled: false
