@@ -10,7 +10,8 @@ timestamp: 2026-12-20T00:00:00Z
 
 **Status.** Designed, with the chart change behind `childKrateo.keycloak.source` (default `profile`: every existing child renders
 byte-identically). It cannot be switched on yet: it needs a `child-sso-federation` release that does not exist (see "What must exist
-first"), and the render refuses `installer` until then. Nothing in this document has run on a real child.
+first"), and the render refuses `installer` until then. The handover and the upgrade of the stack were run on kind
+(`hack/kind-child-keycloak-source.sh`, CI workflow `child-keycloak-source-kind`, passing); nothing in this document has run on a real child.
 
 ## The decision
 
@@ -118,12 +119,14 @@ Sources: CloudNativePG release notes for 1.27, 1.28, 1.29 and 1.30 (cloudnative-
 
 - **Instance manager rollout.** An operator upgrade moves the instance manager inside every instance pod. With the default (rolling update),
   a one-instance Cluster restarts its only pod: the database is unavailable for the restart. The 1.28 notes mention "the in-place upgrade following an
-  operator upgrade" as another path. Which one a child takes, and for how long, is a measurement (open question 5); the e2e prints the pod uid
-  before and after. Keycloak does not use the database while it restarts, and reconnects.
-- **Default PostgreSQL image.** 1.28.0: "Updated the default PostgreSQL version to 18.1-system-trixie". The child's `Cluster` sets no `imageName`.
-  The 1.31 notes say existing clusters keep their image; this was not shown for 1.26 to 1.28, and a changed image on an existing data directory
-  would be a major upgrade. So the Job pins `spec.imageName` to the live `status.image` before the old operator goes. Helm's three-way merge
-  leaves a field neither manifest sets alone (e2e step C and F check the image is unchanged).
+  operator upgrade" as another path. Measured on kind (one instance, operator 1.26 to 1.30.1): the database pod was replaced (new uid) after the new
+  operator started, and not by the handover itself (its uid was unchanged through the handover). For how long on a child is a measurement still
+  to take (open question 5). Keycloak cannot use the database while it restarts and reconnects.
+- **Default PostgreSQL image.** 1.28.0: "Updated the default PostgreSQL version to 18.1-system-trixie". The child's `Cluster` sets no `imageName`, and on
+  kind the Cluster created by operator 1.26 runs `postgresql:17.5`. The 1.31 notes say existing clusters keep their image; this was not shown for
+  1.26 to 1.28, and a changed image on an existing data directory would be a major upgrade. So the Job pins `spec.imageName` to the live
+  `status.image` before the old operator goes. Helm's three-way merge leaves a field neither manifest sets alone: after the new `keycloak` chart's
+  upgrade and operator 1.30.1, the Cluster still ran `17.5` (e2e step F). Whether it would have without the pin was not measured.
 - **Deprecated or removed.** Native (in-tree) Barman Cloud is deprecated and removal moved to 1.31 (not used: the keycloak chart's backups use the
   plugin and are off here); `monitoring.enablePodMonitor` deprecated in 1.27.1; `status.latestGeneratedNode` deprecated in 1.30; 1.30 makes the cluster
   reference immutable on `Database`, `Pooler`, `Publication`, `Subscription` and `ScheduledBackup`. None appears in the `Cluster` the keycloak chart renders
@@ -232,7 +235,9 @@ The rollback is the only part of this that needs a human decision about data los
   three rows, then proves: the new pins are refused before the handover (the barrier), the Job runs and leaves the same `Cluster`, volume and
   database pod and no old release, a revert restores the profile's release, a second handover works, the new releases install, Keycloak 26.8
   starts over the same database, the master admin of the old stack still signs in, the realm is there, the user signs in with the same password and
-  the same id, the user count and the rows are unchanged, and the dump restores into a new database.
+  the same id, the user count and the rows are unchanged, and the dump restores into a new database. It passes in CI (the run on the head of the pull
+  request). Two things it found: a Secret made by hand for the operator's `bootstrapAdmin` collides with the operator's own creation (409), so the old stack
+  is built as the federation builds it, with the operator generating it; and the move removes that Secret (open question 4).
 
 What kind **cannot** prove, and only a real child can:
 
@@ -254,10 +259,13 @@ What kind **cannot** prove, and only a real child can:
 2. **Does the Composition controller upgrade an existing release, or fail on an existing record?** `helm upgrade --install` semantics are assumed.
 3. **Does vcluster uninstall a release removed from `experimental.deploy.vcluster.helm`?** It is believed not to; the design is safe either way (the
    Job's uninstall is idempotent), but a vcluster that did uninstall `cnpg` itself would do it without the keep check.
-4. **`bootstrapAdmin`.** The installer's schema does not declare it, so the new chart renders its defaults: the Keycloak CR then names the Secret
-   `keycloak-bootstrap-admin` (generated, `lookup`-reused) instead of `keycloak-initial-admin`. The master admin already exists in the database, so the
-   bootstrap is ignored by Keycloak; but `child-sso-federation`'s Jobs read `keycloak-initial-admin`, and the federation release that supports this mode must
-   stop doing so. Declaring `bootstrapAdmin` in the installer is the clean fix.
+4. **`bootstrapAdmin`: measured on kind, and a break for the federation's Jobs.** The installer's schema does not declare it, so the new chart renders its
+   defaults and the Keycloak CR names the Secret `keycloak-bootstrap-admin` instead of `keycloak-initial-admin`. After the move `keycloak-initial-admin`
+   (which the operator had generated, because the federation sets `secret.create: false`) **no longer exists**, and `keycloak-bootstrap-admin` does. The
+   master admin is in the database and still signs in with its old password (e2e step F, with the password read before the move), but nothing in
+   the child holds that password any more, and `child-sso-federation`'s Jobs read `keycloak-initial-admin`. The federation release that supports this mode
+   must stop doing so; declaring `bootstrapAdmin` in the installer's schema (so the move can keep the old Secret name) is the clean fix, and is a change in
+   the installer.
 5. **How long** is the database unavailable (rolling restart or in-place instance manager update) and the Keycloak recreate with the 26.8 migration on a
    real child?
 6. **Is 26.6.3 over a restored dump** a working rollback? The restore is proven; the server over it is not.
