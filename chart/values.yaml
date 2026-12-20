@@ -65,7 +65,8 @@ global:
 #     key, else the default below (selfservice-krateo.applyPlatform).
 #   - TENANT-CHOOSABLE: features.*, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled,
 #     ssoFederation.enabled, ssoFederation.username, ssoFederation.adminGroup, ssoFederation.openstackProject,
-#     ssoFederation.openstack.{tenantServiceUser.enabled,platformNeutron.{enabled,networksNamespace,readerGroups}}.
+#     ssoFederation.openstack.{tenantServiceUser.enabled,platformNeutron.{enabled,networksNamespace,readerGroups}},
+#     ssoFederation.keystone.backchannelLogout.enabled.
 childKrateo:
   # SLIM CHILD PROFILE (overridable per-install) — a child self-service Krateo
   # doesn't need the AI agent fleet and it does NOT fit a 4-CPU tenant quota
@@ -275,6 +276,13 @@ childKrateo:
         networksNamespace: ""
         # Groups that may read the platform networks. Empty -> the tenant's own group (the one the step-up gate uses).
         readerGroups: []
+    # OIDC Back-Channel Logout (child-sso-federation keystone.backchannelLogout.enabled), off. Signing out of the
+    # platform then ends the user's Horizon and Keystone sessions. Passed to the federation release only when on.
+    # Turning it on changes the identity of every existing federated Keystone user (a new shadow user is created
+    # at their next login); see the federation chart's README.
+    keystone:
+      backchannelLogout:
+        enabled: false
 
 
 # ---------------------------------------------------------------------------
