@@ -221,8 +221,9 @@ run_set_keycloak() {
   want_major=$(sed -nE 's#^.*:([0-9]+)([.@-].*)?$#\1#p' <<<"$SRC_IMAGE")
   if [ -n "$want_major" ]; then
     got_ver=$(kc_pg postgres "show server_version_num" 2>/dev/null) || got_ver=""
+    [ -n "$got_ver" ] || got_ver=unknown
     if ! [[ "$got_ver" =~ ^[0-9]+$ ]] || [ $(( got_ver / 10000 )) -ne "$want_major" ]; then
-      fail_set $set restore "PostgreSQL major mismatch: the source image $SRC_IMAGE is major $want_major, the copy reports server_version_num=${got_ver:-unknown}"; return 1
+      fail_set $set restore "PostgreSQL major mismatch: the source is major $want_major, the copy reports server_version_num=$got_ver"; return 1
     fi
   fi
 
