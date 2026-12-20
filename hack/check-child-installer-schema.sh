@@ -40,6 +40,9 @@ render agents-ingress -- --set childKrateo.agents.enabled=true --set childKrateo
   --set childKrateo.agents.clientKey=render-only-placeholder --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
 render ingress -- --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
 render no-sso -- --set childKrateo.ssoFederation.enabled=false
+# childKrateo.keycloak.source installer (docs/child-keycloak-one-source.md): features.keycloak and componentValues.keycloak must be keys the installer declares.
+render keycloak-installer --set childKrateo.keycloak.source=installer --set childKrateo.keycloak.installerSource.federationMinVersion=0.1.25 \
+  -- --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only
 render rollout --set childKrateo.blueprintRollout.enabled=true --
 render service-desk -- --set childKrateo.serviceDesk.enabled=true --set childKrateo.serviceDesk.oauthClientId=render-only
 # The optional conversation and reply kinds (zendesk-kog >= 0.4.0) are checked only once the pinned installer declares them: the

@@ -415,6 +415,56 @@ GONE under vcluster's syncer.
 {{-   $rolloutComponents = printf "%s%s" $rolloutComponents $voiceComponent -}}
 {{-   $serviceDeskValues = printf "%s%s" $serviceDeskValues $voiceValues -}}
 {{- end -}}
+{{/* Where the child's Keycloak and its Postgres operator come from (docs/child-keycloak-one-source.md). `profile` (the default) is the
+     init-helm path below, unchanged. `installer` puts the keycloak feature of the child installer in charge: features.keycloak (values-owned,
+     so an existing child's Installer CR gets it) and the componentValues that reproduce the Keycloak child-sso-federation created; the
+     cnpg and keycloak-operator init-helm entries are not rendered, and a one-shot handover Job moves the live objects across. It applies
+     only where SSO federation is active: elsewhere there is no Keycloak in the child, and the setting is ignored. */}}
+{{- $kcCfg := $ck.keycloak | default dict -}}
+{{- $kcSource := $kcCfg.source | default "profile" -}}
+{{- if not (has $kcSource (list "profile" "installer")) -}}
+{{-   fail (printf "childKrateo.keycloak.source %q must be profile or installer" $kcSource) -}}
+{{- end -}}
+{{- $kcSrc := $kcCfg.installerSource | default dict -}}
+{{- $kcInstaller := false -}}
+{{- if and (eq $kcSource "installer") $ck.ssoFederation.enabled $ck.ingress.domain -}}
+{{-   $kcInstaller = true -}}
+{{-   $kcFloor := $kcSrc.federationMinVersion | default "" -}}
+{{-   if not $kcFloor -}}
+{{-     fail "childKrateo.keycloak.source installer is not available yet: it needs a child-sso-federation release that skips its own keycloak CompositionDefinition and Keycloak CR, and childKrateo.keycloak.installerSource.federationMinVersion (the first such release) is empty" -}}
+{{-   end -}}
+{{-   if semverCompare (printf "<%s" $kcFloor) $ck.ssoFederation.chart.version -}}
+{{-     fail (printf "childKrateo.keycloak.source installer needs child-sso-federation >= %s (childKrateo.keycloak.installerSource.federationMinVersion); childKrateo.ssoFederation.chart.version is %s" $kcFloor $ck.ssoFederation.chart.version) -}}
+{{-   end -}}
+{{-   $kcBase := printf "%s.%s" (required "instanceName is required for ssoFederation" .Values.instanceName) $ck.ingress.domain -}}
+{{-   $kcCluster := $kcSrc.clusterName | default "keycloak-db" -}}
+{{/*  What child-sso-federation 0.1.x puts on its Keycloak CR (templates/10-job-preflight-image-freshness.yaml), restated as the installer's
+      componentValues so the composition's move from the 0.1.3 chart to the installer's pin changes the server image and nothing else:
+      the same hostname, plain HTTP behind the edge, the same proxy headers, and the same Cluster (name, owner, instances and the LIVE
+      storage size: the keycloak chart's own default is 1Gi and a volume cannot shrink). bootstrapAdmin is not set: the installer's
+      schema does not declare it. */}}
+{{-   $kcNode := dict
+        "keycloak" (dict
+          "name" "keycloak"
+          "instances" 1
+          "hostname" (printf "https://keycloak.%s" $kcBase)
+          "http" (dict "httpEnabled" true "tlsSecretName" "")
+          "ingress" (dict "enabled" false)
+          "proxyHeaders" "xforwarded"
+          "additionalOptions" (list (dict "name" "hostname-strict" "value" "false")))
+        "db" (dict
+          "vendor" "postgres"
+          "database" "keycloak"
+          "provider" "cloudnativepg"
+          "cloudnativepg" (dict
+            "clusterName" $kcCluster
+            "instances" 1
+            "owner" "keycloak"
+            "storage" (dict "size" ($kcSrc.storageSize | default "2Gi")))) -}}
+{{-   $serviceDeskFeature = printf "%s\n  keycloak: true" $serviceDeskFeature -}}
+{{-   $serviceDeskOwned = printf "%s\n  - keycloak" $serviceDeskOwned -}}
+{{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "keycloak" $kcNode | toYaml | indent 2) -}}
+{{- end -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -664,6 +714,10 @@ openstack:
 {{-   if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}
 {{-     $ssoValues = printf "%sgroupsFullPath: true\n" $ssoValues -}}
 {{-   end -}}
+{{/*  childKrateo.keycloak.source installer: tell the federation chart not to create its own Keycloak (CompositionDefinition and CR). */}}
+{{-   if $kcInstaller -}}
+{{-     $ssoValues = printf "%skeycloak:\n  source: installer\n" $ssoValues -}}
+{{-   end -}}
 {{/*  groups-dual-form (platform key): the step-up admin group is a membership CHECK, so during the move between bare and full-path
       groups it is passed as the list [<group>, /<group>] (mfa.adminGroups; the single adminGroup above stays, as the alias the
       federation chart's earlier versions read). Off (default) => nothing added, the values are byte-identical. A group that is
@@ -769,6 +823,18 @@ metadata:
 {{- if (include "selfservice-krateo.childAccessConfig" . | fromJson).enabled -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.childAccessManifests" (list . $childNs)) -}}
 {{- end -}}
+{{/* childKrateo.keycloak.source installer: the one-shot handover of the live Keycloak stack (docs/child-keycloak-one-source.md). The
+     tools image is the settle image: kubectl, helm and jq, already in this chart's image set. With source profile and
+     childKrateo.keycloak.revertHandover set, the same Job runs in revert mode (it refuses once the Keycloak server is migrated). */}}
+{{- $kcTools := (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887") -}}
+{{- $kcJobCfg := dict "cluster" ($kcSrc.clusterName | default "keycloak-db") "dumpSize" ($kcSrc.dumpSize | default "1Gi") -}}
+{{- if $kcInstaller -}}
+{{-   $_ := set $kcJobCfg "mode" "handover" -}}
+{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.keycloakHandover" (list $ $childNs $kcTools $kcJobCfg)) -}}
+{{- else if and $kcCfg.revertHandover $ck.ssoFederation.enabled $ck.ingress.domain -}}
+{{-   $_ := set $kcJobCfg "mode" "revert" -}}
+{{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.keycloakHandover" (list $ $childNs $kcTools $kcJobCfg)) -}}
+{{- end -}}
 {{/* Service desk verification Job (childKrateo.serviceDesk.verifyRequest.id), applied INSIDE the child. */}}
 {{- if and $sd.enabled $sdVerifyId -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.serviceDeskVerify" (list $childNs $sdNs $sdName $sdVerifyId (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887") $sdHist)) -}}
@@ -820,26 +886,34 @@ metadata:
 {{-   $cnpg := $ck.operators.cnpg -}}
 {{-   $eso := $ck.operators.eso -}}
 {{-   $kc := $ck.operators.keycloak -}}
-{{-   $helm = list
-        (dict
-          "chart" (dict "name" $cnpg.name "repo" $cnpg.repo "version" $cnpg.version)
-          "release" (dict "name" "cnpg" "namespace" $childNs)
-          "timeout" "10m")
-        (dict
-          "chart" (dict "name" $eso.name "repo" $eso.repo "version" $eso.version)
-          "release" (dict "name" "external-secrets" "namespace" $childNs)
-          "timeout" "10m")
-        (dict
-          "chart" (dict "name" $kc.name "repo" $kc.repo "version" $kc.version)
-          "release" (dict "name" "keycloak-operator" "namespace" $childNs)
-          "values" (printf "watchNamespaces: %s\n" $kc.watchNamespaces)
-          "timeout" "10m")
+{{-   $cnpgEntry := dict
+        "chart" (dict "name" $cnpg.name "repo" $cnpg.repo "version" $cnpg.version)
+        "release" (dict "name" "cnpg" "namespace" $childNs)
+        "timeout" "10m" -}}
+{{-   $esoEntry := dict
+        "chart" (dict "name" $eso.name "repo" $eso.repo "version" $eso.version)
+        "release" (dict "name" "external-secrets" "namespace" $childNs)
+        "timeout" "10m" -}}
+{{-   $kcOperatorEntry := dict
+        "chart" (dict "name" $kc.name "repo" $kc.repo "version" $kc.version)
+        "release" (dict "name" "keycloak-operator" "namespace" $childNs)
+        "values" (printf "watchNamespaces: %s\n" $kc.watchNamespaces)
+        "timeout" "10m" -}}
+{{/*  childKrateo.keycloak.source installer: no cnpg and no keycloak-operator entry. The installer's keycloak feature installs
+      cloudnative-pg, keycloak-operator and the Keycloak from its own pins; the handover Job (init manifests, below) retires the
+      releases these two entries made in a child that already has them. ESO stays: it is the release the installer's
+      external-secrets component updates too (see operators.eso). */}}
+{{-   $operatorEntries := list $cnpgEntry $esoEntry $kcOperatorEntry -}}
+{{-   if $kcInstaller -}}
+{{-     $operatorEntries = list $esoEntry -}}
+{{-   end -}}
+{{-   $helm = concat $operatorEntries (list
         $installerEntry
         (dict
           "chart" (dict "name" $ck.ssoFederation.chart.name "repo" $ck.ssoFederation.chart.repo "version" $ck.ssoFederation.chart.version)
           "release" (dict "name" "sso-federation" "namespace" $childNs)
           "values" $ssoValues
-          "timeout" "30m") -}}
+          "timeout" "30m")) -}}
 {{/*   The tenant identity, LAST in the list and deliberately its own release.
 
        It declares a KeycloakUser whose CRD is produced by keycloak-config-kog several
