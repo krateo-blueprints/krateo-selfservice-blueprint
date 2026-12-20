@@ -68,6 +68,7 @@ spec:
                     secretKeyRef: {name: {{ $e.credentialsSecretRef.name | quote }}, key: {{ default "ACCESS_SECRET_KEY" $e.credentialsSecretRef.secretAccessKeyKey | quote }}}
                 {{- end }}
                 - {name: DST_FORBIDDEN_IS_ABSENT, value: {{ default false $j.destination.forbiddenIsAbsent | quote }}}
+                - {name: DST_CONDITIONAL_WRITE, value: {{ default "" $j.destination.conditionalWrite | quote }}}
               resources:
                 {{- toYaml $.Values.resources | nindent 16 }}
               securityContext:

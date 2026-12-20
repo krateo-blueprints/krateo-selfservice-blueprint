@@ -62,7 +62,16 @@ func Load(getenv func(string) string) (Job, error) {
 	}
 	j.Src, j.Dst = end("SRC"), end("DST")
 	j.Dst.ForbiddenIsAbsent = strings.EqualFold(getenv("DST_FORBIDDEN_IS_ABSENT"), "true")
-	// Layout locked-versions never relies on its own HEAD alone: the store is asked to refuse a replacement on every write.
-	j.Dst.AlwaysConditional = j.Copy.Layout == copier.LayoutLockedVersions
+	j.Dst.ConditionalWrite = getenv("DST_CONDITIONAL_WRITE")
+	switch j.Dst.ConditionalWrite {
+	case "", store.CondIfNoneMatch, store.CondGCSGeneration:
+	default:
+		errs = append(errs, fmt.Errorf("DST_CONDITIONAL_WRITE must be %s or %s", store.CondIfNoneMatch, store.CondGCSGeneration))
+	}
+	if j.Copy.Layout == copier.LayoutLockedVersions && j.Dst.ConditionalWrite == "" {
+		// Layout locked-versions never relies on its own HEAD alone: the store must refuse a replacement, and which precondition
+		// the store understands is the operator's statement, not a guess from the host.
+		errs = append(errs, fmt.Errorf("DST_CONDITIONAL_WRITE is required for layout locked-versions: %s or %s", store.CondIfNoneMatch, store.CondGCSGeneration))
+	}
 	return j, errors.Join(errs...)
 }

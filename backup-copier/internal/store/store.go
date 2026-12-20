@@ -14,6 +14,23 @@ import (
 // error: a copier that took "forbidden" for "absent" would write where it must not.
 var ErrNotFound = errors.New("object not found")
 
+// ErrExists is what Put returns when the store refused the write because the key exists (412 Precondition Failed on a conditional
+// write). The object is untouched; a later run compares it with the source.
+var ErrExists = errors.New("object already exists (precondition failed)")
+
+// The create-only precondition a destination is asked to enforce on every write (Endpoint.ConditionalWrite).
+const (
+	// CondIfNoneMatch sends `If-None-Match: *` (the S3 conditional write; 412 when the key exists).
+	CondIfNoneMatch = "ifNoneMatch"
+	// CondGCSGeneration sends `x-goog-if-generation-match: 0` (Google Cloud Storage's create-only precondition; 412 when a live object
+	// exists), signed with the request. GCS does not use If-None-Match on a PUT.
+	CondGCSGeneration = "gcsGeneration"
+)
+
+// MaxSinglePutBytes is the largest object a conditional write accepts: a conditional write is one PUT, never a multipart upload
+// (S3 itself limits a single PUT to 5 GiB, and the GCS XML API refuses preconditions on multipart uploads).
+const MaxSinglePutBytes int64 = 5 << 30
+
 // Object is one entry of a source listing.
 type Object struct {
 	Key          string

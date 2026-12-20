@@ -30,9 +30,10 @@ type memStore struct {
 	objs         map[string]*memObj
 	ops          []string // "put k", "stat k", "get k", "list p"
 	puts         map[string]int
-	forbid       map[string]bool // Stat answers a non-404 error
-	corrupt      bool            // Put stores a flipped last byte
-	corruptMatch string          // when set, only keys containing it are corrupted
+	forbid       map[string]bool   // Stat answers a non-404 error
+	corrupt      bool              // Put stores a flipped last byte
+	corruptMatch string            // when set, only keys containing it are corrupted
+	race         map[string]string // key -> content that appears just before a Put of that key (another writer won)
 	listErr      error
 	clock        time.Time
 }
@@ -99,8 +100,11 @@ func (m *memStore) Put(_ context.Context, key string, r io.Reader, size int64, m
 	defer m.mu.Unlock()
 	m.ops = append(m.ops, "put "+key)
 	m.puts[key]++
+	if c, ok := m.race[key]; ok {
+		m.objs[key] = &memObj{data: []byte(c), meta: map[string]string{}, mod: time.Now()}
+	}
 	if _, ok := m.objs[key]; ok {
-		return fmt.Errorf("retention policy: %s exists", key) // a write-once bucket refuses
+		return fmt.Errorf("%w: %s", store.ErrExists, key) // a write-once bucket refuses
 	}
 	b, err := io.ReadAll(r)
 	if err != nil {

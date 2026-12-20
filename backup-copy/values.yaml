@@ -58,6 +58,10 @@ defaults:
 #       # a key that does not exist. Set true to read that 403 as "absent"; every write then carries If-None-Match: *, so the store
 #       # itself refuses to replace an object that was there after all. Leave false for a store that answers 404 (Google Cloud Storage).
 #       forbiddenIsAbsent: false
+#       # REQUIRED for layout locked-versions, otherwise unset: the create-only precondition the destination enforces on every write, which
+#       # is then one PUT (no multipart; an object above 5 GiB fails by name). ifNoneMatch: `If-None-Match: *` (S3, RustFS, MinIO).
+#       # gcsGeneration: `x-goog-if-generation-match: 0`, signed (Google Cloud Storage S3-compatible API; https only). Never guessed.
+#       conditionalWrite: ifNoneMatch
 jobs: []
 
 # Egress of the copier pods: DNS, and per job the two endpoints on their port. Nothing else (no API server, no other pod).

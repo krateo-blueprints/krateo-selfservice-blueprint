@@ -25,6 +25,15 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-       fail (printf "jobs[%s].%s.egress needs cidrs or to: the NetworkPolicy lets the pod reach the endpoint %s and nothing else, so it must be told where that is" $j.name $side $e.endpoint) -}}
 {{-     end -}}
 {{-   end -}}
+{{-   if $j.source.conditionalWrite -}}
+{{-     fail (printf "jobs[%s].source.conditionalWrite: it is a property of the destination, which is what must refuse a replacement" $j.name) -}}
+{{-   end -}}
+{{-   if and (eq $j.layout "locked-versions") (not $j.destination.conditionalWrite) -}}
+{{-     fail (printf "jobs[%s].destination.conditionalWrite is required for layout locked-versions: ifNoneMatch (S3, RustFS, MinIO) or gcsGeneration (Google Cloud Storage). It says which create-only precondition the destination store enforces; it is not guessed from the endpoint" $j.name) -}}
+{{-   end -}}
+{{-   if and (eq ($j.destination.conditionalWrite | default "") "gcsGeneration") (not (hasPrefix "https://" $j.destination.endpoint)) -}}
+{{-     fail (printf "jobs[%s].destination.conditionalWrite gcsGeneration needs an https endpoint" $j.name) -}}
+{{-   end -}}
 {{-   if and (eq $j.destination.endpoint $j.source.endpoint) (eq $j.destination.bucket $j.source.bucket) (eq (default "" $j.destination.prefix) (default "" $j.source.prefix)) -}}
 {{-     fail (printf "jobs[%s]: source and destination are the same bucket and prefix" $j.name) -}}
 {{-   end -}}

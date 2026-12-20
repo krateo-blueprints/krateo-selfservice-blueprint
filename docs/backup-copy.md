@@ -42,12 +42,17 @@ the destination never listed).
   short) is read on both sides, at the source and at the destination, and listed only if the two agree; if they differ the run fails with reason
   `mismatch` every time, and the object is left as it is and listed nowhere. A version recovered this way is covered by a `_covers/<copy key>`
   object that names the manifest that lists it, so it is not read again.
-- **Write-once at the store, in every configuration.** Every write of this layout carries `If-None-Match: *` (the conditional PUT of the S3
-  API), whatever `forbiddenIsAbsent` says, so the store itself is asked to refuse a replacement, not only the copier's HEAD-then-PUT; a manual
-  Job racing the CronJob cannot overwrite an object or a manifest at a store that honours it. **What is not verified:** that Google Cloud Storage's
-  S3-compatible (XML) API honours `If-None-Match` on a PUT (and on the initiate request of a multipart upload); its documentation was not
-  readable when this was written, and a copier cannot probe it without writing. If the destination does not honour it, the guarantee rests on the
-  destination bucket's own retention policy, which is what refuses overwrite and delete there: verify that before relying on this layout.
+- **Write-once at the store, in every configuration.** The destination must say which create-only precondition its store enforces:
+  `destination.conditionalWrite` (env `DST_CONDITIONAL_WRITE`) is **required** for this layout and is never guessed from the endpoint host.
+  `ifNoneMatch` sends `If-None-Match: *` (S3, RustFS, MinIO). `gcsGeneration` sends `x-goog-if-generation-match: 0` (Google Cloud Storage's
+  S3-compatible API, where `If-None-Match` is documented for reads only; https endpoints only), and the header is signed with the request like
+  every other. Exactly one of the two is sent, on every write (objects, manifests, states, covers), whatever `forbiddenIsAbsent` says. A
+  conditional write is **one PUT, never multipart** (GCS refuses preconditions on multipart uploads): a version above 5 GiB is not written and
+  the run fails with reason `size`, naming it; there is no fallback. A `412` is "already exists": nothing was changed, the run reports the key
+  as refused (reason `destination`), and the next run reads the object back and compares it with the source like any object it finds
+  (`mismatch` when the content differs). `hack/gcs-conditional-proof.yaml` is a Job that proves the header against a throwaway GCS bucket (new
+  object 200, same key again 412, what an unconditional overwrite does, the header among the signed headers); it is run by hand, not by CI. The
+  destination bucket's own retention is still what refuses overwrite and delete once an object exists.
 - **A manifest per run.** A run that copied something, or recovered or re-recorded something, writes one object,
   `<destination prefix>/_manifests/<run start, UTC, 20261220T101500Z>-<run id>.json`, under the same write-once rules (its key must be free, it
   is written once, read back and hashed). It carries an `integrity` field (the SHA-256 of the document without it), so a cut-short or altered
@@ -77,8 +82,11 @@ the destination never listed).
 - **The source credential** needs `s3:GetObject`, `s3:GetObjectVersion`, `s3:GetObjectRetention`, `s3:GetObjectLegalHold`, `s3:ListBucket` and
   `s3:ListBucketVersions`. The destination credential is the same as for every layout (`s3:PutObject`, `s3:GetObject`); the destination bucket's own
   retention is what makes the copy immutable (the copier sets no lock itself).
-- **An empty source** (a wrong prefix, an emptied bucket) is not a failure of the copier: the run is `ok`, copied 0, `newest` empty, and the log says
-  so (WARN). Watch `newest` (the Alerts of the chart read the run line, not the age of the newest copied version).
+- **An empty source** is judged against the destination's memory of it. Before the first copy a run writes `<destination prefix>/_state/versions-seen`
+  (write-once); a run whose source has no version (or only delete markers) under the prefix then fails with reason `source-empty`, every time,
+  because the source was emptied or the prefix is wrong. A job that has copied nothing yet (no marker) ends `ok`, copied 0, with a WARN, since
+  an empty source is legitimate before the first backup. Watch `newest` as well (the Alerts of the chart read the run line, not the age of the
+  newest copied version).
 
 ### `backup-copier restore`
 
@@ -143,7 +151,7 @@ One JSON line on stdout per run, the keys in this order (the Alerts match the st
 
 `result` is `ok` or `failed`; `reason` is `none`, or the first failure of the run: `source` (a listing or a read at the source failed or
 the source changed under the copier), `destination` (a HEAD or a write at the destination failed, or a 403 where `forbiddenIsAbsent`
-is off), `mismatch` (an object exists with other content), `verify` (what was read back differs; for `locked-versions` this includes the manifest), `key` (locked-versions only: a version whose destination key would exceed 1024 bytes). `newest` is the last-modified time of
+is off), `mismatch` (an object exists with other content), `verify` (what was read back differs; for `locked-versions` this includes the manifest), `key` (locked-versions only: a version whose destination key would exceed 1024 bytes), `size` (locked-versions only: a version above the 5 GiB a conditional write can send in one PUT), `source-empty` (locked-versions only: the source has no version although the job copied some before). `newest` is the last-modified time of
 the newest source object that was copied or already present; for layout `barman` it counts WAL segments only (not `.history`, `.backup`, base-backup files), so its age is the copy's recovery point and a restore test can compare it with what a recovery reached. `run_id` is the Job's
 name. The exit code is 0 for ok, 1 for failed, 2 for a configuration error (no line: nothing ran).
 

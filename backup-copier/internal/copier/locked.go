@@ -90,8 +90,22 @@ func (c *Copier) runLocked(ctx context.Context) error {
 		return &opError{ReasonSource, c.Conf.SrcPrefix, fmt.Errorf("list versions: %w", err)}
 	}
 	vers, markers := orderVersions(listing)
+	seenKey := c.Conf.DstPrefix + StateDir + "versions-seen"
+	_, serr := c.Dst.Stat(ctx, seenKey)
+	if serr != nil && !errors.Is(serr, store.ErrNotFound) {
+		return &opError{ReasonDestination, seenKey, fmt.Errorf("stat: %w", serr)}
+	}
+	hadVersions := serr == nil
 	if len(vers) == 0 {
-		c.Log.Warn("the source has no version under the prefix: nothing to copy", "prefix", c.Conf.SrcPrefix, "delete_markers", markers)
+		if hadVersions {
+			return &opError{ReasonSourceEmpty, c.Conf.SrcPrefix, fmt.Errorf("the source has no version under the prefix (%d delete markers) and this job has copied versions from it before: it was emptied or the prefix is wrong", markers)}
+		}
+		c.Log.Warn("the source has no version under the prefix and this job has copied none yet: nothing to copy", "prefix", c.Conf.SrcPrefix, "delete_markers", markers)
+	} else if !hadVersions {
+		// From now on an empty source is a failure, not a quiet ok. Written before the first copy, so no run can have copied without it.
+		if err := c.putVerified(ctx, seenKey, []byte(started.Format(time.RFC3339)+"\n")); err != nil {
+			return err
+		}
 	}
 	m := Manifest{Format: ManifestFormat, Job: c.Conf.Job, RunID: c.Conf.RunID, Started: started.Format(time.RFC3339), SourcePrefix: c.Conf.SrcPrefix, Versions: []ManifestVersion{}}
 	for _, sv := range vers {
@@ -134,6 +148,9 @@ func (c *Copier) copyVersion(ctx context.Context, vs store.VersionSource, sv seq
 	dkey := c.Conf.DstPrefix + ck
 	if len(dkey) > MaxKeyBytes {
 		return nil, &opError{ReasonKey, v.Key, fmt.Errorf("the destination key of version %s would be %d bytes, S3 keys end at %d: the version cannot be copied", v.VersionID, len(dkey), MaxKeyBytes)}
+	}
+	if v.Size > store.MaxSinglePutBytes {
+		return nil, &opError{ReasonSize, v.Key, fmt.Errorf("version %s is %d bytes, above the %d a conditional write can send in one PUT (a multipart upload cannot carry the precondition): it cannot be copied", v.VersionID, v.Size, store.MaxSinglePutBytes)}
 	}
 	o := store.Object{Key: v.Key, Size: v.Size, ETag: v.ETag, LastModified: v.LastModified}
 	base := ManifestVersion{Key: rel, SourceVersionID: v.VersionID, CopyKey: ck, Size: v.Size,
@@ -270,7 +287,7 @@ func (c *Copier) putVerified(ctx context.Context, key string, body []byte) error
 	sum := sha256.Sum256(body)
 	sha := hex.EncodeToString(sum[:])
 	if err := c.Dst.Put(ctx, key, bytes.NewReader(body), int64(len(body)), map[string]string{MetaSHA256: sha}); err != nil {
-		return &opError{ReasonDestination, key, fmt.Errorf("put: %w", err)}
+		return putError(key, err)
 	}
 	return c.verify(ctx, key, int64(len(body)), sha)
 }
@@ -355,7 +372,7 @@ func (c *Copier) writeVersion(ctx context.Context, vs store.VersionSource, v sto
 		meta[MetaSrcETag] = v.ETag
 	}
 	if err := c.Dst.Put(ctx, dkey, hr, v.Size, meta); err != nil {
-		return "", &opError{ReasonDestination, dkey, fmt.Errorf("put: %w", err)}
+		return "", putError(dkey, err)
 	}
 	if got := hex.EncodeToString(hr.h.Sum(nil)); got != srcSHA || hr.n != v.Size {
 		// The upload was not the bytes first read: the object is written and cannot be replaced, the read-back below fails the run, and
@@ -407,4 +424,13 @@ func (c *Copier) writeManifest(ctx context.Context, m Manifest, key string) erro
 		return &opError{ReasonDestination, key, fmt.Errorf("stat: %w", err)}
 	}
 	return c.putVerified(ctx, key, body)
+}
+
+// putError names a refused write. A 412 means the key appeared after the HEAD (another run, a manual Job): the object is untouched, and
+// the next run reads it back and compares it with the source like any object it finds.
+func putError(key string, err error) error {
+	if errors.Is(err, store.ErrExists) {
+		return &opError{ReasonDestination, key, fmt.Errorf("the store refused the write: the key exists already (it appeared after the check; it is left as it is and the next run compares it): %w", err)}
+	}
+	return &opError{ReasonDestination, key, fmt.Errorf("put: %w", err)}
 }

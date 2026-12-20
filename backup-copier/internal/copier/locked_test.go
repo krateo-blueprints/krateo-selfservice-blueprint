@@ -506,7 +506,7 @@ func TestAnUnreadableRetentionFailsThatVersionAtTheSource(t *testing.T) {
 	src, dst := fixture(), newMem()
 	src.retErr = errors.New("boom")
 	res := lockedRun(t, src, dst, "run-1", t0.Add(24*time.Hour))
-	if res.Result != "failed" || res.Reason != ReasonSource || res.Copied != 0 || len(dst.objs) != 0 {
+	if res.Result != "failed" || res.Reason != ReasonSource || res.Copied != 0 || len(dst.objs) != 1 { // the versions-seen marker only
 		t.Fatalf("%+v (%d objects)", res, len(dst.objs))
 	}
 }
@@ -622,5 +622,83 @@ func TestALegalHoldPlacedAndReleasedAndPlacedAgainIsRecordedEachTime(t *testing.
 		if _, ok := dst.objs["turin/rec/"+LockKey("objects/dir/b.bin/null", n)]; !ok {
 			t.Errorf("no state %d", n)
 		}
+	}
+}
+
+func TestAKeyThatAppearsBetweenTheCheckAndTheWriteIsRefusedByTheStoreAndComparedNextRun(t *testing.T) {
+	src, dst := fixture(), newMem()
+	dst.race = map[string]string{"turin/rec/objects/a.bin/v1": "first"} // the same bytes, written by someone else after our HEAD
+	r1 := lockedRun(t, src, dst, "run-1", t0.Add(24*time.Hour))
+	if r1.Result != "failed" || r1.Reason != ReasonDestination || r1.Copied != 3 {
+		t.Fatalf("%+v", r1)
+	}
+	if dst.puts["turin/rec/objects/a.bin/v1"] != 1 || string(dst.objs["turin/rec/objects/a.bin/v1"].data) != "first" {
+		t.Error("the winner's object was touched")
+	}
+	dst.race = nil
+	r2 := lockedRun(t, src, dst, "run-2", t0.Add(48*time.Hour))
+	if r2.Result != "ok" || r2.Copied != 0 || r2.Skipped != 4 {
+		t.Fatalf("the next run reads it back and finds the same content: %+v", r2)
+	}
+	// and the same race with other content is a mismatch, never a silent ok
+	dst2 := newMem()
+	dst2.race = map[string]string{"turin/rec/objects/a.bin/v1": "FIRST"}
+	lockedRun(t, fixture(), dst2, "run-1", t0.Add(24*time.Hour))
+	dst2.race = nil
+	if r := lockedRun(t, fixture(), dst2, "run-2", t0.Add(48*time.Hour)); r.Result != "failed" || r.Reason != ReasonMismatch {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestAVersionAboveTheSinglePutLimitFailsByNameAndTheRestStillCopies(t *testing.T) {
+	src, dst := fixture(), newMem()
+	src.add("rec/huge.bin", "h1", "x", t0, comp)
+	src.vers[src.indexOf("rec/huge.bin", "h1")].v.Size = store.MaxSinglePutBytes + 1
+	res := lockedRun(t, src, dst, "run-1", t0.Add(time.Hour))
+	if res.Result != "failed" || res.Reason != ReasonSize || res.Copied != 4 {
+		t.Fatalf("%+v", res)
+	}
+	if _, ok := dst.objs["turin/rec/objects/huge.bin/h1"]; ok {
+		t.Error("written")
+	}
+}
+
+func TestAnEmptiedSourceIsAFailureOnceTheJobHasCopiedVersionsButOkAtTheFirstRun(t *testing.T) {
+	// first run, nothing yet: ok, and nothing marks the job as having had versions
+	dst := newMem()
+	if r := lockedRun(t, &memVersions{}, dst, "run-0", t0); r.Result != "ok" || len(dst.objs) != 0 {
+		t.Fatalf("first run on an empty source: %+v (%d objects)", r, len(dst.objs))
+	}
+	// the source has versions: copied, and the destination remembers it had some
+	src := fixture()
+	if r := lockedRun(t, src, dst, "run-1", t0.Add(time.Hour)); r.Result != "ok" {
+		t.Fatalf("%+v", r)
+	}
+	if _, ok := dst.objs["turin/rec/_state/versions-seen"]; !ok {
+		t.Fatalf("no marker: %v", keysUnder(dst, ""))
+	}
+	// the source vanishes: failed, reason source-empty, every later run too, nothing is written
+	n := len(dst.objs)
+	for i := 0; i < 2; i++ {
+		r := lockedRun(t, &memVersions{}, dst, "run-x", t0.Add(time.Duration(2+i)*time.Hour))
+		if r.Result != "failed" || r.Reason != ReasonSourceEmpty || len(dst.objs) != n {
+			t.Fatalf("%+v", r)
+		}
+	}
+	// only delete markers is just as empty
+	only := &memVersions{}
+	only.marker("rec/x", "m", t0)
+	if r := lockedRun(t, only, dst, "run-y", t0.Add(5*time.Hour)); r.Reason != ReasonSourceEmpty {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestAnUpgradedJobWithACopyAlreadyMarksItselfOnItsNextNonEmptyRun(t *testing.T) {
+	src, dst := fixture(), newMem()
+	lockedRun(t, src, dst, "run-1", t0.Add(time.Hour))
+	delete(dst.objs, "turin/rec/_state/versions-seen") // a copy made before the marker existed
+	lockedRun(t, src, dst, "run-2", t0.Add(2*time.Hour))
+	if _, ok := dst.objs["turin/rec/_state/versions-seen"]; !ok {
+		t.Fatal("not marked")
 	}
 }

@@ -20,6 +20,7 @@ const (
 	PrefixObjectDir = "prefix-object/" // the version of the source key that equals the source prefix itself (an empty relative key)
 	ManifestsDir    = "_manifests/"    // one write-once manifest per run that had something to say
 	LocksDir        = "_locks/"        // later lock states of a copied version, numbered from 2 (state 1 is the manifest's)
+	StateDir        = "_state/"        // one marker: this job has seen versions at its source
 	CoversDir       = "_covers/"       // for a version recovered after its own manifest failed: the manifest that lists it now
 	MaxKeyBytes     = 1024             // the longest object key S3 accepts
 

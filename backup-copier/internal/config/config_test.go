@@ -46,18 +46,29 @@ func TestLoadReportsEveryProblemAndNeverACredential(t *testing.T) {
 func TestLayoutLockedVersionsIsAccepted(t *testing.T) {
 	m := good()
 	m["LAYOUT"] = "locked-versions"
+	m["DST_CONDITIONAL_WRITE"] = "ifNoneMatch"
 	if j, err := Load(env(m)); err != nil || j.Copy.Layout != "locked-versions" {
 		t.Fatalf("%+v %v", j, err)
 	}
 }
 
-func TestOnlyLockedVersionsMakesEveryWriteConditional(t *testing.T) {
+func TestLockedVersionsRequiresAnExplicitConditionalWrite(t *testing.T) {
 	m := good()
-	if j, _ := Load(env(m)); j.Dst.AlwaysConditional {
-		t.Error("barman must not change")
+	if _, err := Load(env(m)); err != nil {
+		t.Fatalf("barman needs none: %v", err)
 	}
 	m["LAYOUT"] = "locked-versions"
-	if j, _ := Load(env(m)); !j.Dst.AlwaysConditional || j.Dst.ForbiddenIsAbsent {
-		t.Errorf("%+v", j.Dst)
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "DST_CONDITIONAL_WRITE is required") {
+		t.Fatalf("no setting: %v", err)
+	}
+	m["DST_CONDITIONAL_WRITE"] = "guess"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "must be ifNoneMatch or gcsGeneration") {
+		t.Fatalf("bad value: %v", err)
+	}
+	for _, v := range []string{"ifNoneMatch", "gcsGeneration"} {
+		m["DST_CONDITIONAL_WRITE"] = v
+		if j, err := Load(env(m)); err != nil || j.Dst.ConditionalWrite != v {
+			t.Errorf("%s: %+v %v", v, j.Dst, err)
+		}
 	}
 }

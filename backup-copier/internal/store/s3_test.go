@@ -133,17 +133,119 @@ func TestListVersionsParsesVersionsAndDeleteMarkers(t *testing.T) {
 	}
 }
 
-func TestAlwaysConditionalSendsIfNoneMatchWithoutForbiddenIsAbsent(t *testing.T) {
+func TestIfNoneMatchModeIsOneSinglePutWithTheHeaderEvenForALargeObject(t *testing.T) {
 	srv, puts := fake403(t)
-	s, _ := NewS3(Endpoint{URL: srv.URL, Bucket: "bkt", Region: "us-east-1", PathStyle: true, AccessKey: "a", SecretKey: "s", AlwaysConditional: true})
-	if err := s.Put(context.Background(), "k", strings.NewReader("x"), 1, nil); err != nil {
+	s, err := NewS3(Endpoint{URL: srv.URL, Bucket: "bkt", Region: "us-east-1", PathStyle: true, AccessKey: "a", SecretKey: "s", ConditionalWrite: CondIfNoneMatch})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if (*puts)[0].Get("If-None-Match") != "*" {
-		t.Fatalf("If-None-Match: %q", (*puts)[0].Get("If-None-Match"))
+	// 40 MiB is well above minio-go's multipart threshold: a conditional write must still be one PUT
+	if err := s.Put(context.Background(), "k", io.LimitReader(zeros{}, 40<<20), 40<<20, nil); err != nil {
+		t.Fatal(err)
 	}
-	// a 403 is still not "absent" here: that is ForbiddenIsAbsent's decision alone
-	if _, err := s.Stat(context.Background(), "k"); err == nil || errors.Is(err, ErrNotFound) {
-		t.Fatalf("Stat on a 403 = %v", err)
+	if len(*puts) != 1 || (*puts)[0].Get("If-None-Match") != "*" {
+		t.Fatalf("%d requests, If-None-Match %q", len(*puts), (*puts)[0].Get("If-None-Match"))
+	}
+	if err := s.Put(context.Background(), "k", strings.NewReader("x"), MaxSinglePutBytes+1, nil); err == nil {
+		t.Error("an object above the single-PUT limit was accepted")
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+func TestA412IsErrExists(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusPreconditionFailed)
+		_, _ = io.WriteString(w, `<Error><Code>PreconditionFailed</Code></Error>`)
+	}))
+	defer srv.Close()
+	s, _ := NewS3(Endpoint{URL: srv.URL, Bucket: "bkt", Region: "us-east-1", PathStyle: true, AccessKey: "a", SecretKey: "s", ConditionalWrite: CondIfNoneMatch})
+	if err := s.Put(context.Background(), "k", strings.NewReader("x"), 1, nil); !errors.Is(err, ErrExists) {
+		t.Fatalf("%v", err)
+	}
+}
+
+type gcsCall struct {
+	method, path, auth string
+	hdr                http.Header
+	body               string
+}
+
+func fakeGCS(t *testing.T, status int) (*S3, *[]gcsCall) {
+	t.Helper()
+	var calls []gcsCall
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		calls = append(calls, gcsCall{r.Method, r.URL.EscapedPath(), r.Header.Get("Authorization"), r.Header.Clone(), string(b)})
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	s, err := NewS3(Endpoint{URL: srv.URL, Bucket: "bkt", Region: "auto", PathStyle: true, AccessKey: "AKIDEXAMPLE", SecretKey: "secret", ConditionalWrite: CondGCSGeneration})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.hc = srv.Client()
+	return s, &calls
+}
+
+func TestGCSGenerationModeSendsTheSignedCreateOnlyHeader(t *testing.T) {
+	s, calls := fakeGCS(t, http.StatusOK)
+	if err := s.Put(context.Background(), "dir/a b.bin", strings.NewReader("hello"), 5, map[string]string{"krateo-copy-sha256": "00"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("%d requests: a conditional write is one PUT", len(*calls))
+	}
+	c := (*calls)[0]
+	if c.method != "PUT" || c.path != "/bkt/dir/a%20b.bin" || c.body != "hello" {
+		t.Errorf("%+v", c)
+	}
+	if c.hdr.Get("x-goog-if-generation-match") != "0" || c.hdr.Get("If-None-Match") != "" {
+		t.Errorf("headers: %v", c.hdr)
+	}
+	if c.hdr.Get("X-Amz-Meta-Krateo-Copy-Sha256") != "00" {
+		t.Errorf("user metadata: %v", c.hdr)
+	}
+	// the precondition is part of what the signature covers
+	i := strings.Index(c.auth, "SignedHeaders=")
+	if !strings.HasPrefix(c.auth, "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/") || i < 0 {
+		t.Fatalf("not a SigV4 Authorization: %q", c.auth)
+	}
+	signed := strings.SplitN(c.auth[i+len("SignedHeaders="):], ",", 2)[0]
+	if !strings.Contains(";"+signed+";", ";x-goog-if-generation-match;") {
+		t.Errorf("x-goog-if-generation-match is not among the signed headers: %s", signed)
+	}
+	if !strings.Contains(c.auth, "/auto/s3/aws4_request") {
+		t.Errorf("credential scope: %q", c.auth)
+	}
+}
+
+func TestGCSGenerationMode412IsErrExistsAndOtherStatusesAreErrors(t *testing.T) {
+	s, _ := fakeGCS(t, http.StatusPreconditionFailed)
+	if err := s.Put(context.Background(), "k", strings.NewReader("x"), 1, nil); !errors.Is(err, ErrExists) {
+		t.Fatalf("412: %v", err)
+	}
+	s, _ = fakeGCS(t, http.StatusBadRequest)
+	if err := s.Put(context.Background(), "k", strings.NewReader("x"), 1, nil); err == nil || errors.Is(err, ErrExists) {
+		t.Fatalf("400: %v", err)
+	}
+	s, calls := fakeGCS(t, http.StatusOK)
+	if err := s.Put(context.Background(), "k", strings.NewReader(""), 0, nil); err != nil || len(*calls) != 1 {
+		t.Fatalf("empty object: %v", err)
+	}
+	if err := s.Put(context.Background(), "k", strings.NewReader("x"), MaxSinglePutBytes+1, nil); err == nil || len(*calls) != 1 {
+		t.Error("an object above the single-PUT limit was sent")
+	}
+}
+
+func TestConditionalWriteIsValidatedAndGCSNeedsHTTPS(t *testing.T) {
+	if _, err := NewS3(Endpoint{URL: "http://x:9000", Bucket: "bkt", ConditionalWrite: CondGCSGeneration}); err == nil {
+		t.Error("gcsGeneration over http accepted")
+	}
+	if _, err := NewS3(Endpoint{URL: "https://x", Bucket: "bkt", ConditionalWrite: "guess"}); err == nil {
+		t.Error("an unknown precondition accepted")
 	}
 }

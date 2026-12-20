@@ -190,6 +190,7 @@ jobs:
       prefix: locked
       pathStyle: true
       forbiddenIsAbsent: true
+      conditionalWrite: ifNoneMatch
       credentialsSecretRef: {name: copier-dst}
       egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-dst}}}]}
 YAML
@@ -214,7 +215,7 @@ ev "$(cat "$S/r1.line")"
 check "the run succeeded" "$(cat "$S/r1.state")" "1/"
 check "result ok, reason none, 5 copied, 0 skipped" "$(f r1 result)/$(f r1 reason)/$(f r1 copied)/$(f r1 skipped)" "ok/none/5/0"
 KEYS=$(dstkeys); ev "$KEYS"
-check "the destination holds 5 version objects and 1 manifest, nothing else" "$(grep -c '^locked/objects/' <<<"$KEYS")/$(grep -c '^locked/_manifests/' <<<"$KEYS")/$(wc -l <<<"$KEYS" | tr -d ' ')" "5/1/6"
+check "the destination holds 5 version objects, 1 manifest and the versions-seen marker, nothing else" "$(grep -c '^locked/objects/' <<<"$KEYS")/$(grep -c '^locked/_manifests/' <<<"$KEYS")/$(grep -c '^locked/_state/versions-seen$' <<<"$KEYS")/$(wc -l <<<"$KEYS" | tr -d ' ')" "5/1/1/7"
 check "the three versions of a.bin are three destination objects" "$(grep -c '^locked/objects/a.bin/' <<<"$KEYS" || true)" 3
 check "the deleted key's version is copied, its delete marker is not" "$(grep -c '^locked/objects/gone.bin/' <<<"$KEYS" || true)" 1
 check "every destination key has exactly ONE version" "$(RC ls -r --versions --json dst/offsite/locked/ | jq -r '.items[] | select(.is_delete_marker // false | not) | .key' | sort | uniq -c | awk '{print $1}' | sort -u | tr '\n' ' ')" "1 "
@@ -241,7 +242,7 @@ step "3. a second run writes nothing; a new version is copied alone"
 runjob r2 || { fail "run job r2"; exit 1; }
 ev "$(cat "$S/r2.line")"
 check "result ok, 0 copied, 5 skipped" "$(f r2 result)/$(f r2 copied)/$(f r2 skipped)" "ok/0/5"
-check "still 6 objects at the destination" "$(dstkeys | wc -l | tr -d ' ')" 6
+check "still 7 objects at the destination" "$(dstkeys | wc -l | tr -d ' ')" 7
 put rec/a.bin "fourth version of a"
 runjob r3 || { fail "run job r3"; exit 1; }
 ev "$(cat "$S/r3.line")"
