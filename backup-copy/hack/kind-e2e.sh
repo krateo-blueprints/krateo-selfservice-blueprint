@@ -202,7 +202,7 @@ pass "both stores answer"
 #   copierdst  destination, PutObject and GetObject only: it can NOT list the bucket and can NOT delete (the copier's destination credential)
 #   restorero  destination, GetObject and ListBucket (what a recovery needs: barman-cloud lists base/ to find a backup)
 mkpol() { # <alias> <name> <json>
-  SH "cat > /tmp/$2.json" <<<"$3" && RC admin policy create "$1" "$2" "/tmp/$2.json" >/dev/null; }
+  k -n s3 exec rc-admin -- sh -c "printf '%s' '$3' > /tmp/$2.json" </dev/null && RC admin policy create "$1" "$2" "/tmp/$2.json" >/dev/null; }
 mkuser() { # <alias> <user> <secret> <policy>
   RC admin user add "$1" "$2" "$3" >/dev/null && RC admin policy attach "$1" "$4" --user "$2" >/dev/null; }
 PGW=$(openssl rand -hex 12); CPS=$(openssl rand -hex 12); CPD=$(openssl rand -hex 12); RRO=$(openssl rand -hex 12)

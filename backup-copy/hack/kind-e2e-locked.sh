@@ -132,7 +132,9 @@ pass "both stores answer"
 #   lcdst      destination: PutObject and GetObject only (the copier's destination credential: no list, no delete)
 #   lrread     destination: read and list (what a restore reads the copy with)
 #   lrwrite    the restore target buckets: write with Object Lock headers, read versions
-mkpol() { SH "cat > /tmp/$2.json" <<<"$3" && RC admin policy create "$1" "$2" "/tmp/$2.json" >/dev/null; }
+# the policy travels as an argument, not on stdin: `kubectl exec -i` sometimes starts the command before the stream is attached, and the file
+# was then empty ("Policy file is not valid JSON"). The JSON has no single quote.
+mkpol() { k -n s3 exec rc-admin -- sh -c "printf '%s' '$3' > /tmp/$2.json" </dev/null && RC admin policy create "$1" "$2" "/tmp/$2.json" >/dev/null; }
 mkuser() { RC admin user add "$1" "$2" "$3" >/dev/null && RC admin policy attach "$1" "$4" --user "$2" >/dev/null; }
 LCS=$(openssl rand -hex 12); LCD=$(openssl rand -hex 12); LRR=$(openssl rand -hex 12); LRW=$(openssl rand -hex 12)
 RC bucket create src/recsrc --with-lock >/dev/null && RC bucket create dst/offsite --with-lock >/dev/null \
