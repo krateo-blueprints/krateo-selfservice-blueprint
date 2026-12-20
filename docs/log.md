@@ -19,6 +19,10 @@ Curated history; release notes live in GitHub Releases.
 
 - The `restore-check` chart (weekly restore test of the Keycloak backup) restores from its own recovery-only ObjectStore for the protected backup copy, never the live ObjectStore: the live one carries a writer credential and a retention policy, and a misconfigured scratch Cluster could archive into the live folder. The scratch Cluster has no archive or backup stanza and runs the source's PostgreSQL image (read from the source Cluster's status at run time, so no value to keep in step); a major mismatch fails the run with a clear message. Enabled is off by default, and the bucket, prefix and credential names are values with no defaults.
 
+## 2026-12-20 — child Keycloak from the installer: designed, behind a flag
+
+- `childKrateo.keycloak.source` (profile key, default `profile`) chooses where a child's Keycloak and its Postgres operator come from: the profile's init-helm entries (as before) or the child installer's `keycloak` feature. `installer` is refused until a `child-sso-federation` release that skips its own Keycloak exists (`installerSource.federationMinVersion`). The design, the handover Job for an existing child and its open questions: `docs/child-keycloak-one-source.md`; the proof on kind: `hack/kind-child-keycloak-source.sh`.
+
 ## 2026-12-20 — child installer 0.3.902
 
 - The child installer moves 0.3.861 -> 0.3.902 (`childKrateo.installer.version`), for oasgen-provider 1.17.0: child-sso-federation 0.1.25 declares its Keystone objects as oasgen-generated resources and needs

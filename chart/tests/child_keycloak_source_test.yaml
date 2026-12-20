@@ -1,0 +1,149 @@
+# childKrateo.keycloak.source (docs/child-keycloak-one-source.md): where a child's Keycloak and its Postgres operator come from.
+# `profile` (the default) is the init-helm path and must render exactly as before; `installer` moves them to the child installer's
+# keycloak feature, behind a floor on the federation chart that no published release meets yet. Fixtures use neutral names.
+suite: child keycloak source
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: by default the profile path is rendered, unchanged, and nothing of the installer source
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].release.name', value: cnpg}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[1].release.name', value: external-secrets}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].release.name', value: keycloak-operator}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[4].release.name', value: sso-federation}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'keycloak: true|  - keycloak\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'source: installer'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'keycloak-handover'}
+  - it: source profile written out is the same render
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: profile
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].release.name', value: cnpg}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].release.name', value: keycloak-operator}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'keycloak-handover'}
+  - it: source installer is refused while no federation release supports it (the floor is empty)
+    profile:
+      childKrateo.keycloak.source: installer
+    asserts:
+      - failedTemplate:
+          errorPattern: 'source installer is not available yet'
+  - it: source installer is refused below the floor
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.2.0"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'needs child-sso-federation >= 0.2.0 .*is 0.1.25'
+  - it: an unknown source is refused
+    profile:
+      childKrateo.keycloak.source: both
+    asserts:
+      - failedTemplate:
+          errorPattern: 'must be profile or installer'
+  - it: source installer at the floor drops the cnpg and keycloak-operator entries and keeps ESO, the installer and the federation
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.1.25"
+    asserts:
+      - lengthEqual: {path: 'spec.experimental.deploy.vcluster.helm', count: 4}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].release.name', value: external-secrets}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[1].chart.name', value: installer}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].release.name', value: sso-federation}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[3].release.name', value: parent-sso}
+  - it: source installer turns the keycloak feature on, values-owned, and passes the live Keycloak's settings
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.1.25"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'features:\n(.*\n)*  keycloak: true'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'valuesOwnedFeatures:\n(.*\n)*  - keycloak\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'hostname: https://keycloak\.dev\.cmp\.example\.test\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'clusterName: keycloak-db\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'size: 2Gi\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'name: hostname-strict\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'keycloak:\n  source: installer\n'}
+  - it: the live cluster name and size are passed on, not assumed
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.1.25"
+      childKrateo.keycloak.installerSource.clusterName: kc-db
+      childKrateo.keycloak.installerSource.storageSize: 5Gi
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'clusterName: kc-db\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'size: 5Gi\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: CLUSTER, value: "kc-db"'}
+  - it: source installer seeds the handover Job in handover mode, with its dump volume and the script
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.keycloak.installerSource.federationMinVersion: "0.1.25"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: Job\nmetadata:\n  name: keycloak-handover-handover-[0-9a-f]{8}\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: MODE, value: "handover"'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'claimName: keycloak-handover-dump'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'storage: 1Gi'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'helm.sh/resource-policy=keep'}
+  - it: source installer without SSO federation is ignored (there is no Keycloak in such a child)
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.source: installer
+      childKrateo.ssoFederation.enabled: false
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'keycloak: true'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[1].values', pattern: 'keycloak: true'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'keycloak-handover'}
+  - it: revertHandover with source profile renders the Job in revert mode and leaves the entries alone
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.keycloak.revertHandover: true
+    asserts:
+      - lengthEqual: {path: 'spec.experimental.deploy.vcluster.helm', count: 6}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].release.name', value: cnpg}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: keycloak-handover-revert-[0-9a-f]{8}\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: MODE, value: "revert"'}

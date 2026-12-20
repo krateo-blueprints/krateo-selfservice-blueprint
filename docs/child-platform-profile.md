@@ -58,6 +58,12 @@ read `.spec.childAccess` of the same object with their own lookup, guarded by wh
 off where there is no profile; a template that wants the strict behaviour reads it with
 `include "selfservice-krateo.profileSpec"`, which returns the spec as JSON through the same lookup and the failure.
 
+## `childKrateo.keycloak`
+
+Where a child's Keycloak and its Postgres operator come from: `source: profile` (default; the `operators.cnpg` and `operators.keycloak` init-helm entries) or
+`installer` (the child installer's `keycloak` feature, plus a one-shot handover Job). A profile without the key means `profile`. Read in
+`docs/child-keycloak-one-source.md`; refused until `installerSource.federationMinVersion` names a child-sso-federation release that skips its own Keycloak.
+
 ## Which keys moved
 
 Removed from the `selfservice-krateo` values and schema (and from the composition CRD), now the profile's, at the same
