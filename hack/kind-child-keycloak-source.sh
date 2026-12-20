@@ -89,8 +89,8 @@ echo "== A: the old stack"
 H repo add cnpg https://cloudnative-pg.github.io/charts >/dev/null
 H install cnpg cnpg/cloudnative-pg --version "$cnpg_old" -n "$ns" --wait --timeout 8m >/dev/null
 H install keycloak-operator "$oci/keycloak-operator" --version "$kco_old" -n "$ns" --set watchNamespaces="$ns" --wait --timeout 8m >/dev/null
-admin_pw="$(openssl rand -hex 12)"; user_pw="$(openssl rand -hex 12)"
-K -n "$ns" create secret generic keycloak-initial-admin --from-literal=username=temp-admin --from-literal=password="$admin_pw" >/dev/null
+user_pw="$(openssl rand -hex 12)"
+# bootstrapAdmin.secret.create is false (as child-sso-federation sets it): the OPERATOR generates keycloak-initial-admin; a Secret made here collides with it (409)
 cat > "$work/old-values.yaml" <<V
 keycloak:
   name: keycloak
@@ -111,7 +111,7 @@ bootstrapAdmin:
   secret: {create: false, name: keycloak-initial-admin}
 V
 H install keycloak "$oci/keycloak" --version "$kc_old" -n "$ns" -f "$work/old-values.yaml" --timeout 8m >/dev/null
-poll 120 kc_ready || die "the old Keycloak is not Ready"
+poll 90 kc_ready || die "the old Keycloak is not Ready"
 poll 60 K -n "$ns" get pod keycloak-0 || die "no keycloak-0"
 old_server="$(K -n "$ns" get pod keycloak-0 -o jsonpath='{.spec.containers[0].image}')"
 case "$old_server" in *26.6.*) pass "the old server is $old_server";; *) die "the old server is $old_server, not 26.6.x";; esac
