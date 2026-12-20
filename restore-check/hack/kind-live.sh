@@ -326,7 +326,7 @@ out=$(AWS s3 cp /etc/hostname s3://backups/keycloak/ro-probe 2>&1); rc=$?
 if [ $rc -ne 0 ] && grep -qiE 'AccessDenied|Forbidden|denied|not allowed' <<<"$out"; then pass "the read-only key cannot write to the bucket"; ev "$out"; else fail "the read-only key WROTE or failed otherwise (rc=$rc): $out"; fi
 
 step "install restore-check (job image from the mirror, no alerts: this cluster has no alert provider)"
-HSET=(--set enabled=true --set alerts.enabled=false --set "image=$JOB_IMAGE" --set "inventory.image=$INV_REF"
+HSET=(--set enabled=true --set alerts.enabled=false --set "image=$JOB_IMAGE" --set inventory.image.repository=backup-copier --set inventory.image.tag=rc-e2e --set "inventory.image.digest=$INV_DIGEST"
   --set sets.keycloak.enabled=true --set sets.keycloak.objectStore.destinationPath=s3://backups/keycloak
   --set sets.keycloak.objectStore.endpointURL="$S3URL" --set sets.keycloak.objectStore.s3AddressingStyle=path
   --set sets.keycloak.serverName=src --set sets.keycloak.database=app

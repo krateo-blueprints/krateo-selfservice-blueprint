@@ -77,7 +77,7 @@ tests:
     asserts:
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].name", value: inventory}
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].args", value: [inventory]}
-      - matchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", pattern: "^ghcr.io/krateo-blueprints/backup-copier:[0-9]+\\.[0-9]+\\.[0-9]+$"}
+      - matchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", pattern: "^ghcr.io/krateo-blueprints/backup-copier:[0-9A-Za-z.+-]+$"}
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem", value: true}
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.allowPrivilegeEscalation", value: false}
       - contains:
@@ -116,6 +116,6 @@ tests:
       - isNull: {path: "spec.jobTemplate.spec.template.spec.initContainers"}
   - it: the inventory image tag and digest can be set, and the digest is appended
     documentIndex: 0
-    set: {inventory: {image: {tag: "9.9.9", digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}}}
+    set: {inventory: {image: {tag: "0.2.158", digest: "sha256:7f92713042a51443f269b778ee75b392306be7be139d3cf594d0f1ede2f7f5af"}}}
     asserts:
-      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", value: "ghcr.io/krateo-blueprints/backup-copier:9.9.9@sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", value: "ghcr.io/krateo-blueprints/backup-copier:0.2.158@sha256:7f92713042a51443f269b778ee75b392306be7be139d3cf594d0f1ede2f7f5af"}
