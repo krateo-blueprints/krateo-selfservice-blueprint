@@ -47,6 +47,7 @@ type Layout string
 const (
 	LayoutBarman Layout = "barman"
 	LayoutPlain  Layout = "plain"
+	// LayoutLockedVersions is declared in locked.go.
 )
 
 // Config is one job's run.
@@ -90,6 +91,7 @@ type Copier struct {
 	Dst  store.Destination
 	Log  *slog.Logger
 	Conf Config
+	Now  func() time.Time // the clock of the manifest name; nil: time.Now
 
 	copied, skipped int
 	bytes           int64
@@ -121,6 +123,8 @@ func (c *Copier) Run(ctx context.Context) Result {
 		err = c.runBarman(ctx)
 	case LayoutPlain:
 		err = c.runPlain(ctx)
+	case LayoutLockedVersions:
+		err = c.runLocked(ctx)
 	default:
 		err = &opError{ReasonSource, "", fmt.Errorf("unknown layout %q", c.Conf.Layout)}
 	}

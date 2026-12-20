@@ -3,6 +3,8 @@
 //
 // `backup-copier inventory` is the read-only subcommand: it lists and reads one barman server directory and prints one line.
 //
+// `backup-copier restore` writes the versions of a locked-versions copy into a fresh Object Lock bucket.
+//
 // Exit codes: 0 the run is ok, 1 the run failed (the line says why), 2 the configuration is invalid (no line: nothing ran).
 package main
 
@@ -19,6 +21,7 @@ import (
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/config"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/copier"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/inventory"
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/restore"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/store"
 )
 
@@ -28,6 +31,10 @@ func run() int {
 	// `backup-copier inventory`: the read-only subcommand (see internal/inventory). It builds no destination.
 	if len(os.Args) > 1 && os.Args[1] == "inventory" {
 		return inventory.Main(os.Getenv, os.Stdout, os.Stderr)
+	}
+	// `backup-copier restore`: writes the versions of a locked-versions copy into a fresh Object Lock bucket (see internal/restore).
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		return restore.Main(os.Getenv, os.Stdout, os.Stderr)
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	job, err := config.Load(os.Getenv)

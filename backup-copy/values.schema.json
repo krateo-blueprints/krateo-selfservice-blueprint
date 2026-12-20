@@ -100,7 +100,7 @@
         "properties": {
           "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
           "schedule": {"type": "string", "minLength": 9},
-          "layout": {"type": "string", "enum": ["barman", "plain"]},
+          "layout": {"type": "string", "enum": ["barman", "plain", "locked-versions"]},
           "activeDeadlineSeconds": {"type": "integer", "minimum": 60},
           "startingDeadlineSeconds": {"type": "integer", "minimum": 60},
           "maxErrors": {"type": "integer", "minimum": 1},

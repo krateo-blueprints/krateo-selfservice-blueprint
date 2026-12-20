@@ -44,3 +44,42 @@ type Destination interface {
 	// Put writes a new object of exactly size bytes. The caller has already established, with Stat, that the key is free.
 	Put(ctx context.Context, key string, r io.Reader, size int64, userMeta map[string]string) error
 }
+
+// Version is one version of one source object (layout locked-versions). A delete marker has no content: it is listed so the copier
+// can say it skipped it, never read.
+type Version struct {
+	Key          string
+	VersionID    string // "null" for an object written before versioning was enabled
+	Size         int64
+	ETag         string
+	LastModified time.Time
+	IsLatest     bool
+	DeleteMarker bool
+}
+
+// Retention is the Object Lock retention of one version: Mode is COMPLIANCE or GOVERNANCE, "" for none.
+type Retention struct {
+	Mode  string
+	Until time.Time
+}
+
+// VersionSource is a Source that can also list and read every version of every object, and say how each is retained. Like Source it
+// has no write: the copier reaches the source only through it.
+type VersionSource interface {
+	// ListVersions returns every version (delete markers included) of every object whose key starts with prefix.
+	ListVersions(ctx context.Context, prefix string) ([]Version, error)
+	GetVersion(ctx context.Context, key, versionID string) (io.ReadCloser, error)
+	Retention(ctx context.Context, key, versionID string) (Retention, error)
+}
+
+// Target is the fresh, Object Lock enabled bucket a `restore` writes into. It is not a Destination: it is written once by a person
+// who asked for it, and a restore checks it is empty first.
+type Target interface {
+	// LockEnabled reports whether the bucket was created with Object Lock (and so versioning).
+	LockEnabled(ctx context.Context) (bool, error)
+	// HasVersions reports whether the bucket holds any object, version or delete marker.
+	HasVersions(ctx context.Context) (bool, error)
+	// PutLocked writes a new version of key, retained as ret says (no lock headers when ret.Mode is ""), and returns its version id.
+	PutLocked(ctx context.Context, key string, r io.Reader, size int64, ret Retention) (string, error)
+	GetVersion(ctx context.Context, key, versionID string) (io.ReadCloser, error)
+}

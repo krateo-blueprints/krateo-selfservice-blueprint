@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# The locked-versions layout and `backup-copier restore`, live, on a disposable local kind cluster: the copier image built from this working
+# tree, this chart, and two RustFS stores (S3 Object Lock, versioning) standing in for the in-cluster store and the off-site store.
+#
+#   usage: SCRATCH=<empty dir for the kubeconfig> bash backup-copy/hack/kind-e2e-locked.sh      (from the repository root)
+#
+# Like kind-e2e.sh: one script holds the life of the cluster (create, checks, delete in a trap), every kubectl/helm call names its
+# kubeconfig and context, the only credentials are random ones generated here for the throwaway cluster and none is printed.
+# It needs no CloudNativePG, cert-manager or External Secrets Operator: the credentials are plain Secrets the chart references.
+#
+# What it proves:
+#   1. Source: a bucket with Object Lock (COMPLIANCE, default retention) and versioning holds three versions of one key, one version of
+#      another, and a key that was deleted (a delete marker over one version). The copier's destination credential can write and read but
+#      can not list or delete.
+#   2. Layout locked-versions copies EVERY version once (a delete marker is not copied): the destination holds objects/<key>/<version> for
+#      each, each with its own bytes, each with exactly one version; and ONE manifest listing each with key, source version id, sha256,
+#      size, lock mode and retain-until (the sha256 is that of the bytes at the destination).
+#   3. A second run writes nothing (no object, no manifest). A new version at the source is copied alone and listed by a second manifest.
+#   4. `backup-copier restore` writes every version into a FRESH Object Lock bucket, oldest first, so the newest is the latest, each with
+#      COMPLIANCE and the original retain-until (a version of the restored bucket can not be deleted), with the same bytes.
+#   5. `restore` refuses a bucket that is not Object Lock enabled, and one that is not empty, and writes nothing there.
+set -uo pipefail
+: "${SCRATCH:?an empty scratch directory for the kubeconfig}"
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$HERE/.." && pwd)
+NAME=${NAME:-bc-lock-e2e}
+KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
+k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
+h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
+
+NODE_IMAGE=mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+# The same RustFS and rc images, by digest, as kind-e2e.sh.
+RUSTFS_IMAGE=mirror.gcr.io/rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+RC_IMAGE=mirror.gcr.io/rustfs/rc:v0.1.38@sha256:3c080aff53f0d3b06554fd08711d05c80be40bd7e56001874d7df5e18d5ec88a
+
+N=0 FAILS=0
+pass() { N=$((N+1)); echo "PASS  $*"; }
+fail() { N=$((N+1)); FAILS=$((FAILS+1)); echo "FAIL  $*"; }
+ev() { echo "      evidence: $(echo "$*" | tr '\n' ' ' | cut -c1-1500)"; }
+step() { echo; echo "== $* =="; }
+check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want '$3', got '$2')"; fi; }
+has() { if grep -qF -- "$3" <<<"$2"; then pass "$1"; else fail "$1 (no '$3' in: $(head -c 600 <<<"$2"))"; fi; }
+
+cleanup() {
+  rc=$?
+  echo; echo "== delete the cluster $NAME =="
+  kind delete cluster --name "$NAME" 2>&1 | tail -2
+  if kind get clusters 2>/dev/null | grep -qx "$NAME" || docker ps -a --format '{{.Names}}' | grep -q "^$NAME-"; then
+    echo "FAIL  cluster $NAME still exists"; rc=1
+  else echo "PASS  cluster $NAME is gone"; fi
+  [ "$FAILS" = 0 ] || rc=1
+  echo; echo "$N checks, $FAILS failed"
+  exit "$rc"
+}
+trap cleanup EXIT
+for t in kind helm kubectl jq openssl docker; do command -v "$t" >/dev/null || { echo "need $t"; exit 2; }; done
+S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
+cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
+waitFor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+
+step "kind cluster $NAME, and the copier image built from this working tree"
+kind create cluster --name "$NAME" --kubeconfig "$KC" --image "$NODE_IMAGE" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+docker build -q -t backup-copier:e2e "$REPO/backup-copier" > "$S/build.log" 2>&1 || { tail -20 "$S/build.log"; fail "docker build of the copier image"; exit 1; }
+kind load docker-image backup-copier:e2e --name "$NAME" > "$S/load.log" 2>&1 || { tail -5 "$S/load.log"; fail "kind load"; exit 1; }
+pass "the copier image is built and loaded into the cluster"
+
+step "two RustFS stores (source s3-src, destination s3-dst) and an admin pod with the rc CLI"
+k create ns s3 >/dev/null
+ROOT_SRC_PW=$(openssl rand -hex 16); ROOT_DST_PW=$(openssl rand -hex 16)
+k -n s3 create secret generic root-src --from-literal=user=rootsrc --from-literal=password="$ROOT_SRC_PW" >/dev/null
+k -n s3 create secret generic root-dst --from-literal=user=rootdst --from-literal=password="$ROOT_DST_PW" >/dev/null
+for side in src dst; do
+k apply -f - >/dev/null <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: s3-$side, namespace: s3}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: s3-$side}}
+  template:
+    metadata: {labels: {app: s3-$side}}
+    spec:
+      containers:
+        - name: rustfs
+          image: $RUSTFS_IMAGE
+          ports: [{containerPort: 9000}]
+          env:
+            - {name: RUSTFS_ACCESS_KEY, valueFrom: {secretKeyRef: {name: root-$side, key: user}}}
+            - {name: RUSTFS_SECRET_KEY, valueFrom: {secretKeyRef: {name: root-$side, key: password}}}
+          readinessProbe: {tcpSocket: {port: 9000}, periodSeconds: 3}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: s3-$side, namespace: s3}
+spec:
+  selector: {app: s3-$side}
+  ports: [{name: s3, port: 9000, targetPort: 9000}]
+YAML
+done
+k apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: rc-admin, namespace: s3}
+spec:
+  containers:
+    - name: rc
+      image: $RC_IMAGE
+      command: ["sh", "-c", "sleep 7200"]
+      env:
+        - {name: HOME, value: /tmp}
+        - {name: SRC_USER, valueFrom: {secretKeyRef: {name: root-src, key: user}}}
+        - {name: SRC_PW, valueFrom: {secretKeyRef: {name: root-src, key: password}}}
+        - {name: DST_USER, valueFrom: {secretKeyRef: {name: root-dst, key: user}}}
+        - {name: DST_PW, valueFrom: {secretKeyRef: {name: root-dst, key: password}}}
+YAML
+for side in src dst; do k -n s3 rollout status "deploy/s3-$side" --timeout=240s >/dev/null || { fail "s3-$side not rolled out"; exit 1; }; done
+k -n s3 wait --for=condition=Ready pod/rc-admin --timeout=180s >/dev/null || { fail "rc-admin pod"; exit 1; }
+RC() { k -n s3 exec -i rc-admin -- rc "$@"; }
+SH() { k -n s3 exec -i rc-admin -- sh -c "$@"; }
+SRCEP=http://s3-src.s3.svc.cluster.local:9000; DSTEP=http://s3-dst.s3.svc.cluster.local:9000
+waitFor 60 SH 'rc alias set src http://s3-src:9000 "$SRC_USER" "$SRC_PW" && rc alias set dst http://s3-dst:9000 "$DST_USER" "$DST_PW" && rc bucket list src && rc bucket list dst' \
+  || { fail "rc cannot reach the stores"; exit 1; }
+pass "both stores answer"
+
+# Buckets: the source `recsrc` and the off-site `offsite`, both Object Lock (COMPLIANCE, one day by default) and versioned; `restored`, a
+# fresh locked bucket for the restore; `unlocked`, a bucket without Object Lock. Users:
+#   lcsrc      source: read, list, versions and retention (the copier's source credential)
+#   lcdst      destination: PutObject and GetObject only (the copier's destination credential: no list, no delete)
+#   lrread     destination: read and list (what a restore reads the copy with)
+#   lrwrite    the restore target buckets: write with Object Lock headers, read versions
+mkpol() { SH "cat > /tmp/$2.json" <<<"$3" && RC admin policy create "$1" "$2" "/tmp/$2.json" >/dev/null; }
+mkuser() { RC admin user add "$1" "$2" "$3" >/dev/null && RC admin policy attach "$1" "$4" --user "$2" >/dev/null; }
+LCS=$(openssl rand -hex 12); LCD=$(openssl rand -hex 12); LRR=$(openssl rand -hex 12); LRW=$(openssl rand -hex 12)
+RC bucket create src/recsrc --with-lock >/dev/null && RC bucket create dst/offsite --with-lock >/dev/null \
+ && RC bucket create dst/restored --with-lock >/dev/null && RC bucket create dst/unlocked >/dev/null || { fail "bucket create"; exit 1; }
+RC bucket version enable src/recsrc >/dev/null; RC retention set compliance 1d src/recsrc --default >/dev/null
+RC bucket version enable dst/offsite >/dev/null; RC retention set compliance 1d dst/offsite --default >/dev/null
+RC bucket version enable dst/restored >/dev/null
+mkpol src lcsrc-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention","s3:ListBucket","s3:ListBucketVersions"],"Resource":["arn:aws:s3:::recsrc","arn:aws:s3:::recsrc/*"]}]}' \
+ && mkpol dst lcdst-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject"],"Resource":["arn:aws:s3:::offsite/*"]}]}' \
+ && mkpol dst lrread-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:ListBucket"],"Resource":["arn:aws:s3:::offsite","arn:aws:s3:::offsite/*"]}]}' \
+ && mkpol dst lrwrite-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:PutObjectRetention","s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention","s3:ListBucket","s3:ListBucketVersions","s3:GetBucketObjectLockConfiguration"],"Resource":["arn:aws:s3:::restored","arn:aws:s3:::restored/*","arn:aws:s3:::unlocked","arn:aws:s3:::unlocked/*"]}]}' \
+ && mkuser src lcsrc "$LCS" lcsrc-pol && mkuser dst lcdst "$LCD" lcdst-pol && mkuser dst lrread "$LRR" lrread-pol && mkuser dst lrwrite "$LRW" lrwrite-pol \
+ || { fail "store policies and users"; exit 1; }
+info=$(RC bucket version info src/recsrc 2>&1; RC retention info src/recsrc --default 2>&1; RC bucket version info dst/offsite 2>&1; RC retention info dst/offsite --default 2>&1)
+has "the source bucket has Object Lock COMPLIANCE default retention" "$info" "COMPLIANCE"
+has "the buckets are versioned" "$info" "Versioning: Enabled"
+
+step "the source: three versions of rec/a.bin, one of rec/dir/b.bin, a deleted key (a delete marker over one version)"
+put() { SH "printf '%s' '$2' > /tmp/obj && rc cp /tmp/obj src/recsrc/$1" >/dev/null; }
+put rec/a.bin "first version of a"; sleep 1.1; put rec/a.bin "second version of a, longer"; sleep 1.1; put rec/a.bin "third"
+put rec/dir/b.bin "bee"; put rec/gone.bin "this key is deleted afterwards"
+RC rm src/recsrc/rec/gone.bin >/dev/null 2>&1
+SRC_VERS=$(RC ls -r --versions --json src/recsrc/rec 2>/dev/null)
+ev "$(jq -c '[.items[] | {key, version_id, is_delete_marker, size_bytes}]' <<<"$SRC_VERS")"
+check "the source holds 5 versions and 1 delete marker" "$(jq '[.items[] | select(.is_delete_marker // false | not)] | length' <<<"$SRC_VERS")/$(jq '[.items[] | select(.is_delete_marker // false)] | length' <<<"$SRC_VERS")" "5/1"
+CPD_CHECK() { k -n s3 exec -i rc-admin -- sh -c 'rc alias set cd http://s3-dst:9000 lcdst "$1" >/dev/null && shift && "$@"' sh "$LCD" "$@"; }
+out=$(CPD_CHECK rc ls -r cd/offsite 2>&1); rc=$?
+if [ $rc -ne 0 ] && grep -qiE 'denied|forbidden|not allowed' <<<"$out"; then pass "the destination credential CANNOT list the bucket"; ev "$out"; else fail "the destination credential listed the bucket or failed otherwise (rc=$rc): $out"; fi
+
+step "the chart: one job, layout locked-versions"
+k create ns backup-copy-system >/dev/null
+k -n backup-copy-system create secret generic copier-src --from-literal=ACCESS_KEY_ID=lcsrc --from-literal=ACCESS_SECRET_KEY="$LCS" >/dev/null
+k -n backup-copy-system create secret generic copier-dst --from-literal=ACCESS_KEY_ID=lcdst --from-literal=ACCESS_SECRET_KEY="$LCD" >/dev/null
+k -n backup-copy-system create secret generic restore-read --from-literal=ACCESS_KEY_ID=lrread --from-literal=ACCESS_SECRET_KEY="$LRR" >/dev/null
+k -n backup-copy-system create secret generic restore-write --from-literal=ACCESS_KEY_ID=lrwrite --from-literal=ACCESS_SECRET_KEY="$LRW" >/dev/null
+cat > "$S/jobs.yaml" <<YAML
+image: {repository: backup-copier, tag: e2e, pullPolicy: Never}
+alerts: {enabled: false}
+jobs:
+  - name: rec
+    schedule: "0 0 1 1 *"
+    layout: locked-versions
+    source:
+      endpoint: $SRCEP
+      bucket: recsrc
+      prefix: rec
+      pathStyle: true
+      credentialsSecretRef: {name: copier-src}
+      egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-src}}}]}
+    destination:
+      endpoint: $DSTEP
+      bucket: offsite
+      prefix: locked
+      pathStyle: true
+      forbiddenIsAbsent: true
+      credentialsSecretRef: {name: copier-dst}
+      egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-dst}}}]}
+YAML
+h upgrade --install backup-copy "$S/chart" -n backup-copy-system --wait --timeout 3m -f "$S/jobs.yaml" > "$S/helm.log" 2>&1 || { tail -8 "$S/helm.log"; fail "helm install"; exit 1; }
+pass "installed"
+
+runjob() { # <tag>
+  local name="bc-rec-$1"
+  k -n backup-copy-system create job "$name" --from="cronjob/backup-copy-rec" >/dev/null || return 1
+  jd() { local st; st=$(k -n backup-copy-system get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
+  waitFor 300 jd || { echo "job $name did not finish"; k -n backup-copy-system get pods; }
+  k -n backup-copy-system get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' > "$S/$1.state" 2>/dev/null
+  k -n backup-copy-system logs "job/$name" --tail=-1 > "$S/$1.log" 2>&1 || true
+  grep '^{"event":"krateo.backup.copy"' "$S/$1.log" | tail -1 > "$S/$1.line" || true
+}
+f() { jq -r ".$2" "$S/$1.line"; }
+dstkeys() { RC ls -r --versions --json dst/offsite/locked/ | jq -r '.items[] | select((.key|endswith("/"))|not) | select(.is_delete_marker // false | not) | .key' | sort; }
+
+step "2. the first run copies every version, writes one manifest"
+runjob r1 || { fail "run job"; exit 1; }
+ev "$(cat "$S/r1.line")"
+check "the run succeeded" "$(cat "$S/r1.state")" "1/"
+check "result ok, reason none, 5 copied, 0 skipped" "$(f r1 result)/$(f r1 reason)/$(f r1 copied)/$(f r1 skipped)" "ok/none/5/0"
+KEYS=$(dstkeys); ev "$KEYS"
+check "the destination holds 5 version objects and 1 manifest, nothing else" "$(grep -c '^locked/objects/' <<<"$KEYS")/$(grep -c '^locked/_manifests/' <<<"$KEYS")/$(wc -l <<<"$KEYS" | tr -d ' ')" "5/1/6"
+check "the three versions of a.bin are three destination objects" "$(grep -c '^locked/objects/a.bin/' <<<"$KEYS" || true)" 3
+check "the deleted key's version is copied, its delete marker is not" "$(grep -c '^locked/objects/gone.bin/' <<<"$KEYS" || true)" 1
+check "every destination key has exactly ONE version" "$(RC ls -r --versions --json dst/offsite/locked/ | jq -r '.items[] | select(.is_delete_marker // false | not) | .key' | sort | uniq -c | awk '{print $1}' | sort -u | tr '\n' ' ')" "1 "
+MKEY=$(grep '^locked/_manifests/' <<<"$KEYS")
+RC cat "dst/offsite/$MKEY" > "$S/manifest1.json"
+ev "$(jq -c . "$S/manifest1.json" | head -c 1400)"
+check "the manifest says its format, job and run" "$(jq -r '.format + " " + .job' "$S/manifest1.json")" "krateo.backup.manifest/v1 rec"
+check "the manifest lists the 5 versions, all copied" "$(jq -r '[.versions[] | .status] | unique | join(",")' "$S/manifest1.json")/$(jq '.versions | length' "$S/manifest1.json")" "copied/5"
+mism=0
+while read -r key ver size; do
+  e=$(jq -c --arg k "${key#rec/}" --arg v "$ver" '.versions[] | select(.key==$k and .source_version_id==$v)' "$S/manifest1.json")
+  [ -n "$e" ] || { echo "no entry for $key $ver"; mism=$((mism+1)); continue; }
+  dsha=$(RC cat "dst/offsite/locked/objects/${key#rec/}/$ver" | sha256sum | cut -d' ' -f1)
+  now=$(date -u +%s); until=$(jq -r .retain_until <<<"$e"); untilts=$(date -u -d "$until" +%s 2>/dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ "$until" +%s 2>/dev/null || echo 0)
+  [ "$(jq -r '.sha256' <<<"$e")" = "$dsha" ] && [ "$(jq -r .size <<<"$e")" = "$size" ] && [ "$(jq -r .lock_mode <<<"$e")" = COMPLIANCE ] \
+    && [ "$untilts" -gt "$now" ] && [ "$untilts" -le $((now + 90000)) ] || { echo "entry differs: $e (destination sha $dsha, source size $size)"; mism=$((mism+1)); }
+done < <(jq -r '.items[] | select(.is_delete_marker // false | not) | "\(.key) \(.version_id) \(.size_bytes)"' <<<"$SRC_VERS")
+check "each manifest entry has the source version id, size, COMPLIANCE, a retain-until within the day, and the sha256 of the bytes AT THE DESTINATION" "$mism" 0
+check "the copy of the first version of a.bin has the first version's bytes" "$(RC cat "dst/offsite/locked/objects/a.bin/$(jq -r '[.items[] | select(.key=="rec/a.bin")] | sort_by(.last_modified)[0].version_id' <<<"$SRC_VERS")")" "first version of a"
+
+step "3. a second run writes nothing; a new version is copied alone"
+runjob r2 || { fail "run job r2"; exit 1; }
+ev "$(cat "$S/r2.line")"
+check "result ok, 0 copied, 5 skipped" "$(f r2 result)/$(f r2 copied)/$(f r2 skipped)" "ok/0/5"
+check "still 6 objects at the destination" "$(dstkeys | wc -l | tr -d ' ')" 6
+put rec/a.bin "fourth version of a"
+runjob r3 || { fail "run job r3"; exit 1; }
+ev "$(cat "$S/r3.line")"
+check "result ok, 1 copied, 5 skipped" "$(f r3 result)/$(f r3 copied)/$(f r3 skipped)" "ok/1/5"
+check "two manifests, 4 version objects of a.bin and gone/b" "$(dstkeys | grep -c '^locked/_manifests/')/$(dstkeys | grep -c '^locked/objects/')" "2/6"
+M2=$(dstkeys | grep '^locked/_manifests/' | tail -1); RC cat "dst/offsite/$M2" > "$S/manifest2.json"
+check "the second manifest lists only the new version" "$(jq -r '[.versions[] | .key + ":" + .status] | join(",")' "$S/manifest2.json")" "a.bin:copied"
+
+step "4. restore into a fresh Object Lock bucket"
+runrestore() { # <tag> <target bucket>: the copier image, subcommand restore, read credential for the copy, write credential for the target
+  local name="restore-$1"
+  k apply -f - >/dev/null <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata: {name: $name, namespace: backup-copy-system}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: restore
+          image: backup-copier:e2e
+          imagePullPolicy: Never
+          args: ["restore"]
+          env:
+            - {name: SRC_ENDPOINT, value: "$DSTEP"}
+            - {name: SRC_BUCKET, value: offsite}
+            - {name: SRC_PREFIX, value: locked}
+            - {name: SRC_PATH_STYLE, value: "true"}
+            - {name: SRC_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: restore-read, key: ACCESS_KEY_ID}}}
+            - {name: SRC_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: restore-read, key: ACCESS_SECRET_KEY}}}
+            - {name: DST_ENDPOINT, value: "$DSTEP"}
+            - {name: DST_BUCKET, value: $2}
+            - {name: DST_PATH_STYLE, value: "true"}
+            - {name: DST_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: restore-write, key: ACCESS_KEY_ID}}}
+            - {name: DST_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: restore-write, key: ACCESS_SECRET_KEY}}}
+YAML
+  rj() { local st; st=$(k -n backup-copy-system get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
+  waitFor 150 rj || echo "job $name did not finish"
+  k -n backup-copy-system get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' > "$S/$1.state" 2>/dev/null
+  k -n backup-copy-system logs "job/$name" --tail=-1 > "$S/$1.log" 2>&1 || true
+  grep '^{"event":"krateo.backup.restore"' "$S/$1.log" | tail -1 > "$S/$1.line" || true
+}
+runrestore ok restored
+ev "$(cat "$S/ok.line")"
+check "the restore job succeeded" "$(cat "$S/ok.state")" "1/"
+check "result ok, 6 restored, 2 manifests, no expired lock" "$(f ok result)/$(f ok restored)/$(f ok manifests)/$(f ok lock_expired)" "ok/6/2/0"
+RV=$(RC ls -r --versions --json dst/restored 2>/dev/null)
+check "the restored bucket holds 4 versions of a.bin and one each of dir/b.bin and gone.bin" "$(jq -r '[.items[] | select(.is_delete_marker // false | not) | .key] | sort | group_by(.) | map("\(.[0]) \(length)") | join(",")' <<<"$RV")" "a.bin 4,dir/b.bin 1,gone.bin 1"
+check "the latest a.bin is the newest version's content" "$(RC cat dst/restored/a.bin)" "fourth version of a"
+check "the versions of a.bin have the sources' content, oldest first" "$(jq -r '[.items[] | select(.key=="a.bin" and (.is_delete_marker // false | not))] | sort_by(.last_modified) | .[].version_id' <<<"$RV" | while read -r v; do RC cat --version-id "$v" dst/restored/a.bin 2>/dev/null | head -c 14; echo; done | tr '\n' '|')" "first version |second version|third|fourth version |"
+# each restored version is locked: the store refuses to delete it
+locked=0; total=0
+for v in $(jq -r '.items[] | select(.is_delete_marker // false | not) | .version_id' <<<"$RV"); do
+  total=$((total+1)); key=$(jq -r --arg v "$v" '.items[] | select(.version_id==$v) | .key' <<<"$RV")
+  RC rm --version-id "$v" "dst/restored/$key" >/dev/null 2>&1
+  [ "$(RC ls -r --versions --json dst/restored 2>/dev/null | jq --arg v "$v" '[.items[] | select(.version_id==$v)] | length')" = 1 ] && locked=$((locked+1))
+done
+check "every restored version survived a delete attempt (its COMPLIANCE retention was re-applied)" "$locked/$total" "6/6"
+RINFO=$(RC retention info --version-id "$(jq -r '[.items[] | select(.key=="a.bin")][0].version_id' <<<"$RV")" dst/restored/a.bin 2>&1)
+ev "$RINFO"
+has "the retention of a restored version says COMPLIANCE" "$RINFO" "COMPLIANCE"
+
+step "5. restore refuses a bucket without Object Lock, and one that is not empty"
+runrestore nolock unlocked
+ev "$(cat "$S/nolock.line")"
+check "not Object Lock enabled: the job failed with reason refused" "$(cat "$S/nolock.state")/$(f nolock result)/$(f nolock reason)/$(f nolock restored)" "/1/failed/refused/0"
+check "nothing was written to the unlocked bucket" "$(RC ls -r --versions --json dst/unlocked 2>/dev/null | jq '[.items[]] | length')" 0
+before=$(RC ls -r --versions --json dst/restored | jq '[.items[]] | length')
+runrestore again restored
+ev "$(cat "$S/again.line")"
+check "not empty: the job failed with reason refused" "$(cat "$S/again.state")/$(f again result)/$(f again reason)/$(f again restored)" "/1/failed/refused/0"
+check "nothing was added to the restored bucket" "$(RC ls -r --versions --json dst/restored | jq '[.items[]] | length')" "$before"

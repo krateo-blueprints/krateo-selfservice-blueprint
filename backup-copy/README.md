@@ -2,7 +2,7 @@
 
 A write-once S3 to S3 copier. One CronJob per entry of `jobs` keeps a destination bucket that refuses overwrite and delete a
 faithful, restorable copy of a source bucket: layout `barman` for a barman-cloud backup set (WAL, and a base backup only when it is DONE,
-its `backup.info` last), layout `plain` for any prefix of write-once objects. It never overwrites, never deletes, verifies every object
+its `backup.info` last), layout `plain` for any prefix of write-once objects, layout `locked-versions` for every version of an Object Lock bucket (with a manifest per run and a `restore` subcommand that rebuilds a fresh locked bucket). It never overwrites, never deletes, verifies every object
 it writes by its SHA-256 and never lists the destination. Nothing is configured by default.
 
 Everything about it (guarantees, the result line, the checksum and why rclone is not used, credentials, network, Alerts, limits) is in
@@ -10,5 +10,5 @@ Everything about it (guarantees, the result line, the checksum and why rclone is
 
 - Credentials: `credentialsSecretRef` names the Secret the copier reads. Optionally `externalSecret` (per endpoint, off by default) makes the chart
   declare that Secret with the External Secrets Operator from a store (`storeRef`, `accessKeyIdRemoteKey`, `secretAccessKeyRemoteKey`, `refreshInterval`).
-- Tests: `helm unittest backup-copy`; the copier's `go test ./...` in `backup-copier/`; the live proof `hack/kind-e2e.sh`.
+- Tests: `helm unittest backup-copy`; the copier's `go test ./...` in `backup-copier/`; the live proofs `hack/kind-e2e.sh` and `hack/kind-e2e-locked.sh`.
 - Released by this repository's release workflow together with the image it runs (`backup-copier`, the same version). Not indexed.

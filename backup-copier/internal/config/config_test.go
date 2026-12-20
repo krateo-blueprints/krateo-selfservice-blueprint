@@ -42,3 +42,11 @@ func TestLoadReportsEveryProblemAndNeverACredential(t *testing.T) {
 		t.Fatal("a secret is in the error")
 	}
 }
+
+func TestLayoutLockedVersionsIsAccepted(t *testing.T) {
+	m := good()
+	m["LAYOUT"] = "locked-versions"
+	if j, err := Load(env(m)); err != nil || j.Copy.Layout != "locked-versions" {
+		t.Fatalf("%+v %v", j, err)
+	}
+}

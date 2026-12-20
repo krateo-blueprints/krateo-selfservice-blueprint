@@ -88,6 +88,92 @@ func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	return o, nil
 }
 
+// ListVersions lists every version of every object under prefix, in key order.
+func (s *S3) ListVersions(ctx context.Context, prefix string) ([]Version, error) {
+	var out []Version
+	for o := range s.c.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true, WithVersions: true}) {
+		if o.Err != nil {
+			return nil, o.Err
+		}
+		id := o.VersionID
+		if id == "" {
+			id = "null"
+		}
+		out = append(out, Version{Key: o.Key, VersionID: id, Size: o.Size, ETag: strings.Trim(o.ETag, `"`),
+			LastModified: o.LastModified, IsLatest: o.IsLatest, DeleteMarker: o.IsDeleteMarker})
+	}
+	return out, nil
+}
+
+func (s *S3) GetVersion(ctx context.Context, key, versionID string) (io.ReadCloser, error) {
+	o, err := s.c.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{VersionID: versionID})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := o.Stat(); err != nil {
+		_ = o.Close()
+		return nil, err
+	}
+	return o, nil
+}
+
+// Retention reads the lock of one version. A version with no retention (or a bucket with no lock configuration) is Retention{}.
+func (s *S3) Retention(ctx context.Context, key, versionID string) (Retention, error) {
+	mode, until, err := s.c.GetObjectRetention(ctx, s.bucket, key, versionID)
+	if err != nil {
+		var er minio.ErrorResponse
+		if errors.As(err, &er) && (er.Code == "NoSuchObjectLockConfiguration" || er.Code == "ObjectLockConfigurationNotFoundError") {
+			return Retention{}, nil
+		}
+		return Retention{}, err
+	}
+	var r Retention
+	if mode != nil {
+		r.Mode = string(*mode)
+	}
+	if until != nil {
+		r.Until = until.UTC()
+	}
+	return r, nil
+}
+
+func (s *S3) LockEnabled(ctx context.Context) (bool, error) {
+	lock, _, _, _, err := s.c.GetObjectLockConfig(ctx, s.bucket)
+	if err != nil {
+		var er minio.ErrorResponse
+		if errors.As(err, &er) && er.Code == "ObjectLockConfigurationNotFoundError" {
+			return false, nil
+		}
+		return false, err
+	}
+	return lock == "Enabled", nil
+}
+
+func (s *S3) HasVersions(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	for o := range s.c.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Recursive: true, WithVersions: true, MaxKeys: 1}) {
+		if o.Err != nil {
+			return false, o.Err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (s *S3) PutLocked(ctx context.Context, key string, r io.Reader, size int64, ret Retention) (string, error) {
+	opts := minio.PutObjectOptions{ContentType: "application/octet-stream"}
+	if ret.Mode != "" {
+		opts.Mode = minio.RetentionMode(ret.Mode)
+		opts.RetainUntilDate = ret.Until
+	}
+	info, err := s.c.PutObject(ctx, s.bucket, key, r, size, opts)
+	if err != nil {
+		return "", err
+	}
+	return info.VersionID, nil
+}
+
 func (s *S3) Stat(ctx context.Context, key string) (Info, error) {
 	o, err := s.c.StatObject(ctx, s.bucket, key, minio.StatObjectOptions{})
 	if err != nil {

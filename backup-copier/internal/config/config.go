@@ -39,10 +39,10 @@ func Load(getenv func(string) string) (Job, error) {
 	}
 	j.Copy.RunID = getenv("RUN_ID")
 	switch l := getenv("LAYOUT"); l {
-	case string(copier.LayoutBarman), string(copier.LayoutPlain):
+	case string(copier.LayoutBarman), string(copier.LayoutPlain), string(copier.LayoutLockedVersions):
 		j.Copy.Layout = copier.Layout(l)
 	default:
-		errs = append(errs, fmt.Errorf("LAYOUT must be barman or plain"))
+		errs = append(errs, fmt.Errorf("LAYOUT must be barman, plain or locked-versions"))
 	}
 	j.Copy.SrcPrefix = getenv("SRC_PREFIX")
 	j.Copy.DstPrefix = getenv("DST_PREFIX")

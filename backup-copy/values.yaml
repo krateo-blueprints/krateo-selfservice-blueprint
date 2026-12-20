@@ -30,7 +30,7 @@ defaults:
 # jobs:
 #   - name: db-main                      # a DNS label, at most 40 characters; the CronJob is backup-copy-<name>
 #     schedule: "*/30 * * * *"           # UTC; optional, default defaults.schedule (hourly)
-#     layout: barman                     # barman | plain
+#     layout: barman                     # barman | plain | locked-versions (every VERSION of an Object Lock source; see docs/backup-copy.md)
 #     source:
 #       endpoint: https://s3.example.invalid     # https://host[:port] or http://host[:port], no path
 #       bucket: my-source-bucket
