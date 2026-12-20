@@ -4,6 +4,17 @@
 
 ## Unreleased
 
+## 0.2.161
+
+### Fixed
+
+- **backup-copy's values schema generates a CRD the API server admits.** The CEL rules the generator derives from the `externalSecret` `if/then` were
+  costed at the worst case (`jobs` had no `maxItems`, the remote keys no `maxLength`) and the API server refused the CRD ("estimated rule cost exceeds
+  budget"). `jobs` is bounded to 16 entries, the two remote keys to 1024 characters, the store name to 253 and `refreshInterval` to 16; the rules are unchanged. A new `crdgen-cost-kind` check generates the CRD of every chart's schema, through the same generator build and pin check as `crdgen-live.sh` (now shared in `hack/crdgen-lib.sh`), and offers it to a kube-apiserver (Kubernetes 1.36 and 1.37); a planted control must be refused.
+- **break-glass: the controller uses fully qualified resource names, logs every phase change and unknown phases, and no longer tears a grant down when `expiresAt` cannot be parsed.** An Active grant whose `expiresAt` is empty or not RFC 3339 used to be treated as expired; it now logs an ERROR and stays Active.
+- **break-glass: the controller logs the inputs of every grant's decision.** One line per grant per change: phase, the raw `expiresAt`, the parsed epoch (or `unparsed`), the clock and the branch taken (bind, expire, teardown, unparsed-expiry); `teardown` logs how many bindings it deleted, whether the Secret was deleted or absent, and its return code; a refused status patch logs its exit code and stderr. `expiresAt` with fractional seconds or a `+00:00` offset is read as UTC. A canned-JSON test (`break-glass/tests/reconcile.sh`) runs in CI.
+- **break-glass: the controller logs the exit code of a binding create and, when it fails, kubectl's stderr (bounded).** A refused create (an admission policy, RBAC) names its cause in the controller log.
+
 ## 0.2.160
 
 ### Added
