@@ -56,7 +56,7 @@ cr() { K -n "$ns" get cluster.postgresql.cnpg.io "$db" -o jsonpath="$1"; }
 crd_owner() { K get crd "$1" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'; }
 kcadm() { K -n "$ns" exec keycloak-0 -- /opt/keycloak/bin/kcadm.sh "$@"; }
 kc_ready() { [ "$(K -n "$ns" get keycloaks.k8s.keycloak.org keycloak -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; }
-kc_login() { kcadm config credentials --server http://localhost:8080 --realm master --user "$(K -n "$ns" get secret keycloak-initial-admin -o jsonpath='{.data.username}' | base64 -d)" --password "$(K -n "$ns" get secret keycloak-initial-admin -o jsonpath='{.data.password}' | base64 -d)" >/dev/null; }
+kc_login() { kcadm config credentials --server http://localhost:8080 --realm master --user "$admin_user" --password "$admin_pass" >/dev/null; }
 token_sub() { # token_sub: the `sub` of a password-grant token of the seeded user, empty when refused
   curl -s --max-time 30 -d client_id=probe -d grant_type=password -d username=handover-user --data-urlencode "password=$user_pw" \
     "http://127.0.0.1:18080/realms/krateo/protocol/openid-connect/token" | python3 -I -c '
@@ -115,6 +115,9 @@ poll 90 kc_ready || die "the old Keycloak is not Ready"
 poll 60 K -n "$ns" get pod keycloak-0 || die "no keycloak-0"
 old_server="$(K -n "$ns" get pod keycloak-0 -o jsonpath='{.spec.containers[0].image}')"
 case "$old_server" in *26.6.*) pass "the old server is $old_server";; *) die "the old server is $old_server, not 26.6.x";; esac
+# the operator's own admin Secret, read once and kept in memory: F signs in with it after the Secret itself is gone (see the NOTE in F)
+admin_user="$(K -n "$ns" get secret keycloak-initial-admin -o jsonpath='{.data.username}' | base64 -d)"
+admin_pass="$(K -n "$ns" get secret keycloak-initial-admin -o jsonpath='{.data.password}' | base64 -d)"
 kc_login
 kcadm create realms -s realm=krateo -s enabled=true >/dev/null
 kcadm create clients -r krateo -s clientId=probe -s publicClient=true -s directAccessGrantsEnabled=true -s enabled=true >/dev/null
@@ -179,8 +182,13 @@ echo "== F: what survived"
 echo "F: operator now $(K -n "$ns" get deploy cloudnative-pg -o jsonpath='{.spec.template.spec.containers[0].image}'); pod $(K -n "$ns" get pod "$db-1" -o jsonpath='{.metadata.uid}') (was $pod_before)"
 [ "$(sql 'select count(*) from handover_probe')" = 3 ] && pass "F: the three rows are there" || die "F: rows lost"
 [ "$(sql 'select count(*) from user_entity')" = "$users_before" ] && pass "F: the Keycloak database has the same number of users" || die "F: user count changed"
-kc_login || die "F: the master admin cannot sign in"
-pass "F: the master admin of the old stack signs in (the database kept it)"
+# What the move does to the admin Secret (measured, not asserted): the Keycloak CR now names keycloak-bootstrap-admin, and the operator
+# removes the Secret it generated for the old name. The master admin itself is in the database.
+for s in keycloak-initial-admin keycloak-bootstrap-admin; do
+  if K -n "$ns" get secret "$s" >/dev/null 2>&1; then echo "NOTE: Secret $s exists after the move"; else echo "NOTE: Secret $s does NOT exist after the move"; fi
+done
+kc_login || die "F: the master admin of the old stack cannot sign in"
+pass "F: the master admin of the old stack signs in with its old password (the database kept it)"
 kcadm get realms/krateo --fields realm >/dev/null && pass "F: the realm krateo is there" || die "F: realm lost"
 kill "$pf" 2>/dev/null || true
 K -n "$ns" port-forward svc/keycloak-service 18080:8080 >/dev/null 2>&1 & pf=$!
