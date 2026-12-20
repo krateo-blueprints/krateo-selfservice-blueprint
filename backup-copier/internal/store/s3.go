@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,7 @@ type S3 struct {
 	bucket      string
 	forbidAbsnt bool
 	cond        string
+	part        int64 // 0: DefaultPartSize
 	endpoint    *url.URL
 	region      string
 	pathStyle   bool
@@ -112,20 +114,23 @@ func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 }
 
 // ListVersions lists every version of every object under prefix, in key order.
-func (s *S3) ListVersions(ctx context.Context, prefix string) ([]Version, error) {
-	var out []Version
+func (s *S3) ListVersions(ctx context.Context, prefix string, fn func(Version) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // an early return from fn stops the listing goroutine
 	for o := range s.c.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true, WithVersions: true}) {
 		if o.Err != nil {
-			return nil, o.Err
+			return o.Err
 		}
 		id := o.VersionID
 		if id == "" {
 			id = "null"
 		}
-		out = append(out, Version{Key: o.Key, VersionID: id, Size: o.Size, ETag: strings.Trim(o.ETag, `"`),
-			LastModified: o.LastModified, IsLatest: o.IsLatest, DeleteMarker: o.IsDeleteMarker})
+		if err := fn(Version{Key: o.Key, VersionID: id, Size: o.Size, ETag: strings.Trim(o.ETag, `"`),
+			LastModified: o.LastModified, IsLatest: o.IsLatest, DeleteMarker: o.IsDeleteMarker}); err != nil {
+			return err
+		}
 	}
-	return out, nil
+	return nil
 }
 
 func (s *S3) GetVersion(ctx context.Context, key, versionID string) (io.ReadCloser, error) {
@@ -242,12 +247,26 @@ func (s *S3) Stat(ctx context.Context, key string) (Info, error) {
 	return Info{Size: o.Size, ETag: strings.Trim(o.ETag, `"`), LastModified: o.LastModified, User: um}, nil
 }
 
+// MaxPutBytes is the size above which a write is refused: only gcsGeneration has one (see MaxSinglePutBytes).
+func (s *S3) MaxPutBytes() int64 {
+	if s.cond == CondGCSGeneration {
+		return MaxSinglePutBytes
+	}
+	return 0
+}
+
+// DefaultPartSize is the part size of a conditional multipart upload (10000 parts of it is far above any object a Job copies).
+const DefaultPartSize int64 = 64 << 20
+
 func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64, userMeta map[string]string) error {
-	if s.cond != "" && size > MaxSinglePutBytes {
-		return fmt.Errorf("%d bytes is above the %d a conditional write can send in one PUT", size, MaxSinglePutBytes)
+	if lim := s.MaxPutBytes(); lim > 0 && size > lim {
+		return fmt.Errorf("%d bytes is above the %d a gcsGeneration write can send in one PUT", size, lim)
 	}
 	if s.cond == CondGCSGeneration {
 		return s.putGCS(ctx, key, r, size, userMeta)
+	}
+	if s.cond == CondIfNoneMatch && size > s.partSize() {
+		return s.putMultipartIfNoneMatch(ctx, key, r, size, userMeta)
 	}
 	opts := minio.PutObjectOptions{UserMetadata: userMeta, ContentType: "application/octet-stream"}
 	switch {
@@ -258,11 +277,56 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64, userM
 		opts.SetMatchETagExcept("*")
 	}
 	_, err := s.c.PutObject(ctx, s.bucket, key, r, size, opts)
+	return asExists(err)
+}
+
+func (s *S3) partSize() int64 {
+	if s.part > 0 {
+		return s.part
+	}
+	return DefaultPartSize
+}
+
+func asExists(err error) error {
 	var er minio.ErrorResponse
 	if errors.As(err, &er) && er.StatusCode == http.StatusPreconditionFailed {
 		return fmt.Errorf("%w: %s", ErrExists, er.Code)
 	}
 	return err
+}
+
+// putMultipartIfNoneMatch is a multipart upload whose CompleteMultipartUpload carries `If-None-Match: *` (S3 honours the precondition
+// there; the store, not the copier's HEAD, then decides whether the key is free). minio-go's own multipart path sends it on the
+// initiate request only, so the parts are driven here. One part is held in memory at a time. An upload that fails is aborted.
+func (s *S3) putMultipartIfNoneMatch(ctx context.Context, key string, r io.Reader, size int64, userMeta map[string]string) (err error) {
+	core := minio.Core{Client: s.c}
+	id, err := core.NewMultipartUpload(ctx, s.bucket, key, minio.PutObjectOptions{UserMetadata: userMeta, ContentType: "application/octet-stream"})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = core.AbortMultipartUpload(context.WithoutCancel(ctx), s.bucket, key, id)
+		}
+	}()
+	buf := make([]byte, s.partSize())
+	var parts []minio.CompletePart
+	for left, n := size, 1; left > 0; n++ {
+		chunk := buf[:min(int64(len(buf)), left)]
+		if _, err = io.ReadFull(r, chunk); err != nil {
+			return fmt.Errorf("reading part %d: %w", n, err)
+		}
+		var p minio.ObjectPart
+		if p, err = core.PutObjectPart(ctx, s.bucket, key, id, n, bytes.NewReader(chunk), int64(len(chunk)), minio.PutObjectPartOptions{}); err != nil {
+			return err
+		}
+		parts = append(parts, minio.CompletePart{PartNumber: n, ETag: p.ETag})
+		left -= int64(len(chunk))
+	}
+	opts := minio.PutObjectOptions{}
+	opts.SetMatchETagExcept("*")
+	_, err = core.CompleteMultipartUpload(ctx, s.bucket, key, id, parts, opts)
+	return asExists(err)
 }
 
 // putGCS is a create-only PUT for Google Cloud Storage's S3-compatible API: one request, `x-goog-if-generation-match: 0`, signed with

@@ -68,14 +68,21 @@ func (m *memVersions) indexOf(key, id string) int {
 	return -1
 }
 
-func (m *memVersions) ListVersions(_ context.Context, prefix string) ([]store.Version, error) {
-	var out []store.Version
-	for _, o := range m.vers {
+func (m *memVersions) ListVersions(_ context.Context, prefix string, fn func(store.Version) error) error {
+	for _, o := range append([]verObj(nil), m.vers...) {
 		if strings.HasPrefix(o.v.Key, prefix) {
-			out = append(out, o.v)
+			if err := fn(o.v); err != nil {
+				return err
+			}
 		}
 	}
-	return out, nil
+	return nil
+}
+
+// expire removes a version from the source, as a lifecycle rule does once its retention is over: what is left keeps its IsLatest.
+func (m *memVersions) expire(key, id string) {
+	i := m.indexOf(key, id)
+	m.vers = append(m.vers[:i], m.vers[i+1:]...)
 }
 
 func (m *memVersions) GetVersion(_ context.Context, key, id string) (io.ReadCloser, error) {
@@ -195,34 +202,22 @@ func TestCopyKeyIsDeterministicAndNeverCollides(t *testing.T) {
 	}
 }
 
-func TestVersionsAreOrderedByTheStoresOrderNeverByTimestamp(t *testing.T) {
-	same := t0
-	mk := func(id string, latest, marker bool) store.Version {
-		return store.Version{Key: "k", VersionID: id, LastModified: same, IsLatest: latest, DeleteMarker: marker}
-	}
-	ids := func(in []store.Version) string {
-		out, _ := orderVersions(in)
-		var s []string
-		for _, v := range out {
-			s = append(s, v.VersionID+":"+string(rune('0'+v.seq)))
+func TestAListingThatDoesNotSayWhichVersionIsNewestFailsThatKeyByNameAndCopiesNoneOfIt(t *testing.T) {
+	src, dst := fixture(), newMem()
+	for i := range src.vers {
+		if src.vers[i].v.Key == "rec/a.bin" {
+			src.vers[i].v.IsLatest = false // a store that does not set IsLatest
 		}
-		return strings.Join(s, ",")
 	}
-	// S3 order: newest first, every timestamp equal
-	if got := ids([]store.Version{mk("c", true, false), mk("b", false, false), mk("a", false, false)}); got != "a:0,b:1,c:2" {
-		t.Errorf("newest first: %s", got)
+	res := lockedRun(t, src, dst, "run-1", t0.Add(time.Hour))
+	if res.Result != "failed" || res.Reason != ReasonOrder {
+		t.Fatalf("%+v", res)
 	}
-	// a store that lists oldest first and flags the last as latest
-	if got := ids([]store.Version{mk("a", false, false), mk("b", false, false), mk("c", true, false)}); got != "a:0,b:1,c:2" {
-		t.Errorf("oldest first: %s", got)
+	for _, k := range keysUnder(dst, "objects/a.bin/") {
+		t.Errorf("a version of the key with an unknown order was copied: %s", k)
 	}
-	// the newest entry is a delete marker: it is not copied and takes no number
-	if got := ids([]store.Version{mk("m", true, true), mk("b", false, false), mk("a", false, false)}); got != "a:0,b:1" {
-		t.Errorf("delete marker latest: %s", got)
-	}
-	out, n := orderVersions([]store.Version{mk("m", true, true), mk("a", false, false)})
-	if n != 1 || len(out) != 1 {
-		t.Errorf("%d markers, %d versions", n, len(out))
+	if res.Copied != 2 { // the other keys are not held back
+		t.Errorf("copied %d", res.Copied)
 	}
 }
 
@@ -262,10 +257,10 @@ func TestManifestContent(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 	want := map[string]ManifestVersion{
-		"a.bin/v1":       {Key: "a.bin", SourceVersionID: "v1", CopyKey: "objects/a.bin/v1", Size: 5, Seq: 0, LockMode: "COMPLIANCE", RetainUntil: "2027-06-01T00:00:00Z", Status: "copied"},
-		"a.bin/v2":       {Key: "a.bin", SourceVersionID: "v2", CopyKey: "objects/a.bin/v2", Size: 6, Seq: 1, IsLatest: true, LockMode: "COMPLIANCE", RetainUntil: "2027-06-01T00:00:00Z", Status: "copied"},
-		"dir/b.bin/null": {Key: "dir/b.bin", SourceVersionID: "null", CopyKey: "objects/dir/b.bin/null", Size: 3, Seq: 0, IsLatest: true, LegalHold: "ON", Status: "copied"},
-		"gone.bin/g1":    {Key: "gone.bin", SourceVersionID: "g1", CopyKey: "objects/gone.bin/g1", Size: 4, Seq: 0, LockMode: "GOVERNANCE", RetainUntil: "2027-06-01T00:00:00Z", Status: "copied"},
+		"a.bin/v1":       {Key: "a.bin", SourceVersionID: "v1", CopyKey: "objects/a.bin/v1", Size: 5, Order: "i", LockMode: "COMPLIANCE", RetainUntil: "2027-06-01T00:00:00Z", Status: "copied"},
+		"a.bin/v2":       {Key: "a.bin", SourceVersionID: "v2", CopyKey: "objects/a.bin/v2", Size: 6, Order: "r", IsLatest: true, LockMode: "COMPLIANCE", RetainUntil: "2027-06-01T00:00:00Z", Status: "copied"},
+		"dir/b.bin/null": {Key: "dir/b.bin", SourceVersionID: "null", CopyKey: "objects/dir/b.bin/null", Size: 3, Order: "i", IsLatest: true, LegalHold: "ON", Status: "copied"},
+		"gone.bin/g1":    {Key: "gone.bin", SourceVersionID: "g1", CopyKey: "objects/gone.bin/g1", Size: 4, Order: "i", LockMode: "GOVERNANCE", RetainUntil: "2027-06-01T00:00:00Z", Status: "copied"},
 	}
 	for _, v := range m.Versions {
 		w, ok := want[v.Key+"/"+v.SourceVersionID]
@@ -328,7 +323,7 @@ func TestANewVersionAloneIsCopiedAndListedInItsOwnManifest(t *testing.T) {
 		t.Fatalf("manifests: %d", len(ms))
 	}
 	m := ms["turin/rec/_manifests/20261203T100000Z-run-2.json"]
-	if len(m.Versions) != 1 || m.Versions[0].SourceVersionID != "v3" || m.Versions[0].Seq != 2 || !m.Versions[0].IsLatest {
+	if len(m.Versions) != 1 || m.Versions[0].SourceVersionID != "v3" || m.Versions[0].Order <= "r" || !m.Versions[0].IsLatest {
 		t.Errorf("%+v", m)
 	}
 }
@@ -654,6 +649,7 @@ func TestAVersionAboveTheSinglePutLimitFailsByNameAndTheRestStillCopies(t *testi
 	src, dst := fixture(), newMem()
 	src.add("rec/huge.bin", "h1", "x", t0, comp)
 	src.vers[src.indexOf("rec/huge.bin", "h1")].v.Size = store.MaxSinglePutBytes + 1
+	dst.limit = store.MaxSinglePutBytes // a gcsGeneration destination
 	res := lockedRun(t, src, dst, "run-1", t0.Add(time.Hour))
 	if res.Result != "failed" || res.Reason != ReasonSize || res.Copied != 4 {
 		t.Fatalf("%+v", res)
@@ -700,5 +696,148 @@ func TestAnUpgradedJobWithACopyAlreadyMarksItselfOnItsNextNonEmptyRun(t *testing
 	lockedRun(t, src, dst, "run-2", t0.Add(2*time.Hour))
 	if _, ok := dst.objs["turin/rec/_state/versions-seen"]; !ok {
 		t.Fatal("not marked")
+	}
+}
+
+// orderOf reads every manifest of the destination and returns version id -> order key of one source key.
+func orderOf(t *testing.T, dst *memStore, key string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, m := range manifestsOf(t, dst) {
+		for _, e := range m.Versions {
+			if e.Key == key {
+				if prev, dup := out[e.SourceVersionID]; dup && prev != e.Order {
+					t.Fatalf("version %s has two order keys: %s and %s", e.SourceVersionID, prev, e.Order)
+				}
+				out[e.SourceVersionID] = e.Order
+			}
+		}
+	}
+	return out
+}
+
+func TestAnOlderVersionExpiringAtTheSourceNeverReordersWhatIsCopied(t *testing.T) {
+	// the reviewer's repro: v1 and v2 copied, v1 expires at the source, v3 appears
+	s := &memVersions{}
+	s.add("rec/a.bin", "v1", "one", t0, comp)
+	s.add("rec/a.bin", "v2", "two", t0, comp)
+	d := newMem()
+	if r := lockedRun(t, s, d, "run-1", t0.Add(time.Hour)); r.Result != "ok" {
+		t.Fatalf("%+v", r)
+	}
+	s.expire("rec/a.bin", "v1")
+	s.add("rec/a.bin", "v3", "three", t0, comp)
+	if r := lockedRun(t, s, d, "run-2", t0.Add(2*time.Hour)); r.Result != "ok" || r.Copied != 1 {
+		t.Fatalf("%+v", r)
+	}
+	o := orderOf(t, d, "a.bin")
+	if len(o) != 3 || !(o["v1"] < o["v2"] && o["v2"] < o["v3"]) {
+		t.Fatalf("orders must follow creation order and be distinct: %v", o)
+	}
+}
+
+func TestAVersionCopiedLateLandsBetweenItsNeighboursAndKeepsTheOthersKeys(t *testing.T) {
+	s := &memVersions{}
+	for _, id := range []string{"v1", "v2", "v3", "v4"} {
+		s.add("rec/a.bin", id, "content-"+id, t0, comp)
+	}
+	d := newMem()
+	d.forbid["turin/rec/objects/a.bin/v2"] = true // v2 cannot be probed in run 1
+	d.forbid["turin/rec/objects/a.bin/v3"] = true
+	r1 := lockedRun(t, s, d, "run-1", t0.Add(time.Hour))
+	if r1.Result != "failed" || r1.Copied != 2 {
+		t.Fatalf("%+v", r1)
+	}
+	before := orderOf(t, d, "a.bin")
+	delete(d.forbid, "turin/rec/objects/a.bin/v2")
+	delete(d.forbid, "turin/rec/objects/a.bin/v3")
+	r2 := lockedRun(t, s, d, "run-2", t0.Add(2*time.Hour))
+	if r2.Result != "ok" || r2.Copied != 2 {
+		t.Fatalf("%+v", r2)
+	}
+	o := orderOf(t, d, "a.bin")
+	for id, k := range before {
+		if o[id] != k {
+			t.Errorf("version %s changed its order key: %s -> %s", id, k, o[id])
+		}
+	}
+	if !(o["v1"] < o["v2"] && o["v2"] < o["v3"] && o["v3"] < o["v4"]) {
+		t.Fatalf("v2 and v3 were copied late and must still sit between v1 and v4, in order: %v", o)
+	}
+}
+
+func TestAssignOrdersKeepsRecordedKeysAndFillsTheGaps(t *testing.T) {
+	rec := func(o string) probe { return probe{covered: true, e: ManifestVersion{Order: o}} }
+	got := assignOrders([]probe{{}, rec("m"), {}, {}, rec("t"), {}})
+	if !(got[0] < "m" && got[1] == "m" && "m" < got[2] && got[2] < got[3] && got[3] < "t" && got[4] == "t" && "t" < got[5]) {
+		t.Fatalf("%v", got)
+	}
+	// recorded keys that do not ascend (a defect elsewhere) never produce an equal or lower key
+	got = assignOrders([]probe{rec("t"), rec("m"), {}})
+	if !(got[0] == "t" && got[1] > "t" && got[2] > got[1]) {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestAPutThatFailedBeforeItsManifestLeavesALockStateThatIsIgnoredAndNextNumberIsUsed(t *testing.T) {
+	src, dst := fixture(), newMem()
+	lockedRun(t, src, dst, "run-1", t0.Add(24*time.Hour))
+	src.setRet("rec/a.bin", "v1", store.Retention{Mode: "COMPLIANCE", Until: until.Add(24 * time.Hour)})
+	dst.failPut = "_manifests/" // the run writes the lock state, then its manifest fails
+	if r := lockedRun(t, src, dst, "run-2", t0.Add(48*time.Hour)); r.Result != "failed" {
+		t.Fatalf("%+v", r)
+	}
+	dst.failPut = ""
+	if _, ok := dst.objs["turin/rec/"+LockKey("objects/a.bin/v1", 2)]; !ok {
+		t.Fatal("state 2 was not written by the failed run")
+	}
+	r3 := lockedRun(t, src, dst, "run-3", t0.Add(72*time.Hour))
+	if r3.Result != "ok" || r3.LockUpdates != 1 {
+		t.Fatalf("an unlisted state must not wedge the copier: %+v", r3)
+	}
+	st3, ok := dst.objs["turin/rec/"+LockKey("objects/a.bin/v1", 3)]
+	if !ok || !strings.Contains(string(st3.data), "2027-06-02T00:00:00Z") {
+		t.Fatalf("state 3 is the one a manifest lists: %v", keysUnder(dst, "_locks/"))
+	}
+	m := manifestsOf(t, dst)["turin/rec/_manifests/20261204T100000Z-run-3.json"]
+	if len(m.Versions) != 1 || m.Versions[0].LockN != 3 || m.Versions[0].LockSHA != sha(st3.data) {
+		t.Fatalf("%+v", m)
+	}
+	// and nothing more is written while the source stays as it is
+	n := len(dst.objs)
+	if r4 := lockedRun(t, src, dst, "run-4", t0.Add(96*time.Hour)); r4.LockUpdates != 0 || len(dst.objs) != n {
+		t.Fatalf("%+v", r4)
+	}
+}
+
+func TestACorruptLockStateIsIgnoredNotAFailure(t *testing.T) {
+	src, dst := fixture(), newMem()
+	lockedRun(t, src, dst, "run-1", t0.Add(24*time.Hour))
+	src.setRet("rec/a.bin", "v1", store.Retention{Mode: "COMPLIANCE", Until: until.Add(24 * time.Hour)})
+	lockedRun(t, src, dst, "run-2", t0.Add(48*time.Hour))
+	dst.objs["turin/rec/"+LockKey("objects/a.bin/v1", 2)].data = []byte("{not json") // damaged after it was listed
+	src.setRet("rec/a.bin", "v1", store.Retention{Mode: "COMPLIANCE", Until: until.Add(48 * time.Hour)})
+	r := lockedRun(t, src, dst, "run-3", t0.Add(72*time.Hour))
+	if r.Result != "ok" || r.LockUpdates != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if _, ok := dst.objs["turin/rec/"+LockKey("objects/a.bin/v1", 3)]; !ok {
+		t.Fatalf("no state 3: %v", keysUnder(dst, "_locks/"))
+	}
+}
+
+func TestARetentionWithFractionOfASecondIsRoundedUp(t *testing.T) {
+	src, dst := &memVersions{}, newMem()
+	src.add("rec/a.bin", "v1", "x", t0, store.Retention{Mode: "COMPLIANCE", Until: time.Date(2027, 6, 1, 12, 0, 0, 400_000_000, time.UTC)})
+	src.add("rec/b.bin", "v1", "y", t0, store.Retention{Mode: "COMPLIANCE", Until: time.Date(2027, 6, 1, 12, 0, 5, 0, time.UTC)})
+	lockedRun(t, src, dst, "run-1", t0.Add(time.Hour))
+	got := map[string]string{}
+	for _, m := range manifestsOf(t, dst) {
+		for _, e := range m.Versions {
+			got[e.Key] = e.RetainUntil
+		}
+	}
+	if got["a.bin"] != "2027-06-01T12:00:01Z" || got["b.bin"] != "2027-06-01T12:00:05Z" {
+		t.Fatalf("%v", got)
 	}
 }

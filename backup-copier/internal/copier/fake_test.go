@@ -33,6 +33,8 @@ type memStore struct {
 	forbid       map[string]bool   // Stat answers a non-404 error
 	corrupt      bool              // Put stores a flipped last byte
 	corruptMatch string            // when set, only keys containing it are corrupted
+	limit        int64             // MaxPutBytes
+	failPut      string            // a Put of a key containing it fails (once armed)
 	race         map[string]string // key -> content that appears just before a Put of that key (another writer won)
 	listErr      error
 	clock        time.Time
@@ -100,6 +102,9 @@ func (m *memStore) Put(_ context.Context, key string, r io.Reader, size int64, m
 	defer m.mu.Unlock()
 	m.ops = append(m.ops, "put "+key)
 	m.puts[key]++
+	if m.failPut != "" && strings.Contains(key, m.failPut) {
+		return errors.New("injected: the write failed")
+	}
 	if c, ok := m.race[key]; ok {
 		m.objs[key] = &memObj{data: []byte(c), meta: map[string]string{}, mod: time.Now()}
 	}
@@ -151,3 +156,5 @@ func run(t *testing.T, src, dst *memStore, cfg Config) Result {
 	c := &Copier{Src: src, Dst: dst, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Conf: cfg}
 	return c.Run(context.Background())
 }
+
+func (m *memStore) MaxPutBytes() int64 { return m.limit }

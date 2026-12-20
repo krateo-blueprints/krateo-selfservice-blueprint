@@ -263,7 +263,7 @@ runjob r5 || { fail "run job r5"; exit 1; }
 check "an unchanged source records no new state" "$(f r5 lock_updates)/$(dstkeys | grep -c '^locked/_locks/')" "null/1"
 
 step "4. restore into a fresh Object Lock bucket"
-runrestore() { # <tag> <target bucket> [copy prefix, default locked]: the copier image, subcommand restore, read credential for the copy, write credential for the target
+runrestore() { # <tag> <target bucket> [copy prefix, default locked] [uncovered refuse|skip] [resume true|false]: the copier image, subcommand restore, read credential for the copy, write credential for the target
   local name="restore-$1"
   k apply -f - >/dev/null <<YAML
 apiVersion: batch/v1
@@ -291,6 +291,8 @@ spec:
             - {name: DST_PATH_STYLE, value: "true"}
             - {name: DST_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: restore-write, key: ACCESS_KEY_ID}}}
             - {name: DST_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: restore-write, key: ACCESS_SECRET_KEY}}}
+            - {name: RESTORE_UNCOVERED, value: "${4:-refuse}"}
+            - {name: RESTORE_RESUME, value: "${5:-false}"}
 YAML
   rj() { local st; st=$(k -n backup-copy-system get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
   waitFor 150 rj || echo "job $name did not finish"
@@ -319,7 +321,17 @@ RINFO=$(RC retention info --version-id "$(jq -r '[.items[] | select(.key=="a.bin
 ev "$RINFO"
 has "the retention of a restored version says COMPLIANCE" "$RINFO" "COMPLIANCE"
 # the retain-until of every restored version is the source version's own (the key and date pairs of both buckets are equal)
-retdate() { RCN retention info --json --version-id "$2" "$1" 2>/dev/null | jq -r '[.. | strings | select(test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T"))][0] // empty' | sed 's/\.[0-9]*Z$/Z/'; }
+# the copy records a retain-until in whole seconds, rounded UP (never shorter than the source's): the source's date is rounded the same way here
+retdate() { RCN retention info --json --version-id "$2" "$1" 2>/dev/null | jq -r '[.. | strings | select(test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T"))][0] // empty' | python3 -c '
+import re, sys, datetime as d
+s = sys.stdin.read().strip()
+m = re.match(r"^(.*:\d\d)(?:\.(\d+))?Z$", s)
+if m:
+    t = d.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")
+    if m.group(2) and int(m.group(2)) > 0:
+        t += d.timedelta(seconds=1)
+    s = t.strftime("%Y-%m-%dT%H:%M:%SZ")
+print(s)'; }
 SRC_NOW=$(RC ls -r --versions --json src/recsrc/rec 2>/dev/null)
 SRC_PAIRS=$(jq -r '.items[] | select(.is_delete_marker // false | not) | "\(.key) \(.version_id)"' <<<"$SRC_NOW" | while read -r key v; do echo "${key#rec/} $(retdate "src/recsrc/$key" "$v")"; done | sort)
 RST_PAIRS=$(jq -r '.items[] | select(.is_delete_marker // false | not) | "\(.key) \(.version_id)"' <<<"$RV" | while read -r key v; do echo "$key $(retdate "dst/restored/$key" "$v")"; done | sort)
@@ -350,3 +362,13 @@ runrestore uncovered restored2
 ev "$(cat "$S/uncovered.line")"
 check "an object in no manifest: failed, reason uncovered, nothing restored" "$(cat "$S/uncovered.state")/$(f uncovered result)/$(f uncovered reason)/$(f uncovered restored)" "/1/failed/uncovered/0"
 check "nothing was written to restored2" "$(RC ls -r --versions --json dst/restored2 2>/dev/null | jq '[.items[]] | length')" 0
+
+step "7. uncovered: skip restores everything that is covered and ends partial; a resume into the same target writes nothing twice"
+runrestore skipped restored2 locked skip
+ev "$(cat "$S/skipped.line")"
+check "skip: result partial, 6 restored, 1 skipped, the orphan is named" "$(f skipped result)/$(f skipped restored)/$(f skipped skipped)/$(jq -r '.skipped_keys[0]' <<<"$(cat "$S/skipped.line")" | grep -c 'objects/late.bin/x1')" "partial/6/1/1"
+check "the restored2 bucket holds the 6 covered versions and not the orphan" "$(RC ls -r --versions --json dst/restored2 2>/dev/null | jq '[.items[] | select(.is_delete_marker // false | not)] | length')/$(RC ls -r --versions --json dst/restored2 2>/dev/null | jq '[.items[] | select(.key=="late.bin")] | length')" "6/0"
+runrestore resumed restored2 locked skip true
+ev "$(cat "$S/resumed.line")"
+check "resume into the same target: nothing written again, 6 already present and verified" "$(f resumed result)/$(f resumed restored)/$(f resumed already_present)" "partial/0/6"
+check "the target still holds exactly 6 versions" "$(RC ls -r --versions --json dst/restored2 2>/dev/null | jq '[.items[] | select(.is_delete_marker // false | not)] | length')" 6

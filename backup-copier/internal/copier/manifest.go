@@ -47,8 +47,9 @@ type Manifest struct {
 }
 
 // ManifestVersion is one version. Key is relative to the source prefix ("" for the key that equals it), CopyKey to the destination
-// prefix. Seq is the version's position among the copied versions of its key, oldest first, as ListObjectVersions orders them (not a
-// timestamp: two versions can share a second).
+// prefix. Order is the version's order key among the versions of its key (see order.go): assigned once, when the version is first
+// recorded, and never changed; a restore sorts by it alone. LockN and LockSHA say which numbered _locks/ state a lock-update entry
+// records and the SHA-256 of that state's body: a state is trusted only when a valid manifest lists it so.
 type ManifestVersion struct {
 	Key             string `json:"key"`
 	SourceVersionID string `json:"source_version_id"`
@@ -56,12 +57,14 @@ type ManifestVersion struct {
 	SHA256          string `json:"sha256"`
 	Size            int64  `json:"size"`
 	LastModified    string `json:"last_modified"` // RFC 3339 with nanoseconds, informational
-	Seq             int    `json:"seq"`
+	Order           string `json:"order"`
 	IsLatest        bool   `json:"is_latest"`
 	LockMode        string `json:"lock_mode"`    // COMPLIANCE, GOVERNANCE or "" (none)
 	RetainUntil     string `json:"retain_until"` // RFC 3339 UTC, "" when there is no retention
 	LegalHold       string `json:"legal_hold"`   // ON, OFF or "" (none set)
 	Status          string `json:"status"`
+	LockN           int    `json:"lock_n,omitempty"`      // lock-update only: the number of the _locks/ state (state 1 is the entry's own)
+	LockSHA         string `json:"lock_sha256,omitempty"` // lock-update only
 }
 
 // LockState is the lock of one version as the source reported it. It is the body of a _locks/ object.

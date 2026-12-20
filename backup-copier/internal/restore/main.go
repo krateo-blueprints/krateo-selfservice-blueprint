@@ -41,6 +41,11 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 	if from.URL == to.URL && from.Bucket == to.Bucket {
 		errs = append(errs, errors.New("SRC and DST are the same bucket: a restore reads the copy and writes a different, fresh bucket"))
 	}
+	switch u := getenv("RESTORE_UNCOVERED"); u {
+	case "", UncoveredRefuse, UncoveredSkip:
+	default:
+		errs = append(errs, fmt.Errorf("RESTORE_UNCOVERED must be %s or %s, not %q", UncoveredRefuse, UncoveredSkip, u))
+	}
 	if err := errors.Join(errs...); err != nil {
 		fmt.Fprintf(stderr, "invalid configuration:\n%v\n", err)
 		return 2
@@ -58,7 +63,8 @@ func Main(getenv func(string) string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	r := &Restorer{Copy: cp, Target: tg, Log: slog.New(slog.NewTextHandler(stderr, nil)),
-		Conf: Config{SrcPrefix: getenv("SRC_PREFIX"), DstPrefix: getenv("DST_PREFIX")}}
+		Conf: Config{SrcPrefix: getenv("SRC_PREFIX"), DstPrefix: getenv("DST_PREFIX"), Uncovered: getenv("RESTORE_UNCOVERED"),
+			Resume: strings.EqualFold(getenv("RESTORE_RESUME"), "true")}}
 	res := r.Run(ctx)
 	line, _ := json.Marshal(res)
 	fmt.Fprintln(stdout, string(line))

@@ -27,9 +27,39 @@ const (
 	CondGCSGeneration = "gcsGeneration"
 )
 
-// MaxSinglePutBytes is the largest object a conditional write accepts: a conditional write is one PUT, never a multipart upload
-// (S3 itself limits a single PUT to 5 GiB, and the GCS XML API refuses preconditions on multipart uploads).
+// MaxSinglePutBytes is the largest object a gcsGeneration write accepts: the GCS XML API takes no precondition on a multipart upload, so
+// its conditional write is one PUT (S3 itself limits a single PUT to 5 GiB). In ifNoneMatch mode a larger object is a multipart upload
+// whose CompleteMultipartUpload carries the header, and there is no limit but the store's.
 const MaxSinglePutBytes int64 = 5 << 30
+
+// PutLimiter is implemented by a Destination that cannot write an object above some size (MaxPutBytes <= 0: no limit).
+type PutLimiter interface{ MaxPutBytes() int64 }
+
+// OldestFirst orders the versions of ONE key oldest first, using only the store's own statement of which is the newest: exactly one
+// version is flagged IsLatest and it is the first or the last of the listing. ok is false when that is not so (a store that does not
+// set IsLatest): the order is then unknown and nothing is assumed. Timestamps are never compared.
+func OldestFirst(g []Version) (out []Version, ok bool) {
+	n := 0
+	for _, v := range g {
+		if v.IsLatest {
+			n++
+		}
+	}
+	if len(g) == 0 || n != 1 {
+		return nil, false
+	}
+	out = append([]Version(nil), g...)
+	switch {
+	case out[len(out)-1].IsLatest:
+		return out, true
+	case out[0].IsLatest:
+		for a, b := 0, len(out)-1; a < b; a, b = a+1, b-1 {
+			out[a], out[b] = out[b], out[a]
+		}
+		return out, true
+	}
+	return nil, false
+}
 
 // Object is one entry of a source listing.
 type Object struct {
@@ -84,8 +114,9 @@ type Retention struct {
 // VersionSource is a Source that can also list and read every version of every object, and say how each is retained. Like Source it
 // has no write: the copier reaches the source only through it.
 type VersionSource interface {
-	// ListVersions returns every version (delete markers included) of every object whose key starts with prefix.
-	ListVersions(ctx context.Context, prefix string) ([]Version, error)
+	// ListVersions calls fn with every version (delete markers included) of every object whose key starts with prefix, in the store's
+	// listing order, page after page: the versions of one key are consecutive, and nothing but the current page is held in memory.
+	ListVersions(ctx context.Context, prefix string, fn func(Version) error) error
 	GetVersion(ctx context.Context, key, versionID string) (io.ReadCloser, error)
 	Retention(ctx context.Context, key, versionID string) (Retention, error)
 }
@@ -100,4 +131,7 @@ type Target interface {
 	// PutLocked writes a new version of key, retained as ret says (no lock headers when ret.Mode is ""), and returns its version id.
 	PutLocked(ctx context.Context, key string, r io.Reader, size int64, ret Retention) (string, error)
 	GetVersion(ctx context.Context, key, versionID string) (io.ReadCloser, error)
+	// ListVersions and Retention let a restore into a target that already holds part of the copy recognise what is there.
+	ListVersions(ctx context.Context, prefix string, fn func(Version) error) error
+	Retention(ctx context.Context, key, versionID string) (Retention, error)
 }

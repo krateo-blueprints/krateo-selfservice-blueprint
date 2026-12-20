@@ -61,7 +61,7 @@
         "region": {"type": "string", "maxLength": 64},
         "pathStyle": {"type": "boolean"},
         "forbiddenIsAbsent": {"type": "boolean"},
-        "conditionalWrite": {"type": "string", "enum": ["ifNoneMatch", "gcsGeneration"], "description": "Destination only, REQUIRED for layout locked-versions. The create-only precondition the destination store enforces on every write, which is then a single PUT (never multipart; an object above 5 GiB is refused by name): ifNoneMatch sends `If-None-Match: *` (S3, RustFS, MinIO), gcsGeneration sends `x-goog-if-generation-match: 0` (Google Cloud Storage's S3-compatible API, https only). Never guessed from the endpoint."},
+        "conditionalWrite": {"type": "string", "maxLength": 16, "enum": ["ifNoneMatch", "gcsGeneration"], "description": "Destination only, REQUIRED for layout locked-versions. The create-only precondition the destination store enforces on every write, which is then a single PUT (never multipart; an object above 5 GiB is refused by name): ifNoneMatch sends `If-None-Match: *` (S3, RustFS, MinIO), gcsGeneration sends `x-goog-if-generation-match: 0` (Google Cloud Storage's S3-compatible API, https only). Never guessed from the endpoint."},
         "credentialsSecretRef": {"$ref": "#/definitions/secretRef"},
         "externalSecret": {"$ref": "#/definitions/externalSecret"},
         "egress": {"$ref": "#/definitions/egress"}

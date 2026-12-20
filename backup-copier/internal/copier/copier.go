@@ -32,6 +32,7 @@ const (
 	ReasonDestination Reason = "destination"
 	ReasonMismatch    Reason = "mismatch"
 	ReasonVerify      Reason = "verify"
+	ReasonOrder       Reason = "order"        // locked-versions: the store does not say which version of a key is the newest
 	ReasonSize        Reason = "size"         // a version above the single-PUT limit of a conditional write: it cannot be copied
 	ReasonSourceEmpty Reason = "source-empty" // the source has no version now, and had some before: it vanished
 	ReasonKey         Reason = "key"          // a version whose destination key would exceed the S3 limit: it cannot be copied
