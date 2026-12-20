@@ -93,7 +93,7 @@
     },
     "childKrateo": {
       "type": "object",
-      "description": "Child Krateo config. Tenant-choosable: features, sleep, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled, ssoFederation.username, ssoFederation.adminGroup, ssoFederation.openstackProject and ssoFederation.openstack.{tenantServiceUser.enabled, platformNeutron.{enabled, networksNamespace, readerGroups}}. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. The platform-wide settings of a child (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, telemetryGateway, blueprintRollout, platformStatus, gatedActions, snowplow, coreProvider, the agents registry and settle image, the service desk platform, the SSO federation charts) are not part of this composition: they come from the ChildPlatformProfile named `default`.",
+      "description": "Child Krateo config. Tenant-choosable: features, sleep, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled, ssoFederation.enabled, ssoFederation.username, ssoFederation.adminGroup, ssoFederation.openstackProject and ssoFederation.openstack.{tenantServiceUser.enabled, platformNeutron.{enabled, networksNamespace, readerGroups}} and ssoFederation.keystone.backchannelLogout.enabled. Per-deployment settings (ingress, the agents broker URL, client key, key Secret name, broker namespace, plan and registry-pull Secret) are honoured only by a standalone install; on a platform the platform ConfigMap key, else the chart default, applies. The platform-wide settings of a child (releaseName, namespace, installer, openstack, authBasic, operators, exposure, nodes, telemetryGateway, blueprintRollout, platformStatus, gatedActions, snowplow, coreProvider, the agents registry and settle image, the service desk platform, the SSO federation charts) are not part of this composition: they come from the ChildPlatformProfile named `default`.",
       "additionalProperties": false,
       "properties": {
         "features": {
@@ -514,6 +514,24 @@
                       "items": {
                         "type": "string"
                       }
+                    }
+                  }
+                }
+              }
+            },
+            "keystone": {
+              "type": "object",
+              "description": "Keystone features of the child-sso-federation chart, off by default.",
+              "additionalProperties": false,
+              "properties": {
+                "backchannelLogout": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "title": "OIDC back-channel logout",
+                      "description": "Signing out of the platform ends the user's Horizon and Keystone sessions: the Keycloak keystone client gets a back-channel logout URL to Horizon and Horizon's backchannel_logout receiver is enabled. Changes the identity of existing federated Keystone users (a new shadow user is created at their next login). Passed to the federation release only when true."
                     }
                   }
                 }

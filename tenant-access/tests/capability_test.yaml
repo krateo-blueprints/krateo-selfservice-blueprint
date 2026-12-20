@@ -54,7 +54,7 @@ tests:
           content: {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch]}
       - contains:
           path: rules
-          content: {apiGroups: [observability.krateo.io], resources: [alerts], verbs: [get, list, watch]}
+          content: {apiGroups: [observability.krateo.io], resources: [alerts, incidents], verbs: [get, list, watch]}
       - contains:
           path: rules
           content: {apiGroups: [audit.krateo.io], resources: [auditrecords], verbs: [get, list, watch]}
@@ -118,7 +118,7 @@ tests:
           value: {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch]}
       - equal:
           path: rules[5]
-          value: {apiGroups: [observability.krateo.io], resources: [alerts], verbs: [get, list, watch]}
+          value: {apiGroups: [observability.krateo.io], resources: [alerts, incidents], verbs: [get, list, watch]}
       - equal:
           path: rules[6]
           value: {apiGroups: [audit.krateo.io], resources: [auditrecords], verbs: [get, list, watch]}
@@ -156,3 +156,15 @@ tests:
           resources: ["*"]
     asserts:
       - failedTemplate: {}
+
+  - it: grants Alerts and Incidents read-only, and never incidentapplies, maintenancewindows or a write verb on observability.krateo.io
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [observability.krateo.io], resources: [alerts, incidents], verbs: [get, list, watch]}
+      - notContains:
+          path: rules
+          content: {apiGroups: [observability.krateo.io], resources: [incidentapplies], verbs: [get, list, watch]}
+      - notContains:
+          path: rules
+          content: {apiGroups: [observability.krateo.io], resources: [maintenancewindows], verbs: [get, list, watch]}

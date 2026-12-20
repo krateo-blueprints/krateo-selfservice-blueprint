@@ -165,6 +165,7 @@ new form fields. Empty domain → the whole SSO block is skipped (substrate-only
 | `childKrateo.ssoFederation.openstack.platformNeutron.enabled` | `false` | a platform neutron instance in the child, and a read-only Role on `neutronnetworks` for `readerGroups`. Passed only when `true`. |
 | `childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace` | `""` | namespace in the child that holds the platform networks, where `readerGroups` get read access. Empty → the federation chart's own default. Must be a valid namespace name. |
 | `childKrateo.ssoFederation.openstack.platformNeutron.readerGroups` | `[]` | groups that may read the platform networks. Empty → the tenant's own group, the one the step-up gate uses (the parent SSO instance group, else `adminGroup`, else `<instanceName>-admins`). A list of non-empty strings, else the render fails. |
+| `childKrateo.ssoFederation.keystone.backchannelLogout.enabled` | `false` | OIDC Back-Channel Logout: signing out of the platform ends the user's Horizon and Keystone sessions (Keycloak `keystone` client back-channel URL to Horizon, Horizon's `backchannel_logout` receiver). Passed to the federation release only when `true`. Enabling it changes the identity of every existing federated Keystone user: a new shadow user is created at their next login. A non-boolean fails the render. |
 
 ### Prereq operators (`childKrateo.operators.*`)
 

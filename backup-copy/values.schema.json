@@ -24,12 +24,12 @@
           "additionalProperties": false,
           "properties": {
             "kind": {"type": "string", "enum": ["SecretStore", "ClusterSecretStore"]},
-            "name": {"type": "string"}
+            "name": {"type": "string", "maxLength": 253}
           }
         },
-        "accessKeyIdRemoteKey": {"type": "string"},
-        "secretAccessKeyRemoteKey": {"type": "string"},
-        "refreshInterval": {"type": "string", "pattern": "^[0-9]+(s|m|h)$"}
+        "accessKeyIdRemoteKey": {"type": "string", "maxLength": 1024},
+        "secretAccessKeyRemoteKey": {"type": "string", "maxLength": 1024},
+        "refreshInterval": {"type": "string", "pattern": "^[0-9]+(s|m|h)$", "maxLength": 16}
       },
       "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
       "then": {
@@ -94,6 +94,7 @@
     },
     "jobs": {
       "type": "array",
+      "maxItems": 16,
       "items": {
         "type": "object",
         "additionalProperties": false,

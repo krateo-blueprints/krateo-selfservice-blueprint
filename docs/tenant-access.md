@@ -39,7 +39,7 @@ manages in the tenant namespace:
 | cert-manager.io | certificates |
 | gateway.networking.k8s.io | gateways, httproutes |
 | networking.k8s.io | networkpolicies |
-| observability.krateo.io | alerts |
+| observability.krateo.io | alerts, incidents |
 | audit.krateo.io | auditrecords |
 
 - **events** are the core `events` only (not `events.k8s.io`), so a tenant can see why a

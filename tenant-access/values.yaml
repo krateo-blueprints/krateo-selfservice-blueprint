@@ -24,8 +24,11 @@ capability:
       resources: [gateways, httproutes]
     - apiGroups: [networking.k8s.io]
       resources: [networkpolicies]
+    # The tenant's own Alerts (the budget Alert) and the Incidents alert-provider opens for them in the same
+    # namespace, read-only, so the portal's tenant Alerts page lists them and drills down. No write: an Alert's
+    # where/value are SQL run with the platform's credential. No incidentapplies (running a fix is not a tenant right).
     - apiGroups: [observability.krateo.io]
-      resources: [alerts]
+      resources: [alerts, incidents]
     # The audit trail of the tenant's own namespace (the portal's "Recent changes" panel).
     # Namespaced like the rest: the RoleBinding is generated per tenant namespace.
     - apiGroups: [audit.krateo.io]

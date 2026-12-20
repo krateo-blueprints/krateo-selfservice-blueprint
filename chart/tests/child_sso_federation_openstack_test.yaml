@@ -110,3 +110,21 @@ tests:
       childKrateo.ssoFederation.openstack.platformNeutron.readerGroups: [""]
     asserts:
       - failedTemplate: {errorPattern: 'readerGroups must hold non-empty strings'}
+  - it: backchannelLogout is not passed by default or when false
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.keystone.backchannelLogout.enabled: false
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'backchannelLogout|\nkeystone:'}
+  - it: backchannelLogout.enabled passes keystone.backchannelLogout.enabled true as a top-level key
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.keystone.backchannelLogout.enabled: true
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '\nkeystone:\n  backchannelLogout:\n    enabled: true\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'tenantServiceUser|platformNeutron'}
+  - it: a non-boolean backchannelLogout.enabled is rejected by the schema
+    set:
+      childKrateo.ssoFederation.keystone.backchannelLogout.enabled: "yes"
+    asserts:
+      - failedTemplate: {}

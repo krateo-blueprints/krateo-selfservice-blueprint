@@ -4,6 +4,21 @@
 
 ## Unreleased
 
+## 0.2.160
+
+### Added
+
+- **`selfservice`: single sign-out for a tenant with OpenStack SSO federation can be switched on.** `childKrateo.ssoFederation.keystone.backchannelLogout.enabled` (boolean, default `false`) is passed to the child-sso-federation release as `keystone.backchannelLogout.enabled: true`, so signing out of the platform ends the user's Horizon and Keystone sessions. It is passed only when on, so a child that leaves it off renders byte-identical release values. Enabling it changes the identity of every existing federated Keystone user (a new shadow user is created at their next login), and that child's init-helm re-renders once. A non-boolean is rejected by the schema and the render. Needs a federation chart that supports the key (0.1.25 does). Tests: `child_sso_federation_openstack`.
+- **A tenant reads the Incidents alert-provider opens in its own namespace, beside its Alerts.** The `tenant-access` capability rule on `observability.krateo.io` now lists `alerts` and `incidents` (get, list, watch), so a tenant sees an Alert, the Incidents it opened and their analysis in its own namespace only, read-only. `incidentapplies` and `maintenancewindows` stay unreadable and nothing is writable. No value changes; needs the alert-provider CRDs.
+
+### Changed
+
+- **A child with SSO federation on and its portal feature off is refused at render.** child-sso-federation renders Krateo portal kinds (a `Markdown` widget and a basic-auth `User`) that exist only where the portal is installed, so `childKrateo.ssoFederation.enabled` with `childKrateo.features.portal=false` now fails with a message naming both keys. The portal is never switched on for the tenant; set `childKrateo.features.portal=true` or `childKrateo.ssoFederation.enabled=false`.
+
+### Fixed
+
+- **break-glass: the controller can no longer stall or skip silently.** Every kubectl call is bounded by `controller.requestTimeoutSeconds` (default 20; enforced with `timeout`, because kubectl 1.37 with `--request-timeout` ignores the in-cluster configuration); the paths that returned without a word (a failed live read of a grant, an Active grant whose scope is not declared) now log an ERROR naming the grant and the cause; each pass touches a heartbeat file and logs a one-line summary (`pass N: G grants, A active, B bound, E errors`) when it changes and at least every 20 passes; the Deployment has a liveness probe that restarts the pod when no pass or grant has completed for `controller.livenessStaleSeconds` (300). The live test files a view-scope grant on a cluster loaded with CRDs, bindings and an unreachable aggregated API and asserts the binding, the log lines, the probe and a stale-heartbeat control.
+
 ## 0.2.159
 
 ### Added

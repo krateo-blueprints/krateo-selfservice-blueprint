@@ -55,6 +55,11 @@ csrApproverUsers: []
 controller:
   image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
   intervalSeconds: 15
+  # Bound of every kubectl call the controller makes: a call that cannot finish fails, is logged, and the loop goes on.
+  requestTimeoutSeconds: 20
+  # The liveness probe fails when the loop has not completed a pass or a grant for this long (seconds); keep it well above
+  # intervalSeconds plus requestTimeout.
+  livenessStaleSeconds: 300
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}
