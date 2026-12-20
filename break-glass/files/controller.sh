@@ -30,6 +30,11 @@ INTERVAL="${INTERVAL:-15}"
 CRED_NS="${CREDENTIALS_NS:-krateo-pam-credentials}"
 SCOPES_FILE="${SCOPES_FILE:-/config/scopes.json}"
 G=grants.breakglass.krateo.io
+# Fully qualified resource names: a CRD with a kind, plural, short name or category that shadows a built-in cannot redirect a read, a create or a delete.
+CRB=clusterrolebindings.rbac.authorization.k8s.io
+RB=rolebindings.rbac.authorization.k8s.io
+declare -A SEEN   # last state logged per grant: every branch logs on a state change
+note() { [ "${SEEN[$1]:-}" = "$2" ] || { SEEN[$1]="$2"; log "grant $1: $2"; }; }   # note <grant> <state>
 LBL=breakglass.krateo.io/grant
 LBLUID=breakglass.krateo.io/grant-uid
 GROUP_PREFIX="${GROUP_PREFIX:?GROUP_PREFIX is required (the chart value certGroupPrefix)}"
@@ -47,9 +52,9 @@ scope_of() { jq -c --arg n "$1" '.[]|select(.name==$n)' "$SCOPES_FILE"; }
 binding_target() {
   local sc="$1"
   if [ "$(jq -r 'has("clusterRole")' <<<"$sc")" = true ]; then
-    echo "clusterrolebinding - ClusterRole $(jq -r .clusterRole <<<"$sc")"
+    echo "$CRB - ClusterRole $(jq -r .clusterRole <<<"$sc")"
   else
-    echo "rolebinding $(jq -r .role.namespace <<<"$sc") Role $(jq -r .role.name <<<"$sc")"
+    echo "$RB $(jq -r .role.namespace <<<"$sc") Role $(jq -r .role.name <<<"$sc")"
   fi
 }
 kget() { # kget <kind> <ns|-> <name>
@@ -78,7 +83,7 @@ ensure_binding() {
   done
   want=$(jq -n --arg g "$g" --arg uid "$uid" --arg grp "$grp" --arg kind "$kind" --arg ns "$ns" --arg name "$name" --arg rk "$rk" --arg rn "$rn" --arg lbl "$LBL" --arg lbluid "$LBLUID" '
     {apiVersion:"rbac.authorization.k8s.io/v1",
-     kind:(if $kind=="clusterrolebinding" then "ClusterRoleBinding" else "RoleBinding" end),
+     kind:(if ($kind|startswith("clusterrolebindings")) then "ClusterRoleBinding" else "RoleBinding" end),
      metadata:({name:$name, labels:{($lbl):$g, ($lbluid):$uid},
                 ownerReferences:[{apiVersion:"breakglass.krateo.io/v1alpha1",kind:"Grant",name:$g,uid:$uid}]}
                + (if $ns=="-" then {} else {namespace:$ns} end)),
@@ -90,7 +95,7 @@ ensure_binding() {
     if [ "$(jq -r --arg l "$LBL" '.metadata.labels[$l] // ""' <<<"$live")" != "$g" ]; then
       log "ERROR $kind $name exists and is not this grant's: left alone"; return 1
     fi
-    if jq -e --argjson w "$want" '(.subjects == $w.subjects) and (.roleRef == $w.roleRef)' <<<"$live" >/dev/null; then return 0; fi
+    if jq -e --argjson w "$want" '(.subjects == $w.subjects) and (.roleRef == $w.roleRef)' <<<"$live" >/dev/null; then note "$g" "binding $name present"; return 0; fi
     log "binding $name differs from the grant's: replacing it"
     kdel "$kind" "$ns" "$name" >/dev/null || return 1
   elif grep -q NotFound "$err"; then rm -f "$err"
@@ -110,7 +115,7 @@ teardown() {
       done
     else log "ERROR listing $kind for grant $g"; rc=1; fi
   else log "ERROR grant $g names a scope that is no longer declared: its binding cannot be located"; rc=1; fi
-  out=$(kubectl -n "$CRED_NS" delete secret "pam-$g" --ignore-not-found 2>&1) || { log "ERROR deleting Secret pam-$g: $(head -c 200 <<<"$out")"; rc=1; }
+  out=$(kubectl -n "$CRED_NS" delete secrets "pam-$g" --ignore-not-found 2>&1) || { log "ERROR deleting Secret pam-$g: $(head -c 200 <<<"$out")"; rc=1; }
   case "$out" in *deleted*) log "grant $g: $out";; esac
   return $rc
 }
@@ -128,7 +133,7 @@ sweep_orphans() {
         | .items[] | select($m[.metadata.labels[$l]] != (.metadata.labels[$u] // "-")) | .metadata.name' <<<"$items"); do
       log "orphan $kind $b: its grant is gone or has another uid, deleting"; kdel "$kind" "$ns" "$b" >/dev/null
     done
-  done < <(jq -r '[.[]|if has("clusterRole") then "clusterrolebinding -" else "rolebinding \(.role.namespace)" end]|unique[]' "$SCOPES_FILE")
+  done < <(jq -r --arg crb "$CRB" --arg rb "$RB" '[.[]|if has("clusterRole") then "\($crb) -" else "\($rb) \(.role.namespace)" end]|unique[]' "$SCOPES_FILE")
 }
 
 patch_status() { # patch_status <grant> <resourceVersion> <status json>
@@ -139,12 +144,13 @@ reconcile() {
   local g="$1" live phase uid rv scope sc dur d exp
   local rerr; rerr=$(mktemp) || { log "ERROR grant $g: mktemp failed"; PH_ERR=$((PH_ERR+1)); return 0; }
   if ! live=$(kubectl get "$G" "$g" -o json 2>"$rerr"); then   # live read
-    grep -q NotFound "$rerr" || { log "ERROR grant $g: live read failed: $(head -c 200 "$rerr")"; PH_ERR=$((PH_ERR+1)); }   # NotFound: gone since the list
+    if grep -q NotFound "$rerr"; then note "$g" "gone since the list"; else log "ERROR grant $g: live read failed: $(head -c 200 "$rerr")"; PH_ERR=$((PH_ERR+1)); fi
     rm -f "$rerr"; return 0
   fi
   rm -f "$rerr"
   phase=$(jq -r '.status.phase // ""' <<<"$live"); uid=$(jq -r .metadata.uid <<<"$live"); rv=$(jq -r .metadata.resourceVersion <<<"$live")
   scope=$(jq -r .spec.scope <<<"$live"); sc=$(scope_of "$scope")
+  case "$phase" in Active) ;; *) note "$g" "phase '${phase:-none}'";; esac   # a state change is logged; Active has its own lines
   case "$phase" in
     "") patch_status "$g" "$rv" '{"phase":"Requested"}' && log "grant $g: Requested" ;;
     Approved)
@@ -155,7 +161,8 @@ reconcile() {
         && log "grant $g: Active until $(iso "$exp") (approved by $(jq -r '.status.approvedBy' <<<"$live"))" ;;
     Active)
       exp=$(toepoch "$(jq -r '.status.expiresAt // ""' <<<"$live")")
-      if [ -z "$exp" ] || [ "$(now)" -ge "$exp" ]; then
+      if [ -z "$exp" ]; then log "ERROR grant $g: expiresAt '$(jq -r '.status.expiresAt // ""' <<<"$live")' is missing or not an RFC 3339 time; left Active, not torn down"; PH_ERR=$((PH_ERR+1))
+      elif [ "$(now)" -ge "$exp" ]; then
         if teardown "$g" "$sc"; then patch_status "$g" "$rv" '{"phase":"Expired"}' && log "grant $g: Expired, binding and Secret removed"; fi
       else
         PH_ACTIVE=$((PH_ACTIVE+1))
@@ -164,6 +171,8 @@ reconcile() {
         else PH_ERR=$((PH_ERR+1)); fi
       fi ;;
     Revoked|Denied|Expired) teardown "$g" "$sc" || true ;;
+    Requested) ;;   # waiting for an approver
+    *) log "ERROR grant $g: unknown phase '$phase', nothing done"; PH_ERR=$((PH_ERR+1)) ;;
   esac
 }
 

@@ -90,3 +90,13 @@ tests:
       # planted control: the old silent forms
       - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: '\[ -n "\$sc" \] && ensure_binding'}
       - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'json 2>/dev/null\) \|\| return 0'}
+
+  - it: resources are fully qualified and every branch is accounted for
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'CRB=clusterrolebindings.rbac.authorization.k8s.io'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'unknown phase'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'not an RFC 3339 time; left Active, not torn down'}
+      # planted control: the short, shadowable names
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'echo "clusterrolebinding -'}
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'delete secret '}

@@ -467,6 +467,11 @@ subjects: [{kind: Group, name: load-$i, apiGroup: rbac.authorization.k8s.io}]
 Y
 done; cat <<'Y'
 ---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: clusterrolebindings.shadow.example.io}
+spec: {group: shadow.example.io, scope: Cluster, names: {plural: clusterrolebindings, singular: clusterrolebinding, kind: ClusterRoleBinding, shortNames: [crb], categories: [all]}, versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]}
+---
 apiVersion: v1
 kind: Service
 metadata: {name: blackhole, namespace: default}
@@ -477,7 +482,7 @@ kind: APIService
 metadata: {name: v1.blackhole.example.io}
 spec: {group: blackhole.example.io, version: v1, groupPriorityMinimum: 100, versionPriority: 10, insecureSkipTLSVerify: true, service: {name: blackhole, namespace: default, port: 443}}
 Y
-} | ROOT apply -f - >/dev/null 2>&1 && pass "the cluster is loaded (150 CRDs, 150 bindings, an unreachable aggregated API)" || fail "could not load the cluster"
+} | ROOT apply -f - >/dev/null 2>&1 && pass "the cluster is loaded (150 CRDs, 150 bindings, a CRD shadowing clusterrolebindings, an unreachable aggregated API)" || fail "could not load the cluster"
 G12=g12
 A create -f <(grant_yaml $G12 admin-a view 3m) >/dev/null 2>&1 || fail "could not file $G12"
 B patch grants $G12 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G12"
