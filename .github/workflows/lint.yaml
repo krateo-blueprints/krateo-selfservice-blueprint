@@ -425,6 +425,11 @@ jobs:
       - name: break-glass filter tests
         run: bash break-glass/tests/filters.sh
 
+      # Authoritative. break-glass's controller reconcile against canned Grant JSON and a fake kubectl: the branch taken and the decision
+      # line for an expired, an active, an unparsable, a fractional-seconds and a +00:00 expiresAt, each phase, and a refused patch.
+      - name: break-glass reconcile tests
+        run: bash break-glass/tests/reconcile.sh
+
       # Authoritative. restore-check's orchestrator script, as rendered into its ConfigMap, against a fake kubectl: one kubectl call site
       # pinned to the scratch namespace, the sweeper's selection, the refusal of a scratch Cluster that would archive, the success, RPO and
       # failure lines, and the live comparison's password kept out of every argument. Each refusal has its passing twin.
