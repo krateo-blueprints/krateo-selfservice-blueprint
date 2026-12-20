@@ -19,7 +19,7 @@ Curated history; release notes live in GitHub Releases.
 
 - The child installer moves 0.3.861 -> 0.3.902 (`childKrateo.installer.version`), for oasgen-provider 1.17.0: child-sso-federation 0.1.25 declares its Keystone objects as oasgen-generated resources and needs
   oasgen-provider >= 1.17.0 in the child. 0.3.902 pins oasgen-provider, oasgen-provider-crd and controller-render-service at 1.17.0 (0.3.861: 1.11.0) and its chart default is `features.oasgenProvider: true`. This chart
-  also sets that feature explicitly and values-owned. Measured on the two `files/component-pins.yaml` (read at each tag): 57 pins move, 2 are added (otel-collector-export, plugin-barman-cloud), none removed
+  also sets that feature explicitly and values-owned. Measured on the two `files/component-pins.yaml` (read at each tag): 57 pins move (external-secrets 2.14.0 -> 2.15.0 among them: `childKrateo.operators.eso` follows it), 2 are added (otel-collector-export, plugin-barman-cloud), none removed
   (118 -> 120 components).
 
 ## 2026-12-17 — child installer 0.3.861

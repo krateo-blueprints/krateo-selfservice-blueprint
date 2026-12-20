@@ -340,7 +340,7 @@ childKrateo:
     # which child-sso-federation 0.1.25 needs, and its chart default is features.oasgenProvider: true. Measured on the two
     # files/component-pins.yaml (read at each tag): 57 pins move (among them authn 0.70.0 -> 0.76.0, keycloak and keycloak-operator
     # 0.5.3 -> 0.11.0, keycloak-config-kog 0.21.1 -> 0.26.0, alert-provider 0.2.95 -> 0.2.101, frontend 1.8.221 -> 1.8.224, the portal
-    # line 1.8.306 -> 1.8.308), 2 are added (otel-collector-export, plugin-barman-cloud) and none removed (118 -> 120 components).
+    # line 1.8.306 -> 1.8.308, external-secrets 2.14.0 -> 2.15.0, which `operators.eso` below follows), 2 are added (otel-collector-export, plugin-barman-cloud) and none removed (118 -> 120 components).
     #
     # Bumped 0.3.858 -> 0.3.861 (the parent installer tag, which children follow; it had rolled on the demo parent before this bump merged,
     # as this profile's rule requires). 6 pins move, none added or removed: frontend, frontend-crd and builder-gate 1.8.220 -> 1.8.221
@@ -689,7 +689,7 @@ childKrateo:
     eso:
       name: external-secrets
       repo: oci://ghcr.io/external-secrets/charts
-      version: "2.14.0"
+      version: "2.15.0"
     # Keycloak Operator (k8s.keycloak.org/v2alpha1), watching krateo-system.
     #
     # INSTALL-METHOD DECISION (DESIGN-A "note your choice"): upstream ships NO

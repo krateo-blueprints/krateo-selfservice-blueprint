@@ -638,7 +638,7 @@ has no password anywhere in the rendered output (every document of every templat
               - chart:
                   name: external-secrets
                   repo: oci://ghcr.io/external-secrets/charts
-                  version: 2.14.0
+                  version: 2.15.0
                 release:
                   name: external-secrets
                   namespace: krateo-system

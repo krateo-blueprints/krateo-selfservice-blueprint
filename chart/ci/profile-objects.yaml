@@ -303,7 +303,7 @@ spec:
       eso:
         name: external-secrets
         repo: oci://ghcr.io/external-secrets/charts
-        version: 2.14.0
+        version: 2.15.0
       keycloak:
         name: keycloak-operator
         repo: oci://ghcr.io/krateo-blueprints/charts
