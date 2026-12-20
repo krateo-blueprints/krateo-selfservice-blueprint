@@ -1,6 +1,5 @@
 # The service desk's optional conversation and reply kinds (childKrateo.serviceDesk.conversation / .reply, zendesk-kog
-# >= 0.4.0) and the one-shot verification Job (verifyRequest.id). All OFF by default: the desk-on render of
-# child_service_desk_test.yaml is byte-identical to before, and the Job renders only while the id is set. The chart
+# >= 0.4.0) and the one-shot verification Job (verifyRequest.id). All three kinds are set to false at suite level here (the chart default is true), and the Job renders only while the id is set. The chart
 # creates no Secret and the Job mounts none.
 suite: child service desk conversation, reply and verification Job
 templates:
@@ -14,6 +13,11 @@ set:
   childAdmin.password: not-a-credential
   childKrateo.serviceDesk.enabled: true
   childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+  # The kinds default to true; this suite proves each one in isolation, so it starts from all three off.
+  # child_service_desk_kinds_default_test.yaml covers the defaults.
+  childKrateo.serviceDesk.conversation: false
+  childKrateo.serviceDesk.reply: false
+  childKrateo.serviceDesk.history: false
 tests:
   - it: "desk on, kinds off: no conversation or reply key and no Job"
     documentSelector: {path: kind, value: Vcluster}

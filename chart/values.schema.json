@@ -346,21 +346,21 @@
             },
             "conversation": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "title": "Read a request's conversation",
-              "description": "Default false. On (with enabled), the child installer gets zendesk-kog restDefinitions.conversation.enabled and the organisation gets a ZendeskRequestConversationConfiguration and the matching rules for requesterGroups. Needs a child installer that pins zendesk-kog 0.4.0 or later."
+              "description": "Default true. On (with enabled), the child installer gets zendesk-kog restDefinitions.conversation.enabled and the organisation gets a ZendeskRequestConversationConfiguration and the matching rules for requesterGroups. Needs a child installer that pins zendesk-kog 0.4.0 or later."
             },
             "reply": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "title": "Reply to a request",
-              "description": "Default false. On (with enabled), the child installer gets zendesk-kog restDefinitions.reply.enabled and the organisation gets a ZendeskRequestReplyConfiguration and the matching rules for requesterGroups. Needs a child installer that pins zendesk-kog 0.4.0 or later."
+              "description": "Default true. On (with enabled), the child installer gets zendesk-kog restDefinitions.reply.enabled and the organisation gets a ZendeskRequestReplyConfiguration and the matching rules for requesterGroups. Needs a child installer that pins zendesk-kog 0.4.0 or later."
             },
             "history": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "title": "Read a request's status and timestamps",
-              "description": "Default false. On (with enabled), the child installer gets zendesk-kog restDefinitions.history.enabled and the organisation gets a ZendeskRequestHistoryConfiguration and the matching read rules for requesterGroups. Read-only: nothing is written to the ticketing system. Needs a child installer release that pins both zendesk-kog and zendesk-organisations at 0.5.0 or later. The chart refuses the option at render when childKrateo.installer.version is older than that release, because the organisation chart would refuse the key and the child's install would fail."
+              "description": "Default true. On (with enabled), the child installer gets zendesk-kog restDefinitions.history.enabled and the organisation gets a ZendeskRequestHistoryConfiguration and the matching read rules for requesterGroups. Read-only: nothing is written to the ticketing system. Needs a child installer release that pins both zendesk-kog and zendesk-organisations at 0.5.0 or later. The chart refuses the option at render when childKrateo.installer.version is older than that release, because the organisation chart would refuse the key and the child's install would fail."
             },
             "verifyRequest": {
               "type": "object",

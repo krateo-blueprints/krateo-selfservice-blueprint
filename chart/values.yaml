@@ -197,20 +197,21 @@ childKrateo:
     tokenRotation: true
     # Empty = the child's built-in `admins` group, plus the parent-SSO group when parent SSO is on.
     requesterGroups: []
-    # Read a request's conversation and reply to it (zendesk-kog >= 0.4.0, docs/service-desk.md). Both OFF by
-    # default and then nothing they add renders. They act as the same end user, with the same token Secret, and
-    # reach the child's requesterGroups through the organisation's existing Role. Turning either on needs a child
-    # installer that pins zendesk-kog >= 0.4.0 and declares the keys. Only with enabled true.
+    # Read a request's conversation and reply to it (zendesk-kog >= 0.4.0, docs/service-desk.md). Both ON by
+    # default, so a desk lets the tenant read a request's thread and answer it; they render only with enabled true.
+    # They act as the same end user, with the same token Secret, and reach the child's requesterGroups through the
+    # organisation's existing Role. Set false to keep the desk to filing requests. Both need a child installer that pins
+    # zendesk-kog >= 0.4.0 and declares the keys (the default installer does).
     # TENANT-CHOOSABLE: conversation, reply. verifyRequest is for a platform administrator.
-    conversation: false
-    reply: false
+    conversation: true
+    reply: true
     # Read a request's status and timestamps (kind ZendeskRequestHistory, zendesk-kog >= 0.5.0, docs/service-desk.md):
-    # read-only, same end user and token Secret, same Role path. OFF by default. Needs a child installer release that
+    # read-only, same end user and token Secret, same Role path. ON by default. Needs a child installer release that
     # PINS zendesk-kog and zendesk-organisations >= 0.5.0: on an older one zendesk-organisations refuses `history` and
     # the child's install would fail, so the chart refuses the option at render when childKrateo.installer.version is
     # older than that release.
     # Only with enabled true. TENANT-CHOOSABLE.
-    history: false
+    history: true
     # One-shot verification Job in the child (docs/service-desk.md): set to the id of an existing Zendesk request
     # (its ZendeskRequest status.id) to render it. Needs enabled, conversation and reply. Empty = no Job.
     verifyRequest:
