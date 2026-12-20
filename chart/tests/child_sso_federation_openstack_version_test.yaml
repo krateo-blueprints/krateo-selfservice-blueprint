@@ -87,20 +87,20 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'adoptExisting'}
-  - it: adoptExisting false is the same as unset
+  - it: adoptExisting false in the profile is the same as unset
     documentSelector: {path: kind, value: Vcluster}
-    set:
+    profile:
       childKrateo.ssoFederation.openstack.adoptExisting: false
     asserts:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'adoptExisting'}
-  - it: adoptExisting true is passed to the federation release under openstack
+  - it: adoptExisting true in the profile is passed to the federation release under openstack
     documentSelector: {path: kind, value: Vcluster}
-    set:
+    profile:
       childKrateo.ssoFederation.openstack.adoptExisting: true
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n  adoptExisting: true\n'}
-  - it: adoptExisting must be a boolean
+  - it: a tenant cannot set adoptExisting, the composition schema refuses it
     set:
-      childKrateo.ssoFederation.openstack.adoptExisting: "yes"
+      childKrateo.ssoFederation.openstack.adoptExisting: true
     asserts:
-      - failedTemplate: {}
+      - failedTemplate: {errorPattern: 'adoptExisting'}

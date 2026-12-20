@@ -55,7 +55,7 @@ global:
 # Who may set what in a SelfserviceKrateo CR (values.schema.json types every key below and
 # closes every object):
 #   - PLATFORM-WIDE (not in this file or in the schema): releaseName, namespace, installer, openstack, authBasic,
-#     operators, exposure, nodes, ssoFederation.{chart,identityChart,keystoneImage}, agents.registryPull.{repo,username},
+#     operators, exposure, nodes, ssoFederation.{chart,identityChart,keystoneImage,openstack.adoptExisting}, agents.registryPull.{repo,username},
 #     agents.kagentSettle.image, serviceDesk.platform, telemetryGateway, blueprintRollout, platformStatus, gatedActions,
 #     snowplow, coreProvider (and, at the top level, vcluster, nameOverride, logShipper, etcdSnapshots). They are the
 #     spec of the ChildPlatformProfile `default`; change them there.
@@ -65,7 +65,7 @@ global:
 #     key, else the default below (selfservice-krateo.applyPlatform).
 #   - TENANT-CHOOSABLE: features.*, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled,
 #     ssoFederation.enabled, ssoFederation.username, ssoFederation.adminGroup, ssoFederation.openstackProject,
-#     ssoFederation.openstack.{adoptExisting,tenantServiceUser.enabled,platformNeutron.{enabled,networksNamespace,readerGroups}},
+#     ssoFederation.openstack.{tenantServiceUser.enabled,platformNeutron.{enabled,networksNamespace,readerGroups}},
 #     ssoFederation.keystone.backchannelLogout.enabled.
 childKrateo:
   # SLIM CHILD PROFILE (overridable per-install) — a child self-service Krateo
@@ -265,9 +265,6 @@ childKrateo:
     openstackProject: ""
     # child-sso-federation OpenStack features, both off. Passed to the federation release only when on.
     openstack:
-      # Migration only. Set true for the one upgrade of an existing federated child whose Openstack object an older federation job
-      # created (no krateo.io/created-by label), then remove it: the job labels that object and changes nothing else.
-      adoptExisting: false
       # A member-only Keystone service user for the tenant project (password minted in the child, Secret
       # tenant-openstack-clouds).
       tenantServiceUser:

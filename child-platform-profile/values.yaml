@@ -657,6 +657,12 @@ childKrateo:
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
+    # Migration only (child-sso-federation >= 0.1.26). Set true in the upgrade that moves existing federated children whose Openstack
+    # object an older federation job created (it has no krateo.io/created-by label), then remove it: the job labels that object and
+    # changes nothing else. An object with another creator's label is never adopted. Operator-only, so a tenant cannot switch the
+    # ownership check off. Passed to the federation release only when true.
+    openstack:
+      adoptExisting: false
     # The identity chart, installed as its OWN init-helm entry AFTER child-sso-federation.
     # It cannot ship inside that release: its KeycloakUser CRD is produced by
     # keycloak-config-kog, which that release registers, and Helm validates every manifest
