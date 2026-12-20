@@ -34,8 +34,14 @@ cleanup() {
   rc=$?
   [ -n "${pf:-}" ] && kill "$pf" >/dev/null 2>&1 || true
   if [ "$rc" -ne 0 ] && [ -s "$kc" ]; then
-    echo "== state at failure"; K -n "$ns" get pods,cluster.postgresql.cnpg.io,keycloaks.k8s.keycloak.org,jobs,pvc 2>&1 | head -40
-    K -n "$ns" logs job/"$(K -n "$ns" get job -o name 2>/dev/null | head -1 | cut -d/ -f2)" --tail=40 2>&1 | tail -40 || true
+    echo "== state at failure"
+    K -n "$ns" get pods,cluster.postgresql.cnpg.io,jobs,pvc 2>&1 | head -40 || true
+    echo "-- Keycloak CR status"; K -n "$ns" get keycloaks.k8s.keycloak.org keycloak -o jsonpath='{.status}' 2>&1 | head -c 3000; echo
+    echo "-- Cluster status"; K -n "$ns" get cluster.postgresql.cnpg.io "$db" -o jsonpath='{.status.phase} {.status.phaseReason} image={.status.image}' 2>&1; echo
+    echo "-- keycloak-0"; K -n "$ns" describe pod keycloak-0 2>&1 | tail -25; K -n "$ns" logs keycloak-0 --tail=40 2>&1 | tail -40
+    echo "-- operators"; for d in $(K -n "$ns" get deploy -o name 2>/dev/null); do echo "$d"; K -n "$ns" logs "$d" --tail=15 2>&1 | tail -15; done
+    echo "-- events"; K -n "$ns" get events --sort-by=.lastTimestamp 2>&1 | tail -25
+    for j in $(K -n "$ns" get job -o name 2>/dev/null); do echo "-- $j"; K -n "$ns" logs "$j" --tail=40 2>&1 | tail -40; done
   fi
   kind delete cluster --name "$cluster" --kubeconfig "$kc" >/dev/null 2>&1 || true; rm -rf "$work"
 }
