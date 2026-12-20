@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+## 0.2.158
+
+### Changed
+
+- **Every Alert these charts render is accounted for against maintenance windows, and the choice is tested and documented.** `docs/alerts-maintenance.md` lists each Alert with its interval, its `spec.maintenancePolicy` and why. The two per-tenant LLM Alerts (`llm-budget-*`, `llm-unpriced-*`, interval 1d) already carry `Ignore`, because a scale-down cannot cause a spending or metering condition; the etcd snapshot Alert and the `backup-copy-*` Alerts (absence and failure of work that does not run while the platform is down) keep the default `Suppress`, and tests now assert that. The field needs the alert-provider CRDs `alert-provider-crds` 0.2.98 or later. No interval or rendered Alert changes.
+- **`selfservice`: child-sso-federation 0.1.23 -> 0.1.25 (federation and identity charts).** 0.1.25 declares the Keystone federation objects (domain, project, identity provider, mapping, protocol) as resources of the keystone KOG instead of creating them from a Job over the Keystone REST API, so a recreated Keystone or an upgraded child converges to the same objects. It requires keystone KOG 0.4.4 (the federation chart pins it; the domain and project kinds gain a `findby`) and oasgen-provider 1.17.0 or later running in the child (this chart does not install or pin oasgen-provider). Its platform neutron instance reads the Keystone admin Secret and the tenant neutron instance gains the tag kinds, scoped to one namespace. The child's composition API versions (Openstack v0-3-76, keystone KOG v0-4-4, neutron KOG v0-3-0) come from the chart; the values this chart passes are unchanged. Known limit: a create answered with a 5xx before it reaches Keystone is held with `CreateOutcomeUnknown` and not retried (oasgen-provider issue 901). The child installer's `features.oasgenProvider` is now set to `true` and listed in `valuesOwnedFeatures`, so an existing child's Installer CR receives it on the next upgrade and not only a fresh install; no `componentValues.oasgen-provider` is set, so the chart's default projected-token volume stays. The child installer moves 0.3.861 -> 0.3.902 (`childKrateo.installer.version`): it pins oasgen-provider 1.17.0 (0.3.861: 1.11.0), which the federation chart needs. 57 pins move (external-secrets 2.14.0 -> 2.15.0 among them, which `childKrateo.operators.eso` follows) and 2 are added (otel-collector-export, plugin-barman-cloud); rolling this selfservice upgrades every existing child's installer, and each child's control plane restarts once.
+
 ## 0.2.157
 
 ### Added
