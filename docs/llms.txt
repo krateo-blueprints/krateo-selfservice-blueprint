@@ -9,6 +9,7 @@ docs/etcd-backup.md: nightly snapshots of an etcd child's disk, and restoring on
 docs/alerts-maintenance.md: every Alert the charts render, its maintenancePolicy, and the alert-provider-crds version it needs
 docs/backup-copy.md: the backup-copy chart, a write-once S3 to S3 copier (barman and plain layouts): guarantees, SHA-256 checksum, the krateo.backup.copy result line, Alerts, limits
 docs/child-substrate-upgrade.md: where a child's vcluster, Kubernetes, etcd and CoreDNS are pinned, and the upgrade order
+docs/child-keycloak-one-source.md: one source for a child's Keycloak (the installer's keycloak feature): current and target topology, the handover of an existing child, CloudNativePG 1.26 to 1.30, Keycloak 26.6.3 to 26.8.3, rollback, open questions
 docs/configuration.md: the whole surface — form fields, vcluster substrate, child installer + catalog blueprints, per-tenant ingress, SSO federation, prereq operators
 docs/api.md: the SelfServiceKrateo CRD (from values.schema.json), the CompositionDefinition, the Vcluster CR the chart emits, the per-tenant edge resources
 docs/examples.md: index of the runnable examples
