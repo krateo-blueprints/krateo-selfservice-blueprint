@@ -291,7 +291,8 @@ check "result ok, 6 restored, 2 manifests, no expired lock" "$(f ok result)/$(f 
 RV=$(RC ls -r --versions --json dst/restored 2>/dev/null)
 check "the restored bucket holds 4 versions of a.bin and one each of dir/b.bin and gone.bin" "$(jq -r '[.items[] | select(.is_delete_marker // false | not) | .key] | sort | group_by(.) | map("\(.[0]) \(length)") | join(",")' <<<"$RV")" "a.bin 4,dir/b.bin 1,gone.bin 1"
 check "the latest a.bin is the newest version's content" "$(RC cat dst/restored/a.bin)" "fourth version of a"
-check "the versions of a.bin have the sources' content, oldest first" "$(jq -r '[.items[] | select(.key=="a.bin" and (.is_delete_marker // false | not))] | sort_by(.last_modified) | .[].version_id' <<<"$RV" | while read -r v; do RCN object show --version-id "$v" dst/restored/a.bin 2>/dev/null | head -c 14; echo; done | tr '\n' '|')" "first version |second version|third|fourth version|"
+# the store lists newest first; last_modified has a one-second resolution and the restore writes faster than that, so it cannot order them
+check "the versions of a.bin have the sources' content, oldest first" "$(jq -r '[.items[] | select(.key=="a.bin" and (.is_delete_marker // false | not))] | reverse | .[].version_id' <<<"$RV" | while read -r v; do RCN object show --version-id "$v" dst/restored/a.bin 2>/dev/null | head -c 14; echo; done | tr '\n' '|')" "first version |second version|third|fourth version|"
 # each restored version is locked: the store refuses to delete it
 locked=0; total=0
 for v in $(jq -r '.items[] | select(.is_delete_marker // false | not) | .version_id' <<<"$RV"); do
