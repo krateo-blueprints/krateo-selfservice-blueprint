@@ -65,7 +65,7 @@ global:
 #     key, else the default below (selfservice-krateo.applyPlatform).
 #   - TENANT-CHOOSABLE: features.*, vertexAI.enabled, agents.enabled, agents.kagentSettle.enabled,
 #     ssoFederation.enabled, ssoFederation.username, ssoFederation.adminGroup, ssoFederation.openstackProject,
-#     ssoFederation.openstack.{tenantServiceUser.enabled,platformNeutron.{enabled,networksNamespace,readerGroups}},
+#     ssoFederation.openstack.{adoptExisting,tenantServiceUser.enabled,platformNeutron.{enabled,networksNamespace,readerGroups}},
 #     ssoFederation.keystone.backchannelLogout.enabled.
 childKrateo:
   # SLIM CHILD PROFILE (overridable per-install) — a child self-service Krateo
@@ -265,6 +265,9 @@ childKrateo:
     openstackProject: ""
     # child-sso-federation OpenStack features, both off. Passed to the federation release only when on.
     openstack:
+      # Migration only. Set true for the one upgrade of an existing federated child whose Openstack object an older federation job
+      # created (no krateo.io/created-by label), then remove it: the job labels that object and changes nothing else.
+      adoptExisting: false
       # A member-only Keystone service user for the tenant project (password minted in the child, Secret
       # tenant-openstack-clouds).
       tenantServiceUser:

@@ -692,6 +692,14 @@ openstack:
 {{-   $osf := $ck.ssoFederation.openstack | default dict -}}
 {{-   $tsu := $osf.tenantServiceUser | default dict -}}
 {{-   $pn := $osf.platformNeutron | default dict -}}
+{{/*  adoptExisting (child-sso-federation >= 0.1.26): migration only, passed when true. The federation job then labels an Openstack object an
+      older job created, and changes nothing else. */}}
+{{-   if not (kindIs "bool" ($osf.adoptExisting | default false)) -}}
+{{-     fail "childKrateo.ssoFederation.openstack.adoptExisting must be a boolean" -}}
+{{-   end -}}
+{{-   if $osf.adoptExisting -}}
+{{-     $ssoValues = printf "%s  adoptExisting: true\n" $ssoValues -}}
+{{-   end -}}
 {{-   if not (kindIs "bool" ($tsu.enabled | default false)) -}}
 {{-     fail "childKrateo.ssoFederation.openstack.tenantServiceUser.enabled must be a boolean" -}}
 {{-   end -}}

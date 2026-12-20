@@ -83,3 +83,24 @@ tests:
       childKrateo.ssoFederation.chart.version: "0.1.22"
     asserts:
       - notFailedTemplate: {}
+  - it: adoptExisting is not passed by default
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'adoptExisting'}
+  - it: adoptExisting false is the same as unset
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.openstack.adoptExisting: false
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'adoptExisting'}
+  - it: adoptExisting true is passed to the federation release under openstack
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.openstack.adoptExisting: true
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n  adoptExisting: true\n'}
+  - it: adoptExisting must be a boolean
+    set:
+      childKrateo.ssoFederation.openstack.adoptExisting: "yes"
+    asserts:
+      - failedTemplate: {}
