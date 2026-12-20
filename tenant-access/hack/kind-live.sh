@@ -72,6 +72,54 @@ check "tenant A cannot list events cluster-wide"            "$(can list events -
 check "tenant A cannot create events"                       "$(can create events -n tenant-a --as tenant-a)" no
 check "tenant A cannot list events.k8s.io events"           "$(can list events.events.k8s.io -n tenant-a --as tenant-a)" no
 
+# Alerts and Incidents: fixture CRDs stand in for alert-provider's and incident-provider's (same group, kinds and scope), so the
+# reads below are real API calls and the RBAC decision is the API server's.
+crd() { # plural kind scope
+  K apply -f - >/dev/null <<Y
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: $1.observability.krateo.io}
+spec:
+  group: observability.krateo.io
+  scope: $3
+  names: {plural: $1, singular: $1, kind: $2, listKind: ${2}List}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+Y
+}
+crd alerts Alert Namespaced; crd incidents Incident Namespaced; crd incidentapplies IncidentApply Namespaced; crd maintenancewindows MaintenanceWindow Cluster
+for _ in $(seq 1 30); do K get alerts.observability.krateo.io -A >/dev/null 2>&1 && K get incidents.observability.krateo.io -A >/dev/null 2>&1 && break; sleep 1; done
+for t in tenant-a tenant-b; do
+  for kd in Alert Incident; do
+    K apply -f - >/dev/null <<Y
+apiVersion: observability.krateo.io/v1alpha1
+kind: $kd
+metadata: {name: $t-$(echo $kd | tr A-Z a-z), namespace: $t}
+spec: {where: "SECRET-SQL-$t"}
+Y
+  done
+done
+for r in alerts incidents; do
+  for v in get list watch; do
+    check "tenant A may $v $r in its own namespace"          "$(can $v $r.observability.krateo.io -n tenant-a --as tenant-a)" yes
+    check "tenant A may NOT $v $r in tenant B's namespace"   "$(can $v $r.observability.krateo.io -n tenant-b --as tenant-a)" no
+  done
+  check "tenant A may NOT list $r cluster-wide"              "$(can list $r.observability.krateo.io -A --as tenant-a)" no
+  for v in create update patch delete deletecollection; do
+    check "tenant A may NOT $v $r in its own namespace"      "$(can $v $r.observability.krateo.io -n tenant-a --as tenant-a)" no
+  done
+done
+for v in get list create; do check "tenant A may NOT $v incidentapplies in its namespace" "$(can $v incidentapplies.observability.krateo.io -n tenant-a --as tenant-a)" no; done
+check "tenant A may NOT list maintenancewindows"            "$(K auth can-i list maintenancewindows.observability.krateo.io --as tenant-a 2>/dev/null || true)" no
+# the real calls, as the tenant: its own rows only, never the other tenant's
+check "tenant A's alert list is its own alert"   "$(K get alerts.observability.krateo.io -n tenant-a --as tenant-a -o name)" "alert.observability.krateo.io/tenant-a-alert"
+check "tenant A's incident list is its own"      "$(K get incidents.observability.krateo.io -n tenant-a --as tenant-a -o name)" "incident.observability.krateo.io/tenant-a-incident"
+if K get alerts.observability.krateo.io -n tenant-b --as tenant-a >/dev/null 2>&1; then fail "tenant A listed tenant B's alerts"; else echo "ok   tenant A's list of tenant B's alerts is refused"; fi
+if K get incidents.observability.krateo.io tenant-b-incident -n tenant-b --as tenant-a >/dev/null 2>&1; then fail "tenant A read tenant B's incident"; else echo "ok   tenant A's read of tenant B's incident is refused"; fi
+
 # the real list call, as the tenant, returns the pod
 check "tenant A's list call returns its pod" "$(K get pods -n tenant-a --as tenant-a -o name)" "pod/probe"
 # no cluster-scoped binding exists for a tenant

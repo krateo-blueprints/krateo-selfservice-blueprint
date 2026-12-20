@@ -1,0 +1,2 @@
+### Added
+- **A tenant reads the Incidents alert-provider opens in its own namespace, beside its Alerts.** The `tenant-access` capability rule on `observability.krateo.io` now lists `alerts` and `incidents` (get, list, watch), so a tenant sees an Alert, the Incidents it opened and their analysis in its own namespace only, read-only. `incidentapplies` and `maintenancewindows` stay unreadable and nothing is writable. No value changes; needs the alert-provider CRDs.
