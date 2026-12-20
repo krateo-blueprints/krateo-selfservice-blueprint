@@ -1,0 +1,17 @@
+# Values the release gates render this chart with (the defaults render nothing). No real store, bucket or key; the inventory image is the real published backup-copier, so the release image gate probes it like any other.
+enabled: true
+s3Reader:
+  externalSecret:
+    enabled: true
+    store: {kind: ClusterSecretStore, name: example-store}
+    remoteKeys: {accessKeyId: example-reader-access-id, secretAccessKey: example-reader-secret}
+inventory:
+  image: ghcr.io/krateo-blueprints/backup-copier:0.2.158@sha256:7f92713042a51443f269b778ee75b392306be7be139d3cf594d0f1ede2f7f5af
+sets:
+  keycloak:
+    enabled: true
+    objectStore:
+      destinationPath: s3://example-bucket/example-prefix
+    serverName: example-keycloak-db
+    source: {namespace: example-keycloak, clusterName: example-keycloak-db}
+    database: keycloak

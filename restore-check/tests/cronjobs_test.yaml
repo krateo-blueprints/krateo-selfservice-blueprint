@@ -2,7 +2,7 @@ suite: restore-check jobs
 templates:
   - templates/cronjobs.yaml
 values:
-  - ../ci/render.yaml
+  - ../ci/render-values.yaml
 release:
   namespace: restore-check-system
 tests:
@@ -77,7 +77,7 @@ tests:
     asserts:
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].name", value: inventory}
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].args", value: [inventory]}
-      - matchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", pattern: "^ghcr.io/example/backup-copier:VERSION@sha256:[0-9a-f]{64}$"}
+      - matchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", pattern: "^ghcr.io/krateo-blueprints/backup-copier:0.2.158@sha256:[0-9a-f]{64}$"}
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem", value: true}
       - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.allowPrivilegeEscalation", value: false}
       - contains:

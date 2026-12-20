@@ -2,7 +2,7 @@ suite: restore-check alerts
 templates:
   - templates/alerts.yaml
 values:
-  - ../ci/render.yaml
+  - ../ci/render-values.yaml
 release:
   namespace: restore-check-system
 tests:
