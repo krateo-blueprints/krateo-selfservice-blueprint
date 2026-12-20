@@ -118,7 +118,7 @@ case "$old_server" in *26.6.*) pass "the old server is $old_server";; *) die "th
 kc_login
 kcadm create realms -s realm=krateo -s enabled=true >/dev/null
 kcadm create clients -r krateo -s clientId=probe -s publicClient=true -s directAccessGrantsEnabled=true -s enabled=true >/dev/null
-kcadm create users -r krateo -s username=handover-user -s enabled=true >/dev/null
+kcadm create users -r krateo -s username=handover-user -s enabled=true -s emailVerified=true -s email=handover@example.test -s firstName=Hand -s lastName=Over >/dev/null
 kcadm set-password -r krateo --username handover-user --new-password "$user_pw"
 user_id="$(kcadm get users -r krateo -q username=handover-user --fields id --format csv --noquotes | tr -d '\r')"
 [ -n "$user_id" ] || die "no user id"
