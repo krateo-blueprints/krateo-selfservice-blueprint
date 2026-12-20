@@ -134,6 +134,17 @@ func (s *S3) Retention(ctx context.Context, key, versionID string) (Retention, e
 	if until != nil {
 		r.Until = until.UTC()
 	}
+	lh, err := s.c.GetObjectLegalHold(ctx, s.bucket, key, minio.GetObjectLegalHoldOptions{VersionID: versionID})
+	if err != nil {
+		var er minio.ErrorResponse
+		if errors.As(err, &er) && (er.Code == "NoSuchObjectLockConfiguration" || er.Code == "ObjectLockConfigurationNotFoundError") {
+			return r, nil
+		}
+		return Retention{}, err
+	}
+	if lh != nil {
+		r.LegalHold = string(*lh)
+	}
 	return r, nil
 }
 

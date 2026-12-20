@@ -110,3 +110,13 @@ tests:
       - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
       - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].securityContext.capabilities.drop", value: ["ALL"]}
       - equal: {path: spec.concurrencyPolicy, value: Forbid}
+  - it: a source Secret written with AWS-style key names is read through those names (per-endpoint key names)
+    set: {jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://rustfs-svc.store.svc.cluster.local:9000", bucket: bkt, pathStyle: true, credentialsSecretRef: {name: store-reader, accessKeyIdKey: AWS_ACCESS_KEY_ID, secretAccessKeyKey: AWS_SECRET_ACCESS_KEY}, egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: store}}}]}}, destination: {endpoint: "https://storage.googleapis.com", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.containers[0].env"
+          content: {name: SRC_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: store-reader, key: AWS_ACCESS_KEY_ID}}}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.containers[0].env"
+          content: {name: SRC_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: store-reader, key: AWS_SECRET_ACCESS_KEY}}}

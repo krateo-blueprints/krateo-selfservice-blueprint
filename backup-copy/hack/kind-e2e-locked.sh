@@ -140,7 +140,7 @@ RC bucket create src/recsrc --with-lock >/dev/null && RC bucket create dst/offsi
 RC bucket version enable src/recsrc >/dev/null; RC retention set compliance 1d src/recsrc --default >/dev/null
 RC bucket version enable dst/offsite >/dev/null; RC retention set compliance 1d dst/offsite --default >/dev/null
 RC bucket version enable dst/restored >/dev/null
-mkpol src lcsrc-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention","s3:ListBucket","s3:ListBucketVersions"],"Resource":["arn:aws:s3:::recsrc","arn:aws:s3:::recsrc/*"]}]}' \
+mkpol src lcsrc-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention","s3:GetObjectLegalHold","s3:ListBucket","s3:ListBucketVersions"],"Resource":["arn:aws:s3:::recsrc","arn:aws:s3:::recsrc/*"]}]}' \
  && mkpol dst lcdst-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject"],"Resource":["arn:aws:s3:::offsite/*"]}]}' \
  && mkpol dst lrread-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:ListBucket"],"Resource":["arn:aws:s3:::offsite","arn:aws:s3:::offsite/*"]}]}' \
  && mkpol dst lrwrite-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:PutObjectRetention","s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention","s3:ListBucket","s3:ListBucketVersions","s3:GetBucketObjectLockConfiguration"],"Resource":["arn:aws:s3:::restored","arn:aws:s3:::restored/*","arn:aws:s3:::unlocked","arn:aws:s3:::unlocked/*"]}]}' \
@@ -219,6 +219,7 @@ check "every destination key has exactly ONE version" "$(RC ls -r --versions --j
 MKEY=$(grep '^locked/_manifests/' <<<"$KEYS")
 RC cat "dst/offsite/$MKEY" > "$S/manifest1.json"
 ev "$(jq -c . "$S/manifest1.json" | head -c 1400)"
+check "every manifest entry records a legal-hold status (OFF or empty: none was set)" "$(jq -r '[.versions[] | .legal_hold] | unique | map(select(. != "OFF" and . != "")) | length' "$S/manifest1.json")" 0
 check "the manifest says its format, job and run" "$(jq -r '.format + " " + .job' "$S/manifest1.json")" "krateo.backup.manifest/v1 rec"
 check "the manifest lists the 5 versions, all copied" "$(jq -r '[.versions[] | .status] | unique | join(",")' "$S/manifest1.json")/$(jq '.versions | length' "$S/manifest1.json")" "copied/5"
 mism=0; seen=0

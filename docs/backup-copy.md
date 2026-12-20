@@ -46,17 +46,17 @@ the destination never listed).
     "versions": [
       {"key": "2026/12/s1.rec", "source_version_id": "7d1f...", "copy_key": "objects/2026/12/s1.rec/7d1f...",
        "sha256": "9f86...", "size": 1048576, "last_modified": "2026-12-20T09:58:12Z",
-       "lock_mode": "COMPLIANCE", "retain_until": "2027-12-20T09:58:12Z", "status": "copied"}
+       "lock_mode": "COMPLIANCE", "retain_until": "2027-12-20T09:58:12Z", "legal_hold": "OFF", "status": "copied"}
     ]
   }
   ```
 
   `key` is relative to the source prefix and `copy_key` to the destination prefix; `lock_mode` and `retain_until` are the source version's Object Lock
-  retention (both empty for a version without one). `status` is `copied` (written by this run) or `present`: at the destination already but in no
+  retention (both empty for a version without one), read per version with `GetObjectRetention`, never from the bucket default. `legal_hold` is the version's legal-hold status (`ON`, `OFF`, or empty when none is set); it is recorded only, a restore does not re-apply it. `status` is `copied` (written by this run) or `present`: at the destination already but in no
   manifest. That second case is a run that died between its last write and its manifest: each version carries the key of the manifest meant to
   list it in its metadata, the next run HEADs that manifest, and a version whose manifest is missing goes into this run's manifest, so a restore
   never misses a version. The only extra HEADs of a run are one per distinct manifest named.
-- **The source credential** needs `s3:GetObject`, `s3:GetObjectVersion`, `s3:GetObjectRetention`, `s3:ListBucket` and `s3:ListBucketVersions`.
+- **The source credential** needs `s3:GetObject`, `s3:GetObjectVersion`, `s3:GetObjectRetention`, `s3:GetObjectLegalHold`, `s3:ListBucket` and `s3:ListBucketVersions`.
   The destination credential is the same as for every layout (`s3:PutObject`, `s3:GetObject`); the destination bucket's own retention is what
   makes the copy immutable (the copier sets no lock itself).
 

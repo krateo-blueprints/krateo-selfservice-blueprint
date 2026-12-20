@@ -42,6 +42,7 @@ const (
 	MetaManifest    = "krateo-copy-manifest"
 	MetaLockMode    = "krateo-copy-lock-mode"
 	MetaRetainUntil = "krateo-copy-retain-until"
+	MetaLegalHold   = "krateo-copy-legal-hold"
 )
 
 // CopyKey is the destination key of one source version, relative to the destination prefix: objects/<source key relative to the source
@@ -87,6 +88,7 @@ type ManifestVersion struct {
 	LastModified    string `json:"last_modified"`
 	LockMode        string `json:"lock_mode"`    // COMPLIANCE, GOVERNANCE or "" (none)
 	RetainUntil     string `json:"retain_until"` // RFC 3339 UTC, "" when there is no lock
+	LegalHold       string `json:"legal_hold"`   // ON, OFF or "" (none set): recorded, not re-applied by restore
 	Status          string `json:"status"`       // "copied" by this run, "present": at the destination already, in no earlier manifest
 }
 
@@ -187,7 +189,7 @@ func (c *Copier) copyVersion(ctx context.Context, vs store.VersionSource, v stor
 		}
 		// In no manifest: say what lock the copy was made under (its own metadata), or read it from the source.
 		if mode, until := info.User[MetaLockMode], info.User[MetaRetainUntil]; mode != "" || until != "" {
-			mv.LockMode, mv.RetainUntil = mode, until
+			mv.LockMode, mv.RetainUntil, mv.LegalHold = mode, until, info.User[MetaLegalHold]
 		} else if err := c.fillRetention(ctx, vs, v, mv); err != nil {
 			return nil, err
 		}
@@ -213,7 +215,7 @@ func (c *Copier) fillRetention(ctx context.Context, vs store.VersionSource, v st
 	if err != nil {
 		return &opError{ReasonSource, v.Key, fmt.Errorf("retention of version %s: %w", v.VersionID, err)}
 	}
-	mv.LockMode = r.Mode
+	mv.LockMode, mv.LegalHold = r.Mode, r.LegalHold
 	if !r.Until.IsZero() {
 		mv.RetainUntil = r.Until.UTC().Format(time.RFC3339)
 	}
@@ -278,6 +280,9 @@ func (c *Copier) writeVersion(ctx context.Context, vs store.VersionSource, v sto
 	}
 	if mv.LockMode != "" {
 		meta[MetaLockMode] = mv.LockMode
+	}
+	if mv.LegalHold != "" {
+		meta[MetaLegalHold] = mv.LegalHold
 	}
 	if mv.RetainUntil != "" {
 		meta[MetaRetainUntil] = mv.RetainUntil

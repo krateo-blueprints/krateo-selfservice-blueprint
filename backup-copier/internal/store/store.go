@@ -59,8 +59,9 @@ type Version struct {
 
 // Retention is the Object Lock retention of one version: Mode is COMPLIANCE or GOVERNANCE, "" for none.
 type Retention struct {
-	Mode  string
-	Until time.Time
+	Mode      string
+	Until     time.Time
+	LegalHold string // "ON", "OFF" or "" (not set / not readable on this store)
 }
 
 // VersionSource is a Source that can also list and read every version of every object, and say how each is retained. Like Source it

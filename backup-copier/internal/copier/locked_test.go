@@ -98,7 +98,7 @@ func fixture() *memVersions {
 	s := &memVersions{}
 	s.add("rec/a.bin", "v1", "first", t0, comp)
 	s.add("rec/a.bin", "v2", "second", t0.Add(time.Hour), comp)
-	s.add("rec/dir/b.bin", "null", "bee", t0, store.Retention{})
+	s.add("rec/dir/b.bin", "null", "bee", t0, store.Retention{LegalHold: "ON"})
 	s.marker("rec/gone.bin", "m1", t0)
 	s.add("rec/gone.bin", "g1", "gone", t0.Add(-time.Hour), store.Retention{Mode: "GOVERNANCE", Until: until})
 	return s
@@ -188,7 +188,7 @@ func TestManifestContent(t *testing.T) {
 	want := map[string]ManifestVersion{
 		"a.bin/v1":       {Key: "a.bin", SourceVersionID: "v1", CopyKey: "objects/a.bin/v1", Size: 5, LockMode: "COMPLIANCE", RetainUntil: "2027-06-01T00:00:00Z", Status: "copied"},
 		"a.bin/v2":       {Key: "a.bin", SourceVersionID: "v2", CopyKey: "objects/a.bin/v2", Size: 6, LockMode: "COMPLIANCE", RetainUntil: "2027-06-01T00:00:00Z", Status: "copied"},
-		"dir/b.bin/null": {Key: "dir/b.bin", SourceVersionID: "null", CopyKey: "objects/dir/b.bin/null", Size: 3, Status: "copied"},
+		"dir/b.bin/null": {Key: "dir/b.bin", SourceVersionID: "null", CopyKey: "objects/dir/b.bin/null", Size: 3, LegalHold: "ON", Status: "copied"},
 		"gone.bin/g1":    {Key: "gone.bin", SourceVersionID: "g1", CopyKey: "objects/gone.bin/g1", Size: 4, LockMode: "GOVERNANCE", RetainUntil: "2027-06-01T00:00:00Z", Status: "copied"},
 	}
 	for _, v := range m.Versions {
