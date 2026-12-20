@@ -11,8 +11,21 @@
 # Every pass also sweeps ORPHANS: a binding carrying the grant label whose grant is gone, or whose uid is not the live grant's, is deleted.
 # Every decision is made on a GET issued just before it; every phase write carries the resourceVersion that GET returned, so a
 # revoke that lands in between wins and the write is refused.
-# Env: GROUP_PREFIX (certGroupPrefix, required), INTERVAL (s), CREDENTIALS_NS, SCOPES_FILE (JSON list of {name, clusterRole | role:{namespace,name}}), ONESHOT=1 runs one pass.
+# Never silent: every kubectl call is bounded by `timeout` (a call that cannot finish is killed and logged, it cannot hang
+# the loop; kubectl's own --request-timeout is NOT used: with it set, kubectl 1.37 skips the in-cluster configuration and talks to localhost:8080), every path that does not act on an Active grant says why, every pass touches HEARTBEAT_FILE (the Deployment's
+# liveness probe fails when passes stop), and a one-line summary "pass N: G grants, A active, B bound, E errors" is logged when it
+# changes and at least every HEARTBEAT_EVERY passes.
+# Env: GROUP_PREFIX (certGroupPrefix, required), INTERVAL (s), CREDENTIALS_NS, SCOPES_FILE (JSON list of {name, clusterRole | role:{namespace,name}}), ONESHOT=1 runs one pass,
+#      REQUEST_TIMEOUT (seconds per kubectl call, default 20), HEARTBEAT_FILE (default /tmp/heartbeat), HEARTBEAT_EVERY (passes, default 20).
 set -uo pipefail
+REQUEST_TIMEOUT="${REQUEST_TIMEOUT:-20}"
+HEARTBEAT_FILE="${HEARTBEAT_FILE:-/tmp/heartbeat}"
+HEARTBEAT_EVERY="${HEARTBEAT_EVERY:-20}"
+kubectl() {
+  timeout -s KILL "$REQUEST_TIMEOUT" kubectl "$@"; local rc=$?
+  case $rc in 124|137|143) log "ERROR kubectl $1 $2 killed after ${REQUEST_TIMEOUT}s (no answer from the API server)" >&2;; esac
+  return $rc
+}
 INTERVAL="${INTERVAL:-15}"
 CRED_NS="${CREDENTIALS_NS:-krateo-pam-credentials}"
 SCOPES_FILE="${SCOPES_FILE:-/config/scopes.json}"
@@ -124,7 +137,12 @@ patch_status() { # patch_status <grant> <resourceVersion> <status json>
 
 reconcile() {
   local g="$1" live phase uid rv scope sc dur d exp
-  live=$(kubectl get "$G" "$g" -o json 2>/dev/null) || return 0   # live read; gone since the list
+  local rerr; rerr=$(mktemp) || { log "ERROR grant $g: mktemp failed"; PH_ERR=$((PH_ERR+1)); return 0; }
+  if ! live=$(kubectl get "$G" "$g" -o json 2>"$rerr"); then   # live read
+    grep -q NotFound "$rerr" || { log "ERROR grant $g: live read failed: $(head -c 200 "$rerr")"; PH_ERR=$((PH_ERR+1)); }   # NotFound: gone since the list
+    rm -f "$rerr"; return 0
+  fi
+  rm -f "$rerr"
   phase=$(jq -r '.status.phase // ""' <<<"$live"); uid=$(jq -r .metadata.uid <<<"$live"); rv=$(jq -r .metadata.resourceVersion <<<"$live")
   scope=$(jq -r .spec.scope <<<"$live"); sc=$(scope_of "$scope")
   case "$phase" in
@@ -140,21 +158,33 @@ reconcile() {
       if [ -z "$exp" ] || [ "$(now)" -ge "$exp" ]; then
         if teardown "$g" "$sc"; then patch_status "$g" "$rv" '{"phase":"Expired"}' && log "grant $g: Expired, binding and Secret removed"; fi
       else
-        [ -n "$sc" ] && ensure_binding "$g" "$uid" "$sc"
+        PH_ACTIVE=$((PH_ACTIVE+1))
+        if [ -z "$sc" ]; then log "ERROR grant $g: scope $scope is not declared, no binding can be made"; PH_ERR=$((PH_ERR+1))
+        elif ensure_binding "$g" "$uid" "$sc"; then PH_BOUND=$((PH_BOUND+1))
+        else PH_ERR=$((PH_ERR+1)); fi
       fi ;;
     Revoked|Denied|Expired) teardown "$g" "$sc" || true ;;
   esac
 }
 
+PASSES=0 LAST_SUMMARY=""
 pass() {
-  local pairs names
-  pairs=$(kubectl get "$G" -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.uid}{"\n"}{end}') || { log "ERROR listing grants"; return; }
-  names=$(cut -d' ' -f1 <<<"$pairs")
-  for g in $names; do reconcile "$g"; done
-  sweep_orphans "$pairs"
+  local pairs names g n summary
+  PASSES=$((PASSES+1)); PH_ACTIVE=0 PH_BOUND=0 PH_ERR=0
+  if ! pairs=$(kubectl get "$G" -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.uid}{"\n"}{end}'); then
+    log "ERROR listing grants"; PH_ERR=1; n=0
+  else
+    names=$(cut -d' ' -f1 <<<"$pairs"); n=$(grep -c . <<<"$pairs")
+    for g in $names; do reconcile "$g"; touch "$HEARTBEAT_FILE"; done
+    sweep_orphans "$pairs"
+  fi
+  touch "$HEARTBEAT_FILE"
+  summary="$n grants, $PH_ACTIVE active, $PH_BOUND bound, $PH_ERR errors"
+  if [ "$summary" != "$LAST_SUMMARY" ] || [ $((PASSES % HEARTBEAT_EVERY)) -eq 0 ]; then log "pass $PASSES: $summary"; LAST_SUMMARY="$summary"; fi
 }
 
 log "break-glass controller started (interval ${INTERVAL}s, credentials namespace $CRED_NS)"
+touch "$HEARTBEAT_FILE"
 while :; do
   pass
   [ "${ONESHOT:-0}" = 1 ] && exit 0
