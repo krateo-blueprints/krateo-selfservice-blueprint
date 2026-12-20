@@ -617,6 +617,9 @@ componentValues:
 {{- $authConfigManifest := "" -}}
 {{- $apiserverExtra := dict -}}
 {{- if and $ck.ssoFederation.enabled $ck.ingress.domain -}}
+{{-   if not $ck.features.portal -}}
+{{-     fail "childKrateo.ssoFederation.enabled needs the child's portal feature: child-sso-federation renders Krateo portal kinds (widgets.templates.krateo.io Markdown, basic.authn.krateo.io User) that exist only when the portal is installed. Set childKrateo.features.portal=true, or childKrateo.ssoFederation.enabled=false." -}}
+{{-   end -}}
 {{-   $ssoEnabled = true -}}
 {{-   $base := printf "%s.%s" (required "instanceName is required for ssoFederation" .Values.instanceName) $ck.ingress.domain -}}
 {{-   $demoUser = $ck.ssoFederation.username | default $childUser -}}
