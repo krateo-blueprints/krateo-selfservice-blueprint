@@ -132,3 +132,18 @@ func TestListVersionsParsesVersionsAndDeleteMarkers(t *testing.T) {
 		t.Fatalf("%+v", vs)
 	}
 }
+
+func TestAlwaysConditionalSendsIfNoneMatchWithoutForbiddenIsAbsent(t *testing.T) {
+	srv, puts := fake403(t)
+	s, _ := NewS3(Endpoint{URL: srv.URL, Bucket: "bkt", Region: "us-east-1", PathStyle: true, AccessKey: "a", SecretKey: "s", AlwaysConditional: true})
+	if err := s.Put(context.Background(), "k", strings.NewReader("x"), 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if (*puts)[0].Get("If-None-Match") != "*" {
+		t.Fatalf("If-None-Match: %q", (*puts)[0].Get("If-None-Match"))
+	}
+	// a 403 is still not "absent" here: that is ForbiddenIsAbsent's decision alone
+	if _, err := s.Stat(context.Background(), "k"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("Stat on a 403 = %v", err)
+	}
+}

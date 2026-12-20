@@ -108,8 +108,8 @@ psqlx() { # <ns> <pod> <db> <sql>
 
 step "kind cluster $NAME, and the copier image built from this working tree"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --image "$NODE_IMAGE" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
-docker build -q -t backup-copier:e2e "$REPO/backup-copier" > "$S/build.log" 2>&1 || { tail -20 "$S/build.log"; fail "docker build of the copier image"; exit 1; }
-kind load docker-image backup-copier:e2e --name "$NAME" > "$S/load.log" 2>&1 || { tail -5 "$S/load.log"; fail "kind load"; exit 1; }
+docker build -q -t localhost/backup-copier:e2e "$REPO/backup-copier" > "$S/build.log" 2>&1 || { tail -20 "$S/build.log"; fail "docker build of the copier image"; exit 1; }
+kind load docker-image localhost/backup-copier:e2e --name "$NAME" > "$S/load.log" 2>&1 || { tail -5 "$S/load.log"; fail "kind load"; exit 1; }
 pass "the copier image is built and loaded into the cluster"
 
 step "cert-manager, CloudNativePG 1.30.1, plugin-barman-cloud v0.16.0 (every manifest checked against its pinned sha256, every image pinned by digest)"
@@ -336,7 +336,7 @@ waitFor 30 applystore && pass "the fake-provider ClusterSecretStore is applied" 
 ES_SRC='externalSecret: {enabled: true, storeRef: {name: fake-store}, accessKeyIdRemoteKey: bc-src-id, secretAccessKeyRemoteKey: bc-src-secret, refreshInterval: 5m}'
 ES_DST='externalSecret: {enabled: true, storeRef: {name: fake-store}, accessKeyIdRemoteKey: bc-dst-id, secretAccessKeyRemoteKey: bc-dst-secret, refreshInterval: 5m}'
 cat > "$S/jobs.yaml" <<EOF
-image: {repository: backup-copier, tag: e2e, pullPolicy: Never}
+image: {repository: localhost/backup-copier, tag: e2e, pullPolicy: Never}
 networkPolicy: {dnsCIDRs: []}
 jobs:
   - name: pg

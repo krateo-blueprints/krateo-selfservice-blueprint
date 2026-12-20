@@ -26,63 +26,94 @@ every version, not only the newest, and must be able to rebuild the locked bucke
 names it, and it follows the same rules as the other layouts (never overwrite, never delete, SHA-256 verified on read-back from the destination,
 the destination never listed).
 
-- **One destination object per version.** The source is listed with `ListObjectVersions`. Version `<id>` of the source key `<prefix>/<path>` is
-  written once to `<destination prefix>/objects/<path>/<id>` (the id is path-escaped, so it is always the last path segment and the pair
-  key and version is recovered from the destination key unambiguously; two versions of one key can never collide). A version is found again
-  by a HEAD of that key, so a re-run skips what is there without listing the destination. An unversioned object has the version id `null`.
-  Delete markers carry no content and are not copied: a restore makes every copied version present.
-- **Verified like every object.** The version is read once to compute its SHA-256, read again as the upload body, written with the user metadata
-  `krateo-copy-sha256`, `krateo-copy-src-version`, `krateo-copy-src-etag`, `krateo-copy-manifest`, `krateo-copy-lock-mode` and
-  `krateo-copy-retain-until`, and read back from the destination and hashed again (reason `verify`). An object that exists with other content or size
-  is a `mismatch` and is left alone.
-- **A manifest per run.** A run that copied something (or found versions in no manifest, see below) writes one object,
-  `<destination prefix>/_manifests/<run start, UTC, 20261220T101500Z>-<run id>.json`, under the same write-once rules (its key must be free, it is
-  written once, read back and hashed). It is the record a restore reads:
+- **One destination object per version.** The source is listed with `ListObjectVersions`; version `<id>` of the source key `<prefix>/<path>` is
+  written once to `<destination prefix>/objects/<path>/<id>`. The id is path-escaped, so it is always the last path segment and the pair key and
+  version is recovered from the destination key unambiguously; two versions of one key never collide. A re-run finds each by a HEAD of that key,
+  without listing the destination. An unversioned object has the version id `null`. The source key that equals the source prefix itself (the
+  empty relative key, e.g. a console "folder") is kept apart as `<destination prefix>/prefix-object/<id>`. A version whose destination key
+  would be longer than 1024 bytes cannot be written: it fails the run with reason `key` (the other versions are still copied), it is never
+  silently dropped. Delete markers carry no content and are not copied.
+- **Order is the source's, not a timestamp.** Versions of one key are numbered `seq` from the oldest, in the order `ListObjectVersions` gives them
+  (the one flagged latest is last), because two versions can share a second. `last_modified` (nanoseconds, informational) is not used to order.
+- **A version counts as copied only when it was read back.** It is read once to compute its SHA-256, read again as the upload body, written with
+  user metadata, then read back from the destination and hashed again (reason `verify`). The metadata is a hint and is **never** trusted on a
+  later run: a version is skipped without being read only when a manifest that passes its integrity check lists it with the same digest. An
+  object that exists but is in no valid manifest (its run died before the manifest, or its own read-back failed, or the manifest it names is cut
+  short) is read on both sides, at the source and at the destination, and listed only if the two agree; if they differ the run fails with reason
+  `mismatch` every time, and the object is left as it is and listed nowhere. A version recovered this way is covered by a `_covers/<copy key>`
+  object that names the manifest that lists it, so it is not read again.
+- **Write-once at the store, in every configuration.** Every write of this layout carries `If-None-Match: *` (the conditional PUT of the S3
+  API), whatever `forbiddenIsAbsent` says, so the store itself is asked to refuse a replacement, not only the copier's HEAD-then-PUT; a manual
+  Job racing the CronJob cannot overwrite an object or a manifest at a store that honours it. **What is not verified:** that Google Cloud Storage's
+  S3-compatible (XML) API honours `If-None-Match` on a PUT (and on the initiate request of a multipart upload); its documentation was not
+  readable when this was written, and a copier cannot probe it without writing. If the destination does not honour it, the guarantee rests on the
+  destination bucket's own retention policy, which is what refuses overwrite and delete there: verify that before relying on this layout.
+- **A manifest per run.** A run that copied something, or recovered or re-recorded something, writes one object,
+  `<destination prefix>/_manifests/<run start, UTC, 20261220T101500Z>-<run id>.json`, under the same write-once rules (its key must be free, it
+  is written once, read back and hashed). It carries an `integrity` field (the SHA-256 of the document without it), so a cut-short or altered
+  manifest is recognised and trusted by nothing. It is the record a restore reads:
 
   ```json
   {
     "format": "krateo.backup.manifest/v1",
-    "job": "recordings", "run_id": "backup-copy-recordings-29412345", "started": "2026-12-20T10:15:00Z",
+    "job": "recordings", "run_id": "backup-copy-recordings-29412345", "started": "2026-12-20T10:15:00Z", "source_prefix": "sessions/",
     "versions": [
       {"key": "2026/12/s1.rec", "source_version_id": "7d1f...", "copy_key": "objects/2026/12/s1.rec/7d1f...",
-       "sha256": "9f86...", "size": 1048576, "last_modified": "2026-12-20T09:58:12Z",
+       "sha256": "9f86...", "size": 1048576, "last_modified": "2026-12-20T09:58:12.123456789Z", "seq": 0, "is_latest": true,
        "lock_mode": "COMPLIANCE", "retain_until": "2027-12-20T09:58:12Z", "legal_hold": "OFF", "status": "copied"}
-    ]
+    ],
+    "integrity": "sha256:..."
   }
   ```
 
-  `key` is relative to the source prefix and `copy_key` to the destination prefix; `lock_mode` and `retain_until` are the source version's Object Lock
-  retention (both empty for a version without one), read per version with `GetObjectRetention`, never from the bucket default. `legal_hold` is the version's legal-hold status (`ON`, `OFF`, or empty when none is set); it is recorded only, a restore does not re-apply it. `status` is `copied` (written by this run) or `present`: at the destination already but in no
-  manifest. That second case is a run that died between its last write and its manifest: each version carries the key of the manifest meant to
-  list it in its metadata, the next run HEADs that manifest, and a version whose manifest is missing goes into this run's manifest, so a restore
-  never misses a version. The only extra HEADs of a run are one per distinct manifest named.
-- **The source credential** needs `s3:GetObject`, `s3:GetObjectVersion`, `s3:GetObjectRetention`, `s3:GetObjectLegalHold`, `s3:ListBucket` and `s3:ListBucketVersions`.
-  The destination credential is the same as for every layout (`s3:PutObject`, `s3:GetObject`); the destination bucket's own retention is what
-  makes the copy immutable (the copier sets no lock itself).
+  `key` is relative to the source prefix and `copy_key` to the destination prefix. `lock_mode` and `retain_until` are the version's own Object Lock
+  retention read with `GetObjectRetention` (never the bucket default; both empty for a version without one) and `legal_hold` its legal hold
+  (`ON`, `OFF` or empty). `status` is `copied` (written and verified by this run), `present` (at the destination already but in no valid manifest,
+  verified by this run) or `lock-update`.
+- **Locks are re-read.** On every run the lock state of each already copied version is read again at the source (`GetObjectRetention` and
+  `GetObjectLegalHold`, plus one HEAD at the destination). When it differs from the last recorded state (a retention extended, a legal hold
+  placed or released) the new state is written once as `_locks/<copy key>/<n>` (n counts from 2; state 1 is the manifest's) and listed in that
+  run's manifest with status `lock-update`; the result line says `lock_updates`. A restore applies the highest recorded state.
+- **The source credential** needs `s3:GetObject`, `s3:GetObjectVersion`, `s3:GetObjectRetention`, `s3:GetObjectLegalHold`, `s3:ListBucket` and
+  `s3:ListBucketVersions`. The destination credential is the same as for every layout (`s3:PutObject`, `s3:GetObject`); the destination bucket's own
+  retention is what makes the copy immutable (the copier sets no lock itself).
+- **An empty source** (a wrong prefix, an emptied bucket) is not a failure of the copier: the run is `ok`, copied 0, `newest` empty, and the log says
+  so (WARN). Watch `newest` (the Alerts of the chart read the run line, not the age of the newest copied version).
 
 ### `backup-copier restore`
 
-Rebuilds a locked bucket from a `locked-versions` copy. It is a subcommand of the same image, not a CronJob: run it as a Job when a restore
-is needed (the kind test shows one). Variables: `SRC_ENDPOINT`, `SRC_BUCKET`, `SRC_PREFIX` (the copy's destination prefix), `SRC_REGION`,
+Rebuilds a locked bucket from a `locked-versions` copy. It is a subcommand of the same image, not a CronJob: run it as a Job when a restore is
+needed (the kind test shows one). Variables: `SRC_ENDPOINT`, `SRC_BUCKET`, `SRC_PREFIX` (the copy's destination prefix), `SRC_REGION`,
 `SRC_PATH_STYLE`, `SRC_ACCESS_KEY_ID`, `SRC_SECRET_ACCESS_KEY` name the copy and **a credential that can list and read it** (the copier's own
-destination credential cannot list; restoring needs the manifests listed); `DST_*` (and `DST_PREFIX`, prepended to every restored key) name the
-**fresh** target and a credential that can write with Object Lock headers (`s3:PutObject`, `s3:PutObjectRetention`), read versions and list it.
+destination credential cannot list; a restore must list the manifests and the copy); `DST_*` name the **fresh** target and a credential that can
+write with Object Lock headers (`s3:PutObject`, `s3:PutObjectRetention`, `s3:PutObjectLegalHold`), read versions and list it. **Keys are written
+under `DST_PREFIX`** (prepended to each manifest key); the manifest keys are relative to the source prefix, so pass the source prefix (the
+manifest's `source_prefix`) as `DST_PREFIX` to get the source's own keys back. The source's prefix object needs a `DST_PREFIX` to have a key.
 
-1. The target must be Object Lock enabled (versioned) and **empty**, versions and delete markers included; otherwise the run is refused (reason
-   `refused`) before anything is read or written.
-2. Every manifest under `<prefix>/_manifests/` is read and checked before the first write (format, a `copy_key` that is the key of that
-   version, a SHA-256, a lock mode of COMPLIANCE or GOVERNANCE with a retain-until date). A manifest that is unreadable, of another format, or
-   that disagrees with another about the same version stops the run with reason `manifest`. A version listed by several manifests is restored once.
-3. For each key, versions are written oldest first (source last-modified), so the newest ends up the latest version. Each copy object is hashed
-   and compared with the manifest's SHA-256 before it is written (reason `verify` if it differs, nothing written for it), written with
-   `x-amz-object-lock-mode` and `x-amz-object-lock-retain-until-date` set to the original mode and date, then read back by the new version
-   id and hashed again. A version without a lock is written without lock headers. A version whose retain-until date has already passed
-   (S3 refuses a past date) is written without a lock and counted in `lock_expired`: its retention was over at the source too.
+Writes into a COMPLIANCE bucket cannot be undone and a restore cannot be resumed into a bucket that is no longer empty, so nothing is written until
+everything is known:
+
+1. **Target:** it must be Object Lock enabled and **empty**, versions and delete markers included, or the run is refused (reason `refused`).
+2. **Pass 1, no writes.** Every manifest under `<prefix>/_manifests/` is read; one that is unreadable or fails its integrity check is not used
+   (WARN, counted in `manifests_invalid`). No usable manifest at all is a failure, reason `manifest` (a wrong prefix or bucket, or a copy whose run
+   never finished a manifest), never `ok`. Entries are checked (a `copy_key` that is the key of that version, a SHA-256, a lock mode of COMPLIANCE
+   or GOVERNANCE with a date, a legal hold of ON or OFF, one order number per version of a key) and manifests that disagree about a version stop the
+   run (`manifest`). The copy is then listed (`objects/`, `prefix-object/`): **every object must be listed by a valid manifest** (an object a run wrote
+   and never listed, because the copier has not run since, fails the restore with reason `uncovered` naming it), and every listed version must have
+   its object, with its size. The highest `_locks/` state of a version replaces its manifest lock. Target keys are checked (at most 1024 bytes).
+   Finally every copy object is read and its SHA-256 compared with its manifest's (`verify`).
+3. **Pass 2, writes.** Versions of a key are written in `seq` order, so the newest is the latest. Each is written with `x-amz-object-lock-mode`,
+   `x-amz-object-lock-retain-until-date` and the legal hold, hashed on the way, and read back by its new version id and hashed again. A version
+   without a lock is written without lock headers.
+4. **Expired retention.** S3 refuses a retain-until date that is past when the request lands, so a version whose date is past (or within two minutes
+   of now) is written **without its lock**: the result is still `ok`, but the line says `lock_expired` with the count and the log has one WARN per
+   version (key, source version id, mode and date). A restore later than the retention of the oldest versions will report them here: read that
+   count before treating the restored bucket as equal to the source.
 
 Version ids of the new bucket are new ones; the manifest is the map from source ids. The result line is
-`{"event":"krateo.backup.restore","result":"ok","reason":"none","manifests":2,"restored":6,"lock_expired":0,"bytes":1234}`; the exit code is 0 for
-ok, 1 for failed, 2 for a configuration error. A restore that failed midway cannot be resumed into the same bucket (it is no longer empty): use
-another fresh bucket.
+`{"event":"krateo.backup.restore","result":"ok","reason":"none","manifests":3,"manifests_invalid":0,"restored":6,"lock_expired":0,"bytes":1234}`;
+the exit code is 0 for ok, 1 for failed, 2 for a configuration error. A restore that failed after pass 1 (the target refused a write, say) cannot
+be resumed into the same bucket: use another fresh one.
 
 ## What a run guarantees
 
@@ -112,7 +143,7 @@ One JSON line on stdout per run, the keys in this order (the Alerts match the st
 
 `result` is `ok` or `failed`; `reason` is `none`, or the first failure of the run: `source` (a listing or a read at the source failed or
 the source changed under the copier), `destination` (a HEAD or a write at the destination failed, or a 403 where `forbiddenIsAbsent`
-is off), `mismatch` (an object exists with other content), `verify` (what was read back differs; for `locked-versions` this includes the manifest). `newest` is the last-modified time of
+is off), `mismatch` (an object exists with other content), `verify` (what was read back differs; for `locked-versions` this includes the manifest), `key` (locked-versions only: a version whose destination key would exceed 1024 bytes). `newest` is the last-modified time of
 the newest source object that was copied or already present; for layout `barman` it counts WAL segments only (not `.history`, `.backup`, base-backup files), so its age is the copy's recovery point and a restore test can compare it with what a recovery reached. `run_id` is the Job's
 name. The exit code is 0 for ok, 1 for failed, 2 for a configuration error (no line: nothing ran).
 
@@ -249,7 +280,7 @@ recovery. A copy that lacks a WAL segment the recovery needs does not recover si
 
 ## Limits
 
-- Layout `locked-versions` copies content, not delete markers, and keeps no record of the source's current latest version beyond each version's last-modified time. A version that is deleted at the source (only possible once its retention is over) stays at the destination.
+- Layout `locked-versions` copies content, not delete markers. A version that is deleted at the source (only possible once its retention is over) stays at the destination, and a restore brings it back. Its per-version lock re-read costs two source calls and a HEAD per version per run.
 - The copier never deletes, so the destination grows until its own retention expires objects. A backup removed at the source stays at
   the destination.
 - A backup whose files all copied but whose WAL could not be, is not given its `backup.info`; the next run completes it.

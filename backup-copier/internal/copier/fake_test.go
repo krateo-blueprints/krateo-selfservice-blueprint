@@ -26,14 +26,15 @@ type memObj struct {
 
 // memStore is an in-memory bucket that implements both interfaces and records every call.
 type memStore struct {
-	mu      sync.Mutex
-	objs    map[string]*memObj
-	ops     []string // "put k", "stat k", "get k", "list p"
-	puts    map[string]int
-	forbid  map[string]bool // Stat answers a non-404 error
-	corrupt bool            // Put stores a flipped last byte
-	listErr error
-	clock   time.Time
+	mu           sync.Mutex
+	objs         map[string]*memObj
+	ops          []string // "put k", "stat k", "get k", "list p"
+	puts         map[string]int
+	forbid       map[string]bool // Stat answers a non-404 error
+	corrupt      bool            // Put stores a flipped last byte
+	corruptMatch string          // when set, only keys containing it are corrupted
+	listErr      error
+	clock        time.Time
 }
 
 func newMem() *memStore {
@@ -108,7 +109,7 @@ func (m *memStore) Put(_ context.Context, key string, r io.Reader, size int64, m
 	if int64(len(b)) != size {
 		return errors.New("size mismatch")
 	}
-	if m.corrupt && len(b) > 0 {
+	if m.corrupt && len(b) > 0 && strings.Contains(key, m.corruptMatch) {
 		b[len(b)-1] ^= 0xff
 	}
 	mm := map[string]string{}

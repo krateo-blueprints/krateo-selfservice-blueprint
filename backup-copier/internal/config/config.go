@@ -62,5 +62,7 @@ func Load(getenv func(string) string) (Job, error) {
 	}
 	j.Src, j.Dst = end("SRC"), end("DST")
 	j.Dst.ForbiddenIsAbsent = strings.EqualFold(getenv("DST_FORBIDDEN_IS_ABSENT"), "true")
+	// Layout locked-versions never relies on its own HEAD alone: the store is asked to refuse a replacement on every write.
+	j.Dst.AlwaysConditional = j.Copy.Layout == copier.LayoutLockedVersions
 	return j, errors.Join(errs...)
 }

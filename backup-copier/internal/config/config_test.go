@@ -50,3 +50,14 @@ func TestLayoutLockedVersionsIsAccepted(t *testing.T) {
 		t.Fatalf("%+v %v", j, err)
 	}
 }
+
+func TestOnlyLockedVersionsMakesEveryWriteConditional(t *testing.T) {
+	m := good()
+	if j, _ := Load(env(m)); j.Dst.AlwaysConditional {
+		t.Error("barman must not change")
+	}
+	m["LAYOUT"] = "locked-versions"
+	if j, _ := Load(env(m)); !j.Dst.AlwaysConditional || j.Dst.ForbiddenIsAbsent {
+		t.Errorf("%+v", j.Dst)
+	}
+}

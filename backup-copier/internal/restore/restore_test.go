@@ -96,40 +96,58 @@ var (
 	now   = time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 )
 
-// copyOf builds a copy the way the copier lays it out: objects/<key>/<version> and one manifest.
+const pfx = "turin/rec/"
+
+// copyOf builds a copy the way the copier lays it out: objects/<key>/<version>, one manifest (with its integrity), no other object.
 func copyOf(vs ...copier.ManifestVersion) (*memCopy, map[string][]byte) {
 	c := &memCopy{objs: map[string][]byte{}}
 	content := map[string][]byte{}
-	m := copier.Manifest{Format: copier.ManifestFormat, Job: "rec", RunID: "r1", Started: t0.Format(time.RFC3339)}
+	m := copier.Manifest{Format: copier.ManifestFormat, Job: "rec", RunID: "r1", Started: t0.Format(time.RFC3339), SourcePrefix: "rec/"}
 	for _, v := range vs {
 		b := []byte(fmt.Sprintf("content of %s %s", v.Key, v.SourceVersionID))
 		v.CopyKey = copier.CopyKey(v.Key, v.SourceVersionID)
 		v.Size, v.SHA256, v.Status = int64(len(b)), sum(b), "copied"
-		c.objs["turin/rec/"+v.CopyKey] = b
+		c.objs[pfx+v.CopyKey] = b
 		content[v.Key+"@"+v.SourceVersionID] = b
 		m.Versions = append(m.Versions, v)
 	}
-	body, _ := json.Marshal(m)
-	c.objs["turin/rec/"+copier.ManifestKey(t0, "r1")] = body
+	body, _ := copier.EncodeManifest(m)
+	c.objs[pfx+copier.ManifestKey(t0, "r1")] = body
 	return c, content
 }
 
 func vers() []copier.ManifestVersion {
+	// listed out of order, with ONE timestamp for every version of a.bin: the order is seq, nothing else
+	same := t0.Format(time.RFC3339Nano)
 	return []copier.ManifestVersion{
-		// listed out of order on purpose: the restore orders versions of a key by their source time
-		{Key: "a.bin", SourceVersionID: "v2", LastModified: t0.Add(time.Hour).Format(time.RFC3339), LockMode: "COMPLIANCE", RetainUntil: until.Format(time.RFC3339)},
-		{Key: "a.bin", SourceVersionID: "v1", LastModified: t0.Format(time.RFC3339), LockMode: "COMPLIANCE", RetainUntil: until.Format(time.RFC3339)},
-		{Key: "dir/b.bin", SourceVersionID: "null", LastModified: t0.Format(time.RFC3339)},
-		{Key: "g.bin", SourceVersionID: "g1", LastModified: t0.Format(time.RFC3339), LockMode: "GOVERNANCE", RetainUntil: until.Format(time.RFC3339)},
+		{Key: "a.bin", SourceVersionID: "v2", Seq: 1, IsLatest: true, LastModified: same, LockMode: "COMPLIANCE", RetainUntil: until.Format(time.RFC3339)},
+		{Key: "a.bin", SourceVersionID: "v1", Seq: 0, LastModified: same, LockMode: "COMPLIANCE", RetainUntil: until.Format(time.RFC3339)},
+		{Key: "dir/b.bin", SourceVersionID: "null", Seq: 0, IsLatest: true, LastModified: same, LegalHold: "ON"},
+		{Key: "g.bin", SourceVersionID: "g1", Seq: 0, IsLatest: true, LastModified: same, LockMode: "GOVERNANCE", RetainUntil: until.Format(time.RFC3339)},
 	}
 }
 
-func run(c *memCopy, tg *memTarget) Result {
-	r := &Restorer{Copy: c, Target: tg, Log: discard(), Conf: Config{SrcPrefix: "turin/rec", DstPrefix: "restored"}, Now: func() time.Time { return now }}
+func run(c *memCopy, tg *memTarget) Result { return runWith(c, tg, "turin/rec", "restored") }
+
+func runWith(c *memCopy, tg *memTarget, src, dst string) Result {
+	r := &Restorer{Copy: c, Target: tg, Log: discard(), Conf: Config{SrcPrefix: src, DstPrefix: dst}, Now: func() time.Time { return now }}
 	return r.Run(context.Background())
 }
 
-func TestRestoreReappliesEveryLockAndKeepsVersionOrder(t *testing.T) {
+func rewriteManifest(c *memCopy, f func(m *copier.Manifest)) {
+	for k, b := range c.objs {
+		if strings.Contains(k, "_manifests/") {
+			m, err := copier.DecodeManifest(b)
+			if err != nil {
+				panic(err)
+			}
+			f(&m)
+			c.objs[k], _ = copier.EncodeManifest(m)
+		}
+	}
+}
+
+func TestRestoreReappliesEveryLockAndLegalHoldAndKeepsTheSourcesOrder(t *testing.T) {
 	c, content := copyOf(vers()...)
 	tg := &memTarget{locked: true}
 	res := run(c, tg)
@@ -144,15 +162,15 @@ func TestRestoreReappliesEveryLockAndKeepsVersionOrder(t *testing.T) {
 		t.Fatalf("order %v", order)
 	}
 	if string(tg.puts[0].data) != string(content["a.bin@v1"]) || string(tg.puts[1].data) != string(content["a.bin@v2"]) {
-		t.Error("the versions of a.bin were written out of order or with the wrong bytes")
+		t.Error("the versions of a.bin were written out of the source's order (they share one timestamp)")
 	}
 	for _, p := range tg.puts[:2] {
 		if p.ret.Mode != "COMPLIANCE" || !p.ret.Until.Equal(until) {
 			t.Errorf("%s: lock %+v", p.key, p.ret)
 		}
 	}
-	if tg.puts[2].ret != (store.Retention{}) {
-		t.Errorf("an unlocked version got a lock: %+v", tg.puts[2].ret)
+	if tg.puts[2].ret != (store.Retention{LegalHold: "ON"}) {
+		t.Errorf("a legal hold without a retention: %+v", tg.puts[2].ret)
 	}
 	if tg.puts[3].ret.Mode != "GOVERNANCE" {
 		t.Errorf("the original mode is kept: %+v", tg.puts[3].ret)
@@ -175,17 +193,60 @@ func TestRestoreRefusesANonEmptyTarget(t *testing.T) {
 	}
 }
 
-func TestRestoreNeverWritesACopyObjectThatDiffersFromItsManifest(t *testing.T) {
+func TestRestoreOfNothingIsAFailureNamedManifestNeverOk(t *testing.T) {
 	c, _ := copyOf(vers()...)
-	c.objs["turin/rec/objects/g.bin/g1"][0] ^= 1 // the last in order: earlier ones are written, this one is not
+	for name, f := range map[string]func() (*memCopy, string){
+		"a prefix with nothing in it": func() (*memCopy, string) { return c, "turin/other" },
+		"an empty bucket":             func() (*memCopy, string) { return &memCopy{objs: map[string][]byte{}}, "turin/rec" },
+		"only a manifest that fails its check": func() (*memCopy, string) {
+			x, _ := copyOf(vers()...)
+			for k, b := range x.objs {
+				if strings.Contains(k, "_manifests/") {
+					x.objs[k] = b[:len(b)-5]
+				}
+			}
+			return x, "turin/rec"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cp, prefix := f()
+			tg := &memTarget{locked: true}
+			res := runWith(cp, tg, prefix, "restored")
+			if res.Result != "failed" || res.Reason != ReasonManifest || len(tg.puts) != 0 {
+				t.Fatalf("%+v puts %d", res, len(tg.puts))
+			}
+		})
+	}
+}
+
+func TestRestoreRefusesACopyWithAnObjectNoManifestListsAndWritesNothing(t *testing.T) {
+	c, _ := copyOf(vers()...)
+	c.objs[pfx+"objects/late.bin/x1"] = []byte("written by a run that died before its manifest")
 	tg := &memTarget{locked: true}
 	res := run(c, tg)
-	if res.Result != "failed" || res.Reason != ReasonVerify {
-		t.Fatalf("%+v", res)
+	if res.Result != "failed" || res.Reason != ReasonUncovered || len(tg.puts) != 0 {
+		t.Fatalf("%+v puts %d", res, len(tg.puts))
 	}
-	for _, p := range tg.puts {
-		if p.key == "restored/g.bin" {
-			t.Error("a corrupted copy was written")
+}
+
+func TestRestoreRefusesAManifestThatListsAnObjectTheCopyLacks(t *testing.T) {
+	c, _ := copyOf(vers()...)
+	delete(c.objs, pfx+"objects/g.bin/g1")
+	tg := &memTarget{locked: true}
+	if res := run(c, tg); res.Result != "failed" || res.Reason != ReasonSource || len(tg.puts) != 0 {
+		t.Fatalf("%+v puts %d", res, len(tg.puts))
+	}
+}
+
+// Finding: a corrupt copy object found after 499 irreversible writes. Every object is read and compared BEFORE the first write.
+func TestRestoreWritesNothingAtAllWhenAnyCopyObjectDiffersFromItsManifest(t *testing.T) {
+	for _, victim := range []string{"objects/a.bin/v1", "objects/g.bin/g1"} { // the first and the last in restore order
+		c, _ := copyOf(vers()...)
+		c.objs[pfx+victim][0] ^= 1
+		tg := &memTarget{locked: true}
+		res := run(c, tg)
+		if res.Result != "failed" || res.Reason != ReasonVerify || len(tg.puts) != 0 {
+			t.Fatalf("%s: %+v puts %d", victim, res, len(tg.puts))
 		}
 	}
 }
@@ -198,47 +259,18 @@ func TestRestoreFailsWhenWhatIsReadBackFromTheTargetDiffers(t *testing.T) {
 	}
 }
 
-func TestRestoreRefusesBadManifestsBeforeWritingAnything(t *testing.T) {
-	mut := map[string]func(c *memCopy){
-		"another format": func(c *memCopy) {
-			for k, b := range c.objs {
-				if strings.Contains(k, "_manifests") {
-					c.objs[k] = bytes.Replace(b, []byte(copier.ManifestFormat), []byte("x/v9"), 1)
-				}
-			}
-		},
-		"not json": func(c *memCopy) { c.objs["turin/rec/_manifests/zz.json"] = []byte("{") },
-		"copy_key that is not the version's": func(c *memCopy) {
-			for k, b := range c.objs {
-				if strings.Contains(k, "_manifests") {
-					c.objs[k] = bytes.Replace(b, []byte(`"copy_key":"objects/g.bin/g1"`), []byte(`"copy_key":"objects/other/g1"`), 1)
-				}
-			}
-		},
-		"a lock without a date": func(c *memCopy) {
-			for k, b := range c.objs {
-				if strings.Contains(k, "_manifests") {
-					c.objs[k] = bytes.Replace(b, []byte(`"retain_until":"`+until.Format(time.RFC3339)+`"`), []byte(`"retain_until":""`), 1)
-				}
-			}
-		},
-		"two manifests that disagree": func(c *memCopy) {
-			var m copier.Manifest
-			for k, b := range c.objs {
-				if strings.Contains(k, "_manifests") {
-					_ = json.Unmarshal(b, &m)
-				}
-			}
-			m.Versions = m.Versions[:1]
-			m.Versions[0].SHA256 = strings.Repeat("0", 64)
-			b, _ := json.Marshal(m)
-			c.objs["turin/rec/_manifests/zz.json"] = b
-		},
+func TestRestoreRefusesBadEntriesBeforeWritingAnything(t *testing.T) {
+	mut := map[string]func(m *copier.Manifest){
+		"copy_key that is not the version's": func(m *copier.Manifest) { m.Versions[3].CopyKey = "objects/other/g1" },
+		"a lock without a date":              func(m *copier.Manifest) { m.Versions[0].RetainUntil = "" },
+		"an unknown legal hold":              func(m *copier.Manifest) { m.Versions[2].LegalHold = "MAYBE" },
+		"a sha256 that is not one":           func(m *copier.Manifest) { m.Versions[0].SHA256 = "abc" },
+		"two versions with one order number": func(m *copier.Manifest) { m.Versions[1].Seq = 1 },
 	}
 	for name, f := range mut {
 		t.Run(name, func(t *testing.T) {
 			c, _ := copyOf(vers()...)
-			f(c)
+			rewriteManifest(c, f)
 			tg := &memTarget{locked: true}
 			res := run(c, tg)
 			if res.Result != "failed" || res.Reason != ReasonManifest || len(tg.puts) != 0 {
@@ -248,38 +280,97 @@ func TestRestoreRefusesBadManifestsBeforeWritingAnything(t *testing.T) {
 	}
 }
 
-func TestRestoreReadsSeveralManifestsAndWritesEachVersionOnce(t *testing.T) {
+func TestRestoreRefusesTwoManifestsThatDisagree(t *testing.T) {
 	c, _ := copyOf(vers()...)
-	var m copier.Manifest
-	for k, b := range c.objs {
-		if strings.Contains(k, "_manifests") {
-			_ = json.Unmarshal(b, &m)
-		}
+	m, _ := copier.DecodeManifest(c.objs[pfx+copier.ManifestKey(t0, "r1")])
+	m.RunID, m.Versions = "r2", m.Versions[:1]
+	m.Versions[0].SHA256 = strings.Repeat("0", 64)
+	c.objs[pfx+copier.ManifestKey(t0.Add(time.Hour), "r2")], _ = copier.EncodeManifest(m)
+	tg := &memTarget{locked: true}
+	if res := run(c, tg); res.Result != "failed" || res.Reason != ReasonManifest || len(tg.puts) != 0 {
+		t.Fatalf("%+v", res)
 	}
-	m.RunID = "r2"
-	for i := range m.Versions {
-		m.Versions[i].Status = "present"
+}
+
+func TestRestoreIgnoresAnUnusableManifestWhenAValidOneCoversTheCopyAndSaysSo(t *testing.T) {
+	c, _ := copyOf(vers()...)
+	c.objs[pfx+copier.ManifestKey(t0.Add(time.Hour), "dead")] = []byte(`{"format":"krateo.backup.manifest/v1","versions":[`)
+	tg := &memTarget{locked: true}
+	res := run(c, tg)
+	if res.Result != "ok" || res.Manifests != 1 || res.ManifestsInvalid != 1 || res.Restored != 4 {
+		t.Fatalf("%+v", res)
 	}
-	b, _ := json.Marshal(m)
-	c.objs["turin/rec/"+copier.ManifestKey(t0.Add(time.Hour), "r2")] = b
+}
+
+func TestRestoreReadsSeveralManifestsWritesEachVersionOnceAndTheNewestLockWins(t *testing.T) {
+	c, _ := copyOf(vers()...)
+	m, _ := copier.DecodeManifest(c.objs[pfx+copier.ManifestKey(t0, "r1")])
+	m.RunID, m.Started = "r2", t0.Add(time.Hour).Format(time.RFC3339)
+	m.Versions = []copier.ManifestVersion{m.Versions[1]} // a.bin v1, its retention extended
+	m.Versions[0].Status, m.Versions[0].RetainUntil = copier.StatusLockUpdate, until.Add(24*time.Hour).Format(time.RFC3339)
+	c.objs[pfx+copier.ManifestKey(t0.Add(time.Hour), "r2")], _ = copier.EncodeManifest(m)
 	tg := &memTarget{locked: true}
 	res := run(c, tg)
 	if res.Result != "ok" || res.Manifests != 2 || res.Restored != 4 || len(tg.puts) != 4 {
 		t.Fatalf("%+v puts %d", res, len(tg.puts))
 	}
+	if !tg.puts[0].ret.Until.Equal(until.Add(24 * time.Hour)) {
+		t.Errorf("a.bin v1 got %v, the extension is %v", tg.puts[0].ret.Until, until.Add(24*time.Hour))
+	}
 }
 
-func TestRestoreWritesWithoutALockWhenRetentionIsOver(t *testing.T) {
-	v := vers()
-	v[1].RetainUntil = now.Add(-time.Hour).Format(time.RFC3339) // a.bin v1
-	c, _ := copyOf(v...)
+func TestRestoreUsesTheHighestNumberedLockState(t *testing.T) {
+	c, _ := copyOf(vers()...)
+	st := func(d time.Time, hold string) []byte {
+		b, _ := json.Marshal(copier.LockState{Mode: "COMPLIANCE", RetainUntil: d.Format(time.RFC3339), LegalHold: hold})
+		return b
+	}
+	c.objs[pfx+copier.LockKey("objects/a.bin/v2", 2)] = st(until.Add(24*time.Hour), "")
+	c.objs[pfx+copier.LockKey("objects/a.bin/v2", 3)] = st(until.Add(48*time.Hour), "ON")
 	tg := &memTarget{locked: true}
-	res := run(c, tg)
-	if res.Result != "ok" || res.LockExpired != 1 {
+	if res := run(c, tg); res.Result != "ok" {
 		t.Fatalf("%+v", res)
 	}
-	if tg.puts[0].ret != (store.Retention{}) || tg.puts[1].ret.Mode != "COMPLIANCE" {
+	got := tg.puts[1].ret
+	if got.Mode != "COMPLIANCE" || !got.Until.Equal(until.Add(48*time.Hour)) || got.LegalHold != "ON" {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestRestoreWritesWithoutALockWhenRetentionIsOverAndSaysSoPerVersionAndInTheLine(t *testing.T) {
+	v := vers()
+	v[1].RetainUntil = now.Add(-time.Hour).Format(time.RFC3339)       // a.bin v1: over
+	v[0].RetainUntil = now.Add(30 * time.Second).Format(time.RFC3339) // a.bin v2: ends before the write can land
+	c, _ := copyOf(v...)
+	var logs bytes.Buffer
+	tg := &memTarget{locked: true}
+	r := &Restorer{Copy: c, Target: tg, Log: slog.New(slog.NewTextHandler(&logs, nil)), Conf: Config{SrcPrefix: "turin/rec", DstPrefix: "restored"}, Now: func() time.Time { return now }}
+	res := r.Run(context.Background())
+	if res.Result != "ok" || res.LockExpired != 2 {
+		t.Fatalf("%+v", res)
+	}
+	if tg.puts[0].ret.Mode != "" || tg.puts[1].ret.Mode != "" || tg.puts[3].ret.Mode != "GOVERNANCE" {
 		t.Errorf("%+v %+v", tg.puts[0].ret, tg.puts[1].ret)
+	}
+	if strings.Count(logs.String(), "WITHOUT its lock") != 2 || !strings.Contains(logs.String(), "version=v1") {
+		t.Errorf("one WARN per version expected:\n%s", logs.String())
+	}
+}
+
+func TestRestoreKeysTooLongOrEmptyAreRefusedBeforeAnyWrite(t *testing.T) {
+	c, _ := copyOf(copier.ManifestVersion{Key: strings.Repeat("k", 1020), SourceVersionID: "v1"})
+	tg := &memTarget{locked: true}
+	if res := run(c, tg); res.Result != "failed" || res.Reason != ReasonRefused || len(tg.puts) != 0 {
+		t.Fatalf("%+v", res)
+	}
+	c, _ = copyOf(copier.ManifestVersion{Key: "", SourceVersionID: "p1"}, copier.ManifestVersion{Key: "a", SourceVersionID: "a1"})
+	tg = &memTarget{locked: true}
+	if res := runWith(c, tg, "turin/rec", ""); res.Result != "failed" || res.Reason != ReasonRefused || len(tg.puts) != 0 {
+		t.Fatalf("the prefix object needs a DST_PREFIX: %+v", res)
+	}
+	tg = &memTarget{locked: true}
+	if res := run(c, tg); res.Result != "ok" || tg.puts[0].key != "restored/" || tg.puts[1].key != "restored/a" {
+		t.Fatalf("%+v %v", res, tg.puts)
 	}
 }
 

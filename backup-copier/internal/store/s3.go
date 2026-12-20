@@ -24,6 +24,9 @@ type Endpoint struct {
 	// not 404, to a HEAD of a key that does not exist when the caller lacks s3:ListBucket. With it set a 403 on Stat is "absent" and
 	// every Put carries If-None-Match: *, so the store itself refuses to replace an object that was there after all (412).
 	ForbiddenIsAbsent bool
+	// AlwaysConditional makes every Put carry If-None-Match: * whatever ForbiddenIsAbsent says. The locked-versions layout sets it: the
+	// store itself must refuse a replacement, not only the copier's HEAD-then-PUT.
+	AlwaysConditional bool
 	AccessKey         string
 	SecretKey         string
 }
@@ -34,6 +37,7 @@ type S3 struct {
 	c           *minio.Client
 	bucket      string
 	forbidAbsnt bool
+	conditional bool
 }
 
 // NewS3 builds a client. It makes no request.
@@ -61,7 +65,7 @@ func NewS3(e Endpoint) (*S3, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &S3{c: c, bucket: e.Bucket, forbidAbsnt: e.ForbiddenIsAbsent}, nil
+	return &S3{c: c, bucket: e.Bucket, forbidAbsnt: e.ForbiddenIsAbsent, conditional: e.ForbiddenIsAbsent || e.AlwaysConditional}, nil
 }
 
 func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
@@ -117,12 +121,27 @@ func (s *S3) GetVersion(ctx context.Context, key, versionID string) (io.ReadClos
 	return o, nil
 }
 
+// noLock reports whether err says "nothing is set / this bucket has no Object Lock configuration": the codes differ per store, and a
+// generic InvalidRequest counts only when its message names Object Lock.
+func noLock(err error) bool {
+	var er minio.ErrorResponse
+	if !errors.As(err, &er) {
+		return false
+	}
+	switch er.Code {
+	case "NoSuchObjectLockConfiguration", "ObjectLockConfigurationNotFoundError":
+		return true
+	case "InvalidRequest":
+		return strings.Contains(strings.ToLower(er.Message), "object lock")
+	}
+	return false
+}
+
 // Retention reads the lock of one version. A version with no retention (or a bucket with no lock configuration) is Retention{}.
 func (s *S3) Retention(ctx context.Context, key, versionID string) (Retention, error) {
 	mode, until, err := s.c.GetObjectRetention(ctx, s.bucket, key, versionID)
 	if err != nil {
-		var er minio.ErrorResponse
-		if errors.As(err, &er) && (er.Code == "NoSuchObjectLockConfiguration" || er.Code == "ObjectLockConfigurationNotFoundError") {
+		if noLock(err) {
 			return Retention{}, nil
 		}
 		return Retention{}, err
@@ -136,8 +155,7 @@ func (s *S3) Retention(ctx context.Context, key, versionID string) (Retention, e
 	}
 	lh, err := s.c.GetObjectLegalHold(ctx, s.bucket, key, minio.GetObjectLegalHoldOptions{VersionID: versionID})
 	if err != nil {
-		var er minio.ErrorResponse
-		if errors.As(err, &er) && (er.Code == "NoSuchObjectLockConfiguration" || er.Code == "ObjectLockConfigurationNotFoundError") {
+		if noLock(err) {
 			return r, nil
 		}
 		return Retention{}, err
@@ -178,6 +196,9 @@ func (s *S3) PutLocked(ctx context.Context, key string, r io.Reader, size int64,
 		opts.Mode = minio.RetentionMode(ret.Mode)
 		opts.RetainUntilDate = ret.Until
 	}
+	if ret.LegalHold == "ON" {
+		opts.LegalHold = minio.LegalHoldEnabled
+	}
 	info, err := s.c.PutObject(ctx, s.bucket, key, r, size, opts)
 	if err != nil {
 		return "", err
@@ -204,7 +225,7 @@ func (s *S3) Stat(ctx context.Context, key string) (Info, error) {
 
 func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64, userMeta map[string]string) error {
 	opts := minio.PutObjectOptions{UserMetadata: userMeta, ContentType: "application/octet-stream"}
-	if s.forbidAbsnt {
+	if s.conditional {
 		opts.SetMatchETagExcept("*")
 	}
 	_, err := s.c.PutObject(ctx, s.bucket, key, r, size, opts)
