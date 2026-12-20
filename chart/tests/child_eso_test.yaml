@@ -20,7 +20,7 @@ tests:
   - it: installs ESO from the installer's source as the release external-secrets in krateo-system, with no values
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - equal: {path: "spec.experimental.deploy.vcluster.helm[1].chart", value: {name: external-secrets, repo: "oci://ghcr.io/external-secrets/charts", version: "2.14.0"}}
+      - equal: {path: "spec.experimental.deploy.vcluster.helm[1].chart", value: {name: external-secrets, repo: "oci://ghcr.io/external-secrets/charts", version: "2.15.0"}}
       - equal: {path: "spec.experimental.deploy.vcluster.helm[1].release", value: {name: external-secrets, namespace: krateo-system}}
       - notExists: {path: "spec.experimental.deploy.vcluster.helm[1].values"}
 
