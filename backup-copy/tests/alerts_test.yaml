@@ -42,3 +42,6 @@ tests:
     set: {alerts: {enabled: false}}
     asserts:
       - hasDocuments: {count: 0}
+  - it: neither Alert sets maintenancePolicy, so a maintenance window suppresses both (default Suppress)
+    asserts:
+      - notExists: {path: spec.maintenancePolicy}

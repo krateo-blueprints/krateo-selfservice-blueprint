@@ -89,6 +89,10 @@ tests:
       - equal: {path: spec.thresholdType, value: below}
       - equal: {path: spec.severity, value: High}
       - equal: {path: spec.where, value: "Body LIKE '%etcd-snapshot-good namespace=tenant-acme cluster=acme%'"}
+  - it: the Alert keeps the default maintenance policy (Suppress), because a platform scale-down stops the snapshot job and absence is expected during a window
+    documentSelector: {path: kind, value: Alert}
+    asserts:
+      - notExists: {path: spec.maintenancePolicy}
   - it: the Alert delay is a profile value
     profile:
       etcdSnapshots.alertAfterHours: 30
