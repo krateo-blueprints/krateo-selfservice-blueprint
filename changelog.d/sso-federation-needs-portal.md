@@ -1,2 +1,0 @@
-### Changed
-- **A child with SSO federation on and its portal feature off is refused at render.** child-sso-federation renders Krateo portal kinds (a `Markdown` widget and a basic-auth `User`) that exist only where the portal is installed, so `childKrateo.ssoFederation.enabled` with `childKrateo.features.portal=false` now fails with a message naming both keys. The portal is never switched on for the tenant; set `childKrateo.features.portal=true` or `childKrateo.ssoFederation.enabled=false`.
