@@ -118,6 +118,7 @@ YAML
 for side in src dst; do k -n s3 rollout status "deploy/s3-$side" --timeout=240s >/dev/null || { fail "s3-$side not rolled out"; exit 1; }; done
 k -n s3 wait --for=condition=Ready pod/rc-admin --timeout=180s >/dev/null || { fail "rc-admin pod"; exit 1; }
 RC() { k -n s3 exec -i rc-admin -- rc "$@"; }
+RCN() { k -n s3 exec rc-admin -- rc "$@" </dev/null; }   # no stdin: for use inside `while read` loops, where `exec -i` would eat the loop's input
 SH() { k -n s3 exec -i rc-admin -- sh -c "$@"; }
 SRCEP=http://s3-src.s3.svc.cluster.local:9000; DSTEP=http://s3-dst.s3.svc.cluster.local:9000
 waitFor 60 SH 'rc alias set src http://s3-src:9000 "$SRC_USER" "$SRC_PW" && rc alias set dst http://s3-dst:9000 "$DST_USER" "$DST_PW" && rc bucket list src && rc bucket list dst' \
@@ -219,16 +220,17 @@ RC cat "dst/offsite/$MKEY" > "$S/manifest1.json"
 ev "$(jq -c . "$S/manifest1.json" | head -c 1400)"
 check "the manifest says its format, job and run" "$(jq -r '.format + " " + .job' "$S/manifest1.json")" "krateo.backup.manifest/v1 rec"
 check "the manifest lists the 5 versions, all copied" "$(jq -r '[.versions[] | .status] | unique | join(",")' "$S/manifest1.json")/$(jq '.versions | length' "$S/manifest1.json")" "copied/5"
-mism=0
+mism=0; seen=0
 while read -r key ver size; do
+  seen=$((seen+1))
   e=$(jq -c --arg k "${key#rec/}" --arg v "$ver" '.versions[] | select(.key==$k and .source_version_id==$v)' "$S/manifest1.json")
   [ -n "$e" ] || { echo "no entry for $key $ver"; mism=$((mism+1)); continue; }
-  dsha=$(RC cat "dst/offsite/locked/objects/${key#rec/}/$ver" | sha256sum | cut -d' ' -f1)
+  dsha=$(RCN cat "dst/offsite/locked/objects/${key#rec/}/$ver" | sha256sum | cut -d' ' -f1)
   now=$(date -u +%s); until=$(jq -r .retain_until <<<"$e"); untilts=$(date -u -d "$until" +%s 2>/dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ "$until" +%s 2>/dev/null || echo 0)
   [ "$(jq -r '.sha256' <<<"$e")" = "$dsha" ] && [ "$(jq -r .size <<<"$e")" = "$size" ] && [ "$(jq -r .lock_mode <<<"$e")" = COMPLIANCE ] \
     && [ "$untilts" -gt "$now" ] && [ "$untilts" -le $((now + 90000)) ] || { echo "entry differs: $e (destination sha $dsha, source size $size)"; mism=$((mism+1)); }
 done < <(jq -r '.items[] | select(.is_delete_marker // false | not) | "\(.key) \(.version_id) \(.size_bytes)"' <<<"$SRC_VERS")
-check "each manifest entry has the source version id, size, COMPLIANCE, a retain-until within the day, and the sha256 of the bytes AT THE DESTINATION" "$mism" 0
+check "each of the 5 manifest entries has the source version id, size, COMPLIANCE, a retain-until within the day, and the sha256 of the bytes AT THE DESTINATION" "$seen/$mism" "5/0"
 check "the copy of the first version of a.bin has the first version's bytes" "$(RC cat "dst/offsite/locked/objects/a.bin/$(jq -r '[.items[] | select(.key=="rec/a.bin")] | sort_by(.last_modified)[0].version_id' <<<"$SRC_VERS")")" "first version of a"
 
 step "3. a second run writes nothing; a new version is copied alone"
@@ -287,7 +289,7 @@ check "result ok, 6 restored, 2 manifests, no expired lock" "$(f ok result)/$(f 
 RV=$(RC ls -r --versions --json dst/restored 2>/dev/null)
 check "the restored bucket holds 4 versions of a.bin and one each of dir/b.bin and gone.bin" "$(jq -r '[.items[] | select(.is_delete_marker // false | not) | .key] | sort | group_by(.) | map("\(.[0]) \(length)") | join(",")' <<<"$RV")" "a.bin 4,dir/b.bin 1,gone.bin 1"
 check "the latest a.bin is the newest version's content" "$(RC cat dst/restored/a.bin)" "fourth version of a"
-check "the versions of a.bin have the sources' content, oldest first" "$(jq -r '[.items[] | select(.key=="a.bin" and (.is_delete_marker // false | not))] | sort_by(.last_modified) | .[].version_id' <<<"$RV" | while read -r v; do RC cat --version-id "$v" dst/restored/a.bin 2>/dev/null | head -c 14; echo; done | tr '\n' '|')" "first version |second version|third|fourth version |"
+check "the versions of a.bin have the sources' content, oldest first" "$(jq -r '[.items[] | select(.key=="a.bin" and (.is_delete_marker // false | not))] | sort_by(.last_modified) | .[].version_id' <<<"$RV" | while read -r v; do RCN object show --version-id "$v" dst/restored/a.bin 2>/dev/null | head -c 14; echo; done | tr '\n' '|')" "first version |second version|third|fourth version|"
 # each restored version is locked: the store refuses to delete it
 locked=0; total=0
 for v in $(jq -r '.items[] | select(.is_delete_marker // false | not) | .version_id' <<<"$RV"); do
@@ -299,6 +301,13 @@ check "every restored version survived a delete attempt (its COMPLIANCE retentio
 RINFO=$(RC retention info --version-id "$(jq -r '[.items[] | select(.key=="a.bin")][0].version_id' <<<"$RV")" dst/restored/a.bin 2>&1)
 ev "$RINFO"
 has "the retention of a restored version says COMPLIANCE" "$RINFO" "COMPLIANCE"
+# the retain-until of every restored version is the source version's own (the key and date pairs of both buckets are equal)
+retdate() { RCN retention info --json --version-id "$2" "$1" 2>/dev/null | jq -r '[.. | strings | select(test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T"))][0] // empty' | sed 's/\.[0-9]*Z$/Z/'; }
+SRC_PAIRS=$(jq -r '.items[] | select(.is_delete_marker // false | not) | "\(.key) \(.version_id)"' <<<"$SRC_VERS" | while read -r key v; do echo "${key#rec/} $(retdate "src/recsrc/$key" "$v")"; done | sort)
+RST_PAIRS=$(jq -r '.items[] | select(.is_delete_marker // false | not) | "\(.key) \(.version_id)"' <<<"$RV" | while read -r key v; do echo "$key $(retdate "dst/restored/$key" "$v")"; done | sort)
+ev "$RST_PAIRS"
+# the source holds five versions and the restore a sixth (a.bin's fourth, written after the source listing above)
+check "every restored version carries a retain-until date, and the five of the first run are the source versions' own" "$(grep -c ' 20' <<<"$RST_PAIRS")/$(comm -12 <(echo "$SRC_PAIRS") <(echo "$RST_PAIRS") | wc -l | tr -d ' ')" "6/5"
 
 step "5. restore refuses a bucket without Object Lock, and one that is not empty"
 runrestore nolock unlocked

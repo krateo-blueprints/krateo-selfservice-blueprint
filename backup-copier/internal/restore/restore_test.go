@@ -175,7 +175,7 @@ func TestRestoreRefusesANonEmptyTarget(t *testing.T) {
 	}
 }
 
-func TestRestoreWritesNothingWhenACopyObjectDiffersFromItsManifest(t *testing.T) {
+func TestRestoreNeverWritesACopyObjectThatDiffersFromItsManifest(t *testing.T) {
 	c, _ := copyOf(vers()...)
 	c.objs["turin/rec/objects/g.bin/g1"][0] ^= 1 // the last in order: earlier ones are written, this one is not
 	tg := &memTarget{locked: true}
