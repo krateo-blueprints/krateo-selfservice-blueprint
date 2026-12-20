@@ -17,7 +17,7 @@ tests:
       - hasDocuments: {count: 0}
   - it: enabled false renders nothing even with a set and every value given
     values:
-      - ../ci/render-values.yaml
+      - ../ci/render.yaml
     set: {enabled: false}
     asserts:
       - hasDocuments: {count: 0}

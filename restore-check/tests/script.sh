@@ -25,7 +25,7 @@ lacks() {
 
 cp -R "$repo/restore-check" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-render() { helm template rc "$work/chart" --namespace restore-check-system -f "$work/chart/ci/render-values.yaml" "$@" > "$work/rendered.yaml"; }
+render() { helm template rc "$work/chart" --namespace restore-check-system -f "$work/chart/ci/render.yaml" "$@" > "$work/rendered.yaml"; }
 extract() { # <dir> : the ConfigMap's files into <dir>
   mkdir -p "$1"
   for key in restore-check.sh config.json keycloak-cluster.json keycloak-objectstore.json; do

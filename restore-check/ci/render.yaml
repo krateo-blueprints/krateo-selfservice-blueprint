@@ -1,4 +1,8 @@
-# Values the release gates render this chart with (the defaults render nothing). Placeholders only: no real store, bucket or key.
+# Values the lint gates render this chart with (the defaults render nothing). Placeholders only: no real store, bucket or key.
+#
+# Not named *-values.yaml on purpose. The release image gate renders every ci/*-values.yaml of every chart and probes each image it
+# finds; the inventory image here is a placeholder, and the real one is the backup copier of the version under development, which
+# does not exist until the release builds it.
 enabled: true
 s3Reader:
   externalSecret:

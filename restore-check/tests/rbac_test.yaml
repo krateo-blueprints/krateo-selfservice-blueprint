@@ -2,7 +2,7 @@ suite: restore-check RBAC reaches only the scratch namespace
 templates:
   - templates/rbac.yaml
 values:
-  - ../ci/render-values.yaml
+  - ../ci/render.yaml
 release:
   namespace: restore-check-system
 tests:

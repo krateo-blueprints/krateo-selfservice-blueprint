@@ -2,7 +2,7 @@ suite: restore-check jobs
 templates:
   - templates/cronjobs.yaml
 values:
-  - ../ci/render-values.yaml
+  - ../ci/render.yaml
 release:
   namespace: restore-check-system
 tests:
