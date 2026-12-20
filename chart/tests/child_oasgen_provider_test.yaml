@@ -1,0 +1,37 @@
+# child-sso-federation 0.1.25 declares its Keystone objects as oasgen-generated resources, so a child needs oasgen-provider. The
+# feature is asserted on, and listed as values-owned so an existing child's Installer CR receives it on upgrade. The projected-token
+# volume the oasgen-provider chart defaults to (componentValues.oasgen-provider.rdc) must not be overridden.
+suite: a child runs oasgen-provider
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: turns the oasgenProvider feature on
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "features:\\n(  .*\\n)*  oasgenProvider: true\\n"
+
+  - it: lists it in valuesOwnedFeatures, which is what carries it onto an existing child's Installer CR
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "valuesOwnedFeatures:\\n(  - .*\\n)*  - oasgenProvider\\n"
+
+  - it: sets no componentValues for oasgen-provider, rdc included
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "oasgen-provider"
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "rdc:"

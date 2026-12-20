@@ -15,6 +15,13 @@ Curated history; release notes live in GitHub Releases.
 
 - A change of a tenant's trial length or plan no longer rolls the child's control plane: the trial's end and plan travel as the host ConfigMap `<cluster>-trial-info`, mapped by a static `sync.fromHost` entry to `krateo-system/tenant-trial-info`, instead of an init-manifest ConfigMap (hashed into `vClusterConfigHash`). The child portal must read the new name: from the installers' `files/component-pins.yaml` at their tags, installer 0.3.853 pins portal 1.8.305 and 0.3.854 pins portal 1.8.306, the first to read `tenant-trial-info` (falling back to `tenant-trial`). The chart therefore fails the render below `childKrateo.installer.version` 0.3.854 (`trial_info_installer_floor`); the profile's 0.3.858 satisfies it. Tests that used older pins moved to 0.3.854.
 
+## 2026-12-20 — child installer 0.3.902
+
+- The child installer moves 0.3.861 -> 0.3.902 (`childKrateo.installer.version`), for oasgen-provider 1.17.0: child-sso-federation 0.1.25 declares its Keystone objects as oasgen-generated resources and needs
+  oasgen-provider >= 1.17.0 in the child. 0.3.902 pins oasgen-provider, oasgen-provider-crd and controller-render-service at 1.17.0 (0.3.861: 1.11.0) and its chart default is `features.oasgenProvider: true`. This chart
+  also sets that feature explicitly and values-owned. Measured on the two `files/component-pins.yaml` (read at each tag): 57 pins move (external-secrets 2.14.0 -> 2.15.0 among them: `childKrateo.operators.eso` follows it), 2 are added (otel-collector-export, plugin-barman-cloud), none removed
+  (118 -> 120 components).
+
 ## 2026-12-17 — child installer 0.3.861
 
 - The child installer moves 0.3.858 -> 0.3.861 (`childKrateo.installer.version`), to be merged once 0.3.861 has settled on the parent platform (it rolled on the demo parent first). Measured on the two

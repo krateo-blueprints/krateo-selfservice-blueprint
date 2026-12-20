@@ -1,6 +1,6 @@
 # child-sso-federation takes three per-tenant keys with no defaults (it used to bake one fixed persona
 # into every child): mfa.username, mfa.adminGroup and openstack.project. This chart derives them per
-# tenant. The pinned release (0.1.23) refuses the old names (demoUser, demoProject), so none are passed. The CRs here are shaped like live ones: federation active, no
+# tenant. The pinned release (0.1.25) refuses the old names (demoUser, demoProject), so none are passed. The CRs here are shaped like live ones: federation active, no
 # ssoFederation key set, so every key must derive. Fixtures use neutral names.
 suite: child SSO federation keys, parent SSO on
 templates:

@@ -156,7 +156,7 @@ new form fields. Empty domain → the whole SSO block is skipped (substrate-only
 | key | default | effect |
 |---|---|---|
 | `childKrateo.ssoFederation.enabled` | `true` | enable federation (still gated on a non-empty `ingress.domain`). |
-| `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / `0.1.23` | the published federation chart. |
+| `childKrateo.ssoFederation.chart.name` / `.repo` / `.version` | `child-sso-federation` / `oci://ghcr.io/krateo-blueprints/charts` / `0.1.25` | the published federation chart. 0.1.25 declares the Keystone federation objects as keystone KOG resources: it needs keystone KOG 0.4.4 (the chart pins it) and oasgen-provider >= 1.17.0 running in the child (this chart does not install or pin it). |
 | `childKrateo.ssoFederation.keystoneImage` | `ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy` | the `mod_auth_openidc`-enabled Keystone image, baked onto the Openstack CR at creation so Keystone comes up already federated. |
 | `childKrateo.ssoFederation.username` | `""` | the tenant's login username (portal basic-auth user and step-up user). Empty → the `krateo.io/tenant-username` annotation on the composition's namespace, then `childAdmin.username`; none of them → the render fails. |
 | `childKrateo.ssoFederation.adminGroup` | `""` | Keycloak group allowed to delete Compositions after a step-up. Empty → the parent SSO instance group, else `<instanceName>-admins`. |
@@ -175,7 +175,7 @@ is active.
 | key | default | effect |
 |---|---|---|
 | `childKrateo.operators.cnpg.name` / `.repo` / `.version` | `cloudnative-pg` / `https://cloudnative-pg.github.io/charts` / `0.24.0` | CloudNativePG — provisions the Keycloak Postgres. |
-| `childKrateo.operators.eso.name` / `.repo` / `.version` | `external-secrets` / `oci://ghcr.io/external-secrets/charts` / `2.14.0` | External Secrets Operator — mints/reads the Keycloak admin + authn client secrets and rotates the service desk's Zendesk token. Must equal the child installer's `external-secrets` pin (CI checks it): both install the release `external-secrets` in `krateo-system`. |
+| `childKrateo.operators.eso.name` / `.repo` / `.version` | `external-secrets` / `oci://ghcr.io/external-secrets/charts` / `2.15.0` | External Secrets Operator — mints/reads the Keycloak admin + authn client secrets and rotates the service desk's Zendesk token. Must equal the child installer's `external-secrets` pin (CI checks it): both install the release `external-secrets` in `krateo-system`. |
 | `childKrateo.operators.keycloak.name` / `.repo` / `.version` | `keycloak-operator` / `oci://ghcr.io/krateo-blueprints/charts` / `26.6.3` | a thin krateo OCI wrapper around the upstream Keycloak Operator (upstream ships no official Helm chart, and its CRDs are too large to inline into the Vcluster CR). |
 | `childKrateo.operators.keycloak.watchNamespaces` | `krateo-system` | the operator's `WATCH_NAMESPACES`. |
 
