@@ -33,6 +33,7 @@ NODE_IMAGE=mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd
 RUSTFS_IMAGE=mirror.gcr.io/rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
 RC_IMAGE=mirror.gcr.io/rustfs/rc:v0.1.38@sha256:3c080aff53f0d3b06554fd08711d05c80be40bd7e56001874d7df5e18d5ec88a
 
+COPIER_REF=backup-copier:e2e   # built from this working tree and loaded into kind, never pulled
 N=0 FAILS=0
 pass() { N=$((N+1)); echo "PASS  $*"; }
 fail() { N=$((N+1)); FAILS=$((FAILS+1)); echo "FAIL  $*"; }
@@ -260,7 +261,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: restore
-          image: backup-copier:e2e
+          image: $COPIER_REF
           imagePullPolicy: Never
           args: ["restore"]
           env:
