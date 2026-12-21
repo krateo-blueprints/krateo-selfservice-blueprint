@@ -263,6 +263,8 @@ stress() { # stress <mode> <cycles>: per cycle the end state (fresh, stale or ab
 K delete externalsecret "$name-admin-password" -n "$ns" --wait=true >/dev/null 2>&1 || true
 poll 30 bash -c "! kubectl --kubeconfig $kc --context kind-$cluster -n $ns get secret $hostsecret >/dev/null 2>&1" || true
 mk() { printf '{"apiVersion":"v1","kind":"Secret","type":"kubernetes.io/basic-auth","metadata":{"name":"%s","namespace":"%s","labels":{"krateo.io/initial-user":"true"}},"stringData":{"password":"%s"}}' "$hostsecret" "$ns" "$1"; }
+K delete secret "$hostsecret" -n "$ns" --ignore-not-found --wait=true >/dev/null
+sleep 5
 mk "start-$RANDOM$RANDOM" | K create -f - >/dev/null
 poll 60 host_exists || die "no host secret"
 cur="$(host_hash)"; poll 60 child_is "$cur" || echo "EXP warmup: child did not follow"
