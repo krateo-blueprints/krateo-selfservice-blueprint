@@ -1,2 +1,0 @@
-### Added
-- **Optional `property` on the ExternalSecrets that read an external store.** `backup-copy` (`accessKeyIdRemoteProperty`, `secretAccessKeyRemoteProperty`, per endpoint), `restore-check` (`s3Reader.externalSecret.remoteProperties.accessKeyId` and `.secretAccessKey`) and `git-provider-token` (`privateKeyStore.remoteProperty`) can pick one field of a store entry that holds a JSON object, and two credentials may be two fields of one remote key. Unset or empty renders no `property`, so existing installs render unchanged.
