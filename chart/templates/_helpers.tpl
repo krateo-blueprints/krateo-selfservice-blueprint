@@ -320,6 +320,7 @@ podCIDRs: []
 serviceCIDRs: []
 nodeCIDRs: []
 apiServerCIDRs: []
+apiServerPorts: []
 dnsCIDRs: []
 nodeResolverCIDRs: []
 internetEgressTCPPorts:

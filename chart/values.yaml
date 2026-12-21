@@ -313,9 +313,18 @@ tenantIsolation:
   # Excluded from tenant EGRESS only (node ports, kubelets). Ingress from node IPs stays
   # allowed: LoadBalancer traffic arrives SNATed to a node IP.
   nodeCIDRs: []
-  # Control-plane endpoint(s), allowed on 443. Needed when it sits inside nodeCIDRs
-  # (GKE private endpoint).
+  # Control-plane endpoint(s) the host API rule names by address, allowed on apiServerPorts (443
+  # when that is empty). Needed where the endpoint sits inside nodeCIDRs (a GKE private endpoint)
+  # and an ipBlock selects it. Empty where the API server address is on every node (a Cilium
+  # cluster such as OVH managed Kubernetes): an ipBlock never selects a node, so name the port
+  # in apiServerPorts instead.
   apiServerCIDRs: []
+  # TCP ports of the host API rule. With apiServerCIDRs: those ports to those addresses (empty:
+  # 443). WITHOUT apiServerCIDRs: those ports to any destination, the API server's own port
+  # (6443 on such a cluster). 443 without an address is refused at render, it would open every
+  # HTTPS destination. The rule applies to platform pods only, never to a tenant's synced pods.
+  # Change it together with tenantIsolationDefaults in _helpers.tpl.
+  apiServerPorts: []
   # Cluster DNS address(es), allowed on port 53 only: the kube-dns Service IP and, with
   # NodeLocal DNSCache, its link-local address (169.254.20.10). Required on GKE, where
   # NodeLocal DNSCache answers the kube-dns IP on the node itself.

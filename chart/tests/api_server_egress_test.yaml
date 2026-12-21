@@ -1,0 +1,145 @@
+# The host API rule of the tenant isolation policy, in its own policy that selects only platform pods.
+# copy the platform branch merges over), so the two cannot drift apart unnoticed.
+suite: a standalone install honours the CR's tenant isolation
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.ingress.domain: cr.example
+  childKrateo.ingress.clusterIssuer: cr-issuer
+  tenantIsolation.podCIDRs: [10.0.0.0/14]
+  tenantIsolation.nodeResolverCIDRs: [169.254.169.254/32]
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+tests:
+  - it: with no API setting renders no API policy and no API rule anywhere (default renders are unchanged but for the moved rule)
+    asserts:
+      - hasDocuments: {count: 1}
+      - notMatchRegex: {path: metadata.name, pattern: api-server-egress}
+
+  - it: the every-pod policy carries no API rule even with addresses set, and still selects every pod
+    set:
+      tenantIsolation.apiServerCIDRs: [10.3.0.1/32]
+      tenantIsolation.apiServerPorts: [6443]
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.podSelector, value: {}}
+      - notContains: {path: spec.egress, content: {ports: [{protocol: TCP, port: 6443}]}}
+      - notExists: {path: 'spec.egress[?(@.to[0].ipBlock.cidr == "10.3.0.1/32")]'}
+      - lengthEqual: {path: spec.egress, count: 5}
+
+  - it: addresses with no ports keep today's rule, port 443 to those addresses
+    set:
+      tenantIsolation.apiServerCIDRs: [10.3.0.1/32, 10.128.0.9/32]
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: acme-api-server-egress}
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - ipBlock: {cidr: 10.3.0.1/32}
+                - ipBlock: {cidr: 10.128.0.9/32}
+              ports:
+                - {protocol: TCP, port: 443}
+
+  - it: addresses with ports send those ports to those addresses
+    set:
+      tenantIsolation.apiServerCIDRs: [10.3.0.1/32]
+      tenantIsolation.apiServerPorts: [6443, 443]
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - ipBlock: {cidr: 10.3.0.1/32}
+              ports:
+                - {protocol: TCP, port: 6443}
+                - {protocol: TCP, port: 443}
+
+  - it: ports without addresses render ONE port and no `to`
+    set:
+      tenantIsolation.apiServerPorts: [6443]
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.egress
+          value:
+            - ports:
+                - {protocol: TCP, port: 6443}
+      - notExists: {path: 'spec.egress[0].to'}
+
+  - it: 443 without an address is refused, with the reason
+    set:
+      tenantIsolation.apiServerPorts: [6443, 443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "port without an address opens that port to every destination"
+
+  - it: 443 alone without an address is refused
+    set:
+      tenantIsolation.apiServerPorts: [443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerPorts lists 443"
+
+  - it: 443 with an address is allowed
+    set:
+      tenantIsolation.apiServerCIDRs: [10.3.0.1/32]
+      tenantIsolation.apiServerPorts: [443]
+    documentIndex: 1
+    asserts:
+      - equal: {path: 'spec.egress[0].ports[0].port', value: 443}
+
+  - it: the API policy never selects a synced pod, only pods without the syncer's marker label
+    set:
+      tenantIsolation.apiServerPorts: [6443]
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.podSelector
+          value:
+            matchExpressions:
+              - {key: vcluster.loft.sh/managed-by, operator: DoesNotExist}
+      - notExists: {path: spec.podSelector.matchLabels}
+      - equal: {path: spec.policyTypes, value: [Egress]}
+
+  - it: the address form is moved too, same selector
+    set:
+      tenantIsolation.apiServerCIDRs: [10.3.0.1/32]
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.podSelector.matchExpressions
+          value:
+            - {key: vcluster.loft.sh/managed-by, operator: DoesNotExist}
+
+  - it: legacy mode (no podCIDRs) renders no API policy, egress is open there
+    set:
+      tenantIsolation.podCIDRs: []
+      tenantIsolation.apiServerPorts: [6443]
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: a port outside 1-65535 is refused by the schema
+    set:
+      tenantIsolation.apiServerPorts: [70000]
+    asserts:
+      - failedTemplate: {}

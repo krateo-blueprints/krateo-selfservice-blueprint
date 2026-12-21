@@ -4,8 +4,8 @@ where the vcluster control plane runs and the syncer places ALL of this child's 
 pods. Each child has its own host namespace, so selecting every pod here isolates it
 from sibling children.
 
-The cluster must ENFORCE NetworkPolicy (GKE: Dataplane V2 or the Calico add-on). Without
-enforcement this object is inert.
+The cluster must ENFORCE NetworkPolicy (it depends on the network type: on GKE, Dataplane V2 or
+the Calico add-on; on a Cilium cluster, the default). Without enforcement this object is inert.
 
 Two modes:
 
@@ -19,7 +19,7 @@ Two modes:
              i.e. 0.0.0.0/0 minus pod+service CIDRs, so other tenants' pods are refused.
     egress:  this namespace; DNS in kube-system; the parent gateway pods (the LLM broker
              and the parent's public hostnames hairpin to them); the API server
-             (apiServerCIDRs:443, the vcluster syncer needs it); the internet, i.e.
+             (NOT in this policy, see the api-server-egress policy below); the internet, i.e.
              0.0.0.0/0 minus pod+service+node CIDRs, so a tenant cannot reach other
              tenants, parent internals or node ports, on internetEgressTCPPorts only.
 */}}
@@ -77,7 +77,7 @@ spec:
     - to:
         - podSelector: {}
     # Cluster DNS: the kube-dns pods, plus the DNS addresses themselves. With NodeLocal
-    # DNSCache (GKE) the kube-dns IP is answered by a host-network cache on the node,
+    # DNSCache (GKE, or any cluster that runs it) the kube-dns IP is answered by a host-network cache on the node,
     # without DNAT, so the pod selector alone never matches and every lookup times out.
     # nodeResolverCIDRs is the upstream of each child's CoreDNS.
     - to:
@@ -125,17 +125,6 @@ spec:
           port: {{ .port }}
     {{- end }}
     {{- end }}
-    {{- with $ti.apiServerCIDRs }}
-    # The API server (the vcluster syncer talks to the host cluster).
-    - to:
-        {{- range . }}
-        - ipBlock:
-            cidr: {{ . | quote }}
-        {{- end }}
-      ports:
-        - protocol: TCP
-          port: 443
-    {{- end }}
     # The internet, never other tenants, parent internals or node ports, and only on the listed
     # TCP ports: HTTPS by default, so a public trial can't send mail, scan other ports or reach
     # most mining pools from the platform's addresses. An empty list allows every port.
@@ -152,6 +141,63 @@ spec:
         {{- end }}
       {{- end }}
     {{- end }}
+{{- /* The host API server (the vcluster syncer, the etcd snapshot job). It is NOT a rule of the policy
+       above, which selects every pod: that would give every tenant workload a path to the host API.
+       Its own policy selects only the pods the syncer did NOT create. The syncer sets
+       vcluster.loft.sh/managed-by on every host pod it creates (it renames a tenant's own label of that
+       name and then writes the marker: vcluster 0.37.9, pkg/util/translate/labels.go HostLabelsMap), so
+       a tenant pod always carries it and never matches. Policies add up.
+
+       How the API server is named depends on the network:
+       - apiServerCIDRs set: those addresses, on apiServerPorts (443 when that is empty). For a
+         network where an ipBlock selects the API server (a private endpoint, for example).
+       - apiServerCIDRs empty, apiServerPorts set: those ports with NO `to`, so any destination. For a
+         network where the API server address sits on every node's loopback (a Cilium cluster such as
+         OVH managed Kubernetes): a NetworkPolicy ipBlock never selects a node, so an address rule
+         blocks the API server. The port is the API server's own (6443 there, not the Service's 443).
+         Port 443 without an address is refused: it would open every HTTPS destination, the internet
+         included.
+       - both empty: no API rule. */ -}}
+{{- $apiCIDRs := $ti.apiServerCIDRs | default list }}
+{{- $apiPorts := $ti.apiServerPorts | default list }}
+{{- if and $full $apiPorts (not $apiCIDRs) }}
+{{-   range $apiPorts }}
+{{-     if eq (int .) 443 }}
+{{-       fail "tenantIsolation.apiServerPorts lists 443 and tenantIsolation.apiServerCIDRs is empty: a port without an address opens that port to every destination, the internet included. Name the API server's addresses in apiServerCIDRs, or list its own port (6443 on a Cilium cluster whose API server sits on the nodes) and not 443." }}
+{{-     end }}
+{{-   end }}
+{{- end }}
+{{- if and $full (or $apiCIDRs $apiPorts) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-api-server-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  # Platform pods only: every pod the syncer created carries this label.
+  podSelector:
+    matchExpressions:
+      - key: vcluster.loft.sh/managed-by
+        operator: DoesNotExist
+  policyTypes:
+    - Egress
+  egress:
+    - {{- if $apiCIDRs }}
+      to:
+        {{- range $apiCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      ports:
+        {{- range (ternary $apiPorts (list 443) (not (empty $apiPorts))) }}
+        - protocol: TCP
+          port: {{ int . }}
+        {{- end }}
+{{- end }}
 {{- /* The telemetry gateway (childKrateo.telemetryGateway.enabled, values.yaml): the child's collector
        sends its metrics to the parent's krateo-otel-gateway Service, and the child's CoreDNS forwards
        that one name to the host's DNS (the coredns-custom block in vcluster.yaml). Full isolation allows
