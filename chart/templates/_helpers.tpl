@@ -644,6 +644,18 @@ Used by parent-sso.yaml (parent side) and vcluster.yaml (the child's OIDCConfig)
 owner: {{ $owner | quote }}
 instance: {{ $instance | quote }}
 group: {{ printf "child:%s.%s:member" $owner $instance | quote }}
+{{- /* group is the Keycloak group's NAME (KeycloakGroup.spec.name, a top-level group). claimGroup is the string the
+       token's groups claim carries for it: "/<name>" when the mapper emits full paths (groups-full-path "true"), else
+       <name>. claimGroups is what a consumer that compares with the claim accepts: [claimGroup], or both forms while
+       groups-dual-form is "true". Every consumer of the claim uses claimGroups, never group. */}}
+{{- $claim := printf "child:%s.%s:member" $owner $instance -}}
+{{- if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}{{- $claim = printf "/%s" $claim -}}{{- end }}
+claimGroup: {{ $claim | quote }}
+{{- if eq (include "selfservice-krateo.groupsDualForm" .) "true" }}
+claimGroups: {{ list (trimPrefix "/" $claim) (printf "/%s" (trimPrefix "/" $claim)) | toJson }}
+{{- else }}
+claimGroups: {{ list $claim | toJson }}
+{{- end }}
 clientId: {{ printf "child-%s.%s" $owner $instance | quote }}
 objectName: {{ printf "child-%s.%s" $owner $instance | quote }}
 redirectURI: {{ printf "%s/auth?kind=oidc" $portal | quote }}

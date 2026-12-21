@@ -1,0 +1,95 @@
+suite: backup-copy lease (locked-versions)
+templates:
+  - templates/rbac.yaml
+  - templates/cronjobs.yaml
+  - templates/networkpolicy.yaml
+  - templates/validate.yaml
+tests:
+  - it: a chart without a locked-versions job renders no Role and no per-job account
+    values: [../ci/jobs.yaml]
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: each locked-versions job gets its own ServiceAccount, Role and RoleBinding (three documents each)
+    set: &locked
+      networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+        - {name: rec2, schedule: "9 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt3, prefix: copy/rec2, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 6}
+  - it: job rec's Role gets and updates only its own Lease
+    set: *locked
+    template: templates/rbac.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: backup-copy-lease-rec}
+      - equal: {path: "rules[0]", value: {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}}
+      - equal: {path: "rules[1]", value: {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [backup-copy-rec], verbs: [get, update]}}
+      - lengthEqual: {path: rules, count: 2}
+  - it: job rec2's Role names rec2's Lease and not rec's
+    set: *locked
+    template: templates/rbac.yaml
+    documentIndex: 4
+    asserts:
+      - equal: {path: metadata.name, value: backup-copy-lease-rec2}
+      - equal: {path: "rules[1].resourceNames", value: [backup-copy-rec2]}
+  - it: job rec's binding binds its own ServiceAccount to its own Role
+    set: *locked
+    template: templates/rbac.yaml
+    documentIndex: 2
+    asserts:
+      - equal: {path: kind, value: RoleBinding}
+      - equal: {path: roleRef.name, value: backup-copy-lease-rec}
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: backup-copy-rec, namespace: NAMESPACE}]}
+  - it: job rec's ServiceAccount mounts no token itself
+    set: *locked
+    template: templates/rbac.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: kind, value: ServiceAccount}
+      - equal: {path: metadata.name, value: backup-copy-rec}
+      - equal: {path: automountServiceAccountToken, value: false}
+  - it: a locked-versions pod runs as its own account, mounts the token and gets LEASE_NAME
+    set: &mixed
+      networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+        - {name: pl, schedule: "9 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt3, prefix: copy/pl, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/cronjobs.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: backup-copy-rec}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: true}
+      - contains: {path: "spec.jobTemplate.spec.template.spec.containers[0].env", content: {name: LEASE_NAME, value: backup-copy-rec}}
+  - it: a plain pod keeps the shared account, mounts no token and has no LEASE_NAME
+    set: *mixed
+    template: templates/cronjobs.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: backup-copy}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+      - notContains: {path: "spec.jobTemplate.spec.template.spec.containers[0].env", content: {name: LEASE_NAME, value: backup-copy-pl}}
+  - it: a locked-versions job's NetworkPolicy lets it reach the API server
+    set: *locked
+    template: templates/networkpolicy.yaml
+    documentIndex: 0
+    asserts:
+      - contains: {path: spec.egress, content: {to: [{ipBlock: {cidr: "10.96.0.1/32"}}], ports: [{protocol: TCP, port: 443}]}}
+  - it: a locked-versions job without networkPolicy.apiServer is refused, naming the value
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy.apiServer needs cidrs or to'}
+  # the catch-all and malformed apiServer CIDRs are refused in tests/cidr_test.yaml
+  - it: a namespaceSelector peer in apiServer.to is accepted
+    set:
+      networkPolicy: {apiServer: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}

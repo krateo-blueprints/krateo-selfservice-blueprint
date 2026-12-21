@@ -324,7 +324,7 @@ spec:
     releaseName: installer
     serviceDesk:
       platform:
-        baseUrl: https://krateo.zendesk.com
+        baseUrl: https://example.zendesk.com
         namespacePrefix: zendesk-
         queueFieldId: 0
         tokenSecret:

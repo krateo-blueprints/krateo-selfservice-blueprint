@@ -1,7 +1,7 @@
 {{- /*
 One NetworkPolicy per job, selecting that job's pods. Ingress: none (the copier serves nothing). Egress: cluster DNS, the source
-endpoint and the destination endpoint, each on its port and to the peers the job names; nothing else, so not the API server, not
-the node's metadata service, not another pod.
+endpoint and the destination endpoint, each on its port and to the peers the job names, and for a locked-versions job the API server
+(its Lease) at networkPolicy.apiServer; nothing else, so not the node's metadata service, not another pod.
 */ -}}
 {{- $np := .Values.networkPolicy }}
 {{- range $j := .Values.jobs }}
@@ -32,6 +32,13 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
+    {{- if eq $j.layout "locked-versions" }}
+    {{- /* the Lease: the API server, on the port and at the peers networkPolicy.apiServer names */}}
+    - to:
+        {{- include "backup-copy.peers" (dict "egress" $np.apiServer) | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ default 443 $np.apiServer.port }}}
+    {{- end }}
     {{- range $side := list "source" "destination" }}
     {{- $e := index $j $side }}
     - to:

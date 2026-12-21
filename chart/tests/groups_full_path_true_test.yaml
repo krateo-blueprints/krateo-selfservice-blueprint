@@ -56,13 +56,13 @@ tests:
     documentSelector: {path: kind, value: KeycloakClient}
     asserts:
       - equal: {path: 'spec.protocolMappers[0].config', value: {"claim.name": "groups", "full.path": "true", "id.token.claim": "true", "access.token.claim": "true", "userinfo.token.claim": "true"}}
-  - it: child-sso-federation gets groupsFullPath true, and the group names are untouched
+  - it: child-sso-federation gets groupsFullPath true, and the step-up admin group is the form the token carries
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'groupsFullPath: true\n$'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  adminGroup: "child:alpha.dev:member"\n'}
-  - it: the group object keeps its bare name
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  adminGroup: "/child:alpha.dev:member"\n'}
+  - it: the group object keeps its bare name (the mapper, not the name, makes the claim a path)
     template: templates/parent-sso.yaml
     documentSelector: {path: kind, value: KeycloakGroup}
     asserts:

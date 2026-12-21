@@ -3,6 +3,8 @@
 # gets features.serviceDesk, one organisation and the page's reader groups. The chart never creates
 # a Secret or holds a token, so nothing here asserts one into existence.
 suite: child service desk
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
 templates:
   - templates/vcluster.yaml
 release:
@@ -50,7 +52,7 @@ tests:
           pattern: "  githubProviderKogConfig: true\\n  serviceDesk: true\\n(#.*\\n)*valuesOwnedFeatures:\\n(  - .*\\n)*  - serviceDesk\\nvertexAI:"
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n  zendesk-kog:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n  zendesk-organisations:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n    organisations:\n    - name: acme\n      namespace: zendesk-acme\n      createNamespace: true\n      tokenSecretRef:\n        name: zendesk-request-token\n        key: token\n      requesterGroups: \["admins"\]\n      tokenRotation: true\n      oauthClientId: "krateo-acme-public"\n  service-desk-page:\n    readerGroups: \["admins"\]\n'
+          pattern: '\n  zendesk-kog:\n    zendesk:\n      baseUrl: "https://example.zendesk.com"\n  zendesk-organisations:\n    zendesk:\n      baseUrl: "https://example.zendesk.com"\n    organisations:\n    - name: acme\n      namespace: zendesk-acme\n      createNamespace: true\n      tokenSecretRef:\n        name: zendesk-request-token\n        key: token\n      requesterGroups: \["admins"\]\n      tokenRotation: true\n      oauthClientId: "krateo-acme-public"\n  service-desk-page:\n    readerGroups: \["admins"\]\n'
 
   - it: names the token Secret but creates none, and carries no queue by default
     set:
@@ -100,7 +102,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n    restDefinitions:\n      request:\n        queue:\n          fieldId: 32426575559324\n  zendesk-organisations:'
+          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://example.zendesk.com"\n    restDefinitions:\n      request:\n        queue:\n          fieldId: 32426575559324\n  zendesk-organisations:'
 
   - it: without rotation the client id is not needed and not rendered
     set:
@@ -114,6 +116,47 @@ tests:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "oauthClientId"
+
+  - it: refuses an enabled desk when the platform has no Zendesk base URL, naming the key
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+    profile:
+      childKrateo.serviceDesk.platform.baseUrl: ""
+    asserts:
+      - failedTemplate: {errorPattern: "childKrateo.serviceDesk.platform.baseUrl is required"}
+
+  - it: refuses an enabled desk when the profile does not carry the base URL key at all
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+    profile:
+      childKrateo.serviceDesk.platform.baseUrl: __unset__
+    asserts:
+      - failedTemplate: {errorPattern: "childKrateo.serviceDesk.platform.baseUrl is required"}
+
+  - it: an empty base URL is not an error while the service desk is off
+    set:
+      childKrateo.serviceDesk.enabled: false
+    profile:
+      childKrateo.serviceDesk.platform.baseUrl: ""
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?i)zendesk|serviceDesk|service-desk"
+
+  - it: a base URL the profile sets is carried to both the request provider and the organisation chart
+    set:
+      childKrateo.serviceDesk.enabled: true
+      childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+    profile:
+      childKrateo.serviceDesk.platform.baseUrl: https://desk.example.test
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://desk.example.test"\n  zendesk-organisations:\n    zendesk:\n      baseUrl: "https://desk.example.test"\n'
 
   - it: refuses an enabled desk with rotation on and no client id, naming the field
     set:

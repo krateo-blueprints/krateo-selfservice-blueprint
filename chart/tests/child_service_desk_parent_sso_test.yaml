@@ -2,6 +2,8 @@
 # parent-SSO group, so that group joins the default requester groups (the built-in admins group
 # stays: it is the break-glass account's).
 suite: child service desk with parent SSO
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
 templates:
   - templates/vcluster.yaml
 release:

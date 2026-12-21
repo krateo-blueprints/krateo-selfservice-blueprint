@@ -30,7 +30,7 @@ defaults:
 # jobs:
 #   - name: db-main                      # a DNS label, at most 40 characters; the CronJob is backup-copy-<name>
 #     schedule: "*/30 * * * *"           # UTC; optional, default defaults.schedule (hourly)
-#     layout: barman                     # barman | plain
+#     layout: barman                     # barman | plain | locked-versions (every VERSION of an Object Lock source; see docs/backup-copy.md)
 #     source:
 #       endpoint: https://s3.example.invalid     # https://host[:port] or http://host[:port], no path
 #       bucket: my-source-bucket
@@ -58,6 +58,10 @@ defaults:
 #       # a key that does not exist. Set true to read that 403 as "absent"; every write then carries If-None-Match: *, so the store
 #       # itself refuses to replace an object that was there after all. Leave false for a store that answers 404 (Google Cloud Storage).
 #       forbiddenIsAbsent: false
+#       # REQUIRED for layout locked-versions, otherwise unset: the create-only precondition the destination enforces on every write, which
+#       # is then one PUT (no multipart; an object above 5 GiB fails by name). ifNoneMatch: `If-None-Match: *` (S3, RustFS, MinIO).
+#       # gcsGeneration: `x-goog-if-generation-match: 0`, signed (Google Cloud Storage S3-compatible API; https only). Never guessed.
+#       conditionalWrite: ifNoneMatch
 jobs: []
 
 # Egress of the copier pods: DNS, and per job the two endpoints on their port. Nothing else (no API server, no other pod).
@@ -67,6 +71,15 @@ networkPolicy:
     k8s-app: kube-dns
   # A node-local DNS cache answers on the node, not in a pod: list its addresses here.
   dnsCIDRs: []
+  # Where a locked-versions job reaches the API server (it holds a Lease while it runs). No default: cidrs and/or to, like an endpoint's
+  # egress, and the port when it is not 443. Take both from `kubectl get endpoints kubernetes`: on GKE (Calico and Dataplane V2) and on
+  # most CNIs the policy sees the control plane's own address and port after the Service is translated, not the Service's ClusterIP.
+  # Every CIDR of this chart (here, dnsCIDRs and the endpoints' egress) is parsed: a malformed one is refused, and so is any prefix length
+  # 0 (0.0.0.0/0, ::/0, 1.2.3.4/0, 0::0/0 ...), which would open the pod to every address.
+  apiServer:
+    cidrs: []
+    to: []
+    port: 443
 
 # Two Alerts per job (alerts.observability.krateo.io, read by the alert provider; they need the platform's log shipping):
 #   backup-copy-<job>-missing: no `"result":"ok"` line of the job in missingAfterHours hourly windows.

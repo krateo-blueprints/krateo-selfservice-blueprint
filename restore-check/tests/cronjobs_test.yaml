@@ -97,6 +97,12 @@ tests:
     asserts:
       - notMatchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].env[?(@.name==\"SRC_ACCESS_KEY_ID\")].value", pattern: ".+"}
       - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].volumeMounts[2]", value: {name: inventory, mountPath: /inventory, readOnly: true}}
+  - it: the inventory step reads the endpoint that is set, as is
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_ENDPOINT, value: "https://s3.example.test"}
   - it: with no destinationPath prefix the inventory prefix is the serverName, and a path-style store is declared
     documentIndex: 0
     set: {sets: {keycloak: {objectStore: {destinationPath: "s3://b", endpointURL: "http://s3.local:9000", s3AddressingStyle: path}}}}

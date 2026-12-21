@@ -24,6 +24,7 @@ helm template child-platform-profile "$tmp/profile" -s templates/profile.yaml \
   --set childKrateo.blueprintRollout.enabled=true \
   --set childKrateo.telemetryGateway.enabled=true \
   --set childKrateo.platformStatus.enabled=true \
+  --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com \
   --set childAccess.enabled=false > "$tmp/profile.raw.yaml"
 python3 -I - "$tmp/profile.raw.yaml" "$tmp/profile.yaml" <<'PY'
 import sys, yaml

@@ -1,0 +1,86 @@
+# Child sign-in group form (default). The parent-SSO client's groups mapper emits the group in one form; EVERY consumer that
+# compares with the token's claim or binds it must use that same form: child-parent-sso allowedGroups and adminGroups, the step-up
+# admin group, the service desk requesters, the status page readers, the agent gateway tool writers and the platformNeutron
+# readers. The KeycloakGroup keeps the bare name. Fixtures use neutral names.
+suite: child group claim, default
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: client-x
+  childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
+profile:
+  childKrateo.platformStatus.enabled: true
+  childKrateo.installer.version: "0.3.940"
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: the KeycloakGroup keeps the bare name and the mapper form is false
+    template: templates/parent-sso.yaml
+    asserts:
+      - equal: {path: spec.name, value: "child:alpha.dev:member"}
+        documentSelector: {path: kind, value: KeycloakGroup}
+      - equal: {path: 'spec.protocolMappers[0].config["full.path"]', value: "false"}
+        documentSelector: {path: kind, value: KeycloakClient}
+      # The membership names the group by its bare name: identity-lifecycle resolves it, once, to the path, and spec.group is
+      # immutable, so the form must not change with groups-full-path.
+      - equal: {path: spec.group, value: "child:alpha.dev:member"}
+        documentSelector: {path: kind, value: GroupMembership}
+  - it: child-parent-sso allows and administers the claim in default
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[6].chart.name', value: child-parent-sso}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[6].values', pattern: 'adminGroups:\n- child:alpha.dev:member\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[6].values', pattern: 'allowedGroups:\n- child:alpha.dev:member\n'}
+  - it: the status page readers, the service desk requesters, the tool writers and the step-up group follow the claim
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[7].values', pattern: 'readerGroups:\n- admins\n- child:alpha.dev:member'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'toolWriters:\n      groups: \["child:alpha.dev:member"\]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'requesterGroups: \["admins","child:alpha.dev:member"\]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  adminGroup: "child:alpha.dev:member"\nopenstack:'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'readerGroups: \["child:alpha.dev:member"\]'}

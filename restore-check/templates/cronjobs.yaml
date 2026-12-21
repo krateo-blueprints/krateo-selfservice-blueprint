@@ -51,7 +51,7 @@ spec:
               args: ["inventory"]
               env:
                 - {name: LAYOUT, value: barman}
-                - {name: SRC_ENDPOINT, value: {{ .objectStore.endpointURL | default "https://s3.amazonaws.com" | quote }}}
+                - {name: SRC_ENDPOINT, value: {{ .objectStore.endpointURL | quote }}}
                 - {name: SRC_BUCKET, value: {{ $bucket | quote }}}
                 - {name: SRC_PREFIX, value: {{ ternary .serverName (printf "%s/%s" $rest .serverName) (eq $rest "") | quote }}}
                 - {name: SRC_PATH_STYLE, value: {{ eq .objectStore.s3AddressingStyle "path" | quote }}}
