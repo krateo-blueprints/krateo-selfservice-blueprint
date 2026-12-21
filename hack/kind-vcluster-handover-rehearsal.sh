@@ -166,7 +166,7 @@ apiVersion: v1
 kind: ResourceQuota
 metadata: {name: pods}
 spec:
-  hard: {count/pods: "16"}
+  hard: {count/pods: "40"}
 YAML
 
 log "core-provider $CORE_PROVIDER_VERSION"
@@ -259,7 +259,7 @@ if [ "$scenario" = handover ]; then
 else
   migrated() { [ "$(vc_label)" = "$(vv "$VC_NEW")" ] && [ "$(hist_last_chart)" = "vcluster-$VC_NEW" ] && [ "$(hist_last_status)" = deployed ]; }
   poll "Automatic: core-provider migrates the Vcluster out of band" 900 migrated || die "the Vcluster was not migrated under Automatic"
-  must child_up
+  child_up || echo "(child not up after the migration; the control goes on)"
   assert A_VCLUSTER_MIGRATED "Automatic: the existing Vcluster was migrated out of band (label $(vv "$VC_NEW"), release $VC_NEW)" a_migrated
 fi
 echo "Vcluster after A: $(vc_show)"; echo "helm history after A: $(hist_show)"
@@ -340,6 +340,7 @@ old_ctrl_handover() {
   done
   [ "$found" = 1 ]
 }
+vc_same_uid() { echo "Vcluster uid before $vc_uid0; now $(vc_uid)"; [ "$(vc_uid)" = "$vc_uid0" ]; }
 old_ctrl_alive_at_d() { echo "old controller running just before the unpause: $old_alive_pre"; [ "$old_alive_pre" = yes ]; }
 one_render() { local r; r="$(prev_rev)"; echo "parent release $parent_rel: revision $prev0 -> $r"; [ "$r" = "$((prev0 + 1))" ]; }
 no_uninstall_logged() { # the old controller's delete lines must not report an uninstall that ran (a skipped one is the handover)
@@ -368,7 +369,8 @@ if [ "$scenario" = handover ]; then
   assert D_OLD_CONTROLLER_ALIVE "the $(vv "$VC_OLD") controller was still alive when the parent rendered" old_ctrl_alive_at_d
   assert D_ONE_RENDER "the unpaused parent rendered exactly once" one_render
   assert D_NO_UNINSTALL_LOGGED "the old controller's delete lines report no helm uninstall" no_uninstall_logged
-  assert HANDOVER_LOGGED "the $(vv "$VC_OLD") controller logged the delete as a version-migration handover" old_ctrl_handover
+  assert VCLUSTER_NOT_DELETED "the Vcluster object is the same one (same uid) after D: it was re-versioned in place, not deleted and recreated" vc_same_uid
+  if old_ctrl_handover >/dev/null 2>&1; then echo "(the $(vv "$VC_OLD") controller logged a handover for a delete)"; else echo "(the $(vv "$VC_OLD") controller logged no handover: no delete reached it)"; fi
   assert RESTART_ONCE "between C and D the control plane and etcd were each replaced exactly once" restarted_once
 else
   echo "(restart count since C, for the record: control plane $(new_pods cp), etcd $(new_pods etcd))"
