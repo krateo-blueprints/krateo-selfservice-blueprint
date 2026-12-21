@@ -191,13 +191,17 @@ its tenant- prefix. "." joins them because neither may contain one. Used by the 
 
 {{/*
 A platform key that lists tenants, as a JSON list of <owner>.<instance> (the name selfservice-krateo.tenantName forms), the one parser
-for every such key (agents-tenants, openstack-sso-tenants). Called as (list $ $p "<key>"). The key unset or empty gives []. An entry
+for every such key (agents-tenants, openstack-sso-tenants). Called as (list $ $p "<key>"); returns the JSON object {"set": bool, "tenants": [...]}
+(fromJson it). "set" is whether the key is PRESENT in the platform ConfigMap, a blank value included: an absent key and a present empty one are
+different results, and each caller decides what they mean (agents-tenants: absent changes nothing, present and empty = nobody; openstack-sso-tenants:
+either way no tenant). An entry
 must be two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40; an empty
 entry or a stray comma is refused. An entry that matches no tenant is not an error: the lists are written ahead of the tenants.
 */}}
 {{- define "selfservice-krateo.tenantList" -}}
 {{- $key := index . 2 -}}
 {{- $raw := include "selfservice-krateo.platformKey" . | trim -}}
+{{- $set := hasKey (index . 1) $key -}}
 {{- $out := list -}}
 {{- if $raw -}}
 {{-   range $e := splitList "," $raw -}}
@@ -209,7 +213,7 @@ entry or a stray comma is refused. An entry that matches no tenant is not an err
 {{-     $out = append $out $e -}}
 {{-   end -}}
 {{- end -}}
-{{- $out | toJson -}}
+{{- dict "set" $set "tenants" $out | toJson -}}
 {{- end -}}
 
 {{/*
@@ -253,11 +257,11 @@ leaves the manifests, so a synced Secret of any of those names would race that d
 {{-   end -}}
 {{-   with (include "selfservice-krateo.platformKey" (list $ $p "agents-enabled")) }}{{ $_ := set $agents "enabled" (eq . "true") }}{{ end -}}
 {{/*  agents-tenants (platform key, optional): the tenants that may have the assistant, as <owner>.<instance> (the name parent SSO builds
-      its group and client from, selfservice-krateo.tenantName). Unset or empty: nothing changes. Set: a tenant that is not listed has
+      its group and client from, selfservice-krateo.tenantName). Key absent: nothing changes. Key present, even empty: nobody. Set: a tenant that is not listed has
       the assistant off, and so has everything that follows it (the key, the budget alert, the fleet and the gateway features, the
       agent host, the voice UI), because those all read agents.enabled, specialistAgents and voiceUi.enabled, which are set here. */}}
-{{-   $atList := include "selfservice-krateo.tenantList" (list $ $p "agents-tenants") | fromJsonArray -}}
-{{-   $atOut := and $atList (not (has (include "selfservice-krateo.tenantName" .) $atList)) -}}
+{{-   $atInfo := include "selfservice-krateo.tenantList" (list $ $p "agents-tenants") | fromJson -}}
+{{-   $atOut := and $atInfo.set (not (has (include "selfservice-krateo.tenantName" .) $atInfo.tenants)) -}}
 {{-   if $atOut -}}
 {{-     $_ := set $agents "enabled" false -}}
 {{-     $_ := set $ck.features "specialistAgents" false -}}
@@ -751,7 +755,7 @@ openstack-sso-tenants). Emits the resolved settings as YAML (fromYaml it), or no
 {{-     $p = .data | default dict -}}
 {{-   end -}}
 {{-   $tn := include "selfservice-krateo.tenantName" . -}}
-{{-   if not (has $tn (include "selfservice-krateo.tenantList" (list . $p "openstack-sso-tenants" ) | fromJsonArray)) -}}
+{{-   if not (has $tn (include "selfservice-krateo.tenantList" (list . $p "openstack-sso-tenants") | fromJson).tenants) -}}
 {{-     fail (printf "childKrateo.openstackSso.enabled is true, but this tenant (%s) is not listed in krateo-system/selfservice-platform openstack-sso-tenants: the platform decides which tenant has OpenStack sign-in through the platform's Keycloak" $tn) -}}
 {{-   end -}}
 {{-   $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}

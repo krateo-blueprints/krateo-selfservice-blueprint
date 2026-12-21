@@ -1,7 +1,7 @@
-# Platform key agents-tenants: the tenants that may have the assistant (an empty or blank list changes nothing). Everything that follows the assistant must
+# Platform key agents-tenants: the tenants that may have the assistant (the key present but empty or blank: nobody, unlike the key absent, which changes nothing). Everything that follows the assistant must
 # follow the same answer: the LLM client key Secret, the budget alert, the fleet and gateway features, the Autopilot URL, the agent
 # route and host, the voice UI and specialistAgents. The tenant's own CR says agents.enabled: true throughout; only the platform decides.
-suite: agents-tenants, an empty or blank list changes nothing
+suite: agents-tenants, a present but empty or blank list means nobody
 templates:
   - templates/vcluster.yaml
   - templates/ingress.yaml
@@ -55,28 +55,24 @@ kubernetesProvider:
         creationTimestamp: "2026-11-01T00:00:00Z"
         labels: {krateo.io/tenant-user: alice}
 tests:
-  - it: the key Secret and what follows it (the rotation's hash Secrets) are rendered beside the Vcluster
-    template: templates/vcluster.yaml
-    asserts:
-      - hasDocuments: {count: 6}
-  - it: the features, the Autopilot URL and the voice UI are there
+  - it: no key Secret, no fleet or gateway feature, no Autopilot URL, no voice UI, no specialist agents
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  coreAgents: true\n  specialistAgents: true\n  agentGateway: true\n'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'AUTOPILOT_API_BASE_URL: https://agent.acme.cmp.example.test'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'name: voice-ui\n    kind: KrateoVoiceUi'}
-  - it: the budget alert is rendered
-    template: templates/llm-budget-alert.yaml
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'llm-client|llm-gateway-key'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  coreAgents: false\n  specialistAgents: false\n  agentGateway: false\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'AUTOPILOT_API_BASE_URL|agentgateway-policies|voice-ui|KrateoVoiceUi'}
+  - it: only the Vcluster and the kept key Secret are rendered, not the gateway's hash Secrets (one Secret for the life of the composition)
+    template: templates/vcluster.yaml
     asserts:
       - hasDocuments: {count: 2}
-  - it: the edge routes the agent host
-    template: templates/ingress.yaml
-    documentSelector: {path: 'spec.hostnames[0]', value: agent.acme.cmp.example.test}
+  - it: no budget alert
+    template: templates/llm-budget-alert.yaml
     asserts:
-      - isKind: {of: HTTPRoute}
-  - it: the edge routes the voice path
+      - hasDocuments: {count: 0}
+  - it: no agent route, no agent Service and no voice route on the edge
     template: templates/ingress.yaml
-    documentSelector: {path: 'spec.rules[1].backendRefs[0].name', value: acme-voice}
     asserts:
-      - isKind: {of: HTTPRoute}
+      - notContains: {path: spec.hostnames, content: agent.acme.cmp.example.test}
+      - notEqual: {path: metadata.name, value: acme-agent}
+      - notEqual: {path: metadata.name, value: acme-voice}
