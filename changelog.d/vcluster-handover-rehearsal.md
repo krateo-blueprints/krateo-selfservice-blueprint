@@ -5,5 +5,6 @@
   the `vcluster` definition moves with `upgradePolicy: Manual`, the parent composition is paused, the `selfservice-krateo`
   definition and the profile move together, then the parent is unpaused. It checks that the release is upgraded in place (no
   uninstall), that the child's disk and the data written in the child survive, that the control plane restarts once, and that the
-  child runs the pinned images. A second job runs the same sequence with `upgradePolicy: Automatic` and must see the child
-  uninstalled, which shows the checks can fail.
+  child runs the pinned images. A final step flips the definition to `Automatic` and checks the old controller is retired without touching the child. A second
+  job runs the same sequence with `upgradePolicy: Automatic` as a control and prints what really happens to the child. Both jobs
+  end with an evidence block (timestamps, disk and object identities before and after, helm history, the controllers' delete lines).

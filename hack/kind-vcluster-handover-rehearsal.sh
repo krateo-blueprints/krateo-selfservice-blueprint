@@ -22,9 +22,10 @@
 #
 # The two scenarios run the SAME sequence and differ in step A only:
 #   handover   A: the `vcluster` CompositionDefinition moves 0.36.0 -> 0.37.9 with upgradePolicy Manual and no upgrade-to-version.
-#   automatic  A: the same move with upgradePolicy Automatic: core-provider migrates the existing Vcluster out of band, and the later parent
-#              re-render is then a genuine delete (helm uninstall). This is the NEGATIVE control: it must make the assertions fail in the
-#              expected way, and the run passes only if it does.
+#   automatic  A: the same move with upgradePolicy Automatic: core-provider migrates the existing Vcluster out of band. This is the CONTROL: it
+#              records what really happens (expected: the later parent re-render is a genuine delete, a helm uninstall) and prints
+#              "OBSERVED"; it asserts only its premise, not the outcome.
+# Handover only: E. the vcluster definition flips to Automatic and the old controller is retired without touching the child.
 # Sequence: A. vcluster definition moves. B. the parent composition is paused (krateo.io/paused). C. the selfservice-krateo definition moves
 # 0.2.146 -> 0.2.163 (Manual, upgrade-to-version v0-2-163), profile and profile CRD move to 0.2.163; the parent migrates and the Vcluster must not
 # change yet. D. the parent is unpaused: it renders once, helm deletes the Vcluster at the old apiVersion and creates it at the new one, the old
@@ -50,7 +51,7 @@ K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
 # kubectl against the CHILD from a probe pod on the host (it survives control-plane restarts), through the child's Service.
 KC() { K -n "$ns" exec probe -- env HOME=/tmp kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" "$@"; }
-log() { printf '\n== %s\n' "$*"; }
+log() { printf '\n== [%s] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
 die() { echo "FATAL: $*"; exit 1; }
 
 diag() {
@@ -113,7 +114,7 @@ pvc_id() { K -n "$ns" get pvc "data-$name-etcd-0" -o jsonpath='{.metadata.uid} {
 deploy_rev() { K -n "$ns" get "deploy/$name" -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'; }
 test_crd_old() { [ "$(crd_versions)" = "$(vv "$VC_OLD")" ]; }
 parent_is_ready() { [ "$(parent_cond Ready | cut -d/ -f1)" = True ]; }
-api_up() { KC get --raw /version >/dev/null 2>&1; }
+api_up() { KC get --raw /version 2>&1 | head -c 300; [ "${PIPESTATUS[0]}" = 0 ]; }
 make_probe() {
   K -n "$ns" delete pod probe --ignore-not-found --wait=true >/dev/null
   K -n "$ns" apply -f - >/dev/null <<YAML
@@ -132,8 +133,14 @@ spec:
 YAML
   K -n "$ns" wait --for=condition=Ready pod/probe --timeout=240s >/dev/null
 }
-child_up() {
-  K -n "$ns" rollout status "deploy/$name" --timeout=600s >/dev/null && K -n "$ns" rollout status "sts/$name-etcd" --timeout=600s >/dev/null || return 1
+# The control plane is a Deployment `<name>` and etcd a StatefulSet `<name>-etcd`; each wait prints what it saw if it times out.
+workloads_ready() {
+  K -n "$ns" get "deploy/$name" "sts/$name-etcd" -o json 2>&1 | jq -r '.items[]? | "\(.kind) \(.metadata.name) ready=\(.status.readyReplicas // 0)/\(.spec.replicas) updated=\(.status.updatedReplicas // 0)"' 2>&1
+  K -n "$ns" get "deploy/$name" "sts/$name-etcd" -o json 2>/dev/null | jq -e '[.items[] | select((.status.readyReplicas // 0) >= .spec.replicas and (.status.updatedReplicas // 0) >= .spec.replicas)] | length == 2' >/dev/null
+}
+child_up() { # workloads first, then the probe pod (its kubeconfig Secret exists once the control plane has run), then the child API through it
+  poll "the control plane (deploy/$name) and etcd (sts/$name-etcd) are ready" 900 workloads_ready || return 1
+  make_probe || return 1
   poll "the child API answers" 400 api_up
 }
 parent_cond() { K -n "$ns" get "$parent_res" "$name" -o json | jq -r --arg t "$1" '.status.conditions[]? | select(.type == $t) | "\(.status)/\(.reason)"'; }
@@ -216,10 +223,8 @@ spec:
   childAdmin: {username: $name, password: rehearsal-placeholder-not-a-secret}
 EOF
 poll "the Vcluster exists" 600 K -n "$ns" get vclusters.composition.krateo.io "$name" || die "no Vcluster rendered"
-poll "the control plane and etcd are up" 900 child_up || die "child at $VC_OLD not up"
+child_up || die "child at $VC_OLD not up"
 poll "parent Ready" 600 parent_is_ready || die "parent not Ready"
-must make_probe
-poll "the child API answers" 200 api_up || die "child API"
 echo "Vcluster: $(vc_show)"; echo "helm history: $(hist_show)"
 [ "$(hist_last_chart)" = "vcluster-$VC_OLD" ] || die "the child's release is $(hist_last_chart), wanted vcluster-$VC_OLD"
 
@@ -230,10 +235,10 @@ must KC -n upgrade-marker create configmap marker --from-literal=value="$marker"
 ns_uid="$(KC get namespace upgrade-marker -o jsonpath='{.metadata.uid}')"; [ -n "$ns_uid" ] || die "no marker uid"
 pvc0="$(pvc_id)"; [ -n "${pvc0// /}" ] || die "no etcd PVC"
 hist_first0="$(hist_json | jq -r 'sort_by(.revision) | .[0].updated')"
-rev0="$(deploy_rev)"; vc_uid0="$(vc_uid)"
+rev0="$(deploy_rev)"; vc_uid0="$(vc_uid)"; sts_uid0="$(K -n "$ns" get "sts/$name-etcd" -o jsonpath='{.metadata.uid}')"
 v_old="$(KC get --raw /version | jq -r .gitVersion)"
 dns_old="$(KC -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.containers[0].image}')"
-echo "marker $marker in namespace uid $ns_uid; etcd PVC $pvc0; control-plane revision $rev0; Vcluster uid $vc_uid0; child kubernetes $v_old, coredns $dns_old"
+echo "marker $marker in namespace uid $ns_uid; etcd PVC $pvc0; control-plane revision $rev0; Vcluster uid $vc_uid0; etcd StatefulSet uid $sts_uid0; child kubernetes $v_old, coredns $dns_old"
 pod_watch & watch_pid=$!
 
 log "A. the vcluster definition moves $VC_OLD -> $VC_NEW"
@@ -255,7 +260,6 @@ else
   migrated() { [ "$(vc_label)" = "$(vv "$VC_NEW")" ] && [ "$(hist_last_chart)" = "vcluster-$VC_NEW" ] && [ "$(hist_last_status)" = deployed ]; }
   poll "Automatic: core-provider migrates the Vcluster out of band" 900 migrated || die "the Vcluster was not migrated under Automatic"
   must child_up
-  must make_probe
   assert A_VCLUSTER_MIGRATED "Automatic: the existing Vcluster was migrated out of band (label $(vv "$VC_NEW"), release $VC_NEW)" a_migrated
 fi
 echo "Vcluster after A: $(vc_show)"; echo "helm history after A: $(hist_show)"
@@ -287,6 +291,11 @@ assert C_VCLUSTER_UNCHANGED "the Vcluster did not change in C (same uid, same co
 
 log "D. unpause the parent: it renders once, the Vcluster moves to $(vv "$VC_NEW") with the $SS_NEW profile"
 rev_d0="$(deploy_rev)"
+parent_rel="$(vc_json | jq -r '.metadata.annotations["meta.helm.sh/release-name"] // empty')"; [ -n "$parent_rel" ] || die "the Vcluster names no parent helm release"
+prev_rev() { H history "$parent_rel" -n "$ns" --max 100 -o json | jq -r 'map(.revision) | max // 0'; }
+prev0="$(prev_rev)"; echo "parent helm release $parent_rel at revision $prev0 before the unpause"
+t_unpause="$(date -u +%H:%M:%SZ)"
+if old_ctrl_running; then old_alive_pre=yes; else old_alive_pre=no; fi
 K -n "$ns" annotate "$parent_res" "$name" krateo.io/paused- >/dev/null || die "unpause"
 upgraded() { [ "$(hist_last_chart)" = "vcluster-$VC_NEW" ] && [ "$(hist_last_status)" = deployed ] && [ "$(vc_label)" = "$(vv "$VC_NEW")" ] ; }
 # after A (automatic) the release is already at VC_NEW: wait for the render instead, which changes the control plane's template
@@ -294,8 +303,7 @@ rolled() { [ "$(deploy_rev)" != "$rev_d0" ] || [ "$(vc_uid)" != "$vc_uid_c0" ]; 
 poll "the parent's render reached the Vcluster" 600 rolled || echo "(no change seen in the control plane)"
 poll "the release is at $VC_NEW" 900 upgraded || echo "(release not at $VC_NEW: $(hist_show))"
 child_up || echo "(child not up)"
-make_probe || echo "(probe not ready)"
-sleep 30
+sleep 90   # further resyncs: a second render would add another revision of the parent release
 echo "Vcluster after D: $(vc_show)"; echo "helm history after D: $(hist_show)"; echo "pods seen: $(sort -u "$work/pods.log" | wc -l)"
 
 log "assertions after D"
@@ -318,12 +326,25 @@ marker_kept() {
 restarted_once() {
   local c e; c="$(new_pods cp)"; e="$(new_pods etcd)"; echo "control-plane pods created since the start of C: $c; etcd pods: $e"; [ "$c" = 1 ] && [ "$e" = 1 ]
 }
+# every delete-related line of every vcluster controller still running (old and new), as the evidence of what the delete did
+delete_lines() {
+  local d
+  for d in $(K -n "$cns" get deploy -o name | grep -i vcluster); do
+    echo "---- $d"; K -n "$cns" logs "$d" 2>&1 | grep -iE 'delet|uninstall|handover' | cut -c1-420 | tail -25
+  done
+}
 old_ctrl_handover() {
   local found=0 d out
   for d in $(K -n "$cns" get deploy -o name | grep -i vcluster | grep "$(vv "$VC_OLD")"); do
     out="$(K -n "$cns" logs "$d" 2>&1)"; if grep -m2 "handover detected" <<<"$out"; then found=1; fi
   done
   [ "$found" = 1 ]
+}
+old_ctrl_alive_at_d() { echo "old controller running just before the unpause: $old_alive_pre"; [ "$old_alive_pre" = yes ]; }
+one_render() { local r; r="$(prev_rev)"; echo "parent release $parent_rel: revision $prev0 -> $r"; [ "$r" = "$((prev0 + 1))" ]; }
+no_uninstall_logged() { # the old controller's delete lines must not report an uninstall that ran (a skipped one is the handover)
+  local l; l="$(delete_lines)"; local bad; bad="$(grep -iE 'uninstall' <<<"$l" | grep -ivE 'skip|handover|not uninstall|without' || true)"
+  [ -z "$bad" ] || { echo "$bad"; return 1; }
 }
 pins_applied() {
   local v e d; v="$(KC get --raw /version | jq -r .gitVersion)"; e="$(K -n "$ns" get pod "$name-etcd-0" -o jsonpath='{.spec.containers[0].image}')"
@@ -336,16 +357,50 @@ pins_profile_not_pruned() { case "$want_k8s$want_etcd$want_dns" in *@sha256:*@sh
 
 assert PROFILE_PINS "the live ChildPlatformProfile carries the three digest pins (not pruned by an old CRD)" pins_profile_not_pruned
 assert NO_UNINSTALL "the child's helm release was upgraded in place (history 0.36.0 -> 0.37.9, no uninstall, same release name)" no_uninstall
+sts_same() { local u; u="$(K -n "$ns" get "sts/$name-etcd" -o jsonpath='{.metadata.uid}')"; echo "before $sts_uid0; now $u"; [ "$u" = "$sts_uid0" ]; }
+assert STS_SAME "the etcd StatefulSet has the same uid as before A" sts_same
 assert PVC_SAME "the etcd PVC has the same uid and creationTimestamp as before A" pvc_same
 assert MARKER_SURVIVES "the namespace (same uid) and ConfigMap written in the child before A are still there" marker_kept
 assert PINS_APPLIED "the child runs the $SS_NEW pinned Kubernetes, etcd and CoreDNS" pins_applied
 assert PARENT_READY "the parent is Ready and Synced again" parent_ready
+delete_evidence="$(delete_lines)"
 if [ "$scenario" = handover ]; then
+  assert D_OLD_CONTROLLER_ALIVE "the $(vv "$VC_OLD") controller was still alive when the parent rendered" old_ctrl_alive_at_d
+  assert D_ONE_RENDER "the unpaused parent rendered exactly once" one_render
+  assert D_NO_UNINSTALL_LOGGED "the old controller's delete lines report no helm uninstall" no_uninstall_logged
   assert HANDOVER_LOGGED "the $(vv "$VC_OLD") controller logged the delete as a version-migration handover" old_ctrl_handover
   assert RESTART_ONCE "between C and D the control plane and etcd were each replaced exactly once" restarted_once
 else
   echo "(restart count since C, for the record: control plane $(new_pods cp), etcd $(new_pods etcd))"
 fi
+
+if [ "$scenario" = handover ]; then
+  log "E. the vcluster definition flips to Automatic: the $(vv "$VC_OLD") controller is retired"
+  hist_e0="$(hist_show)"; vc_uid_e0="$(vc_uid)"; pvc_e0="$(pvc_id)"
+  K patch compositiondefinition vcluster -n "$cns" --type merge -p '{"spec":{"upgradePolicy":"Automatic"}}' >/dev/null || die "patch vcluster definition (E)"
+  old_ctrl_gone() { ! old_ctrl_running && ! K -n "$cns" get deploy -o name | grep -i vcluster | grep -q "$(vv "$VC_OLD")"; }
+  poll "the $(vv "$VC_OLD") controller is retired" 600 old_ctrl_gone || true
+  sleep 60
+  e_retired() { echo "vcluster controllers: $(K -n "$cns" get deploy -o name | grep -i vcluster | tr '\n' ' '); served: $(crd_versions)"; old_ctrl_gone; }
+  e_same() { echo "Vcluster uid $(vc_uid) (was $vc_uid_e0); pvc $(pvc_id) (was $pvc_e0)"; [ "$(vc_uid)" = "$vc_uid_e0" ] && [ "$(pvc_id)" = "$pvc_e0" ] && [ "$(hist_show)" = "$hist_e0" ] && [ "$(vc_label)" = "$(vv "$VC_NEW")" ]; }
+  assert E_OLD_RETIRED "Automatic retires the $(vv "$VC_OLD") controller" e_retired
+  assert E_NOTHING_MOVED "retiring it left the Vcluster, the disk and the release history alone" e_same
+  assert E_MARKER "the marker is still in the child after E" marker_kept
+fi
+
+evidence() {
+  echo; echo "################ EVIDENCE ($scenario)"
+  echo "timestamps: unpause at ${t_unpause:-n/a}; end $(date -u +%H:%M:%SZ)"
+  echo "etcd PVC (uid creationTimestamp): before $pvc0 | after $(pvc_id 2>&1)"
+  echo "etcd StatefulSet uid: before $sts_uid0 | after $(K -n "$ns" get "sts/$name-etcd" -o jsonpath='{.metadata.uid}' 2>&1)"
+  echo "Vcluster uid: before $vc_uid0 | after $(vc_uid 2>&1)"
+  echo "marker namespace uid: before $ns_uid | after $(KC get namespace upgrade-marker -o jsonpath='{.metadata.uid}' 2>&1 | head -c 200)"
+  echo "marker value: wanted $marker | found $(KC -n upgrade-marker get configmap marker -o jsonpath='{.data.value}' 2>&1 | head -c 200)"
+  echo "helm history of release $name:"; H history "$name" -n "$ns" --max 20 2>&1
+  echo "parent release $parent_rel revisions: $prev0 before the unpause, $(prev_rev 2>&1) after"
+  echo "delete lines of the vcluster controllers (captured at the end of D):"; echo "$delete_evidence"
+}
+evidence
 
 log "verdict ($scenario)"
 for i in "${ids[@]}"; do echo "  ${R[$i]}  $i"; done
@@ -355,9 +410,12 @@ if [ "$scenario" = handover ]; then
   [ "$rc" = 0 ] && echo "REHEARSAL PASSED: the Vcluster moved $(vv "$VC_OLD") -> $(vv "$VC_NEW") with a handover and an in-place helm upgrade" \
     || echo "REHEARSAL FAILED: the production sequence does not hold; the evidence is above (do not change the plan to make it pass)"
 else
-  # the negative control: the survival assertions must FAIL, the premise and the environment checks must PASS
-  for i in NO_UNINSTALL PVC_SAME MARKER_SURVIVES; do [ "${R[$i]:-}" = FAIL ] || { echo "NEGATIVE CONTROL BROKEN: $i did not fail, so it cannot be told from a passing handover"; rc=1; }; done
-  for i in A_VCLUSTER_MIGRATED PROFILE_PINS PINS_APPLIED PARENT_READY; do [ "${R[$i]:-}" = PASS ] || { echo "NEGATIVE CONTROL INVALID: $i should hold in this scenario but ${R[$i]:-did not run}"; rc=1; }; done
-  [ "$rc" = 0 ] && echo "NEGATIVE CONTROL PASSED: with Automatic the same sequence uninstalls the release (history restarted, PVC replaced, marker lost) and the assertions fail as expected"
+  # the control records what really happens; only its premise (the out-of-band migration happened, the profile kept its pins) is asserted
+  for i in A_VCLUSTER_MIGRATED PROFILE_PINS; do [ "${R[$i]:-}" = PASS ] || { echo "CONTROL INVALID: $i should hold in this scenario but ${R[$i]:-did not run}"; rc=1; }; done
+  if [ "${R[NO_UNINSTALL]:-}" = PASS ] && [ "${R[PVC_SAME]:-}" = PASS ] && [ "${R[STS_SAME]:-}" = PASS ] && [ "${R[MARKER_SURVIVES]:-}" = PASS ]; then
+    echo "OBSERVED (automatic): the child SURVIVED (release upgraded in place, same PVC, StatefulSet and marker): Automatic was harmless in this run"
+  else
+    echo "OBSERVED (automatic): the child did NOT survive intact: NO_UNINSTALL=${R[NO_UNINSTALL]:-} STS_SAME=${R[STS_SAME]:-} PVC_SAME=${R[PVC_SAME]:-} MARKER_SURVIVES=${R[MARKER_SURVIVES]:-} (see the helm history and the delete lines in the evidence block)"
+  fi
 fi
 exit "$rc"

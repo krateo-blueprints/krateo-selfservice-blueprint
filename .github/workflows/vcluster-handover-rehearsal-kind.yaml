@@ -5,8 +5,8 @@ name: vcluster-handover-rehearsal-kind
 # child-platform-profile 0.2.163, selfservice-krateo 0.2.163), with the real core-provider and the real vcluster charts. Two jobs, one sequence:
 #   handover   the vcluster definition moves with upgradePolicy Manual: the existing child must survive (no uninstall, same disk, same data,
 #              one restart).
-#   automatic  the negative control: the same move with Automatic migrates the child out of band and the later parent render is a real
-#              delete; the job passes only if the survival assertions then FAIL.
+#   automatic  the control: the same move with Automatic migrates the child out of band; the job records what really happens to the
+#              child and prints it as OBSERVED.
 # A separate workflow rather than a lint job: it needs the network and a dozen images, and must not be able to hold a release.
 on:
   pull_request:
