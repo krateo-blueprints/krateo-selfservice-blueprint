@@ -134,7 +134,7 @@ renders the Vcluster as before:
                     - name: otel-collector-daemonset
                     - name: openstack
                       kind: Openstack
-                      version: "0.3.6"
+                      version: "0.3.77"
                       tier: catalog
                       registerOnly: true
                       repo: oci://ghcr.io/krateo-blueprints/charts
@@ -429,7 +429,7 @@ renders the Vcluster as before:
               - chart:
                   name: child-sso-federation
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.25
+                  version: 0.1.26
                 release:
                   name: sso-federation
                   namespace: krateo-system
@@ -452,11 +452,12 @@ renders the Vcluster as before:
                     username: "a"
                     adminGroup: "dev-admins"
                   openstack:
+                    compositionVersion: "0.3.77"
                     project: "dev"
               - chart:
                   name: child-sso-identity
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.25
+                  version: 0.1.26
                 release:
                   name: sso-identity
                   namespace: krateo-system

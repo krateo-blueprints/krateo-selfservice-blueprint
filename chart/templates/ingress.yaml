@@ -8,8 +8,16 @@ Gives this child a deterministic, browser-reachable HTTPS surface with ZERO manu
     host — the alias selects this tenant's synced pods by app.kubernetes.io/name +
     vcluster.loft.sh/managed-by=<clusterName> (namespace-scoped, so it only matches this
     tenant's pods);
-  - one HTTPRoute per browser-facing component (frontend/authn/snowplow/sse-proxy), each at
-    its own hostname root (authn/snowplow serve at / and do NOT tolerate a path prefix);
+  - one HTTPRoute (with its alias Service) per browser-facing component, each at its own
+    hostname root (authn/snowplow serve at / and do NOT tolerate a path prefix). Which routes
+    render, read from this template:
+      always:                             frontend (<tenant>.<domain>), authn, snowplow, sse
+      childKrateo.agents.enabled:         agent (the child's agent gateway, A2A on 8080)
+      childKrateo.ssoFederation.enabled:  keycloak, keystone, horizon, sso-bridge, skyline
+      childKrateo.voiceUi.enabled:        voice, on the portal host under /voice/ (not a
+                                          hostname of its own)
+    Each hostname is <name>.<tenant>.<domain>, except frontend (the portal host) and voice;
+    keystone, horizon, sso-bridge and skyline also stamp X-Forwarded-Proto: https;
   - a per-tenant Certificate <tenant>.<domain> + *.<tenant>.<domain> via cert-manager
     (childKrateo.ingress.clusterIssuer, ACME DNS-01).
 
