@@ -17,8 +17,8 @@
 #     exists, so the chart renders standalone with its defaults, which switch all of them off.
 #   * the CPU and memory requests of the control plane and etcd are lowered in the profile (the same overrides for the old and the new profile);
 #     their images, pins and every other key stay as published.
-#   * the tenant namespace carries a pod-count quota, so the child installer that vcluster runs inside the child cannot fill the runner. It
-#     still starts (its helm release is part of the Vcluster spec and changes with the profile), the pods beyond the quota stay unscheduled.
+#   * the pods the child syncs into the tenant namespace for its own platform workloads are refused by an admission policy, so they cannot
+#     fill the runner and starve the control plane's rolling surge. The child's API server, etcd and stored objects are real.
 #
 # The two scenarios run the SAME sequence and differ in step A only:
 #   handover   A: the `vcluster` CompositionDefinition moves 0.36.0 -> 0.37.9 with upgradePolicy Manual and no upgrade-to-version.
@@ -161,12 +161,29 @@ new_pods() { # new_pods <role>: distinct pods of the role first seen after the s
 log "kind cluster $cluster, scenario $scenario"
 kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" --wait 180s || die "kind"
 K create namespace "$cns" >/dev/null; K create namespace "$ns" >/dev/null
-K -n "$ns" apply -f - >/dev/null <<'YAML'
-apiVersion: v1
-kind: ResourceQuota
-metadata: {name: pods}
+# The child's own platform workloads are synced into this namespace as pods named `<name>-x-<namespace>-x-<child>`; on a small runner they
+# would starve the control plane's rolling surge and etcd, and they play no part in the path under test, so their creation is refused. The
+# child's API server, its etcd and the objects stored in it (the marker) are untouched.
+K apply -f - >/dev/null <<YAML
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: no-synced-child-workloads}
 spec:
-  hard: {count/pods: "40"}
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules: [{apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods"]}]
+  validations:
+    - expression: "!object.metadata.name.contains('-x-')"
+      message: "rehearsal: synced child workload pods are not run on this runner"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: no-synced-child-workloads}
+spec:
+  policyName: no-synced-child-workloads
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $ns}}
 YAML
 
 log "core-provider $CORE_PROVIDER_VERSION"
@@ -279,7 +296,11 @@ K annotate compositiondefinition selfservice-krateo -n "$cns" "krateo.io/upgrade
 K patch compositiondefinition selfservice-krateo -n "$cns" --type merge -p "{\"spec\":{\"upgradePolicy\":\"Manual\",\"chart\":{\"version\":\"$SS_NEW\"}}}" >/dev/null || die "patch selfservice definition"
 c_migrated() { [ "$(K -n "$ns" get "$parent_res" "$name" -o jsonpath='{.metadata.annotations.krateo\.io/paused}')" = true ]; }
 c_unchanged() { vc_show; [ "$(vc_uid)" = "$vc_uid_c0" ] && [ "$(deploy_rev)" = "$rev_c0" ] && [ "$(hist_show)" = "$hist_c0" ]; }
-parent_migrated() { [ "$(K -n "$ns" get "$parent_plural.$(vv "$SS_NEW").composition.krateo.io" "$name" -o jsonpath='{.metadata.labels.krateo\.io/composition-version}' 2>/dev/null)" = "$(vv "$SS_NEW")" ]; }
+parent_migrated() { # prints what it sees so a timeout shows the real state
+  local g="$parent_plural.$(vv "$SS_NEW").composition.krateo.io" v
+  v="$(K -n "$ns" get "$g" "$name" -o jsonpath='{.metadata.labels.krateo\.io/composition-version}' 2>&1)"; echo "$g label: ${v:-none}; definition: $(K -n "$cns" get compositiondefinition selfservice-krateo -o json 2>&1 | jq -c '[.status.conditions[]? | {type, status, reason}]' 2>&1 | cut -c1-400)"
+  [ "$v" = "$(vv "$SS_NEW")" ]
+}
 poll "the parent composition migrated to $(vv "$SS_NEW")" 900 parent_migrated || die "parent not migrated"
 parent_res="$parent_plural.$(vv "$SS_NEW").composition.krateo.io"
 poll "selfservice-krateo definition Ready" 600 K -n "$cns" wait --for=condition=Ready compositiondefinition/selfservice-krateo --timeout=10s
@@ -401,6 +422,7 @@ evidence() {
   echo "helm history of release $name:"; H history "$name" -n "$ns" --max 20 2>&1
   echo "parent release $parent_rel revisions: $prev0 before the unpause, $(prev_rev 2>&1) after"
   echo "delete lines of the vcluster controllers (captured at the end of D):"; echo "$delete_evidence"
+  echo "workloads and recent events in $ns:"; K -n "$ns" get deploy,sts,pods 2>&1 | cut -c1-200; K -n "$ns" get events --sort-by=.lastTimestamp 2>&1 | tail -12 | cut -c1-400
 }
 evidence
 
