@@ -66,6 +66,7 @@ spec:
     - {{ $sso.webOrigin | quote }}
   attributes:
     "pkce.code.challenge.method": "S256"
+    "post.logout.redirect.uris": {{ $sso.postLogoutRedirectURI | quote }}
   protocolMappers:
     - name: groups
       protocol: openid-connect

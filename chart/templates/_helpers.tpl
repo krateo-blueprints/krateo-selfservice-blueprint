@@ -688,6 +688,7 @@ clientId: {{ printf "child-%s.%s" $owner $instance | quote }}
 objectName: {{ printf "child-%s.%s" $owner $instance | quote }}
 redirectURI: {{ printf "%s/auth?kind=oidc" $portal | quote }}
 webOrigin: {{ $portal | quote }}
+postLogoutRedirectURI: {{ printf "%s/login" $portal | quote }}
 issuer: {{ $issuer | quote }}
 realm: {{ index $get "realm" | quote }}
 clientConfiguration: {{ index $get "client-configuration" | quote }}

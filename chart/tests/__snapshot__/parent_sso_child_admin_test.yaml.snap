@@ -498,6 +498,7 @@ has no password anywhere in the rendered output (every document of every templat
     spec:
       attributes:
         pkce.code.challenge.method: S256
+        post.logout.redirect.uris: https://dev.cmp.example.test/login
       clientId: child-acme.dev
       configurationRef:
         name: keycloak-admin

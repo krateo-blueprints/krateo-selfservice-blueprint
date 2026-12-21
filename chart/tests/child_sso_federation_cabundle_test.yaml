@@ -81,12 +81,11 @@ tests:
       childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca, key: ca.crt}
     asserts:
       - failedTemplate: {errorPattern: 'chart\.version 0\.1\.26 is below 0\.1\.27'}
-  - it: a federation chart below 0.1.27 is fine when it is not set
-    documentSelector: {path: kind, value: Vcluster}
+  - it: a federation chart below 0.2.0 is refused even when it is not set, because it would ignore osInterface
     profile:
       childKrateo.ssoFederation.chart.version: "0.1.26"
     asserts:
-      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'caBundleRef'}
+      - failedTemplate: {errorPattern: 'chart\.version 0\.1\.26 is below 0\.2\.0.*ignore osInterface'}
   - it: with federation off, a set caBundleRef on an old chart does not fail
     set:
       childKrateo.ssoFederation.enabled: false
