@@ -1,0 +1,2 @@
+### Changed
+- **The child's report of withheld components is now `krateo-withheld-report`.** From child installer 0.3.932 the ConfigMap that lists the components the installer withholds (for example the service desk's `zendesk-organisations` until its request kinds exist) is `krateo-withheld-report`, with the keys `summary`, `note`, `withheld.yaml` and `ignored-overrides.yaml`, and every key is current. Below 0.3.932 it is `krateo-withheld-components`, where only `summary` is current. Comment and documentation only: the rendered output does not change.
