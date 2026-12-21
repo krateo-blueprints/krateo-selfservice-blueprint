@@ -290,6 +290,8 @@ func (c *Copier) runLocked(ctx context.Context) error {
 		}
 		c.Log.Warn("the source has no version under the prefix and this job has copied none yet: nothing to copy", "prefix", c.Conf.SrcPrefix, "delete_markers", markers)
 	}
+	// Whatever stopped the run (SIGTERM, the deadline, a lost lease), the final part and its covers are written, on a fresh context:
+	// they record the versions already written. After a lost lease this is the only write the run makes.
 	return flushPart(true)
 }
 
@@ -388,6 +390,11 @@ func (c *Copier) copyGroup(ctx context.Context, vs store.VersionSource, vers []s
 		if e.Status != StatusLockUpdate {
 			known[e.SourceVersionID] = IndexVersion{e.SourceVersionID, e.Order, e.LastModified}
 		}
+	}
+	if errors.Is(context.Cause(ctx), errLeaseLost) {
+		// After the lease is lost the ONLY writes this run makes are the final manifest part and its covers (below, on a fresh
+		// context): they record what is already at the destination, and every object is write-once. No new state is started.
+		return out, nil
 	}
 	grew := false
 	for id := range known {

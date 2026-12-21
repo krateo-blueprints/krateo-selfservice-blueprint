@@ -30,14 +30,15 @@ type memStore struct {
 	objs          map[string]*memObj
 	ops           []string // "put k", "stat k", "get k", "list p"
 	puts          map[string]int
-	forbid        map[string]bool   // Stat answers a non-404 error
-	corrupt       bool              // Put stores a flipped last byte
-	corruptMatch  string            // when set, only keys containing it are corrupted
-	limit         int64             // MaxPutBytes
-	onPut         func(n int)       // called after each successful Put of a version object with the number of such puts so far
-	failPut       string            // a Put of a key containing it fails (once armed)
-	failManifests int               // the next N Puts of a manifest part fail
-	race          map[string]string // key -> content that appears just before a Put of that key (another writer won)
+	forbid        map[string]bool                  // Stat answers a non-404 error
+	corrupt       bool                             // Put stores a flipped last byte
+	corruptMatch  string                           // when set, only keys containing it are corrupted
+	limit         int64                            // MaxPutBytes
+	onPutCtx      func(ctx context.Context, n int) // like onPut, with the context of the Put
+	onPut         func(n int)                      // called after each successful Put of a version object with the number of such puts so far
+	failPut       string                           // a Put of a key containing it fails (once armed)
+	failManifests int                              // the next N Puts of a manifest part fail
+	race          map[string]string                // key -> content that appears just before a Put of that key (another writer won)
 	listErr       error
 	clock         time.Time
 }
@@ -143,6 +144,15 @@ func (m *memStore) Put(ctx context.Context, key string, r io.Reader, size int64,
 			}
 		}
 		m.onPut(n)
+	}
+	if m.onPutCtx != nil && strings.Contains(key, "/objects/") {
+		n := 0
+		for k := range m.objs {
+			if strings.Contains(k, "/objects/") {
+				n++
+			}
+		}
+		m.onPutCtx(ctx, n)
 	}
 	return nil
 }

@@ -32,7 +32,7 @@ spec:
             {{- include "backup-copy.labels" $ | nindent 12 }}
             krateo.io/backup-copy-job: {{ $j.name | quote }}
         spec:
-          serviceAccountName: backup-copy
+          serviceAccountName: {{ if eq $j.layout "locked-versions" }}{{ printf "backup-copy-%s" $j.name }}{{ else }}backup-copy{{ end }}
           {{- /* Only a locked-versions job talks to the API server (its Lease); the others get no token. */}}
           automountServiceAccountToken: {{ eq $j.layout "locked-versions" }}
           restartPolicy: Never

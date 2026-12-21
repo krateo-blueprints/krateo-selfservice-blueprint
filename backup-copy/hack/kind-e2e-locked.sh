@@ -173,11 +173,11 @@ k -n backup-copy-system create secret generic copier-src --from-literal=ACCESS_K
 k -n backup-copy-system create secret generic copier-dst --from-literal=ACCESS_KEY_ID=lcdst --from-literal=ACCESS_SECRET_KEY="$LCD" >/dev/null
 k -n backup-copy-system create secret generic restore-read --from-literal=ACCESS_KEY_ID=lrread --from-literal=ACCESS_SECRET_KEY="$LRR" >/dev/null
 k -n backup-copy-system create secret generic restore-write --from-literal=ACCESS_KEY_ID=lrwrite --from-literal=ACCESS_SECRET_KEY="$LRW" >/dev/null
-APISVC=$(k -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}')   # the API server as a pod reaches it: the lease
+APIIP=$(k -n default get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}'); APIPORT=$(k -n default get endpoints kubernetes -o jsonpath='{.subsets[0].ports[0].port}')   # the control plane as the CNI sees it: the lease
 cat > "$S/jobs.yaml" <<YAML
 image: {repository: localhost/backup-copier, tag: e2e, pullPolicy: Never}
 alerts: {enabled: false}
-networkPolicy: {apiServer: {cidrs: ["$APISVC/32"]}}
+networkPolicy: {apiServer: {cidrs: ["$APIIP/32"], port: $APIPORT}}
 jobs:
   - name: rec
     schedule: "0 0 1 1 *"
@@ -410,10 +410,14 @@ ev "$(cat "$S/resumed.line")"
 check "resume into the same target: nothing written again, 6 already present and verified" "$(f resumed result)/$(f resumed restored)/$(f resumed already_present)" "partial/0/6"
 check "the target still holds exactly 6 versions" "$(RC ls -r --versions --json dst/restored2 2>/dev/null | jq '[.items[] | select(.is_delete_marker // false | not)] | length')" 6
 
-step "8. two Jobs started at once: exactly one runs, the other ends concurrent and writes nothing"
-for i in $(seq 1 24); do SH "head -c 1048576 /dev/urandom > /tmp/big && rc cp /tmp/big src/recsrc/rec/big/$i" >/dev/null; done
+step "8. two Jobs, the second started while the first holds the lease: exactly one runs, the other ends concurrent and writes nothing"
+for i in $(seq 1 100); do SH "head -c 4194304 /dev/urandom > /tmp/big && rc cp /tmp/big src/recsrc/rec/big/$i" >/dev/null; done
 before=$(dstkeys | wc -l | tr -d ' ')
-k -n backup-copy-system create job bc-rec-pa --from=cronjob/backup-copy-rec >/dev/null && k -n backup-copy-system create job bc-rec-pb --from=cronjob/backup-copy-rec >/dev/null || fail "create the two jobs"
+k -n backup-copy-system create job bc-rec-pa --from=cronjob/backup-copy-rec >/dev/null || fail "create the first job"
+# the second Job starts while the first is certainly running: once the Lease names the first
+holds() { [ "$(k -n backup-copy-system get lease backup-copy-rec -o jsonpath='{.spec.holderIdentity}' 2>/dev/null)" = bc-rec-pa ]; }
+waitFor 150 holds || fail "the first run never took the lease"
+k -n backup-copy-system create job bc-rec-pb --from=cronjob/backup-copy-rec >/dev/null || fail "create the second job"
 jdone() { local st; st=$(k -n backup-copy-system get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
 waitFor 300 jdone bc-rec-pa; waitFor 300 jdone bc-rec-pb
 for x in pa pb; do
@@ -424,6 +428,6 @@ done
 check "exactly one run is ok and exactly one is concurrent" "$(printf '%s\n%s\n' "$(f pa result)/$(f pa reason)" "$(f pb result)/$(f pb reason)" | sort | tr '\n' ' ')" "failed/concurrent ok/none "
 if [ "$(f pa result)" = ok ]; then WINNER=pa LOSER=pb; else WINNER=pb LOSER=pa; fi
 check "the refused run copied nothing" "$(f $LOSER copied)" 0
-check "the other run copied the 24 new versions" "$(f $WINNER copied)" 24
-check "the destination grew by 24 version objects, a manifest and 24 index states, once" "$(( $(dstkeys | wc -l | tr -d ' ') - before ))" 49
+check "the other run copied the 100 new versions" "$(f $WINNER copied)" 100
+check "the destination grew by 100 version objects, a manifest and 100 index states, once" "$(( $(dstkeys | wc -l | tr -d ' ') - before ))" 201
 check "the lease is released: a run right after is ok" "$(runjob r9 >/dev/null; f r9 result)" ok

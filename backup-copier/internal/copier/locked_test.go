@@ -1372,10 +1372,17 @@ func TestARunThatLosesItsLeaseStopsAndIsNotOk(t *testing.T) {
 	src, dst := fixture(), newMem()
 	clock := t0
 	lk := &fakeLocker{now: func() time.Time { return clock }}
-	dst.onPut = func(n int) {
+	dst.onPutCtx = func(ctx context.Context, n int) {
 		if n == 2 {
-			close(lk.lost)                     // another run took it
-			time.Sleep(100 * time.Millisecond) // the run notices through a goroutine of its own
+			close(lk.lost) // another run took it
+			select {       // the run notices through a goroutine of its own and cancels its context: wait for exactly that
+			case <-ctx.Done():
+				if !errors.Is(context.Cause(ctx), errLeaseLost) {
+					t.Errorf("the context was cancelled for another reason: %v", context.Cause(ctx))
+				}
+			case <-time.After(30 * time.Second):
+				t.Error("the run did not notice that its lease was lost")
+			}
 		}
 	}
 	r := runWithLease(src, dst, lk, "run-1", t0)
@@ -1384,5 +1391,15 @@ func TestARunThatLosesItsLeaseStopsAndIsNotOk(t *testing.T) {
 	}
 	if r.Copied >= 4 {
 		t.Fatalf("a run that lost its lease must stop: %+v", r)
+	}
+	if len(keysUnder(dst, "_index/")) != 0 {
+		t.Fatalf("after the loss nothing but the final manifest part is written: %v", keysUnder(dst, "_index/"))
+	}
+	listed := 0
+	for _, m := range manifestsOf(t, dst) {
+		listed += len(m.Versions)
+	}
+	if listed != r.Copied {
+		t.Fatalf("the final part still records what was copied (%d): %d listed", r.Copied, listed)
 	}
 }

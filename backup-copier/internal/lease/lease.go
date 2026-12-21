@@ -22,10 +22,14 @@ import (
 )
 
 const (
-	// Duration is how long a lease stays valid without a renewal: a run that died frees its job after this long.
+	// Duration is how long a lease stays valid without a renewal: a taker waits this long, on its own clock, for the holder's record to
+	// change before it takes the lease over (the approach of client-go's leader election).
 	Duration = 60 * time.Second
-	// Renew is how often a running copier renews it.
-	Renew = 20 * time.Second
+	// RenewDeadline is how long a holder may go without one successful renewal before it declares the lease lost and stops. It is shorter
+	// than Duration, so a holder always stops before a taker may take over.
+	RenewDeadline = 40 * time.Second
+	// Retry is how often a holder renews, and how often a taker looks at the holder's record.
+	Retry = 5 * time.Second
 
 	microTime = "2006-01-02T15:04:05.000000Z07:00"
 	saDir     = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -38,8 +42,9 @@ type Client struct {
 	Token     func() (string, error) // read on every request: projected tokens rotate
 	HC        *http.Client
 	Now       func() time.Time
-	Duration  time.Duration
-	Renew     time.Duration
+	Duration  time.Duration // 0: Duration
+	Deadline  time.Duration // 0: RenewDeadline
+	Retry     time.Duration // 0: Retry
 }
 
 // InCluster builds a Client from the pod's service account.
@@ -102,11 +107,18 @@ func (c *Client) dur() time.Duration {
 	return Duration
 }
 
-func (c *Client) renew() time.Duration {
-	if c.Renew > 0 {
-		return c.Renew
+func (c *Client) deadline() time.Duration {
+	if c.Deadline > 0 {
+		return c.Deadline
 	}
-	return Renew
+	return RenewDeadline
+}
+
+func (c *Client) retry() time.Duration {
+	if c.Retry > 0 {
+		return c.Retry
+	}
+	return Retry
 }
 
 func (c *Client) url(name string) string {
@@ -153,18 +165,6 @@ func (c *Client) do(ctx context.Context, method, url string, body *object) (int,
 	return resp.StatusCode, &o, nil
 }
 
-func expired(o *object, now time.Time) bool {
-	if o.Spec.HolderIdentity == "" {
-		return true
-	}
-	renewed, err := time.Parse(time.RFC3339Nano, o.Spec.RenewTime)
-	if err != nil {
-		return true
-	}
-	d := time.Duration(o.Spec.LeaseDurationSeconds) * time.Second
-	return now.After(renewed.Add(d))
-}
-
 func (c *Client) stamp(o *object, holder string, fresh bool) {
 	now := c.now().UTC().Format(microTime)
 	o.Spec.HolderIdentity = holder
@@ -175,11 +175,16 @@ func (c *Client) stamp(o *object, holder string, fresh bool) {
 	}
 }
 
-// Acquire takes the lease name for holder. It returns *copier.HeldError when another holder has it and it has not expired. An expired
-// lease (its holder died without releasing it) is taken over with an update that carries the resourceVersion that was read, so two
-// takers cannot both win.
+// Acquire takes the lease name for holder. It returns *copier.HeldError when another holder has it.
+//
+// Whether a holder is alive is judged on this client's own clock, never by comparing the holder's renewTime with it (the two pods'
+// clocks may differ): the taker records the resourceVersion it first saw, and looks again every Retry. If the record changes, the
+// holder is renewing and the answer is HeldError. If it is unchanged for a whole Duration the holder is dead and the lease is taken over,
+// with an update that carries that resourceVersion, so two takers cannot both win. A lease with no holder (released) is taken at once.
 func (c *Client) Acquire(ctx context.Context, name, holder string) (copier.Lock, error) {
-	for attempt := 0; attempt < 3; attempt++ {
+	var seenRV string
+	var seenAt time.Time
+	for {
 		status, cur, err := c.do(ctx, http.MethodGet, c.url(name), nil)
 		switch {
 		case status == http.StatusNotFound:
@@ -190,28 +195,39 @@ func (c *Client) Acquire(ctx context.Context, name, holder string) (copier.Lock,
 			if cerr == nil {
 				return c.hold(name, holder), nil
 			}
-			if st == http.StatusConflict {
-				continue // someone created it between our GET and POST: read it
+			if st != http.StatusConflict {
+				return nil, cerr
 			}
-			return nil, cerr
+			continue // created by someone else between our GET and POST: read it
 		case err != nil:
 			return nil, err
 		}
-		if cur.Spec.HolderIdentity != "" && cur.Spec.HolderIdentity != holder && !expired(cur, c.now()) {
-			return nil, &copier.HeldError{Name: name, Holder: cur.Spec.HolderIdentity}
-		}
-		cur.Spec.LeaseTransitions++
-		c.stamp(cur, holder, true)
-		st, _, uerr := c.do(ctx, http.MethodPut, c.url(name), cur)
-		if uerr == nil {
-			return c.hold(name, holder), nil
-		}
-		if st == http.StatusConflict {
+		now := c.now()
+		if cur.Spec.HolderIdentity == "" || cur.Spec.HolderIdentity == holder || (seenRV == cur.Metadata.ResourceVersion && now.Sub(seenAt) >= c.dur()) {
+			cur.Spec.LeaseTransitions++
+			c.stamp(cur, holder, true)
+			st, _, uerr := c.do(ctx, http.MethodPut, c.url(name), cur)
+			if uerr == nil {
+				return c.hold(name, holder), nil
+			}
+			if st != http.StatusConflict {
+				return nil, uerr
+			}
+			seenRV = "" // somebody else wrote it: look again
 			continue
 		}
-		return nil, uerr
+		if seenRV != "" && seenRV != cur.Metadata.ResourceVersion {
+			return nil, &copier.HeldError{Name: name, Holder: cur.Spec.HolderIdentity} // its record moved: the holder is renewing
+		}
+		if seenRV == "" {
+			seenRV, seenAt = cur.Metadata.ResourceVersion, now
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(c.retry()):
+		}
 	}
-	return nil, &copier.HeldError{Name: name, Holder: "(contended)"}
 }
 
 type held struct {
@@ -221,10 +237,13 @@ type held struct {
 	stop         chan struct{}
 	once         sync.Once
 	wg           sync.WaitGroup
+	deadline     *time.Timer
 }
 
 func (c *Client) hold(name, holder string) *held {
 	h := &held{c: c, name: name, holder: holder, lost: make(chan struct{}), stop: make(chan struct{})}
+	// The lease is lost when no renewal has succeeded for RenewDeadline: a timer, not a check on the next tick.
+	h.deadline = time.AfterFunc(c.deadline(), h.markLost)
 	h.wg.Add(1)
 	go h.renewLoop()
 	return h
@@ -234,20 +253,19 @@ func (h *held) Lost() <-chan struct{} { return h.lost }
 
 func (h *held) markLost() { h.once.Do(func() { close(h.lost) }) }
 
-// renewLoop renews every Renew. The lease is lost when another holder is found on it, or when no renewal has succeeded for a whole
-// Duration (then it may be taken by someone else).
+// renewLoop renews every Retry. A failed renewal is retried on the next tick and is not a loss by itself; the lease is lost when another
+// holder is found on it, or when RenewDeadline passes without one success.
 func (h *held) renewLoop() {
 	defer h.wg.Done()
-	t := time.NewTicker(h.c.renew())
+	t := time.NewTicker(h.c.retry())
 	defer t.Stop()
-	last := h.c.now()
 	for {
 		select {
 		case <-h.stop:
 			return
 		case <-t.C:
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), h.c.renew())
+		ctx, cancel := context.WithTimeout(context.Background(), h.c.deadline()/2)
 		_, cur, err := h.c.do(ctx, http.MethodGet, h.c.url(h.name), nil)
 		if err == nil {
 			if cur.Spec.HolderIdentity != h.holder {
@@ -260,10 +278,7 @@ func (h *held) renewLoop() {
 		}
 		cancel()
 		if err == nil {
-			last = h.c.now()
-		} else if h.c.now().Sub(last) >= h.c.dur() {
-			h.markLost()
-			return
+			h.deadline.Reset(h.c.deadline())
 		}
 	}
 }
@@ -272,6 +287,7 @@ func (h *held) renewLoop() {
 func (h *held) Release(ctx context.Context) error {
 	close(h.stop)
 	h.wg.Wait()
+	h.deadline.Stop()
 	_, cur, err := h.c.do(ctx, http.MethodGet, h.c.url(h.name), nil)
 	if err != nil {
 		return err

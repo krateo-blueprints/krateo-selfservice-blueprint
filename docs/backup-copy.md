@@ -292,18 +292,29 @@ that exists is complete). `result` is `failed` with `reason` `source` (a list or
   ClusterRole is ever rendered.
 - **The NetworkPolicy** (one per job) allows no ingress and egress to cluster DNS and to the two endpoints on their ports (443, 80, or
   the port in the endpoint, or `egress.port`), and for a `locked-versions` job to the API server at `networkPolicy.apiServer` (`cidrs` and/or `to`,
-  `port` 443 by default; no default address, the chart refuses to render without it). The peers of each endpoint (`egress.cidrs` and/or `egress.to`) have no default and the
+  `port` 443 by default; no default address, the chart refuses to render without it, and refuses `0.0.0.0/0` and `::/0`). Take the address
+  and port from `kubectl get endpoints kubernetes`: on GKE (Calico and Dataplane V2) and most CNIs the policy sees the control plane after
+  the Service is translated, not the Service's ClusterIP. The peers of each endpoint (`egress.cidrs` and/or `egress.to`) have no default and the
   chart refuses to render without them: an in-cluster store is a `namespaceSelector`/`podSelector`, a public one is the CIDRs its name
   resolves to. This is the repository's pattern (see `blueprint-sandbox`); plain NetworkPolicy has no FQDN rule.
 - **One run at a time** per job. The CronJob has `concurrencyPolicy: Forbid`; a `locked-versions` job is stricter, because a manual Job
   would not be covered by it and two runs writing one destination can lose history (a late version placed without knowing what the other
-  run recorded). The run holds a `coordination.k8s.io` Lease named `backup-copy-<job>` in its own namespace (holder = run id, valid 60 s,
-  renewed every 20 s, released at the end). A run that finds it held by another live run ends at once, `result: failed`, `reason:
-  concurrent`, naming the holder, and writes nothing. A lease whose holder died is free after its 60 seconds and is taken over with a
-  `resourceVersion`-checked update, so two takers cannot both win. A run that loses its lease while running (another holder, or no renewal
-  for 60 s) stops and ends `concurrent`. The chart renders a Role and RoleBinding for this only when a `locked-versions` job exists: `create`
-  on `leases` (unscoped: the API server authorises a create before the object has a name to match) and `get`, `update` scoped with
-  `resourceNames` to the jobs' own Leases; the pods of those jobs, and only those, mount the ServiceAccount token.
+  run recorded). The run holds a `coordination.k8s.io` Lease named `backup-copy-<job>` in its own namespace (holder = run id), with the
+  timings of client-go's leader election: valid 60 s, renewed every 5 s, **lost** when no renewal succeeded within 40 s (a deadline timer,
+  not a check on the next tick; one failed renewal is not a loss). The renew deadline is shorter than the lease, so a holder has always
+  stopped before anyone may take over.
+  - A run that finds the Lease held by a live run ends within a few seconds, `result: failed`, `reason: concurrent`, naming the holder,
+    having written nothing. "Live" is judged on the taker's own clock, never by comparing the holder's `renewTime` with it (the pods'
+    clocks may differ): the taker watches the Lease's `resourceVersion`; if it moves the holder is renewing, if it has not moved for a
+    whole 60 s the holder is dead and the Lease is taken over with an update that carries that `resourceVersion`, so two takers cannot
+    both win. A released Lease (empty holder) is taken at once.
+  - A run that loses its Lease while running stops at once and ends `concurrent`. After the loss the **only** writes it makes are its
+    final manifest part and that part's `_covers/` objects, on a fresh context, to record what it had already written (every object is
+    write-once); it starts no new copy, lock state or index state.
+  - The chart renders, per `locked-versions` job, its own ServiceAccount, Role and RoleBinding, so job A cannot touch job B's Lease:
+    `get` and `update` on `leases` scoped with `resourceNames` to that job's Lease, and `create` on `leases`, which cannot be scoped (the
+    API server authorises a create before the object has a name to match). Only these jobs' pods mount their token; the other layouts
+    keep the shared account that is bound to nothing.
 
 ## Alerts
 

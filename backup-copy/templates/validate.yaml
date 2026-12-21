@@ -31,6 +31,13 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-   if and (eq $j.layout "locked-versions") (not $j.destination.conditionalWrite) -}}
 {{-     fail (printf "jobs[%s].destination.conditionalWrite is required for layout locked-versions: ifNoneMatch (S3, RustFS, MinIO) or gcsGeneration (Google Cloud Storage). It says which create-only precondition the destination store enforces; it is not guessed from the endpoint" $j.name) -}}
 {{-   end -}}
+{{-   if eq $j.layout "locked-versions" -}}
+{{-     range $c := $.Values.networkPolicy.apiServer.cidrs | default list -}}
+{{-       if or (eq $c "0.0.0.0/0") (eq $c "::/0") -}}
+{{-         fail (printf "networkPolicy.apiServer.cidrs: %q opens the pod to every address, not to the API server: use the address from `kubectl get endpoints kubernetes` (the control plane, as the CNI sees it after translation)" $c) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
 {{-   if and (eq $j.layout "locked-versions") (not (include "backup-copy.peers" (dict "egress" $.Values.networkPolicy.apiServer) | fromYamlArray)) -}}
 {{-     fail (printf "networkPolicy.apiServer needs cidrs or to for the locked-versions job %q: the copier holds a Lease, so its pod must reach the API server (the NetworkPolicy lets it reach nothing else); give the address of the kubernetes Service or of the control plane, and port if it is not 443" $j.name) -}}
 {{-   end -}}
