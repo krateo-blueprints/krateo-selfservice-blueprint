@@ -1,0 +1,57 @@
+{{- /*
+Only for locked-versions jobs: the copier holds a coordination.k8s.io Lease named backup-copy-<job> while it runs, so two runs of one job
+(the cron, a manual Job) can never write at once. Each such job has its OWN ServiceAccount, Role and RoleBinding, so job A can not touch
+the Lease of job B:
+  - get and update are scoped with resourceNames to that job's Lease alone.
+  - create can not be scoped: the API server authorises it before the object has a name to match. It is the one unscoped verb, and it
+    can only create Leases in this namespace (a Lease nobody holds; a job never reads one it did not name).
+Nothing else is granted, and nothing is cluster-scoped.
+*/ -}}
+{{- range $j := .Values.jobs }}
+{{- if eq $j.layout "locked-versions" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ printf "backup-copy-%s" $j.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "backup-copy.labels" $ | nindent 4 }}
+    krateo.io/backup-copy-job: {{ $j.name | quote }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ printf "backup-copy-lease-%s" $j.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "backup-copy.labels" $ | nindent 4 }}
+    krateo.io/backup-copy-job: {{ $j.name | quote }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [{{ printf "backup-copy-%s" $j.name | quote }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ printf "backup-copy-lease-%s" $j.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "backup-copy.labels" $ | nindent 4 }}
+    krateo.io/backup-copy-job: {{ $j.name | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ printf "backup-copy-lease-%s" $j.name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ printf "backup-copy-%s" $j.name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

@@ -4,6 +4,21 @@
   "title": "backup-copy",
   "additionalProperties": false,
   "definitions": {
+    "cidr": {
+      "description": "An IPv4 or IPv6 CIDR with a prefix length of at least 1. The chart parses it again at render time (a prefix of 0 in any spelling, and a malformed address, are refused there too).",
+      "type": "string",
+      "anyOf": [
+        {"pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/([1-9]|[12][0-9]|3[0-2])$"},
+        {"pattern": "^[0-9a-fA-F]*:[0-9a-fA-F:.]*/([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$"}
+      ]
+    },
+    "peers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {"ipBlock": {"type": "object", "properties": {"cidr": {"$ref": "#/definitions/cidr"}}}}
+      }
+    },
     "secretRef": {
       "type": "object",
       "additionalProperties": false,
@@ -45,8 +60,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "cidrs": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"}},
-        "to": {"type": "array", "items": {"type": "object"}},
+        "cidrs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}},
+        "to": {"$ref": "#/definitions/peers"},
         "port": {"type": "integer", "minimum": 0, "maximum": 65535}
       }
     },
@@ -61,6 +76,7 @@
         "region": {"type": "string", "maxLength": 64},
         "pathStyle": {"type": "boolean"},
         "forbiddenIsAbsent": {"type": "boolean"},
+        "conditionalWrite": {"type": "string", "maxLength": 16, "enum": ["ifNoneMatch", "gcsGeneration"], "description": "Destination only, REQUIRED for layout locked-versions. The create-only precondition the destination store enforces on every write, which is then a single PUT (never multipart; an object above 5 GiB is refused by name): ifNoneMatch sends `If-None-Match: *` (S3, RustFS, MinIO), gcsGeneration sends `x-goog-if-generation-match: 0` (Google Cloud Storage's S3-compatible API, https only). Never guessed from the endpoint."},
         "credentialsSecretRef": {"$ref": "#/definitions/secretRef"},
         "externalSecret": {"$ref": "#/definitions/externalSecret"},
         "egress": {"$ref": "#/definitions/egress"}
@@ -101,7 +117,7 @@
         "properties": {
           "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
           "schedule": {"type": "string", "minLength": 9},
-          "layout": {"type": "string", "enum": ["barman", "plain"]},
+          "layout": {"type": "string", "enum": ["barman", "plain", "locked-versions"]},
           "activeDeadlineSeconds": {"type": "integer", "minimum": 60},
           "startingDeadlineSeconds": {"type": "integer", "minimum": 60},
           "maxErrors": {"type": "integer", "minimum": 1},
@@ -116,7 +132,16 @@
       "properties": {
         "dnsNamespace": {"type": "string", "minLength": 1},
         "dnsPodLabels": {"type": "object", "additionalProperties": {"type": "string"}},
-        "dnsCIDRs": {"type": "array", "items": {"type": "string"}}
+        "dnsCIDRs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}},
+        "apiServer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}},
+            "to": {"$ref": "#/definitions/peers"},
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535}
+          }
+        }
       }
     },
     "alerts": {

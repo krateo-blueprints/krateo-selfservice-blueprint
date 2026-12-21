@@ -42,3 +42,51 @@ func TestLoadReportsEveryProblemAndNeverACredential(t *testing.T) {
 		t.Fatal("a secret is in the error")
 	}
 }
+
+func TestLayoutLockedVersionsIsAccepted(t *testing.T) {
+	m := good()
+	m["LAYOUT"] = "locked-versions"
+	m["DST_CONDITIONAL_WRITE"] = "ifNoneMatch"
+	m["LEASE_NAME"] = "backup-copy-pg"
+	if j, err := Load(env(m)); err != nil || j.Copy.Layout != "locked-versions" {
+		t.Fatalf("%+v %v", j, err)
+	}
+}
+
+func TestLockedVersionsRequiresAnExplicitConditionalWrite(t *testing.T) {
+	m := good()
+	if _, err := Load(env(m)); err != nil {
+		t.Fatalf("barman needs none: %v", err)
+	}
+	m["LAYOUT"] = "locked-versions"
+	m["LEASE_NAME"] = "backup-copy-pg"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "DST_CONDITIONAL_WRITE is required") {
+		t.Fatalf("no setting: %v", err)
+	}
+	m["DST_CONDITIONAL_WRITE"] = "guess"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "must be ifNoneMatch or gcsGeneration") {
+		t.Fatalf("bad value: %v", err)
+	}
+	for _, v := range []string{"ifNoneMatch", "gcsGeneration"} {
+		m["DST_CONDITIONAL_WRITE"] = v
+		if j, err := Load(env(m)); err != nil || j.Dst.ConditionalWrite != v {
+			t.Errorf("%s: %+v %v", v, j.Dst, err)
+		}
+	}
+}
+
+func TestLockedVersionsRequiresALeaseName(t *testing.T) {
+	m := good()
+	m["LAYOUT"] = "locked-versions"
+	m["DST_CONDITIONAL_WRITE"] = "ifNoneMatch"
+	for _, bad := range []string{"", "Bad_Name", strings.Repeat("a", 64)} {
+		m["LEASE_NAME"] = bad
+		if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "LEASE_NAME is required") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	m["LEASE_NAME"] = "backup-copy-pg"
+	if j, err := Load(env(m)); err != nil || j.Copy.LeaseName != "backup-copy-pg" {
+		t.Fatalf("%+v %v", j, err)
+	}
+}
