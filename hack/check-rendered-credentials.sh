@@ -18,7 +18,6 @@ declare -A NOT_RENDERABLE=(
   [child-parent-sso]="issuer is required"
   [git-provider-token]="privateKeyStore.name is required"
   [github-property-definitions]="org is required"
-  [child-tag-properties]="configurationName is required"
   [fixture-invalid-defaults]="missing property 'message'"
 )
 declare -A KUBE_VERSION=([tenant-placement]="1.36.0")

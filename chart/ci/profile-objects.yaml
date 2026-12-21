@@ -335,16 +335,15 @@ spec:
       chart:
         name: child-sso-federation
         repo: oci://ghcr.io/krateo-blueprints/charts
-        version: 0.1.26
+        version: 0.1.27
       identityChart:
         name: child-sso-identity
         repo: oci://ghcr.io/krateo-blueprints/charts
-        version: 0.1.26
+        version: 0.1.27
       keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
       openstack:
         adoptExisting: false
-    tagProperties:
-      minInstallerVersion: ''
+        caBundleRef: {}
     telemetryGateway:
       enabled: true
     voiceUi:

@@ -1,3 +1,0 @@
-# Test suites and the live-check script: CI-only, not part of the published chart.
-tests/
-hack/

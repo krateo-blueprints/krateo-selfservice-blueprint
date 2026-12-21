@@ -75,9 +75,9 @@ Published to `oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo`.
 - [child-readiness](./child-readiness.md): the `selfservice-status` stages that say whether the child
   portal's frontend, authn and snowplow pods are Ready, and the `health` statusDataTemplate entry (with its exact object `schema`) that
   holds a `SelfserviceKrateo` at `Creating` until they are.
-- [child-tag-properties](./child-tag-properties.md): how a child gets the tag keys mirrored to GitHub custom properties (host ConfigMap
-  synced from the parent) and the `RepoCustomPropertyValue` kind, and what turns it on.
 - [github-property-definitions](./github-property-definitions.md): the parent chart that defines one GitHub custom property per tag key, orphaned, with a token no tenant can read.
+- [child-tag-properties](./child-tag-properties.md): how a child gets the tag keys mirrored to GitHub custom properties (host ConfigMap
+  synced from the parent), the `RepoCustomPropertyValue` kind and its Configuration, and the per-child gate.
 - [composition-images](./composition-images.md): the `composition-images` RESTAction and the `status.runningImages` entry that record the image
   digests a composition's pods run, the pod-template label the contract requires, and why the parent does not read the child.
 - [child-composition-status](./child-composition-status.md): the child as a composition: `status.runningImages`, `runningImagesByComposition` and `childPlatform`
