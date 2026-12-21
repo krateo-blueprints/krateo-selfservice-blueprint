@@ -90,7 +90,7 @@ has prefix length 0: it matches every address, so it opens the pod to every addr
 
 {{- /*
 The ExternalSecret an endpoint asks for, as JSON, or "" when it asks for none: the target Secret's name, the two keys it is given, the store, the two
-remote keys and the refresh interval, every default filled in. Two endpoints that name the same Secret must produce the same JSON.
+remote keys, their optional properties and the refresh interval, every default filled in. Two endpoints that name the same Secret must produce the same JSON.
 */ -}}
 {{- define "backup-copy.externalSecret" -}}
 {{- $e := . -}}
@@ -98,6 +98,6 @@ remote keys and the refresh interval, every default filled in. Two endpoints tha
 {{- if $x.enabled -}}
 {{- $ref := $e.credentialsSecretRef -}}
 {{- $store := default dict $x.storeRef -}}
-{{- dict "name" $ref.name "accessKeyIdKey" (default "ACCESS_KEY_ID" $ref.accessKeyIdKey) "secretAccessKeyKey" (default "ACCESS_SECRET_KEY" $ref.secretAccessKeyKey) "storeKind" (default "ClusterSecretStore" $store.kind) "storeName" ($store.name | default "") "accessKeyIdRemoteKey" ($x.accessKeyIdRemoteKey | default "") "secretAccessKeyRemoteKey" ($x.secretAccessKeyRemoteKey | default "") "refreshInterval" (default "1h" $x.refreshInterval) | toJson -}}
+{{- dict "name" $ref.name "accessKeyIdKey" (default "ACCESS_KEY_ID" $ref.accessKeyIdKey) "secretAccessKeyKey" (default "ACCESS_SECRET_KEY" $ref.secretAccessKeyKey) "storeKind" (default "ClusterSecretStore" $store.kind) "storeName" ($store.name | default "") "accessKeyIdRemoteKey" ($x.accessKeyIdRemoteKey | default "") "secretAccessKeyRemoteKey" ($x.secretAccessKeyRemoteKey | default "") "accessKeyIdRemoteProperty" ($x.accessKeyIdRemoteProperty | default "") "secretAccessKeyRemoteProperty" ($x.secretAccessKeyRemoteProperty | default "") "refreshInterval" (default "1h" $x.refreshInterval) | toJson -}}
 {{- end -}}
 {{- end -}}

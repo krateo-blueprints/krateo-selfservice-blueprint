@@ -21,6 +21,9 @@ spec:
     - secretKey: privateKey
       remoteRef:
         key: {{ $v.privateKeyStore.remoteKey | quote }}
+        {{- if $v.privateKeyStore.remoteProperty }}
+        property: {{ $v.privateKeyStore.remoteProperty | quote }}
+        {{- end }}
 ---
 {{/* 2. The generator: a namespaced GithubAccessToken (ESO resolves its private key Secret in the namespace of the ExternalSecret that
         references it, which is why a ClusterGenerator cannot serve tenants without copying the key into each of them). */}}

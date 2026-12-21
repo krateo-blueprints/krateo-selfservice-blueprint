@@ -46,6 +46,14 @@
                 "accessKeyId": {"type": "string"},
                 "secretAccessKey": {"type": "string"}
               }
+            },
+            "remoteProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "accessKeyId": {"type": "string", "description": "Optional: the one field of the store entry (a JSON object) that holds the access key id. Empty reads the whole entry."},
+                "secretAccessKey": {"type": "string", "description": "Optional: the one field of the store entry (a JSON object) that holds the secret access key. Empty reads the whole entry."}
+              }
             }
           }
         }

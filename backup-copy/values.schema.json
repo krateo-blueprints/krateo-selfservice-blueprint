@@ -44,6 +44,8 @@
         },
         "accessKeyIdRemoteKey": {"type": "string", "maxLength": 1024},
         "secretAccessKeyRemoteKey": {"type": "string", "maxLength": 1024},
+        "accessKeyIdRemoteProperty": {"type": "string", "maxLength": 1024, "description": "Optional: the one field of the store entry (a JSON object) that holds the access key id. Empty reads the whole entry."},
+        "secretAccessKeyRemoteProperty": {"type": "string", "maxLength": 1024, "description": "Optional: the one field of the store entry (a JSON object) that holds the secret access key. Empty reads the whole entry."},
         "refreshInterval": {"type": "string", "pattern": "^[0-9]+(s|m|h)$", "maxLength": 16}
       },
       "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},

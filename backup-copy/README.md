@@ -10,5 +10,6 @@ Everything about it (guarantees, the result line, the checksum and why rclone is
 
 - Credentials: `credentialsSecretRef` names the Secret the copier reads. Optionally `externalSecret` (per endpoint, off by default) makes the chart
   declare that Secret with the External Secrets Operator from a store (`storeRef`, `accessKeyIdRemoteKey`, `secretAccessKeyRemoteKey`, `refreshInterval`).
+  Some secret managers store each secret as a JSON object. Without a property the whole object is read, so a credential that is one field of such an object needs `accessKeyIdRemoteProperty` / `secretAccessKeyRemoteProperty` (a `remoteRef.property`). With External Secrets 2.14.0 and the `ovh` provider the property is a gjson path, so a `.` or other path character in a field name has a special meaning (hyphens are fine: `access-key-id`); a property that does not exist makes the sync fail; with no property the provider returns the whole object as JSON. Other providers differ: check yours. Unset, no `property` is rendered. Both may name fields of the same remote key.
 - Tests: `helm unittest backup-copy`; the copier's `go test ./...` in `backup-copier/`; the live proofs `hack/kind-e2e.sh` and `hack/kind-e2e-locked.sh`.
 - Released by this repository's release workflow together with the image it runs (`backup-copier`, the same version). Not indexed.
