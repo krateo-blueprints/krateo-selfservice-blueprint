@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+## 0.2.163
+
+### Changed
+
+- **The service desk's conversation, reply and history kinds are now on by default.** `childKrateo.serviceDesk.conversation`, `.reply` and `.history` default to `true` (they were `false`), so a child whose service desk is on lets the tenant read a request's reply thread, its status and times, and post a reply. The child installer gets `zendesk-kog` `restDefinitions.{conversation,reply,history}.enabled` and the organisation gets `conversation`, `reply` and `history`, so `zendesk-organisations` renders the three Configuration kinds with the same token Secret and the matching rules in the organisation's Role for `requesterGroups` (own namespace only; no ClusterRole). They render nothing while `serviceDesk.enabled` is false, and each can be set to `false`. A child whose desk is already on picks them up the next time its selfservice composition is upgraded, because they are values passed to the child installer, not installer features. Needs the child installer 0.3.875 or later for the history kind; the chart's default installer is 0.3.902.
+- **The child installer moves 0.3.902 -> 0.3.927, and the service desk's `zendesk-organisations` is withheld until its request kinds exist.** Existing children's installers upgrade and each child's control plane restarts once, on the roll that carries this release (`childKrateo.installer.version` follows the parent's installer tag; 0.3.927 is the first tag that pairs github-provider-kog 0.25.0 or later with oasgen 1.17.0 in a child). Installer 0.3.921 reads `components[].requiresKinds`: with the service desk on, the child installer values now carry `- name: zendesk-organisations` with `requiresKinds` naming `zendeskrequestconversations`, `zendeskrequestreplies` and `zendeskrequesthistories` (`.zendesk.ogen.krateo.io`), so the organisation is not rendered before the `zendesk-kog` kinds it creates objects of are served; the installer lists a withheld component in the child's `krateo-withheld-components` ConfigMap (read its `summary` key). The `requiresKinds` guard needs installer 0.3.921 or later. A desk-on render with `childKrateo.installer.version` below 0.3.921 is refused with a message naming the floor, rather than dropping the guard. Between the two installer `values.schema.json` files nothing is removed or retyped; the only changes to existing constraints are wider enums (`valuesOwnedFeatures` gains `announcements`, `backupCopy` and `breakGlass`; github-provider-kog `kinds` gains `RepoTopics` and `RepoCustomPropertyValue`).
+
 ## 0.2.162
 
 ### Added
