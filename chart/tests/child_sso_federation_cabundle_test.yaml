@@ -98,3 +98,9 @@ tests:
       childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca, key: ca.crt}
     asserts:
       - failedTemplate: {errorPattern: 'caBundleRef'}
+  - it: a kind alone is not a reference (a CRD default could fill it in), nothing is passed
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.openstack.caBundleRef: {kind: ConfigMap}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'caBundleRef'}

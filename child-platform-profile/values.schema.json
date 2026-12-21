@@ -690,7 +690,7 @@
                   "additionalProperties": false,
                   "description": "A private CA for the identity provider (Keycloak), by name only: a ConfigMap or Secret in the Openstack object's namespace in the child that holds the CA certificate (PEM). Passed to child-sso-federation's openstack.caBundleRef (0.1.27 or later), which puts it at keystone's oidc.caBundleRef and, with back-channel logout on, Horizon's backchannel_logout.ca_bundle_ref. The bundle is never read or copied here. Empty: the system trust store. Operator-only.",
                   "properties": {
-                    "kind": {"type": "string", "enum": ["ConfigMap", "Secret"], "default": "ConfigMap", "description": "ConfigMap (default) or Secret."},
+                    "kind": {"type": "string", "enum": ["ConfigMap", "Secret"], "description": "ConfigMap (the default when empty) or Secret. No schema default: a CRD default would fill kind into an empty reference and make it look set."},
                     "name": {"type": "string", "description": "Name of the ConfigMap or Secret. Required when the reference is set."},
                     "key": {"type": "string", "description": "The data key holding the PEM certificate(s), e.g. ca.crt. Required when the reference is set."}
                   }

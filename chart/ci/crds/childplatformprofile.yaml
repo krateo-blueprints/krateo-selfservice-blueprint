@@ -683,8 +683,7 @@
                                       "ConfigMap",
                                       "Secret"
                                     ],
-                                    "default": "ConfigMap",
-                                    "description": "ConfigMap (default) or Secret."
+                                    "description": "ConfigMap (the default when empty) or Secret. No schema default: a CRD default would fill kind into an empty reference and make it look set."
                                   },
                                   "name": {
                                     "type": "string",
