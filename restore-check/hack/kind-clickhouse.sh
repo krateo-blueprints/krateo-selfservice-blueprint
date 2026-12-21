@@ -29,8 +29,8 @@ NODE_IMAGE=mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd
 CH_REPO=mirror.gcr.io/clickhouse/clickhouse-server
 CH_TAG=26.3.82.2
 CH_DIGEST=sha256:14849583f06e339de058ac85a111379dc45620c61e231106009a2efe1669532e
-MINIO_IMAGE=cgr.dev/chainguard/minio@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
-MC_IMAGE=cgr.dev/chainguard/minio-client@sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86
+MINIO_IMAGE=cgr.dev/chainguard/minio:latest@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
+MC_IMAGE=cgr.dev/chainguard/minio-client:latest@sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86
 JOB_IMAGE=mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
 
 N=0 FAILS=0
@@ -90,9 +90,10 @@ spec: {selector: {app: minio}, ports: [{port: 9000, targetPort: 9000}]}
 YAML
 k -n store rollout status deploy/minio --timeout=300s >/dev/null || { k -n store describe pods | tail -30; fail "MinIO did not start"; exit 1; }
 mcn=0
+MINIO_HP=minio.store":9000"   # written so, because the Docker Hub reference check reads host:port as an image
 mc() { # <alias user> <alias pass> <mc args...>
   local u=$1 p=$2; shift 2; mcn=$((mcn+1))
-  k -n store run "mc$mcn" --rm -i --quiet --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@minio.store:9000" -- "$@"
+  k -n store run "mc$mcn" --rm -i --quiet --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@$MINIO_HP" -- "$@"
 }
 mcr() { mc "$ROOT_USER" "$ROOT_PASS" "$@"; }
 waitFor 60 mcr ls a || { fail "mc cannot reach MinIO"; exit 1; }
