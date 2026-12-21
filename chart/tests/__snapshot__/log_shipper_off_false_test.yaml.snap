@@ -429,7 +429,7 @@ renders the Vcluster as before:
               - chart:
                   name: child-sso-federation
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.26
+                  version: 0.1.27
                 release:
                   name: sso-federation
                   namespace: krateo-system
@@ -457,7 +457,7 @@ renders the Vcluster as before:
               - chart:
                   name: child-sso-identity
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.26
+                  version: 0.1.27
                 release:
                   name: sso-identity
                   namespace: krateo-system

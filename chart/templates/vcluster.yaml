@@ -139,6 +139,29 @@ GONE under vcluster's syncer.
 {{- if and (or $gitStore $gitSecret) (not (and $gitStore $gitSecret)) -}}
 {{-   fail "selfservice-platform keys git-provider-token-store (the ClusterSecretStore) and git-provider-token-secret (the Secret it serves) must be set together: one is set without the other" -}}
 {{- end -}}
+{{/* Tags as GitHub custom properties. The parent's github-property-definitions chart keeps ConfigMap cmp-tag-properties (key `keys`: the
+     tag keys the platform mirrors, one source with the tag policy) in the broker namespace. While it exists, each child gets a host copy
+     <cluster>-tag-properties, which vcluster syncs (the static fromHost mapping below) to krateo-system/cmp-tag-properties, where the
+     app-with-repo blueprint reads it, its github-provider-kog serves RepoCustomPropertyValue, and the child's existing
+     github-provider-kog-config release renders its Configuration (componentValues kinds below). All of it is per child: it needs the
+     ConfigMap AND a child installer at or above $minInstallerTagProps, the first installer tag that pins github-provider-kog-config >= 0.26.0
+     (the `kinds` value) on a valid oasgen pair; hack/check-child-tag-properties-pin.py proves the constant against that tag's pins in CI.
+     The constant is empty until such a tag exists: closed for every child. An older installer gets nothing even with the ConfigMap
+     present. Absent ConfigMap: nothing here renders and the output is unchanged. */}}
+{{- $minInstallerTagProps := "" -}}
+{{- $tagPropsKeys := "" -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
+{{-   $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
+{{- end -}}
+{{- if or (not $minInstallerTagProps) (semverCompare (printf "<%s" $minInstallerTagProps) $ck.installer.version) -}}
+{{-   $tagPropsKeys = "" -}}
+{{- end -}}
+{{- $tagPropsKind := "" -}}
+{{- $tagPropsConfig := "" -}}
+{{- if $tagPropsKeys -}}
+{{-   $tagPropsKind = ", RepoCustomPropertyValue" -}}
+{{-   $tagPropsConfig = "\n  github-provider-kog-config:\n    kinds: [Repository, PullRequest, RepoCustomPropertyValue]" -}}
+{{- end -}}
 {{- $gitHostSecret := printf "%s-git-provider" (include "selfservice-krateo.clusterName" .) -}}
 {{- $gitChildSecret := "git-provider-credentials" -}}
 {{- $registryAuthYaml := "" -}}
@@ -573,7 +596,7 @@ componentValues:
   # others in start order (frontend, on one child). Publishing needs exactly these two, and
   # the installer refuses to render a list without them.
   github-provider-kog:
-    kinds: [Repository, PullRequest]
+    kinds: [Repository, PullRequest%s]%s
   # The platform creates the checks namespace (see the init manifests).
   incident-provider:
     checks:
@@ -603,6 +626,7 @@ componentValues:
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
   $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides
   $telemetryGatewayValues
+  $tagPropsKind $tagPropsConfig
   $snowplowCPU
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
@@ -709,6 +733,31 @@ openstack:
 {{-   end -}}
 {{-   if $osf.adoptExisting -}}
 {{-     $ssoValues = printf "%s  adoptExisting: true\n" $ssoValues -}}
+{{-   end -}}
+{{/*  caBundleRef (child-sso-federation >= 0.1.27): a private CA for the identity provider, by name; the profile sets it, passed only when set.
+      The federation chart puts it at keystone's oidc.caBundleRef and, with back-channel logout on, Horizon's ca_bundle_ref. An older
+      federation chart ignores the key and the CA would silently not apply, so it is refused here. */}}
+{{-   $caRef := $osf.caBundleRef | default dict -}}
+{{/*  {} is the only unset form (the profile CRD has no default for kind). Anything else is a reference, and a partial one is refused naming
+      the missing fields, never ignored: an operator who wrote it meant a CA, and ignoring it would fail open. */}}
+{{-   if $caRef -}}
+{{-     if not (kindIs "map" $caRef) -}}
+{{-       fail "childKrateo.ssoFederation.openstack.caBundleRef must be a map {kind, name, key}" -}}
+{{-     end -}}
+{{-     $caKind := $caRef.kind | default "ConfigMap" -}}
+{{-     if not (has $caKind (list "ConfigMap" "Secret")) -}}
+{{-       fail (printf "childKrateo.ssoFederation.openstack.caBundleRef.kind %q must be ConfigMap or Secret" $caKind) -}}
+{{-     end -}}
+{{-     $caMissing := list -}}
+{{-     if not $caRef.name -}}{{- $caMissing = append $caMissing "name" -}}{{- end -}}
+{{-     if not $caRef.key -}}{{- $caMissing = append $caMissing "key" -}}{{- end -}}
+{{-     if $caMissing -}}
+{{-       fail (printf "childKrateo.ssoFederation.openstack.caBundleRef is set without its %s: both name (the ConfigMap or Secret) and key (the data key holding the PEM certificate) are required; use {} for the system trust store" (join " and " $caMissing)) -}}
+{{-     end -}}
+{{-     if semverCompare "<0.1.27" $ck.ssoFederation.chart.version -}}
+{{-       fail (printf "childKrateo.ssoFederation.openstack.caBundleRef is set but childKrateo.ssoFederation.chart.version %s is below 0.1.27, the first child-sso-federation that takes it (openstack.caBundleRef); an older release would ignore it" $ck.ssoFederation.chart.version) -}}
+{{-     end -}}
+{{-     $ssoValues = printf "%s  caBundleRef:\n    kind: %s\n    name: %s\n    key: %s\n" $ssoValues ($caKind | quote) ($caRef.name | quote) ($caRef.key | quote) -}}
 {{-   end -}}
 {{-   if not (kindIs "bool" ($tsu.enabled | default false)) -}}
 {{-     fail "childKrateo.ssoFederation.openstack.tenantServiceUser.enabled must be a boolean" -}}
@@ -1091,6 +1140,9 @@ adminTokenSecret:
      vcluster config. The child-side name differs from the old init-manifest ConfigMap tenant-trial on purpose: vcluster deletes an
      init-manifest object when it leaves the manifests, which would race the sync writing the same name. */}}
 {{- $_ := set $cmByName (printf "/%s-trial-info" (include "selfservice-krateo.clusterName" .)) (printf "%s/tenant-trial-info" $childNs) -}}
+{{- if $tagPropsKeys -}}
+{{-   $_ := set $cmByName (printf "/%s-tag-properties" (include "selfservice-krateo.clusterName" .)) (printf "%s/cmp-tag-properties" $childNs) -}}
+{{- end -}}
 {{- $_ := set $cmMappings "byName" $cmByName -}}
 {{- $_ := set $cms "enabled" true -}}
 {{- $_ := set $cms "mappings" $cmMappings -}}
@@ -1344,6 +1396,18 @@ metadata:
 data:
   expiresAt: {{ $trialExpires | quote }}
   plan: {{ $plan | quote }}
+{{- end }}
+{{- if $tagPropsKeys }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-tag-properties
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  keys: {{ $tagPropsKeys | quote }}
 {{- end }}
 {{- if $coreAgents }}
 {{- /* One accepted-key Secret per hash: one in steady state, two while a key rotation is under way (selfservice-krateo.llmKeyRotation,
