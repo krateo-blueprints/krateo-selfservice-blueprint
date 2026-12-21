@@ -15,6 +15,7 @@ release:
   name: acme
   namespace: tenant-acme
 set:
+  childKrateo.agents.parentBrokerNamespace: standalone-broker
   instanceName: acme
   childAdmin.username: a
   childAdmin.password: p
@@ -37,6 +38,15 @@ kubernetesProvider:
       gvr: {version: v1, resource: namespaces}
       namespaced: false
   objects:
+    # A standalone install reads the platform keys from its broker namespace (a ConfigMap in krateo-system would make it a platform).
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: standalone-broker}
+      data: {os-interface: internal, underlay-mtu: "1460"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: cr-broker}
+      data: {os-interface: internal, underlay-mtu: "1460"}
     # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
     - apiVersion: apps/v1
       kind: StatefulSet

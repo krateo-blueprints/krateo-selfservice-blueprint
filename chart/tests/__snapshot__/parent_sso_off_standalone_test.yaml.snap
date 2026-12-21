@@ -454,6 +454,8 @@ renders the Vcluster as before:
                   openstack:
                     compositionVersion: "0.3.77"
                     project: "dev"
+                    osInterface: "internal"
+                    underlayMTU: 1460
               - chart:
                   name: child-sso-identity
                   repo: oci://ghcr.io/krateo-blueprints/charts

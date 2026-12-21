@@ -24,7 +24,7 @@ kubernetesProvider:
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
-      data: {ingress-domain: cmp.example.test, cluster-issuer: issuer}
+      data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer}
     - apiVersion: v1
       kind: Namespace
       metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}
@@ -78,7 +78,7 @@ kubernetesProvider:
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
-      data: {ingress-domain: cmp.example.test, cluster-issuer: issuer}
+      data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer}
     - apiVersion: v1
       kind: Namespace
       metadata: {name: tenant-acme, creationTimestamp: "2026-11-01T00:00:00Z"}

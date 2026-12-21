@@ -74,6 +74,8 @@ data:
   llm-gateway-url: https://llm.ci.example.test/v1
   agents-enabled: "true"
   sso-federation: "true"
+  os-interface: internal
+  underlay-mtu: "1460"
   etcd-snapshot-class: ci-snapshots
   telemetry-gateway: "true"
   telemetry-gateway-dns-ip: 10.96.0.10

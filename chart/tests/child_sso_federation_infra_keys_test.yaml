@@ -1,0 +1,883 @@
+# os-interface and underlay-mtu: platform keys of krateo-system/selfservice-platform, required with no default while SSO federation is on.
+# One suite per ConfigMap content.
+suite: os-interface unset
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        underlay-mtu: "1460"
+tests:
+  - it: the render fails naming the ConfigMap, the key and the value that keeps today's behaviour
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key os-interface.*set os-interface: internal'
+---
+suite: os-interface empty
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: ""
+        underlay-mtu: "1460"
+tests:
+  - it: an empty value is refused
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key os-interface.*set os-interface: internal'
+---
+suite: os-interface invalid
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "private"
+        underlay-mtu: "1460"
+tests:
+  - it: a value outside public, internal and admin is refused
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key os-interface.*set os-interface: internal'
+---
+suite: os-interface public
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "public"
+        underlay-mtu: "1500"
+tests:
+  - it: public reaches the federation release values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n(  .*\n)*  osInterface: "public"\n'}
+---
+suite: os-interface internal
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: "1500"
+tests:
+  - it: internal reaches the federation release values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n(  .*\n)*  osInterface: "internal"\n'}
+---
+suite: os-interface admin
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "admin"
+        underlay-mtu: "1500"
+tests:
+  - it: admin reaches the federation release values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n(  .*\n)*  osInterface: "admin"\n'}
+---
+suite: underlay-mtu unset
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+tests:
+  - it: the render fails naming the ConfigMap, the key and the value that keeps today's behaviour
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key underlay-mtu.*set underlay-mtu: \"1460\"'
+---
+suite: underlay-mtu empty
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: ""
+tests:
+  - it: an empty value is refused
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key underlay-mtu.*set underlay-mtu: \"1460\"'
+---
+suite: underlay-mtu big
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: "big"
+tests:
+  - it: big is refused
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key underlay-mtu.*set underlay-mtu: \"1460\"'
+---
+suite: underlay-mtu 1279
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: "1279"
+tests:
+  - it: 1279 is refused
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key underlay-mtu.*set underlay-mtu: \"1460\"'
+---
+suite: underlay-mtu 9217
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: "9217"
+tests:
+  - it: 9217 is refused
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key underlay-mtu.*set underlay-mtu: \"1460\"'
+---
+suite: underlay-mtu 14.6
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: "14.6"
+tests:
+  - it: 14.6 is refused
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key underlay-mtu.*set underlay-mtu: \"1460\"'
+---
+suite: underlay-mtu -1460
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: "-1460"
+tests:
+  - it: -1460 is refused
+    asserts:
+      - failedTemplate:
+          errorPattern: 'selfservice-platform in the namespace krateo-system.*must carry the key underlay-mtu.*set underlay-mtu: \"1460\"'
+---
+suite: underlay-mtu 1280
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: "1280"
+tests:
+  - it: 1280 reaches the federation release values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n(  .*\n)*  underlayMTU: 1280\n'}
+---
+suite: underlay-mtu 1460
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: "1460"
+tests:
+  - it: 1460 reaches the federation release values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n(  .*\n)*  underlayMTU: 1460\n'}
+---
+suite: underlay-mtu 9216
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        os-interface: "internal"
+        underlay-mtu: "9216"
+tests:
+  - it: 9216 reaches the federation release values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n(  .*\n)*  underlayMTU: 9216\n'}
+---
+suite: sso-federation off needs neither key
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        sso-federation: "false"
+tests:
+  - it: no error, and nothing is passed
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - isKind: {of: Vcluster}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'osInterface|underlayMTU'}

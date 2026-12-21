@@ -32,6 +32,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: example.test
+        os-interface: internal
+        underlay-mtu: "1460"
 
 tests:
   - it: renders no ExternalSecret
