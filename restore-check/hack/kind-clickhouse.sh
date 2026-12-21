@@ -92,8 +92,12 @@ k -n store rollout status deploy/minio --timeout=300s >/dev/null || { k -n store
 mcn=0
 MINIO_HP=minio.store":9000"   # written so, because the Docker Hub reference check reads host:port as an image
 mc() { # <alias user> <alias pass> <mc args...>
-  local u=$1 p=$2; shift 2; mcn=$((mcn+1))
-  k -n store run "mc$mcn" --rm -i --quiet --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@$MINIO_HP" -- "$@"
+  local u=$1 p=$2 try; shift 2
+  for try in 1 2 3; do   # kubectl run --rm -i sometimes fails to attach on a busy runner: the command itself is idempotent here
+    mcn=$((mcn+1))
+    k -n store run "mc$mcn" --rm -i --quiet --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@$MINIO_HP" -- "$@" && return 0
+  done
+  return 1
 }
 mcr() { mc "$ROOT_USER" "$ROOT_PASS" "$@"; }
 waitFor 60 mcr ls a || { fail "mc cannot reach MinIO"; exit 1; }
@@ -175,6 +179,7 @@ run_check() { # <label>: starts the weekly job, waits, leaves its log in $S/run.
   JOB=$j; waitFor 400 job_done || { echo "job $j did not finish"; k -n restore-check-system get pods -o wide; }
   k -n restore-check-system logs "job/$j" --tail=-1 > "$S/run.log" 2>&1 || true
   grep '^{"event":"krateo.backup.restore_check"' "$S/run.log" > "$S/lines" || : > "$S/lines"
+  echo "      --- job log of run $runs (no key is ever in it) ---"; cut -c1-400 "$S/run.log" | tail -25 | sed 's/^/      | /'
 }
 line() { jq -r --arg s "$1" "select(.set == \$s) | $2" "$S/lines"; }   # a jq expression over the line of a set
 nopods() { check "$1: no pod of a run is left in the scratch namespace" "$(k -n restore-check-scratch get pods -o name 2>/dev/null | tr '\n' ' ')" ""; }
@@ -214,14 +219,14 @@ nopods "version"
 printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$(cat "$S/meta-audit.json")'" | chq >/dev/null
 
 step "3c. a stale backup (limit 1 s)"
-h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=1 >/dev/null 2>&1 || fail "helm upgrade"
+h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=1 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
 run_check
 check "audit: rpo_exceeded" "$(line audit '.result + "/" + .reason')" "failed/rpo_exceeded"
 nopods "rpo"
 
 step "4. a store that does not answer: the read hits its own limit (30 s)"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 \
-  --set "sets.audit.store.url=http://10.255.255.1:9000/bkt/pre" >/dev/null 2>&1 || fail "helm upgrade"
+  --set "sets.audit.store.url=http://10.255.255.1:9000/bkt/pre" > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
 t0=$(date +%s); run_check; t1=$(date +%s)
 check "audit: timeout" "$(line audit '.result + "/" + .reason')" "failed/timeout"
 [ $((t1 - t0)) -lt 600 ] && pass "the run ended in $((t1 - t0)) s, not in the minutes ClickHouse would retry for" || fail "the run took $((t1 - t0)) s"
