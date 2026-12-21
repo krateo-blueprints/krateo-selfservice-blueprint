@@ -190,7 +190,8 @@ puid="$(C -n "$cns" get pod -l app=consumer -o jsonpath='{.items[0].metadata.uid
 pass "STEP 4: the consumer reads llm-client-credential by secretKeyRef and by volume"
 
 echo "STEP 5: agents OFF under the running consumer: the host Secret and the child copy do not change"
-stub "$work/k2.yaml" upgrade
+render off "$work/r5.yaml"; keydocs "$work/r5.yaml" "$work/k5.yaml" >/dev/null
+stub "$work/k5.yaml" upgrade
 [ "$(uid)" = "$U1" ] || die "UID changed at off, under a running consumer"
 sleep 20
 child_is "$H3" || die "the child copy changed when the agents went off"
