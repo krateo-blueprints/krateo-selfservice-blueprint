@@ -35,6 +35,7 @@ C() { K -n "$ns" exec probe -- kubectl --kubeconfig /kc/config --server "https:/
 Ci() { K -n "$ns" exec -i probe -- kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" "$@"; }
 now() { date +%s.%N; }
 sha() { sha256sum | cut -d' ' -f1; }
+. "$(dirname "${BASH_SOURCE[0]}")/lib-read-through-child.sh"
 hash_is() { [ "$(child_secret_hash "$1")" = "$KEYHASH" ]; }
 poll() { local t=$1; shift; local i; for i in $(seq 1 "$t"); do "$@" && return 0; sleep 2; done; return 1; }
 child_secret_hash() { C -n "$cns" get secret "$1" -o jsonpath='{.data.apiKey}' 2>/dev/null | base64 -d 2>/dev/null | sha; }
@@ -154,7 +155,7 @@ for app in consumer-env consumer-mount; do
   printf -v "rc_$v" %s "$(C -n "$cns" get pod -l app=$app -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')"
 done
 mntpod0="$(C -n "$cns" get pod -l app=consumer-mount -o jsonpath='{.items[0].metadata.uid}')"
-[ "$(C -n "$cns" exec deploy/consumer-env -- sh -c 'printf %s "$KEY"' | sha)" = "$KEYHASH" ] || die "consumer-env does not hold the key"
+[ "$(read_hash consumer-env -n "$cns" exec deploy/consumer-env -- sh -c 'printf %s "$KEY"')" = "$KEYHASH" ] || die "consumer-env does not hold the key"
 pass "STEP 3: both consumers are Ready on llm-gateway-key and hold the key"
 
 # positive controls for the leftover checks: BEFORE the upgrade the old key IS in these places
@@ -301,8 +302,8 @@ t=$(now)
 C -n "$cns" patch deploy consumer-env --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/env/0/valueFrom/secretKeyRef/name","value":"llm-client-credential"}]' >/dev/null
 C -n "$cns" patch deploy consumer-mount --type json -p '[{"op":"replace","path":"/spec/template/spec/volumes/0/secret/secretName","value":"llm-client-credential"}]' >/dev/null
 C -n "$cns" rollout status deploy/consumer-env --timeout=240s >/dev/null && C -n "$cns" rollout status deploy/consumer-mount --timeout=240s >/dev/null || die "consumers did not become Ready on the new name"
-[ "$(C -n "$cns" exec deploy/consumer-env -- sh -c 'printf %s "$KEY"' | sha)" = "$KEYHASH" ] || die "consumer-env on the new name does not hold the same key"
-[ "$(C -n "$cns" exec deploy/consumer-mount -- cat /k/apiKey | sha)" = "$KEYHASH" ] || die "consumer-mount on the new name does not hold the same key"
+[ "$(read_hash consumer-env -n "$cns" exec deploy/consumer-env -- sh -c 'printf %s "$KEY"')" = "$KEYHASH" ] || die "consumer-env on the new name does not hold the same key"
+[ "$(read_hash consumer-mount -n "$cns" exec deploy/consumer-mount -- cat /k/apiKey)" = "$KEYHASH" ] || die "consumer-mount on the new name does not hold the same key"
 cn="$(python3 -c "print('%.1f' % ($(now) - $t))")"
 python3 -c "import sys; sys.exit(0 if $cn < 120 else 1)" || die "consumers took ${cn}s to start on the new name (limit 120s; measured under 10s)"
 echo "GAP consumers Ready on the new name ${cn}s after they were moved; both pods were REPLACED (a running pod does not follow the rename)"
