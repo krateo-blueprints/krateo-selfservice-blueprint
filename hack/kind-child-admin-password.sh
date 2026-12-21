@@ -259,9 +259,34 @@ stress() { # stress <mode> <cycles>: per cycle the end state (fresh, stale or ab
   done
   echo "EXP RESULT $mode: $n cycles, fresh=$ok stale=$bad"
 }
-stress delete-recreate 40
-stress in-place 40
-stress retain-recreate-es 40
+# a plain Secret now (no ExternalSecret owns it): the replace is a delete and a create back to back, the tightest re-make an operator or a restore can do
+K delete externalsecret "$name-admin-password" -n "$ns" --wait=true >/dev/null 2>&1 || true
+poll 30 bash -c "! kubectl --kubeconfig $kc --context kind-$cluster -n $ns get secret $hostsecret >/dev/null 2>&1" || true
+mk() { printf '{"apiVersion":"v1","kind":"Secret","type":"kubernetes.io/basic-auth","metadata":{"name":"%s","namespace":"%s","labels":{"krateo.io/initial-user":"true"}},"stringData":{"password":"%s"}}' "$hostsecret" "$ns" "$1"; }
+mk "start-$RANDOM$RANDOM" | K create -f - >/dev/null
+poll 60 host_exists || die "no host secret"
+cur="$(host_hash)"; poll 60 child_is "$cur" || echo "EXP warmup: child did not follow"
+stress_replace() { # <mode> <cycles>
+  local mode=$1 n=$2 i ok=0 bad=0 new t0 t1 st dv dh iso0
+  for i in $(seq 1 "$n"); do
+    iso0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; t0=$(date +%s)
+    case $mode in
+      force-replace) mk "fr-$i-$RANDOM$RANDOM" | K replace --force -f - >/dev/null;;
+      delete-create) K delete secret "$hostsecret" -n "$ns" --wait=false >/dev/null; mk "dc-$i-$RANDOM$RANDOM" | K create -f - >/dev/null 2>&1 || { sleep 1; mk "dc-$i-$RANDOM$RANDOM" | K create -f - >/dev/null; };;
+      in-place) K -n "$ns" patch secret "$hostsecret" --type merge -p "{\"stringData\":{\"password\":\"ip-$i-$RANDOM$RANDOM\"}}" >/dev/null;;
+    esac
+    poll 30 host_exists || { echo "EXP $mode #$i: end=absent"; bad=$((bad+1)); continue; }
+    sleep 3; new="$(host_hash)"
+    if poll 25 child_is "$new"; then st=fresh; ok=$((ok+1)); else st=STALE; bad=$((bad+1)); fi
+    t1=$(date +%s); dv=$(vclog "$iso0" "delete virtual.*host object was deleted"); dh=$(vclog "$iso0" "delete host.*virtual object was deleted")
+    echo "EXP $mode #$i: end=$st converge=$((t1-t0-3))s delete-virtual=$dv delete-host=$dh"
+    cur="$new"
+  done
+  echo "EXP RESULT $mode: $n cycles, fresh=$ok stale=$bad"
+}
+stress_replace force-replace 60
+stress_replace delete-create 40
+stress_replace in-place 40
 exit 0
 echo "=== PART B: a new tenant gets a generated password ==="
 echo "STEP 9: nothing exists any more (no consumer, no host Secret, no child copy, no live Vcluster); render again"
