@@ -27,6 +27,7 @@ Two modes:
 {{- if .Values.tenantIsolation.enabled }}
 {{- $ti := .Values.tenantIsolation }}
 {{- $full := not (empty $ti.podCIDRs) }}
+{{- $edge := not (empty $.Values.childKrateo.ingress.domain) }}
 {{- $inExcept := concat ($ti.podCIDRs | default list) ($ti.serviceCIDRs | default list) }}
 {{- $outExcept := concat $inExcept ($ti.nodeCIDRs | default list) }}
 {{- /* A child's CoreDNS runs with dnsPolicy Default, so it forwards to the resolver its NODE uses,
@@ -66,13 +67,17 @@ spec:
               kubernetes.io/metadata.name: {{ . | quote }}
         {{- end }}
     {{- end }}
-    {{- if $full }}
-    # Non-pod sources: internet clients, LoadBalancer traffic, health checks.
+    {{- if and $full (not $edge) }}
+    # Non-pod sources: internet clients, LoadBalancer traffic, health checks. Without a tenant edge only: with one,
+    # visitors are admitted by the <instance>-edge-ingress policy below, because an ipBlock never selects a node and
+    # load balancer traffic can arrive with a node's address (a Cilium cluster), so this rule would not admit it.
     - from:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
               {{- toYaml $inExcept | nindent 14 }}
+    {{- end }}
+    {{- if $full }}
   egress:
     - to:
         - podSelector: {}
@@ -146,28 +151,40 @@ spec:
        Its own policy selects only the pods the syncer did NOT create. The syncer sets
        vcluster.loft.sh/managed-by on every host pod it creates (it renames a tenant's own label of that
        name and then writes the marker: vcluster 0.37.9, pkg/util/translate/labels.go HostLabelsMap), so
-       a tenant pod always carries it and never matches. Policies add up.
+       a tenant pod always carries it and never matches, whatever other labels the tenant gives it.
+       Policies add up.
 
-       How the API server is named depends on the network:
-       - apiServerCIDRs set: those addresses, on apiServerPorts (443 when that is empty). For a
-         network where an ipBlock selects the API server (a private endpoint, for example).
-       - apiServerCIDRs empty, apiServerPorts set: those ports with NO `to`, so any destination. For a
-         network where the API server address sits on every node's loopback (a Cilium cluster such as
-         OVH managed Kubernetes): a NetworkPolicy ipBlock never selects a node, so an address rule
-         blocks the API server. The port is the API server's own (6443 there, not the Service's 443).
-         Port 443 without an address is refused: it would open every HTTPS destination, the internet
-         included.
-       - both empty: no API rule. */ -}}
+       apiServerEgress chooses how the API server is named, and the choice is explicit: an address list
+       that is lost or emptied by mistake must never change what is opened.
+       - address (default): apiServerCIDRs, on apiServerPorts (443 when that is empty). An empty
+         apiServerCIDRs renders no API rule. For a network where an ipBlock selects the API server (a
+         private endpoint, for example).
+       - port: apiServerPorts with NO `to`, so any destination. For a network where the API server
+         address is on every node's loopback (a Cilium cluster): a NetworkPolicy ipBlock never selects a
+         node, so an address rule blocks the API server. apiServerPorts must be set (an empty list would
+         render a rule that allows everything), must be the API server's own port, and must not list 443
+         (a port without an address would open every HTTPS destination, the internet included).
+         apiServerCIDRs must be empty: both at once is a mistake and is refused. */ -}}
+{{- $apiMode := $ti.apiServerEgress | default "address" }}
 {{- $apiCIDRs := $ti.apiServerCIDRs | default list }}
 {{- $apiPorts := $ti.apiServerPorts | default list }}
-{{- if and $full $apiPorts (not $apiCIDRs) }}
+{{- if not (has $apiMode (list "address" "port")) }}
+{{-   fail (printf "tenantIsolation.apiServerEgress is %q: it is address or port" $apiMode) }}
+{{- end }}
+{{- if and $full (eq $apiMode "port") }}
+{{-   if not $apiPorts }}
+{{-     fail "tenantIsolation.apiServerEgress is port and tenantIsolation.apiServerPorts is empty: list the API server's own port, an empty list would allow every port" }}
+{{-   end }}
+{{-   if $apiCIDRs }}
+{{-     fail "tenantIsolation.apiServerEgress is port and tenantIsolation.apiServerCIDRs is not empty: name the API server by address (apiServerEgress address) or by port alone, not both" }}
+{{-   end }}
 {{-   range $apiPorts }}
 {{-     if eq (int .) 443 }}
-{{-       fail "tenantIsolation.apiServerPorts lists 443 and tenantIsolation.apiServerCIDRs is empty: a port without an address opens that port to every destination, the internet included. Name the API server's addresses in apiServerCIDRs, or list its own port (6443 on a Cilium cluster whose API server sits on the nodes) and not 443." }}
+{{-       fail "tenantIsolation.apiServerPorts lists 443 with apiServerEgress port: a port without an address opens that port to every destination, the internet included. List the API server's own port, which is not 443 where the API server sits on the nodes" }}
 {{-     end }}
 {{-   end }}
 {{- end }}
-{{- if and $full (or $apiCIDRs $apiPorts) }}
+{{- if and $full (or (and (eq $apiMode "address") $apiCIDRs) (eq $apiMode "port")) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -185,7 +202,7 @@ spec:
   policyTypes:
     - Egress
   egress:
-    - {{- if $apiCIDRs }}
+    - {{- if eq $apiMode "address" }}
       to:
         {{- range $apiCIDRs }}
         - ipBlock:
@@ -310,5 +327,36 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+{{- end }}
+{{- /* Visitors, with a tenant edge (childKrateo.ingress.domain): only the edge Gateway's proxy pods accept them,
+       only on the listener port, from any source. Not an address rule in the every-pod policy: an ipBlock never
+       selects a node, and load balancer traffic can arrive with a node's address (a Cilium cluster), so such a
+       rule would not admit it. The proxy pods are platform pods (the gateway controller creates them from the
+       Gateway in ingress.yaml), so the selector also requires vcluster.loft.sh/managed-by to be absent: a tenant
+       that gives its own pod the gateway-name label still carries the marker and is not selected, so it cannot
+       open itself to the internet. The port is selfservice-krateo.edgePort, the same value as the Gateway's
+       listeners. Without an edge the every-pod policy keeps its address rule. */ -}}
+{{- if and $full $edge }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-edge-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: {{ include "selfservice-krateo.edgeGateway" . | quote }}
+    matchExpressions:
+      - key: vcluster.loft.sh/managed-by
+        operator: DoesNotExist
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: {{ include "selfservice-krateo.edgePort" . }}
 {{- end }}
 {{- end }}

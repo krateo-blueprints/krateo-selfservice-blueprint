@@ -10,8 +10,7 @@ set:
   instanceName: acme
   childAdmin.username: a
   childAdmin.password: p
-  childKrateo.ingress.domain: cr.example
-  childKrateo.ingress.clusterIssuer: cr-issuer
+  childKrateo.ingress.domain: ""
   tenantIsolation.podCIDRs: [10.0.0.0/14]
   tenantIsolation.nodeResolverCIDRs: [169.254.169.254/32]
 kubernetesProvider:
@@ -35,14 +34,14 @@ tests:
 
   - it: the every-pod policy carries no API rule even with addresses set, and still selects every pod
     set:
-      tenantIsolation.apiServerCIDRs: [10.3.0.1/32]
+      tenantIsolation.apiServerEgress: port
       tenantIsolation.apiServerPorts: [6443]
     documentIndex: 0
     asserts:
       - equal: {path: spec.podSelector, value: {}}
       - notContains: {path: spec.egress, content: {ports: [{protocol: TCP, port: 6443}]}}
       - notExists: {path: 'spec.egress[?(@.to[0].ipBlock.cidr == "10.3.0.1/32")]'}
-      - lengthEqual: {path: spec.egress, count: 5}
+      - lengthEqual: {path: spec.egress, count: 4}
 
   - it: addresses with no ports keep today's rule, port 443 to those addresses
     set:
@@ -76,6 +75,7 @@ tests:
 
   - it: ports without addresses render ONE port and no `to`
     set:
+      tenantIsolation.apiServerEgress: port
       tenantIsolation.apiServerPorts: [6443]
     documentIndex: 1
     asserts:
@@ -86,15 +86,17 @@ tests:
                 - {protocol: TCP, port: 6443}
       - notExists: {path: 'spec.egress[0].to'}
 
-  - it: 443 without an address is refused, with the reason
+  - it: 443 in port mode is refused, with the reason
     set:
+      tenantIsolation.apiServerEgress: port
       tenantIsolation.apiServerPorts: [6443, 443]
     asserts:
       - failedTemplate:
           errorPattern: "port without an address opens that port to every destination"
 
-  - it: 443 alone without an address is refused
+  - it: 443 alone in port mode is refused
     set:
+      tenantIsolation.apiServerEgress: port
       tenantIsolation.apiServerPorts: [443]
     asserts:
       - failedTemplate:
@@ -110,6 +112,7 @@ tests:
 
   - it: the API policy never selects a synced pod, only pods without the syncer's marker label
     set:
+      tenantIsolation.apiServerEgress: port
       tenantIsolation.apiServerPorts: [6443]
     documentIndex: 1
     asserts:
@@ -134,6 +137,7 @@ tests:
   - it: legacy mode (no podCIDRs) renders no API policy, egress is open there
     set:
       tenantIsolation.podCIDRs: []
+      tenantIsolation.apiServerEgress: port
       tenantIsolation.apiServerPorts: [6443]
     asserts:
       - hasDocuments: {count: 1}
@@ -143,3 +147,116 @@ tests:
       tenantIsolation.apiServerPorts: [70000]
     asserts:
       - failedTemplate: {}
+
+  # ---- the explicit switch apiServerEgress
+  - it: address mode with an empty address list renders no API rule, even with ports set (a lost list never opens the rule)
+    set:
+      tenantIsolation.apiServerEgress: address
+      tenantIsolation.apiServerCIDRs: []
+      tenantIsolation.apiServerPorts: [6443]
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: the default is address
+    set:
+      tenantIsolation.apiServerPorts: [6443]
+    asserts:
+      - hasDocuments: {count: 1}
+
+  - it: port mode with an empty port list is refused, a rule with neither `to` nor ports would allow everything
+    set:
+      tenantIsolation.apiServerEgress: port
+      tenantIsolation.apiServerPorts: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerPorts is empty"
+
+  - it: port mode with the default (unset) ports is refused
+    set:
+      tenantIsolation.apiServerEgress: port
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerPorts is empty"
+
+  - it: port mode with addresses is refused, naming both keys
+    set:
+      tenantIsolation.apiServerEgress: port
+      tenantIsolation.apiServerPorts: [6443]
+      tenantIsolation.apiServerCIDRs: [10.3.0.1/32]
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerEgress is port and tenantIsolation.apiServerCIDRs is not empty"
+
+  - it: a value other than address or port is refused by the schema
+    set:
+      tenantIsolation.apiServerEgress: both
+    asserts:
+      - failedTemplate: {}
+
+  # ---- the selectors, against a tenant that labels its own pods
+  # A pod is selected when EVERY matchLabels entry and EVERY matchExpressions entry holds. The API policy has only
+  # `vcluster.loft.sh/managed-by DoesNotExist` and the edge policy has the gateway name plus the same expression, so a
+  # synced pod, which always carries the marker, is selected by neither, whatever else it carries (app: vcluster,
+  # release: <name>, the gateway-name label). The asserts pin the selectors exactly: any added label alternative or
+  # a dropped expression changes them.
+  - it: a synced pod carrying app, release and the edge gateway's label together with the marker is selected by neither new policy
+    set:
+      childKrateo.ingress.domain: cr.example
+      tenantIsolation.apiServerEgress: port
+      tenantIsolation.apiServerPorts: [6443]
+    asserts:
+      - equal:
+          path: spec.podSelector
+          value:
+            matchExpressions:
+              - {key: vcluster.loft.sh/managed-by, operator: DoesNotExist}
+        documentIndex: 1
+      - equal:
+          path: spec.podSelector
+          value:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: acme-edge
+            matchExpressions:
+              - {key: vcluster.loft.sh/managed-by, operator: DoesNotExist}
+        documentIndex: 2
+
+  # ---- the visitors' rule with a tenant edge
+  - it: with an edge the every-pod policy has no ipBlock in its ingress and an edge policy admits only TCP 443 to the gateway
+    set:
+      childKrateo.ingress.domain: cr.example
+      childKrateo.ingress.clusterIssuer: cr-issuer
+    documentIndex: 0
+    asserts:
+      - notExists: {path: 'spec.ingress[?(@.from[0].ipBlock)]'}
+      - lengthEqual: {path: spec.ingress, count: 2}
+
+  - it: the edge policy has no `from`, one port, and nothing else
+    set:
+      childKrateo.ingress.domain: cr.example
+      childKrateo.ingress.clusterIssuer: cr-issuer
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: acme-edge-ingress}
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - equal:
+          path: spec.ingress
+          value:
+            - ports:
+                - {protocol: TCP, port: 443}
+      - notExists: {path: 'spec.ingress[0].from'}
+
+  - it: with an edge the policies are the every-pod one and the edge one, no more
+    set:
+      childKrateo.ingress.domain: cr.example
+      childKrateo.ingress.clusterIssuer: cr-issuer
+    asserts:
+      - hasDocuments: {count: 2}
+
+  - it: without an edge the address rule stays in the every-pod policy and no edge policy renders
+    set:
+      childKrateo.ingress.domain: ""
+    documentIndex: 0
+    asserts:
+      - hasDocuments: {count: 1}
+      - exists: {path: 'spec.ingress[2].from[0].ipBlock'}
+      - equal: {path: 'spec.ingress[2].from[0].ipBlock.cidr', value: 0.0.0.0/0}

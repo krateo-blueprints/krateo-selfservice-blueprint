@@ -292,11 +292,12 @@ that exists is complete). `result` is `failed` with `reason` `source` (a list or
   ClusterRole is ever rendered.
 - **The NetworkPolicy** (one per job) allows no ingress and egress to cluster DNS and to the two endpoints on their ports (443, 80, or
   the port in the endpoint, or `egress.port`), and for a `locked-versions` job to the API server at `networkPolicy.apiServer` (`cidrs` and/or `to`,
-  `port` 443 by default; no default address, the chart refuses to render without it unless `port` is set to something other than 443, see below, and every CIDR of the chart, in `cidrs`, `to[].ipBlock.cidr` and `dnsCIDRs`, is parsed: a malformed one is refused, and so is any prefix length 0 in any spelling, such as `0.0.0.0/0`, `1.2.3.4/0`, `::/0` or `0::0/0`). Take the address
+  `port` 443 by default; no default address, the chart refuses to render without it unless `networkPolicy.apiServerEgress` is `port`, see below, and every CIDR of the chart, in `cidrs`, `to[].ipBlock.cidr` and `dnsCIDRs`, is parsed: a malformed one is refused, and so is any prefix length 0 in any spelling, such as `0.0.0.0/0`, `1.2.3.4/0`, `::/0` or `0::0/0`). Take the address
   and port from `kubectl get endpoints kubernetes`: where the policy sees the control plane after the Service is translated, not the
-  Service's ClusterIP (GKE with Calico or Dataplane V2, most CNIs), name that address and port. Where the API server address is on every
-  node (a Cilium cluster such as OVH managed Kubernetes) a NetworkPolicy `ipBlock` never selects it, so leave `cidrs` and `to` empty and set
-  `port` to the API server's own port (6443 there): the rule is then that one port with no destination. Port 443 without an address is
+  Service's ClusterIP (GKE with Calico or Dataplane V2, most CNIs), name that address and port. `networkPolicy.apiServerEgress` chooses how the
+  API server is named: `address` (default, the behaviour above; an empty `cidrs` and `to` is refused) or `port`. Where the API server address is on every
+  node (a Cilium cluster) a NetworkPolicy `ipBlock` never selects it: set `apiServerEgress: port`, leave `cidrs` and `to` empty (both at once is refused) and set `apiServer.port`
+  to the API server's own port (6443 there); the rule is then that one port with no destination. Port 443 in port mode is
   refused at render, because it would open every HTTPS destination. The peers of each endpoint (`egress.cidrs` and/or `egress.to`) have no default and the
   chart refuses to render without them: an in-cluster store is a `namespaceSelector`/`podSelector`, a public one is the CIDRs its name
   resolves to. This is the repository's pattern (see `blueprint-sandbox`); plain NetworkPolicy has no FQDN rule.

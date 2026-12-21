@@ -16,6 +16,7 @@ set:
   tenantIsolation.parentGateway.name: [attacker-gw]
   tenantIsolation.apiServerCIDRs: [198.51.100.9/32]
   tenantIsolation.apiServerPorts: [443]
+  tenantIsolation.apiServerEgress: address
 kubernetesProvider:
   scheme:
     "apps/v1/StatefulSet":
@@ -43,7 +44,7 @@ kubernetesProvider:
         os-interface: internal
         underlay-mtu: "1460"
         cluster-issuer: platform-issuer
-        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerPorts":[6443]}'
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"],"apiServerEgress":"port","apiServerPorts":[6443]}'
 tests:
   - it: renders the port-only rule from the platform key, whatever the CR asks
     documentIndex: 1
