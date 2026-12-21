@@ -94,7 +94,12 @@ One replica of a reconcile loop (the pattern `trial-reaper` uses: a bash script 
 Every pass it lists the grants and, for each, re-reads it live (`kubectl` goes to the API server, never an informer cache) before it
 acts; every phase write carries the `resourceVersion` of that read, so a revoke that lands in between wins.
 
-- `Approved`: stamps `approvedAt`, `expiresAt = now + duration`, phase `Active`.
+- `Approved`: first ensures the binding below (same name, group and role as in the `Active` step), and only when it exists stamps
+  `approvedAt`, `expiresAt = now + duration` (computed after the binding, at activation) and phase `Active`. **Active means usable**: there is
+  no moment where the phase is `Active` and the binding is missing. If the binding cannot be created the grant stays `Approved`, the error is
+  logged and the next pass retries; if the status write fails after the binding was made, the next pass finds the binding and writes the status
+  (no duplicate). A binding made for a grant that is then revoked, denied or deleted while still `Approved` is removed like any other
+  (the terminal-phase sweep and the orphan sweep go by label).
 - `Active` before `expiresAt`: ensures `ClusterRoleBinding` (or `RoleBinding`) `pam-<grant>-<uid>` exists, labelled `breakglass.krateo.io/grant` and
   `breakglass.krateo.io/grant-uid`, owned by the grant, whose **only subject is Group `krateo:pam:<grant>:<uid>`**, with the uid read
   from the live grant at activation; a binding that differs is replaced; a foreign object with that name is left alone and reported.
