@@ -57,7 +57,7 @@ the destination never listed).
   and sends `If-None-Match: *` on the CompleteMultipartUpload request (S3 honours it there); one part is held in memory at a time, and a
   failed upload is aborted. A `412` is "already exists": nothing was changed, the run reports the key
   as refused (reason `destination`), and the next run reads the object back and compares it with the source like any object it finds
-  (`mismatch` when the content differs). `hack/gcs-conditional-proof.yaml` is a Job that proves the header against a throwaway GCS bucket (new
+  (`mismatch` when the content differs). `hack/gcs-live-copier-proof.yaml` runs the copier itself against such a bucket (two runs: copy, then skip); `hack/gcs-conditional-proof.yaml` is a Job that proves the header against a throwaway GCS bucket (new
   object 200, same key again 412, what an unconditional overwrite does, the header among the signed headers); it is run by hand, not by CI. The
   destination bucket's own retention is still what refuses overwrite and delete once an object exists.
 - **A manifest per run.** A run that copied something, or recovered or re-recorded something, writes one object,
