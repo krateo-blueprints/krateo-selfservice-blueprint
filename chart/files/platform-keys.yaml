@@ -18,6 +18,7 @@ keys:
   llm-key-grace-window: {type: string}
   agents-enabled: {type: boolean}
   agents-tenants: {type: string}
+  openstack-sso-tenants: {type: string}
   sso-federation: {type: boolean}
   os-interface: {type: string}
   underlay-mtu: {type: integer}

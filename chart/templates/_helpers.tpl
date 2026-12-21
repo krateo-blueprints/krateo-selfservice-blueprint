@@ -190,6 +190,29 @@ its tenant- prefix. "." joins them because neither may contain one. Used by the 
 {{- end -}}
 
 {{/*
+A platform key that lists tenants, as a JSON list of <owner>.<instance> (the name selfservice-krateo.tenantName forms), the one parser
+for every such key (agents-tenants, openstack-sso-tenants). Called as (list $ $p "<key>"). The key unset or empty gives []. An entry
+must be two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40; an empty
+entry or a stray comma is refused. An entry that matches no tenant is not an error: the lists are written ahead of the tenants.
+*/}}
+{{- define "selfservice-krateo.tenantList" -}}
+{{- $key := index . 2 -}}
+{{- $raw := include "selfservice-krateo.platformKey" . | trim -}}
+{{- $out := list -}}
+{{- if $raw -}}
+{{-   range $e := splitList "," $raw -}}
+{{-     $e = trim $e -}}
+{{-     $parts := splitList "." $e -}}
+{{-     if or (ne (len $parts) 2) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 0))) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 1))) (gt (len (index $parts 0)) 56) (gt (len (index $parts 1)) 40) -}}
+{{-       fail (printf "krateo-system/selfservice-platform %s: entry %q must be <owner>.<instance>: two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40; empty entries and stray commas are refused" $key $e) -}}
+{{-     end -}}
+{{-     $out = append $out $e -}}
+{{-   end -}}
+{{- end -}}
+{{- $out | toJson -}}
+{{- end -}}
+
+{{/*
 The child-side name of the tenant's raw LLM client key Secret (data key apiKey), synced from the host Secret
 <cluster>-llm-client. Fixed on purpose: agents.keySecretName is ignored (deprecated). Every name the key ever had as
 an init-manifest object (the default llm-gateway-key, or a CR's own choice) is deleted by vcluster once the object
@@ -233,18 +256,7 @@ leaves the manifests, so a synced Secret of any of those names would race that d
       its group and client from, selfservice-krateo.tenantName). Unset or empty: nothing changes. Set: a tenant that is not listed has
       the assistant off, and so has everything that follows it (the key, the budget alert, the fleet and the gateway features, the
       agent host, the voice UI), because those all read agents.enabled, specialistAgents and voiceUi.enabled, which are set here. */}}
-{{-   $atKey := include "selfservice-krateo.platformKey" (list $ $p "agents-tenants") | trim -}}
-{{-   $atList := list -}}
-{{-   if $atKey -}}
-{{-     range $e := splitList "," $atKey -}}
-{{-       $e = trim $e -}}
-{{-       $parts := splitList "." $e -}}
-{{-       if or (ne (len $parts) 2) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 0))) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 1))) (gt (len (index $parts 0)) 56) (gt (len (index $parts 1)) 40) -}}
-{{-         fail (printf "krateo-system/selfservice-platform agents-tenants: entry %q must be <owner>.<instance>: two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40; empty entries and stray commas are refused" $e) -}}
-{{-       end -}}
-{{-       $atList = append $atList $e -}}
-{{-     end -}}
-{{-   end -}}
+{{-   $atList := include "selfservice-krateo.tenantList" (list $ $p "agents-tenants") | fromJsonArray -}}
 {{-   $atOut := and $atList (not (has (include "selfservice-krateo.tenantName" .) $atList)) -}}
 {{-   if $atOut -}}
 {{-     $_ := set $agents "enabled" false -}}
@@ -717,6 +729,47 @@ hookSecretKey: {{ index $get "hook-secret-key" | quote }}
 stepUp: {{ $stepUp | quote }}
 stepUpFlowAlias: {{ $flow | quote }}
 groupsFullPath: {{ include "selfservice-krateo.groupsFullPath" . | quote }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+OpenStack sign-in through the platform's own Keycloak, for ONE dedicated tenant (childKrateo.openstackSso, platform key
+openstack-sso-tenants). Emits the resolved settings as YAML (fromYaml it), or nothing when this tenant does not use it.
+  tenant: childKrateo.openstackSso.enabled, false by default. Off => nothing here, the render is exactly as without the feature.
+  platform: the tenant must be listed (<owner>.<instance>, selfservice-krateo.tenantList) in openstack-sso-tenants, and parent SSO
+            must be on. A tenant that enables it without being listed is refused, so a tenant cannot give itself the feature; the
+            list unset or empty means nobody.
+  The child then holds no Keycloak of its own for OpenStack: Keystone and Horizon trust the platform's issuer (parent-sso-issuer)
+  with a PUBLIC client of its own, child-<owner>.<instance>-os, and admit the tenant's own group (parentSSO claimGroup).
+*/}}
+{{- define "selfservice-krateo.openstackSso" -}}
+{{- $os := (.Values.childKrateo.openstackSso | default dict) -}}
+{{- if $os.enabled -}}
+{{-   include "selfservice-krateo.applyPlatform" . -}}
+{{-   $p := dict -}}
+{{-   with (lookup "v1" "ConfigMap" "krateo-system" "selfservice-platform") -}}
+{{-     $p = .data | default dict -}}
+{{-   end -}}
+{{-   $tn := include "selfservice-krateo.tenantName" . -}}
+{{-   if not (has $tn (include "selfservice-krateo.tenantList" (list . $p "openstack-sso-tenants" ) | fromJsonArray)) -}}
+{{-     fail (printf "childKrateo.openstackSso.enabled is true, but this tenant (%s) is not listed in krateo-system/selfservice-platform openstack-sso-tenants: the platform decides which tenant has OpenStack sign-in through the platform's Keycloak" $tn) -}}
+{{-   end -}}
+{{-   $sso := include "selfservice-krateo.parentSSO" . | fromYaml -}}
+{{-   if not $sso -}}
+{{-     fail "childKrateo.openstackSso.enabled needs parent SSO: set parent-sso-enabled to \"true\" in krateo-system/selfservice-platform" -}}
+{{-   end -}}
+{{-   $base := include "selfservice-krateo.portalHost" . -}}
+{{-   $project := $os.project | default .Values.instanceName -}}
+tenant: {{ $tn | quote }}
+project: {{ $project | quote }}
+clientId: {{ printf "%s-os" $sso.clientId | quote }}
+objectName: {{ printf "%s-os" $sso.objectName | quote }}
+group: {{ $sso.claimGroup | quote }}
+issuer: {{ $sso.issuer | quote }}
+keystoneHost: {{ printf "keystone.%s" $base | quote }}
+horizonHost: {{ printf "horizon.%s" $base | quote }}
+redirectURI: {{ printf "https://keystone.%s/v3/auth/OS-FEDERATION/identity_providers/platform/protocols/openid/redirect_uri" $base | quote }}
+backchannelLogoutURL: {{ printf "https://horizon.%s/auth/backchannel-logout/" $base | quote }}
 {{- end -}}
 {{- end -}}
 

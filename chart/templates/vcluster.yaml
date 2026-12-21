@@ -456,6 +456,9 @@ GONE under vcluster's syncer.
      so an existing child's Installer CR gets it) and the componentValues that reproduce the Keycloak child-sso-federation created; the
      cnpg and keycloak-operator init-helm entries are not rendered, and a one-shot handover Job moves the live objects across. It applies
      only where SSO federation is active: elsewhere there is no Keycloak in the child, and the setting is ignored. */}}
+{{/* OpenStack sign-in through the platform's Keycloak for this tenant (selfservice-krateo.openstackSso; empty when off). When it is on the tenant
+     has no Keycloak of its own for OpenStack, so every own-Keycloak branch below is off for it, whatever ssoFederation.enabled says. */}}
+{{- $osSso := include "selfservice-krateo.openstackSso" . | fromYaml -}}
 {{- $kcCfg := $ck.keycloak | default dict -}}
 {{- $kcSource := $kcCfg.source | default "profile" -}}
 {{- if not (has $kcSource (list "profile" "installer")) -}}
@@ -463,7 +466,7 @@ GONE under vcluster's syncer.
 {{- end -}}
 {{- $kcSrc := $kcCfg.installerSource | default dict -}}
 {{- $kcInstaller := false -}}
-{{- if and (eq $kcSource "installer") $ck.ssoFederation.enabled $ck.ingress.domain -}}
+{{- if and (eq $kcSource "installer") $ck.ssoFederation.enabled $ck.ingress.domain (not $osSso) -}}
 {{-   $kcInstaller = true -}}
 {{-   $kcFloor := $kcSrc.federationMinVersion | default "" -}}
 {{-   if not $kcFloor -}}
@@ -657,7 +660,7 @@ componentValues:
      so the child comes up exactly as in 0.2.3 (substrate/federation only, no VAP gate). */}}
 {{- $authConfigManifest := "" -}}
 {{- $apiserverExtra := dict -}}
-{{- if and $ck.ssoFederation.enabled $ck.ingress.domain -}}
+{{- if and $ck.ssoFederation.enabled $ck.ingress.domain (not $osSso) -}}
 {{-   if not $ck.features.portal -}}
 {{-     fail "childKrateo.ssoFederation.enabled needs the child's portal feature: child-sso-federation renders Krateo portal kinds (widgets.templates.krateo.io Markdown, basic.authn.krateo.io User) that exist only when the portal is installed. Set childKrateo.features.portal=true, or childKrateo.ssoFederation.enabled=false." -}}
 {{-   end -}}
@@ -935,7 +938,7 @@ metadata:
 {{- if $kcInstaller -}}
 {{-   $_ := set $kcJobCfg "mode" "handover" -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.keycloakHandover" (list $ $childNs $kcTools $kcJobCfg)) -}}
-{{- else if and $kcCfg.revertHandover $ck.ssoFederation.enabled $ck.ingress.domain -}}
+{{- else if and $kcCfg.revertHandover $ck.ssoFederation.enabled $ck.ingress.domain (not $osSso) -}}
 {{-   $_ := set $kcJobCfg "mode" "revert" -}}
 {{-   $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.keycloakHandover" (list $ $childNs $kcTools $kcJobCfg)) -}}
 {{- end -}}
@@ -985,6 +988,52 @@ metadata:
      Operator) -> installer -> child-sso-federation. The federation chart's own
      bootstrap Jobs then wait-gate on the operators + installer artifacts. When
      inactive the list is exactly the single installer entry (substrate-only). */}}
+{{/* OpenStack sign-in through the platform's Keycloak (identityProvider.mode external of child-sso-federation): the federation release
+     with the platform's issuer, this tenant's public client and its group, and nothing of the own-Keycloak path (no Keycloak operator,
+     no database operator, no step-up, no basic-auth user). Keystone and Horizon are then the only OpenStack services the child runs
+     for sign-in, and the tenant edge routes only those two (ingress.yaml). The client exists in the parent realm (parent-sso.yaml).
+     ESO stays: the OpenStack blueprint generates every credential through it. */}}
+{{- $osEntries := list -}}
+{{- if and $osSso $ck.ingress.domain -}}
+{{- /* The first child-sso-federation release with identityProvider.mode external. A constant, not a value: the tenant's CR must not lower it. */ -}}
+{{-   $osFloor := "0.3.0" -}}
+{{-   if semverCompare (printf "<%s" $osFloor) $ck.ssoFederation.chart.version -}}
+{{-     fail (printf "childKrateo.openstackSso needs child-sso-federation >= %s (identityProvider.mode external), childKrateo.ssoFederation.chart.version is %s" $osFloor $ck.ssoFederation.chart.version) -}}
+{{-   end -}}
+{{-   $osBase := include "selfservice-krateo.portalHost" . -}}
+{{-   $osValues := printf `baseHost: %s
+namespace: %s
+hosts:
+  keystone: %s
+  horizon: %s
+  portal: %s
+keystoneImage: %s
+identityProvider:
+  mode: external
+  external:
+    issuer: %s
+    clientId: %s
+    group: %s
+openstack:
+  compositionVersion: %s
+  project: %s
+  osInterface: %s
+  underlayMTU: %s
+` $osBase $childNs $osSso.keystoneHost $osSso.horizonHost $osBase $ck.ssoFederation.keystoneImage ($osSso.issuer | quote) ($osSso.clientId | quote) ($osSso.group | quote) ($ck.openstack.version | toString | quote) ($osSso.project | quote) (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
+{{-   $osf := $ck.ssoFederation.openstack | default dict -}}
+{{-   with $osf.caBundleRef -}}
+{{-     $osValues = printf "%s  caBundleRef:\n    kind: %s\n    name: %s\n    key: %s\n" $osValues (.kind | default "ConfigMap" | quote) (.name | quote) (.key | quote) -}}
+{{-   end -}}
+{{-   $osEso := $ck.operators.eso -}}
+{{-   $osEntries = list
+        (dict "chart" (dict "name" $osEso.name "repo" $osEso.repo "version" $osEso.version) "release" (dict "name" "external-secrets" "namespace" $childNs) "timeout" "10m")
+        $installerEntry
+        (dict
+          "chart" (dict "name" $ck.ssoFederation.chart.name "repo" $ck.ssoFederation.chart.repo "version" $ck.ssoFederation.chart.version)
+          "release" (dict "name" "sso-federation" "namespace" $childNs)
+          "values" $osValues
+          "timeout" "30m") -}}
+{{- end -}}
 {{- $helm := list $installerEntry -}}
 {{- if $ssoEnabled -}}
 {{-   $cnpg := $ck.operators.cnpg -}}
@@ -1052,6 +1101,7 @@ adminTokenSecret:
         "timeout" "30m") -}}
 {{-   end -}}
 {{- end -}}
+{{- if $osEntries -}}{{- $helm = $osEntries -}}{{- end -}}
 {{/* Parent SSO (gate 1), child side: the child authn's OIDCConfig for the parent Keycloak, a
      PUBLIC client (no clientSecret: authn then sends none and requires PKCE), admitting only the
      instance's group. Settings: selfservice-krateo.parentSSO (_helpers.tpl), platform-owned;
