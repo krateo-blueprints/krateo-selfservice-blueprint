@@ -1,20 +1,7 @@
 {{- $_ := required "org is required: the GitHub organization the properties are defined in" .Values.org -}}
-{{- $_ = required "tokenSecretName is required: the parent-only token Secret (git-provider-token with tenantStore.enabled=false)" .Values.tokenSecretName -}}
+{{- $_ = required "configurationName is required: the name of the CustomPropertyConfiguration the parent's github-provider-kog-config release renders (kinds: [CustomProperty], secretName: the parent-only token Secret)" .Values.configurationName -}}
 {{- $src := .Files.Get "files/tag-properties.yaml" | fromYaml -}}
 {{- $ns := .Release.Namespace -}}
-{{/* The credential: the parent-only token, in this namespace. Nothing here is served to a tenant. */}}
-apiVersion: github.krateo.io/v1alpha1
-kind: CustomPropertyConfiguration
-metadata:
-  name: {{ .Values.configurationName }}
-  namespace: {{ $ns }}
-spec:
-  authentication:
-    bearer:
-      tokenRef:
-        name: {{ .Values.tokenSecretName }}
-        namespace: {{ $ns }}
-        key: {{ .Values.tokenSecretKey }}
 {{- range $p := $src.properties }}
 ---
 {{/* Deleting this CR would delete the definition AND the value on every repository of the organization, so it is orphaned: removing
