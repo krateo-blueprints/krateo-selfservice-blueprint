@@ -84,6 +84,7 @@ kubernetesProvider:
       data: {token: b3RoZXI=, ca.crt: b3RoZXItY2E=}
 tests:
   - it: seeds the identity in the child, with a token Secret vcluster copies to the host
+    documentSelector: {path: kind, value: Vcluster}
     template: templates/vcluster.yaml
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'kind: ServiceAccount\nmetadata:\n  name: showback-reader\n  namespace: krateo-system'}
@@ -91,11 +92,13 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'type: kubernetes.io/service-account-token\nmetadata:\n  name: showback-reader-token-1\n  namespace: krateo-system\n  annotations:\n    kubernetes.io/service-account.name: showback-reader\n    vcluster.loft.sh/force-sync: "true"'}
 
   - it: adds the Service host to the serving certificate's names, and nothing else under controlPlane.proxy
+    documentSelector: {path: kind, value: Vcluster}
     template: templates/vcluster.yaml
     asserts:
       - equal: {path: spec.controlPlane.proxy.extraSANs, value: [dev.tenant-acme.svc]}
 
   - it: the role is read-only, with the base grants and the MeterDefinition kinds, sorted, without Secrets or wildcards
+    documentSelector: {path: kind, value: Vcluster}
     template: templates/vcluster.yaml
     asserts:
       - matchRegex:

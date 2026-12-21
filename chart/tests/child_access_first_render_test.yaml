@@ -44,6 +44,7 @@ kubernetesProvider:
       spec: {metric: pod.count, unit: count, match: {resource: {group: "", kind: Pod}}, quantity: {path: status.size}}
 tests:
   - it: renders the base role only, and the child's token Secret as generation 1
+    documentSelector: {path: kind, value: Vcluster}
     template: templates/vcluster.yaml
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: showback-reader-token-1\n'}
