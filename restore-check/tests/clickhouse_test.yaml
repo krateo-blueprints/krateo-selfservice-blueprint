@@ -5,6 +5,8 @@ templates:
   - templates/externalsecret-sets.yaml
   - templates/rbac.yaml
   - templates/validate.yaml
+  - templates/cronjobs.yaml
+  - templates/alerts.yaml
 values:
   - ../ci/render-values.yaml
   - ../ci/render-values-clickhouse.yaml
@@ -143,3 +145,35 @@ tests:
     template: templates/validate.yaml
     asserts:
       - hasDocuments: {count: 0}
+  - it: the daily light check is a CronJob that runs the probe mode for the ClickHouse sets only
+    template: templates/cronjobs.yaml
+    documentSelector: {path: metadata.name, value: restore-check-probe}
+    asserts:
+      - equal: {path: spec.schedule, value: "40 4 * * *"}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].command", value: ["/bin/bash", "/config/restore-check.sh", "probe"]}
+      - contains: {path: "spec.jobTemplate.spec.template.spec.containers[0].env", content: {name: SETS, value: "audit billing"}}
+      - notExists: {path: spec.jobTemplate.spec.template.spec.initContainers}
+  - it: the daily light check is not rendered when probe.enabled is false
+    template: templates/cronjobs.yaml
+    set: {probe: {enabled: false}}
+    documentSelector: {path: metadata.name, value: restore-check-probe, skipEmptyTemplates: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the daily light check is not rendered without a ClickHouse set
+    template: templates/cronjobs.yaml
+    set: {sets: {audit: {enabled: false}, billing: {enabled: false}}}
+    documentSelector: {path: metadata.name, value: restore-check-probe, skipEmptyTemplates: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: each ClickHouse set has a probe-failed and a probe-missing alert on the probe's own event
+    template: templates/alerts.yaml
+    documentSelector: {path: metadata.name, value: restore-check-audit-probe-failed}
+    asserts:
+      - matchRegex: {path: spec.where, pattern: 'krateo.backup.backup_probe.*"set":"audit".*"result":"failed"'}
+      - equal: {path: spec.thresholdType, value: above}
+  - it: the probe-missing alert fires on no ok line for 3 days
+    template: templates/alerts.yaml
+    documentSelector: {path: metadata.name, value: restore-check-billing-probe-missing}
+    asserts:
+      - equal: {path: spec.consecutiveWindows, value: 3}
+      - equal: {path: spec.thresholdType, value: below}

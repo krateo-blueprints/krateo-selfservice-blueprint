@@ -3,7 +3,7 @@ enabled: false
 
 # The image of the orchestrator and the sweeper: any image with bash, kubectl and jq that runs as non-root on a read-only root
 # filesystem. Pinned by tag and digest, never :latest.
-image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 resources:
   requests: {cpu: 50m, memory: 64Mi}
   limits: {memory: 256Mi}
@@ -39,6 +39,13 @@ activeDeadlineSeconds: 10800
 ttlHours: 6
 sweeper:
   schedule: "35 * * * *"
+
+# The daily light check of the ClickHouse sets (audit, billing): with the same read-only key it only finds the newest complete backup of each
+# set, reads its metadata.json and checks its age against rpoTargetSeconds, so backups that were hidden or stopped are found in a day, not at
+# the next weekly restore. No restore, no counts. It renders only when a ClickHouse set is on.
+probe:
+  enabled: true
+  schedule: "40 4 * * *"
 
 # The credential the scratch copy reads the backup with. READ-ONLY on the bucket: this chart never references a writer credential.
 # The Secret lives in the scratch namespace. With externalSecret.enabled the chart renders the ExternalSecret that makes it; without,

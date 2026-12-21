@@ -106,6 +106,68 @@ spec:
               emptyDir: {}
             - name: inventory
               emptyDir: {}
+{{- $ch := include "restore-check.chsets" . | fromJsonArray }}
+{{- if and $ch .Values.probe.enabled }}
+---
+{{- /* The daily light check (restore-check.sh probe): the ClickHouse sets only, no restore. Same ServiceAccount, same limits. */}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restore-check-probe
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.probe.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ .Values.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            {{- include "restore-check.labels" . | nindent 12 }}
+            app: restore-check-probe
+          annotations:
+            checksum/config: {{ $sum }}
+        spec:
+          serviceAccountName: {{ include "restore-check.runSA" . }}
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 120
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: probe
+              image: {{ .Values.image | quote }}
+              command: ["/bin/bash", "/config/restore-check.sh", "probe"]
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: CONFIG, value: /config/config.json}
+                - {name: SETS, value: {{ join " " $ch | quote }}}
+                - {name: TEMPLATES, value: /config}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: config
+              configMap: {name: restore-check}
+            - name: tmp
+              emptyDir: {}
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: CronJob

@@ -19,6 +19,8 @@
 #   3. A planted wrong row count: count_mismatch. A metadata.json that names a ClickHouse version the set does not list:
 #      version_unlisted, and no restore is attempted. A stale backup (limit 60 s): rpo_exceeded.
 #   4. A store that does not answer (a blackhole address): the read hits its own limit and fails as timeout, within it.
+#   4b. The daily light check (no restore): ok on the newest complete backup; with every audit metadata.json deleted by the writer
+#      key it fails with download, and billing stays ok.
 #   5. After every one of these runs no pod of the run is left in the scratch namespace.
 set -uo pipefail
 : "${SCRATCH:?an empty scratch directory for the kubeconfig}"
@@ -34,7 +36,7 @@ CH_TAG=26.3.82.2
 CH_DIGEST=sha256:14849583f06e339de058ac85a111379dc45620c61e231106009a2efe1669532e
 MINIO_IMAGE=cgr.dev/chainguard/minio:latest@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
 MC_IMAGE=cgr.dev/chainguard/minio-client:latest@sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86
-JOB_IMAGE=mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+JOB_IMAGE=mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 
 N=0 FAILS=0
 pass() { N=$((N+1)); echo "PASS  $*"; }
@@ -271,9 +273,9 @@ k -n restore-check-scratch create secret generic reader --from-literal=ACCESS_KE
 
 runs=0
 job_done() { local st; st=$(k -n restore-check-system get job "$JOB" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
-run_check() { # <label>: starts the weekly job, waits, leaves its log in $S/run.log, the JSON lines in $S/lines
+run_check() { # [cronjob]: starts the weekly job (or the named CronJob), waits, leaves its log in $S/run.log, the JSON lines in $S/lines
   runs=$((runs+1)); local j="rc-run-$runs"
-  k -n restore-check-system create job "$j" --from=cronjob/restore-check >/dev/null || return 1
+  k -n restore-check-system create job "$j" --from="cronjob/${1:-restore-check}" >/dev/null || return 1
   JOB=$j; waitFor 400 job_done || { echo "job $j did not finish"; k -n restore-check-system get pods -o wide; }
   k -n restore-check-system logs "job/$j" --tail=-1 > "$S/run.log" 2>&1 || true
   grep '^{"event":"krateo.backup.restore_check"' "$S/run.log" > "$S/lines" || : > "$S/lines"
@@ -380,6 +382,20 @@ grep -qF "$RO_USER" "$S/run.log" && fail "the access key is in the log of a fail
 nopods "failed restore"
 vid=$(for i in 1 2 3 4 5 6; do v=$(mcr ls --versions "a/bkt/pre/billing/c1/c1/$obj" 2>/dev/null | grep ' DEL ' | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1); [ -n "$v" ] && { echo "$v"; break; }; sleep 3; done)
 [ -n "$vid" ] && mcr rm --version-id "$vid" "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "the delete marker is removed again" || { fail "could not remove the delete marker of $obj"; exit 1; }
+
+step "3e. the daily light check, then every backup of audit hidden from the key"
+h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
+run_check restore-check-probe
+check "probe: audit ok, with its own event, on the newest complete backup" "$(jq -r 'select(.set == "audit") | .event + " " + .result + " " + .backup_id' "$S/lines")" "krateo.backup.backup_probe ok c2"
+check "probe: billing ok" "$(jq -r 'select(.set == "billing") | .result' "$S/lines")" ok
+grep -q "RESTORE" "$S/run.log" && fail "the light check restored something" || pass "the light check restored nothing"
+nopods "probe"
+# What a holder of the writer key could do: delete the metadata.json of every audit backup (on a versioned bucket a delete marker).
+mcr rm a/bkt/pre/audit/c1/c1/metadata.json a/bkt/pre/audit/c1/c2/metadata.json >/dev/null && pass "the metadata.json of every audit backup is deleted with the root key" || fail "hide the backups"
+run_check restore-check-probe
+check "probe: audit now fails with download (nothing can be found), though the backup job knows nothing of it" "$(jq -r 'select(.set == "audit") | .result + "/" + .reason' "$S/lines")" "failed/download"
+check "probe: billing is unaffected" "$(jq -r 'select(.set == "billing") | .result' "$S/lines")" ok
+nopods "probe-hidden"
 
 step "4. a store that does not answer: the read hits its own limit (30 s)"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 \

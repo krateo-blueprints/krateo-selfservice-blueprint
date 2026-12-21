@@ -98,6 +98,11 @@
     "startingDeadlineSeconds": {"type": "integer", "minimum": 60},
     "activeDeadlineSeconds": {"type": "integer", "minimum": 600},
     "ttlHours": {"type": "integer", "minimum": 1, "maximum": 168},
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "schedule": {"type": "string", "minLength": 9}}
+    },
     "sweeper": {
       "type": "object",
       "additionalProperties": false,

@@ -326,6 +326,34 @@ check "metadata.json read from another chain than it names is chain_mismatch" "$
 run audit META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN" exampledb.other)"
 check "a configured table missing from metadata.json is verify_failed" "$(J '.reason')" verify_failed
 
+# the daily light check: the same rule for the newest backup, no restore
+prun() { # <set> [env...]
+  local set=$1; shift
+  : > "$work/calls"; : > "$work/sql"; : > "$work/applied-all.json"; rm -f "$work"/violations "$work"/applied.json "$work/pod-gone"
+  env PATH="$work/bin:$PATH" FAKE="$work" FAKE_NOW="$NOW" CONFIG="$work/cfg/config.json" TEMPLATES="$work/cfg" SETS="$set" \
+    META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN")" DEF="$DEF_REPL" "$@" \
+    bash "$work/cfg/restore-check.sh" probe >"$work/out" 2>"$work/stderr"
+  RC=$?
+}
+prun audit
+check "the light check passes on a fresh backup, with its own event" "$(J '.event + " " + .result + " " + .backup_id')" "krateo.backup.backup_probe ok b2"
+check "it exits 0" "$RC" 0
+lacks "it sends no RESTORE" "$(sqlall)" "RESTORE TABLE"
+lacks "and no STOP MERGES" "$(sqlall)" "SYSTEM STOP"
+contains "it finds the backup with the same query as the restore" "$(sqlall)" "/audit/*/*/metadata.json"
+contains "and removes its pod" "$(cat "$work/calls")" "delete pods -l restore-check.krateo.io/run="
+prun audit NO_BACKUP=1
+check "backups hidden from the key: download, a failed line" "$(J '.result + "/" + .reason')" "failed/download"
+prun audit FAKE_NOW=$((NOW + 100000))
+check "a backup older than the limit: rpo_exceeded" "$(J '.reason')" rpo_exceeded
+prun audit READ_HANG=1
+check "a list that hangs: timeout" "$(J '.reason')" timeout
+check "the pod is removed after every failure" "$(grep -c 'delete pods' "$work/calls")" 1
+prun billing META_LINE="$(meta 26.1.2.3 "$ENTRY_REPL" exampledb.records)"
+check "the light check of billing" "$(J '.set + "/" + .result')" "billing/ok"
+prun keycloak
+check "the light check ignores a set that is not a ClickHouse set" "$(wc -c < "$work/out" | tr -d ' ')" 0
+
 old=$(date -u -d '-10 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-10H +%Y-%m-%dT%H:%M:%SZ)
 cat > "$work/bin/kubectl" <<FAKE
 #!/usr/bin/env bash
