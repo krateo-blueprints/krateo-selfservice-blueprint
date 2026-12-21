@@ -4,7 +4,7 @@
 usage: check-child-tag-properties-guard.py <chart/templates/vcluster.yaml> <chart/tests/child_tag_properties_test.yaml>
 
 $minInstallerTagProps empty (closed): the closed-gate suite must run (no `skip`). Non-empty (open): the open-path suite must run,
-so the change that sets the constant has to delete its `skip`, and the closed-gate suite must be gone or still true is not required.
+so the change that sets the constant has to delete its `skip`; the closed-gate suite keeps running, with an installer below the constant.
 Exit 1 with the reason.
 """
 import re
@@ -31,7 +31,7 @@ def skipped(suite):
     return [t["it"] for t in suite["tests"] if "skip" in t]
 
 
-closed, opened = find("the gate is closed while the constant is empty"), find("an installer at or above the constant")
+closed, opened = find("the gate is closed"), find("an installer at or above the constant")
 if const == "":
     if skipped(closed):
         sys.exit(f"::error::the constant is empty but the closed-gate suite skips: {skipped(closed)}")

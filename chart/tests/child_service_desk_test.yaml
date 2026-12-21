@@ -12,6 +12,11 @@ set:
   instanceName: acme
   childAdmin.username: a
   childAdmin.password: not-a-credential
+  # This suite proves the base wiring (request kind only). The conversation, reply and history kinds default to true and are
+  # covered by child_service_desk_kinds_default_test.yaml, so they start off here.
+  childKrateo.serviceDesk.conversation: false
+  childKrateo.serviceDesk.reply: false
+  childKrateo.serviceDesk.history: false
 tests:
   - it: renders nothing by default
     documentSelector: {path: kind, value: Vcluster}

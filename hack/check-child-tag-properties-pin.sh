@@ -16,16 +16,22 @@ if [ "${1:-}" = "--self-test" ]; then
   tpl="$here/chart/templates/vcluster.yaml"; tst="$here/chart/tests/child_tag_properties_test.yaml"
   guard() { python3 -I "$here/hack/check-child-tag-properties-guard.py" "$1" "$2" >/dev/null 2>&1; }
   guard "$tpl" "$tst" || { echo "::error::self-test: the real constant and suites disagree"; exit 1; }
-  sed 's/\(minInstallerTagProps := \)""/\1"0.3.999"/' "$tpl" > "$t/open.yaml"
-  guard "$t/open.yaml" "$tst" && { echo "::error::self-test: a non-empty constant with the open-path suite still skipped was accepted"; exit 1; }
-  sed '/skip: {reason/d' "$tst" > "$t/unskipped.yaml"
-  guard "$t/open.yaml" "$t/unskipped.yaml" || { echo "::error::self-test: a non-empty constant with the open-path suite running was refused"; exit 1; }
+  python3 - "$tst" "$t/skipopen.yaml" <<'PY'
+import sys
+s = open(sys.argv[1]).read().replace("  - it: copies the key list into the tenant's host namespace\n", "  - it: copies the key list into the tenant's host namespace\n    skip: {reason: planted}\n", 1)
+open(sys.argv[2], "w").write(s)
+PY
+  sed 's/\(minInstallerTagProps := \)"[^"]*"/\1"0.3.999"/' "$tpl" > "$t/open.yaml"
+  guard "$t/open.yaml" "$t/skipopen.yaml" && { echo "::error::self-test: a non-empty constant with the open-path suite still skipped was accepted"; exit 1; }
+  guard "$t/open.yaml" "$tst" || { echo "::error::self-test: a non-empty constant with the open-path suite running was refused"; exit 1; }
+  sed 's/\(minInstallerTagProps := \)"[^"]*"/\1""/' "$tpl" > "$t/closed.yaml"
+  guard "$t/closed.yaml" "$tst" || { echo "::error::self-test: an empty constant with the closed-gate suite running was refused"; exit 1; }
   python3 - "$tst" "$t/skipclosed.yaml" <<'PY'
 import sys
 s = open(sys.argv[1]).read().replace("  - it: renders no tag-properties object\n", "  - it: renders no tag-properties object\n    skip: {reason: planted}\n", 1)
 open(sys.argv[2], "w").write(s)
 PY
-  guard "$tpl" "$t/skipclosed.yaml" && { echo "::error::self-test: an empty constant with the closed-gate suite skipped was accepted"; exit 1; }
+  guard "$t/closed.yaml" "$t/skipclosed.yaml" && { echo "::error::self-test: an empty constant with the closed-gate suite skipped was accepted"; exit 1; }
   echo "self-test ok: valid pairs pass, invalid pairs refused, the constant/suite guard fails in both directions"; exit 0
 fi
 . "$here/hack/lib-profile.sh"
@@ -36,7 +42,8 @@ if [ -z "$floor" ]; then echo "tag properties closed (empty constant): nothing t
 pinned="$(profile_value childKrateo.installer.version)"
 tok="$(curl -fsS "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-for ver in "$floor" "$pinned"; do
+vers="$floor"; [ "$pinned" = "$floor" ] || vers="$floor $pinned"
+for ver in $vers; do
   digest="$(curl -fsS -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$ver" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
   mkdir "$tmp/$ver"; curl -fsSL -H "Authorization: Bearer $tok" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$digest" -o "$tmp/$ver.tgz"; tar -xzf "$tmp/$ver.tgz" -C "$tmp/$ver"
   python3 -I "$here/hack/check-child-tag-properties-pin.py" "$tmp/$ver/installer" "$ver"

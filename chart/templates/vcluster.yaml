@@ -146,9 +146,8 @@ GONE under vcluster's syncer.
      github-provider-kog-config release renders its Configuration (componentValues kinds below). All of it is per child: it needs the
      ConfigMap AND a child installer at or above $minInstallerTagProps, the first installer tag that pins github-provider-kog-config >= 0.26.0
      (the `kinds` value) on a valid oasgen pair; hack/check-child-tag-properties-pin.py proves the constant against that tag's pins in CI.
-     The constant is empty until such a tag exists: closed for every child. An older installer gets nothing even with the ConfigMap
-     present. Absent ConfigMap: nothing here renders and the output is unchanged. */}}
-{{- $minInstallerTagProps := "" -}}
+     An older installer gets nothing even with the ConfigMap present. Absent ConfigMap: nothing here renders and the output is unchanged. */}}
+{{- $minInstallerTagProps := "0.3.927" -}}
 {{- $tagPropsKeys := "" -}}
 {{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
 {{-   $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
@@ -224,6 +223,7 @@ GONE under vcluster's syncer.
 {{- $serviceDeskFeature := "" -}}
 {{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
+{{- $serviceDeskComponent := "" -}}
 {{- $sdVerifyId := "" -}}
 {{- $sdHist := false -}}
 {{- $sdName := "" -}}
@@ -258,6 +258,15 @@ GONE under vcluster's syncer.
 {{-   if and $sdHist (semverCompare (printf "<%s" $minInstallerDeskHistory) $ck.installer.version) -}}
 {{-     fail (printf "childKrateo.serviceDesk.history needs childKrateo.installer.version >= %s (the first child installer that pins zendesk-kog and zendesk-organisations 0.5.0; on an older one the organisation chart refuses the history key and the child's install fails). It is %s." $minInstallerDeskHistory $ck.installer.version) -}}
 {{-   end -}}
+{{/* Version floor for the withheld-until-CRDs guard: installer 0.3.921 is the first release that reads components[].requiresKinds (the
+     component is withheld until every named CRD exists, and is listed in the child's krateo-withheld-components ConfigMap; read its
+     `summary` key only, the per-component keys are stale until installer issue 1928 is fixed). Below it the field is refused by the
+     installer's schema, and dropping it would let zendesk-organisations render before the kinds it needs exist, so the render fails. */}}
+{{-   $minInstallerDeskKinds := "0.3.921" -}}
+{{-   if semverCompare (printf "<%s" $minInstallerDeskKinds) $ck.installer.version -}}
+{{-     fail (printf "childKrateo.serviceDesk needs childKrateo.installer.version >= %s (the first child installer with components[].requiresKinds, which withholds zendesk-organisations until the zendesk-kog kinds exist). It is %s." $minInstallerDeskKinds $ck.installer.version) -}}
+{{-   end -}}
+{{-   $serviceDeskComponent = "\n  - name: zendesk-organisations\n    requiresKinds:\n    - zendeskrequestconversations.zendesk.ogen.krateo.io\n    - zendeskrequestreplies.zendesk.ogen.krateo.io\n    - zendeskrequesthistories.zendesk.ogen.krateo.io" -}}
 {{-   $sdVerifyId = toString ((($sd.verifyRequest | default dict).id) | default "") -}}
 {{-   if and $sdVerifyId (not (and $sdConv $sdReply)) -}}
 {{-     fail "childKrateo.serviceDesk.verifyRequest.id needs childKrateo.serviceDesk.conversation and childKrateo.serviceDesk.reply: the Job reads the conversation and replies to the request" -}}
@@ -612,7 +621,7 @@ componentValues:
 `
   $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
-  $rolloutComponents
+  (printf "%s%s" $serviceDeskComponent $rolloutComponents)
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
   $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides
   $telemetryGatewayValues
