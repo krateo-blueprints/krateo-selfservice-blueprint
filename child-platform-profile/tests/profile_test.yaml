@@ -33,6 +33,8 @@ tests:
       - equal: {path: spec.childKrateo.agents.registryPull.username, value: krateo}
       - equal: {path: spec.etcdSnapshots.keep, value: 7}
       - exists: {path: spec.vcluster.controlPlane}
+      # The vendor's usage telemetry stays off for every child.
+      - equal: {path: spec.vcluster.telemetry.enabled, value: false}
       - exists: {path: spec.childKrateo.operators.keycloak}
 
   - it: gated actions follow the parent split, global Deny, 13 entries inheriting it, the two admission entries at Audit, Warn

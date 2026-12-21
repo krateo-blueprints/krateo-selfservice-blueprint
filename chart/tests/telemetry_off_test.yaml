@@ -1,0 +1,18 @@
+# The child's syncer reports usage to the vendor unless telemetry.enabled is false (vcluster chart default: true). The platform-wide
+# profile sets it false; the Vcluster the chart renders must carry it, so the vcluster chart (and the syncer's config) receives it.
+suite: the child's vcluster telemetry is off
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+tests:
+  - it: the rendered Vcluster spec switches the syncer's telemetry off
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal: {path: spec.telemetry.enabled, value: false}
