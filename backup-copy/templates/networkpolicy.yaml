@@ -33,11 +33,11 @@ spec:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
     {{- if eq $j.layout "locked-versions" }}
-    {{- /* the Lease: the API server, on the port and at the peers networkPolicy.apiServer names. With no peer (validate.yaml
-           allows that only for a port other than 443) the rule is that one port and NO `to`: any destination, for a network
+    {{- /* the Lease: the API server, on the port and at the peers networkPolicy.apiServer names. With networkPolicy.apiServerEgress port (validate.yaml
+           requires no peer and a port other than 443) the rule is that one port and NO `to`: any destination, for a network
            where the API server address is on every node and an ipBlock never selects it. */}}
     {{- $apiPeers := include "backup-copy.peers" (dict "egress" $np.apiServer) | fromYamlArray }}
-    - {{- if $apiPeers }}
+    - {{- if ne ($np.apiServerEgress | default "address") "port" }}
       to:
         {{- include "backup-copy.peers" (dict "egress" $np.apiServer) | nindent 8 }}
       {{- end }}

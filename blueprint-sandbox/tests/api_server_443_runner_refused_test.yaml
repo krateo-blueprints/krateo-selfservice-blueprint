@@ -13,19 +13,39 @@ set:
     podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}
     port: 8123
 tests:
-  - it: no address with the default ports (which list 443) is refused for the runner, with the reason
+  - it: address mode with no address is refused for the runner, whatever the ports
     template: templates/runner-networkpolicy.yaml
     set:
       networkPolicy.apiServerCIDRs: []
     asserts:
       - failedTemplate:
-          errorPattern: "port 443 without an address would open every HTTPS destination"
+          errorPattern: "needs networkPolicy.apiServerCIDRs"
 
-  - it: 443 among other ports without an address is refused
+  - it: 443 among other ports in port mode is refused
     template: templates/runner-networkpolicy.yaml
     set:
+      networkPolicy.apiServerEgress: port
       networkPolicy.apiServerCIDRs: []
       networkPolicy.apiServerPorts: [6443, 443]
     asserts:
       - failedTemplate:
-          errorPattern: "needs networkPolicy.apiServerCIDRs"
+          errorPattern: "lists 443 with networkPolicy.apiServerEgress port"
+
+  - it: port mode with addresses is refused for the runner, naming both keys
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+      networkPolicy.apiServerCIDRs: [192.0.2.1/32]
+      networkPolicy.apiServerPorts: [6443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerEgress is port and networkPolicy.apiServerCIDRs is not empty"
+
+  - it: port mode with an empty port list is refused, never a rule without ports
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+      networkPolicy.apiServerCIDRs: []
+      networkPolicy.apiServerPorts: []
+    asserts:
+      - failedTemplate: {}

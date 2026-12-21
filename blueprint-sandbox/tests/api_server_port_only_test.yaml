@@ -31,6 +31,7 @@ tests:
   - it: with no address and the port set, the runner rule is that one port and no `to`
     template: templates/runner-networkpolicy.yaml
     set:
+      networkPolicy.apiServerEgress: port
       networkPolicy.apiServerCIDRs: []
       networkPolicy.apiServerPorts: [6443]
     asserts:
@@ -46,6 +47,7 @@ tests:
     template: templates/verdict-networkpolicy.yaml
     documentIndex: 2
     set:
+      networkPolicy.apiServerEgress: port
       networkPolicy.apiServerCIDRs: []
       networkPolicy.apiServerPorts: [6443]
     asserts:
@@ -77,5 +79,39 @@ tests:
       networkPolicy.apiServerCIDRs: []
     asserts:
       - failedTemplate:
-          errorPattern: "port 443 without an address would open every HTTPS destination"
+          errorPattern: "needs networkPolicy.apiServerCIDRs"
 
+
+  - it: port mode with the default ports (which list 443) is refused for the verdict Job
+    template: templates/verdict-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+    asserts:
+      - failedTemplate:
+          errorPattern: "lists 443 with networkPolicy.apiServerEgress port"
+
+  - it: port mode with addresses is refused, naming both keys
+    template: templates/verdict-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+      networkPolicy.apiServerCIDRs: [192.0.2.1/32]
+      networkPolicy.apiServerPorts: [6443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerEgress is port and networkPolicy.apiServerCIDRs is not empty"
+
+  - it: a value other than address or port is refused by the schema
+    template: templates/verdict-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: both
+    asserts:
+      - failedTemplate: {}
+
+  - it: address mode (the default) with an empty list is refused even when ports are set explicitly (a lost list never opens the rule)
+    template: templates/verdict-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerCIDRs: []
+      networkPolicy.apiServerPorts: [6443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs networkPolicy.apiServerCIDRs"
