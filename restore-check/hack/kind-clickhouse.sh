@@ -205,7 +205,11 @@ run_check() { # <label>: starts the weekly job, waits, leaves its log in $S/run.
 }
 line() { jq -r --arg s "$1" "select(.set == \$s) | $2" "$S/lines"; }   # a jq expression over the line of a set
 nopods() { check "$1: no pod of a run is left in the scratch namespace" "$(k -n restore-check-scratch get pods -o name 2>/dev/null | tr '\n' ' ')" ""; }
-versions() { mcr ls --versions --recursive a/bkt | wc -l | tr -d ' '; }
+versions() { # the bucket is never empty here: a count of 0 is a failed read (kubectl run --rm -i can lose the output), so read again
+  local n i
+  for i in 1 2 3 4 5; do n=$(mcr ls --versions --recursive a/bkt | wc -l | tr -d ' '); [ "${n:-0}" -gt 0 ] && break; sleep 3; done
+  echo "$n"
+}
 
 step "1. the passing run, both sets"
 V0=$(versions)
