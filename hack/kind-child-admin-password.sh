@@ -227,6 +227,42 @@ echo "STEP 8: the consumer still reads it (same pod, no restart), and the host S
 [ "$(host_hash)" = "$PWHASH" ] || die "the host Secret does not hold the password"
 pass "STEP 8: consumer pod unchanged, mounted file and host Secret hold the same password"
 
+echo "=== STRESS: the host Secret is re-made / updated under a RUNNING pod-referenced consumer ==="
+K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
+render "$work/newchart" "$work/gen-render.yaml" --is-upgrade --set datastore=sqlite
+K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
+extract "$work/gen-render.yaml" "$work/gen-values.yaml" "$work/gen-objects.yaml" "$work/gen-vcluster.yaml"
+sed 's/deletionPolicy: Delete/deletionPolicy: Retain/' "$work/gen-objects.yaml" > "$work/gen-objects-retain.yaml"
+grep -c "deletionPolicy: Retain" "$work/gen-objects-retain.yaml" | sed 's/^/EXP retain-manifest-lines=/'
+K delete secret "$hostsecret" -n "$ns" --ignore-not-found >/dev/null
+K apply -f "$work/gen-objects.yaml" >/dev/null
+poll 60 host_exists || die "no host secret"
+cur="$(host_hash)"; poll 60 child_is "$cur" || echo "EXP warmup: child did not follow"
+vclog() { K -n "$ns" logs "$name-0" --since-time="$1" 2>&1 | grep -c "$2"; }
+stress() { # stress <mode> <cycles>: per cycle the end state (fresh, stale or absent), the seconds to converge and the delete lines
+  local mode=$1 n=$2 i ok=0 bad=0 new t0 t1 st dv dh iso0
+  for i in $(seq 1 "$n"); do
+    iso0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; t0=$(date +%s)
+    case $mode in
+      delete-recreate) K delete externalsecret "$name-admin-password" -n "$ns" --wait=true >/dev/null 2>&1 || true
+                       K delete secret "$hostsecret" -n "$ns" --ignore-not-found >/dev/null; K apply -f "$work/gen-objects.yaml" >/dev/null;;
+      retain-recreate-es) K delete externalsecret "$name-admin-password" -n "$ns" --wait=true >/dev/null 2>&1 || true
+                       K apply -f "$work/gen-objects-retain.yaml" >/dev/null;;
+      in-place)        K -n "$ns" patch secret "$hostsecret" --type merge -p "{\"stringData\":{\"password\":\"inplace-$i-$RANDOM$RANDOM\"}}" >/dev/null;;
+    esac
+    poll 30 host_exists || { echo "EXP $mode #$i: end=absent (no host secret)"; bad=$((bad+1)); continue; }
+    sleep 3; new="$(host_hash)"
+    if poll 25 child_is "$new"; then st=fresh; ok=$((ok+1)); else st=STALE; bad=$((bad+1)); fi
+    t1=$(date +%s); dv=$(vclog "$iso0" "delete virtual.*host object was deleted"); dh=$(vclog "$iso0" "delete host.*virtual object was deleted")
+    echo "EXP $mode #$i: end=$st converge=$((t1-t0-3))s delete-virtual=$dv delete-host=$dh"
+    cur="$new"
+  done
+  echo "EXP RESULT $mode: $n cycles, fresh=$ok stale=$bad"
+}
+stress delete-recreate 40
+stress in-place 40
+stress retain-recreate-es 40
+exit 0
 echo "=== PART B: a new tenant gets a generated password ==="
 echo "STEP 9: nothing exists any more (no consumer, no host Secret, no child copy, no live Vcluster); render again"
 # A new tenant has no pod reading admin-password yet. vcluster syncs a Secret that a pod uses to the host (toHost) AND copies the host Secret into
