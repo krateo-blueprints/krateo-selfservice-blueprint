@@ -41,23 +41,123 @@ tests:
     asserts:
       - contains:
           path: spec.validations
-          content: {expression: 'variables.op != "CREATE" || object.spec.requester == variables.user', message: "spec.requester must be the authenticated user filing the grant"}
+          content: {expression: 'variables.op != "CREATE" || object.spec.requester == variables.user', message: "spec.requester must be the authenticated user filing the grant", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isApprove || variables.user != variables.requester0', message: "a requester can never approve their own grant"}
+          content: {expression: '!variables.isApprove || variables.user != variables.requester0', message: "a requester can never approve their own grant", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "krateo:step-up-required acr=gold capability=break-glass-approve; approving needs the step-up group krateo:loa:2: sign in again with the second factor"}
+          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "krateo:step-up-required acr=gold capability=break-glass-approve; approving needs the step-up group krateo:loa:2: sign in again with the second factor", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
-          content: {expression: '!(variables.isActivate || variables.isExpire) || variables.isController', message: "only the break-glass controller may set a grant's phase to Active or Expired"}
+          content: {expression: '!(variables.isActivate || variables.isExpire) || variables.isController', message: "only the break-glass controller may set a grant's phase to Active or Expired", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
-          content: {expression: 'variables.op == "CREATE" || object.spec == oldObject.spec', message: "a grant's spec is immutable"}
+          content: {expression: 'variables.op == "CREATE" || object.spec == oldObject.spec', message: "a grant's spec is immutable", reason: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  # A denial with no reason is an HTTP 422, and the portal reads the step-up marker only in a 403: every rule names its reason. Authorization
+  # decisions are Forbidden, shape and immutability rules are Invalid. The index is the rule's position in templates/grant-policy.yaml; the
+  # message beside it names the rule, so a reordering fails here loudly.
+  - it: every validation names its reason, Forbidden for an authorization decision and Invalid for a shape rule
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 23}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[0].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[0].message", pattern: '^spec\.requester\ must\ be\ the\ authenticated\ user'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[1].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[1].message", pattern: '^only\ a\ member\ of\ the\ group\ admins\ may\ file'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[2].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[2].message", pattern: '^a\ grant''s\ spec\ is\ immutable'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[3].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[3].message", pattern: '^only\ the\ break\-glass\ controller\ may\ set'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[4].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[4].message", pattern: '^the\ break\-glass\ controller\ may\ only\ stamp'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[5].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[5].message", pattern: '^a\ grant\ is\ activated\ only\ from\ Approved'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[6].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[6].message", pattern: '^a\ grant\ expires\ only\ from\ Active'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[7].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[7].message", pattern: '^the\ Requested\ stamp\ carries'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[8].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[8].message", pattern: '^approving\ needs\ membership'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[9].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[9].message", pattern: '^krateo:step\-up\-required\ acr=gold\ capability=break\-glass\-approve'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[10].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[10].message", pattern: '^a\ requester\ can\ never\ approve'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[11].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[11].message", pattern: '^status\.approvedBy\ must\ be\ the\ approver''s'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[12].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[12].message", pattern: '^only\ a\ Requested\ grant\ is\ approved'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[13].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[13].message", pattern: '^an\ approval\ sets\ only\ phase'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[14].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[14].message", pattern: '^denying\ needs\ the\ admin\ group'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[15].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[15].message", pattern: '^krateo:step\-up\-required\ acr=gold\ capability=break\-glass\-deny'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[16].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[16].message", pattern: '^status\.deniedBy\ must\ be\ the\ decider''s'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[17].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[17].message", pattern: '^only\ a\ Requested\ grant\ is\ denied'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[18].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[18].message", pattern: '^revoking\ needs\ membership'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[19].reason", value: Forbidden}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[19].message", pattern: '^status\.revokedBy\ must\ be\ the\ revoker''s'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[20].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[20].message", pattern: '^only\ an\ Approved\ or\ Active\ grant\ is\ revoked'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[21].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[21].message", pattern: '^that\ status\ transition\ is\ not\ permitted'}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: "spec.validations[22].reason", value: Invalid}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+      - matchRegex: {path: "spec.validations[22].message", pattern: '^a\ status\ write\ that\ moves\ no\ phase'}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
 
   - it: the groups come from values
@@ -78,11 +178,11 @@ tests:
     asserts:
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isDeny || variables.hasStepUp', message: "krateo:step-up-required acr=gold capability=break-glass-deny; denying needs the step-up group krateo:loa:2: sign in again with the second factor"}
+          content: {expression: '!variables.isDeny || variables.hasStepUp', message: "krateo:step-up-required acr=gold capability=break-glass-deny; denying needs the step-up group krateo:loa:2: sign in again with the second factor", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isDeny || (variables.isAdmin && variables.user != variables.requester0)', message: "denying needs the admin group and is not the requester's"}
+          content: {expression: '!variables.isDeny || (variables.isAdmin && variables.user != variables.requester0)', message: "denying needs the admin group and is not the requester's", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
 
   - it: takes the acr from stepUpAcr
@@ -91,7 +191,7 @@ tests:
     asserts:
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "krateo:step-up-required acr=platinum capability=break-glass-approve; approving needs the step-up group krateo:loa:2: sign in again with the second factor"}
+          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "krateo:step-up-required acr=platinum capability=break-glass-approve; approving needs the step-up group krateo:loa:2: sign in again with the second factor", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
 
   - it: with stepUpAcr empty the refusal is the plain text
@@ -100,7 +200,7 @@ tests:
     asserts:
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "approving needs the step-up group krateo:loa:2: sign in again with the second factor"}
+          content: {expression: '!variables.isApprove || variables.hasStepUp', message: "approving needs the step-up group krateo:loa:2: sign in again with the second factor", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
 
   - it: two admin groups (a bare name and a full path) are both accepted, and the messages name both
@@ -113,22 +213,22 @@ tests:
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
-          content: {expression: 'variables.op != "CREATE" || variables.isAdmin', message: "only a member of one of the groups admins, /admins may file a grant"}
+          content: {expression: 'variables.op != "CREATE" || variables.isAdmin', message: "only a member of one of the groups admins, /admins may file a grant", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isApprove || variables.isAdmin', message: "approving needs membership of one of the groups admins, /admins"}
+          content: {expression: '!variables.isApprove || variables.isAdmin', message: "approving needs membership of one of the groups admins, /admins", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isRevoke || variables.isAdmin', message: "revoking needs membership of one of the groups admins, /admins"}
+          content: {expression: '!variables.isRevoke || variables.isAdmin', message: "revoking needs membership of one of the groups admins, /admins", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
 
   - it: one admin group keeps the single-group wording (control for the two-group case)
     asserts:
       - contains:
           path: spec.validations
-          content: {expression: '!variables.isRevoke || variables.isAdmin', message: "revoking needs membership of the group admins"}
+          content: {expression: '!variables.isRevoke || variables.isAdmin', message: "revoking needs membership of the group admins", reason: Forbidden}
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
 
   - it: the step-up group stays one string, whatever the admin groups are
