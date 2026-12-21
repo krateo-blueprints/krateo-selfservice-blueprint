@@ -30,6 +30,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-log-shipper: "true"
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
@@ -68,6 +70,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-log-shipper: "yes"
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
@@ -111,6 +115,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-log-shipper: "true"
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
@@ -152,6 +158,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-log-shipper: "true"
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
@@ -190,6 +198,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-log-shipper: "yes"
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
@@ -233,6 +243,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-log-shipper: "true"
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
@@ -274,6 +286,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-log-shipper: "true"
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
@@ -315,6 +329,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
 tests:
@@ -352,6 +368,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
 tests:
@@ -389,6 +407,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-log-shipper: "false"
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
@@ -427,6 +447,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         tenant-log-shipper: "false"
         tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'

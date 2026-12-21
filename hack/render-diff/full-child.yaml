@@ -1,5 +1,7 @@
 # Every optional tenant feature on, so the platform-wide subtrees that only render then are compared too: agents (with a
 # fixed key, so the render is deterministic), the tenant edge, SSO federation, the service desk.
+# renderPreview: no cluster here, so the platform keys os-interface and underlay-mtu (required while SSO federation is on) take the render-only stand-ins.
+renderPreview: true
 instanceName: acme
 childAdmin:
   username: acme-admin

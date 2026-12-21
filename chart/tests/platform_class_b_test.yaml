@@ -54,6 +54,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: platform.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: platform-issuer
         gateway-class: platform-class
         llm-gateway-url: https://llm.platform.test/v1

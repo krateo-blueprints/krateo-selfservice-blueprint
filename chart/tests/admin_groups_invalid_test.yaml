@@ -24,6 +24,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         admin-groups: "admins,/admins\nx"
 tests:
