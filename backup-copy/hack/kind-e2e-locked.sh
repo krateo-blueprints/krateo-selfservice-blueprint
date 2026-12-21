@@ -178,6 +178,8 @@ cat > "$S/jobs.yaml" <<YAML
 image: {repository: localhost/backup-copier, tag: e2e, pullPolicy: Never}
 alerts: {enabled: false}
 networkPolicy: {apiServer: {cidrs: ["$APIIP/32"], port: $APIPORT}}
+# A copy that cannot finish in seconds on any runner: the two-Job step needs the first run to be inside its copy for long enough to be observed.
+resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 100m, memory: 256Mi}}
 jobs:
   - name: rec
     schedule: "0 0 1 1 *"
