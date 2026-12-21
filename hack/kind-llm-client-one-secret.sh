@@ -52,8 +52,10 @@ fi
 render() { # render <agents on|off> <out>: this chart, against the live cluster; the Vcluster spec and the key objects
   local en=true; [ "$1" = off ] && en=false
   K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
+  # on a platform the platform ConfigMap, not the composition, decides whether the agents are on
+  K -n krateo-system patch configmap selfservice-platform --type merge -p "{\"data\":{\"agents-enabled\":\"$en\"}}" >/dev/null
   H template "$name" "$work/chart" --dry-run=server --is-upgrade -n "$ns" -f "$work/chart/ci/render-values.yaml" --set instanceName="$name" \
-    --set childKrateo.agents.enabled="$en" --set datastore=sqlite -s templates/vcluster.yaml > "$2"
+    --set datastore=sqlite -s templates/vcluster.yaml > "$2"
   K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
 }
 keydocs() { # keydocs <render> <out>: every Secret the chart emits for the key (host Secret and gateway hash Secrets), as ONE stub release's template
