@@ -1,0 +1,58 @@
+name: tag-properties-kind
+
+# hack/kind-tag-properties.sh: the tag-to-GitHub-custom-property path on a disposable kind cluster the script creates and deletes itself,
+# against a FAKE GitHub (stdlib python, from the github-provider-kog checkout pinned below). It proves the definitions chart sends
+# values_editable_by=org_and_repo_actors, a labelled composition's values land, a refused value is a 422 and not Ready, a value delete
+# unsets, an orphaned definition delete sends no DELETE, a deleted definition is put back, and a value CR for a 404 repository can be
+# deleted. A separate workflow rather than a lint job: it needs the network and images, and runs for about half an hour.
+on:
+  pull_request:
+    paths:
+      - "github-property-definitions/**"
+      - "hack/kind-tag-properties.sh"
+      - ".github/workflows/tag-properties-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Pinned by commit: the fake and the chart that serves the kinds. 6bfd42e is config-chart 0.26.0 (kinds) on the commit that added the fake (ab32217).
+      - name: Checkout github-provider-kog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: krateo-blueprints/github-provider-kog
+          ref: 6bfd42ee858c794081b1813e7b68a084dec64afb
+          path: github-provider-kog
+
+      # Pinned by commit (the merge commit of the tag-forwarding PR on main): the chart that renders the value CRs from a composition's labels.
+      - name: Checkout app-with-repo-blueprint
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: krateo-blueprints/app-with-repo-blueprint
+          ref: e982dc9c2a9a847c06b3a2ef994ebd1cc24a1c7e
+          path: app-with-repo-blueprint
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Tags as GitHub custom properties on kind (hack/kind-tag-properties.sh)
+        env:
+          GITHUB_PROVIDER_KOG_DIR: ${{ github.workspace }}/github-provider-kog
+          APP_WITH_REPO_DIR: ${{ github.workspace }}/app-with-repo-blueprint
+        run: bash hack/kind-tag-properties.sh
