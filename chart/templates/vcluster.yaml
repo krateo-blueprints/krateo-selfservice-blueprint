@@ -621,6 +621,13 @@ componentValues:
 {{-     fail "childKrateo.ssoFederation.enabled needs the child's portal feature: child-sso-federation renders Krateo portal kinds (widgets.templates.krateo.io Markdown, basic.authn.krateo.io User) that exist only when the portal is installed. Set childKrateo.features.portal=true, or childKrateo.ssoFederation.enabled=false." -}}
 {{-   end -}}
 {{-   $ssoEnabled = true -}}
+{{/*  The OpenStack version has ONE source, childKrateo.openstack.version: it is the version of the Openstack CompositionDefinition
+      registered in the child, and it is passed to the federation release (openstack.compositionVersion), which derives the
+      Openstack CR's apiVersion from it. A federation chart older than 0.1.26 does not read the key and applies its own pinned
+      apiVersion, which is the second source this removes; so it is refused here. */}}
+{{-   if semverCompare "<0.1.26" $ck.ssoFederation.chart.version -}}
+{{-     fail (printf "childKrateo.ssoFederation.chart.version %s is below 0.1.26, the first child-sso-federation that takes the OpenStack version from childKrateo.openstack.version (openstack.compositionVersion); older releases apply a version of their own" $ck.ssoFederation.chart.version) -}}
+{{-   end -}}
 {{-   $base := printf "%s.%s" (required "instanceName is required for ssoFederation" .Values.instanceName) $ck.ingress.domain -}}
 {{-   $demoUser = $ck.ssoFederation.username | default $childUser -}}
 {{/*  Both empty (parent SSO on, childAdmin omitted) => no basic-auth identity: child-sso-federation
@@ -668,13 +675,14 @@ mfa:
   username: %s
   adminGroup: %s
 openstack:
+  compositionVersion: %s
   project: %s
 `
   $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml
-  ($mfaUser | quote) ($mfaGroup | quote) ($osProject | quote) -}}
+  ($mfaUser | quote) ($mfaGroup | quote) ($ck.openstack.version | toString | quote) ($osProject | quote) -}}
 {{/*  OpenStack features of child-sso-federation 0.1.23, both off by default and passed only when on, so the
       release values of a child that sets neither are byte-identical to before. They extend the `openstack:` map
-      above (its last line is `  project:`), so they are appended here, before any top-level key.
+      above (its last line is `  project:`; its first is `  compositionVersion:`, the one OpenStack version), so they are appended here, before any top-level key.
         tenantServiceUser.enabled   a member-only Keystone service user for the tenant project; the password is
                                     minted in the child; Secret tenant-openstack-clouds.
         platformNeutron.*           a platform neutron instance, and a read-only Role on neutronnetworks in
@@ -684,6 +692,14 @@ openstack:
 {{-   $osf := $ck.ssoFederation.openstack | default dict -}}
 {{-   $tsu := $osf.tenantServiceUser | default dict -}}
 {{-   $pn := $osf.platformNeutron | default dict -}}
+{{/*  adoptExisting (child-sso-federation >= 0.1.26): migration only, passed when true. The federation job then labels an Openstack object an
+      older job created, and changes nothing else. */}}
+{{-   if not (kindIs "bool" ($osf.adoptExisting | default false)) -}}
+{{-     fail "childKrateo.ssoFederation.openstack.adoptExisting must be a boolean" -}}
+{{-   end -}}
+{{-   if $osf.adoptExisting -}}
+{{-     $ssoValues = printf "%s  adoptExisting: true\n" $ssoValues -}}
+{{-   end -}}
 {{-   if not (kindIs "bool" ($tsu.enabled | default false)) -}}
 {{-     fail "childKrateo.ssoFederation.openstack.tenantServiceUser.enabled must be a boolean" -}}
 {{-   end -}}

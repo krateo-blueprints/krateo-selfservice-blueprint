@@ -55,7 +55,7 @@ global:
 # Who may set what in a SelfserviceKrateo CR (values.schema.json types every key below and
 # closes every object):
 #   - PLATFORM-WIDE (not in this file or in the schema): releaseName, namespace, installer, openstack, authBasic,
-#     operators, exposure, nodes, ssoFederation.{chart,identityChart,keystoneImage}, agents.registryPull.{repo,username},
+#     operators, exposure, nodes, ssoFederation.{chart,identityChart,keystoneImage,openstack.adoptExisting}, agents.registryPull.{repo,username},
 #     agents.kagentSettle.image, serviceDesk.platform, telemetryGateway, blueprintRollout, platformStatus, gatedActions,
 #     snowplow, coreProvider (and, at the top level, vcluster, nameOverride, logShipper, etcdSnapshots). They are the
 #     spec of the ChildPlatformProfile `default`; change them there.

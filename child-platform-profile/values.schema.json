@@ -675,6 +675,17 @@
             "keystoneImage": {
               "type": "string",
               "description": "mod_auth_openidc-enabled Keystone image baked onto the Openstack CR."
+            },
+            "openstack": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Operator-owned OpenStack settings of the federation release.",
+              "properties": {
+                "adoptExisting": {
+                  "type": "boolean",
+                  "description": "Migration only, off by default. Set for the upgrade that moves existing federated children whose Openstack object an older federation job created (no krateo.io/created-by label), then remove it: the job labels that object and changes nothing else. An assertion by the operator that the object came from the federation chart; an object carrying another creator's label is never adopted. Operator-only: a tenant cannot set it, because it switches off the ownership check."
+                }
+              }
             }
           }
         },
