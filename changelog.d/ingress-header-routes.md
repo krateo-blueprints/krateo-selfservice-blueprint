@@ -1,1 +1,2 @@
+### Changed
 - **The header comment of `chart/templates/ingress.yaml` lists the routes the template renders and the condition of each.** It said only frontend, authn, snowplow and sse; the template also renders `agent` (`childKrateo.agents.enabled`), `keycloak`, `keystone`, `horizon`, `sso-bridge` and `skyline` (`childKrateo.ssoFederation.enabled`), and `voice` under `/voice/` of the portal host (`childKrateo.voiceUi.enabled`). Comment only: the rendered output is unchanged.
