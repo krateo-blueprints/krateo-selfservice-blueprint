@@ -6,14 +6,14 @@ release:
   namespace: krateo-system
 tests:
   - it: names org
-    set: {tokenSecretName: org-token}
+    set: {configurationName: github-property-definitions}
     asserts:
       - failedTemplate: {errorPattern: "org is required"}
-  - it: names tokenSecretName
+  - it: names configurationName
     set: {org: example-org}
     asserts:
-      - failedTemplate: {errorPattern: "tokenSecretName is required"}
+      - failedTemplate: {errorPattern: "configurationName is required"}
   - it: refuses a value that is not an organization name
-    set: {org: "bad org", tokenSecretName: org-token}
+    set: {org: "bad org", configurationName: github-property-definitions}
     asserts:
       - failedTemplate: {}

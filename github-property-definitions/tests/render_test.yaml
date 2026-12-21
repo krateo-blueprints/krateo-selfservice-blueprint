@@ -6,15 +6,15 @@ release:
   namespace: krateo-system
 set:
   org: example-org
-  tokenSecretName: org-token
+  configurationName: github-property-definitions
 tests:
-  - it: renders the configuration and one CustomProperty per key (3 keys, 4 documents)
+  - it: renders one CustomProperty per key and no Configuration (the config chart's release renders it)
     asserts:
-      - hasDocuments: {count: 4}
-  - it: points the configuration at the parent-only token in this namespace
-    documentSelector: {path: kind, value: CustomPropertyConfiguration}
+      - hasDocuments: {count: 3}
+  - it: points every definition at the configuration the config release renders
+    documentSelector: {path: kind, value: CustomProperty, matchMany: true}
     asserts:
-      - equal: {path: spec.authentication.bearer.tokenRef, value: {name: org-token, namespace: krateo-system, key: token}}
+      - equal: {path: spec.configurationRef.name, value: github-property-definitions}
   - it: lets repository-level tokens write every value, and never requires one
     documentSelector: {path: kind, value: CustomProperty, matchMany: true}
     asserts:

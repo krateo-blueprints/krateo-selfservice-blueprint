@@ -18,10 +18,14 @@ organization token.
 - **`required: false`.** A required property applies to every repository of the organization, not only the ones the platform creates.
 - **`krateo.io/deletion-policy: orphan`.** Deleting a `CustomProperty` deletes the definition and the value on every repository of the
   organization, so removing the CR or the chart must leave the definition on GitHub.
-- **A separate token.** Writing definitions needs the organization-level permission. Install a second `git-provider-token` release with
-  `tenantStore.enabled: false` and `permissions.administration: null`, `permissions.organization_custom_properties: admin`; it has no store,
-  so no tenant namespace can read it. Name its Secret in `tokenSecretName`.
+- **A separate token, and the config chart.** Writing definitions needs the organization-level permission. Install a second
+  `git-provider-token` release with `tenantStore.enabled: false`, `permissions.administration: null` and
+  `permissions.organization_custom_properties: admin`; it has no store, so no tenant namespace can read it. Then a second release of
+  `github-provider-kog-config` (0.26.0 or later) on the parent with `kinds: [CustomProperty]`, `secretName` naming that token Secret and
+  `configurationName` equal to this chart's: it renders the `CustomPropertyConfiguration` (this chart renders none). That release only
+  renders when the parent's `github-provider-kog` also serves `CustomProperty` in its `kinds`; both are the installer's to configure on the
+  parent, not this chart's.
 - **`publishToChildren`** (default off) also keeps ConfigMap `cmp-tag-properties`, which turns on the child side
   (see child-tag-properties.md once it lands). Turn it on only after the child installer carries github-provider-kog 0.24.0 or later.
 
-Prerequisite: the parent runs github-provider-kog (0.24.0 or later) serving the `CustomProperty` kind and its configuration kind.
+Prerequisite: the parent runs github-provider-kog (0.24.0 or later on oasgen 1.14.0 or later) serving `CustomProperty`, and the config release above.
