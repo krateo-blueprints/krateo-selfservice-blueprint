@@ -240,8 +240,8 @@ check "audit: version_older_than_backup" "$(line audit '.reason')" version_older
 nopods "version"
 printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$(cat "$S/meta-audit.json")'" | chq >/dev/null
 
-step "3c. a stale backup (limit 1 s)"
-h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=1 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
+step "3c. a stale backup (limit 60 s)"
+h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=60 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
 run_check
 check "audit: rpo_exceeded" "$(line audit '.result + "/" + .reason')" "failed/rpo_exceeded"
 nopods "rpo"
