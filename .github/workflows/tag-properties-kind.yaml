@@ -32,12 +32,12 @@ jobs:
           ref: 6bfd42ee858c794081b1813e7b68a084dec64afb
           path: github-provider-kog
 
-      # Pinned by commit: the chart that renders the value CRs from a composition's labels.
+      # Pinned by commit (the merge commit of the tag-forwarding PR on main): the chart that renders the value CRs from a composition's labels.
       - name: Checkout app-with-repo-blueprint
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: krateo-blueprints/app-with-repo-blueprint
-          ref: fbf6c74bb171da3e5510103c77ce15769ffe9f9e
+          ref: 8ebadaba4ad85eaf911efb6e5546dc4850eeeb7e
           path: app-with-repo-blueprint
 
       - name: Install kind (no cluster; the script creates its own)
