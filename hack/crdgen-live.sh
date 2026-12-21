@@ -464,7 +464,8 @@ python3 -I "$HACK/image-refs.py" rendered "$WORK/no-snap-world.yaml" | diff -q -
 # telemetry-gateway-dns-ip, so the same profile does NOT render without the ConfigMap. That is a coupling between the profile and the platform
 # ConfigMap, not a second set of images.
 kubectl -n krateo-system delete configmap selfservice-platform >/dev/null
-SA=(--set childKrateo.ingress.domain=ci.example.test --set childKrateo.ingress.clusterIssuer=ci-issuer --set childKrateo.agents.llmGatewayUrl=https://llm.ci.example.test/v1)
+# renderPreview: with no ConfigMap the platform keys os-interface and underlay-mtu (required while SSO federation is on) take the render-only stand-ins; the stored profile still wins.
+SA=(--set renderPreview=true --set childKrateo.ingress.domain=ci.example.test --set childKrateo.ingress.clusterIssuer=ci-issuer --set childKrateo.agents.llmGatewayUrl=https://llm.ci.example.test/v1)
 if helm template verify "$CHART_COPY" --dry-run=server -f "$ROOT/chart/ci/render-values.yaml" "${SA[@]}" >/dev/null 2>"$WORK/standalone-tg.err"; then
   die "the profile with the telemetry gateway on rendered without the platform ConfigMap"
 fi
