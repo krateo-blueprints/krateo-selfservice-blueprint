@@ -173,9 +173,11 @@ k -n backup-copy-system create secret generic copier-src --from-literal=ACCESS_K
 k -n backup-copy-system create secret generic copier-dst --from-literal=ACCESS_KEY_ID=lcdst --from-literal=ACCESS_SECRET_KEY="$LCD" >/dev/null
 k -n backup-copy-system create secret generic restore-read --from-literal=ACCESS_KEY_ID=lrread --from-literal=ACCESS_SECRET_KEY="$LRR" >/dev/null
 k -n backup-copy-system create secret generic restore-write --from-literal=ACCESS_KEY_ID=lrwrite --from-literal=ACCESS_SECRET_KEY="$LRW" >/dev/null
+APISVC=$(k -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}')   # the API server as a pod reaches it: the lease
 cat > "$S/jobs.yaml" <<YAML
 image: {repository: localhost/backup-copier, tag: e2e, pullPolicy: Never}
 alerts: {enabled: false}
+networkPolicy: {apiServer: {cidrs: ["$APISVC/32"]}}
 jobs:
   - name: rec
     schedule: "0 0 1 1 *"
@@ -407,3 +409,21 @@ runrestore resumed restored2 locked skip true
 ev "$(cat "$S/resumed.line")"
 check "resume into the same target: nothing written again, 6 already present and verified" "$(f resumed result)/$(f resumed restored)/$(f resumed already_present)" "partial/0/6"
 check "the target still holds exactly 6 versions" "$(RC ls -r --versions --json dst/restored2 2>/dev/null | jq '[.items[] | select(.is_delete_marker // false | not)] | length')" 6
+
+step "8. two Jobs started at once: exactly one runs, the other ends concurrent and writes nothing"
+for i in $(seq 1 24); do SH "head -c 1048576 /dev/urandom > /tmp/big && rc cp /tmp/big src/recsrc/rec/big/$i" >/dev/null; done
+before=$(dstkeys | wc -l | tr -d ' ')
+k -n backup-copy-system create job bc-rec-pa --from=cronjob/backup-copy-rec >/dev/null && k -n backup-copy-system create job bc-rec-pb --from=cronjob/backup-copy-rec >/dev/null || fail "create the two jobs"
+jdone() { local st; st=$(k -n backup-copy-system get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
+waitFor 300 jdone bc-rec-pa; waitFor 300 jdone bc-rec-pb
+for x in pa pb; do
+  k -n backup-copy-system logs "job/bc-rec-$x" --tail=-1 > "$S/$x.log" 2>&1 || true
+  grep '^{"event":"krateo.backup.copy"' "$S/$x.log" | tail -1 > "$S/$x.line" || true
+  ev "$x: $(cat "$S/$x.line")"
+done
+check "exactly one run is ok and exactly one is concurrent" "$(printf '%s\n%s\n' "$(f pa result)/$(f pa reason)" "$(f pb result)/$(f pb reason)" | sort | tr '\n' ' ')" "failed/concurrent ok/none "
+if [ "$(f pa result)" = ok ]; then WINNER=pa LOSER=pb; else WINNER=pb LOSER=pa; fi
+check "the refused run copied nothing" "$(f $LOSER copied)" 0
+check "the other run copied the 24 new versions" "$(f $WINNER copied)" 24
+check "the destination grew by 24 version objects, a manifest and 24 index states, once" "$(( $(dstkeys | wc -l | tr -d ' ') - before ))" 49
+check "the lease is released: a run right after is ok" "$(runjob r9 >/dev/null; f r9 result)" ok

@@ -65,7 +65,7 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: 'accessKey'}
   - it: layout locked-versions is accepted by the schema and renders one CronJob
-    set: {jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: gcsGeneration, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    set: {networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}, jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: gcsGeneration, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
     templates: [templates/cronjobs.yaml]
     asserts:
       - hasDocuments: {count: 1}
@@ -73,12 +73,12 @@ tests:
           path: "spec.jobTemplate.spec.template.spec.containers[0].env"
           content: {name: LAYOUT, value: locked-versions}
   - it: layout locked-versions without destination.conditionalWrite is refused, naming the two choices
-    set: {jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    set: {networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}, jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
     templates: [templates/validate.yaml]
     asserts:
       - failedTemplate: {errorPattern: 'conditionalWrite is required for layout locked-versions: ifNoneMatch.*gcsGeneration'}
   - it: an unknown conditionalWrite is refused by the schema
-    set: {jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, conditionalWrite: guess, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    set: {networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}, jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, conditionalWrite: guess, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
     templates: [templates/cronjobs.yaml]
     asserts:
       - failedTemplate: {errorPattern: 'conditionalWrite'}
@@ -88,7 +88,7 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: 'source.conditionalWrite'}
   - it: gcsGeneration over http is refused
-    set: {jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "http://d.example.invalid", bucket: bkt2, conditionalWrite: gcsGeneration, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    set: {networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}, jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "http://d.example.invalid", bucket: bkt2, conditionalWrite: gcsGeneration, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
     templates: [templates/validate.yaml]
     asserts:
       - failedTemplate: {errorPattern: 'gcsGeneration needs an https endpoint'}

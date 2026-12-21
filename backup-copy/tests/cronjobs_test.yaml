@@ -98,7 +98,7 @@ tests:
     asserts:
       - equal: {path: spec.schedule, value: "7 * * * *"}
   - it: layout locked-versions is passed to the copier with the same pod hardening and environment as any other layout
-    set: {jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: gcsGeneration, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    set: {networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}, jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: gcsGeneration, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
     documentIndex: 0
     asserts:
       - contains:
@@ -114,7 +114,7 @@ tests:
       - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].securityContext.capabilities.drop", value: ["ALL"]}
       - equal: {path: spec.concurrencyPolicy, value: Forbid}
   - it: a source Secret written with AWS-style key names is read through those names (per-endpoint key names)
-    set: {jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://rustfs-svc.store.svc.cluster.local:9000", bucket: bkt, pathStyle: true, credentialsSecretRef: {name: store-reader, accessKeyIdKey: AWS_ACCESS_KEY_ID, secretAccessKeyKey: AWS_SECRET_ACCESS_KEY}, egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: store}}}]}}, destination: {endpoint: "https://storage.googleapis.com", bucket: bkt2, conditionalWrite: gcsGeneration, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
+    set: {networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}, jobs: [{name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://rustfs-svc.store.svc.cluster.local:9000", bucket: bkt, pathStyle: true, credentialsSecretRef: {name: store-reader, accessKeyIdKey: AWS_ACCESS_KEY_ID, secretAccessKeyKey: AWS_SECRET_ACCESS_KEY}, egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: store}}}]}}, destination: {endpoint: "https://storage.googleapis.com", bucket: bkt2, conditionalWrite: gcsGeneration, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}]}
     documentIndex: 0
     asserts:
       - contains:

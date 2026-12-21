@@ -36,6 +36,8 @@ const (
 	ReasonSize        Reason = "size"         // a version above the single-PUT limit of a conditional write: it cannot be copied
 	ReasonSourceEmpty Reason = "source-empty" // the source has no version now, and had some before: it vanished
 	ReasonKey         Reason = "key"          // a version whose destination key would exceed the S3 limit: it cannot be copied
+	ReasonConcurrent  Reason = "concurrent"   // locked-versions: another run of this job holds the lease: this run writes nothing
+	ReasonLease       Reason = "lease"        // locked-versions: the lease could not be acquired or kept for a reason other than a holder
 	ReasonIndex       Reason = "index"        // locked-versions: the index of a key is damaged or could not be written: nothing of that key is copied
 )
 
@@ -67,6 +69,7 @@ type Config struct {
 	// part (0: one minute), so a run that is stopped (SIGTERM, the deadline) loses at most the part in progress.
 	CheckpointEntries  int
 	CheckpointInterval time.Duration
+	LeaseName          string // locked-versions: the Lease that serialises the runs of this job (see Locker)
 }
 
 // Result is the one JSON line of a run. Field order is the line's key order (the Alerts match the start of the line).
@@ -99,6 +102,24 @@ type opError struct {
 func (e *opError) Error() string { return fmt.Sprintf("%s: %s: %v", e.reason, e.key, e.err) }
 func (e *opError) Unwrap() error { return e.err }
 
+// Locker takes the lease of a job. Acquire returns *HeldError when another holder has it and it has not expired.
+type Locker interface {
+	Acquire(ctx context.Context, name, holder string) (Lock, error)
+}
+
+// Lock is a lease held. Lost is closed when the lease can no longer be kept (another holder took it, or renewals kept failing).
+type Lock interface {
+	Lost() <-chan struct{}
+	Release(ctx context.Context) error
+}
+
+// HeldError says another run holds the lease.
+type HeldError struct{ Name, Holder string }
+
+func (e *HeldError) Error() string {
+	return fmt.Sprintf("the lease %q is held by %q", e.Name, e.Holder)
+}
+
 // Copier runs one job.
 type Copier struct {
 	Src  store.Source
@@ -106,6 +127,9 @@ type Copier struct {
 	Log  *slog.Logger
 	Conf Config
 	Now  func() time.Time // the clock of the manifest name; nil: time.Now
+	// Locker makes two runs of one job against one destination impossible (locked-versions): the run holds the job's lease while it runs.
+	// nil: no coordination (a run embedded in a test).
+	Locker Locker
 
 	copied, skipped int
 	lockUpdates     int

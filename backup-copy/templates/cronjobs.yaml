@@ -1,7 +1,8 @@
 {{- /*
 One CronJob per job. The run is one pod of one container: the copier image, run as a non-root user with a read-only root filesystem
 and no capabilities. Credentials are secretKeyRef environment variables (names here, the kubelet resolves the values). One run at a
-time per job (concurrencyPolicy Forbid): two copiers racing on the same keys would each see a free key.
+time per job (concurrencyPolicy Forbid) for the cron, and for a locked-versions job also whoever starts it (a manual Job): the run holds a
+Lease named backup-copy-<job> (see rbac.yaml), and a second run ends "concurrent" without writing.
 */ -}}
 {{- $d := .Values.defaults }}
 {{- range $j := .Values.jobs }}
@@ -32,7 +33,8 @@ spec:
             krateo.io/backup-copy-job: {{ $j.name | quote }}
         spec:
           serviceAccountName: backup-copy
-          automountServiceAccountToken: false
+          {{- /* Only a locked-versions job talks to the API server (its Lease); the others get no token. */}}
+          automountServiceAccountToken: {{ eq $j.layout "locked-versions" }}
           restartPolicy: Never
           {{- with $.Values.imagePullSecrets }}
           imagePullSecrets:
@@ -69,6 +71,9 @@ spec:
                 {{- end }}
                 - {name: DST_FORBIDDEN_IS_ABSENT, value: {{ default false $j.destination.forbiddenIsAbsent | quote }}}
                 - {name: DST_CONDITIONAL_WRITE, value: {{ default "" $j.destination.conditionalWrite | quote }}}
+                {{- if eq $j.layout "locked-versions" }}
+                - {name: LEASE_NAME, value: {{ printf "backup-copy-%s" $j.name | quote }}}
+                {{- end }}
               resources:
                 {{- toYaml $.Values.resources | nindent 16 }}
               securityContext:

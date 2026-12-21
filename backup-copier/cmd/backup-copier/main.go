@@ -21,6 +21,7 @@ import (
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/config"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/copier"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/inventory"
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/lease"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/restore"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/backup-copier/internal/store"
 )
@@ -58,6 +59,15 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	c := &copier.Copier{Src: src, Dst: dst, Log: log, Conf: job.Copy}
+	if job.Copy.Layout == copier.LayoutLockedVersions {
+		// One run of a job at a time: the run holds a Lease named after the job (the chart gives the pod the token and the RBAC for it).
+		lc, err := lease.InCluster()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "lease: %v\n", err)
+			return 2
+		}
+		c.Locker = lc
+	}
 	res := c.Run(ctx)
 	line, _ := json.Marshal(res)
 	fmt.Println(string(line))

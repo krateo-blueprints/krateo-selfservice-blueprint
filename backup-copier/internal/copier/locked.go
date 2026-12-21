@@ -100,10 +100,50 @@ func (c *Copier) loadManifest(ctx context.Context, rs *runState, mkey string) (*
 
 var errStopRun = errors.New("stop")
 
+var errLeaseLost = errors.New("the lease of this job was lost (another run took it, or it could not be renewed): this run stopped")
+
 func (c *Copier) runLocked(ctx context.Context) error {
 	vs, ok := c.Src.(store.VersionSource)
 	if !ok {
 		return &opError{ReasonSource, "", errors.New("the source cannot list versions")}
+	}
+	if c.Locker != nil {
+		// One run of a job at a time, whoever started it (the cron, a manual Job): a second run writes nothing at all.
+		lk, err := c.Locker.Acquire(ctx, c.Conf.LeaseName, c.Conf.RunID)
+		var held *HeldError
+		switch {
+		case errors.As(err, &held):
+			return &opError{ReasonConcurrent, c.Conf.LeaseName, fmt.Errorf("another run of this job is in progress (holder %q): this run writes nothing", held.Holder)}
+		case err != nil:
+			return &opError{ReasonLease, c.Conf.LeaseName, fmt.Errorf("acquire the lease: %w", err)}
+		}
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		done := make(chan struct{})
+		defer func() {
+			close(done)
+			rctx, rcancel := c.fresh(ctx)
+			defer rcancel()
+			if err := lk.Release(rctx); err != nil {
+				c.Log.Warn("the lease was not released: it expires on its own", "lease", c.Conf.LeaseName, "error", err.Error())
+			}
+			cancel(nil)
+		}()
+		go func() {
+			select {
+			case <-lk.Lost():
+				cancel(errLeaseLost)
+			case <-done:
+			}
+		}()
+		defer func() {
+			select {
+			case <-lk.Lost():
+				c.fail(&opError{ReasonConcurrent, c.Conf.LeaseName, errLeaseLost})
+				c.firstReason = ReasonConcurrent // the stop it caused (a cancelled context) is not the cause
+			default:
+			}
+		}()
 	}
 	started := c.now().UTC()
 	rs := &runState{manifestKey: c.Conf.DstPrefix + ManifestKey(started, c.Conf.RunID), started: started, manifests: map[string]*loadedManifest{}}
@@ -134,10 +174,7 @@ func (c *Copier) runLocked(ctx context.Context) error {
 			for i, e := range m.Versions {
 				if e.Status == StatusPresent || i < carriedV {
 					if err := c.writeCover(fctx, coverRel(e), rs.manifestKey); err != nil {
-						c.fail(err)
-						if e.Status != StatusLockUpdate {
-							c.unrecorded++
-						}
+						c.fail(err) // the manifest lists the entry: it only lacks its cover, which is not an unrecorded version
 					}
 				}
 			}
@@ -156,6 +193,8 @@ func (c *Copier) runLocked(ctx context.Context) error {
 				for _, e := range m.Versions {
 					if e.Status != StatusLockUpdate {
 						c.unrecorded++
+						// Named, so an operator can recover it even after the source has expired the version.
+						c.Log.Warn("a version was written to the destination and no manifest lists it", "key", e.Key, "source_version", e.SourceVersionID, "copy_key", c.Conf.DstPrefix+e.CopyKey, "sha256", e.SHA256)
 					}
 				}
 			}
@@ -359,35 +398,17 @@ func (c *Copier) copyGroup(ctx context.Context, vs store.VersionSource, vers []s
 	if !grew {
 		return out, nil
 	}
-	// Another writer may take the number first (a state is write-once): reload the index and write at the new highest number, a few times.
-	var ix ManifestIndex
-	for attempt := 1; ; attempt++ {
-		ix, err = c.writeIndex(ctx, rs, rel, hi+1, known)
-		if err == nil {
-			return out, []ManifestIndex{ix}
+	ix, err := c.writeIndex(ctx, rs, rel, hi+1, known)
+	if err != nil {
+		if errors.Is(err, store.ErrExists) {
+			// Runs of one job are serialised by the lease, so the number was taken by a writer outside this cluster.
+			err = &opError{ReasonIndex, IndexKey(rel, hi+1), fmt.Errorf("index state %d of %q exists already: a second writer is using this destination outside this job's lease; not retried: %w", hi+1, rel, err)}
 		}
-		if !errors.Is(err, store.ErrExists) || attempt >= maxIndexAttempts {
-			break
-		}
-		nb, nhi, lerr := c.loadIndex(ctx, rs, rel)
-		if lerr != nil {
-			err = lerr
-			break
-		}
-		for _, iv := range nb {
-			if _, ok := known[iv.SourceVersionID]; !ok && ValidOrder(iv.Order) {
-				known[iv.SourceVersionID] = iv
-			}
-		}
-		hi = nhi
+		c.fail(err) // the versions are in this run's manifest; the next run finds them covered and writes the index then, if the source still lists them
+		return out, nil
 	}
-	// The versions are in this run's manifest; the next run finds them covered and writes the index then, if the source still lists them.
-	c.fail(&opError{ReasonIndex, rel, fmt.Errorf("the index state could not be written after %d attempt(s): %w", maxIndexAttempts, err)})
-	return out, nil
+	return out, []ManifestIndex{ix}
 }
-
-// maxIndexAttempts bounds the retries of an index write that lost a race for its number.
-const maxIndexAttempts = 3
 
 // writeIndex writes index state n of a key: every version in known, oldest first by order key.
 func (c *Copier) writeIndex(ctx context.Context, rs *runState, rel string, n int, known map[string]IndexVersion) (ManifestIndex, error) {

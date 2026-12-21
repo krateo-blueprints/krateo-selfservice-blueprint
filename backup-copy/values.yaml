@@ -71,6 +71,12 @@ networkPolicy:
     k8s-app: kube-dns
   # A node-local DNS cache answers on the node, not in a pod: list its addresses here.
   dnsCIDRs: []
+  # Where a locked-versions job reaches the API server (it holds a Lease while it runs). No default: cidrs and/or to, like an endpoint's
+  # egress, and the port when it is not 443 (the kubernetes Service's address is the one NetworkPolicy sees on most CNIs).
+  apiServer:
+    cidrs: []
+    to: []
+    port: 443
 
 # Two Alerts per job (alerts.observability.krateo.io, read by the alert provider; they need the platform's log shipping):
 #   backup-copy-<job>-missing: no `"result":"ok"` line of the job in missingAfterHours hourly windows.

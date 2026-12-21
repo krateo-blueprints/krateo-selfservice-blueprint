@@ -105,8 +105,9 @@ the destination never listed).
   listed). A state counts only when a valid manifest lists its key, number and SHA-256 (the manifest's `indexes`). One whose run died before
   its manifest (no valid manifest lists it) is ignored and the next number is used. One that a valid manifest DOES list but whose body no longer
   matches is damage: that key fails with reason `index`, naming the state, and nothing of it is copied (the history needed to place a new
-  version is gone); other keys are unaffected. A write that loses the race for its number (another run wrote it first) reloads the index and
-  retries at the next number, at most 3 times, then fails the key. A restore does not read the index: it sorts by the order keys in
+  version is gone); other keys are unaffected. Runs of one job never overlap (see "One run at a time"), so an index number that is already taken
+  means a writer outside this job's lease is using the destination: the key fails with reason `index`, naming it, and nothing is retried or
+  merged. A restore does not read the index: it sorts by the order keys in
   the manifests.
 - **A legal hold without a retention** is read like any other lock: the retention and the legal hold are two requests, each with its own
   "nothing is set" answer, and S3 answers the retention request of such a version with 404.
@@ -287,12 +288,22 @@ that exists is complete). `result` is `failed` with `reason` `source` (a list or
   `If-None-Match: *`, so the store itself refuses to replace an object that exists after all. Google Cloud Storage answers 404 and
   needs neither.
 - **The pod** runs as a non-root user, with a read-only root filesystem, no capabilities, no privilege escalation and the runtime default
-  seccomp profile. It uses a dedicated ServiceAccount that no Role or ClusterRole is bound to, and its token is not mounted.
+  seccomp profile. It uses a dedicated ServiceAccount whose token is not mounted, except in the pods of a `locked-versions` job (see "One run at a time"); no
+  ClusterRole is ever rendered.
 - **The NetworkPolicy** (one per job) allows no ingress and egress to cluster DNS and to the two endpoints on their ports (443, 80, or
-  the port in the endpoint, or `egress.port`). The peers of each endpoint (`egress.cidrs` and/or `egress.to`) have no default and the
+  the port in the endpoint, or `egress.port`), and for a `locked-versions` job to the API server at `networkPolicy.apiServer` (`cidrs` and/or `to`,
+  `port` 443 by default; no default address, the chart refuses to render without it). The peers of each endpoint (`egress.cidrs` and/or `egress.to`) have no default and the
   chart refuses to render without them: an in-cluster store is a `namespaceSelector`/`podSelector`, a public one is the CIDRs its name
   resolves to. This is the repository's pattern (see `blueprint-sandbox`); plain NetworkPolicy has no FQDN rule.
-- **One run at a time** per job (`concurrencyPolicy: Forbid`).
+- **One run at a time** per job. The CronJob has `concurrencyPolicy: Forbid`; a `locked-versions` job is stricter, because a manual Job
+  would not be covered by it and two runs writing one destination can lose history (a late version placed without knowing what the other
+  run recorded). The run holds a `coordination.k8s.io` Lease named `backup-copy-<job>` in its own namespace (holder = run id, valid 60 s,
+  renewed every 20 s, released at the end). A run that finds it held by another live run ends at once, `result: failed`, `reason:
+  concurrent`, naming the holder, and writes nothing. A lease whose holder died is free after its 60 seconds and is taken over with a
+  `resourceVersion`-checked update, so two takers cannot both win. A run that loses its lease while running (another holder, or no renewal
+  for 60 s) stops and ends `concurrent`. The chart renders a Role and RoleBinding for this only when a `locked-versions` job exists: `create`
+  on `leases` (unscoped: the API server authorises a create before the object has a name to match) and `get`, `update` scoped with
+  `resourceNames` to the jobs' own Leases; the pods of those jobs, and only those, mount the ServiceAccount token.
 
 ## Alerts
 

@@ -73,5 +73,12 @@ func Load(getenv func(string) string) (Job, error) {
 		// the store understands is the operator's statement, not a guess from the host.
 		errs = append(errs, fmt.Errorf("DST_CONDITIONAL_WRITE is required for layout locked-versions: %s or %s", store.CondIfNoneMatch, store.CondGCSGeneration))
 	}
+	j.Copy.LeaseName = getenv("LEASE_NAME")
+	if j.Copy.Layout == copier.LayoutLockedVersions && !leaseName.MatchString(j.Copy.LeaseName) {
+		// The Lease that makes two runs of the job impossible: named by the chart after the job, never guessed here.
+		errs = append(errs, fmt.Errorf("LEASE_NAME is required for layout locked-versions and must be a DNS-1123 name (at most 63 characters)"))
+	}
 	return j, errors.Join(errs...)
 }
+
+var leaseName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)

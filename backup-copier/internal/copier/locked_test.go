@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1017,52 +1018,23 @@ func TestACorruptIndexStateThatAManifestListsFailsItsKeyAndCopiesNothingOfIt(t *
 	}
 }
 
-func TestAnIndexWriteThatLosesTheRaceForItsNumberIsRetriedAtTheNextNumber(t *testing.T) {
+func TestAnIndexNumberThatIsTakenFailsTheKeyAtOnceNamingASecondWriter(t *testing.T) {
 	s := &memVersions{}
 	s.add("rec/a.bin", "v1", "one", t0, comp)
 	d := newMem()
 	d.race = map[string]string{"turin/rec/" + IndexKey("a.bin", 1): "another writer's state"}
-	if r := lockedRun(t, s, d, "run-1", t0.Add(time.Hour)); r.Result != "ok" || r.Copied != 1 {
+	var buf bytes.Buffer
+	c := &Copier{Src: s, Dst: d, Log: slog.New(slog.NewTextHandler(&buf, nil)), Now: func() time.Time { return t0.Add(time.Hour) },
+		Conf: Config{Job: "rec", RunID: "run-1", Layout: LayoutLockedVersions, SrcPrefix: "rec", DstPrefix: "turin/rec"}}
+	r := c.Run(context.Background())
+	if r.Result != "failed" || r.Reason != ReasonIndex || r.Copied != 1 {
 		t.Fatalf("%+v", r)
 	}
-	if got := indexKeysOf(d, "a.bin"); len(got) != 2 {
-		t.Fatalf("state 1 is the other writer's, state 2 is ours: %v", got)
+	if n := len(indexKeysOf(d, "a.bin")); n != 1 {
+		t.Fatalf("no retry: only the other writer's state exists, got %d", n)
 	}
-	listed := 0
-	for _, m := range manifestsOf(t, d) {
-		for _, ix := range m.Indexes {
-			if ix.Key == "a.bin" && ix.N == 2 {
-				listed++
-			}
-		}
-	}
-	if listed != 1 {
-		t.Fatal("the manifest must list state 2")
-	}
-	s.expire("rec/a.bin", "v1")
-	s.add("rec/a.bin", "v2", "two", t0.Add(time.Second), comp)
-	if r := lockedRun(t, s, d, "run-2", t0.Add(2*time.Hour)); r.Result != "ok" {
-		t.Fatalf("%+v", r)
-	}
-	if o := orderOf(t, d, "a.bin"); !(o["v1"] < o["v2"]) {
-		t.Fatalf("%v", o)
-	}
-}
-
-func TestAnIndexWriteThatKeepsLosingTheRaceFailsTheKeyAfterThreeAttempts(t *testing.T) {
-	s := &memVersions{}
-	s.add("rec/a.bin", "v1", "one", t0, comp)
-	d := newMem()
-	d.race = map[string]string{}
-	for n := 1; n <= 4; n++ {
-		d.race["turin/rec/"+IndexKey("a.bin", n)] = "x"
-	}
-	r := lockedRun(t, s, d, "run-1", t0.Add(time.Hour))
-	if r.Result != "failed" || r.Reason != ReasonIndex {
-		t.Fatalf("%+v", r)
-	}
-	if n := len(indexKeysOf(d, "a.bin")); n != 3 {
-		t.Fatalf("three attempts, no more: %d states", n)
+	if !strings.Contains(buf.String(), "second writer") {
+		t.Fatalf("the error names a second writer: %s", buf.String())
 	}
 }
 
@@ -1271,5 +1243,146 @@ func TestTheManifestIsCheckpointedInPartsAndEveryPartIsValidAndNamedByItsObjects
 	// a second run skips everything from the parts
 	if r := lockedRun(t, src, dst, "run-2", t0.Add(2*time.Hour)); r.Copied != 0 || r.Skipped != 4 {
 		t.Fatalf("%+v", r)
+	}
+}
+
+func TestALockStateWrittenBehindAFailedPartIsTrustedThroughItsCoverSoNothingIsRewritten(t *testing.T) {
+	src, dst := fixture(), newMem()
+	lockedRun(t, src, dst, "run-1", t0.Add(time.Hour))
+	src.setRet("rec/a.bin", "v1", store.Retention{Mode: "COMPLIANCE", Until: until.Add(24 * time.Hour)})
+	dst.failManifests = 1 // the checkpoint after a.bin fails: state 2 names a part that is never written
+	c := &Copier{Src: src, Dst: dst, Log: discard(), Now: func() time.Time { return t0.Add(2 * time.Hour) },
+		Conf: Config{Job: "rec", RunID: "run-2", Layout: LayoutLockedVersions, SrcPrefix: "rec", DstPrefix: "turin/rec", CheckpointEntries: 1}}
+	if r := c.Run(context.Background()); r.Result != "failed" || r.LockUpdates != 1 || r.Unrecorded != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if _, ok := dst.objs["turin/rec/"+CoversDir+LockKey("objects/a.bin/v1", 2)]; !ok {
+		t.Fatalf("the carried lock state needs a cover: %v", keysUnder(dst, "_covers/"))
+	}
+	r3 := lockedRun(t, src, dst, "run-3", t0.Add(3*time.Hour))
+	if r3.Result != "ok" || r3.LockUpdates != 0 {
+		t.Fatalf("state 2 is listed through its cover: nothing is written again: %+v", r3)
+	}
+	if _, ok := dst.objs["turin/rec/"+LockKey("objects/a.bin/v1", 3)]; ok {
+		t.Fatal("a redundant state 3 was written")
+	}
+}
+
+func TestAFailedCoverIsNotAnUnrecordedVersionAndAFailedFinalPartNamesEveryUnrecordedCopyKey(t *testing.T) {
+	src, dst := fixture(), newMem()
+	dst.failManifests = 1
+	dst.failPut = "/_covers/"
+	c := &Copier{Src: src, Dst: dst, Log: discard(), Now: func() time.Time { return t0.Add(time.Hour) },
+		Conf: Config{Job: "rec", RunID: "run-1", Layout: LayoutLockedVersions, SrcPrefix: "rec", DstPrefix: "turin/rec", CheckpointEntries: 1}}
+	if r := c.Run(context.Background()); r.Result != "failed" || r.Unrecorded != 0 {
+		t.Fatalf("a version a manifest lists is not unrecorded: %+v", r)
+	}
+	src2, dst2 := fixture(), newMem()
+	dst2.failManifests = 100
+	var buf bytes.Buffer
+	c2 := &Copier{Src: src2, Dst: dst2, Log: slog.New(slog.NewTextHandler(&buf, nil)), Now: func() time.Time { return t0.Add(time.Hour) },
+		Conf: Config{Job: "rec", RunID: "run-1", Layout: LayoutLockedVersions, SrcPrefix: "rec", DstPrefix: "turin/rec", CheckpointEntries: 1}}
+	if r := c2.Run(context.Background()); r.Unrecorded != 4 {
+		t.Fatalf("%+v", r)
+	}
+	for _, ck := range []string{"objects/a.bin/v1", "objects/a.bin/v2", "objects/dir/b.bin/null", "objects/gone.bin/g1"} {
+		if !strings.Contains(buf.String(), "copy_key=turin/rec/"+ck+" ") {
+			t.Errorf("no WARN names %s:\n%s", ck, buf.String())
+		}
+	}
+}
+
+// fakeLocker is an in-memory Lease: a holder with an expiry, like the real one.
+type fakeLocker struct {
+	mu      sync.Mutex
+	holder  string
+	expires time.Time
+	now     func() time.Time
+	lost    chan struct{}
+	rel     int
+}
+
+func (f *fakeLocker) Acquire(_ context.Context, name, holder string) (Lock, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.holder != "" && f.now().Before(f.expires) {
+		return nil, &HeldError{Name: name, Holder: f.holder}
+	}
+	f.holder, f.expires, f.lost = holder, f.now().Add(time.Minute), make(chan struct{})
+	return &fakeLock{f: f, me: holder, lost: f.lost}, nil
+}
+
+type fakeLock struct {
+	f    *fakeLocker
+	me   string
+	lost chan struct{}
+}
+
+func (l *fakeLock) Lost() <-chan struct{} { return l.lost }
+func (l *fakeLock) Release(context.Context) error {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	if l.f.holder == l.me {
+		l.f.holder = ""
+	}
+	l.f.rel++
+	return nil
+}
+
+func runWithLease(src *memVersions, dst *memStore, lk Locker, runID string, at time.Time) Result {
+	c := &Copier{Src: src, Dst: dst, Log: discard(), Locker: lk, Now: func() time.Time { return at },
+		Conf: Config{Job: "rec", RunID: runID, Layout: LayoutLockedVersions, SrcPrefix: "rec", DstPrefix: "turin/rec", LeaseName: "backup-copy-rec"}}
+	return c.Run(context.Background())
+}
+
+func TestASecondRunIsRefusedWhileTheFirstHoldsTheLeaseAndWritesNothing(t *testing.T) {
+	src, dst := fixture(), newMem()
+	clock := t0
+	lk := &fakeLocker{now: func() time.Time { return clock }}
+	if _, err := lk.Acquire(context.Background(), "backup-copy-rec", "run-1"); err != nil { // run-1 is in progress
+		t.Fatal(err)
+	}
+	r := runWithLease(src, dst, lk, "run-2", t0)
+	if r.Result != "failed" || r.Reason != ReasonConcurrent || r.Copied != 0 || len(dst.objs) != 0 || len(dst.ops) != 0 {
+		t.Fatalf("%+v ops %v", r, dst.ops)
+	}
+}
+
+func TestALeaseOfADeadRunIsTakenOverAndReleasedAtTheEnd(t *testing.T) {
+	src, dst := fixture(), newMem()
+	clock := t0
+	lk := &fakeLocker{now: func() time.Time { return clock }}
+	if _, err := lk.Acquire(context.Background(), "backup-copy-rec", "dead-run"); err != nil {
+		t.Fatal(err)
+	}
+	clock = t0.Add(2 * time.Minute) // past its expiry: the holder never renewed
+	r := runWithLease(src, dst, lk, "run-2", clock)
+	if r.Result != "ok" || r.Copied != 4 {
+		t.Fatalf("%+v", r)
+	}
+	if lk.holder != "" || lk.rel != 1 {
+		t.Fatalf("the lease is released at the end: holder %q releases %d", lk.holder, lk.rel)
+	}
+	if r := runWithLease(src, dst, lk, "run-3", clock); r.Result != "ok" {
+		t.Fatalf("a released lease can be taken at once: %+v", r)
+	}
+}
+
+func TestARunThatLosesItsLeaseStopsAndIsNotOk(t *testing.T) {
+	src, dst := fixture(), newMem()
+	clock := t0
+	lk := &fakeLocker{now: func() time.Time { return clock }}
+	dst.onPut = func(n int) {
+		if n == 2 {
+			close(lk.lost)                     // another run took it
+			time.Sleep(100 * time.Millisecond) // the run notices through a goroutine of its own
+		}
+	}
+	r := runWithLease(src, dst, lk, "run-1", t0)
+	if r.Result != "failed" || r.Reason != ReasonConcurrent {
+		t.Fatalf("%+v", r)
+	}
+	if r.Copied >= 4 {
+		t.Fatalf("a run that lost its lease must stop: %+v", r)
 	}
 }
