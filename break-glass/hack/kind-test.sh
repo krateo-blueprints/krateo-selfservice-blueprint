@@ -263,7 +263,10 @@ step "7c. The refusal's HTTP status: an authorization denial is 403 (the portal 
 # kubectl -v=6 logs the response status of the request; the error line names the reason. Both must agree with the policy's `reason`.
 expect_http() { local label=$1 code=$2 reason=$3 needle=$4 out; shift 4
   out=$("$@" -v=6 2>&1)
-  if grep -qE "status=\"$code |(PATCH|POST|PUT) [^ ]+ $code " <<<"$out" && grep -qF "Error from server ($reason)" <<<"$out" && grep -qF -- "$needle" <<<"$out"; then pass "$label"; ev "$(grep -E 'Error from server' <<<"$out")"
+  # An Invalid refusal from the CRD's own validation (the spec's immutability is also a CRD rule) prints as `The Grant "x" is invalid: ...`, not as
+  # `Error from server (Invalid)`; a policy's Invalid denial prints the latter. Either way the HTTP status line above is what is asserted.
+  local errre="Error from server \($reason\)"; [ "$reason" = Invalid ] && errre="Error from server \(Invalid\)|is invalid:"
+  if grep -qE "status=\"$code |(PATCH|POST|PUT) [^ ]+ $code " <<<"$out" && grep -qE "$errre" <<<"$out" && grep -qF -- "$needle" <<<"$out"; then pass "$label"; ev "$(grep -E 'Error from server|is invalid:' <<<"$out")"
   else fail "$label (want $code $reason with '$needle'; got: $(grep -E 'status=|Error from server| [0-9]{3} ' <<<"$out" | head -c 500))"; fi; }
 G8=g8; A create -f <(grant_yaml $G8 admin-a view 1m) >/dev/null 2>&1
 waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G8 -o jsonpath='{.status.phase}')\" = Requested ]" || fail "$G8 was not stamped Requested"
