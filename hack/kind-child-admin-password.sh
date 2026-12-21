@@ -226,12 +226,13 @@ K apply -f "$work/gen-objects.yaml" >/dev/null
 poll 60 host_exists || die "no host secret"
 cur="$(host_hash)"; poll 120 child_is "$cur" || echo "EXP warmup: child did not follow"
 child_gone() { ! C -n "$cns" get secret admin-password >/dev/null 2>&1; }
-for mode in A B A B A B A B A B A B; do
+for mode in A C B C A C B C A C B C A C B C A C B C A C B C; do
   for i in 1; do
     T0=$(date +%s)
+    [ $mode = C ] && { C -n "$cns" scale deploy/consumer --replicas=0 >/dev/null; sleep 8; }
     K delete externalsecret "$name-admin-password" -n "$ns" --wait=true >/dev/null 2>&1 || true
     K delete secret "$hostsecret" -n "$ns" --ignore-not-found >/dev/null
-    if [ $mode = B ]; then
+    if [ $mode = B ] || [ $mode = C ]; then
       if poll 60 child_gone; then echo "EXP $mode: child copy gone after $(( $(date +%s) - T0 ))s"; else echo "EXP $mode: child copy NOT gone in 120s"; fi
     fi
     K apply -f "$work/gen-objects.yaml" >/dev/null
@@ -243,6 +244,7 @@ for mode in A B A B A B A B A B A B; do
       K -n "$ns" get secret -o custom-columns=N:.metadata.name,UID:.metadata.uid,A:.metadata.creationTimestamp | grep admin-password | sed 's/^/EXPHOST /'
       C -n "$cns" get secret admin-password -o custom-columns=UID:.metadata.uid,RV:.metadata.resourceVersion,ANN:.metadata.annotations 2>&1 | sed 's/^/EXPCHILD /' | cut -c1-300
     fi
+    [ $mode = C ] && { C -n "$cns" scale deploy/consumer --replicas=1 >/dev/null; C -n "$cns" rollout status deploy/consumer --timeout=120s >/dev/null 2>&1; poll 60 mount_is "$new" && echo "EXP C: consumer reads the new password" || echo "EXP C: consumer does NOT read the new password"; }
     cur="$new"
   done
 done
