@@ -254,7 +254,6 @@ func (c *Copier) runLocked(ctx context.Context) error {
 	return flushPart(true)
 }
 
-// fresh is a bounded context that outlives ctx's cancellation, for the writes that record what a run has already done.
 // coverRel is the name a _covers/ object of an entry is kept under: its copy key, or its lock state's key for a lock update.
 func coverRel(e ManifestVersion) string {
 	if e.Status == StatusLockUpdate {
@@ -290,6 +289,7 @@ func (c *Copier) manifestsFor(ctx context.Context, rs *runState, meta, coverRel 
 	return out, nil
 }
 
+// fresh is a bounded context that outlives ctx's cancellation, for the writes that record what a run has already done.
 func (c *Copier) fresh(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 }
