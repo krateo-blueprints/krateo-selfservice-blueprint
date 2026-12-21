@@ -398,6 +398,8 @@ jobs:
           helm unittest blueprint-sandbox
           helm unittest tenant-onboarding
           helm unittest user-layouts
+          helm unittest github-property-definitions
+          test "$(shasum -a 256 github-property-definitions/files/tag-properties.yaml | cut -d' ' -f1)" = "$(sed -n 's/^sha256: //p' github-property-definitions/files/VENDORED)"
           helm unittest selfservice-status
           helm unittest composition-images
           helm unittest child-platform-status

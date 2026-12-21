@@ -1,0 +1,44 @@
+{{- $_ := required "org is required: the GitHub organization the properties are defined in" .Values.org -}}
+{{- $_ = required "configurationName is required: the name of the CustomPropertyConfiguration the parent's github-provider-kog-config release renders (kinds: [CustomProperty], secretName: the parent-only token Secret)" .Values.configurationName -}}
+{{- $src := .Files.Get "files/tag-properties.yaml" | fromYaml -}}
+{{- $ns := .Release.Namespace -}}
+{{- range $p := $src.properties }}
+---
+{{/* Deleting this CR would delete the definition AND the value on every repository of the organization, so it is orphaned: removing
+     the CR (or this chart) leaves the definition on GitHub. values_editable_by org_and_repo_actors is what lets the tenants'
+     repo-level token write the value; with org_actors every tenant write is refused. required stays false: a property that is
+     required would apply to every repository of the organization, not only the ones the platform creates. */}}
+apiVersion: github.krateo.io/v2022-11-28
+kind: CustomProperty
+metadata:
+  name: {{ printf "tag-%s" $p.name }}
+  namespace: {{ $ns }}
+  annotations:
+    krateo.io/deletion-policy: orphan
+spec:
+  configurationRef:
+    name: {{ $.Values.configurationName }}
+  org: {{ $.Values.org }}
+  property_name: {{ $p.name }}
+  value_type: {{ $p.valueType }}
+  description: {{ printf "Platform tag %s" $p.name | quote }}
+  required: false
+  values_editable_by: org_and_repo_actors
+  {{- with $p.allowedValues }}
+  allowed_values:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $p.regex }}
+  regex: {{ . | quote }}
+  {{- end }}
+{{- end }}
+{{- if .Values.publishToChildren }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cmp-tag-properties
+  namespace: {{ $ns }}
+data:
+  keys: {{ join "," $src.keys | quote }}
+{{- end }}
