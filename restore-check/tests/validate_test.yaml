@@ -21,6 +21,22 @@ tests:
     set: {sets: {keycloak: {objectStore: {destinationPath: ""}}}}
     asserts:
       - failedTemplate: {errorPattern: "sets.keycloak.objectStore.destinationPath is required"}
+  - it: refuses the Keycloak set without an S3 endpoint, and names the key
+    set: {sets: {keycloak: {objectStore: {endpointURL: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.keycloak.objectStore.endpointURL is required"}
+  - it: an empty endpoint is not an error while the Keycloak set is off
+    set: {sets: {keycloak: {enabled: false, objectStore: {endpointURL: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "no backup set is"}
+  - it: an empty endpoint is not an error while the chart is off
+    set: {enabled: false, sets: {keycloak: {objectStore: {endpointURL: ""}}}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: an endpoint that is set passes validation
+    set: {sets: {keycloak: {objectStore: {endpointURL: "https://s3.amazonaws.com"}}}}
+    asserts:
+      - hasDocuments: {count: 0}
   - it: refuses the Keycloak set without the source's namespace
     set: {sets: {keycloak: {source: {namespace: ""}}}}
     asserts:

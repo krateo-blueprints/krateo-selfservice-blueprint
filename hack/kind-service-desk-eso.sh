@@ -55,7 +55,7 @@ wait_for() { # description, tries, command...
 cp -R "$here/chart" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"; rm -f "$work/chart/Chart.yaml.bak"
 # The platform-wide settings are the ChildPlatformProfile's (a lookup, empty in `helm template`): stub the default profile.
-bash "$here/hack/profile-shim.sh" "$work/chart"
+bash "$here/hack/profile-shim.sh" "$work/chart" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com
 base=(--set instanceName=acme --set childAdmin.username=a
       --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only)
 helm template acme "$work/chart" "${base[@]}" > "$work/off.yaml"

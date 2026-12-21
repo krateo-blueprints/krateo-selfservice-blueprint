@@ -19,6 +19,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{- with .Values.sets.keycloak -}}
 {{-   if .enabled -}}
 {{-     if not .objectStore.destinationPath -}}{{ fail "sets.keycloak.objectStore.destinationPath is required (s3://<bucket>/<prefix> of the Keycloak backup)" }}{{- end -}}
+{{-     if not .objectStore.endpointURL -}}{{ fail "sets.keycloak.objectStore.endpointURL is required: the S3 API endpoint of the backup copy, https://host[:port] (for example https://s3.example.test). There is no default: an empty value no longer means AWS, so set the AWS endpoint explicitly if that is where the copy is" }}{{- end -}}
 {{-     if not .serverName -}}{{ fail "sets.keycloak.serverName is required: the serverName of the source cluster in the backup" }}{{- end -}}
 {{-     if not (and .source.namespace .source.clusterName) -}}{{ fail "sets.keycloak.source.namespace and .clusterName are required: the source cluster whose PostgreSQL image the copy must run" }}{{- end -}}
 {{-     if .objectStore.endpointCA -}}{{ fail "sets.keycloak.objectStore.endpointCA is not supported yet: the inventory step (backup-copier inventory) does not take a private CA" }}{{- end -}}

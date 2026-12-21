@@ -2,6 +2,8 @@
 # >= 0.4.0) and the one-shot verification Job (verifyRequest.id). All three kinds are set to false at suite level here (the chart default is true), and the Job renders only while the id is set. The chart
 # creates no Secret and the Job mounts none.
 suite: child service desk conversation, reply and verification Job
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
 templates:
   - templates/vcluster.yaml
 release:
@@ -36,7 +38,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n    restDefinitions:\n      conversation:\n        enabled: true\n  zendesk-organisations:'
+          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://example.zendesk.com"\n    restDefinitions:\n      conversation:\n        enabled: true\n  zendesk-organisations:'
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: 'oauthClientId: "krateo-acme-public"\n      conversation: true\n  service-desk-page:'
@@ -128,7 +130,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://krateo.zendesk.com"\n    restDefinitions:\n      history:\n        enabled: true\n  zendesk-organisations:'
+          pattern: 'zendesk-kog:\n    zendesk:\n      baseUrl: "https://example.zendesk.com"\n    restDefinitions:\n      history:\n        enabled: true\n  zendesk-organisations:'
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: 'oauthClientId: "krateo-acme-public"\n      history: true\n  service-desk-page:'
