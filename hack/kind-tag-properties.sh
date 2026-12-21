@@ -29,7 +29,7 @@ app="${APP_WITH_REPO_DIR:?set APP_WITH_REPO_DIR to an app-with-repo-blueprint ch
 oasgen="${OASGEN_VER:-1.17.0}"
 fake_py="$kog/hack/oasgen-validate/cpv/fake.py"
 [ -f "$fake_py" ] || { echo "no fake at $fake_py"; exit 2; }
-FAKE_IMAGE="docker.io/library/python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+FAKE_IMAGE="mirror.gcr.io/library/python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
 cluster="tagprops-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"; NS=krateo-system
 fails=0
 trap 'kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
