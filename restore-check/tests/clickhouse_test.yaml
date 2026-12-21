@@ -1,0 +1,155 @@
+suite: restore-check ClickHouse sets (audit, billing)
+templates:
+  - templates/config.yaml
+  - templates/clickhouse-config.yaml
+  - templates/externalsecret-sets.yaml
+  - templates/rbac.yaml
+  - templates/validate.yaml
+values:
+  - ../ci/render-values.yaml
+  - ../ci/render-values-clickhouse.yaml
+release:
+  namespace: restore-check-system
+tests:
+  - it: both sets are off by default and render no pod template and no server config
+    values: []
+    set: {enabled: true, sets: {keycloak: {enabled: true, objectStore: {destinationPath: "s3://b/p", endpointURL: "https://s3.example.test"}, serverName: s, source: {namespace: ns, clusterName: c}, database: d}, audit: {enabled: false}, billing: {enabled: false}}}
+    template: templates/config.yaml
+    asserts:
+      - notExists: {path: 'data["audit-pod.json"]'}
+      - notExists: {path: 'data["billing-pod.json"]'}
+  - it: the sets run in a fixed order, keycloak then audit then billing
+    template: templates/config.yaml
+    asserts:
+      - matchRegex: {path: 'data["config.json"]', pattern: '"audit":\{.*"billing":\{'}
+  - it: the throwaway pod is a Pod named by the script, in the scratch namespace, one container, no host access
+    template: templates/config.yaml
+    asserts:
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"kind":"Pod".*"namespace":"restore-check-scratch"'}
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"automountServiceAccountToken":false'}
+      - notMatchRegex: {path: 'data["audit-pod.json"]', pattern: 'hostNetwork|hostPID'}
+  - it: the pod image is the chart's value, repository and tag
+    template: templates/config.yaml
+    asserts:
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"image":"clickhouse/clickhouse-server:26.1.2.3"'}
+  - it: a digest is appended to the image when set
+    template: templates/config.yaml
+    set: {sets: {audit: {clickhouse: {image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}}}}}
+    asserts:
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: 'clickhouse-server:26.1.2.3@sha256:0{64}'}
+  - it: the key reaches the pod as environment from the shared read-only Secret, never as a value
+    template: templates/config.yaml
+    asserts:
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"name":"S3_AK","valueFrom":\{"secretKeyRef":\{"key":"ACCESS_KEY_ID","name":"restore-check-s3-reader"\}\}'}
+      - notMatchRegex: {path: 'data["audit-pod.json"]', pattern: '"name":"S3_AK","value"'}
+  - it: a set's own existing Secret replaces the shared one for that set only
+    template: templates/config.yaml
+    set: {sets: {billing: {credentials: {existingSecret: {name: billing-reader}}}}}
+    asserts:
+      - matchRegex: {path: 'data["billing-pod.json"]', pattern: '"name":"billing-reader"'}
+      - notMatchRegex: {path: 'data["audit-pod.json"]', pattern: 'billing-reader'}
+  - it: the pod mounts no Secret volume and no host path, and listens through the config of the scratch namespace
+    template: templates/config.yaml
+    asserts:
+      - notMatchRegex: {path: 'data["audit-pod.json"]', pattern: '"secret":|hostPath|hostNetwork'}
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"configMap":\{"name":"restore-check-clickhouse"\}'}
+  - it: the Keeper config is mounted only when the set asks for it
+    template: templates/config.yaml
+    asserts:
+      - notMatchRegex: {path: 'data["audit-pod.json"]', pattern: 'keeper.xml'}
+  - it: keeper.enabled mounts the embedded Keeper config
+    template: templates/config.yaml
+    set: {sets: {audit: {keeper: {enabled: true}}}}
+    asserts:
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: 'keeper.xml'}
+      - notMatchRegex: {path: 'data["billing-pod.json"]', pattern: 'keeper.xml'}
+  - it: the server configuration is a ConfigMap in the scratch namespace that listens on localhost only
+    template: templates/clickhouse-config.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+      - matchRegex: {path: 'data["restore-check.xml"]', pattern: '127.0.0.1'}
+      - notMatchRegex: {path: 'data["restore-check.xml"]', pattern: '0.0.0.0|::</'}
+  - it: no server configuration is rendered without a ClickHouse set
+    template: templates/clickhouse-config.yaml
+    set: {sets: {audit: {enabled: false}, billing: {enabled: false}}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the limits and the timeouts are carried to the script
+    template: templates/config.yaml
+    set: {sets: {audit: {restoreTimeoutSeconds: 321, readTimeoutSeconds: 45}}}
+    asserts:
+      - matchRegex: {path: 'data["config.json"]', pattern: '"restoreTimeoutSeconds":321'}
+      - matchRegex: {path: 'data["config.json"]', pattern: '"readTimeoutSeconds":45'}
+  - it: the job may create and delete pods in the scratch namespace when a ClickHouse set is on
+    template: templates/rbac.yaml
+    documentIndex: 2
+    asserts:
+      - contains: {path: rules, content: {apiGroups: [""], resources: [pods], verbs: [create, delete]}}
+  - it: the sweeper may delete pods when a ClickHouse set is on
+    template: templates/rbac.yaml
+    documentIndex: 4
+    asserts:
+      - contains: {path: rules, content: {apiGroups: [""], resources: [pods], verbs: [get, list, delete]}}
+  - it: no ExternalSecret for a set that does not ask for one
+    template: templates/externalsecret-sets.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a set's ExternalSecret reads key and property, in the scratch namespace, property left out when empty
+    template: templates/externalsecret-sets.yaml
+    set:
+      sets:
+        audit:
+          credentials:
+            externalSecret:
+              enabled: true
+              storeRef: {name: example-store, kind: ClusterSecretStore}
+              accessKeyId: {remoteRef: {key: one, property: access-key-id}}
+              secretAccessKey: {remoteRef: {key: one}}
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+      - equal: {path: metadata.name, value: restore-check-audit-s3}
+      - equal:
+          path: spec.data
+          value:
+            - {secretKey: ACCESS_KEY_ID, remoteRef: {key: one, property: access-key-id}}
+            - {secretKey: ACCESS_SECRET_KEY, remoteRef: {key: one}}
+  - it: a set with its own ExternalSecret reads that Secret
+    template: templates/config.yaml
+    set: {sets: {audit: {credentials: {externalSecret: {enabled: true, storeRef: {name: s}, accessKeyId: {remoteRef: {key: k}}, secretAccessKey: {remoteRef: {key: k}}}}}}}
+    asserts:
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"name":"restore-check-audit-s3"'}
+  - it: refuses a set without a store URL
+    template: templates/validate.yaml
+    set: {sets: {audit: {store: {url: ""}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.audit.store.url is required"}
+  - it: refuses a set without the ClickHouse version
+    template: templates/validate.yaml
+    set: {sets: {billing: {clickhouse: {image: {tag: ""}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.billing.clickhouse.image.tag is required"}
+  - it: refuses a set without tables
+    template: templates/validate.yaml
+    set: {sets: {audit: {tables: []}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sets.audit.tables is required"}
+  - it: refuses a newest table that is not one of the tables
+    template: templates/validate.yaml
+    set: {sets: {audit: {newest: {table: "exampledb.other", column: c}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "is not one of sets.audit.tables"}
+  - it: refuses an enabled ExternalSecret without a store name or remote keys
+    template: templates/validate.yaml
+    set: {sets: {audit: {credentials: {externalSecret: {enabled: true}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "storeRef.name is required"}
+  - it: refuses a version tag that is not digits and dots
+    template: templates/validate.yaml
+    set: {sets: {audit: {clickhouse: {image: {tag: latest}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "tag"}
+  - it: the CI values are accepted
+    template: templates/validate.yaml
+    asserts:
+      - hasDocuments: {count: 0}

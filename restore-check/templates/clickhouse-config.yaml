@@ -1,0 +1,49 @@
+{{- if and .Values.enabled (include "restore-check.chsets" . | fromJsonArray) }}
+{{- /*
+The server configuration of the throwaway ClickHouse pods, in the scratch namespace (a pod can only mount a ConfigMap of its own
+namespace). restore-check.xml: listen on localhost only, so nothing but the pod's own client can reach it. keeper.xml: an embedded
+single-node ClickHouse Keeper for tables of a replicated engine, mounted only by a set with keeper.enabled. It holds no credential.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: restore-check-clickhouse
+  namespace: {{ .Values.scratchNamespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+data:
+  restore-check.xml: |
+    <clickhouse>
+      <listen_host replace="replace">127.0.0.1</listen_host>
+      <logger>
+        <level>warning</level>
+        <console>1</console>
+      </logger>
+    </clickhouse>
+  keeper.xml: |
+    <clickhouse>
+      <macros>
+        <shard>01</shard>
+        <replica>restore-check</replica>
+      </macros>
+      <keeper_server>
+        <tcp_port>9181</tcp_port>
+        <server_id>1</server_id>
+        <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+        <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+        <raft_configuration>
+          <server>
+            <id>1</id>
+            <hostname>127.0.0.1</hostname>
+            <port>9234</port>
+          </server>
+        </raft_configuration>
+      </keeper_server>
+      <zookeeper>
+        <node>
+          <host>127.0.0.1</host>
+          <port>9181</port>
+        </node>
+      </zookeeper>
+    </clickhouse>
+{{- end }}

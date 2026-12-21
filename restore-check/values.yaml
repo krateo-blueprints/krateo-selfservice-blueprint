@@ -72,7 +72,7 @@ alerts:
 
 # The RPO target of each set, in seconds: a run whose RPO (now minus the newest point the copy holds) is above it prints result failed,
 # reason rpo_exceeded (its Alert fires) and the job fails. The audit set keeps hourly incrementals, so 2 h; every other set 26 h.
-# Only the keycloak set exists in this version; the others are declared so a later set needs no schema change.
+# keycloak, audit and billing are the sets of this version; hyperdx is declared so a later set needs no schema change.
 rpoTargetSeconds:
   audit: 7200
   billing: 93600
@@ -136,6 +136,53 @@ sets:
       enabled: false
       connectionSecret: ""
       toleranceRows: 50
+
+  # Sets 2 and 3: ClickHouse tables backed up by the krateo-store-backup chart with BACKUP ... TO S3. Same fields for both; each is
+  # off by default and names no provider. The check restores the newest COMPLETE backup (one with a metadata.json) into a throwaway
+  # ClickHouse pod of its own, never the platform's ClickHouse, and compares the row counts recorded in that metadata.json.
+  # Credential: one read-only key (list and read, nothing else), by default the shared s3Reader above; `credentials` overrides it for
+  # one set, from an existing Secret in the scratch namespace or from an ExternalSecret (observability's shape, property left out when empty).
+  audit: &clickhouseSet
+    enabled: false
+    store:
+      # The location of the set's backups up to and including the prefix, in the form the ClickHouse s3 function takes (path style:
+      # https://<host>/<bucket>/<prefix>; virtual-hosted: https://<bucket>.<host>/<prefix>). No default.
+      url: ""
+      # The set's name in the backup chart (objects are <prefix>/<set>/<chain>/<backup>/). Empty = the key of this block.
+      set: ""
+    clickhouse:
+      image:
+        repository: clickhouse/clickhouse-server
+        # Required while the set is on: the ClickHouse version the platform runs now (digits and dots), so the check shows the backup
+        # restores into what you would really restore into. A backup that names a NEWER version fails (version_older_than_backup).
+        tag: ""
+        digest: ""
+      resources:
+        requests: {cpu: 500m, memory: 2Gi}
+        limits: {memory: 4Gi}
+      storage:
+        sizeLimit: 20Gi
+    # The tables to restore and count, as database.table. Tables only, never views. No default.
+    tables: []
+    # The one meaningful query: the newest value of a time column of one of the tables above (it must be set and not the epoch).
+    newest: {table: "", column: ""}
+    # Each step has its own limit: the throwaway pod to become Ready; reading the backup's metadata; the whole restore. With an untrusted
+    # storage certificate ClickHouse retries for minutes, so a limit is what makes the run fail (reason=timeout).
+    readyTimeoutSeconds: 300
+    readTimeoutSeconds: 120
+    restoreTimeoutSeconds: 900
+    alertAfterDays: 8
+    # Embedded ClickHouse Keeper, single node, inside the throwaway pod, for tables of a replicated engine. Off by default.
+    keeper: {enabled: false}
+    credentials:
+      existingSecret: {name: "", accessKeyIdKey: ACCESS_KEY_ID, secretAccessKeyKey: ACCESS_SECRET_KEY}
+      externalSecret:
+        enabled: false
+        refreshInterval: 1h
+        storeRef: {name: "", kind: ClusterSecretStore}
+        accessKeyId: {remoteRef: {key: "", property: ""}}
+        secretAccessKey: {remoteRef: {key: "", property: ""}}
+  billing: *clickhouseSet
 
 # TEST ONLY. A positive number replaces ttlHours, in seconds, so a live test can watch the sweeper. Never set in a real install.
 testing:

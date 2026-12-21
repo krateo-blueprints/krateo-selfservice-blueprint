@@ -4,7 +4,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{- if .Values.enabled -}}
 {{- $sets := include "restore-check.sets" . | fromJsonArray -}}
 {{- if not $sets -}}
-{{-   fail "restore-check is enabled but no backup set is: set sets.keycloak.enabled (the only set this version knows)" -}}
+{{-   fail "restore-check is enabled but no backup set is: set sets.keycloak.enabled, sets.audit.enabled or sets.billing.enabled" -}}
 {{- end -}}
 {{- if eq .Release.Namespace .Values.scratchNamespace -}}
 {{-   fail (printf "scratchNamespace %q is the release namespace: the scratch copies and the chart's own objects must not share a namespace" .Values.scratchNamespace) -}}
@@ -26,6 +26,19 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-     if eq .source.namespace $.Values.scratchNamespace -}}{{ fail "sets.keycloak.source.namespace is the scratch namespace: the source must be the live cluster's namespace" }}{{- end -}}
 {{-     if not .database -}}{{ fail "sets.keycloak.database is required: the Keycloak database name in the source cluster" }}{{- end -}}
 {{-     if and .live.enabled (not .live.connectionSecret) -}}{{ fail "sets.keycloak.live.connectionSecret is required when sets.keycloak.live.enabled: the read-only connection Secret in the release namespace" }}{{- end -}}
+{{-   end -}}
+{{- end -}}
+{{- range $n := (include "restore-check.chsets" . | fromJsonArray) -}}
+{{-   $v := index $.Values.sets $n -}}
+{{-   if not $v.store.url -}}{{ fail (printf "sets.%s.store.url is required: the location of the set's backups up to the prefix (https://<host>/<bucket>/<prefix> for a path-style store)" $n) }}{{- end -}}
+{{-   if not $v.clickhouse.image.tag -}}{{ fail (printf "sets.%s.clickhouse.image.tag is required: the ClickHouse version the platform runs now, so the check shows the backup restores into it" $n) }}{{- end -}}
+{{-   if not $v.tables -}}{{ fail (printf "sets.%s.tables is required: the tables (database.table) to restore and count" $n) }}{{- end -}}
+{{-   if not (and $v.newest.table $v.newest.column) -}}{{ fail (printf "sets.%s.newest.table and .column are required: the time column whose newest value the check reads" $n) }}{{- end -}}
+{{-   if not (has $v.newest.table $v.tables) -}}{{ fail (printf "sets.%s.newest.table %q is not one of sets.%s.tables" $n $v.newest.table $n) }}{{- end -}}
+{{-   $x := $v.credentials.externalSecret -}}
+{{-   if $x.enabled -}}
+{{-     if not $x.storeRef.name -}}{{ fail (printf "sets.%s.credentials.externalSecret.storeRef.name is required when the ExternalSecret is enabled" $n) }}{{- end -}}
+{{-     if not (and $x.accessKeyId.remoteRef.key $x.secretAccessKey.remoteRef.key) -}}{{ fail (printf "sets.%s.credentials.externalSecret.accessKeyId.remoteRef.key and secretAccessKey.remoteRef.key are required when the ExternalSecret is enabled" $n) }}{{- end -}}
 {{-   end -}}
 {{- end -}}
 {{- end -}}

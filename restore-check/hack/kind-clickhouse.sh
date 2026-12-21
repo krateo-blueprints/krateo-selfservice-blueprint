@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# The ClickHouse sets of restore-check (audit, billing), live, on a disposable local kind cluster that this script creates and deletes:
+# MinIO as the S3 stand-in with a versioned, object-LOCKED bucket (a default retention, a `.lock` object with a delete marker and an
+# old version), a source ClickHouse that writes real BACKUP ... TO S3 backups (a full and an incremental) plus the metadata.json the
+# backup chart writes, and this chart's job with a key that is READ-ONLY on the bucket.
+#
+#   usage: SCRATCH=<empty dir for the kubeconfig> bash hack/kind-clickhouse.sh
+#
+# Every kubectl and helm call names --kubeconfig and --context; the default kubeconfig is never read or written. The credentials are
+# random ones this script makes for the throwaway cluster, held in memory and in cluster Secrets; none is printed.
+#
+# What it proves:
+#   1. The passing run, both sets: result ok, the newest COMPLETE backup (the one after it has no metadata.json and is ignored), rows
+#      equal to the backup's, the newest record read; the pod is gone; the bucket holds nothing the job wrote (versions counted).
+#   2. The key is read-only: a write and a delete with it are refused, while list and read work (the run above used it).
+#   3. A planted wrong row count: count_mismatch. A metadata.json that names a newer ClickHouse than the image:
+#      version_older_than_backup, and no restore is attempted. A stale backup (limit 1 s): rpo_exceeded.
+#   4. A store that does not answer (a blackhole address): the read hits its own limit and fails as timeout, within it.
+#   5. After every one of these runs no pod of the run is left in the scratch namespace.
+set -uo pipefail
+: "${SCRATCH:?an empty scratch directory for the kubeconfig}"
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+NAME=${NAME:-rc-ch}
+KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
+k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
+h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
+
+NODE_IMAGE=mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+CH_REPO=mirror.gcr.io/clickhouse/clickhouse-server
+CH_TAG=26.3.82.2
+CH_DIGEST=sha256:14849583f06e339de058ac85a111379dc45620c61e231106009a2efe1669532e
+MINIO_IMAGE=cgr.dev/chainguard/minio@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
+MC_IMAGE=cgr.dev/chainguard/minio-client@sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86
+JOB_IMAGE=mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+
+N=0 FAILS=0
+pass() { N=$((N+1)); echo "PASS  $*"; }
+fail() { N=$((N+1)); FAILS=$((FAILS+1)); echo "FAIL  $*"; }
+step() { echo; echo "== $* =="; }
+check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want '$3', got '$2')"; fi; }
+
+cleanup() {
+  rc=$?
+  echo; echo "== delete the cluster $NAME =="
+  kind delete cluster --name "$NAME" 2>&1 | tail -2
+  if kind get clusters 2>/dev/null | grep -qx "$NAME"; then echo "FAIL  cluster $NAME still exists"; rc=1; else echo "PASS  cluster $NAME is gone"; fi
+  [ "$FAILS" = 0 ] || rc=1
+  echo; echo "$N checks, $FAILS failed"
+  exit "$rc"
+}
+trap cleanup EXIT
+for t in kind helm kubectl jq openssl; do command -v "$t" >/dev/null || { echo "need $t"; exit 2; }; done
+S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
+cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
+rand() { openssl rand -hex 12; }
+ROOT_USER=root$(rand); ROOT_PASS=$(rand); RO_USER=reader$(rand); RO_PASS=$(rand)
+waitFor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+
+step "kind cluster $NAME"
+kind create cluster --name "$NAME" --kubeconfig "$KC" --image "$NODE_IMAGE" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
+
+step "MinIO with a versioned, object-locked bucket, and a read-only user"
+k create namespace store >/dev/null
+k -n store create secret generic minio-root --from-literal=user="$ROOT_USER" --from-literal=pass="$ROOT_PASS" >/dev/null
+cat <<YAML | k apply -f - >/dev/null
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: minio, namespace: store}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: minio}}
+  template:
+    metadata: {labels: {app: minio}}
+    spec:
+      containers:
+        - name: minio
+          image: $MINIO_IMAGE
+          args: ["server", "/data", "--address", ":9000"]
+          env:
+            - {name: MINIO_ROOT_USER, valueFrom: {secretKeyRef: {name: minio-root, key: user}}}
+            - {name: MINIO_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: minio-root, key: pass}}}
+          ports: [{containerPort: 9000}]
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: minio, namespace: store}
+spec: {selector: {app: minio}, ports: [{port: 9000, targetPort: 9000}]}
+YAML
+k -n store rollout status deploy/minio --timeout=300s >/dev/null || { k -n store describe pods | tail -30; fail "MinIO did not start"; exit 1; }
+mcn=0
+mc() { # <alias user> <alias pass> <mc args...>
+  local u=$1 p=$2; shift 2; mcn=$((mcn+1))
+  k -n store run "mc$mcn" --rm -i --quiet --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@minio.store:9000" -- "$@"
+}
+mcr() { mc "$ROOT_USER" "$ROOT_PASS" "$@"; }
+waitFor 60 mcr ls a || { fail "mc cannot reach MinIO"; exit 1; }
+mcr mb --with-lock a/bkt >/dev/null && pass "bucket created with object lock (and so versioning)" || fail "mb --with-lock"
+mcr retention set --default governance 1d a/bkt >/dev/null && pass "a default retention is set on the bucket" || fail "default retention"
+mcr admin user add a "$RO_USER" "$RO_PASS" >/dev/null && mcr admin policy attach a readonly --user "$RO_USER" >/dev/null && pass "a read-only user exists" || fail "read-only user"
+
+step "the source ClickHouse writes two backups and their metadata.json"
+k -n store create secret generic writer --from-literal=ak="$ROOT_USER" --from-literal=sk="$ROOT_PASS" >/dev/null
+cat <<YAML | k apply -f - >/dev/null
+apiVersion: v1
+kind: Pod
+metadata: {name: ch-src, namespace: store}
+spec:
+  securityContext: {runAsUser: 101, runAsGroup: 101, fsGroup: 101}
+  containers:
+    - name: clickhouse
+      image: $CH_REPO:$CH_TAG@$CH_DIGEST
+      env:
+        - {name: AK, valueFrom: {secretKeyRef: {name: writer, key: ak}}}
+        - {name: SK, valueFrom: {secretKeyRef: {name: writer, key: sk}}}
+      readinessProbe: {exec: {command: ["clickhouse-client", "-q", "select 1"]}, periodSeconds: 3}
+YAML
+k -n store wait --for=condition=Ready pod/ch-src --timeout=300s >/dev/null || { k -n store describe pod ch-src | tail -20; fail "ch-src not Ready"; exit 1; }
+chq() { k -n store exec -i ch-src -- bash -c 'shopt -u patsub_replacement 2>/dev/null; s=$(cat); s=${s//@@AK@@/$AK}; s=${s//@@SK@@/$SK}; printf "%s" "$s" | clickhouse-client -n'; }
+CHV=$(echo 'select version()' | chq); check "the source runs the pinned ClickHouse" "$CHV" "$CH_TAG"
+U=http://minio.store:9000/bkt/pre
+chq <<'SQL' >/dev/null
+CREATE DATABASE exampledb;
+CREATE TABLE exampledb.events (event_time DateTime, n UInt64) ENGINE = MergeTree ORDER BY event_time;
+CREATE TABLE exampledb.records (rated_at DateTime, id UInt64, v UInt64) ENGINE = ReplacingMergeTree(v) ORDER BY id;
+INSERT INTO exampledb.events SELECT now() - number, number FROM numbers(100);
+INSERT INTO exampledb.records SELECT now() - number, number, 1 FROM numbers(100);
+SQL
+for s in audit billing; do
+  t=events; [ "$s" = billing ] && t=records
+  chq <<SQL >/dev/null || fail "backup of $s"
+BACKUP TABLE exampledb.$t TO S3('$U/$s/c1/b1/', '@@AK@@', '@@SK@@');
+SQL
+  chq <<'SQL' >/dev/null
+INSERT INTO exampledb.events SELECT now() + number, number + 1000 FROM numbers(20);
+INSERT INTO exampledb.records SELECT now() + number, number + 1000, 1 FROM numbers(20);
+SQL
+  chq <<SQL >/dev/null || fail "incremental backup of $s"
+BACKUP TABLE exampledb.$t TO S3('$U/$s/c1/b2/', '@@AK@@', '@@SK@@') SETTINGS base_backup = S3('$U/$s/c1/b1/', '@@AK@@', '@@SK@@');
+SQL
+  rows=$(echo "SELECT count() FROM exampledb.$t" | chq)
+  meta=$(jq -nc --arg s "$s" --arg v "$CHV" --arg t "exampledb.$t" --argjson r "$rows" --arg et "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{set:$s,chain:"c1",id:"b2",kind:"incremental",base:"c1",end_time:$et,clickhouse_version:$v,rows:$r,tables:{($t):{rows_before:$r,rows_after:$r,exact:true}}}')
+  printf "%s" "$meta" > "$S/meta-$s.json"
+  printf 'INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s;\n' "'$U/$s/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$meta'" | chq >/dev/null && pass "$s: backups c1/b1, c1/b2 and metadata.json written" || fail "$s metadata"
+  # An INCOMPLETE newer backup (data, no metadata.json), the .lock object with its delete marker and an old version.
+  printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT 'partial';\n" "'$U/$s/c1/b3/.backup'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" | chq >/dev/null
+  printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT 'lock';\n" "'$U/$s/.lock'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" | chq >/dev/null
+  mcr rm a/bkt/pre/$s/.lock >/dev/null
+done
+
+step "the chart, from this working tree, with a key that is read-only on the bucket"
+h upgrade --install restore-check "$S/chart" --namespace restore-check-system --create-namespace --wait=false \
+  --set enabled=true --set "image=$JOB_IMAGE" --set alerts.enabled=false \
+  --set sets.audit.enabled=true --set sets.billing.enabled=true \
+  --set "sets.audit.store.url=$U" --set "sets.billing.store.url=$U" \
+  --set "sets.audit.clickhouse.image.repository=$CH_REPO" --set "sets.billing.clickhouse.image.repository=$CH_REPO" \
+  --set "sets.audit.clickhouse.image.tag=$CH_TAG" --set "sets.billing.clickhouse.image.tag=$CH_TAG" \
+  --set "sets.audit.clickhouse.image.digest=$CH_DIGEST" --set "sets.billing.clickhouse.image.digest=$CH_DIGEST" \
+  --set "sets.audit.tables[0]=exampledb.events" --set "sets.billing.tables[0]=exampledb.records" \
+  --set sets.audit.newest.table=exampledb.events --set sets.audit.newest.column=event_time \
+  --set sets.billing.newest.table=exampledb.records --set sets.billing.newest.column=rated_at \
+  --set sets.audit.credentials.existingSecret.name=reader --set sets.billing.credentials.existingSecret.name=reader \
+  --set sets.audit.readTimeoutSeconds=30 --set sets.audit.restoreTimeoutSeconds=300 \
+  --set rpoTargetSeconds.audit=7200 > "$S/helm.log" 2>&1 && pass "the chart installed" || { tail -20 "$S/helm.log"; fail "helm install"; exit 1; }
+k -n restore-check-scratch create secret generic reader --from-literal=ACCESS_KEY_ID="$RO_USER" --from-literal=ACCESS_SECRET_KEY="$RO_PASS" >/dev/null
+
+runs=0
+job_done() { local st; st=$(k -n restore-check-system get job "$JOB" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
+run_check() { # <label>: starts the weekly job, waits, leaves its log in $S/run.log, the JSON lines in $S/lines
+  runs=$((runs+1)); local j="rc-run-$runs"
+  k -n restore-check-system create job "$j" --from=cronjob/restore-check >/dev/null || return 1
+  JOB=$j; waitFor 400 job_done || { echo "job $j did not finish"; k -n restore-check-system get pods -o wide; }
+  k -n restore-check-system logs "job/$j" --tail=-1 > "$S/run.log" 2>&1 || true
+  grep '^{"event":"krateo.backup.restore_check"' "$S/run.log" > "$S/lines" || : > "$S/lines"
+}
+line() { jq -r --arg s "$1" "select(.set == \$s) | $2" "$S/lines"; }   # a jq expression over the line of a set
+nopods() { check "$1: no pod of a run is left in the scratch namespace" "$(k -n restore-check-scratch get pods -o name 2>/dev/null | tr '\n' ' ')" ""; }
+versions() { mcr ls --versions --recursive a/bkt | wc -l | tr -d ' '; }
+
+step "1. the passing run, both sets"
+V0=$(versions)
+run_check
+check "audit: ok" "$(line audit '.result + "/" + .reason')" "ok/none"
+check "audit: the newest COMPLETE backup (b3 has no metadata.json and is ignored)" "$(line audit .backup_id)" b2
+check "audit: the line has a newest record time and an RTO" "$(line audit '(.newest | length > 0) and has("rto_seconds")')" true
+check "billing: ok" "$(line billing '.result + "/" + .reason')" "ok/none"
+check "billing: the newest complete backup" "$(line billing .backup_id)" b2
+nopods "pass"
+check "the bucket holds nothing the job wrote (object versions before and after)" "$(versions)" "$V0"
+grep -q "$RO_PASS" "$S/run.log" && fail "the secret key is in the job log" || pass "the secret key is not in the job log"
+
+step "2. the key is read-only"
+out=$(mc "$RO_USER" "$RO_PASS" ls a/bkt/pre/audit/ 2>&1) && pass "list works with it" || fail "list with the read-only key: $out"
+mc "$RO_USER" "$RO_PASS" rm a/bkt/pre/audit/c1/b2/metadata.json >/dev/null 2>&1 && fail "the read-only key could delete" || pass "a delete with it is refused"
+mc "$RO_USER" "$RO_PASS" mb a/other >/dev/null 2>&1 && fail "the read-only key could create a bucket" || pass "a write with it is refused"
+
+step "3a. a planted wrong row count"
+bad=$(jq -c '.tables["exampledb.events"].rows_after += 1 | .tables["exampledb.events"].rows_before += 1' "$S/meta-audit.json")
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$bad'" | chq >/dev/null
+run_check
+check "audit: count_mismatch" "$(line audit '.result + "/" + .reason')" "failed/count_mismatch"
+check "billing is unaffected" "$(line billing .result)" ok
+nopods "count_mismatch"
+
+step "3b. a backup written by a newer ClickHouse than the image"
+newer=$(jq -c '.clickhouse_version = "99.1.1.1"' "$S/meta-audit.json")
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$newer'" | chq >/dev/null
+run_check
+check "audit: version_older_than_backup" "$(line audit '.reason')" version_older_than_backup
+nopods "version"
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$(cat "$S/meta-audit.json")'" | chq >/dev/null
+
+step "3c. a stale backup (limit 1 s)"
+h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=1 >/dev/null 2>&1 || fail "helm upgrade"
+run_check
+check "audit: rpo_exceeded" "$(line audit '.result + "/" + .reason')" "failed/rpo_exceeded"
+nopods "rpo"
+
+step "4. a store that does not answer: the read hits its own limit (30 s)"
+h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 \
+  --set "sets.audit.store.url=http://10.255.255.1:9000/bkt/pre" >/dev/null 2>&1 || fail "helm upgrade"
+t0=$(date +%s); run_check; t1=$(date +%s)
+check "audit: timeout" "$(line audit '.result + "/" + .reason')" "failed/timeout"
+[ $((t1 - t0)) -lt 600 ] && pass "the run ended in $((t1 - t0)) s, not in the minutes ClickHouse would retry for" || fail "the run took $((t1 - t0)) s"
+nopods "timeout"

@@ -57,9 +57,57 @@ The result is **one JSON object per set per run on stdout**, closed-set values o
 {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok","reason":"none","backup_id":"20261218T020000","newest":"2026-12-18T13:20:00Z","rto_seconds":53,"rpo_seconds":3600,"run_id":"20261219t033000z-1a2b3c4d"}
 ```
 
-- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (reserved, no longer printed; the schema also reserves `download` and `chain_mismatch` for later sets).
+- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (reserved, no longer printed), and, for the ClickHouse sets, `download`, `chain_mismatch` and `version_older_than_backup` (below).
 - A field that is not known is **omitted**, never 0 or -1: no `rto_seconds` when the copy never became Ready, no `rpo_seconds` and no `newest` when the recovered point could not be shown, no `backup_id` when the source's Backup could not be read.
 - Everything else (progress, the RPO source, the counts, diagnostics, the cleanup outcome, what the sweeper deleted) is free text on **stderr**, for people.
+
+## The ClickHouse sets (`audit`, `billing`)
+
+Two more sets, each off by default (`sets.audit.enabled`, `sets.billing.enabled`), for ClickHouse tables backed up with
+`BACKUP ... TO S3` by the backup chart. Objects are `<store.url>/<set>/<chain>/<backup>/`, with a
+`metadata.json` beside each backup; a backup without one is incomplete and is ignored. Nothing in the defaults names a provider, a
+bucket, an endpoint or a version.
+
+Per set, in this order, in a **throwaway ClickHouse pod of its own** in the scratch namespace (never the platform's ClickHouse; it listens
+on localhost only, has no Service, and its data is an `emptyDir`):
+
+1. The pod runs `clickhouse.image` (`repository:tag`, plus `@digest` when set). **`tag` is required while the set is on**: it is the
+   version the platform runs now, so the check shows the backup restores into what you would really restore into.
+2. ClickHouse itself finds the newest complete backup: it reads `<url>/<set>/*/*/metadata.json` with its `s3` function (list and read
+   only; a `.lock` object, its delete marker and its old versions are not matched, and no version call is made). The greatest path is the
+   newest chain's newest backup. No complete backup: `reason: download`.
+3. A backup written by a **newer** ClickHouse than the image fails with `reason: version_older_than_backup`, before any restore.
+4. One `RESTORE TABLE ... AS scratch.<table>` per table in `tables` (tables, never views; an incremental restores its whole state in one
+   RESTORE) into a scratch database, under `restoreTimeoutSeconds`. Reading the metadata has its own `readTimeoutSeconds`. These limits
+   are what make an untrusted storage certificate fail (`reason: timeout`) instead of ClickHouse retrying for minutes.
+5. Counts, by the rule of the restored table's engine: a plain table with `exact: true` must hold exactly `rows_after`; with
+   `exact: false`, `rows_before <= n <= rows_after`; otherwise `reason: count_mismatch`. A **ReplacingMergeTree** table is only checked
+   to be non-empty when the backup was not (`ch_rule_replacing`): a merge between the backup's two counts lowers `count()`, and the rule
+   waits for a merge-proof number in `metadata.json`.
+6. One query: `max(newest.column)` of `newest.table`; an empty or epoch value is `verify_failed`. It is printed as `newest`.
+7. The age of the backup (`now - end_time`) against `rpoTargetSeconds.<set>`: over it is `rpo_exceeded`.
+8. The pod is deleted, also after a failure; the sweeper removes any pod of a run older than `ttlHours`.
+
+The result line is the same as for `keycloak` (`set` is `audit` or `billing`); `rpo_seconds` is the backup's age and `newest` the newest
+record. New reasons: `download` (nothing complete or readable), `chain_mismatch` (a metadata.json read from another directory than it names),
+`version_older_than_backup`. Alerts: the same `missing` and `failed` pair per enabled set.
+
+**Credential.** One key that can only list and read: by default the shared `s3Reader` Secret in the scratch namespace. `credentials` overrides
+it for one set: `existingSecret` (a Secret of the scratch namespace) or `externalSecret` (`storeRef {name, kind}`, `accessKeyId` and
+`secretAccessKey` as `remoteRef {key, property}`, the Secret `restore-check-<set>-s3`). The key reaches the pod as environment and is
+substituted inside it; the script never reads it. The same key and two properties of one store entry work.
+
+**Replicated tables (`keeper.enabled`).** Tables of a replicated engine cannot be created on a server without Keeper. `keeper.enabled: true`
+mounts an embedded single-node ClickHouse Keeper config into that set's pod (used only by the check). The restore statement of such tables is
+one function (`ch_restore_stmt`); the audit statement is not final until it is tested, so keep `keeper.enabled` off until it is.
+
+**Sizes and the namespace.** The pod requests 500m CPU and 2Gi, limits 4Gi, with a data `emptyDir` limit of 20Gi (`clickhouse.resources`,
+`clickhouse.storage.sizeLimit`). The chart renders no ResourceQuota, LimitRange or NetworkPolicy in the scratch namespace: if the platform
+adds any, it must allow that pod and its egress to the store. The sets of one run go one after the other.
+
+Tested: `tests/clickhouse_test.yaml` (renders, refusals), `tests/script-clickhouse.sh` (the script against a fake `kubectl`: each count rule,
+age, version, limits, cleanup) and `hack/kind-clickhouse.sh` (CI, kind with MinIO, a versioned object-locked bucket with a `.lock` marker, a
+read-only key, real `BACKUP` and `RESTORE`).
 
 ## Alerts
 

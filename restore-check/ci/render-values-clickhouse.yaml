@@ -1,0 +1,15 @@
+# The ClickHouse sets switched on, with placeholder identifiers (no real store, bucket, key or version of any deployment).
+enabled: true
+sets:
+  audit:
+    enabled: true
+    store: {url: "https://s3.example.test/example-bucket/example-prefix"}
+    clickhouse: {image: {tag: "26.1.2.3"}}
+    tables: ["exampledb.events"]
+    newest: {table: "exampledb.events", column: "event_time"}
+  billing:
+    enabled: true
+    store: {url: "https://s3.example.test/example-bucket/example-prefix"}
+    clickhouse: {image: {tag: "26.1.2.3"}}
+    tables: ["exampledb.records"]
+    newest: {table: "exampledb.records", column: "rated_at"}

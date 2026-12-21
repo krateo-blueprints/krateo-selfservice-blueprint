@@ -38,6 +38,7 @@ now() { date -u +%s; }
 exec 3>&1 1>&2
 log() { printf '%s\n' "$*"; }
 
+CH_POD=""        # the throwaway ClickHouse pod of the set being run, "" when there is none
 RUN_ID=""        # the run being made, for the label and the lines
 CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
 # What is known of the run so far; "" means unknown and the field is left out of the line.
@@ -63,8 +64,22 @@ cleanup_run() { # <set>
   local set=$1 name=$CURRENT_NAME rc=0 left
   [ -n "$name" ] || return 0
   case "$name" in rc-*) ;; *) log "restore-check-cleanup set=$set result=refused name=$name"; return 1 ;; esac
-  k delete clusters.postgresql.cnpg.io -l "$RUN_LABEL=$RUN_ID" --wait=false --ignore-not-found >/dev/null 2>&1 || rc=1
   local i
+  if [ -n "$CH_POD" ]; then   # a ClickHouse set: its throwaway server is a Pod, gone when none carries the run label
+    k delete pods -l "$RUN_LABEL=$RUN_ID" --wait=false --ignore-not-found >/dev/null 2>&1 || rc=1
+    for i in $(seq 1 60); do
+      left=$(k get pods -l "$RUN_LABEL=$RUN_ID" -o name 2>/dev/null | wc -l | tr -d ' ')
+      [ "$left" = 0 ] && break
+      sleep 2
+    done
+    [ "${left:-1}" = 0 ] || rc=1
+    CH_POD=""
+    if [ "$rc" = 0 ]; then log "restore-check-cleanup set=$set result=ok run=$RUN_ID"
+    else log "restore-check-cleanup set=$set result=failed run=$RUN_ID left=${left:-?} (the sweeper retries)"; fi
+    CURRENT_NAME=""
+    return "$rc"
+  fi
+  k delete clusters.postgresql.cnpg.io -l "$RUN_LABEL=$RUN_ID" --wait=false --ignore-not-found >/dev/null 2>&1 || rc=1
   for i in $(seq 1 120); do
     left=$(k get clusters.postgresql.cnpg.io,pods,persistentvolumeclaims -l "cnpg.io/cluster=$name" -o name 2>/dev/null | wc -l | tr -d ' ')
     left=$((left + $(k get clusters.postgresql.cnpg.io -l "$RUN_LABEL=$RUN_ID" -o name 2>/dev/null | wc -l)))
@@ -295,6 +310,138 @@ run_set_keycloak() {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------------
+# Sets: audit and billing (ClickHouse tables written by BACKUP ... TO S3; objects <url>/<set>/<chain>/<backup>/ with metadata.json)
+# ---------------------------------------------------------------------------------------------------------------------------
+# Everything runs in a throwaway ClickHouse pod of its own in the scratch namespace, listening on localhost: the platform's own
+# ClickHouse is never touched, and ClickHouse itself lists and reads the storage (the s3 function), so the only credential is the
+# read-only key, which reaches the pod as environment and is substituted INSIDE the pod: this script never reads it.
+# Steps that are not settled are one small function each: ch_restore_stmt (the RESTORE statement of a table) and the count rules.
+
+# ch_sql <seconds> : the statements on stdin, @@AK@@ / @@SK@@ replaced by the key inside the pod, run by clickhouse-client under a limit.
+# Exit 124 = the limit was reached (an untrusted storage certificate makes ClickHouse retry for minutes instead of failing).
+ch_sql() {
+  k exec -i "$CH_POD" -c clickhouse -- bash -c '
+    shopt -u patsub_replacement 2>/dev/null
+    sql=$(cat); sql=${sql//@@AK@@/$S3_AK}; sql=${sql//@@SK@@/$S3_SK}
+    printf "%s" "$sql" | timeout -k 5 "$1" clickhouse-client --multiquery' _ "$1"
+}
+
+# The RESTORE statement of one table into the scratch database. One function so the audit tables (a replicated database) can differ.
+ch_restore_stmt() { # <set> <db.table> <scratch table> <backup url>
+  printf "RESTORE TABLE %s AS scratch.%s FROM S3('%s','@@AK@@','@@SK@@');\n" "$2" "$3" "$4"
+}
+
+# The count rules, one function per rule: <restored count> <metadata entry as JSON>; return 0 when the restore satisfies the rule.
+# plain MergeTree: exact -> equality; else rows_before <= n <= rows_after (provided the table was only appended to meanwhile).
+ch_rule_plain() {
+  local n=$1 e=$2 b a x
+  b=$(jq -r '.rows_before' <<<"$e"); a=$(jq -r '.rows_after' <<<"$e"); x=$(jq -r '.exact' <<<"$e")
+  [[ "$b" =~ ^[0-9]+$ && "$a" =~ ^[0-9]+$ ]] || return 1
+  if [ "$x" = true ]; then [ "$n" = "$a" ]; else [ "$n" -ge "$b" ] && [ "$n" -le "$a" ]; fi
+}
+# ReplacingMergeTree (a merge between the two counts of the backup lowers count()): PENDING a merge-proof number in metadata.json.
+# Until then it only shows the table is not empty when the backup says it was not. Replace this function, nothing else.
+ch_rule_replacing() {
+  local n=$1 e=$2 a
+  a=$(jq -r '.rows_after' <<<"$e"); [[ "$a" =~ ^[0-9]+$ ]] || return 1
+  [ "$a" = 0 ] || [ "$n" -gt 0 ]
+}
+
+ch_version_gt() { # <a> <b>: version a is newer than version b
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]
+}
+
+run_set_clickhouse() { # <set>
+  local set=$1 cfg name suffix url bset pod t0 out meta path_ line tag mver chain bid table sname rows eng e n s rto_limit
+  local ready rd rs target
+  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
+  cfg=$(jq -c --arg s "$set" '.sets[$s]' "$CONFIG")
+  url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg"); tag=$(jq -r .imageTag <<<"$cfg")
+  ready=$(jq -r .readyTimeoutSeconds <<<"$cfg"); rd=$(jq -r .readTimeoutSeconds <<<"$cfg"); rs=$(jq -r .restoreTimeoutSeconds <<<"$cfg")
+  suffix=${RUN_ID##*-}; name="rc-$set-$suffix"; CURRENT_NAME=$name; CH_POD=$name
+
+  pod=$(jq -c --arg n "$name" --arg run "$RUN_ID" --arg l "$RUN_LABEL" '.metadata.name = $n | .metadata.labels[$l] = $run' "$TEMPLATES/$set-pod.json") \
+    || { fail_set "$set" restore "bad template"; return 1; }
+  # The guard: the throwaway server is named rc-*, sits in the scratch namespace, has no host access and mounts no Secret volume.
+  if ! jq -e --arg ns "$NS" '(.metadata.name | startswith("rc-")) and (.metadata.namespace == $ns)
+        and ((.spec | has("hostNetwork") | not) and (.spec | has("hostPID") | not))
+        and ([.spec.volumes[]? | select(has("secret") or has("hostPath"))] | length == 0)' <<<"$pod" >/dev/null; then
+    fail_set "$set" restore "the throwaway pod would reach outside the scratch namespace"; return 1
+  fi
+  t0=$(now)
+  printf '%s' "$pod" | k apply -f - >/dev/null || { fail_set "$set" restore "create pod"; return 1; }
+  if ! k wait --for=condition=Ready "pod/$name" --timeout="${ready}s" >/dev/null 2>&1; then
+    fail_set "$set" timeout "the throwaway ClickHouse was not Ready after ${ready}s"
+    k get pod "$name" --no-headers 2>/dev/null | sed 's/^/restore-check-info pod /' || true
+    return 1
+  fi
+
+  # 1. The newest COMPLETE backup: ClickHouse lists <url>/<set>/*/*/metadata.json (list and read only). A backup without it is not in
+  #    the answer, the .lock objects and their delete markers are not matched, and the greatest path is the newest chain's newest backup.
+  out=$(printf "SELECT _path AS path, line FROM s3('%s/%s/*/*/metadata.json','@@AK@@','@@SK@@','JSONAsString','line String') ORDER BY path DESC LIMIT 1 FORMAT JSONEachRow;\n" "$url" "$bset" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err")
+  s=$?
+  if [ "$s" = 124 ]; then fail_set "$set" timeout "reading the backup's metadata.json took more than ${rd}s"; return 1; fi
+  if [ "$s" != 0 ]; then fail_set "$set" download "the backup could not be listed or read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
+  line=$(head -n 1 <<<"$out")
+  if [ -z "$line" ]; then fail_set "$set" download "no complete backup (no metadata.json) under $bset"; return 1; fi
+  path_=$(jq -r '.path' <<<"$line"); meta=$(jq -c '.line | fromjson' <<<"$line" 2>/dev/null) || meta=""
+  [ -n "$meta" ] || { fail_set "$set" verify_failed "metadata.json is not JSON"; return 1; }
+  chain=$(jq -r '.chain // empty' <<<"$meta"); bid=$(jq -r '.id // empty' <<<"$meta"); mver=$(jq -r '.clickhouse_version // empty' <<<"$meta")
+  [[ "$chain" =~ ^[A-Za-z0-9._-]+$ && "$bid" =~ ^[A-Za-z0-9._-]+$ ]] || { fail_set "$set" verify_failed "metadata.json has no usable chain and id"; return 1; }
+  BACKUP_ID=$bid
+  case "$path_" in */"$chain/$bid/metadata.json") ;; *) fail_set "$set" chain_mismatch "metadata.json says $chain/$bid but it was read from $path_"; return 1 ;; esac
+  e=$(jq -r '(.end_time // empty) | fromdateiso8601? // empty' <<<"$meta")
+  [[ "$e" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "metadata.json has no readable end_time"; return 1; }
+  RPO=$(( $(now) - e )); [ "$RPO" -ge 0 ] || RPO=0
+  # 2. The image is the version the platform runs now. A backup written by a NEWER server may not restore into it.
+  if [ -n "$mver" ] && ch_version_gt "${mver%%[!0-9.]*}" "$tag"; then
+    fail_set "$set" version_older_than_backup "the backup was written by ClickHouse $mver, the image is $tag"; return 1
+  fi
+
+  # 3. One RESTORE per table into a scratch database (never a view; an incremental restores its full state in one RESTORE).
+  local stmts="CREATE DATABASE scratch;"$'\n' tables=()
+  while IFS= read -r table; do
+    jq -e --arg t "$table" '.tables[$t]' <<<"$meta" >/dev/null 2>&1 || { fail_set "$set" verify_failed "table $table is not in the backup's metadata.json"; return 1; }
+    tables+=("$table")
+    stmts+=$(ch_restore_stmt "$set" "$table" "${table/./_}" "$url/$bset/$chain/$bid/")$'\n'
+  done < <(jq -r '.tables[]' <<<"$cfg")
+  printf '%s' "$stmts" | ch_sql "$rs" >/dev/null 2>"${TMPDIR:-/tmp}/ch-err"; s=$?
+  if [ "$s" = 124 ]; then fail_set "$set" timeout "the restore took more than ${rs}s"; return 1; fi
+  if [ "$s" != 0 ]; then fail_set "$set" restore "RESTORE failed: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
+  RTO=$(( $(now) - t0 ))
+
+  # 4. The counts against metadata.json, by the rule of the restored table's engine.
+  line=""
+  for table in "${tables[@]}"; do
+    sname=${table/./_}
+    n=$(printf 'SELECT count() FROM scratch.%s;\n' "$sname" | ch_sql 60 2>/dev/null) || n=""
+    eng=$(printf "SELECT engine FROM system.tables WHERE database = 'scratch' AND name = '%s';\n" "$sname" | ch_sql 60 2>/dev/null) || eng=""
+    [[ "$n" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "count of $table is unreadable"; return 1; }
+    e=$(jq -c --arg t "$table" '.tables[$t]' <<<"$meta")
+    case "$eng" in *Replacing*) rows=replacing ;; *) rows=plain ;; esac
+    if ! "ch_rule_$rows" "$n" "$e"; then fail_set "$set" count_mismatch "$table restored=$n rule=$rows backup=$e"; return 1; fi
+    line="$line $table=$n"
+  done
+  log "restore-check: $set counts$line"
+
+  # 5. The one meaningful query: the newest record of the set.
+  table=$(jq -r .newest.table <<<"$cfg"); local col; col=$(jq -r .newest.column <<<"$cfg")
+  n=$(printf 'SELECT toUnixTimestamp(max(%s)) FROM scratch.%s;\n' "$col" "${table/./_}" | ch_sql 60 2>/dev/null) || n=""
+  if ! [[ "$n" =~ ^[0-9]+$ ]] || [ "$n" -le 0 ]; then fail_set "$set" verify_failed "the newest value of $table.$col is unreadable or empty"; return 1; fi
+  NEWEST=$(jq -rn --argjson e "$n" '$e | todate')
+  log "restore-check: $set newest=$NEWEST backup_id=$BACKUP_ID"
+
+  target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
+  if [ "$RPO" -gt "$target" ]; then fail_set "$set" rpo_exceeded "the newest complete backup is $RPO s old, the limit is $target s"; return 3; fi
+  emit "$set" ok none
+  return 0
+}
+run_set_audit() { run_set_clickhouse audit; }
+run_set_billing() { run_set_clickhouse billing; }
+
+# ---------------------------------------------------------------------------------------------------------------------------
+
+has_ch() { jq -e '[.sets[]? | select(.kind == "clickhouse")] | length > 0' "$CONFIG" >/dev/null 2>&1; }
 
 make_run_id() { printf '%s-%s' "$(date -u +%Y%m%dt%H%M%Sz)" "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"; }
 
@@ -304,8 +451,9 @@ trap 'exit 143' TERM INT
 
 young_runs() { # the number of scratch Clusters that carry a run label and are younger than the TTL (a run in progress)
   local ttl; ttl=$(jq -r .ttlSeconds "$CONFIG")
-  k get clusters.postgresql.cnpg.io -l "$RUN_LABEL" -o json 2>/dev/null \
-    | jq --argjson ttl "$ttl" '[.items[] | select((now - (.metadata.creationTimestamp | fromdateiso8601)) <= $ttl)] | length'
+  { k get clusters.postgresql.cnpg.io -l "$RUN_LABEL" -o json 2>/dev/null
+    has_ch && k get pods -l "$RUN_LABEL" -o json 2>/dev/null; true; } \
+    | jq -s --argjson ttl "$ttl" '[.[].items[]? | select((now - (.metadata.creationTimestamp | fromdateiso8601)) <= $ttl)] | length'
 }
 
 mode_run() {
@@ -325,6 +473,7 @@ mode_run() {
 mode_sweep() {
   local ttl kind n found=0
   ttl=$(jq -r .ttlSeconds "$CONFIG")
+  ! has_ch || KINDS="$KINDS pods"
   for kind in $KINDS; do
     for n in $(k get "$kind" -l "$RUN_LABEL" -o json 2>/dev/null \
         | jq -r --argjson ttl "$ttl" '.items[] | select(.metadata.name | startswith("rc-")) | select((now - (.metadata.creationTimestamp | fromdateiso8601)) > $ttl) | .metadata.name'); do
