@@ -60,6 +60,7 @@ kubernetesProvider:
       data: {version: v1, identity: showback-reader, secretName: dev-child-access, secretKey: kubeconfig, generation: "3", rotatedAt: "2999-01-01T00:00:00Z", epoch: "0", observedGeneration: "3", observedAt: "2026-12-01T00:00:00Z"}
 tests:
   - it: steps the generation although the age is not due
+    documentSelector: {path: kind, value: Vcluster}
     template: templates/vcluster.yaml
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: showback-reader-token-4\n'}
