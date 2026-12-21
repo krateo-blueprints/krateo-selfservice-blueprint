@@ -16,6 +16,11 @@ The transitions, by who may write them:
   Approved|Active -> Revoked   any admin
   "" -> Requested, Approved -> Active, Active -> Expired   the controller only
 Every other status write is refused, and so is any change of a field the transition does not own.
+
+Every validation sets its `reason`, because a denial with none is an HTTP 422 (Invalid), and the portal reads the step-up marker only in a
+403 (Forbidden). An AUTHORIZATION decision (who may file, approve, deny, revoke or set a phase; the step-up group; requester != approver; the
+*By field being the caller's own name) is `Forbidden`. A rule about the SHAPE of the write (immutable spec, which fields a transition may
+change, which phase it starts from) is `Invalid`. break-glass/tests/grant_policy_test.yaml pins the reason of every rule.
 */}}
 {{- $f := list "approvedBy" "approvedAt" "expiresAt" "revokedBy" "deniedBy" }}
 apiVersion: admissionregistration.k8s.io/v1
@@ -60,50 +65,79 @@ spec:
     # --- create
     - expression: 'variables.op != "CREATE" || object.spec.requester == variables.user'
       message: "spec.requester must be the authenticated user filing the grant"
+      reason: Forbidden
     - expression: 'variables.op != "CREATE" || variables.isAdmin'
       message: {{ printf "only a member of %s may file a grant" (include "break-glass.adminGroupsPhrase" .) | quote }}
+      reason: Forbidden
     # --- the spec never changes after create (the CRD refuses it too)
     - expression: 'variables.op == "CREATE" || object.spec == oldObject.spec'
       message: "a grant's spec is immutable"
+      reason: Invalid
     # --- only the controller sets Active or Expired, and it sets nothing else
     - expression: '!(variables.isActivate || variables.isExpire) || variables.isController'
       message: "only the break-glass controller may set a grant's phase to Active or Expired"
+      reason: Forbidden
     - expression: '!(variables.op == "UPDATE" && variables.isController) || variables.isStamp || variables.isActivate || variables.isExpire || variables.noPhaseChange'
       message: "the break-glass controller may only stamp Requested and set Active or Expired"
+      reason: Forbidden
     - expression: '!variables.isActivate || (variables.ph0 == "Approved" && variables.n_approvedBy != "" && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt != "" && variables.n_expiresAt != "" && variables.n_revokedBy == variables.o_revokedBy && variables.n_deniedBy == variables.o_deniedBy)'
       message: "a grant is activated only from Approved, keeps its approver, and carries approvedAt and expiresAt"
+      reason: Invalid
     - expression: '!variables.isExpire || (variables.ph0 == "Active" && variables.fieldsSame)'
       message: "a grant expires only from Active and no other field changes"
+      reason: Invalid
     - expression: '!variables.isStamp || (variables.fieldsSame && variables.n_approvedBy == "")'
       message: "the Requested stamp carries no other field"
+      reason: Invalid
     # --- approval
     - expression: '!variables.isApprove || variables.isAdmin'
       message: {{ printf "approving needs membership of %s" (include "break-glass.adminGroupsPhrase" .) | quote }}
+      reason: Forbidden
     - expression: '!variables.isApprove || variables.hasStepUp'
       message: {{ include "break-glass.stepUpMessage" (dict "root" . "capability" "break-glass-approve" "text" (printf "approving needs the step-up group %s: sign in again with the second factor" .Values.stepUpGroup)) | quote }}
+      reason: Forbidden
     - expression: '!variables.isApprove || variables.user != variables.requester0'
       message: "a requester can never approve their own grant"
-    - expression: '!variables.isApprove || (variables.ph0 == "Requested" && variables.n_approvedBy == variables.user)'
-      message: "only a Requested grant is approved, and status.approvedBy must be the approver's own username"
+      reason: Forbidden
+    - expression: '!variables.isApprove || variables.n_approvedBy == variables.user'
+      message: "status.approvedBy must be the approver's own username"
+      reason: Forbidden
+    - expression: '!variables.isApprove || variables.ph0 == "Requested"'
+      message: "only a Requested grant is approved"
+      reason: Invalid
     - expression: '!variables.isApprove || (variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_revokedBy == variables.o_revokedBy && variables.n_deniedBy == variables.o_deniedBy)'
       message: "an approval sets only phase and approvedBy"
+      reason: Invalid
     # --- denial: the same people as approval
     - expression: '!variables.isDeny || (variables.isAdmin && variables.user != variables.requester0)'
       message: "denying needs the admin group and is not the requester's"
+      reason: Forbidden
     - expression: '!variables.isDeny || variables.hasStepUp'
       message: {{ include "break-glass.stepUpMessage" (dict "root" . "capability" "break-glass-deny" "text" (printf "denying needs the step-up group %s: sign in again with the second factor" .Values.stepUpGroup)) | quote }}
-    - expression: '!variables.isDeny || (variables.ph0 == "Requested" && variables.n_deniedBy == variables.user && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_revokedBy == variables.o_revokedBy)'
-      message: "only a Requested grant is denied, status.deniedBy must be the decider's own username, and nothing else changes"
+      reason: Forbidden
+    - expression: '!variables.isDeny || variables.n_deniedBy == variables.user'
+      message: "status.deniedBy must be the decider's own username"
+      reason: Forbidden
+    - expression: '!variables.isDeny || (variables.ph0 == "Requested" && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_revokedBy == variables.o_revokedBy)'
+      message: "only a Requested grant is denied, and nothing else changes"
+      reason: Invalid
     # --- revoke: any admin, the requester included (taking access away is never the dangerous direction)
     - expression: '!variables.isRevoke || variables.isAdmin'
       message: {{ printf "revoking needs membership of %s" (include "break-glass.adminGroupsPhrase" .) | quote }}
-    - expression: '!variables.isRevoke || ((variables.ph0 == "Approved" || variables.ph0 == "Active") && variables.n_revokedBy == variables.user && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_deniedBy == variables.o_deniedBy)'
-      message: "only an Approved or Active grant is revoked, status.revokedBy must be the revoker's own username, and nothing else changes"
+      reason: Forbidden
+    - expression: '!variables.isRevoke || variables.n_revokedBy == variables.user'
+      message: "status.revokedBy must be the revoker's own username"
+      reason: Forbidden
+    - expression: '!variables.isRevoke || ((variables.ph0 == "Approved" || variables.ph0 == "Active") && variables.n_approvedBy == variables.o_approvedBy && variables.n_approvedAt == variables.o_approvedAt && variables.n_expiresAt == variables.o_expiresAt && variables.n_deniedBy == variables.o_deniedBy)'
+      message: "only an Approved or Active grant is revoked, and nothing else changes"
+      reason: Invalid
     # --- nothing else
     - expression: 'variables.op == "CREATE" || variables.noPhaseChange || variables.isApprove || variables.isDeny || variables.isRevoke || variables.isStamp || variables.isActivate || variables.isExpire'
       message: "that status transition is not permitted"
+      reason: Invalid
     - expression: '!variables.noPhaseChange || variables.fieldsSame'
       message: "a status write that moves no phase changes no field"
+      reason: Invalid
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
