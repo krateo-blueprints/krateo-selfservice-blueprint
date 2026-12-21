@@ -1,0 +1,9 @@
+# Deployment configuration with NO default: org, tokenSecretName. The render fails, naming the value, when one is missing.
+#
+# org: <the GitHub organization the properties are defined in>
+# tokenSecretName: <Secret in this release's namespace, key `token`, minted by a git-provider-token release with tenantStore.enabled=false>
+configurationName: github-property-definitions
+tokenSecretKey: token
+# Off by default. On, the chart also keeps ConfigMap cmp-tag-properties, which makes every child serve RepoCustomPropertyValue and
+# receive the key list (docs/child-tag-properties.md). Turn it on only once the child installer carries github-provider-kog >= 0.24.0.
+publishToChildren: false

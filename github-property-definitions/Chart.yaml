@@ -1,0 +1,16 @@
+apiVersion: v2
+# github-property-definitions: a PLATFORM singleton, installed once on the parent. It defines, once per GitHub organization, the custom
+# properties that mirror the platform's tags (one CustomProperty per tag key), with a parent-only token (git-provider-token with
+# tenantStore.enabled=false) that no tenant can read. See docs/github-property-definitions.md.
+name: github-property-definitions
+description: Defines the organization's GitHub custom properties for the platform's tags, once, on the parent, with a token no tenant can read.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - github
+  - tags
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
