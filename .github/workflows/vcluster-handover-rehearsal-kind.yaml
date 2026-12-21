@@ -1,0 +1,49 @@
+name: vcluster-handover-rehearsal-kind
+
+# Rehearsal (hack/kind-vcluster-handover-rehearsal.sh) of the production upgrade a live parent composition takes when its child Vcluster
+# moves from composition.krateo.io/v0-36-0 (vcluster 0.36.0, selfservice-krateo 0.2.146) to v0-37-9 (vcluster 0.37.9 with the pinned images of
+# child-platform-profile 0.2.163, selfservice-krateo 0.2.163), with the real core-provider and the real vcluster charts. Two jobs, one sequence:
+#   handover   the vcluster definition moves with upgradePolicy Manual: the existing child must survive (no uninstall, same disk, same data,
+#              one restart).
+#   automatic  the negative control: the same move with Automatic migrates the child out of band and the later parent render is a real
+#              delete; the job passes only if the survival assertions then FAIL.
+# A separate workflow rather than a lint job: it needs the network and a dozen images, and must not be able to hold a release.
+on:
+  pull_request:
+    paths:
+      - "hack/kind-vcluster-handover-rehearsal.sh"
+      - ".github/workflows/vcluster-handover-rehearsal-kind.yaml"
+      - "chart/templates/vcluster.yaml"
+      - "child-platform-profile/**"
+      - "child-platform-profile-crd/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    name: rehearse (${{ matrix.scenario }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [handover, automatic]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Rehearse the roll (${{ matrix.scenario }})
+        run: bash hack/kind-vcluster-handover-rehearsal.sh "${{ matrix.scenario }}"
