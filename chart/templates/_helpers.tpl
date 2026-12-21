@@ -245,7 +245,9 @@ leaves the manifests, so a synced Secret of any of those names would race that d
 {{-       $atList = append $atList $e -}}
 {{-     end -}}
 {{-   end -}}
-{{-   $atOut := and $atList (not (has (include "selfservice-krateo.tenantName" .) $atList)) -}}
+{{/*    Absent key: nothing changes. Present key, even empty or blank: only the listed tenants have the assistant, so an empty list is nobody
+        (the one who takes the last tenant off the list does not switch everybody on). hasKey tells the two apart; platformKey returns "" for both. */}}
+{{-   $atOut := and (hasKey $p "agents-tenants") (not (has (include "selfservice-krateo.tenantName" .) $atList)) -}}
 {{-   if $atOut -}}
 {{-     $_ := set $agents "enabled" false -}}
 {{-     $_ := set $ck.features "specialistAgents" false -}}
