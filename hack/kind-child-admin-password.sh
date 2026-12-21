@@ -12,7 +12,7 @@
 # kept, the chart of this branch is rendered as an upgrade with NO password in the composition, and the password is carried into the host
 # Secret from the live Vcluster. The child must end up with the SAME password, and the admin never be locked out.
 # Part B, a NEW tenant: nothing exists, External Secrets generates the host Secret, the sync puts it into the child.
-set -euo pipefail
+set -Eeuo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 eso="${ESO_CHART_VERSION:-2.14.0}"
@@ -26,11 +26,18 @@ K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
 C() { K -n "$ns" exec probe -- kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" "$@"; }
 Ci() { K -n "$ns" exec -i probe -- kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" "$@"; }
-die() { echo "FAIL: $1"; K -n "$ns" get pods,externalsecrets,secrets 2>&1 | head -30; K -n "$ns" logs "$name-0" --tail=40 2>&1 | tail -40
-  # the two sync directions of the one Secret, with the hashes (a prefix, never the value): enough to tell a stale child copy from an unreachable child
-  echo "DIAG host=$(host_hash | cut -c1-8) child=$(child_hash | cut -c1-8) (e3b0c442 is the hash of nothing: the child API did not answer, or the Secret is absent)"
+failed=0
+# diag: the state a failure is read from. Hashes are prefixes, never values. e3b0c442 is the hash of nothing (the child API did not answer, or the Secret is absent).
+diag() {
+  K -n "$ns" get pods,externalsecrets,secrets 2>&1 | head -30
+  echo "DIAG vc-0 restarts=$(K -n "$ns" get pod "$name-0" -o jsonpath='{.status.containerStatuses[*].restartCount}' 2>&1) host=$(host_hash | cut -c1-8) child=$(child_hash | cut -c1-8)"
+  K -n "$ns" logs "$name-0" --tail=40 2>&1 | tail -40
   K -n "$ns" logs "$name-0" --tail=3000 2>&1 | grep "admin-password" | cut -c1-260 | tail -30 | sed 's/^/DIAGLOG /'
-  exit 1; }
+}
+die() { failed=1; echo "FAIL: $1"; diag; exit 1; }
+# a command that fails under set -e outside die names itself: every failure has a FAIL line
+on_err() { local rc=$1 ln=$2 cmd=$3; [ "$failed" = 0 ] || return 0; failed=1; echo "FAIL: command failed (rc=$rc) at line $ln: $cmd"; diag; }
+trap 'on_err $? $LINENO "$BASH_COMMAND"' ERR
 pass() { echo "PASS: $1"; }
 now() { date +%s.%N; }
 sha() { sha256sum | cut -d' ' -f1; }
