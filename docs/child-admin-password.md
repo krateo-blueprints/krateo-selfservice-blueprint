@@ -79,6 +79,8 @@ The rule for operators:
 - Do not delete and re-create a host Secret that a child pod uses. If it has to be done, stop the consumer in the child first, wait until its pod is gone, delete the host Secret, wait until the child copy is gone, make the new one, and start the consumer.
 - The child admin's own password Secret is not pod-referenced (the child's authn reads it through the API), so rotating it by deletion, as above, does not meet this race. A Secret that something in the child does mount or reference does.
 
+The child's LLM client key (`llm-client-credential`, synced from the host Secret `<instance>-llm-client`) is such a Secret: the voice UI mounts it as a volume, and every kagent Agent pod reads it as the env var `OPENAI_API_KEY` through a `secretKeyRef`. Key rotation (`docs/llm-key-rotation.md`) updates the host Secret in place, which is the safe way. A consumer that reads it as an env var keeps the old value until its pod restarts; the kagent secret hash rolls the agent pods when the data changes, and the voice UI's mounted file follows by itself.
+
 ## Checks
 
 - `chart/tests/child_admin_password_*_test.yaml` (helm unittest): the generator and ExternalSecret, the sync mapping, no object but the host Secret carries the password (plain or base64), adoption from the composition and from the live `Vcluster`, an adopted Secret kept, fail closed.
