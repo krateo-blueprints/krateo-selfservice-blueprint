@@ -92,7 +92,7 @@ tests:
       - equal: {path: spec.implicitFlowEnabled, value: false}
       - notExists: {path: spec.secret}
       - notExists: {path: spec.clientAuthenticatorType}
-      - equal: {path: spec.attributes, value: {"pkce.code.challenge.method": "S256"}}
+      - equal: {path: spec.attributes, value: {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "https://dev.cmp.example.test/login"}}
       - equal: {path: spec.redirectUris, value: ["https://dev.cmp.example.test/auth?kind=oidc"]}
       - equal: {path: spec.webOrigins, value: ["https://dev.cmp.example.test"]}
 
