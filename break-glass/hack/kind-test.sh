@@ -259,6 +259,30 @@ for _ in $(seq 1 60); do out=$(status_patch C $G6 "$(approve_patch admin-c)" 2>&
 grep -qE -- "$MARK" <<<"$out" && pass "the marker is served again after the restore" || fail "the marker did not come back: $out"
 A patch grants $G6 --type=merge -p '{}' >/dev/null 2>&1
 
+step "7c. The refusal's HTTP status: an authorization denial is 403 (the portal reads the step-up marker only there), a shape denial is 422"
+# kubectl -v=6 logs the response status of the request; the error line names the reason. Both must agree with the policy's `reason`.
+expect_http() { local label=$1 code=$2 reason=$3 needle=$4 out; shift 4
+  out=$("$@" -v=6 2>&1)
+  # An Invalid refusal from the CRD's own validation (the spec's immutability is also a CRD rule) prints as `The Grant "x" is invalid: ...`, not as
+  # `Error from server (Invalid)`; a policy's Invalid denial prints the latter. Either way the HTTP status line above is what is asserted.
+  local errre="Error from server \($reason\)"; [ "$reason" = Invalid ] && errre="Error from server \(Invalid\)|is invalid:"
+  if grep -qE "status=\"$code |(PATCH|POST|PUT) [^ ]+ $code " <<<"$out" && grep -qE "$errre" <<<"$out" && grep -qF -- "$needle" <<<"$out"; then pass "$label"; ev "$(grep -E 'Error from server|is invalid:' <<<"$out")"
+  else fail "$label (want $code $reason with '$needle'; got: $(grep -E 'status=|Error from server| [0-9]{3} ' <<<"$out" | head -c 500))"; fi; }
+G8=g8; A create -f <(grant_yaml $G8 admin-a view 1m) >/dev/null 2>&1
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G8 -o jsonpath='{.status.phase}')\" = Requested ]" || fail "$G8 was not stamped Requested"
+expect_http "an admin WITHOUT the step-up group approving is a 403 Forbidden carrying the step-up marker" 403 Forbidden "krateo:step-up-required acr=gold capability=break-glass-approve;" \
+  C patch grants $G8 --subresource=status --type=merge -p "$(approve_patch admin-c)"
+expect_http "an admin WITHOUT the step-up group denying is a 403 Forbidden carrying the step-up marker" 403 Forbidden "krateo:step-up-required acr=gold capability=break-glass-deny;" \
+  C patch grants $G8 --subresource=status --type=merge -p '{"status":{"phase":"Denied","deniedBy":"admin-c"}}'
+expect_http "the requester approving their own grant (with the step-up group) is a 403 Forbidden" 403 Forbidden "a requester can never approve their own grant" \
+  k --as=admin-a --as-group=admins --as-group=krateo:loa:2 patch grants $G8 --subresource=status --type=merge -p "$(approve_patch admin-a)"
+expect_http "a non-admin approving is a 403 Forbidden" 403 Forbidden "approving needs membership of the group admins" \
+  M patch grants $G8 --subresource=status --type=merge -p "$(approve_patch mallory)"
+expect_http "a spec change is a 422 Invalid" 422 Invalid "immutable" \
+  ROOT patch grants $G8 --type=merge -p '{"spec":{"scope":"view","duration":"2m"}}'
+A patch grants $G8 --type=merge -p '{}' >/dev/null 2>&1
+ROOT delete grants $G8 --wait=false >/dev/null 2>&1
+
 step "8. The credential namespace"
 sa() { echo "system:serviceaccount:$1:$2"; }
 can() { k auth can-i "$@" 2>/dev/null; }

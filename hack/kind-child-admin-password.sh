@@ -12,7 +12,7 @@
 # kept, the chart of this branch is rendered as an upgrade with NO password in the composition, and the password is carried into the host
 # Secret from the live Vcluster. The child must end up with the SAME password, and the admin never be locked out.
 # Part B, a NEW tenant: nothing exists, External Secrets generates the host Secret, the sync puts it into the child.
-set -euo pipefail
+set -Eeuo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 eso="${ESO_CHART_VERSION:-2.14.0}"
@@ -26,7 +26,18 @@ K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
 C() { K -n "$ns" exec probe -- kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" "$@"; }
 Ci() { K -n "$ns" exec -i probe -- kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" "$@"; }
-die() { echo "FAIL: $1"; K -n "$ns" get pods,externalsecrets,secrets 2>&1 | head -30; K -n "$ns" logs "$name-0" --tail=40 2>&1 | tail -40; exit 1; }
+failed=0
+# diag: the state a failure is read from. Hashes are prefixes, never values. e3b0c442 is the hash of nothing (the child API did not answer, or the Secret is absent).
+diag() {
+  K -n "$ns" get pods,externalsecrets,secrets 2>&1 | head -30
+  echo "DIAG vc-0 restarts=$(K -n "$ns" get pod "$name-0" -o jsonpath='{.status.containerStatuses[*].restartCount}' 2>&1) host=$(host_hash | cut -c1-8) child=$(child_hash | cut -c1-8)"
+  K -n "$ns" logs "$name-0" --tail=40 2>&1 | tail -40
+  K -n "$ns" logs "$name-0" --tail=3000 2>&1 | grep "admin-password" | cut -c1-260 | tail -30 | sed 's/^/DIAGLOG /'
+}
+die() { failed=1; echo "FAIL: $1"; diag; exit 1; }
+# a command that fails under set -e outside die names itself: every failure has a FAIL line
+on_err() { local rc=$1 ln=$2 cmd=$3; [ "$failed" = 0 ] || return 0; failed=1; echo "FAIL: command failed (rc=$rc) at line $ln: $cmd"; diag; }
+trap 'on_err $? $LINENO "$BASH_COMMAND"' ERR
 pass() { echo "PASS: $1"; }
 now() { date +%s.%N; }
 sha() { sha256sum | cut -d' ' -f1; }
@@ -217,8 +228,17 @@ echo "STEP 8: the consumer still reads it (same pod, no restart), and the host S
 pass "STEP 8: consumer pod unchanged, mounted file and host Secret hold the same password"
 
 echo "=== PART B: a new tenant gets a generated password ==="
-echo "STEP 9: nothing exists any more (no host Secret, no live Vcluster); render again"
+echo "STEP 9: nothing exists any more (no consumer, no host Secret, no child copy, no live Vcluster); render again"
+# A new tenant has no pod reading admin-password yet. vcluster syncs a Secret that a pod uses to the host (toHost) AND copies the host Secret into
+# the child (fromHost); deleting and re-making the host Secret under a running consumer sets those two directions against each other (the
+# syncers delete and re-create each other's copy for a moment, and now and then end on a stale child copy). So the consumer is stopped first,
+# and the precondition is observed, not assumed: no consumer pod, then no child copy once the host Secret is gone.
+C -n "$cns" scale deploy/consumer --replicas=0 >/dev/null || die "could not stop the consumer"
+no_consumer() { [ -z "$(C -n "$cns" get pod -l app=consumer -o name 2>/dev/null)" ]; }
+poll 60 no_consumer || die "the consumer pod did not stop"
 K delete secret "$hostsecret" -n "$ns" --ignore-not-found >/dev/null
+child_gone() { ! C -n "$cns" get secret admin-password >/dev/null 2>&1; }
+poll 60 child_gone || die "the child's admin-password was not removed after the host Secret was deleted (the delete did not sync)"
 K delete vcluster.composition.krateo.io "$name" -n "$ns" --wait=false >/dev/null 2>&1 || true
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
 render "$work/newchart" "$work/gen-render.yaml" --is-upgrade --set datastore=sqlite
@@ -241,6 +261,9 @@ pass "STEP 9: External Secrets generated $hostsecret (basic-auth, 32+ characters
 
 echo "STEP 10: the sync puts it into the child, the consumer reads it, and a read-only consumer of the host Secret never changes it"
 poll 120 child_is "$GENHASH" || die "the generated password did not reach the child's admin-password (the sync did not replace the old value)"
+C -n "$cns" scale deploy/consumer --replicas=1 >/dev/null || die "could not start the consumer"
+C -n "$cns" rollout status deploy/consumer --timeout=240s >/dev/null || die "the consumer did not become Ready on the generated password"
+[ "$(C -n "$cns" exec deploy/consumer -- sh -c 'printf %s "$PW"' | sha)" = "$GENHASH" ] || die "the new consumer's secretKeyRef value is not the generated password"
 poll 90 mount_is "$GENHASH" || die "the consumer's mounted file did not follow"
 sleep 30
 [ "$(host_hash)" = "$GENHASH" ] || die "the generated password changed by itself (refreshInterval 0 must keep it)"
