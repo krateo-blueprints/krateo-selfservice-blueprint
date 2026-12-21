@@ -533,3 +533,50 @@ func TestOldestFirstUsesOnlyIsLatestAndNeverAssumes(t *testing.T) {
 		}
 	}
 }
+
+// ---- Retention reads the retention and the legal hold independently, through the real S3 error mapping ----
+
+func TestRetentionReadsTheLegalHoldEvenWhenTheRetentionAnswersNoLock(t *testing.T) {
+	const noRet = `<Error><Code>NoSuchObjectLockConfiguration</Code><Message>The specified object does not have a ObjectLock configuration</Message></Error>`
+	const ret = `<Retention xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Mode>COMPLIANCE</Mode><RetainUntilDate>2027-06-01T00:00:00.000Z</RetainUntilDate></Retention>`
+	hold := func(st string) string {
+		return `<LegalHold xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Status>` + st + `</Status></LegalHold>`
+	}
+	until := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		retBody, holdBody string // "" = the store's 404 "nothing set"
+		want              Retention
+	}{
+		"legal hold only (S3 answers 404 to the retention)": {"", hold("ON"), Retention{LegalHold: "ON"}},
+		"retention only":  {ret, "", Retention{Mode: "COMPLIANCE", Until: until}},
+		"both":            {ret, hold("ON"), Retention{Mode: "COMPLIANCE", Until: until, LegalHold: "ON"}},
+		"neither":         {"", "", Retention{}},
+		"a released hold": {ret, hold("OFF"), Retention{Mode: "COMPLIANCE", Until: until, LegalHold: "OFF"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				body, kind := tc.retBody, "retention"
+				if q.Has("legal-hold") {
+					body, kind = tc.holdBody, "legal-hold"
+				}
+				asked = append(asked, kind)
+				if body == "" {
+					w.WriteHeader(http.StatusNotFound)
+					body = noRet
+				}
+				_, _ = io.WriteString(w, body)
+			}))
+			defer srv.Close()
+			s, _ := NewS3(Endpoint{URL: srv.URL, Bucket: "bkt", Region: "us-east-1", PathStyle: true, AccessKey: "a", SecretKey: "s"})
+			got, err := s.Retention(context.Background(), "k", "v1")
+			if err != nil || got != tc.want {
+				t.Fatalf("%+v %v, want %+v", got, err, tc.want)
+			}
+			if strings.Join(asked, ",") != "retention,legal-hold" {
+				t.Errorf("both facts must be read, in any case: %v", asked)
+			}
+		})
+	}
+}

@@ -161,31 +161,33 @@ func noLock(err error) bool {
 	return false
 }
 
-// Retention reads the lock of one version. A version with no retention (or a bucket with no lock configuration) is Retention{}.
+// Retention reads the lock of one version: the retention and the legal hold are two separate facts, read separately, each with its own
+// "nothing is set" mapping. S3 and MinIO answer GetObjectRetention with 404 NoSuchObjectLockConfiguration for a version that has a legal
+// hold and no retention, so that answer must not end the read. A version with neither is Retention{}.
 func (s *S3) Retention(ctx context.Context, key, versionID string) (Retention, error) {
-	mode, until, err := s.c.GetObjectRetention(ctx, s.bucket, key, versionID)
-	if err != nil {
-		if noLock(err) {
-			return Retention{}, nil
-		}
-		return Retention{}, err
-	}
 	var r Retention
-	if mode != nil {
-		r.Mode = string(*mode)
-	}
-	if until != nil {
-		r.Until = until.UTC()
+	mode, until, err := s.c.GetObjectRetention(ctx, s.bucket, key, versionID)
+	switch {
+	case err == nil:
+		if mode != nil {
+			r.Mode = string(*mode)
+		}
+		if until != nil {
+			r.Until = until.UTC()
+		}
+	case noLock(err):
+	default:
+		return Retention{}, err
 	}
 	lh, err := s.c.GetObjectLegalHold(ctx, s.bucket, key, minio.GetObjectLegalHoldOptions{VersionID: versionID})
-	if err != nil {
-		if noLock(err) {
-			return r, nil
+	switch {
+	case err == nil:
+		if lh != nil {
+			r.LegalHold = string(*lh)
 		}
+	case noLock(err):
+	default:
 		return Retention{}, err
-	}
-	if lh != nil {
-		r.LegalHold = string(*lh)
 	}
 	return r, nil
 }

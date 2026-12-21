@@ -139,10 +139,11 @@ mkuser() { RC admin user add "$1" "$2" "$3" >/dev/null && RC admin policy attach
 LCS=$(openssl rand -hex 12); LCD=$(openssl rand -hex 12); LRR=$(openssl rand -hex 12); LRW=$(openssl rand -hex 12)
 RC bucket create src/recsrc --with-lock >/dev/null && RC bucket create dst/offsite --with-lock >/dev/null \
  && RC bucket create dst/restored --with-lock >/dev/null && RC bucket create dst/restored2 --with-lock >/dev/null && RC bucket create dst/unlocked >/dev/null || { fail "bucket create"; exit 1; }
+RC bucket create src/lhsrc --with-lock >/dev/null && RC bucket version enable src/lhsrc >/dev/null || { fail "bucket lhsrc"; exit 1; }  # Object Lock, versioned, NO default retention: a version there can have a legal hold and no retention
 RC bucket version enable src/recsrc >/dev/null; RC retention set compliance 1d src/recsrc --default >/dev/null
 RC bucket version enable dst/offsite >/dev/null; RC retention set compliance 1d dst/offsite --default >/dev/null
 RC bucket version enable dst/restored >/dev/null; RC bucket version enable dst/restored2 >/dev/null
-mkpol src lcsrc-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention","s3:GetObjectLegalHold","s3:ListBucket","s3:ListBucketVersions"],"Resource":["arn:aws:s3:::recsrc","arn:aws:s3:::recsrc/*"]}]}' \
+mkpol src lcsrc-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention","s3:GetObjectLegalHold","s3:ListBucket","s3:ListBucketVersions"],"Resource":["arn:aws:s3:::recsrc","arn:aws:s3:::recsrc/*","arn:aws:s3:::lhsrc","arn:aws:s3:::lhsrc/*"]}]}' \
  && mkpol dst lcdst-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject"],"Resource":["arn:aws:s3:::offsite/*"]}]}' \
  && mkpol dst lrread-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:ListBucket"],"Resource":["arn:aws:s3:::offsite","arn:aws:s3:::offsite/*"]}]}' \
  && mkpol dst lrwrite-pol '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:PutObjectRetention","s3:GetObject","s3:GetObjectVersion","s3:GetObjectRetention","s3:PutObjectLegalHold","s3:GetObjectLegalHold","s3:ListBucket","s3:ListBucketVersions","s3:GetBucketObjectLockConfiguration"],"Resource":["arn:aws:s3:::restored","arn:aws:s3:::restored/*","arn:aws:s3:::restored2","arn:aws:s3:::restored2/*","arn:aws:s3:::unlocked","arn:aws:s3:::unlocked/*"]}]}' \
@@ -195,13 +196,32 @@ jobs:
       conditionalWrite: ifNoneMatch
       credentialsSecretRef: {name: copier-dst}
       egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-dst}}}]}
+  - name: lh
+    schedule: "0 0 1 1 *"
+    layout: locked-versions
+    source:
+      endpoint: $SRCEP
+      bucket: lhsrc
+      prefix: lh
+      pathStyle: true
+      credentialsSecretRef: {name: copier-src}
+      egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-src}}}]}
+    destination:
+      endpoint: $DSTEP
+      bucket: offsite
+      prefix: lockedlh
+      pathStyle: true
+      forbiddenIsAbsent: true
+      conditionalWrite: ifNoneMatch
+      credentialsSecretRef: {name: copier-dst}
+      egress: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: s3}}, podSelector: {matchLabels: {app: s3-dst}}}]}
 YAML
 h upgrade --install backup-copy "$S/chart" -n backup-copy-system --wait --timeout 3m -f "$S/jobs.yaml" > "$S/helm.log" 2>&1 || { tail -8 "$S/helm.log"; fail "helm install"; exit 1; }
 pass "installed"
 
-runjob() { # <tag>
-  local name="bc-rec-$1"
-  k -n backup-copy-system create job "$name" --from="cronjob/backup-copy-rec" >/dev/null || return 1
+runjob() { # <tag> [job, default rec]
+  local name="bc-${2:-rec}-$1"
+  k -n backup-copy-system create job "$name" --from="cronjob/backup-copy-${2:-rec}" >/dev/null || return 1
   jd() { local st; st=$(k -n backup-copy-system get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
   waitFor 300 jd || { echo "job $name did not finish"; k -n backup-copy-system get pods; }
   k -n backup-copy-system get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' > "$S/$1.state" 2>/dev/null
@@ -263,6 +283,19 @@ check "result ok, nothing copied, one lock update" "$(f r4 result)/$(f r4 copied
 check "the lock state 2 of that version is a write-once object at the destination" "$(dstkeys | grep -c "^locked/_locks/objects/a.bin/$A1/000002$")" 1
 runjob r5 || { fail "run job r5"; exit 1; }
 check "an unchanged source records no new state" "$(f r5 lock_updates)/$(dstkeys | grep -c '^locked/_locks/')" "null/1"
+
+step "3c. a version with a legal hold and NO retention is recorded with its hold (the store answers 404 to its retention)"
+SH "printf 'held' > /tmp/obj && rc cp /tmp/obj src/lhsrc/lh/held.bin" >/dev/null
+HV=$(RC ls -r --versions --json src/lhsrc/lh 2>/dev/null | jq -r '.items[] | select(.key=="lh/held.bin") | .version_id')
+RC legalhold set --version-id "$HV" src/lhsrc/lh/held.bin >/dev/null 2>&1 && pass "legal hold set on a version that has no retention" || fail "legal hold set"
+RRET=$(RCN retention info --json --version-id "$HV" src/lhsrc/lh/held.bin 2>&1); ev "$RRET"
+runjob h1 lh || { fail "run job h1"; exit 1; }
+ev "$(cat "$S/h1.line")"
+check "the run copied the version" "$(f h1 result)/$(f h1 copied)" "ok/1"
+HM=$(RC ls -r --json dst/offsite/lockedlh/_manifests/ 2>/dev/null | jq -r '.items[0].key')
+RC cat "dst/offsite/lockedlh/_manifests/${HM##*/}" > "$S/manifestlh.json"
+ev "$(jq -c . "$S/manifestlh.json" | head -c 800)"
+check "the manifest records the legal hold ON and no lock mode" "$(jq -r '.versions[0] | (.lock_mode // "") + "/" + (.legal_hold // "") + "/" + (.retain_until // "")' "$S/manifestlh.json")" "/ON/"
 
 step "4. restore into a fresh Object Lock bucket"
 runrestore() { # <tag> <target bucket> [copy prefix, default locked] [uncovered refuse|skip] [resume true|false]: the copier image, subcommand restore, read credential for the copy, write credential for the target

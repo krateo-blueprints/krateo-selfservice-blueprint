@@ -598,3 +598,38 @@ func TestResumeRefusesATargetThatIsNotThisRestoresAndWritesNothing(t *testing.T)
 		})
 	}
 }
+
+func TestRestoreNeverShortensARetentionAStaleHigherNumberedStateDoesNotWin(t *testing.T) {
+	c, _ := copyOf(vers()...)
+	s2, s3 := stateBody(until.Add(48*time.Hour), "ON"), stateBody(until.Add(24*time.Hour), "OFF") // state 3 is stale: shorter, hold released
+	c.objs[pfx+copier.LockKey("objects/a.bin/b2", 2)] = s2
+	c.objs[pfx+copier.LockKey("objects/a.bin/b2", 3)] = s3
+	addLockManifest(c, "r2", t0.Add(time.Hour), lockEntry(c, "b2", 2, s2))
+	addLockManifest(c, "r3", t0.Add(2*time.Hour), lockEntry(c, "b2", 3, s3))
+	tg := &memTarget{locked: true}
+	if res := run(c, tg); res.Result != "ok" {
+		t.Fatalf("%+v", res)
+	}
+	got := tg.puts[1].ret // a.bin b2
+	if got.Mode != "COMPLIANCE" || !got.Until.Equal(until.Add(48*time.Hour)) || got.LegalHold != "ON" {
+		t.Errorf("the longest retention and the union of holds: %+v", got)
+	}
+}
+
+func TestRestoreComparesLastModifiedAsTimesNotStrings(t *testing.T) {
+	// the same order key, so the source's last-modified decides: 10:00:05Z is BEFORE 10:00:05.5Z, though ".5Z" sorts before "Z" as text
+	c, _ := copyOf()
+	mk := func(id, lm, data string) copier.ManifestVersion {
+		b := []byte(data)
+		c.objs[pfx+copier.CopyKey("a.bin", id)] = b
+		return copier.ManifestVersion{Key: "a.bin", SourceVersionID: id, CopyKey: copier.CopyKey("a.bin", id), Size: int64(len(b)), SHA256: sum(b), Order: "i", LastModified: lm, Status: "copied"}
+	}
+	addLockManifest(c, "r2", t0.Add(time.Hour), mk("a-later", "2026-12-01T10:00:05.5Z", "later"), mk("z-earlier", "2026-12-01T10:00:05Z", "earlier"))
+	tg := &memTarget{locked: true}
+	if res := run(c, tg); res.Result != "ok" {
+		t.Fatalf("%+v", res)
+	}
+	if string(tg.puts[0].data) != "earlier" || string(tg.puts[1].data) != "later" {
+		t.Fatalf("%q then %q", tg.puts[0].data, tg.puts[1].data)
+	}
+}

@@ -62,6 +62,10 @@ type Config struct {
 	SrcPrefix string // "" or "a/b/": the part of the source key that is not copied
 	DstPrefix string // "" or "x/y/": prepended to every destination key
 	MaxErrors int    // the run stops after this many failed objects (0: 10)
+	// locked-versions checkpoints: the run's manifest is written in parts, after this many entries (0: 500) or this long since the last
+	// part (0: one minute), so a run that is stopped (SIGTERM, the deadline) loses at most the part in progress.
+	CheckpointEntries  int
+	CheckpointInterval time.Duration
 }
 
 // Result is the one JSON line of a run. Field order is the line's key order (the Alerts match the start of the line).

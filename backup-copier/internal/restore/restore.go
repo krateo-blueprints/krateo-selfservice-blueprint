@@ -243,10 +243,9 @@ func (r *Restorer) plan(ctx context.Context, res *Result) ([]entry, error) {
 			if prev.Order != v.Order {
 				r.Log.Warn("a manifest gives another order key for a version: the first recorded one is used", "manifest", o.Key, "key", v.Key, "version", v.SourceVersionID)
 			}
-			// The lock state is the highest numbered one a valid manifest lists (the entry's own state is 0), the newest manifest on a tie.
-			if v.LockN > prev.LockN || (v.LockN == prev.LockN && m.Started >= prev.started) {
-				prev.LockN, prev.LockMode, prev.RetainUntil, prev.LegalHold, prev.started = v.LockN, v.LockMode, v.RetainUntil, v.LegalHold, m.Started
-			}
+			// Every lock state a valid manifest lists counts, and a lock is never shortened by a restore: the retention is the LONGEST
+			// retain-until among them, a legal hold is applied when any of them says ON.
+			mergeLock(&prev.ManifestVersion, v)
 		}
 	}
 	if res.Manifests == 0 {
@@ -353,8 +352,8 @@ func (r *Restorer) plan(ctx context.Context, res *Result) ([]entry, error) {
 		if out[i].Order != out[j].Order {
 			return out[i].Order < out[j].Order
 		}
-		if out[i].LastModified != out[j].LastModified {
-			return out[i].LastModified < out[j].LastModified
+		if li, lj := mustTimeNano(out[i].LastModified), mustTimeNano(out[j].LastModified); !li.Equal(lj) {
+			return li.Before(lj) // parsed: "…:05Z" and "…:05.5Z" do not compare as strings
 		}
 		return out[i].SourceVersionID < out[j].SourceVersionID
 	})
@@ -602,3 +601,22 @@ func (r *Restorer) sameLockAsPlanned(e entry, got store.Retention) bool {
 }
 
 func mustTime(s string) time.Time { t, _ := time.Parse(time.RFC3339, s); return t.UTC() }
+
+// mergeLock folds one more recorded lock state of the same version into dst: the longest retention wins (COMPLIANCE over GOVERNANCE on
+// the same date), and the legal hold is ON when any state says so.
+func mergeLock(dst *copier.ManifestVersion, v copier.ManifestVersion) {
+	if v.LockMode != "" {
+		du, vu := mustTime(dst.RetainUntil), mustTime(v.RetainUntil)
+		if dst.LockMode == "" || vu.After(du) || (vu.Equal(du) && v.LockMode == "COMPLIANCE") {
+			dst.LockMode, dst.RetainUntil = v.LockMode, v.RetainUntil
+		}
+	}
+	if v.LegalHold == "ON" || dst.LegalHold == "" {
+		dst.LegalHold = v.LegalHold
+	}
+	if v.LockN > dst.LockN {
+		dst.LockN = v.LockN
+	}
+}
+
+func mustTimeNano(s string) time.Time { t, _ := time.Parse(time.RFC3339Nano, s); return t.UTC() }

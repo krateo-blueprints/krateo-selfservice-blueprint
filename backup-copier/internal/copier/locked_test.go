@@ -768,12 +768,12 @@ func TestAVersionCopiedLateLandsBetweenItsNeighboursAndKeepsTheOthersKeys(t *tes
 
 func TestAssignOrdersKeepsRecordedKeysAndFillsTheGaps(t *testing.T) {
 	rec := func(o string) probe { return probe{covered: true, e: ManifestVersion{Order: o}} }
-	got := assignOrders([]probe{{}, rec("m"), {}, {}, rec("t"), {}})
+	got := assignOrders(nVers(6), []probe{{}, rec("m"), {}, {}, rec("t"), {}}, nil)
 	if !(got[0] < "m" && got[1] == "m" && "m" < got[2] && got[2] < got[3] && got[3] < "t" && got[4] == "t" && "t" < got[5]) {
 		t.Fatalf("%v", got)
 	}
 	// recorded keys that do not ascend (a defect elsewhere) never produce an equal or lower key
-	got = assignOrders([]probe{rec("t"), rec("m"), {}})
+	got = assignOrders(nVers(3), []probe{rec("t"), rec("m"), {}}, nil)
 	if !(got[0] == "t" && got[1] > "t" && got[2] > got[1]) {
 		t.Fatalf("%v", got)
 	}
@@ -839,5 +839,127 @@ func TestARetentionWithFractionOfASecondIsRoundedUp(t *testing.T) {
 	}
 	if got["a.bin"] != "2027-06-01T12:00:01Z" || got["b.bin"] != "2027-06-01T12:00:05Z" {
 		t.Fatalf("%v", got)
+	}
+}
+
+func nVers(n int) []store.Version {
+	out := make([]store.Version, n)
+	for i := range out {
+		out[i] = store.Version{Key: "k", VersionID: string(rune('a' + i)), LastModified: t0.Add(time.Duration(i) * time.Second)}
+	}
+	return out
+}
+
+func TestALateCopiedVersionIsPlacedAmongAllRecordedVersionsEvenOnesTheSourceExpired(t *testing.T) {
+	s := &memVersions{}
+	s.add("rec/a.bin", "v1", "one", t0, comp)
+	s.add("rec/a.bin", "v2", "two", t0.Add(time.Second), comp)
+	s.add("rec/a.bin", "v3", "three", t0.Add(2*time.Second), comp)
+	d := newMem()
+	d.forbid["turin/rec/objects/a.bin/v2"] = true // v2 fails in run 1
+	if r := lockedRun(t, s, d, "run-1", t0.Add(time.Hour)); r.Result != "failed" || r.Copied != 2 {
+		t.Fatalf("%+v", r)
+	}
+	s.expire("rec/a.bin", "v1") // v1 leaves the source before v2 is copied
+	delete(d.forbid, "turin/rec/objects/a.bin/v2")
+	if r := lockedRun(t, s, d, "run-2", t0.Add(2*time.Hour)); r.Result != "ok" || r.Copied != 1 {
+		t.Fatalf("%+v", r)
+	}
+	o := orderOf(t, d, "a.bin")
+	if !(o["v1"] < o["v2"] && o["v2"] < o["v3"]) {
+		t.Fatalf("v2 must sit between v1 (expired at the source) and v3: %v", o)
+	}
+}
+
+func TestTheRecordedVersionsAreCarriedAcrossManifestsSoALateCopyStillFindsThem(t *testing.T) {
+	s := &memVersions{}
+	s.add("rec/a.bin", "v1", "one", t0, comp)
+	d := newMem()
+	lockedRun(t, s, d, "run-0", t0.Add(time.Hour)) // v1 alone in the first manifest
+	s.add("rec/a.bin", "v2", "two", t0.Add(time.Second), comp)
+	s.add("rec/a.bin", "v3", "three", t0.Add(2*time.Second), comp)
+	d.forbid["turin/rec/objects/a.bin/v2"] = true
+	if r := lockedRun(t, s, d, "run-1", t0.Add(2*time.Hour)); r.Result != "failed" || r.Copied != 1 { // v3 only: v1 is in the first manifest
+		t.Fatalf("%+v", r)
+	}
+	s.expire("rec/a.bin", "v1")
+	delete(d.forbid, "turin/rec/objects/a.bin/v2")
+	if r := lockedRun(t, s, d, "run-2", t0.Add(3*time.Hour)); r.Result != "ok" {
+		t.Fatalf("%+v", r)
+	}
+	o := orderOf(t, d, "a.bin")
+	if !(o["v1"] < o["v2"] && o["v2"] < o["v3"]) {
+		t.Fatalf("%v", o)
+	}
+}
+
+func TestAStoppedRunRecordsWhatItCopiedAndTheNextRunReadsNothingAlreadyListed(t *testing.T) {
+	src, dst := fixture(), newMem()
+	ctx, cancel := context.WithCancel(context.Background())
+	dst.onPut = func(n int) {
+		if n == 2 {
+			cancel() // SIGTERM / the deadline, after the second version was written
+		}
+	}
+	c := &Copier{Src: src, Dst: dst, Log: discard(), Now: func() time.Time { return t0.Add(time.Hour) },
+		Conf: Config{Job: "rec", RunID: "run-1", Layout: LayoutLockedVersions, SrcPrefix: "rec", DstPrefix: "turin/rec"}}
+	r1 := c.Run(ctx)
+	if r1.Result != "failed" {
+		t.Fatalf("a stopped run is not ok: %+v", r1)
+	}
+	listed := 0
+	for _, m := range manifestsOf(t, dst) {
+		listed += len(m.Versions)
+	}
+	if listed != r1.Copied || listed < 2 {
+		t.Fatalf("the manifest must list what the stopped run copied (%d copied): %d listed", r1.Copied, listed)
+	}
+	dst.onPut = nil
+	srcGets := src.gets
+	r2 := lockedRun(t, src, dst, "run-2", t0.Add(2*time.Hour))
+	if r2.Result != "ok" || r2.Skipped != listed || r2.Copied != 4-listed {
+		t.Fatalf("the next run copies only the rest: %+v (listed %d)", r2, listed)
+	}
+	for _, m := range manifestsOf(t, dst) {
+		for _, e := range m.Versions {
+			if e.Status == StatusPresent {
+				t.Errorf("%s was found without being listed and read again", e.CopyKey)
+			}
+		}
+	}
+	if got := src.gets - srcGets; got != 2*(4-listed) {
+		t.Errorf("the source was read %d times: nothing already listed may be read again", got)
+	}
+}
+
+func TestTheManifestIsCheckpointedInPartsAndEveryPartIsValidAndNamedByItsObjects(t *testing.T) {
+	src, dst := fixture(), newMem()
+	c := &Copier{Src: src, Dst: dst, Log: discard(), Now: func() time.Time { return t0.Add(time.Hour) },
+		Conf: Config{Job: "rec", RunID: "run-1", Layout: LayoutLockedVersions, SrcPrefix: "rec", DstPrefix: "turin/rec", CheckpointEntries: 1}}
+	if r := c.Run(context.Background()); r.Result != "ok" || r.Copied != 4 {
+		t.Fatalf("%+v", r)
+	}
+	ms := manifestsOf(t, dst)
+	if len(ms) < 3 {
+		t.Fatalf("%d parts for 3 keys at one entry each: %v", len(ms), keysUnder(dst, "_manifests/"))
+	}
+	total := 0
+	for k, m := range ms {
+		total += len(m.Versions)
+		for _, e := range m.Versions {
+			if dst.objs["turin/rec/"+e.CopyKey].meta[MetaManifest] != k {
+				t.Errorf("%s names %q, but is listed by %q", e.CopyKey, dst.objs["turin/rec/"+e.CopyKey].meta[MetaManifest], k)
+			}
+		}
+	}
+	if total != 4 {
+		t.Errorf("%d entries over all parts", total)
+	}
+	if ManifestPartKey(t0, "r", 1) != ManifestKey(t0, "r") || !(ManifestPartKey(t0, "r", 1) < ManifestPartKey(t0, "r", 2) && ManifestPartKey(t0, "r", 2) < ManifestPartKey(t0, "r", 10)) {
+		t.Error("parts must sort in order")
+	}
+	// a second run skips everything from the parts
+	if r := lockedRun(t, src, dst, "run-2", t0.Add(2*time.Hour)); r.Copied != 0 || r.Skipped != 4 {
+		t.Fatalf("%+v", r)
 	}
 }

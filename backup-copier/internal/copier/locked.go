@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -47,6 +48,7 @@ type lockID struct {
 type loadedManifest struct {
 	vers  map[verKey]ManifestVersion // copied / present entries
 	locks map[lockID]ManifestVersion // lock-update entries
+	byKey map[string][]ManifestPeer  // every version of a key this manifest knows: its own entries and its peers
 }
 
 type runState struct {
@@ -74,13 +76,17 @@ func (c *Copier) loadManifest(ctx context.Context, rs *runState, mkey string) (*
 		if m, derr := DecodeManifest(body); derr != nil {
 			c.Log.Warn("a manifest is not trusted", "key", mkey, "error", derr.Error())
 		} else {
-			lm = &loadedManifest{vers: map[verKey]ManifestVersion{}, locks: map[lockID]ManifestVersion{}}
+			lm = &loadedManifest{vers: map[verKey]ManifestVersion{}, locks: map[lockID]ManifestVersion{}, byKey: map[string][]ManifestPeer{}}
 			for _, e := range m.Versions {
 				if e.Status == StatusLockUpdate {
 					lm.locks[lockID{e.Key, e.SourceVersionID, e.LockN}] = e
 				} else {
 					lm.vers[verKey{e.Key, e.SourceVersionID}] = e
+					lm.byKey[e.Key] = append(lm.byKey[e.Key], ManifestPeer{e.Key, e.SourceVersionID, e.Order, e.LastModified})
 				}
+			}
+			for _, pr := range m.Peers {
+				lm.byKey[pr.Key] = append(lm.byKey[pr.Key], pr)
 			}
 		}
 	}
@@ -106,6 +112,37 @@ func (c *Copier) runLocked(ctx context.Context) error {
 	m := Manifest{Format: ManifestFormat, Job: c.Conf.Job, RunID: c.Conf.RunID, Started: started.Format(time.RFC3339), SourcePrefix: c.Conf.SrcPrefix, Versions: []ManifestVersion{}}
 
 	// The source is read as a stream, one key at a time: memory is the versions of ONE key, however large the bucket.
+	// The manifest is written in parts (checkpoints). The objects written after a part name the NEXT part in their metadata, so a part
+	// is only ever flushed between two groups of versions, and it lists exactly the objects that name it.
+	part, lastFlush := 1, c.now()
+	flushPart := func(fctx context.Context) error {
+		if len(m.Versions) == 0 {
+			return nil
+		}
+		if err := c.writeManifest(fctx, m, rs.manifestKey); err != nil {
+			return err
+		}
+		// The versions this part recovered are covered by it now: say so, so the next run does not read them again.
+		for _, e := range m.Versions {
+			if e.Status == StatusPresent {
+				if err := c.writeCover(fctx, e.CopyKey, rs.manifestKey); err != nil {
+					c.fail(err)
+				}
+			}
+		}
+		part++
+		rs.manifestKey = c.Conf.DstPrefix + ManifestPartKey(started, c.Conf.RunID, part)
+		m.Versions, m.Peers = []ManifestVersion{}, nil
+		lastFlush = c.now()
+		return nil
+	}
+	every, interval := c.Conf.CheckpointEntries, c.Conf.CheckpointInterval
+	if every <= 0 {
+		every = 500
+	}
+	if interval <= 0 {
+		interval = time.Minute
+	}
 	var group []store.Version
 	total, markers, badGroups := 0, 0, 0
 	flush := func() error {
@@ -138,7 +175,14 @@ func (c *Copier) runLocked(ctx context.Context) error {
 			}
 		}
 		total += len(vers)
-		m.Versions = append(m.Versions, c.copyGroup(ctx, vs, vers, rs)...)
+		es, peers := c.copyGroup(ctx, vs, vers, rs)
+		m.Versions = append(m.Versions, es...)
+		m.Peers = append(m.Peers, peers...)
+		if len(m.Versions) >= every || (len(m.Versions) > 0 && c.now().Sub(lastFlush) >= interval) {
+			if err := flushPart(ctx); err != nil {
+				return err
+			}
+		}
 		if ctx.Err() != nil {
 			c.fail(&opError{ReasonDestination, g[0].Key, ctx.Err()})
 			return errStopRun
@@ -176,21 +220,10 @@ func (c *Copier) runLocked(ctx context.Context) error {
 		}
 		c.Log.Warn("the source has no version under the prefix and this job has copied none yet: nothing to copy", "prefix", c.Conf.SrcPrefix, "delete_markers", markers)
 	}
-	if len(m.Versions) == 0 {
-		return nil
-	}
-	if err := c.writeManifest(ctx, m, rs.manifestKey); err != nil {
-		return err
-	}
-	// The versions this manifest recovered are covered by it now: say so, so the next run does not read them again.
-	for _, e := range m.Versions {
-		if e.Status == StatusPresent {
-			if err := c.writeCover(ctx, e.CopyKey, rs.manifestKey); err != nil {
-				c.fail(err)
-			}
-		}
-	}
-	return nil
+	// The final part is written on a context of its own: a run that was stopped must still record what it copied.
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return flushPart(fctx)
 }
 
 // probe is what one HEAD (and, for an existing object, the manifest that covers it) says about a version.
@@ -200,17 +233,33 @@ type probe struct {
 	exists        bool
 	e             ManifestVersion // the covering entry
 	covered       bool
+	mkey          string // the manifest that covers it
 	err           error
 }
 
 // copyGroup copies the versions of ONE key, oldest first. Each is probed first so that the versions already recorded keep their order
 // key and the others are given one between their recorded neighbours.
-func (c *Copier) copyGroup(ctx context.Context, vs store.VersionSource, vers []store.Version, rs *runState) []ManifestVersion {
+func (c *Copier) copyGroup(ctx context.Context, vs store.VersionSource, vers []store.Version, rs *runState) ([]ManifestVersion, []ManifestPeer) {
 	probes := make([]probe, len(vers))
 	for i, v := range vers {
 		probes[i] = c.probe(ctx, v, rs)
 	}
-	orders := assignOrders(probes)
+	// Every version of this key a valid manifest has recorded, whether the source still lists it or not.
+	known := map[string]ManifestPeer{}
+	for i, p := range probes {
+		if !p.covered {
+			continue
+		}
+		known[vers[i].VersionID] = ManifestPeer{p.e.Key, p.e.SourceVersionID, p.e.Order, p.e.LastModified}
+		if lm := rs.manifests[p.mkey]; lm != nil {
+			for _, pr := range lm.byKey[p.e.Key] {
+				if _, ok := known[pr.SourceVersionID]; !ok && ValidOrder(pr.Order) {
+					known[pr.SourceVersionID] = pr
+				}
+			}
+		}
+	}
+	orders := assignOrders(vers, probes, known)
 	var out []ManifestVersion
 	for i, v := range vers {
 		if ctx.Err() != nil || c.tooMany() {
@@ -223,37 +272,100 @@ func (c *Copier) copyGroup(ctx context.Context, vs store.VersionSource, vers []s
 		}
 		out = append(out, es...)
 	}
-	return out
+	var peers []ManifestPeer
+	if len(out) > 0 { // carry the recorded versions this manifest does not repeat, for the next late copy
+		listed := map[string]bool{}
+		for _, e := range out {
+			listed[e.SourceVersionID] = true
+		}
+		for id, pr := range known {
+			if !listed[id] {
+				peers = append(peers, pr)
+			}
+		}
+		sort.Slice(peers, func(i, j int) bool { return peers[i].SourceVersionID < peers[j].SourceVersionID })
+	}
+	return out, peers
 }
 
-// assignOrders returns the order key of every version of one key (oldest first). A version recorded by a valid manifest keeps the key
-// it has; every other gets one strictly between the nearest recorded keys below and above it, or after the last one. Nothing here
-// depends on how many versions the source still lists.
-func assignOrders(ps []probe) []string {
-	out := make([]string, len(ps))
-	known := make([]string, len(ps))
-	for i, p := range ps {
-		if p.covered && ValidOrder(p.e.Order) {
-			known[i] = p.e.Order
+// assignOrders returns the order key of every listed version of one key (oldest first). A version recorded by a valid manifest keeps the
+// key it has; every other gets one strictly between the nearest recorded keys below and above it in the key's FULL history: the listed
+// versions in the source's order, with the recorded versions the source no longer lists (known) placed among them by their last-modified
+// time and then version id. Nothing here depends on how many versions the source still lists.
+func assignOrders(vers []store.Version, ps []probe, known map[string]ManifestPeer) []string {
+	type item struct {
+		id    string
+		order string // "" = to assign
+		idx   int    // index in vers, -1 for a version the source no longer lists
+	}
+	listed := map[string]bool{}
+	for _, v := range vers {
+		listed[v.VersionID] = true
+	}
+	var gone []ManifestPeer
+	for id, pr := range known {
+		if !listed[id] {
+			gone = append(gone, pr)
 		}
 	}
+	sort.Slice(gone, func(i, j int) bool {
+		if gone[i].LastModified != gone[j].LastModified {
+			return parseTime(gone[i].LastModified).Before(parseTime(gone[j].LastModified))
+		}
+		return gone[i].SourceVersionID < gone[j].SourceVersionID
+	})
+	var seq []item
+	gi := 0
+	for i, v := range vers {
+		for gi < len(gone) && before(gone[gi], v) {
+			seq = append(seq, item{gone[gi].SourceVersionID, gone[gi].Order, -1})
+			gi++
+		}
+		o := ""
+		if ps[i].covered && ValidOrder(ps[i].e.Order) {
+			o = ps[i].e.Order
+		}
+		seq = append(seq, item{v.VersionID, o, i})
+	}
+	for ; gi < len(gone); gi++ {
+		seq = append(seq, item{gone[gi].SourceVersionID, gone[gi].Order, -1})
+	}
+	out := make([]string, len(vers))
 	prev := ""
-	for i := range ps {
-		if known[i] != "" && known[i] > prev {
-			out[i], prev = known[i], known[i]
+	for i := range seq {
+		cur := seq[i]
+		if cur.order != "" && cur.order > prev {
+			prev = cur.order
+			if cur.idx >= 0 {
+				out[cur.idx] = cur.order
+			}
 			continue
 		}
 		next := ""
-		for j := i + 1; j < len(ps); j++ {
-			if known[j] > prev {
-				next = known[j]
+		for j := i + 1; j < len(seq); j++ {
+			if seq[j].order > prev {
+				next = seq[j].order
 				break
 			}
 		}
-		out[i] = OrderBetween(prev, next)
-		prev = out[i]
+		k := OrderBetween(prev, next)
+		prev = k
+		if cur.idx >= 0 {
+			out[cur.idx] = k
+		}
 	}
 	return out
+}
+
+func parseTime(s string) time.Time { t, _ := time.Parse(time.RFC3339Nano, s); return t }
+
+// before: a recorded version that the source no longer lists sorts before listed version v by time, then version id.
+func before(g ManifestPeer, v store.Version) bool {
+	gt := parseTime(g.LastModified)
+	if !gt.Equal(v.LastModified) {
+		return gt.Before(v.LastModified)
+	}
+	return g.SourceVersionID < v.VersionID
 }
 
 func (c *Copier) probe(ctx context.Context, v store.Version, rs *runState) probe {
@@ -281,12 +393,13 @@ func (c *Copier) probe(ctx context.Context, v store.Version, rs *runState) probe
 		p.err = &opError{ReasonMismatch, p.dkey, fmt.Errorf("exists with %d bytes, the source version has %d", info.Size, v.Size)}
 		return p
 	}
-	e, covered, err := c.covering(ctx, rs, info.User[MetaManifest], ck, verKey{rel, v.VersionID})
+	e, mk, covered, err := c.covering(ctx, rs, info.User[MetaManifest], ck, verKey{rel, v.VersionID})
 	if err != nil {
 		p.err = err
 		return p
 	}
 	p.e, p.covered = e, covered && e.SHA256 == info.User[MetaSHA256] && e.Size == v.Size
+	p.mkey = mk
 	return p
 }
 
@@ -349,24 +462,24 @@ func (c *Copier) copyVersion(ctx context.Context, vs store.VersionSource, v stor
 
 // covering finds the entry of a version in a valid manifest: the one the object's metadata names, or the one a _covers/ object
 // names. A manifest that is missing, unreadable or fails its integrity check lists nothing.
-func (c *Copier) covering(ctx context.Context, rs *runState, metaManifest, ck string, id verKey) (ManifestVersion, bool, error) {
-	try := func(mkey string) (ManifestVersion, bool, error) {
+func (c *Copier) covering(ctx context.Context, rs *runState, metaManifest, ck string, id verKey) (ManifestVersion, string, bool, error) {
+	try := func(mkey string) (ManifestVersion, string, bool, error) {
 		lm, err := c.loadManifest(ctx, rs, mkey)
 		if err != nil || lm == nil {
-			return ManifestVersion{}, false, err
+			return ManifestVersion{}, "", false, err
 		}
 		e, ok := lm.vers[id]
-		return e, ok, nil
+		return e, mkey, ok, nil
 	}
-	if e, ok, err := try(metaManifest); err != nil || ok {
-		return e, ok, err
+	if e, mk, ok, err := try(metaManifest); err != nil || ok {
+		return e, mk, ok, err
 	}
 	body, err := c.readAll(ctx, c.Conf.DstPrefix+CoversDir+ck)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return ManifestVersion{}, false, nil
+		return ManifestVersion{}, "", false, nil
 	case err != nil:
-		return ManifestVersion{}, false, &opError{ReasonDestination, CoversDir + ck, err}
+		return ManifestVersion{}, "", false, &opError{ReasonDestination, CoversDir + ck, err}
 	}
 	return try(strings.TrimSpace(string(body)))
 }

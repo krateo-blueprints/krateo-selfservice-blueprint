@@ -87,8 +87,17 @@ the destination never listed).
   placed or released) the new state is written once as `_locks/<copy key>/<n>` (n counts from 2; state 1 is the manifest's) and listed in that
   run's manifest with status `lock-update`, with `lock_n` and the SHA-256 of the state's body (`lock_sha256`); the result line says
   `lock_updates`. **A state counts only when a valid manifest lists it so**: one whose run died before its manifest, or whose body no longer
-  matches, is ignored (WARN) and the next number after it is used, so a damaged state never wedges a job. A restore applies the highest state a
-  valid manifest lists.
+  matches, is ignored (WARN) and the next number after it is used, so a damaged state never wedges a job. A restore applies the
+  **longest** retain-until among the states valid manifests list (a retention is never shortened) and a legal hold when any of them says ON
+  (so a released hold comes back as ON: lifting it again is a decision for whoever restores).
+- **The manifest is written in parts.** A run writes its manifest as it goes: a part after 500 entries or one minute
+  (`<run start>-<run id>.json`, then `….p002.json`, …), each part complete and valid on its own, and the objects written after a part name the
+  next one. A run that is stopped (SIGTERM, the deadline) writes its last part on a fresh context with a 30-second bound, so it loses at most
+  the version in flight, and the next run finds everything already listed. Each part also carries `peers`: the versions of its keys that earlier
+  manifests recorded (order key and time), so a version copied late is placed among ALL recorded versions of its key, including ones that have
+  expired at the source since, without listing the destination.
+- **A legal hold without a retention** is read like any other lock: the retention and the legal hold are two requests, each with its own
+  "nothing is set" answer, and S3 answers the retention request of such a version with 404.
 - **Memory.** The source is listed page by page and processed one key at a time: the copier holds the versions of ONE key (and their order
   keys), however large the bucket. A restore holds one small record per version of the copy (the manifests' entries) and the key list of the
   copy: memory grows with the number of versions, about a few hundred bytes each; the copy's objects are streamed.
@@ -121,15 +130,15 @@ Writes into a COMPLIANCE bucket cannot be undone, so nothing is written until ev
    or GOVERNANCE with a date, a legal hold of ON or OFF, a well-formed order key) and manifests that disagree about a version stop the
    run (`manifest`). The copy is then listed (`objects/`, `prefix-object/`): **every object must be listed by a valid manifest** (an object a run wrote
    and never listed, because the copier has not run since, fails the restore with reason `uncovered` naming it; see `RESTORE_UNCOVERED`), and every listed version must have
-   its object, with its size. The highest lock state a valid manifest lists replaces the entry's lock (the `_locks/` objects are only cross-checked
-   against it: one that no valid manifest lists, or whose body is damaged, is ignored and counted in `lock_states_ignored`). Target keys are checked (at most 1024 bytes).
+   its object, with its size. The lock is the longest retain-until among the lock states valid manifests list, and the legal hold is ON when any says ON (the
+   `_locks/` objects are only cross-checked against it: one that no valid manifest lists, or whose body is damaged, is ignored and counted in `lock_states_ignored`). Target keys are checked (at most 1024 bytes).
    Finally every copy object is read and its SHA-256 compared with its manifest's (`verify`).
 3. **Pass 2, writes.** Versions of a key are written by their `order` key and by nothing else (not the version id, not the position in a
    listing; two equal keys, which only a version older than an already expired copy can have, fall back to the source's last-modified time and
    then the version id), so the newest is the latest. Each is written with `x-amz-object-lock-mode`,
    `x-amz-object-lock-retain-until-date` and the legal hold, hashed on the way, and read back by its new version id and hashed again. A version
    without a lock is written without lock headers.
-4. **Expired retention.** S3 refuses a retain-until date that is past when the request lands, so a version whose date is past (or within two minutes
+4. **Expired retention (a decision, stated here on purpose).** S3 refuses a retain-until date that is past when the request lands, so a version whose date is past (or within two minutes
    of now) is written **without its lock**: the result is still `ok`, but the line says `lock_expired` with the count and the log has one WARN per
    version (key, source version id, mode and date). A restore later than the retention of the oldest versions will report them here: read that
    count before treating the restored bucket as equal to the source.

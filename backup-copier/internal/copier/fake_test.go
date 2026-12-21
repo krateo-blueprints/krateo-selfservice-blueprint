@@ -34,6 +34,7 @@ type memStore struct {
 	corrupt      bool              // Put stores a flipped last byte
 	corruptMatch string            // when set, only keys containing it are corrupted
 	limit        int64             // MaxPutBytes
+	onPut        func(n int)       // called after each successful Put of a version object with the number of such puts so far
 	failPut      string            // a Put of a key containing it fails (once armed)
 	race         map[string]string // key -> content that appears just before a Put of that key (another writer won)
 	listErr      error
@@ -97,11 +98,14 @@ func (m *memStore) Stat(_ context.Context, key string) (store.Info, error) {
 	return store.Info{Size: int64(len(o.data)), ETag: etagOf(o.data), LastModified: o.mod, User: um}, nil
 }
 
-func (m *memStore) Put(_ context.Context, key string, r io.Reader, size int64, meta map[string]string) error {
+func (m *memStore) Put(ctx context.Context, key string, r io.Reader, size int64, meta map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ops = append(m.ops, "put "+key)
 	m.puts[key]++
+	if strings.Contains(key, "/_manifests/") && ctx.Err() != nil {
+		return ctx.Err() // a manifest written on a cancelled context is lost
+	}
 	if m.failPut != "" && strings.Contains(key, m.failPut) {
 		return errors.New("injected: the write failed")
 	}
@@ -126,6 +130,15 @@ func (m *memStore) Put(_ context.Context, key string, r io.Reader, size int64, m
 		mm[k] = v
 	}
 	m.objs[key] = &memObj{data: b, meta: mm, mod: time.Now()}
+	if m.onPut != nil && strings.Contains(key, "/objects/") {
+		n := 0
+		for k := range m.objs {
+			if strings.Contains(k, "/objects/") {
+				n++
+			}
+		}
+		m.onPut(n)
+	}
 	return nil
 }
 

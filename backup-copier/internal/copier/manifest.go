@@ -43,7 +43,19 @@ type Manifest struct {
 	Started      string            `json:"started"`
 	SourcePrefix string            `json:"source_prefix"`
 	Versions     []ManifestVersion `json:"versions"`
-	Integrity    string            `json:"integrity"`
+	// Peers are versions of the keys this manifest lists that EARLIER manifests recorded (they are not repeated in Versions): their
+	// order keys and times. A version copied late is placed among every recorded version of its key, including the ones that have
+	// expired at the source since, and this is where it finds them: the destination cannot be listed.
+	Peers     []ManifestPeer `json:"peers,omitempty"`
+	Integrity string         `json:"integrity"`
+}
+
+// ManifestPeer is a version recorded by an earlier manifest.
+type ManifestPeer struct {
+	Key             string `json:"key"`
+	SourceVersionID string `json:"source_version_id"`
+	Order           string `json:"order"`
+	LastModified    string `json:"last_modified"`
 }
 
 // ManifestVersion is one version. Key is relative to the source prefix ("" for the key that equals it), CopyKey to the destination
@@ -169,6 +181,15 @@ func ParseLockKey(k string) (copyKey string, n int, ok bool) {
 		return "", 0, false
 	}
 	return rest[:i], n, true
+}
+
+// ManifestPartKey is the key of part n (n >= 1) of a run's manifest: part 1 is the run's ManifestKey, later parts sort after it
+// ("json" < "p002" at the position after the dot).
+func ManifestPartKey(t time.Time, runID string, n int) string {
+	if n <= 1 {
+		return ManifestKey(t, runID)
+	}
+	return strings.TrimSuffix(ManifestKey(t, runID), ".json") + fmt.Sprintf(".p%03d.json", n)
 }
 
 // ManifestKey is the destination key (relative to the prefix) of the manifest of a run started at t.
