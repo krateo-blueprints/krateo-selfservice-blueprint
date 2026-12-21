@@ -653,7 +653,7 @@ childKrateo:
     chart:
       name: child-sso-federation
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.26"
+      version: "0.1.27"
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
@@ -661,8 +661,13 @@ childKrateo:
     # object an older federation job created (it has no krateo.io/created-by label), then remove it: the job labels that object and
     # changes nothing else. An object with another creator's label is never adopted. Operator-only, so a tenant cannot switch the
     # ownership check off. Passed to the federation release only when true.
+    # A private CA for the identity provider (Keycloak), by NAME only (child-sso-federation >= 0.1.27): {kind: ConfigMap|Secret (default
+    # ConfigMap), name, key} of a ConfigMap or Secret in the Openstack object's namespace in the child that holds the CA certificate (PEM)
+    # under `key`. Passed to the federation release's openstack.caBundleRef only when set (name and key both required); the bundle is
+    # never read or copied here, and it must exist in the child. Empty: the system trust store. Operator-only.
     openstack:
       adoptExisting: false
+      caBundleRef: {}
     # The identity chart, installed as its OWN init-helm entry AFTER child-sso-federation.
     # It cannot ship inside that release: its KeycloakUser CRD is produced by
     # keycloak-config-kog, which that release registers, and Helm validates every manifest
@@ -672,7 +677,7 @@ childKrateo:
     identityChart:
       name: child-sso-identity
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.26"
+      version: "0.1.27"
   # -------------------------------------------------------------------------
   # Prereq operators for the SSO-federation chart (DESIGN-A wave W0).
   # -------------------------------------------------------------------------
