@@ -24,6 +24,26 @@ tests:
       - equal: {path: "spec.data[0].secretKey", value: privateKey}
       - equal: {path: spec.target.name, value: git-token-app-key}
 
+  - it: privateKeyStore.remoteProperty picks one field of the entry
+    template: templates/token.yaml
+    documentSelector: {path: metadata.name, value: git-token-app-key}
+    set: {privateKeyStore.remoteProperty: private-key}
+    asserts:
+      - equal: {path: "spec.data[0].remoteRef", value: {key: gsm-key-placeholder, property: private-key}}
+
+  - it: no property is rendered when remoteProperty is unset or empty
+    template: templates/token.yaml
+    documentSelector: {path: metadata.name, value: git-token-app-key}
+    asserts:
+      - equal: {path: "spec.data[0].remoteRef", value: {key: gsm-key-placeholder}}
+
+  - it: an empty remoteProperty renders no property either
+    template: templates/token.yaml
+    documentSelector: {path: metadata.name, value: git-token-app-key}
+    set: {privateKeyStore.remoteProperty: ""}
+    asserts:
+      - notExists: {path: "spec.data[0].remoteRef.property"}
+
   - it: renders a namespaced GithubAccessToken with the ids, the key Secret ref and the two permissions
     template: templates/token.yaml
     documentSelector: {path: kind, value: GithubAccessToken}

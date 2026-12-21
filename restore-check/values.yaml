@@ -58,6 +58,8 @@ s3Reader:
     remoteKeys:
       accessKeyId: ""
       secretAccessKey: ""
+    # Optional, no value set here: remoteProperties.accessKeyId / .secretAccessKey name one field of the store entry (see README). Both may
+    # name fields of the same remote key. Unset = no `property` is rendered.
 
 # Alerts (alerts.observability.krateo.io): per set, one that fires when no result "ok" line was printed for alertAfterDays days, and
 # one that fires on any result "failed" line (an RPO over its target is one of them). They read the job's log lines, so they need the platform's log

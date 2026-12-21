@@ -4,6 +4,7 @@
 # privateKeyStore:            # the ClusterSecretStore (Google Secret Manager provider) the private key is read through
 #   name: <ClusterSecretStore name>
 #   remoteKey: <the Secret Manager secret holding the App's PEM private key>
+#   remoteProperty: <optional: the one field of that entry that holds the key; unset = not rendered>
 # github:
 #   appID: "<the GitHub App's ID>"
 #   installID: "<the installation's ID on the one organization>"
