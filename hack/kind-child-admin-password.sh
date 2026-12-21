@@ -261,8 +261,7 @@ cyc() { # cyc <mode> <n> <index>
   [ "$st" = fresh ] || { K -n "$ns" logs "$name-0" --since-time="$iso0" 2>&1 | grep "admin-password" | cut -c1-240 | head -20 | sed 's/^/EXPLOG /'; echo "EXP STALE host=$(host_hash|cut -c1-8) child=$(child_hash|cut -c1-8)"; }
 }
 for i in $(seq 1 20); do cyc restart "$i"; cyc control "$i"; done
-for i in $(seq 1 10); do cyc restart-settled "$i"; done
-echo "EXP SUMMARY: $(echo | true)"
+for i in $(seq 1 6); do cyc restart-settled "$i"; done
 exit 0
 echo "=== PART B: a new tenant gets a generated password ==="
 echo "STEP 9: nothing exists any more (no consumer, no host Secret, no child copy, no live Vcluster); render again"
