@@ -21,6 +21,7 @@ set:
   childKrateo.serviceDesk.oauthClientId: client-x
   childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
 profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
   childKrateo.platformStatus.enabled: true
   childKrateo.installer.version: "0.3.940"
 kubernetesProvider:
@@ -44,6 +45,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         llm-gateway-url: https://llm.example.test/v1
         parent-sso-enabled: "true"
