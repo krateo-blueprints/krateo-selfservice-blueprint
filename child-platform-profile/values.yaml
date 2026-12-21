@@ -627,7 +627,10 @@ childKrateo:
       condition: "request.userInfo.groups.exists(g, g == 'krateo:principal:human')"
   serviceDesk:
     platform:
-      baseUrl: https://krateo.zendesk.com
+      # The Zendesk instance the service desk files requests in, https, no path (for example https://example.zendesk.com).
+      # No default: empty is accepted while no tenant turns the service desk on, and a SelfserviceKrateo that turns it on
+      # is refused at render until this is set.
+      baseUrl: ""
       # Id of the "Krateo queue" custom field; its option tag openstack-support routes to the
       # OpenStack support group. 0 = send no queue. Leave 0 until the child installer accepts
       # componentValues.zendesk-kog.restDefinitions.request.queue (installer 0.3.761 does not):

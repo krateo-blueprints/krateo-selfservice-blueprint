@@ -87,7 +87,7 @@ sets:
     # to render enabled with it empty.
     objectStore:
       destinationPath: ""        # s3://<bucket>/<prefix>
-      endpointURL: ""            # empty: AWS; set for any other S3 API (path-style stores need s3AddressingStyle: path)
+      endpointURL: ""            # https://<host>[:port], the S3 API of the copy. No default: the chart refuses to render enabled with it empty (set https://s3.amazonaws.com for AWS S3; path-style stores need s3AddressingStyle: path)
       s3AddressingStyle: auto    # auto | path | virtual
       endpointCA: {}             # {name: <Secret in the scratch namespace>, key: <key>} for a private CA
       sidecar:

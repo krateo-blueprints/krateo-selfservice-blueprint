@@ -2,6 +2,8 @@
 # exist (components[].requiresKinds, installer 0.3.921 and later). Below that installer the render is refused: dropping the guard
 # would let the organisation render before its kinds exist.
 suite: child service desk requiresKinds
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
 templates:
   - templates/vcluster.yaml
 release:

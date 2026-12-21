@@ -39,7 +39,7 @@ With `enabled: true` the child installer gets:
 | `childKrateo.serviceDesk.reply` | tenant or admin | default `true`: add a public comment to a request (kind `ZendeskRequestReply`). |
 | `childKrateo.serviceDesk.history` | tenant or admin | default `true`: read a request's status and created / last-update / resolved times (kind `ZendeskRequestHistory`, read-only). |
 | `childKrateo.serviceDesk.verifyRequest.id` | platform administrator | default empty: a Zendesk request id; renders the one-shot verification Job below. |
-| `childKrateo.serviceDesk.platform.*` | platform only | Zendesk base URL, the queue field id, the namespace prefix and the Secret name. Refused at admission when a CR sets it. |
+| `childKrateo.serviceDesk.platform.*` | platform only | Zendesk base URL, the queue field id, the namespace prefix and the Secret name. Refused at admission when a CR sets it. `platform.baseUrl` has no default: set it in the ChildPlatformProfile (`spec.childKrateo.serviceDesk.platform.baseUrl`, for example `https://example.zendesk.com`); a SelfserviceKrateo that turns the desk on while it is empty is refused at render, naming the key. |
 
 `platform.queueFieldId` is 0 (no queue) until the child installer accepts
 `componentValues.zendesk-kog.restDefinitions.request.queue`; a key the installer's schema does not

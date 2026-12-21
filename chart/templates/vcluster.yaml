@@ -246,7 +246,10 @@ GONE under vcluster's syncer.
 {{-     if $parentSSO -}}{{- $sdGroups = append $sdGroups $parentSSO.group -}}{{- end -}}
 {{-   end -}}
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
-{{-   $sdBase := $sdp.baseUrl | default "https://krateo.zendesk.com" -}}
+{{-   $sdBase := $sdp.baseUrl | default "" -}}
+{{-   if not $sdBase -}}
+{{-     fail "childKrateo.serviceDesk.platform.baseUrl is required while the service desk is on: it is the Zendesk instance the service desk files requests in. It is a platform setting (spec.childKrateo.serviceDesk.platform.baseUrl of the ChildPlatformProfile named default), not a tenant value, and has no default. Set it to https://<subdomain>.zendesk.com, for example https://example.zendesk.com." -}}
+{{-   end -}}
 {{-   $serviceDeskFeature = "\n  serviceDesk: true" -}}
 {{-   $serviceDeskOwned = "\n  - serviceDesk" -}}
 {{-   $sdConv := eq (toString $sd.conversation) "true" -}}
