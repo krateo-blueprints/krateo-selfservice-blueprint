@@ -216,6 +216,37 @@ echo "STEP 8: the consumer still reads it (same pod, no restart), and the host S
 [ "$(host_hash)" = "$PWHASH" ] || die "the host Secret does not hold the password"
 pass "STEP 8: consumer pod unchanged, mounted file and host Secret hold the same password"
 
+echo "=== EXPERIMENT: delete and regenerate the host Secret repeatedly, immediately (A) or after the child's copy is gone (B) ==="
+K delete secret "$hostsecret" -n "$ns" --ignore-not-found >/dev/null
+K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
+render "$work/newchart" "$work/gen-render.yaml" --is-upgrade --set datastore=sqlite
+K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
+extract "$work/gen-render.yaml" "$work/gen-values.yaml" "$work/gen-objects.yaml" "$work/gen-vcluster.yaml"
+K apply -f "$work/gen-objects.yaml" >/dev/null
+poll 60 host_exists || die "no host secret"
+cur="$(host_hash)"; poll 120 child_is "$cur" || echo "EXP warmup: child did not follow"
+child_gone() { ! C -n "$cns" get secret admin-password >/dev/null 2>&1; }
+for mode in A B A B A B A B A B A B; do
+  for i in 1; do
+    T0=$(date +%s)
+    K delete externalsecret "$name-admin-password" -n "$ns" --wait=true >/dev/null 2>&1 || true
+    K delete secret "$hostsecret" -n "$ns" --ignore-not-found >/dev/null
+    if [ $mode = B ]; then
+      if poll 60 child_gone; then echo "EXP $mode: child copy gone after $(( $(date +%s) - T0 ))s"; else echo "EXP $mode: child copy NOT gone in 120s"; fi
+    fi
+    K apply -f "$work/gen-objects.yaml" >/dev/null
+    poll 30 host_exists || { echo "EXP $mode: no host secret"; continue; }
+    new="$(host_hash)"; T1=$(date +%s)
+    if poll 75 child_is "$new"; then echo "EXP $mode: child followed after $(( $(date +%s) - T1 ))s"; else
+      echo "EXP $mode: CHILD DID NOT FOLLOW in 150s; child hash=$(child_hash | cut -c1-8) new=${new:0:8} old=${cur:0:8}"
+      K -n "$ns" logs "$name-0" --since=200s 2>&1 | grep -i "admin-password" | cut -c1-300 | sed 's/^/EXPLOG /' | head -30
+      K -n "$ns" get secret -o custom-columns=N:.metadata.name,UID:.metadata.uid,A:.metadata.creationTimestamp | grep admin-password | sed 's/^/EXPHOST /'
+      C -n "$cns" get secret admin-password -o custom-columns=UID:.metadata.uid,RV:.metadata.resourceVersion,ANN:.metadata.annotations 2>&1 | sed 's/^/EXPCHILD /' | cut -c1-300
+    fi
+    cur="$new"
+  done
+done
+exit 0
 echo "=== PART B: a new tenant gets a generated password ==="
 echo "STEP 9: nothing exists any more (no host Secret, no live Vcluster); render again"
 K delete secret "$hostsecret" -n "$ns" --ignore-not-found >/dev/null
