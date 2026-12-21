@@ -1,0 +1,3 @@
+# Placeholder identifiers so the release image gate can render the chart. Not part of the package.
+org: example-org
+tokenSecretName: gh-org-properties-token
