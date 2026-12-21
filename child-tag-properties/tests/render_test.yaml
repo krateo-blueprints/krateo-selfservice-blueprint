@@ -1,0 +1,31 @@
+suite: child-tag-properties renders the one Configuration
+templates:
+  - templates/configuration.yaml
+release:
+  name: tp
+  namespace: krateo-system
+set:
+  configurationName: github-blueprints-config
+  secretName: git-provider-credentials
+tests:
+  - it: renders a RepoCustomPropertyValueConfiguration reading the child's token Secret
+    asserts:
+      - isKind: {of: RepoCustomPropertyValueConfiguration}
+      - equal: {path: metadata.name, value: github-blueprints-config}
+      - equal: {path: spec.authentication.bearer.tokenRef, value: {name: git-provider-credentials, namespace: krateo-system, key: token}}
+---
+suite: child-tag-properties refuses a missing identifier
+templates:
+  - templates/configuration.yaml
+release:
+  name: tp
+  namespace: krateo-system
+tests:
+  - it: names the missing configurationName
+    set: {secretName: git-provider-credentials}
+    asserts:
+      - failedTemplate: {errorPattern: "configurationName is required"}
+  - it: names the missing secretName
+    set: {configurationName: github-blueprints-config}
+    asserts:
+      - failedTemplate: {errorPattern: "secretName is required"}

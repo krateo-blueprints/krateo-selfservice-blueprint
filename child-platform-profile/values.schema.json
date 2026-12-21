@@ -347,6 +347,18 @@
             }
           }
         },
+        "tagProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Tags as GitHub custom properties on a child (docs/child-tag-properties.md).",
+          "properties": {
+            "minInstallerVersion": {
+              "type": "string",
+              "pattern": "^([0-9]+\\.[0-9]+\\.[0-9]+)?$",
+              "description": "The first child installer tag whose github-provider-kog serves RepoCustomPropertyValue on a valid oasgen-provider pair (CI proves it against that tag's pins). Empty: closed, no child gets the kind, even when the parent publishes the ConfigMap."
+            }
+          }
+        },
         "platformStatus": {
           "type": "object",
           "additionalProperties": false,

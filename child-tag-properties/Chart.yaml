@@ -1,0 +1,16 @@
+apiVersion: v2
+# child-tag-properties: delivered into each child by selfservice-krateo (its own helm[] entry) when the child's installer can serve
+# RepoCustomPropertyValue. It renders the one Configuration that kind needs, which no chart ships: the kind's CRD appears only once
+# github-provider-kog serves it, so the entry is retried until it does. See docs/child-tag-properties.md.
+name: child-tag-properties
+description: The RepoCustomPropertyValueConfiguration a child needs to write tags as GitHub custom properties, applied once github-provider-kog serves the kind.
+type: application
+version: CHART_VERSION
+home: https://krateo.io
+keywords:
+  - krateo
+  - selfservice
+  - github
+  - tags
+sources:
+  - https://github.com/krateo-blueprints/krateo-selfservice-blueprint

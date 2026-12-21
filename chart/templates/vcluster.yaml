@@ -142,11 +142,18 @@ GONE under vcluster's syncer.
 {{/* Tags as GitHub custom properties. The parent's github-property-definitions chart keeps ConfigMap cmp-tag-properties (key `keys`: the
      tag keys the platform mirrors, one source with the tag policy) in the broker namespace. While it exists, each child gets a host copy
      <cluster>-tag-properties, which vcluster syncs (the static fromHost mapping below) to krateo-system/cmp-tag-properties, where the
-     app-with-repo blueprint reads it, and its github-provider-kog serves RepoCustomPropertyValue. Absent: nothing here renders and the
-     output is unchanged. The child installer must then carry github-provider-kog with that kind (>= 0.24.0 on oasgen >= 1.14.0). */}}
+     app-with-repo blueprint reads it, its github-provider-kog serves RepoCustomPropertyValue, and the child-tag-properties chart (its own
+     helm[] entry, below) renders the Configuration that kind needs. All of it is per child: it needs the ConfigMap AND a child installer at
+     or above childKrateo.tagProperties.minInstallerVersion, the first tag whose github-provider-kog serves the kind on a valid oasgen pair
+     (hack/check-child-tag-properties-pin.py proves it against that tag's pins in CI). An older installer, or no floor set, gets nothing
+     even with the ConfigMap present. Absent: nothing here renders and the output is unchanged. */}}
 {{- $tagPropsKeys := "" -}}
 {{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
 {{-   $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
+{{- end -}}
+{{- $tagPropsFloor := (($ck.tagProperties | default dict).minInstallerVersion | default "") -}}
+{{- if or (not $tagPropsFloor) (semverCompare (printf "<%s" $tagPropsFloor) $ck.installer.version) -}}
+{{-   $tagPropsKeys = "" -}}
 {{- end -}}
 {{- $tagPropsKind := "" -}}
 {{- if $tagPropsKeys -}}
@@ -1048,6 +1055,15 @@ adminTokenSecret:
         "chart" (dict "name" "child-platform-status" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
         "release" (dict "name" "platform-status" "namespace" $childNs)
         "values" (dict "readerGroups" $psGroups | toYaml)
+        "timeout" "10m") -}}
+{{- end -}}
+{{/* The Configuration RepoCustomPropertyValue needs (no chart ships it; the kind's CRD appears once github-provider-kog serves the kind),
+     so its own LAST helm[] entry, retried until the CRD exists, for the reason the OIDCConfig above is. Same gate as the kind. */}}
+{{- if $tagPropsKeys -}}
+{{-   $helm = append $helm (dict
+        "chart" (dict "name" "child-tag-properties" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
+        "release" (dict "name" "tag-properties" "namespace" $childNs)
+        "values" (dict "configurationName" "github-blueprints-config" "secretName" $gitChildSecret | toYaml)
         "timeout" "10m") -}}
 {{- end -}}
 {{- $deploy := dict "vcluster" (dict

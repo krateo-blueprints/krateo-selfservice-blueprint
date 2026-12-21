@@ -1,0 +1,14 @@
+{{- $_ := required "configurationName is required" .Values.configurationName -}}
+{{- $_ = required "secretName is required" .Values.secretName -}}
+apiVersion: {{ .Values.resourceGroup }}/v1alpha1
+kind: RepoCustomPropertyValueConfiguration
+metadata:
+  name: {{ .Values.configurationName }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  authentication:
+    bearer:
+      tokenRef:
+        name: {{ .Values.secretName }}
+        namespace: {{ .Release.Namespace }}
+        key: {{ .Values.secretKey }}

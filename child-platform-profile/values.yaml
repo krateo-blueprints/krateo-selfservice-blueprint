@@ -441,6 +441,11 @@ childKrateo:
     configName: blueprint-rollout
     recordNamespace: krateo-blueprint-records
     recordPrefix: blueprint-record-
+  # Tags as GitHub custom properties (docs/child-tag-properties.md). A child gets RepoCustomPropertyValue, its Configuration and the key-list
+  # ConfigMap only when the parent publishes cmp-tag-properties AND its installer is at least this tag. Empty = closed. The tag must be one
+  # whose github-provider-kog serves the kind on a valid oasgen-provider pair; hack/check-child-tag-properties-pin.py proves it in CI.
+  tagProperties:
+    minInstallerVersion: ""
   # The child portal's "Platform status" page (docs/child-platform-status.md): the child installer's chart
   # version and Ready condition, and the compositions in the child that are not Ready, read INSIDE the child by
   # its own snowplow. Delivered as the child-platform-status chart, released with this one, as the child's last
