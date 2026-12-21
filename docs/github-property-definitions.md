@@ -22,6 +22,6 @@ organization token.
   `tenantStore.enabled: false` and `permissions.administration: null`, `permissions.organization_custom_properties: admin`; it has no store,
   so no tenant namespace can read it. Name its Secret in `tokenSecretName`.
 - **`publishToChildren`** (default off) also keeps ConfigMap `cmp-tag-properties`, which turns on the child side
-  ([child-tag-properties](./child-tag-properties.md)). Turn it on only after the child installer carries github-provider-kog 0.24.0 or later.
+  (see child-tag-properties.md once it lands). Turn it on only after the child installer carries github-provider-kog 0.24.0 or later.
 
 Prerequisite: the parent runs github-provider-kog (0.24.0 or later) serving the `CustomProperty` kind and its configuration kind.
