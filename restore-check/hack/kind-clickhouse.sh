@@ -103,7 +103,29 @@ mcr() { mc "$ROOT_USER" "$ROOT_PASS" "$@"; }
 waitFor 60 mcr ls a || { fail "mc cannot reach MinIO"; exit 1; }
 mcr mb --with-lock a/bkt >/dev/null && pass "bucket created with object lock (and so versioning)" || fail "mb --with-lock"
 mcr retention set --default governance 1d a/bkt >/dev/null && pass "a default retention is set on the bucket" || fail "default retention"
-mcr admin user add a "$RO_USER" "$RO_PASS" >/dev/null && mcr admin policy attach a readonly --user "$RO_USER" >/dev/null && pass "a read-only user exists" || fail "read-only user"
+# MinIO's built-in `readonly` policy has no ListBucket, so a list-and-read policy of our own: list the bucket, read objects, nothing else.
+cat <<YAML | k apply -f - >/dev/null
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: ro-policy, namespace: store}
+data:
+  policy.json: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation"],"Resource":["arn:aws:s3:::bkt"]},{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::bkt/*"]}]}'
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: mc-policy, namespace: store}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: mc
+      image: $MC_IMAGE
+      args: ["admin", "policy", "create", "a", "listread", "/pol/policy.json"]
+      env: [{name: MC_HOST_a, value: "http://$ROOT_USER:$ROOT_PASS@$MINIO_HP"}]
+      volumeMounts: [{name: pol, mountPath: /pol}]
+  volumes: [{name: pol, configMap: {name: ro-policy}}]
+YAML
+waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig '$KC' --context '$CTX' -n store get pod mc-policy -o jsonpath='{.status.phase}')\" = Succeeded ]" && pass "the list-and-read policy exists" || { k -n store logs mc-policy | tail -5; fail "policy create"; }
+mcr admin user add a "$RO_USER" "$RO_PASS" >/dev/null && mcr admin policy attach a listread --user "$RO_USER" >/dev/null && pass "a read-only user (list and read) exists" || fail "read-only user"
 
 step "the source ClickHouse writes two backups and their metadata.json"
 k -n store create secret generic writer --from-literal=ak="$ROOT_USER" --from-literal=sk="$ROOT_PASS" >/dev/null
@@ -204,7 +226,7 @@ mc "$RO_USER" "$RO_PASS" mb a/other >/dev/null 2>&1 && fail "the read-only key c
 
 step "3a. a planted wrong row count"
 bad=$(jq -c '.tables["exampledb.events"].rows_after += 1 | .tables["exampledb.events"].rows_before += 1' "$S/meta-audit.json")
-printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$bad'" | chq >/dev/null
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$bad'" | chq >/dev/null
 run_check
 check "audit: count_mismatch" "$(line audit '.result + "/" + .reason')" "failed/count_mismatch"
 check "billing is unaffected" "$(line billing .result)" ok
@@ -212,11 +234,11 @@ nopods "count_mismatch"
 
 step "3b. a backup written by a newer ClickHouse than the image"
 newer=$(jq -c '.clickhouse_version = "99.1.1.1"' "$S/meta-audit.json")
-printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$newer'" | chq >/dev/null
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$newer'" | chq >/dev/null
 run_check
 check "audit: version_older_than_backup" "$(line audit '.reason')" version_older_than_backup
 nopods "version"
-printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$(cat "$S/meta-audit.json")'" | chq >/dev/null
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$(cat "$S/meta-audit.json")'" | chq >/dev/null
 
 step "3c. a stale backup (limit 1 s)"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=1 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
