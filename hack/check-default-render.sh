@@ -28,6 +28,7 @@ declare -A EXPECT_FAIL=(
   # Every identifier (the Secret Manager store and key, the GitHub App and installation IDs, the Secret and store names) has no
   # default, so the render fails naming the first missing one.
   [git-provider-token]="privateKeyStore.name is required"
+  # org and the token Secret name have no default.
   [github-property-definitions]="org is required"
   # The PAM gateway's ServiceAccount name has no default: the chart renders no guess (values.yaml).
   [break-glass]="pamHop.serviceAccount.name is required"
