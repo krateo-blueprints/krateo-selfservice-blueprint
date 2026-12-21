@@ -42,3 +42,20 @@ with 0.37 the long-term line for existing clusters. The pins therefore stop at 0
 child at the previous pins gets a namespace and a ConfigMap, is upgraded with `helm upgrade` to the new chart and pins, and must
 keep both, report the new versions, resolve a name through the new CoreDNS and take a snapshot with the unchanged snapshot script.
 Its VolumeSnapshot API is a stand-in (kind has no snapshot driver); the composition step (1 and 2) is not exercised there.
+
+`hack/kind-vcluster-handover-rehearsal.sh` (workflow `vcluster-handover-rehearsal-kind`) exercises the composition steps with the real
+core-provider and the published charts: the `vcluster` definition moves to the new chart with `upgradePolicy: Manual` and no
+`krateo.io/upgrade-to-version` (both versions are served, the old controller stays and the existing `Vcluster` is not migrated), the
+parent composition is paused, the `selfservice-krateo` definition and the profile move together (the parent migrates while paused and
+the `Vcluster` still does not change), and the parent is unpaused. The new controller must upgrade the same helm
+release in place (no uninstall), the `Vcluster` object must keep its uid (it is re-versioned, not deleted and recreated, so the old
+controller sees no delete), the etcd disk and StatefulSet must be the same ones, data written in the child must survive, the parent
+must render once and the control plane must restart once. A final step flips the definition to `Automatic`; the rehearsal asserts that
+the old version is then pruned from the served versions and only records whether the old controller Deployment is also removed (see
+the TODO in the script: it is a known core-provider defect, the clean-up check for a version that changed under `Manual` runs once and is
+not retried; it is harmless, the old version is no longer served and has no instances). A second job runs the same sequence with
+`upgradePolicy: Automatic` as a control: it asserts only its premise (the existing `Vcluster` is migrated before the parent renders)
+and prints what it observed with `OBSERVED`. In the last runs nothing was uninstalled and the data survived, so Automatic is not
+shown to be destructive; it costs a second control-plane restart (first onto the new chart's default images, then onto the pins).
+Keep the `vcluster` definition on `Manual` for the roll for that reason, to restart the child once, and move it to `Automatic`
+only afterwards.
