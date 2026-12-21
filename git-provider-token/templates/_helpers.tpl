@@ -9,6 +9,9 @@
 {{- $_ = required "github.installID is required: the App's installation ID on the organization" $gh.installID -}}
 {{- $_ = required "tokenSecretName is required: the Secret the minted token is kept in" $v.tokenSecretName -}}
 {{- $_ = required "tokenStoreName is required: the ClusterSecretStore tenants read the token through" $v.tokenStoreName -}}
+{{- if and $v.tenantStore.enabled (hasKey ($v.permissions | default dict) "organization_custom_properties") -}}
+{{- fail "permissions.organization_custom_properties may only be set with tenantStore.enabled=false: an organization-level permission must never be served to tenants" -}}
+{{- end -}}
 {{- end -}}
 {{- define "git-provider-token.keySecret" -}}{{ printf "%s-app-key" .Values.tokenSecretName }}{{- end -}}
 {{- define "git-provider-token.generator" -}}{{ printf "%s-generator" .Values.tokenSecretName }}{{- end -}}
