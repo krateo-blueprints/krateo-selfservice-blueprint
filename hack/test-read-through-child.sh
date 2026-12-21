@@ -26,6 +26,13 @@ C() { n=$(( $(cat "$work/calls") + 1 )); echo $n > "$work/calls"; echo 'Unable t
 rm -f "$work/die"; ( READ_RETRY_SECONDS=6 READ_RETRY_SLEEP=2 read_hash c x >/dev/null 2>&1 ); rc=$?
 expect "never connects: dies" "$rc" 99; expect "never connects: says could not read" "$(grep -c 'could not read c' "$work/die")" 1
 
+# 3b. each attempt itself takes longer than the pause (a connection timeout): the limit is real time, so with a 3 s limit and
+# 2 s attempts there are at most 2 attempts, not limit/pause
+C() { n=$(( $(cat "$work/calls") + 1 )); echo $n > "$work/calls"; sleep 2; echo 'Unable to connect to the server: dial tcp 10.96.0.1:443: i/o timeout' >&2; return 1; }
+echo 0 > "$work/calls"; rm -f "$work/die"; s0=$SECONDS; ( READ_RETRY_SECONDS=3 READ_RETRY_SLEEP=1 read_hash e x >/dev/null 2>&1 ); rc=$?; el=$((SECONDS - s0))
+expect "slow attempts: dies" "$rc" 99; expect "slow attempts: at most 2 attempts" "$([ "$(cat "$work/calls")" -le 2 ] && echo yes)" yes
+expect "slow attempts: stops within the limit plus one attempt" "$([ "$el" -le 6 ] && echo yes)" yes
+
 # 4. another error is not retried
 C() { n=$(( $(cat "$work/calls") + 1 )); echo $n > "$work/calls"; echo 'error: unable to upgrade connection: container not found' >&2; return 1; }
 echo 0 > "$work/calls"; rm -f "$work/die"; ( read_hash d x >/dev/null 2>&1 ); rc=$?
