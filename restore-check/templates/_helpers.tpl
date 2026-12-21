@@ -33,12 +33,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
-{{- /* The ClickHouse image of a set: repository:tag, with @digest when set. */ -}}
-{{- define "restore-check.chImage" -}}
-{{- $i := .clickhouse.image -}}
-{{- if $i.digest -}}{{ printf "%s:%s@%s" $i.repository $i.tag $i.digest }}{{- else -}}{{ printf "%s:%s" $i.repository $i.tag }}{{- end -}}
-{{- end -}}
-
 {{- /* The inventory image: the backup copier of THIS release. The tag is the chart's own version (the release stamps CHART_VERSION and builds the image with the same tag, as backup-copy does), unless set; digest, when set, is appended. */ -}}
 {{- define "restore-check.inventoryImage" -}}
 {{- $i := .Values.inventory.image -}}

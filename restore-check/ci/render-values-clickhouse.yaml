@@ -4,12 +4,12 @@ sets:
   audit:
     enabled: true
     store: {url: "https://s3.example.test/example-bucket/example-prefix"}
-    clickhouse: {image: {tag: "26.1.2.3"}}
+    clickhouse: {images: {"26.1.2.3": "sha256:1111111111111111111111111111111111111111111111111111111111111111"}}
     tables: ["exampledb.events"]
     newest: {table: "exampledb.events", column: "event_time"}
   billing:
     enabled: true
     store: {url: "https://s3.example.test/example-bucket/example-prefix"}
-    clickhouse: {image: {tag: "26.1.2.3"}}
+    clickhouse: {images: {"26.1.2.3": "sha256:1111111111111111111111111111111111111111111111111111111111111111"}}
     tables: ["exampledb.records"]
     newest: {table: "exampledb.records", column: "rated_at"}

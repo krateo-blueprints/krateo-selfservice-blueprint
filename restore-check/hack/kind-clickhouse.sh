@@ -13,8 +13,11 @@
 #   1. The passing run, both sets: result ok, the newest COMPLETE backup (the one after it has no metadata.json and is ignored), rows
 #      equal to the backup's, the newest record read; the pod is gone; the bucket holds nothing the job wrote (versions counted).
 #   2. The key is read-only: a write and a delete with it are refused, while list and read work (the run above used it).
-#   3. A planted wrong row count: count_mismatch. A metadata.json that names a newer ClickHouse than the image:
-#      version_older_than_backup, and no restore is attempted. A stale backup (limit 1 s): rpo_exceeded.
+#      The audit table is a real ReplicatedMergeTree on a source with its own Keeper; the check's throwaway server has none, so it
+#      creates the table from the definition read out of the backup (same columns, plain engine) and restores into it. The billing
+#      table is a ReplacingMergeTree with duplicate keys: its plain and FINAL counts differ and both are compared.
+#   3. A planted wrong row count: count_mismatch. A metadata.json that names a ClickHouse version the set does not list:
+#      version_unlisted, and no restore is attempted. A stale backup (limit 60 s): rpo_exceeded.
 #   4. A store that does not answer (a blackhole address): the read hits its own limit and fails as timeout, within it.
 #   5. After every one of these runs no pod of the run is left in the scratch namespace.
 set -uo pipefail
@@ -127,8 +130,27 @@ YAML
 waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig '$KC' --context '$CTX' -n store get pod mc-policy -o jsonpath='{.status.phase}')\" = Succeeded ]" && pass "the list-and-read policy exists" || { k -n store logs mc-policy | tail -5; fail "policy create"; }
 mcr admin user add a "$RO_USER" "$RO_PASS" >/dev/null && mcr admin policy attach a listread --user "$RO_USER" >/dev/null && pass "a read-only user (list and read) exists" || fail "read-only user"
 
-step "the source ClickHouse writes two backups and their metadata.json"
+step "the source ClickHouse (with its own Keeper) writes a full and an incremental backup and their metadata.json"
 k -n store create secret generic writer --from-literal=ak="$ROOT_USER" --from-literal=sk="$ROOT_PASS" >/dev/null
+# A real Replicated table needs Keeper and macros on the SOURCE; the throwaway server of the check has neither.
+cat <<'YAML' | k apply -f - >/dev/null
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: src-config, namespace: store}
+data:
+  source.xml: |
+    <clickhouse>
+      <macros><shard>01</shard><replica>source</replica></macros>
+      <keeper_server>
+        <tcp_port>9181</tcp_port>
+        <server_id>1</server_id>
+        <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+        <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+        <raft_configuration><server><id>1</id><hostname>127.0.0.1</hostname><port>9234</port></server></raft_configuration>
+      </keeper_server>
+      <zookeeper><node><host>127.0.0.1</host><port>9181</port></node></zookeeper>
+    </clickhouse>
+YAML
 cat <<YAML | k apply -f - >/dev/null
 apiVersion: v1
 kind: Pod
@@ -141,38 +163,61 @@ spec:
       env:
         - {name: AK, valueFrom: {secretKeyRef: {name: writer, key: ak}}}
         - {name: SK, valueFrom: {secretKeyRef: {name: writer, key: sk}}}
+      volumeMounts: [{name: cfg, mountPath: /etc/clickhouse-server/config.d/source.xml, subPath: source.xml}]
       readinessProbe: {exec: {command: ["clickhouse-client", "-q", "select 1"]}, periodSeconds: 3}
+  volumes: [{name: cfg, configMap: {name: src-config}}]
 YAML
 k -n store wait --for=condition=Ready pod/ch-src --timeout=300s >/dev/null || { k -n store describe pod ch-src | tail -20; fail "ch-src not Ready"; exit 1; }
 chq() { k -n store exec -i ch-src -- bash -c 'shopt -u patsub_replacement 2>/dev/null; s=$(cat); s=${s//@@AK@@/$AK}; s=${s//@@SK@@/$SK}; printf "%s" "$s" | clickhouse-client -n'; }
 CHV=$(echo 'select version()' | chq); check "the source runs the pinned ClickHouse" "$CHV" "$CH_TAG"
 U=http://minio.store:9000/bkt/pre
-chq <<'SQL' >/dev/null
+# audit: a ReplicatedMergeTree table. billing: a ReplacingMergeTree with duplicate keys, so its plain and FINAL counts differ. Merges are
+# stopped on the source so the counts taken around a backup are the backup's.
+chq <<'SQL' >/dev/null || { fail "source tables"; exit 1; }
+SYSTEM STOP MERGES;
 CREATE DATABASE exampledb;
-CREATE TABLE exampledb.events (event_time DateTime, n UInt64) ENGINE = MergeTree ORDER BY event_time;
+CREATE TABLE exampledb.events (event_time DateTime, n UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/events', '{replica}') ORDER BY event_time;
 CREATE TABLE exampledb.records (rated_at DateTime, id UInt64, v UInt64) ENGINE = ReplacingMergeTree(v) ORDER BY id;
-INSERT INTO exampledb.events SELECT now() - number, number FROM numbers(100);
-INSERT INTO exampledb.records SELECT now() - number, number, 1 FROM numbers(100);
 SQL
+check "the audit source table really is a ReplicatedMergeTree" "$(echo "SELECT engine FROM system.tables WHERE database = 'exampledb' AND name = 'events'" | chq)" ReplicatedMergeTree
+table_meta() { # <set> <table> -> the backup chart's per-table entry, from the source's own counts and engine
+  local t=$2 eng n f merges=false
+  eng=$(echo "SELECT engine FROM system.tables WHERE database = 'exampledb' AND name = '${t#*.}'" | chq)
+  n=$(echo "SELECT count() FROM $t" | chq)
+  case "$eng" in *Replacing*|*Summing*|*Aggregating*|*Collapsing*) merges=true; f=$(echo "SELECT count() FROM $t FINAL" | chq) ;; *) f=null ;; esac
+  jq -nc --arg e "$eng" --argjson m "$merges" --argjson n "$n" --argjson f "$f" \
+    '{engine:$e,row_ttl:false,merges_rows:$m,rows_before:$n,rows_after:$n,exact:($m|not),rows_final_before:$f,rows_final_after:$f,final_exact:(if $m then true else null end),note:null}'
+}
 for s in audit billing; do
   t=events; [ "$s" = billing ] && t=records
+  if [ "$s" = audit ]; then
+    echo "INSERT INTO exampledb.events SELECT now() - number, number FROM numbers(100)" | chq >/dev/null
+  else
+    printf 'INSERT INTO exampledb.records SELECT now() - number, number, 1 FROM numbers(100);\nINSERT INTO exampledb.records SELECT now() - number, number, 2 FROM numbers(40);\n' | chq >/dev/null
+  fi
   chq <<SQL >/dev/null || fail "backup of $s"
-BACKUP TABLE exampledb.$t TO S3('$U/$s/c1/b1/', '@@AK@@', '@@SK@@');
+BACKUP TABLE exampledb.$t TO S3('$U/$s/c1/c1/', '@@AK@@', '@@SK@@');
 SQL
-  chq <<'SQL' >/dev/null
-INSERT INTO exampledb.events SELECT now() + number, number + 1000 FROM numbers(20);
-INSERT INTO exampledb.records SELECT now() + number, number + 1000, 1 FROM numbers(20);
-SQL
+  if [ "$s" = audit ]; then
+    echo "INSERT INTO exampledb.events SELECT now() + number, number + 1000 FROM numbers(20)" | chq >/dev/null
+  else
+    echo "INSERT INTO exampledb.records SELECT now() + number, number + 1000, 1 FROM numbers(20)" | chq >/dev/null
+  fi
   chq <<SQL >/dev/null || fail "incremental backup of $s"
-BACKUP TABLE exampledb.$t TO S3('$U/$s/c1/b2/', '@@AK@@', '@@SK@@') SETTINGS base_backup = S3('$U/$s/c1/b1/', '@@AK@@', '@@SK@@');
+BACKUP TABLE exampledb.$t TO S3('$U/$s/c1/c2/', '@@AK@@', '@@SK@@') SETTINGS base_backup = S3('$U/$s/c1/c1/', '@@AK@@', '@@SK@@');
 SQL
-  rows=$(echo "SELECT count() FROM exampledb.$t" | chq)
-  meta=$(jq -nc --arg s "$s" --arg v "$CHV" --arg t "exampledb.$t" --argjson r "$rows" --arg et "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '{set:$s,chain:"c1",id:"b2",kind:"incremental",base:"c1",end_time:$et,clickhouse_version:$v,rows:$r,tables:{($t):{rows_before:$r,rows_after:$r,exact:true}}}')
-  printf "%s" "$meta" > "$S/meta-$s.json"
-  printf 'INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s;\n' "'$U/$s/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$meta'" | chq >/dev/null && pass "$s: backups c1/b1, c1/b2 and metadata.json written" || fail "$s metadata"
+  entry=$(table_meta "$s" "exampledb.$t")
+  # The full backup's metadata (its own counts at its own time) and the incremental's, as the backup chart writes them.
+  for id in c1 c2; do
+    kind=full; [ "$id" = c2 ] && kind=incremental
+    meta=$(jq -nc --arg s "$s" --arg id "$id" --arg kind "$kind" --arg v "$CHV" --arg t "exampledb.$t" --argjson e "$entry" --arg et "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      '{set:$s,chain:"c1",id:$id,kind:$kind,base:"c1",end_time:$et,clickhouse_version:$v,tables:{($t):$e}}')
+    [ "$id" != c2 ] || printf "%s" "$meta" > "$S/meta-$s.json"
+    [ "$id" = c2 ] || meta=$(jq -c '.tables[].rows_before = 0 | .tables[].rows_after = 0 | .tables[].rows_final_before = null | .tables[].rows_final_after = null | .tables[].final_exact = null | .tables[].note = "full backup entry, not compared"' <<<"$meta")
+    printf 'INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n' "'$U/$s/c1/$id/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$meta'" | chq >/dev/null && pass "$s: c1/$id and its metadata.json written" || fail "$s metadata $id"
+  done
   # An INCOMPLETE newer backup (data, no metadata.json), the .lock object with its delete marker and an old version.
-  printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT 'partial';\n" "'$U/$s/c1/b3/.backup'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" | chq >/dev/null
+  printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT 'partial';\n" "'$U/$s/c1/c3/.backup'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" | chq >/dev/null
   printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT 'lock';\n" "'$U/$s/.lock'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" | chq >/dev/null
   mcr rm a/bkt/pre/$s/.lock >/dev/null
 done
@@ -182,9 +227,8 @@ h upgrade --install restore-check "$S/chart" --namespace restore-check-system --
   --set enabled=true --set "image=$JOB_IMAGE" --set alerts.enabled=false \
   --set sets.audit.enabled=true --set sets.billing.enabled=true \
   --set "sets.audit.store.url=$U" --set "sets.billing.store.url=$U" \
-  --set "sets.audit.clickhouse.image.repository=$CH_REPO" --set "sets.billing.clickhouse.image.repository=$CH_REPO" \
-  --set "sets.audit.clickhouse.image.tag=$CH_TAG" --set "sets.billing.clickhouse.image.tag=$CH_TAG" \
-  --set "sets.audit.clickhouse.image.digest=$CH_DIGEST" --set "sets.billing.clickhouse.image.digest=$CH_DIGEST" \
+  --set "sets.audit.clickhouse.repository=$CH_REPO" --set "sets.billing.clickhouse.repository=$CH_REPO" \
+  --set-json "sets.audit.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" --set-json "sets.billing.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" \
   --set "sets.audit.tables[0]=exampledb.events" --set "sets.billing.tables[0]=exampledb.records" \
   --set sets.audit.newest.table=exampledb.events --set sets.audit.newest.column=event_time \
   --set sets.billing.newest.table=exampledb.records --set sets.billing.newest.column=rated_at \
@@ -215,34 +259,39 @@ step "1. the passing run, both sets"
 V0=$(versions)
 run_check
 check "audit: ok" "$(line audit '.result + "/" + .reason')" "ok/none"
-check "audit: the newest COMPLETE backup (b3 has no metadata.json and is ignored)" "$(line audit .backup_id)" b2
+check "audit: the newest COMPLETE backup (c3 has no metadata.json and is ignored)" "$(line audit .backup_id)" c2
 check "audit: the line has a newest record time and an RTO" "$(line audit '(.newest | length > 0) and has("rto_seconds")')" true
 check "billing: ok" "$(line billing '.result + "/" + .reason')" "ok/none"
-check "billing: the newest complete backup" "$(line billing .backup_id)" b2
+check "audit: the counts were compared exactly" "$(line audit .comparison)" exact
+check "billing: plain and FINAL counts were both compared exactly" "$(line billing .comparison)" exact
+has_in_log() { grep -qF -- "$1" "$S/run.log"; }
+has_in_log "audit counts exampledb.events=120" && pass "audit: the Replicated table restored 120 rows" || fail "audit row count in the log"
+has_in_log "billing counts exampledb.records=160" && pass "billing: the plain count includes the duplicates (160), FINAL is compared separately" || fail "billing plain count in the log"
+check "billing: the newest complete backup" "$(line billing .backup_id)" c2
 nopods "pass"
 check "the bucket holds nothing the job wrote (object versions before and after)" "$(versions)" "$V0"
 grep -q "$RO_PASS" "$S/run.log" && fail "the secret key is in the job log" || pass "the secret key is not in the job log"
 
 step "2. the key is read-only"
 out=$(mc "$RO_USER" "$RO_PASS" ls a/bkt/pre/audit/ 2>&1) && pass "list works with it" || fail "list with the read-only key: $out"
-mc "$RO_USER" "$RO_PASS" rm a/bkt/pre/audit/c1/b2/metadata.json >/dev/null 2>&1 && fail "the read-only key could delete" || pass "a delete with it is refused"
+mc "$RO_USER" "$RO_PASS" rm a/bkt/pre/audit/c1/c2/metadata.json >/dev/null 2>&1 && fail "the read-only key could delete" || pass "a delete with it is refused"
 mc "$RO_USER" "$RO_PASS" mb a/other >/dev/null 2>&1 && fail "the read-only key could create a bucket" || pass "a write with it is refused"
 
 step "3a. a planted wrong row count"
 bad=$(jq -c '.tables["exampledb.events"].rows_after += 1 | .tables["exampledb.events"].rows_before += 1' "$S/meta-audit.json")
-printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$bad'" | chq >/dev/null
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/c2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$bad'" | chq >/dev/null
 run_check
 check "audit: count_mismatch" "$(line audit '.result + "/" + .reason')" "failed/count_mismatch"
 check "billing is unaffected" "$(line billing .result)" ok
 nopods "count_mismatch"
 
-step "3b. a backup written by a newer ClickHouse than the image"
+step "3b. a backup made by a ClickHouse version the set does not list"
 newer=$(jq -c '.clickhouse_version = "99.1.1.1"' "$S/meta-audit.json")
-printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$newer'" | chq >/dev/null
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/c2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$newer'" | chq >/dev/null
 run_check
-check "audit: version_older_than_backup" "$(line audit '.reason')" version_older_than_backup
+check "audit: version_unlisted" "$(line audit '.reason')" version_unlisted
 nopods "version"
-printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/b2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$(cat "$S/meta-audit.json")'" | chq >/dev/null
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/c2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$(cat "$S/meta-audit.json")'" | chq >/dev/null
 
 step "3c. a stale backup (limit 60 s)"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=60 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }

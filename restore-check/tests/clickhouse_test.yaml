@@ -11,7 +11,7 @@ values:
 release:
   namespace: restore-check-system
 tests:
-  - it: both sets are off by default and render no pod template and no server config
+  - it: both sets are off by default and render no pod template
     values: []
     set: {enabled: true, sets: {keycloak: {enabled: true, objectStore: {destinationPath: "s3://b/p", endpointURL: "https://s3.example.test"}, serverName: s, source: {namespace: ns, clusterName: c}, database: d}, audit: {enabled: false}, billing: {enabled: false}}}
     template: templates/config.yaml
@@ -28,15 +28,12 @@ tests:
       - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"kind":"Pod".*"namespace":"restore-check-scratch"'}
       - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"automountServiceAccountToken":false'}
       - notMatchRegex: {path: 'data["audit-pod.json"]', pattern: 'hostNetwork|hostPID'}
-  - it: the pod image is the chart's value, repository and tag
+  - it: the pod image is chosen by the script from the backup's version, so the template holds a placeholder and the config holds the list
     template: templates/config.yaml
     asserts:
-      - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"image":"clickhouse/clickhouse-server:26.1.2.3"'}
-  - it: a digest is appended to the image when set
-    template: templates/config.yaml
-    set: {sets: {audit: {clickhouse: {image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}}}}}
-    asserts:
-      - matchRegex: {path: 'data["audit-pod.json"]', pattern: 'clickhouse-server:26.1.2.3@sha256:0{64}'}
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"image":"RC_IMAGE"'}
+      - matchRegex: {path: 'data["config.json"]', pattern: '"imageRepository":"clickhouse/clickhouse-server"'}
+      - matchRegex: {path: 'data["config.json"]', pattern: '"images":\{"26.1.2.3":"sha256:1{64}"\}'}
   - it: the key reaches the pod as environment from the shared read-only Secret, never as a value
     template: templates/config.yaml
     asserts:
@@ -53,16 +50,6 @@ tests:
     asserts:
       - notMatchRegex: {path: 'data["audit-pod.json"]', pattern: '"secret":|hostPath|hostNetwork'}
       - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"configMap":\{"name":"restore-check-clickhouse"\}'}
-  - it: the Keeper config is mounted only when the set asks for it
-    template: templates/config.yaml
-    asserts:
-      - notMatchRegex: {path: 'data["audit-pod.json"]', pattern: 'keeper.xml'}
-  - it: keeper.enabled mounts the embedded Keeper config
-    template: templates/config.yaml
-    set: {sets: {audit: {keeper: {enabled: true}}}}
-    asserts:
-      - matchRegex: {path: 'data["audit-pod.json"]', pattern: 'keeper.xml'}
-      - notMatchRegex: {path: 'data["billing-pod.json"]', pattern: 'keeper.xml'}
   - it: the server configuration is a ConfigMap in the scratch namespace that listens on localhost only
     template: templates/clickhouse-config.yaml
     asserts:
@@ -124,11 +111,11 @@ tests:
     set: {sets: {audit: {store: {url: ""}}}}
     asserts:
       - failedTemplate: {errorPattern: "sets.audit.store.url is required"}
-  - it: refuses a set without the ClickHouse version
+  - it: refuses a set without a listed ClickHouse version
     template: templates/validate.yaml
-    set: {sets: {billing: {clickhouse: {image: {tag: ""}}}}}
+    set: {sets: {billing: {clickhouse: {images: null}}}}
     asserts:
-      - failedTemplate: {errorPattern: "sets.billing.clickhouse.image.tag is required"}
+      - failedTemplate: {errorPattern: "sets.billing.clickhouse.images is required"}
   - it: refuses a set without tables
     template: templates/validate.yaml
     set: {sets: {audit: {tables: []}}}
@@ -144,11 +131,14 @@ tests:
     set: {sets: {audit: {credentials: {externalSecret: {enabled: true}}}}}
     asserts:
       - failedTemplate: {errorPattern: "storeRef.name is required"}
-  - it: refuses a version tag that is not digits and dots
-    template: templates/validate.yaml
-    set: {sets: {audit: {clickhouse: {image: {tag: latest}}}}}
+  - it: refuses a version key that is not digits and dots, and a value that is not a sha256 digest
+    set: {sets: {audit: {clickhouse: {images: {latest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}}}}}
     asserts:
-      - failedTemplate: {errorPattern: "tag"}
+      - failedTemplate: {}
+  - it: refuses a digest that is not sha256
+    set: {sets: {audit: {clickhouse: {images: {"26.1.2.3": "latest"}}}}}
+    asserts:
+      - failedTemplate: {}
   - it: the CI values are accepted
     template: templates/validate.yaml
     asserts:

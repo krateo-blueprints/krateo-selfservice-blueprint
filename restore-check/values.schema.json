@@ -21,14 +21,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "image": {
+            "repository": {"type": "string", "pattern": "^[a-z0-9][a-z0-9./_-]*$"},
+            "images": {
               "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "repository": {"type": "string", "pattern": "^[a-z0-9][a-z0-9./_-]*$"},
-                "tag": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)*)?$", "description": "The ClickHouse version the platform runs now (digits and dots)."},
-                "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"}
-              }
+              "description": "ClickHouse version (digits and dots) to image digest: the only versions the check may start.",
+              "propertyNames": {"pattern": "^[0-9]+(\\.[0-9]+)*$"},
+              "additionalProperties": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
             },
             "resources": {"type": "object"},
             "storage": {"type": "object", "additionalProperties": false, "properties": {"sizeLimit": {"type": "string", "pattern": "^[0-9]+(Mi|Gi|Ti)$"}}}
@@ -47,7 +45,6 @@
         "readTimeoutSeconds": {"type": "integer", "minimum": 10},
         "restoreTimeoutSeconds": {"type": "integer", "minimum": 60},
         "alertAfterDays": {"type": "integer", "minimum": 1, "maximum": 60},
-        "keeper": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
         "credentials": {
           "type": "object",
           "additionalProperties": false,

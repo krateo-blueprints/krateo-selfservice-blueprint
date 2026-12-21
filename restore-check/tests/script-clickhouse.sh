@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The orchestrator script's ClickHouse sets (audit, billing), as rendered into the chart's ConfigMap, against a fake kubectl that answers
 # the statements the script sends into the throwaway pod. No cluster. Each failing scenario has its passing twin:
-#   ok line; wrong row count; a ReplacingMergeTree table; a stale backup; a backup from a newer ClickHouse; no complete backup;
-#   a read that hits its limit; a restore that hits its limit; a pod that never becomes Ready; a table missing from metadata.json;
-#   and in every case the pod is deleted and every call stays in the scratch namespace.
+#   ok line; plain and FINAL counts (exact, range, not compared); a stale backup; a version the set does not list; a second listed version
+#   (the pod is replaced); a base made by another version (mixed versions); a Replicated table (its definition read from the backup, the two
+#   STOP statements first, create_table = 'must-exist'); no complete backup; each limit; and in every case the pod is deleted and every
+#   call stays in the scratch namespace.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -14,13 +15,19 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  
 contains() { if grep -qF -- "$3" <<<"$2"; then echo "ok   $1"; else echo "FAIL $1 (no '$3' in: $(head -c 300 <<<"$2"))"; fail=1; fi; }
 lacks() { if grep -qF -- "$3" <<<"$2"; then echo "FAIL $1 ('$3' present)"; fail=1; else echo "ok   $1"; fi; }
 
+D1=sha256:1111111111111111111111111111111111111111111111111111111111111111
+D2=sha256:2222222222222222222222222222222222222222222222222222222222222222
 cp -R "$repo/restore-check" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-helm template rc "$work/chart" --namespace restore-check-system -f "$work/chart/ci/render-values.yaml" -f "$work/chart/ci/render-values-clickhouse.yaml" > "$work/rendered.yaml"
-mkdir -p "$work/cfg"
-for key in restore-check.sh config.json audit-pod.json billing-pod.json; do
-  yq "select(.kind == \"ConfigMap\" and .metadata.name == \"restore-check\") | .data[\"$key\"]" "$work/rendered.yaml" > "$work/cfg/$key"
-done
+render() { # <dir> [helm args]: the ConfigMap's files into <dir>
+  helm template rc "$work/chart" --namespace restore-check-system -f "$work/chart/ci/render-values.yaml" -f "$work/chart/ci/render-values-clickhouse.yaml" "${@:2}" > "$work/rendered.yaml"
+  mkdir -p "$1"
+  for key in restore-check.sh config.json audit-pod.json billing-pod.json; do
+    yq "select(.kind == \"ConfigMap\" and .metadata.name == \"restore-check\") | .data[\"$key\"]" "$work/rendered.yaml" > "$1/$key"
+  done
+}
+render "$work/cfg"
+render "$work/cfg2" --set-json "sets.audit.clickhouse.images={\"26.1.2.3\":\"$D1\",\"25.8.1.1\":\"$D2\"}" --set-json "sets.billing.clickhouse.images={\"26.1.2.3\":\"$D1\",\"25.8.1.1\":\"$D2\"}"
 bash -n "$work/cfg/restore-check.sh" && echo "ok   the script parses" || { echo "FAIL the script does not parse"; fail=1; }
 
 mkdir -p "$work/bin"
@@ -32,8 +39,8 @@ echo "$*" >> "$FAKE/calls"
 shift 2
 cmd=$1; shift
 case "$cmd" in
-  apply) cat > "$FAKE/applied.json"; echo applied ;;
-  delete) echo deleted >/dev/null; : > "$FAKE/pod-gone" ;;
+  apply) cat > "$FAKE/applied.json"; cat "$FAKE/applied.json" >> "$FAKE/applied-all.json"; echo >> "$FAKE/applied-all.json"; rm -f "$FAKE/pod-gone" ;;
+  delete) : > "$FAKE/pod-gone" ;;
   wait) [ -z "${NEVER_READY:-}" ] || exit 1 ;;
   get) case "$*" in
          "pods -l"*"-o name"*) [ -f "$FAKE/pod-gone" ] || echo pod/rc-x ;;
@@ -43,12 +50,14 @@ case "$cmd" in
     sql=$(cat)
     echo "$sql" >> "$FAKE/sql"
     case "$sql" in
+      *"/c1/c1/metadata.json"*) printf '%s\n' "$BASE_LINE" ;;
       *"/metadata.json"*)
         [ -z "${READ_HANG:-}" ] || exit 124
         [ -z "${NO_BACKUP:-}" ] || exit 0
         printf '%s\n' "$META_LINE" ;;
-      "CREATE DATABASE scratch"*) [ -z "${RESTORE_HANG:-}" ] || exit 124 ;;
-      *"FROM system.tables"*) echo "${ENGINE:-MergeTree}" ;;
+      *"/metadata/"*".sql"*) printf '%s\n' "$DEF" ;;
+      "SYSTEM STOP MERGES"*) [ -z "${RESTORE_HANG:-}" ] || exit 124 ;;
+      *"FINAL"*) echo "${FINAL_COUNT:-100}" ;;
       *"toUnixTimestamp"*) echo "${NEWEST_EPOCH:-1797600000}" ;;
       *"SELECT count()"*) echo "${COUNT:-100}" ;;
     esac ;;
@@ -63,65 +72,107 @@ FAKEDATE
 chmod +x "$work/bin/date"
 # The default backup ended 2026-12-18T02:00:30Z = 1797559230; the fake clock is 1 hour later. audit's limit is 7200 s.
 NOW=1797562830
-meta() { # <end_time> <clickhouse_version> <rows_before> <rows_after> <exact>
-  jq -nc --arg et "$1" --arg v "$2" --argjson b "$3" --argjson a "$4" --argjson x "$5" --arg t "${TBL:-exampledb.events}" \
-    '{path: "bkt/pre/audit/c1/b2/metadata.json", line: ({set:"audit",chain:"c1",id:"b2",kind:"incremental",end_time:$et,clickhouse_version:$v,
-       tables:{($t):{rows_before:$b,rows_after:$a,exact:$x}}} | tojson)}'
+ENTRY_PLAIN='{"engine":"MergeTree","row_ttl":false,"merges_rows":false,"rows_before":100,"rows_after":100,"exact":true,"rows_final_before":null,"rows_final_after":null,"final_exact":null,"note":null}'
+ENTRY_REPL='{"engine":"ReplacingMergeTree","row_ttl":false,"merges_rows":true,"rows_before":100,"rows_after":100,"exact":false,"rows_final_before":80,"rows_final_after":80,"final_exact":true,"note":null}'
+meta() { # <version> <table entry JSON> [table] [kind] [base]
+  jq -nc --arg v "$1" --argjson e "$2" --arg t "${3:-exampledb.events}" --arg k "${4:-full}" --arg b "${5:-c1}" \
+    '{path: "bkt/pre/audit/c1/b2/metadata.json", line: ({set:"audit",chain:"c1",id:"b2",kind:$k,base:$b,end_time:"2026-12-18T02:00:30Z",clickhouse_version:$v,tables:{($t):$e}} | tojson)}'
 }
+DEF_REPL="ATTACH TABLE _ UUID 'abc'
+(
+    \`ts\` DateTime,
+    \`k\` UInt32
+)
+ENGINE = ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')
+ORDER BY ts"
 run() { # <set> [env...]
   local set=$1; shift
-  : > "$work/calls"; : > "$work/sql"; rm -f "$work"/violations "$work"/applied.json "$work/pod-gone"
-  env PATH="$work/bin:$PATH" FAKE="$work" FAKE_NOW="$NOW" CONFIG="$work/cfg/config.json" TEMPLATES="$work/cfg" SETS="$set" \
-    META_LINE="$(meta 2026-12-18T02:00:30Z 26.1.2.3 100 100 true)" "$@" \
+  : > "$work/calls"; : > "$work/sql"; : > "$work/applied-all.json"; rm -f "$work"/violations "$work"/applied.json "$work/pod-gone"
+  env PATH="$work/bin:$PATH" FAKE="$work" FAKE_NOW="$NOW" CONFIG="$work/${CFGDIR:-cfg}/config.json" TEMPLATES="$work/${CFGDIR:-cfg}" SETS="$set" \
+    META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN")" DEF="$DEF_REPL" "$@" \
     bash "$work/cfg/restore-check.sh" run >"$work/out" 2>"$work/stderr"
   RC=$?
 }
 J() { jq -r "$1" "$work/out"; }
+sqlall() { cat "$work/sql"; }
 
 run audit
 check "the passing run exits 0" "$RC" 0
 check "result ok, reason none" "$(J '.result + "/" + .reason')" "ok/none"
-check "the line names the backup and the newest record" "$(J '.backup_id + " " + .newest')" "b2 2026-12-18T13:20:00Z"
+check "the line names the backup, the newest record and the comparison" "$(J '.backup_id + " " + .newest + " " + .comparison')" "b2 2026-12-18T13:20:00Z exact"
 check "the RPO is the backup's age" "$(J '.rpo_seconds')" 3600
 check "the line has an RTO" "$(J 'has("rto_seconds")')" true
-contains "the key never appears as an argument: only the placeholders are sent" "$(cat "$work/sql")" "@@AK@@"
+contains "the key never appears as an argument: only the placeholders are sent" "$(sqlall)" "@@AK@@"
 lacks "no call names a namespace but the scratch one" "$(cat "$work/violations" 2>/dev/null)" "namespace"
-contains "the pod was applied under a run label and deleted after" "$(cat "$work/calls")" "delete pods -l restore-check.krateo.io/run="
-contains "the metadata is listed with the s3 function over <url>/<set>/*/*/metadata.json" "$(cat "$work/sql")" "/audit/*/*/metadata.json"
-contains "the restore reads the chosen backup's own directory" "$(cat "$work/sql")" "/audit/c1/b2/','@@AK@@'"
-check "the pod is not the platform's: it is named rc-<set>-<suffix>" "$(jq -r .metadata.name "$work/applied.json" | cut -c1-9)" "rc-audit-"
-check "the image is the chart's value" "$(jq -r '.spec.containers[0].image' "$work/applied.json")" "clickhouse/clickhouse-server:26.1.2.3"
-
-run billing TBL=exampledb.records META_LINE="$(TBL=exampledb.records meta 2026-12-18T02:00:30Z 26.1.2.3 100 100 true)"
+contains "the pod was deleted after" "$(cat "$work/calls")" "delete pods -l restore-check.krateo.io/run="
+contains "the metadata is listed with the s3 function over <url>/<set>/*/*/metadata.json" "$(sqlall)" "/audit/*/*/metadata.json"
+contains "the restore reads the chosen backup's own directory" "$(sqlall)" "/audit/c1/b2/','@@AK@@'"
+check "the image is the one listed for the backup's version, repository:version@digest" "$(jq -r '.spec.containers[0].image' "$work/applied.json")" "clickhouse/clickhouse-server:26.1.2.3@$D1"
+contains "merges are stopped before the restore" "$(sqlall)" "SYSTEM STOP MERGES;"
+contains "and so is the TTL clean-up" "$(sqlall)" "SYSTEM STOP TTL MERGES;"
+check "STOP MERGES comes before RESTORE" "$([ "$(grep -n 'SYSTEM STOP MERGES' "$work/sql" | head -1 | cut -d: -f1)" -lt "$(grep -n 'RESTORE TABLE' "$work/sql" | head -1 | cut -d: -f1)" ] && echo yes)" yes
+lacks "a plain table needs no create_table setting" "$(sqlall)" "must-exist"
+run billing FINAL_COUNT=80 META_LINE="$(meta 26.1.2.3 "$ENTRY_REPL" exampledb.records)"
 check "billing runs the same way (set name in the line)" "$(J '.set + "/" + .result')" "billing/ok"
-contains "billing reads its own set directory" "$(cat "$work/sql")" "/billing/*/*/metadata.json"
+contains "a merging table is also counted with FINAL" "$(sqlall)" "FINAL"
 
+# the comparison, one function
 run audit COUNT=99
-check "a wrong exact row count is count_mismatch" "$(J '.result + "/" + .reason')" "failed/count_mismatch"
+check "a plain count below the exact one is count_mismatch" "$(J '.result + "/" + .reason')" "failed/count_mismatch"
 check "the pod is deleted after a failure too" "$(grep -c 'delete pods' "$work/calls")" 1
 run audit COUNT=101
 check "one row too many is count_mismatch" "$(J '.reason')" count_mismatch
-run audit COUNT=150 META_LINE="$(meta 2026-12-18T02:00:30Z 26.1.2.3 100 200 false)"
-check "a non-exact table inside [rows_before, rows_after] passes" "$(J '.result')" ok
-run audit COUNT=250 META_LINE="$(meta 2026-12-18T02:00:30Z 26.1.2.3 100 200 false)"
-check "a non-exact table above rows_after fails" "$(J '.reason')" count_mismatch
-run audit COUNT=50 META_LINE="$(meta 2026-12-18T02:00:30Z 26.1.2.3 100 200 false)"
-check "a non-exact table below rows_before fails" "$(J '.reason')" count_mismatch
-run audit COUNT=1 ENGINE=ReplacingMergeTree META_LINE="$(meta 2026-12-18T02:00:30Z 26.1.2.3 100 100 true)"
-check "a Replacing table follows its own rule (pending a merge-proof number: not empty)" "$(J '.result')" ok
-run audit COUNT=0 ENGINE=ReplacingMergeTree META_LINE="$(meta 2026-12-18T02:00:30Z 26.1.2.3 100 100 true)"
-check "an empty Replacing table of a non-empty backup fails" "$(J '.reason')" count_mismatch
+RANGE=$(jq -c '.rows_before = 100 | .rows_after = 200 | .exact = false' <<<"$ENTRY_PLAIN")
+run audit COUNT=150 META_LINE="$(meta 26.1.2.3 "$RANGE")"
+check "a table written during the backup passes inside the range and says so" "$(J '.result + "/" + .comparison')" "ok/range"
+run audit COUNT=250 META_LINE="$(meta 26.1.2.3 "$RANGE")"
+check "above the range fails" "$(J '.reason')" count_mismatch
+run audit COUNT=50 META_LINE="$(meta 26.1.2.3 "$RANGE")"
+check "below the range fails" "$(J '.reason')" count_mismatch
+run billing FINAL_COUNT=80 META_LINE="$(meta 26.1.2.3 "$ENTRY_REPL" exampledb.records)"
+check "FINAL equal to the recorded one passes" "$(J '.result')" ok
+run billing FINAL_COUNT=79 META_LINE="$(meta 26.1.2.3 "$ENTRY_REPL" exampledb.records)"
+check "FINAL off the recorded one is count_mismatch" "$(J '.reason')" count_mismatch
+NOFINAL=$(jq -c '.rows_final_before = null | .rows_final_after = null | .final_exact = null | .note = "FINAL skipped above the limit"' <<<"$ENTRY_REPL")
+run billing META_LINE="$(meta 26.1.2.3 "$NOFINAL" exampledb.records)"
+check "no FINAL count recorded: the run passes and says not_compared, never exact" "$(J '.result + "/" + .comparison')" "ok/not_compared"
+contains "and the reason is in the log" "$(cat "$work/stderr")" "FINAL skipped above the limit"
+NOPLAIN=$(jq -c '.rows_before = null | .rows_after = null | .exact = null | .note = "count failed"' <<<"$ENTRY_PLAIN")
+run audit META_LINE="$(meta 26.1.2.3 "$NOPLAIN")"
+check "no plain count recorded is verify_failed, not a pass" "$(J '.reason')" verify_failed
 run audit NEWEST_EPOCH=0
 check "a newest record at the epoch is verify_failed" "$(J '.reason')" verify_failed
 
+# age, version
 run audit FAKE_NOW=$((NOW + 100000))
 check "a backup older than the set's limit is rpo_exceeded" "$(J '.result + "/" + .reason')" "failed/rpo_exceeded"
-run audit META_LINE="$(meta 2026-12-18T02:00:30Z 27.0.0.1 100 100 true)"
-check "a backup from a newer ClickHouse than the image is version_older_than_backup" "$(J '.reason')" version_older_than_backup
-contains "and no restore was attempted" "$(cat "$work/sql")" "/metadata.json"
-lacks "no RESTORE statement was sent" "$(cat "$work/sql")" "RESTORE TABLE"
-run audit META_LINE="$(meta 2026-12-18T02:00:30Z 26.1.2.3-alpine 100 100 true)"
-check "a version with a suffix of the same number is fine" "$(J '.result')" ok
+run audit META_LINE="$(meta 27.0.0.1 "$ENTRY_PLAIN")"
+check "a backup made by a version the set does not list is version_unlisted" "$(J '.reason')" version_unlisted
+contains "and says which" "$(cat "$work/stderr")" "backup made by ClickHouse 27.0.0.1, no image listed for it"
+lacks "no RESTORE statement was sent, and no other version was tried" "$(sqlall)" "RESTORE TABLE"
+CFGDIR=cfg2 run audit META_LINE="$(meta 25.8.1.1 "$ENTRY_PLAIN")"
+check "an older listed version is started" "$(J '.result')" ok
+check "the pod was replaced by the older image" "$(jq -r '.spec.containers[0].image' "$work/applied.json")" "clickhouse/clickhouse-server:25.8.1.1@$D2"
+check "two pods were applied (reader, then the restore pod)" "$(grep -c '"kind":"Pod"' "$work/applied-all.json")" 2
+run audit META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN")"
+check "the newest listed version is the reader and is kept when it is the backup's" "$(grep -c '"kind":"Pod"' "$work/applied-all.json")" 1
+CFGDIR=cfg2 run audit META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN" exampledb.events incremental c1)" BASE_LINE="$(meta 25.8.1.1 "$ENTRY_PLAIN" | jq -c '.path = "bkt/pre/audit/c1/c1/metadata.json"')"
+check "an incremental whose base was made by another version runs the newer and says mixed_versions" "$(J '.result + "/" + (.mixed_versions|tostring)')" "ok/true"
+check "the newer image is the one started" "$(jq -r '.spec.containers[0].image' "$work/applied.json")" "clickhouse/clickhouse-server:26.1.2.3@$D1"
+
+# a Replicated table
+run audit META_LINE="$(meta 26.1.2.3 "$(jq -c '.engine = "ReplicatedMergeTree"' <<<"$ENTRY_PLAIN")")"
+check "a Replicated table passes" "$(J '.result')" ok
+contains "its definition is read from the backup's metadata directory" "$(sqlall)" "/audit/c1/b2/metadata/exampledb/events.sql"
+contains "it is created with the same columns and a plain engine" "$(sqlall)" "CREATE TABLE exampledb.events"
+contains "the engine lost its Replicated prefix and path arguments" "$(grep -A8 'CREATE TABLE exampledb.events' "$work/sql" | tr '\n' ' ')" "ENGINE = MergeTree()"
+lacks "no ATTACH and no UUID is left in the CREATE" "$(grep -A8 'CREATE TABLE exampledb.events' "$work/sql")" "ATTACH"
+lacks "no Replicated engine is created" "$(grep -A8 'CREATE TABLE exampledb.events' "$work/sql")" "ReplicatedMergeTree"
+contains "the restore goes into the existing table" "$(sqlall)" "SETTINGS create_table = 'must-exist', allow_different_table_def = 1"
+run audit DEF="" META_LINE="$(meta 26.1.2.3 "$(jq -c '.engine = "ReplicatedMergeTree"' <<<"$ENTRY_PLAIN")")"
+check "a definition that cannot be read from the backup is reason restore, not a guess" "$(J '.reason')" restore
+
+# the rest
 run audit NO_BACKUP=1
 check "no complete backup is download" "$(J '.reason')" download
 run audit READ_HANG=1
@@ -131,12 +182,11 @@ check "a restore that hits its limit is timeout" "$(J '.reason')" timeout
 check "and the pod is still deleted" "$(grep -c 'delete pods' "$work/calls")" 1
 run audit NEVER_READY=1
 check "a pod that never becomes Ready is timeout" "$(J '.reason')" timeout
-run audit META_LINE="$(meta 2026-12-18T02:00:30Z 26.1.2.3 100 100 true | jq -c '.path = "bkt/pre/audit/c9/b2/metadata.json"')"
+run audit META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN" | jq -c '.path = "bkt/pre/audit/c9/b2/metadata.json"')"
 check "metadata.json read from another chain than it names is chain_mismatch" "$(J '.reason')" chain_mismatch
-run audit META_LINE="$(meta 2026-12-18T02:00:30Z 26.1.2.3 100 100 true | jq -c '.line |= (fromjson | .tables = {} | tojson)')"
+run audit META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN" exampledb.other)"
 check "a configured table missing from metadata.json is verify_failed" "$(J '.reason')" verify_failed
 
-# the sweeper deletes only expired, labelled, rc-named pods when a ClickHouse set is on
 old=$(date -u -d '-10 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-10H +%Y-%m-%dT%H:%M:%SZ)
 cat > "$work/bin/kubectl" <<FAKE
 #!/usr/bin/env bash

@@ -42,16 +42,18 @@ CH_POD=""        # the throwaway ClickHouse pod of the set being run, "" when th
 RUN_ID=""        # the run being made, for the label and the lines
 CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
 # What is known of the run so far; "" means unknown and the field is left out of the line.
-RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
+RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; CMP=""; MIXED=""
 
 emit() { # <set> <result> <reason>
   jq -nc --arg set "$1" --arg result "$2" --arg reason "$3" --arg run "$RUN_ID" --arg bid "$BACKUP_ID" --arg newest "$NEWEST" \
-    --arg rto "$RTO" --arg rpo "$RPO" \
+    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" \
     '{event: "krateo.backup.restore_check", set: $set, result: $result, reason: $reason}
      + (if $bid != "" then {backup_id: $bid} else {} end)
      + (if $newest != "" then {newest: $newest} else {} end)
      + (if $rto != "" then {rto_seconds: ($rto | tonumber)} else {} end)
      + (if $rpo != "" then {rpo_seconds: ($rpo | tonumber)} else {} end)
+     + (if $cmp != "" then {comparison: $cmp} else {} end)
+     + (if $mixed != "" then {mixed_versions: true} else {} end)
      + {run_id: $run}' >&3
 }
 fail_set() { # <set> <reason> [detail for people, on stderr]
@@ -326,60 +328,109 @@ ch_sql() {
     printf "%s" "$sql" | timeout -k 5 "$1" clickhouse-client --multiquery' _ "$1"
 }
 
-# The RESTORE statement of one table into the scratch database. One function so the audit tables (a replicated database) can differ.
-ch_restore_stmt() { # <set> <db.table> <scratch table> <backup url>
-  printf "RESTORE TABLE %s AS scratch.%s FROM S3('%s','@@AK@@','@@SK@@');\n" "$2" "$3" "$4"
+# The statements that restore one table into the throwaway server, in database <db> as in the source. Two cases, both measured by the backup
+# chart's own tests on a server WITHOUT Keeper:
+#   * a plain table: RESTORE TABLE <db>.<t> FROM S3(...) into the empty server.
+#   * a Replicated table cannot be created there, so it is created first as the same table with the Replicated prefix and its two path
+#     arguments taken off (the definition is READ FROM THE BACKUP, never written in this chart) and restored into with
+#     create_table = 'must-exist' and allow_different_table_def = 1.
+# One function each, so a change of either is one place.
+ch_restore_stmt() { # <db.table> <backup url> [<its definition, as read from the backup>]
+  local t=$1 u=$2 def=${3:-}
+  if [ -n "$def" ]; then
+    printf '%s;\n' "$def"
+    printf "RESTORE TABLE %s FROM S3('%s','@@AK@@','@@SK@@') SETTINGS create_table = 'must-exist', allow_different_table_def = 1;\n" "$t" "$u"
+  else
+    printf "RESTORE TABLE %s FROM S3('%s','@@AK@@','@@SK@@');\n" "$t" "$u"
+  fi
+}
+# A definition file of the backup (ATTACH TABLE _ UUID '..' (columns) ENGINE = ReplicatedMergeTree('path', 'replica'[, args]) ...) as a CREATE
+# of <db.table> with a plain engine of the same family; nothing else in it changes.
+ch_plain_definition() { # <db.table>, the definition on stdin
+  sed -E -e "s/^(ATTACH|CREATE) TABLE [^ ]+( UUID '[^']*')?/CREATE TABLE $1/" \
+         -e "s/Replicated([A-Za-z]*MergeTree)\\('[^']*', *'[^']*'(, *)?/\\1(/" \
+         -e "s/Replicated([A-Za-z]*MergeTree)( |\$)/\\1\\2/"
 }
 
-# The count rules, one function per rule: <restored count> <metadata entry as JSON>; return 0 when the restore satisfies the rule.
-# plain MergeTree: exact -> equality; else rows_before <= n <= rows_after (provided the table was only appended to meanwhile).
-ch_rule_plain() {
-  local n=$1 e=$2 b a x
-  b=$(jq -r '.rows_before' <<<"$e"); a=$(jq -r '.rows_after' <<<"$e"); x=$(jq -r '.exact' <<<"$e")
-  [[ "$b" =~ ^[0-9]+$ && "$a" =~ ^[0-9]+$ ]] || return 1
-  if [ "$x" = true ]; then [ "$n" = "$a" ]; else [ "$n" -ge "$b" ] && [ "$n" -le "$a" ]; fi
-}
-# ReplacingMergeTree (a merge between the two counts of the backup lowers count()): PENDING a merge-proof number in metadata.json.
-# Until then it only shows the table is not empty when the backup says it was not. Replace this function, nothing else.
-ch_rule_replacing() {
-  local n=$1 e=$2 a
-  a=$(jq -r '.rows_after' <<<"$e"); [[ "$a" =~ ^[0-9]+$ ]] || return 1
-  [ "$a" = 0 ] || [ "$n" -gt 0 ]
+# The comparison, ONE function: <plain count> <final count or ""> <the table's entry of metadata.json>. Merges are stopped on the throwaway
+# server, so nothing changes between the restore and the count. It sets CMP_KIND to exact, range or not_compared and CMP_WHY, returns 0 when
+# nothing disagrees. A count the backup could not take (null) is not compared: never a pass of that comparison and never zero.
+#   plain count:   between rows_before and rows_after (equal bounds = exact)
+#   FINAL count:   only for a merging engine, between rows_final_before and rows_final_after, when both are recorded
+#   neither recorded: the plain count has nothing to be compared with, which is a failure (verify_failed upstream)
+CMP_KIND=""; CMP_WHY=""
+ch_compare() {
+  local n=$1 f=$2 e=$3 b a fb fa merges lo hi kind=exact
+  b=$(jq -r '.rows_before // empty' <<<"$e"); a=$(jq -r '.rows_after // empty' <<<"$e")
+  fb=$(jq -r '.rows_final_before // empty' <<<"$e"); fa=$(jq -r '.rows_final_after // empty' <<<"$e")
+  merges=$(jq -r '.merges_rows // false' <<<"$e")
+  CMP_WHY=$(jq -r '.note // empty' <<<"$e")
+  if [[ "$b" =~ ^[0-9]+$ && "$a" =~ ^[0-9]+$ ]]; then
+    lo=$(( b < a ? b : a )); hi=$(( b < a ? a : b ))
+    [ "$lo" = "$hi" ] || kind=range
+    if [ "$n" -lt "$lo" ] || [ "$n" -gt "$hi" ]; then CMP_KIND=$kind; CMP_WHY="plain count $n outside [$lo, $hi]"; return 1; fi
+  else
+    CMP_KIND=not_compared; CMP_WHY="the backup has no plain count${CMP_WHY:+: $CMP_WHY}"; return 2
+  fi
+  if [ "$merges" = true ]; then
+    if [[ "$fb" =~ ^[0-9]+$ && "$fa" =~ ^[0-9]+$ && "$f" =~ ^[0-9]+$ ]]; then
+      lo=$(( fb < fa ? fb : fa )); hi=$(( fb < fa ? fa : fb ))
+      [ "$lo" = "$hi" ] || kind=range
+      if [ "$f" -lt "$lo" ] || [ "$f" -gt "$hi" ]; then CMP_KIND=$kind; CMP_WHY="FINAL count $f outside [$lo, $hi]"; return 1; fi
+    else
+      kind=not_compared; CMP_WHY="FINAL count not compared${CMP_WHY:+: $CMP_WHY}"
+    fi
+  fi
+  CMP_KIND=$kind
+  return 0
 }
 
 ch_version_gt() { # <a> <b>: version a is newer than version b
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]
 }
 
+ch_image() { # <version> -> the image reference for it, or nothing when the set lists none
+  jq -r --arg v "$1" '.imageRepository as $r | .images[$v] // empty | "\($r):\($v)@\(.)"' <<<"$cfg"
+}
+ch_start_pod() { # <name> <image>: apply the throwaway pod and wait for it; return 1 (and say why) on failure
+  local pod
+  pod=$(jq -c --arg n "$1" --arg run "$RUN_ID" --arg l "$RUN_LABEL" --arg img "$2" \
+      '.metadata.name = $n | .metadata.labels[$l] = $run | .spec.containers[0].image = $img' "$TEMPLATES/$set-pod.json") || return 1
+  # The guard: the throwaway server is named rc-*, sits in the scratch namespace, has no host access and mounts no Secret volume.
+  jq -e --arg ns "$NS" '(.metadata.name | startswith("rc-")) and (.metadata.namespace == $ns)
+        and ((.spec | has("hostNetwork") | not) and (.spec | has("hostPID") | not))
+        and ([.spec.volumes[]? | select(has("secret") or has("hostPath"))] | length == 0)' <<<"$pod" >/dev/null || return 1
+  CH_POD=$1
+  printf '%s' "$pod" | k apply -f - >/dev/null || return 1
+  k wait --for=condition=Ready "pod/$1" --timeout="${ready}s" >/dev/null 2>&1
+}
+ch_meta_at() { # <read url glob or file> -> the first metadata line (path and JSON) on stdout; returns ch_sql's status
+  printf "SELECT _path AS path, line FROM s3('%s','@@AK@@','@@SK@@','JSONAsString','line String') ORDER BY path DESC LIMIT 1 FORMAT JSONEachRow;\n" "$1" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err"
+}
+
 run_set_clickhouse() { # <set>
-  local set=$1 cfg name suffix url bset pod t0 out meta path_ line tag mver chain bid table sname rows eng e n s rto_limit
-  local ready rd rs target
-  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
+  local set=$1 name suffix url bset t0 out meta path_ line mver bver chain bid table rows eng e n s ready rd rs target col
+  local img rimg rver def tdb tbl worst=exact f final
+  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; CMP=""; MIXED=""
   cfg=$(jq -c --arg s "$set" '.sets[$s]' "$CONFIG")
-  url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg"); tag=$(jq -r .imageTag <<<"$cfg")
+  url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg")
   ready=$(jq -r .readyTimeoutSeconds <<<"$cfg"); rd=$(jq -r .readTimeoutSeconds <<<"$cfg"); rs=$(jq -r .restoreTimeoutSeconds <<<"$cfg")
   suffix=${RUN_ID##*-}; name="rc-$set-$suffix"; CURRENT_NAME=$name; CH_POD=$name
-
-  pod=$(jq -c --arg n "$name" --arg run "$RUN_ID" --arg l "$RUN_LABEL" '.metadata.name = $n | .metadata.labels[$l] = $run' "$TEMPLATES/$set-pod.json") \
-    || { fail_set "$set" restore "bad template"; return 1; }
-  # The guard: the throwaway server is named rc-*, sits in the scratch namespace, has no host access and mounts no Secret volume.
-  if ! jq -e --arg ns "$NS" '(.metadata.name | startswith("rc-")) and (.metadata.namespace == $ns)
-        and ((.spec | has("hostNetwork") | not) and (.spec | has("hostPID") | not))
-        and ([.spec.volumes[]? | select(has("secret") or has("hostPath"))] | length == 0)' <<<"$pod" >/dev/null; then
-    fail_set "$set" restore "the throwaway pod would reach outside the scratch namespace"; return 1
-  fi
   t0=$(now)
-  printf '%s' "$pod" | k apply -f - >/dev/null || { fail_set "$set" restore "create pod"; return 1; }
-  if ! k wait --for=condition=Ready "pod/$name" --timeout="${ready}s" >/dev/null 2>&1; then
+
+  # 1. A reader: the newest version the set lists, only to list and read metadata.json (which version the BACKUP needs is in it).
+  rver=$(jq -r '.images | keys[]' <<<"$cfg" | sort -V | tail -1)
+  rimg=$(ch_image "$rver")
+  [ -n "$rimg" ] || { fail_set "$set" restore "no ClickHouse image is listed for the set"; return 1; }
+  if ! ch_start_pod "$name" "$rimg"; then
     fail_set "$set" timeout "the throwaway ClickHouse was not Ready after ${ready}s"
     k get pod "$name" --no-headers 2>/dev/null | sed 's/^/restore-check-info pod /' || true
     return 1
   fi
 
-  # 1. The newest COMPLETE backup: ClickHouse lists <url>/<set>/*/*/metadata.json (list and read only). A backup without it is not in
+  # 2. The newest COMPLETE backup: ClickHouse lists <url>/<set>/*/*/metadata.json (list and read only). A backup without it is not in
   #    the answer, the .lock objects and their delete markers are not matched, and the greatest path is the newest chain's newest backup.
-  out=$(printf "SELECT _path AS path, line FROM s3('%s/%s/*/*/metadata.json','@@AK@@','@@SK@@','JSONAsString','line String') ORDER BY path DESC LIMIT 1 FORMAT JSONEachRow;\n" "$url" "$bset" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err")
-  s=$?
+  out=$(ch_meta_at "$url/$bset/*/*/metadata.json"); s=$?
   if [ "$s" = 124 ]; then fail_set "$set" timeout "reading the backup's metadata.json took more than ${rd}s"; return 1; fi
   if [ "$s" != 0 ]; then fail_set "$set" download "the backup could not be listed or read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
   line=$(head -n 1 <<<"$out")
@@ -393,40 +444,72 @@ run_set_clickhouse() { # <set>
   e=$(jq -r '(.end_time // empty) | fromdateiso8601? // empty' <<<"$meta")
   [[ "$e" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "metadata.json has no readable end_time"; return 1; }
   RPO=$(( $(now) - e )); [ "$RPO" -ge 0 ] || RPO=0
-  # 2. The image is the version the platform runs now. A backup written by a NEWER server may not restore into it.
-  if [ -n "$mver" ] && ch_version_gt "${mver%%[!0-9.]*}" "$tag"; then
-    fail_set "$set" version_older_than_backup "the backup was written by ClickHouse $mver, the image is $tag"; return 1
+
+  # 3. The version to start is the one the backup names, from the set's list, never another: an incremental restores through its base, so
+  #    the base's version counts too, and when they differ the newer one is started and the run says so (untested territory).
+  [[ "$mver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { fail_set "$set" verify_failed "metadata.json has no usable clickhouse_version"; return 1; }
+  rver=$mver
+  if [ "$(jq -r '.kind // empty' <<<"$meta")" = incremental ]; then
+    local base; base=$(jq -r '.base // empty' <<<"$meta")
+    if [[ "$base" =~ ^[A-Za-z0-9._-]+$ ]] && out=$(ch_meta_at "$url/$bset/$chain/$base/metadata.json") && [ -n "$out" ]; then
+      bver=$(jq -r '.line | fromjson | .clickhouse_version // empty' <<<"$(head -n 1 <<<"$out")" 2>/dev/null)
+      if [[ "$bver" =~ ^[0-9]+(\.[0-9]+)*$ ]] && [ "$bver" != "$mver" ]; then
+        MIXED=1; log "restore-check: $set mixed versions: base $bver, increment $mver (untested)"
+        ! ch_version_gt "$bver" "$mver" || rver=$bver
+      fi
+    fi
+  fi
+  img=$(ch_image "$rver")
+  if [ -z "$img" ]; then fail_set "$set" version_unlisted "backup made by ClickHouse $rver, no image listed for it"; return 1; fi
+  if [ "$img" != "$rimg" ]; then   # another version than the reader: replace the pod
+    k delete pod "$name" --wait=true --timeout=120s --ignore-not-found >/dev/null 2>&1 || true
+    name="$name-r"; CURRENT_NAME=$name
+    if ! ch_start_pod "$name" "$img"; then fail_set "$set" timeout "the throwaway ClickHouse $rver was not Ready after ${ready}s"; return 1; fi
   fi
 
-  # 3. One RESTORE per table into a scratch database (never a view; an incremental restores its full state in one RESTORE).
-  local stmts="CREATE DATABASE scratch;"$'\n' tables=()
+  # 4. Merges (and so row-TTL clean-up) are stopped BEFORE the restore, so nothing changes between the restore and the counts. Then one
+  #    RESTORE per table (tables, never views; an incremental restores its whole state in one RESTORE), in a database named as in the source.
+  local stmts="SYSTEM STOP MERGES;"$'\n'"SYSTEM STOP TTL MERGES;"$'\n' tables=() burl="$url/$bset/$chain/$bid"
   while IFS= read -r table; do
     jq -e --arg t "$table" '.tables[$t]' <<<"$meta" >/dev/null 2>&1 || { fail_set "$set" verify_failed "table $table is not in the backup's metadata.json"; return 1; }
-    tables+=("$table")
-    stmts+=$(ch_restore_stmt "$set" "$table" "${table/./_}" "$url/$bset/$chain/$bid/")$'\n'
+    tables+=("$table"); tdb=${table%%.*}; tbl=${table#*.}
+    eng=$(jq -r --arg t "$table" '.tables[$t].engine // empty' <<<"$meta")
+    def=""
+    if [[ "$eng" == Replicated* ]]; then
+      def=$(printf "SELECT raw FROM s3('%s/metadata/%s/%s.sql','@@AK@@','@@SK@@','RawBLOB','raw String') FORMAT TSVRaw;\n" "$burl" "$tdb" "$tbl" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err" | ch_plain_definition "$table") || def=""
+      case "$def" in "CREATE TABLE $table"*) ;; *) fail_set "$set" restore "the definition of $table could not be read from the backup: $(head -c 200 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1 ;; esac
+    fi
+    stmts+="CREATE DATABASE IF NOT EXISTS $tdb;"$'\n'
+    stmts+=$(ch_restore_stmt "$table" "$burl/" "$def")$'\n'
   done < <(jq -r '.tables[]' <<<"$cfg")
   printf '%s' "$stmts" | ch_sql "$rs" >/dev/null 2>"${TMPDIR:-/tmp}/ch-err"; s=$?
   if [ "$s" = 124 ]; then fail_set "$set" timeout "the restore took more than ${rs}s"; return 1; fi
   if [ "$s" != 0 ]; then fail_set "$set" restore "RESTORE failed: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
   RTO=$(( $(now) - t0 ))
 
-  # 4. The counts against metadata.json, by the rule of the restored table's engine.
+  # 5. The counts against metadata.json (ch_compare). Merges are still stopped.
   line=""
   for table in "${tables[@]}"; do
-    sname=${table/./_}
-    n=$(printf 'SELECT count() FROM scratch.%s;\n' "$sname" | ch_sql 60 2>/dev/null) || n=""
-    eng=$(printf "SELECT engine FROM system.tables WHERE database = 'scratch' AND name = '%s';\n" "$sname" | ch_sql 60 2>/dev/null) || eng=""
+    n=$(printf 'SELECT count() FROM %s;\n' "$table" | ch_sql 60 2>/dev/null) || n=""
     [[ "$n" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "count of $table is unreadable"; return 1; }
     e=$(jq -c --arg t "$table" '.tables[$t]' <<<"$meta")
-    case "$eng" in *Replacing*) rows=replacing ;; *) rows=plain ;; esac
-    if ! "ch_rule_$rows" "$n" "$e"; then fail_set "$set" count_mismatch "$table restored=$n rule=$rows backup=$e"; return 1; fi
+    final=""
+    if [ "$(jq -r '.merges_rows // false' <<<"$e")" = true ] && [ -n "$(jq -r '.rows_final_after // empty' <<<"$e")" ]; then
+      f=$(printf 'SELECT count() FROM %s FINAL;\n' "$table" | ch_sql 300 2>/dev/null) || f=""
+      final=$f
+    fi
+    ch_compare "$n" "$final" "$e"; s=$?
+    if [ "$s" = 2 ]; then fail_set "$set" verify_failed "$table: $CMP_WHY"; return 1; fi
+    if [ "$s" != 0 ]; then fail_set "$set" count_mismatch "$table: $CMP_WHY (restored plain=$n final=${final:-none}, backup=$e)"; return 1; fi
+    case "$CMP_KIND" in not_compared) worst=not_compared; log "restore-check: $set $table: $CMP_WHY" ;; range) [ "$worst" = not_compared ] || worst=range ;; esac
     line="$line $table=$n"
   done
-  log "restore-check: $set counts$line"
+  CMP=$worst
+  log "restore-check: $set counts$line comparison=$CMP"
 
-  # 5. The one meaningful query: the newest record of the set.
-  table=$(jq -r .newest.table <<<"$cfg"); local col; col=$(jq -r .newest.column <<<"$cfg")
-  n=$(printf 'SELECT toUnixTimestamp(max(%s)) FROM scratch.%s;\n' "$col" "${table/./_}" | ch_sql 60 2>/dev/null) || n=""
+  # 6. The one meaningful query: the newest record of the set.
+  table=$(jq -r .newest.table <<<"$cfg"); col=$(jq -r .newest.column <<<"$cfg")
+  n=$(printf 'SELECT toUnixTimestamp(max(%s)) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || n=""
   if ! [[ "$n" =~ ^[0-9]+$ ]] || [ "$n" -le 0 ]; then fail_set "$set" verify_failed "the newest value of $table.$col is unreadable or empty"; return 1; fi
   NEWEST=$(jq -rn --argjson e "$n" '$e | todate')
   log "restore-check: $set newest=$NEWEST backup_id=$BACKUP_ID"

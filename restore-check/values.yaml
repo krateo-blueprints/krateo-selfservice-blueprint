@@ -151,18 +151,20 @@ sets:
       # The set's name in the backup chart (objects are <prefix>/<set>/<chain>/<backup>/). Empty = the key of this block.
       set: ""
     clickhouse:
-      image:
-        repository: clickhouse/clickhouse-server
-        # Required while the set is on: the ClickHouse version the platform runs now (digits and dots), so the check shows the backup
-        # restores into what you would really restore into. A backup that names a NEWER version fails (version_older_than_backup).
-        tag: ""
-        digest: ""
+      repository: clickhouse/clickhouse-server
+      # Which ClickHouse versions the check may start, as version -> image digest (sha256:...). No default; at least one is required while the
+      # set is on. The check starts EXACTLY the version metadata.json names (clickhouse_version), never another and never one a bucket names
+      # by itself: a backup made by a version with no entry fails (version_unlisted). When an incremental and its base were made by
+      # different versions, the newer one is started and the run says mixed_versions. Keep the entry of an old version until the last backup
+      # made by it has expired.
+      images: {}
       resources:
         requests: {cpu: 500m, memory: 2Gi}
         limits: {memory: 4Gi}
       storage:
         sizeLimit: 20Gi
-    # The tables to restore and count, as database.table. Tables only, never views. No default.
+    # The tables to restore and count, as database.table. Tables only, never views. Tables of a Replicated engine are restored as plain
+    # tables of the same engine family without Keeper: their definition is read from the backup itself. No default.
     tables: []
     # The one meaningful query: the newest value of a time column of one of the tables above (it must be set and not the epoch).
     newest: {table: "", column: ""}
@@ -172,8 +174,6 @@ sets:
     readTimeoutSeconds: 120
     restoreTimeoutSeconds: 900
     alertAfterDays: 8
-    # Embedded ClickHouse Keeper, single node, inside the throwaway pod, for tables of a replicated engine. Off by default.
-    keeper: {enabled: false}
     credentials:
       existingSecret: {name: "", accessKeyIdKey: ACCESS_KEY_ID, secretAccessKeyKey: ACCESS_SECRET_KEY}
       externalSecret:
