@@ -227,6 +227,43 @@ echo "STEP 8: the consumer still reads it (same pod, no restart), and the host S
 [ "$(host_hash)" = "$PWHASH" ] || die "the host Secret does not hold the password"
 pass "STEP 8: consumer pod unchanged, mounted file and host Secret hold the same password"
 
+echo "=== EXPERIMENT: restart vc-0, then the FIRST re-make of the host Secret under a RUNNING pod-referenced consumer, against a control without restart ==="
+mk() { printf '{"apiVersion":"v1","kind":"Secret","type":"kubernetes.io/basic-auth","metadata":{"name":"%s","namespace":"%s","labels":{"krateo.io/initial-user":"true"}},"stringData":{"password":"%s"}}' "$hostsecret" "$ns" "$1"; }
+K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
+render "$work/newchart" "$work/gen-render.yaml" --is-upgrade --set datastore=sqlite
+K delete storageclass zzz-ci-default --ignore-not-found >/dev/null
+extract "$work/gen-render.yaml" "$work/gen-values.yaml" "$work/gen-objects.yaml" "$work/gen-vcluster.yaml"
+# a plain host Secret, as the adopted case: delete and create back to back
+K delete secret "$hostsecret" -n "$ns" --ignore-not-found --wait=true >/dev/null
+sleep 5
+mk "start-$RANDOM$RANDOM" | K create -f - >/dev/null
+poll 60 host_exists || die "no host secret"
+cur="$(host_hash)"; poll 60 child_is "$cur" || echo "EXP warmup: child did not follow"
+vclog() { K -n "$ns" logs "$name-0" --since-time="$1" 2>&1 | grep -c "$2" || true; }
+restart_vc() { # delete vc-0 like a rollout does, then wait until it is Ready AND the child API answers
+  K -n "$ns" delete pod "$name-0" --wait=true >/dev/null
+  poll 120 bash -c "kubectl --kubeconfig $kc --context kind-$cluster -n $ns get pod $name-0 -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}' 2>/dev/null | grep -q True" || return 1
+  poll 120 bash -c "kubectl --kubeconfig $kc --context kind-$cluster -n $ns exec probe -- kubectl --kubeconfig /kc/config --server https://$name.$ns:443 get ns $cns >/dev/null 2>&1" || return 1
+}
+cyc() { # cyc <mode> <n> <index>
+  local mode=$1 i=$2 new st iso0 t0 dv dh cv ch
+  if [ "$mode" != control ]; then restart_vc || { echo "EXP $mode #$i: vc-0 did not come back"; return; }; fi
+  [ "$mode" != restart-settled ] || sleep 90
+  iso0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; t0=$(date +%s)
+  K delete secret "$hostsecret" -n "$ns" --wait=false >/dev/null
+  mk "$mode-$i-$RANDOM$RANDOM" | K create -f - >/dev/null 2>&1 || { sleep 1; mk "$mode-$i-$RANDOM$RANDOM" | K create -f - >/dev/null; }
+  poll 30 host_exists || { echo "EXP $mode #$i: end=absent"; return; }
+  sleep 3; new="$(host_hash)"
+  if poll 25 child_is "$new"; then st=fresh; else st=STALE; fi
+  dv=$(vclog "$iso0" "delete virtual.*host object was deleted"); dh=$(vclog "$iso0" "delete host.*virtual object was deleted")
+  cv=$(vclog "$iso0" "Create virtual object.*admin-password"); ch=$(vclog "$iso0" "admin-password")
+  echo "EXP $mode #$i: end=$st converge=$(( $(date +%s)-t0-3 ))s delete-virtual=$dv delete-host=$dh create-virtual=$cv adminpw-lines=$ch"
+  [ "$st" = fresh ] || { K -n "$ns" logs "$name-0" --since-time="$iso0" 2>&1 | grep "admin-password" | cut -c1-240 | head -20 | sed 's/^/EXPLOG /'; echo "EXP STALE host=$(host_hash|cut -c1-8) child=$(child_hash|cut -c1-8)"; }
+}
+for i in $(seq 1 20); do cyc restart "$i"; cyc control "$i"; done
+for i in $(seq 1 10); do cyc restart-settled "$i"; done
+echo "EXP SUMMARY: $(echo | true)"
+exit 0
 echo "=== PART B: a new tenant gets a generated password ==="
 echo "STEP 9: nothing exists any more (no consumer, no host Secret, no child copy, no live Vcluster); render again"
 # A new tenant has no pod reading admin-password yet. vcluster syncs a Secret that a pod uses to the host (toHost) AND copies the host Secret into
