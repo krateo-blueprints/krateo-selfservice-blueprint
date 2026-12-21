@@ -252,6 +252,8 @@ check "blueprint page, shop in team-a: the any-namespace notice and team-a's, no
   "$(page_names shop team-a | tr ',' '\n' | grep '^bpns-' | sort | tr '\n' ' ')" "bpns-a bpns-any "
 check "blueprint page, shop in team-b" "$(page_names shop team-b | tr ',' '\n' | grep '^bpns-' | sort | tr '\n' ' ')" "bpns-any bpns-b "
 check "blueprint page with no blueprint name is the home list" "$(page_names '' team-a)" "$(home root)"
+refused "a blueprintNamespace without a blueprint" "$(mk $P bpns-nobp info | sed '/^  text:/a\
+  blueprintNamespace: team-a')" "blueprintNamespace needs blueprint"
 K delete announcement bpns-any bpns-a bpns-b -n $P >/dev/null
 
 echo "== 4b. the four translation fields in the RESTAction output, and the order contract"

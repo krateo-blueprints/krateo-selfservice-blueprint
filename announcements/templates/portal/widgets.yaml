@@ -269,7 +269,7 @@ spec:
         blueprintNamespace:
           type: string
           title: Blueprint namespace (optional)
-          description: Only with a blueprint. Empty means any namespace.
+          description: Needs a blueprint (refused without one). Empty means any namespace.
           maxLength: 63
     buttonConfig:
       primary:

@@ -32,7 +32,7 @@ A service-scoped notice is not shown on the home page.
 | `spec.startsAt` | yes | RFC 3339 in UTC with a trailing `Z` (`2026-12-20T22:00:00Z`; fractional seconds allowed) |
 | `spec.endsAt` | yes | same format; CEL rule `timestamp(self.endsAt) > timestamp(self.startsAt)` ("endsAt must be after startsAt") |
 | `spec.blueprint` | no | a blueprint name (lower-case DNS-style, at most 253) |
-| `spec.blueprintNamespace` | no | with `blueprint` only: the namespace of that blueprint's CompositionDefinition (a DNS label). Two CompositionDefinitions in different namespaces can share a name; absent means any namespace, so a notice that does not set it shows for every blueprint of that name |
+| `spec.blueprintNamespace` | no | with `blueprint` only: the namespace of that blueprint's CompositionDefinition (a DNS label). Two CompositionDefinitions in different namespaces can share a name; absent means any namespace, so a notice that does not set it shows for every blueprint of that name. **Refused without `blueprint`** (a notice with no blueprint is a home-page notice, so a namespace would silently do nothing); the API server refuses it, the admin form included |
 | `spec.titleKey` | no | a translation key for the title, at most 128 characters |
 | `spec.titleParams` | no | at most 16 string values (each at most 256), the values for `titleKey` |
 | `spec.textKey` | no | a translation key for the text, at most 128 characters |

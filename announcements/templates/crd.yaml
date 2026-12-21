@@ -47,6 +47,9 @@ spec:
               x-kubernetes-validations:
                 - rule: timestamp(self.endsAt) > timestamp(self.startsAt)
                   message: endsAt must be after startsAt
+                # blueprintNamespace has no schema default, so has() cannot be fooled by a defaulted field (see tests/crd_test.yaml).
+                - rule: '!has(self.blueprintNamespace) || has(self.blueprint)'
+                  message: blueprintNamespace needs blueprint (a notice without a blueprint is not tied to one page, so a namespace would be ignored)
               properties:
                 severity:
                   type: string
@@ -79,7 +82,7 @@ spec:
                   type: string
                   maxLength: 63
                   pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
-                  description: Optional, with blueprint (ignored without it). The namespace of the blueprint (its CompositionDefinition), for two blueprints that share a name. Absent means any namespace, so a notice that does not set it shows for every blueprint of that name.
+                  description: Optional, with blueprint (refused without it). The namespace of the blueprint (its CompositionDefinition), for two blueprints that share a name. Absent means any namespace, so a notice that does not set it shows for every blueprint of that name.
                 titleKey:
                   type: string
                   maxLength: 128
