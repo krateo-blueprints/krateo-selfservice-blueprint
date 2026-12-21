@@ -72,3 +72,31 @@ tests:
       controller: {image: "docker.io/alpine/k8s:latest"}
     asserts:
       - failedTemplate: {}
+
+  - it: the controller can never hang silently (bounded calls, heartbeat, liveness probe)
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: REQUEST_TIMEOUT, value: "20"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: HEARTBEAT_FILE, value: /tmp/heartbeat}}
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe.failureThreshold", value: 3}
+      - matchRegex: {path: "spec.template.spec.containers[0].livenessProbe.exec.command[2]", pattern: "-lt 300"}
+      - contains: {path: "spec.template.spec.volumes", content: {name: tmp, emptyDir: {}}}
+
+  - it: every kubectl call is bounded and the silent returns are gone
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'timeout -s KILL "\$REQUEST_TIMEOUT" kubectl'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'pass \$PASSES: '}
+      # planted control: the old silent forms
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: '\[ -n "\$sc" \] && ensure_binding'}
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'json 2>/dev/null\) \|\| return 0'}
+
+  - it: resources are fully qualified and every branch is accounted for
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'CRB=clusterrolebindings.rbac.authorization.k8s.io'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'unknown phase'}
+      - matchRegex: {path: "data[\"controller.sh\"]", pattern: 'not an RFC 3339 time; left Active, not torn down'}
+      # planted control: the short, shadowable names
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'echo "clusterrolebinding -'}
+      - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: 'delete secret '}

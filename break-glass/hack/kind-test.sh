@@ -449,4 +449,55 @@ expect_refused "the form's grant with a different requester is refused by the po
 expect_refused "a tenant cannot file the form's grant at all" "forbidden" ALICE create -f <(form_grant bg-alice-1 alice)
 k delete grants bg-admin-a-1 --ignore-not-found >/dev/null 2>&1
 
+step "12. The controller is never silent: a view grant on a loaded cluster, the heartbeat, the liveness probe"
+# The demo condition (a view-only scope, many CRDs and ClusterRoleBindings, a blackholed aggregated API): the binding must appear on the
+# first Active pass and the controller must say so.
+{ for i in $(seq 1 150); do cat <<Y
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: t${i}s.g$((i % 20)).example.io}
+spec: {group: g$((i % 20)).example.io, scope: Namespaced, names: {plural: t${i}s, singular: t${i}, kind: T${i}}, versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: load-$i}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+subjects: [{kind: Group, name: load-$i, apiGroup: rbac.authorization.k8s.io}]
+Y
+done; cat <<'Y'
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: clusterrolebindings.shadow.example.io}
+spec: {group: shadow.example.io, scope: Cluster, names: {plural: clusterrolebindings, singular: clusterrolebinding, kind: ClusterRoleBinding, shortNames: [crb], categories: [all]}, versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: blackhole, namespace: default}
+spec: {type: ExternalName, externalName: 10.255.255.1}
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata: {name: v1.blackhole.example.io}
+spec: {group: blackhole.example.io, version: v1, groupPriorityMinimum: 100, versionPriority: 10, insecureSkipTLSVerify: true, service: {name: blackhole, namespace: default, port: 443}}
+Y
+} | ROOT apply -f - >/dev/null 2>&1 && pass "the cluster is loaded (150 CRDs, 150 bindings, a CRD shadowing clusterrolebindings, an unreachable aggregated API)" || fail "could not load the cluster"
+G12=g12
+A create -f <(grant_yaml $G12 admin-a view 3m) >/dev/null 2>&1 || fail "could not file $G12"
+B patch grants $G12 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G12"
+waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G12 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G12 (scope view) is Active" || { fail "$G12 did not become Active"; logs; }
+UID12=$(gid $G12)
+waitFor 15 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrolebinding pam-$G12-$UID12" && pass "the binding appears within 30s of Active, on the loaded cluster" || { fail "no binding pam-$G12-$UID12 within 30s of Active"; logs; }
+log12=$(k -n "$REL_NS" logs deploy/break-glass-controller --tail=200 2>&1)
+grep -q "grant $G12: bound group" <<<"$log12" && pass "the controller logged the binding" || fail "no 'bound group' line for $G12"
+grep -Eq "pass [0-9]+: [0-9]+ grants, [0-9]+ active, [0-9]+ bound, [0-9]+ errors" <<<"$log12" && pass "the controller logs a pass summary" || fail "no pass summary in the log"
+ev "$(grep 'pass [0-9]' <<<"$log12" | tail -2)"
+PROBE='[ $(( $(date +%s) - $(stat -c %Y /tmp/heartbeat) )) -lt 300 ]'
+k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$PROBE" && pass "the liveness probe command passes while the loop runs" || fail "the liveness probe command fails on a healthy loop"
+# Planted control: a stale heartbeat (a stalled loop) must fail the probe command. The next pass touches the file again.
+k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c 'touch -d "@$(( $(date +%s) - 3600 ))" /tmp/heartbeat; '"$PROBE" >/dev/null 2>&1 && fail "(control) a stale heartbeat passed the probe" || pass "(control) a stale heartbeat fails the probe command"
+waitFor 15 k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$PROBE" && pass "the next pass refreshes the heartbeat" || fail "the heartbeat was not refreshed"
+A patch grants $G12 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
+
 echo; k get grants

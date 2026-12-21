@@ -69,6 +69,8 @@
       "properties": {
         "image": {"type": "string", "pattern": ":[0-9A-Za-z._-]+$", "not": {"pattern": ":latest$"}},
         "intervalSeconds": {"type": "integer", "minimum": 2},
+        "requestTimeoutSeconds": {"type": "integer", "minimum": 5},
+        "livenessStaleSeconds": {"type": "integer", "minimum": 60},
         "resources": {"type": "object"}
       }
     },

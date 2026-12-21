@@ -1,0 +1,106 @@
+# The OpenStack version has ONE source, childKrateo.openstack.version (the version registered in the child): it is passed to the
+# federation release as openstack.compositionVersion, which derives the Openstack CR's apiVersion from it. A federation chart that
+# does not read the key is refused. Fixtures use neutral names.
+suite: child SSO federation openstack version
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The tenant owner, as tenant-onboarding annotates the composition's namespace.
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: the reference profile passes its openstack version to the federation release
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n'}
+  - it: the version registered in the child and the one passed are the same value
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: 'kind: Openstack\n(.*\n)*?\s+version: "?0\.3\.77"?'}
+  - it: a profile that pins another openstack version passes that one
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.openstack.version: "0.3.80"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'compositionVersion: "0.3.80"\n'}
+  - it: a federation chart older than 0.1.26 is refused
+    profile:
+      childKrateo.ssoFederation.chart.version: "0.1.25"
+    asserts:
+      - failedTemplate: {errorPattern: 'ssoFederation\.chart\.version 0\.1\.25 is below 0\.1\.26'}
+  - it: with federation off nothing is passed and the old chart is not refused
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.enabled: false
+    profile:
+      childKrateo.ssoFederation.chart.version: "0.1.25"
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'compositionVersion'}
+  - it: with federation off, the demo-like profile (openstack 0.3.6, federation 0.1.22) renders and passes nothing
+    set:
+      childKrateo.ssoFederation.enabled: false
+    profile:
+      childKrateo.openstack.version: "0.3.6"
+      childKrateo.ssoFederation.chart.version: "0.1.22"
+    asserts:
+      - notFailedTemplate: {}
+  - it: adoptExisting is not passed by default
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'adoptExisting'}
+  - it: adoptExisting false in the profile is the same as unset
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.openstack.adoptExisting: false
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'adoptExisting'}
+  - it: adoptExisting true in the profile is passed to the federation release under openstack
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.openstack.adoptExisting: true
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n  adoptExisting: true\n'}
+  - it: a tenant cannot set adoptExisting, the composition schema refuses it
+    set:
+      childKrateo.ssoFederation.openstack.adoptExisting: true
+    asserts:
+      - failedTemplate: {errorPattern: 'adoptExisting'}

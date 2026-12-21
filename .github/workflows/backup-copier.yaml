@@ -46,6 +46,16 @@ jobs:
           if grep -qE '^\s+(List|Delete|Remove)' <<<"$block"; then echo "::error::store.Destination gained a List or Delete"; exit 1; fi
           grep -q 'Stat(' <<<"$block"
 
+      - name: The inventory path can not write (no Destination, no copier import, no Put/Delete/Remove, no Stat)
+        working-directory: backup-copier
+        run: |
+          set -euo pipefail
+          # The Go test is the authority (it parses the package); this is the same rule as a second, independent line of defence.
+          if grep -nE 'Destination|internal/copier|\.Put\(|PutObject|\.Delete\(|\.Remove\(|RemoveObject|\.Stat\(' $(ls internal/inventory/*.go | grep -v _test.go) | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
+            echo "::error::the inventory path touches a Destination, the copier, or a write/delete call"; exit 1
+          fi
+          go test -count=1 -run 'TestTheInventoryPathCanNotWrite|TestTheGuardCatchesAWrite' ./internal/inventory
+
   # A build that does not push: it proves the Dockerfile and the multi-platform build, nothing is published.
   image:
     uses: krateo-platformops/.github/.github/workflows/component-image-build.yaml@8057cfba7e08f3cd13063be6c7775b69a44f9b17 # main 2026-12-16

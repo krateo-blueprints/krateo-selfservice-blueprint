@@ -1,0 +1,15 @@
+# Values the release gates render this chart with (the defaults render nothing). No real store, bucket or key. The inventory image is not set: it defaults to the backup copier of the same release, as backup-copy's does.
+enabled: true
+s3Reader:
+  externalSecret:
+    enabled: true
+    store: {kind: ClusterSecretStore, name: example-store}
+    remoteKeys: {accessKeyId: example-reader-access-id, secretAccessKey: example-reader-secret}
+sets:
+  keycloak:
+    enabled: true
+    objectStore:
+      destinationPath: s3://example-bucket/example-prefix
+    serverName: example-keycloak-db
+    source: {namespace: example-keycloak, clusterName: example-keycloak-db}
+    database: keycloak

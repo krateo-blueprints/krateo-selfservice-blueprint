@@ -1,0 +1,49 @@
+{{- if and .Values.enabled .Values.alerts.enabled }}
+{{- /*
+Two Alerts per set, both reading the run's JSON line (the platform's log shipper carries it to otel_logs, as for the etcd snapshot
+Alert). The line starts {"event":"krateo.backup.restore_check","set":"<set>","result":"..." in that key order (the script builds it so).
+  missing: no result "ok" line for the set in alertAfterDays daily windows (thresholdType below 1: fewer than one line in the window).
+  failed:  at least one result "failed" line for the set in a daily window (thresholdType above, threshold 1: a count of 1 or more).
+They live in alerts.namespace, the one the alert provider reads. The set name is a constant of this chart, so it is safe in the filter.
+*/}}
+{{- $a := .Values.alerts }}
+{{- range $set := (include "restore-check.sets" . | fromJsonArray) }}
+{{- $v := index $.Values.sets $set }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ printf "restore-check-%s-missing" $set }}
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+spec:
+  displayName: {{ printf "No successful restore test of the %s backup" $set | quote }}
+  description: {{ printf "The weekly restore test has printed no result ok line for set %s for %d days: it failed, did not run, or its log lines are not shipped. A backup that is not restored is a hope. See the restore-check chart README." $set ($v.alertAfterDays | int) | quote }}
+  where: >-
+    {{ printf "Body LIKE '%%{\"event\":\"krateo.backup.restore_check\",\"set\":\"%s\",\"result\":\"ok\"%%'" $set }}
+  interval: 1d
+  consecutiveWindows: {{ $v.alertAfterDays }}
+  threshold: 1
+  thresholdType: below
+  severity: {{ $a.severity }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ printf "restore-check-%s-failed" $set }}
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+spec:
+  displayName: {{ printf "Restore test of the %s backup failed" $set | quote }}
+  description: {{ printf "The restore test of set %s printed a result \"failed\" line: see its reason (timeout, restore, verify_failed, count_mismatch, rpo_exceeded over the %d second target) in the job log." $set ((index $.Values.rpoTargetSeconds $set) | int) | quote }}
+  where: >-
+    {{ printf "Body LIKE '%%{\"event\":\"krateo.backup.restore_check\",\"set\":\"%s\",\"result\":\"failed\"%%'" $set }}
+  interval: 1d
+  consecutiveWindows: 1
+  threshold: 1
+  thresholdType: above
+  severity: {{ $a.severity }}
+{{- end }}
+{{- end }}

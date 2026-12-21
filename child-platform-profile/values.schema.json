@@ -675,6 +675,17 @@
             "keystoneImage": {
               "type": "string",
               "description": "mod_auth_openidc-enabled Keystone image baked onto the Openstack CR."
+            },
+            "openstack": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Operator-owned OpenStack settings of the federation release.",
+              "properties": {
+                "adoptExisting": {
+                  "type": "boolean",
+                  "description": "Migration only, off by default. Set for the upgrade that moves existing federated children whose Openstack object an older federation job created (no krateo.io/created-by label), then remove it: the job labels that object and changes nothing else. An assertion by the operator that the object came from the federation chart; an object carrying another creator's label is never adopted. Operator-only: a tenant cannot set it, because it switches off the ownership check."
+                }
+              }
             }
           }
         },
@@ -741,6 +752,52 @@
                 "watchNamespaces": {
                   "type": "string",
                   "description": "The operator's WATCH_NAMESPACES."
+                }
+              }
+            }
+          }
+        },
+        "keycloak": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Where a child's Keycloak and its Postgres operator come from: the init-helm entries of operators (profile, the default) or the child installer's keycloak feature (installer). See docs/child-keycloak-one-source.md.",
+          "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "profile",
+                "installer"
+              ],
+              "description": "profile (default): operators.cnpg and operators.keycloak as init-helm entries, as before. installer: the installer's keycloak feature, with a one-shot handover of the live objects. Refused unless installerSource.federationMinVersion is set and ssoFederation.chart.version is at least it."
+            },
+            "revertHandover": {
+              "type": "boolean",
+              "description": "With source profile: run the handover Job in revert mode (CloudNativePG CRDs back to the profile's release). The Job refuses once the Keycloak server runs a migrated database."
+            },
+            "installerSource": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Read only when source is installer.",
+              "properties": {
+                "federationMinVersion": {
+                  "type": "string",
+                  "description": "The first child-sso-federation release that skips its own keycloak CompositionDefinition and Keycloak CR. Empty: none exists yet, and source installer is refused.",
+                  "pattern": "^([0-9]+\\.[0-9]+\\.[0-9]+)?$"
+                },
+                "clusterName": {
+                  "type": "string",
+                  "description": "Name of the Keycloak's CloudNativePG Cluster in the child (child-sso-federation creates keycloak-db).",
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
+                "storageSize": {
+                  "type": "string",
+                  "description": "Storage size of that Cluster, passed to the keycloak chart so the move does not resize it.",
+                  "pattern": "^[0-9]+(Mi|Gi|Ti)$"
+                },
+                "dumpSize": {
+                  "type": "string",
+                  "description": "Size of the volume that holds the logical dump taken before the handover.",
+                  "pattern": "^[0-9]+(Mi|Gi|Ti)$"
                 }
               }
             }

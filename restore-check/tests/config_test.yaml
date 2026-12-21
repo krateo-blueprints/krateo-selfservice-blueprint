@@ -1,0 +1,93 @@
+suite: restore-check scratch objects and configuration
+templates:
+  - templates/config.yaml
+values:
+  - ../ci/render-values.yaml
+release:
+  namespace: restore-check-system
+tests:
+  - it: the scratch Cluster recovers from the plugin and carries NO plugins and NO backup stanza
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"bootstrap\":\\{\"recovery\":\\{\"database\":\"keycloak\",\"owner\":\"keycloak\",\"source\":\"origin\"\\}\\}"}
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"externalClusters\":\\[\\{\"name\":\"origin\",\"plugin\":\\{\"name\":\"barman-cloud.cloudnative-pg.io\",\"parameters\":\\{\"barmanObjectName\":\"RC_NAME\",\"serverName\":\"example-keycloak-db\"\\}\\}\\}\\]"}
+      - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"plugins\""}
+      - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"backup\""}
+      - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "barmanObjectStore|walStorage|isWALArchiver"}
+  - it: the scratch Cluster is one instance, in the scratch namespace, on the pinned image
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"instances\":1"}
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"namespace\":\"restore-check-scratch\""}
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"imageName\":\"RC_IMAGE\""}
+  - it: the scratch ObjectStore copies the location and reads with the read-only Secret
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"destinationPath\":\"s3://example-bucket/example-prefix\""}
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"accessKeyId\":\\{\"key\":\"ACCESS_KEY_ID\",\"name\":\"restore-check-s3-reader\"\\}"}
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"secretAccessKey\":\\{\"key\":\"ACCESS_SECRET_KEY\",\"name\":\"restore-check-s3-reader\"\\}"}
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "retentionPolicy|\"wal\"|\"data\""}
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "endpointURL|s3AddressingStyle|endpointCA"}
+  - it: a custom endpoint, path-style addressing and a private CA are carried
+    set:
+      sets:
+        keycloak:
+          objectStore:
+            endpointURL: https://s3.example.test
+            s3AddressingStyle: path
+            endpointCA: {name: ca-bundle, key: ca.crt}
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"endpointURL\":\"https://s3.example.test\""}
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"s3AddressingStyle\":\"path\""}
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"endpointCA\":\\{\"key\":\"ca.crt\",\"name\":\"ca-bundle\"\\}"}
+  - it: the ObjectStore is recovery-only, read-only by credential, and the scratch Cluster is never an archiver
+    set: {s3Reader: {secretName: reader-keys, accessKeyIdKey: ID, secretAccessKeyKey: KEY}}
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"s3Credentials\":\\{\"accessKeyId\":\\{\"key\":\"ID\",\"name\":\"reader-keys\"\\},\"secretAccessKey\":\\{\"key\":\"KEY\",\"name\":\"reader-keys\"\\}\\}"}
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "retentionPolicy|backupRetentionPolicy|compression|encryption|google|azure|inheritFromIAMRole"}
+      - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "plugins|\"backup\"|barmanObjectName\":\"keycloak-db-objectstore|isWALArchiver|archive"}
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"imageName\":\"RC_IMAGE\""}
+  - it: the checksum switch is off by default and renders the two sidecar variables when on
+    asserts:
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "instanceSidecarConfiguration"}
+  - it: sidecar.checksumsWhenRequired sets the two boto3 variables on the sidecar
+    set: {sets: {keycloak: {objectStore: {sidecar: {checksumsWhenRequired: true}}}}}
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"instanceSidecarConfiguration\":\\{\"env\":\\[\\{\"name\":\"AWS_REQUEST_CHECKSUM_CALCULATION\",\"value\":\"when_required\"\\},\\{\"name\":\"AWS_RESPONSE_CHECKSUM_VALIDATION\",\"value\":\"when_required\"\\}\\]\\}"}
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "retentionPolicy"}
+  - it: the owner, the storage class and the storage size are carried
+    set: {sets: {keycloak: {owner: kc_owner, postgres: {storage: {size: 40Gi, storageClassName: fast}}}}}
+    asserts:
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"owner\":\"kc_owner\""}
+      - matchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "\"storage\":\\{\"size\":\"40Gi\",\"storageClass\":\"fast\"\\}"}
+  - it: the config names the source Cluster (its image is read from it)
+    asserts:
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"source\":\\{\"cluster\":\"example-keycloak-db\",\"namespace\":\"example-keycloak\"\\}"}
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"serverName\":\"example-keycloak-db\""}
+  - it: the config names the scratch namespace, the TTL and the set's checks
+    asserts:
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"scratchNamespace\":\"restore-check-scratch\""}
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"ttlSeconds\":21600"}
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "select count\\(\\*\\) from realm"}
+  - it: the TTL is the value in hours, and the test-only seconds replace it only when positive
+    set: {ttlHours: 2}
+    asserts:
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"ttlSeconds\":7200"}
+  - it: testing.ttlSeconds replaces the TTL
+    set: {testing: {ttlSeconds: 15}}
+    asserts:
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"ttlSeconds\":15"}
+  - it: the script is carried; its kubectl sites are the scratch-namespace one and a read-only get in the source namespace
+    asserts:
+      - matchRegex: {path: "data[\"restore-check.sh\"]", pattern: "kr\\(\\) \\{ kubectl -n \"\\$SRC_NS\" get \"\\$@\"; \\}"}
+      - matchRegex: {path: "data[\"restore-check.sh\"]", pattern: "k\\(\\) \\{ kubectl -n \"\\$NS\" \"\\$@\"; \\}"}
+      - notMatchRegex: {path: "data[\"restore-check.sh\"]", pattern: "(--all-namespaces|kubectl [^\\n]*-A )"}
+      - notMatchRegex: {path: "data[\"restore-check.sh\"]", pattern: "get secret|secrets"}
+  - it: the configuration and the templates hold no credential
+    asserts:
+      - notMatchRegex: {path: "data[\"config.json\"]", pattern: "(?i)password|secret|token|accesskey"}
+      - notMatchRegex: {path: "data[\"keycloak-cluster.json\"]", pattern: "(?i)password|secret|token"}
+  - it: the RPO targets are per set, audit 2 h and every other set 26 h
+    asserts:
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"rpoTargetSeconds\":\\{\"audit\":7200,\"billing\":93600,\"hyperdx\":93600,\"keycloak\":93600\\}"}
+  - it: the RPO target of a set follows its own value and no other
+    set: {rpoTargetSeconds: {keycloak: 3600}}
+    asserts:
+      - matchRegex: {path: "data[\"config.json\"]", pattern: "\"audit\":7200,\"billing\":93600,\"hyperdx\":93600,\"keycloak\":3600"}

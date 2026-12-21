@@ -58,6 +58,12 @@ read `.spec.childAccess` of the same object with their own lookup, guarded by wh
 off where there is no profile; a template that wants the strict behaviour reads it with
 `include "selfservice-krateo.profileSpec"`, which returns the spec as JSON through the same lookup and the failure.
 
+## `childKrateo.keycloak`
+
+Where a child's Keycloak and its Postgres operator come from: `source: profile` (default; the `operators.cnpg` and `operators.keycloak` init-helm entries) or
+`installer` (the child installer's `keycloak` feature, plus a one-shot handover Job). A profile without the key means `profile`. Read in
+`docs/child-keycloak-one-source.md`; refused until `installerSource.federationMinVersion` names a child-sso-federation release that skips its own Keycloak.
+
 ## Which keys moved
 
 Removed from the `selfservice-krateo` values and schema (and from the composition CRD), now the profile's, at the same
@@ -68,7 +74,7 @@ path under `spec`:
 `childKrateo.exposure`, `childKrateo.nodes`, `childKrateo.coreProvider`, `childKrateo.snowplow`,
 `childKrateo.blueprintRollout`, `childKrateo.platformStatus`, `childKrateo.voiceUi`, `childKrateo.telemetryGateway`,
 `childKrateo.gatedActions`, `childKrateo.agents.registryPull.repo`, `childKrateo.agents.registryPull.username`,
-`childKrateo.agents.kagentSettle.image`, `childKrateo.serviceDesk.platform`, `childKrateo.ssoFederation.chart`,
+`childKrateo.agents.kagentSettle.image`, `childKrateo.serviceDesk.platform`, `childKrateo.ssoFederation.chart`, `childKrateo.ssoFederation.openstack.adoptExisting`,
 `childKrateo.ssoFederation.identityChart`, `childKrateo.ssoFederation.keystoneImage`.
 
 `global` stays declared on the composition schema: Helm and the Composition Dynamic Controller inject it at install, and

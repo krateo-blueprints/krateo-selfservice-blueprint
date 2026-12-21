@@ -1,6 +1,7 @@
 {{- include "git-provider-token.cfg" . -}}
 {{- $v := .Values -}}
 {{- $ns := .Release.Namespace -}}
+{{- if .Values.tenantStore.enabled }}
 {{/* The only door tenants have to the token: a ClusterSecretStore (kubernetes provider) that reads THIS namespace as its own ServiceAccount.
         - conditions: only namespaces labelled krateo.io/tenant=true may use the store; ESO refuses any other namespace's ExternalSecret.
         - the ServiceAccount's Role grants `get` on the one token Secret (resourceNames) and nothing else: not the private key Secret,
@@ -62,3 +63,4 @@ spec:
         serviceAccount:
           name: {{ include "git-provider-token.reader" . }}
           namespace: {{ $ns }}
+{{- end }}

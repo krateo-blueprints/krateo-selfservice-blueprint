@@ -1,0 +1,121 @@
+suite: restore-check jobs
+templates:
+  - templates/cronjobs.yaml
+values:
+  - ../ci/render-values.yaml
+release:
+  namespace: restore-check-system
+tests:
+  - it: the weekly run never overlaps itself, is bounded, and tries once
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: restore-check}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.schedule, value: "20 3 * * 0"}
+      - equal: {path: spec.timeZone, value: Etc/UTC}
+      - equal: {path: spec.startingDeadlineSeconds, value: 3600}
+      - equal: {path: spec.jobTemplate.spec.backoffLimit, value: 0}
+      - equal: {path: spec.jobTemplate.spec.activeDeadlineSeconds, value: 10800}
+  - it: the sweeper runs hourly and never overlaps itself
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: restore-check-sweeper}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.schedule, value: "35 * * * *"}
+  - it: each job has its own ServiceAccount
+    asserts:
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: restore-check}
+        documentIndex: 0
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: restore-check-sweeper}
+        documentIndex: 1
+  - it: both run non-root on a read-only root filesystem with no capability, on the pinned image
+    asserts:
+      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation", value: false}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].securityContext.capabilities.drop", value: [ALL]}
+      - matchRegex: {path: "spec.jobTemplate.spec.template.spec.containers[0].image", pattern: "@sha256:[0-9a-f]{64}$"}
+  - it: the run executes the script in run mode over the enabled sets
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].command", value: [/bin/bash, /config/restore-check.sh, run]}
+      - contains: {path: "spec.jobTemplate.spec.template.spec.containers[0].env", content: {name: SETS, value: keycloak}}
+  - it: the sweeper executes the script in sweep mode
+    documentIndex: 1
+    asserts:
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].command", value: [/bin/bash, /config/restore-check.sh, sweep]}
+  - it: the live connection is absent unless the comparison is on
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: "spec.jobTemplate.spec.template.spec.containers[0].env"
+          value:
+            - {name: HOME, value: /tmp}
+            - {name: CONFIG, value: /config/config.json}
+            - {name: SETS, value: keycloak}
+            - {name: TEMPLATES, value: /config}
+            - {name: INVENTORY_FILE, value: /inventory/inventory.json}
+  - it: with the comparison on, the connection comes from the named Secret by reference only
+    documentIndex: 0
+    set: {sets: {keycloak: {live: {enabled: true, connectionSecret: keycloak-ro}}}}
+    asserts:
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.containers[0].env"
+          content: {name: LIVE_KEYCLOAK_PASSWORD, valueFrom: {secretKeyRef: {name: keycloak-ro, key: password}}}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.containers[0].env"
+          content: {name: LIVE_KEYCLOAK_HOST, valueFrom: {secretKeyRef: {name: keycloak-ro, key: host}}}
+  - it: the schedules and the image follow the values
+    set: {schedule: "5 4 * * 1", sweeper: {schedule: "10 * * * *"}}
+    asserts:
+      - equal: {path: spec.schedule, value: "5 4 * * 1"}
+        documentIndex: 0
+      - equal: {path: spec.schedule, value: "10 * * * *"}
+        documentIndex: 1
+  - it: the inventory runs first, as an init container of the backup-copier image, read-only, with the reader credential by reference
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].name", value: inventory}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].args", value: [inventory]}
+      - matchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", pattern: "^ghcr.io/krateo-blueprints/backup-copier:[0-9A-Za-z.+-]+$"}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem", value: true}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.allowPrivilegeEscalation", value: false}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_BUCKET, value: example-bucket}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_PREFIX, value: example-prefix/example-keycloak-db}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: restore-check-s3-reader, key: ACCESS_KEY_ID}}}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: restore-check-s3-reader, key: ACCESS_SECRET_KEY}}}
+  - it: the inventory step carries no value of the credential and the main container only reads its result
+    documentIndex: 0
+    asserts:
+      - notMatchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].env[?(@.name==\"SRC_ACCESS_KEY_ID\")].value", pattern: ".+"}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].volumeMounts[2]", value: {name: inventory, mountPath: /inventory, readOnly: true}}
+  - it: with no destinationPath prefix the inventory prefix is the serverName, and a path-style store is declared
+    documentIndex: 0
+    set: {sets: {keycloak: {objectStore: {destinationPath: "s3://b", endpointURL: "http://s3.local:9000", s3AddressingStyle: path}}}}
+    asserts:
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_PREFIX, value: example-keycloak-db}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_PATH_STYLE, value: "true"}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.initContainers[0].env"
+          content: {name: SRC_ENDPOINT, value: "http://s3.local:9000"}
+  - it: the sweeper has no init container
+    documentIndex: 1
+    asserts:
+      - isNull: {path: "spec.jobTemplate.spec.template.spec.initContainers"}
+  - it: the inventory image tag and digest can be set, and the digest is appended
+    documentIndex: 0
+    set: {inventory: {image: {tag: "0.2.158", digest: "sha256:7f92713042a51443f269b778ee75b392306be7be139d3cf594d0f1ede2f7f5af"}}}
+    asserts:
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].image", value: "ghcr.io/krateo-blueprints/backup-copier:0.2.158@sha256:7f92713042a51443f269b778ee75b392306be7be139d3cf594d0f1ede2f7f5af"}

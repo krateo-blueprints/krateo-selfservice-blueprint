@@ -28,3 +28,30 @@ tests:
     template: templates/token.yaml
     asserts:
       - failedTemplate: {}
+  - it: accepts the repository custom-properties permission at write
+    set: {permissions.repository_custom_properties: write}
+    template: templates/token.yaml
+    documentSelector: {path: kind, value: GithubAccessToken}
+    asserts:
+      - equal: {path: spec.permissions, value: {administration: write, metadata: read, repository_custom_properties: write}}
+  - it: refuses the repository custom-properties permission at a level other than write
+    set: {permissions.repository_custom_properties: admin}
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: refuses an organization-level permission while the token is served to tenants
+    set: {permissions.organization_custom_properties: admin}
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "never be served to tenants"}
+  - it: renders a parent-only token with the organization permission, no repo-admin, and no door
+    set:
+      tenantStore.enabled: false
+      permissions.administration: null
+      permissions.organization_custom_properties: admin
+    asserts:
+      - equal: {path: spec.permissions, value: {metadata: read, organization_custom_properties: admin}}
+        template: templates/token.yaml
+        documentSelector: {path: kind, value: GithubAccessToken}
+      - hasDocuments: {count: 0}
+        template: templates/store.yaml

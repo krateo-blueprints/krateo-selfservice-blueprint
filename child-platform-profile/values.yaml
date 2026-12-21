@@ -356,13 +356,13 @@ childKrateo:
     # child's installer through the composition update.
     version: "0.3.902"
   # OpenStack catalog blueprint registered (registerOnly) in the child.
-  # 0.3.6: the SSO-federated build. The child-sso-federation chart bakes the
-  # federation componentValues onto the Openstack CR at creation (DESIGN-A), so
-  # the registered catalog version and the instantiated version must both be 0.3.6
-  # (child-sso-federation 0.1.19 instantiates composition.krateo.io/v0-3-6).
+  # 0.3.77: the one OpenStack version of a child. The child-sso-federation chart bakes the federation componentValues onto the
+  # Openstack CR at creation (DESIGN-A); this version is passed to it as openstack.compositionVersion, which derives the CR's
+  # apiVersion from it (0.3.77 -> composition.krateo.io/v0-3-77). The registered catalog version and the instantiated version
+  # are therefore the same value by construction. child-sso-federation refuses a version below 0.3.74 (network.underlayMTU).
   openstack:
     kind: Openstack
-    version: "0.3.6"
+    version: "0.3.77"
     repo: oci://ghcr.io/krateo-blueprints/charts
     chart: openstack
   # installer 0.2.310+ ships NO krateo-auth-basic CompositionDefinition; register
@@ -647,15 +647,22 @@ childKrateo:
     # and project carry a findby) and oasgen-provider >= 1.17.0 running in the child. This profile does not install
     # or pin oasgen-provider; the child installer's pins decide it, and a child below 1.17.0 can leave a declared
     # object not converging. It instantiates
-    # composition.krateo.io/v0-3-76 (Openstack), v0-4-4 (keystone KOG) and v0-3-0 (neutron KOG), unchanged by this
-    # profile: the Openstack catalog entry below stays as it is.
+    # v0-4-4 (keystone KOG) and v0-3-0 (neutron KOG) from its own pins, and the Openstack object at the apiVersion derived
+    # from `childKrateo.openstack.version` (above), which this chart passes to it: 0.1.26 is the first release that takes
+    # it (openstack.compositionVersion, no default), and the render below refuses an older chart.
     chart:
       name: child-sso-federation
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.25"
+      version: "0.1.26"
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
+    # Migration only (child-sso-federation >= 0.1.26). Set true in the upgrade that moves existing federated children whose Openstack
+    # object an older federation job created (it has no krateo.io/created-by label), then remove it: the job labels that object and
+    # changes nothing else. An object with another creator's label is never adopted. Operator-only, so a tenant cannot switch the
+    # ownership check off. Passed to the federation release only when true.
+    openstack:
+      adoptExisting: false
     # The identity chart, installed as its OWN init-helm entry AFTER child-sso-federation.
     # It cannot ship inside that release: its KeycloakUser CRD is produced by
     # keycloak-config-kog, which that release registers, and Helm validates every manifest
@@ -665,7 +672,7 @@ childKrateo:
     identityChart:
       name: child-sso-identity
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.1.25"
+      version: "0.1.26"
   # -------------------------------------------------------------------------
   # Prereq operators for the SSO-federation chart (DESIGN-A wave W0).
   # -------------------------------------------------------------------------
@@ -708,6 +715,33 @@ childKrateo:
       # published chart tag — pinning it here resolved to nothing.
       version: "0.1.3"
       watchNamespaces: krateo-system
+
+  # Where a child's Keycloak and its Postgres operator come from (docs/child-keycloak-one-source.md).
+  #   profile    (default) the init-helm entries above: operators.cnpg and operators.keycloak, and the keycloak blueprint
+  #              child-sso-federation registers. Nothing changes for any child.
+  #   installer  the child installer's `keycloak` feature: the same cloudnative-pg, keycloak-operator and keycloak pins as the
+  #              parent, one source of truth. The chart then renders no cnpg and no keycloak-operator entry, sets
+  #              features.keycloak (values-owned) and the componentValues that reproduce the live Keycloak, and seeds the
+  #              one-shot handover Job that moves the live objects across (CRD ownership, the old CNPG release, the Postgres
+  #              image pin, a logical dump). Meaningful only with ssoFederation active; ignored otherwise.
+  # NOT flippable yet: it needs a child-sso-federation that skips its own keycloak CompositionDefinition and Keycloak CR, and
+  # that release does not exist (0.1.26 is the newest). `installerSource.federationMinVersion` is the floor the render enforces on
+  # ssoFederation.chart.version; empty means no federation release supports it, and source: installer then refuses to render.
+  # Set it to the first release that does, in the same change that raises ssoFederation.chart.version.
+  keycloak:
+    source: profile
+    # With source profile: run the handover Job in revert mode, which stamps the CloudNativePG CRDs back to the profile's release so
+    # operators.cnpg can install again. Refused by the Job once the Keycloak server runs a migrated database.
+    revertHandover: false
+    installerSource:
+      federationMinVersion: ""
+      # The Cluster the handover pins and dumps; both must be what child-sso-federation 0.1.x creates.
+      clusterName: keycloak-db
+      # Size the live Cluster already has (child-sso-federation passes 2Gi). The keycloak chart's own default is 1Gi, and a smaller
+      # value than the live PVC is refused by the storage resize, so the handover passes the live size on.
+      storageSize: 2Gi
+      # Size of the PVC that holds the pre-handover logical dump.
+      dumpSize: 1Gi
 
 # Child access (the platform's hand-off to a tenant's child). Read by selfservice-krateo from this profile.
 childAccess:

@@ -44,6 +44,16 @@ spec:
             - {name: CREDENTIALS_NS, value: {{ .Values.credentialsNamespace | quote }}}
             - {name: GROUP_PREFIX, value: {{ .Values.certGroupPrefix | quote }}}
             - {name: SCOPES_FILE, value: /config/scopes.json}
+            - {name: REQUEST_TIMEOUT, value: {{ .Values.controller.requestTimeoutSeconds | quote }}}
+            - {name: HEARTBEAT_FILE, value: /tmp/heartbeat}
+          # The loop touches /tmp/heartbeat on every pass (and between grants); a stalled loop stops touching it and the kubelet restarts the pod.
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "[ $(( $(date +%s) - $(stat -c %Y /tmp/heartbeat) )) -lt {{ .Values.controller.livenessStaleSeconds }} ]"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
           resources:
             {{- toYaml .Values.controller.resources | nindent 12 }}
           securityContext:
