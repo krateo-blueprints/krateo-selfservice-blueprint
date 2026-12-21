@@ -178,25 +178,29 @@ SYSTEM STOP MERGES;
 CREATE DATABASE exampledb;
 CREATE TABLE exampledb.events (event_time DateTime, n UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/events', '{replica}') ORDER BY event_time;
 CREATE TABLE exampledb.records (rated_at DateTime, id UInt64, v UInt64) ENGINE = ReplacingMergeTree(v) ORDER BY id;
+CREATE TABLE exampledb.aged (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts TTL ts + INTERVAL 1 DAY;
 SQL
 check "the audit source table really is a ReplicatedMergeTree" "$(echo "SELECT engine FROM system.tables WHERE database = 'exampledb' AND name = 'events'" | chq)" ReplicatedMergeTree
 table_meta() { # <set> <table> -> the backup chart's per-table entry, from the source's own counts and engine
-  local t=$2 eng n f merges=false
+  local t=$2 eng n f merges=false ttl=false
   eng=$(echo "SELECT engine FROM system.tables WHERE database = 'exampledb' AND name = '${t#*.}'" | chq)
+  [ "$(echo "SELECT engine_full LIKE '%TTL%' FROM system.tables WHERE database = 'exampledb' AND name = '${t#*.}'" | chq)" = 1 ] && ttl=true
   n=$(echo "SELECT count() FROM $t" | chq)
   case "$eng" in *Replacing*|*Summing*|*Aggregating*|*Collapsing*) merges=true; f=$(echo "SELECT count() FROM $t FINAL" | chq) ;; *) f=null ;; esac
-  jq -nc --arg e "$eng" --argjson m "$merges" --argjson n "$n" --argjson f "$f" \
-    '{engine:$e,row_ttl:false,merges_rows:$m,rows_before:$n,rows_after:$n,exact:($m|not),rows_final_before:$f,rows_final_after:$f,final_exact:(if $m then true else null end),note:null}'
+  jq -nc --arg e "$eng" --argjson m "$merges" --argjson ttl "$ttl" --argjson n "$n" --argjson f "$f" \
+    '{engine:$e,row_ttl:$ttl,merges_rows:$m,rows_before:$n,rows_after:$n,exact:(($m or $ttl)|not),rows_final_before:$f,rows_final_after:$f,final_exact:(if $m then true else null end),note:null}'
 }
 for s in audit billing; do
   t=events; [ "$s" = billing ] && t=records
   if [ "$s" = audit ]; then
-    echo "INSERT INTO exampledb.events SELECT now() - number, number FROM numbers(100)" | chq >/dev/null
+    printf 'INSERT INTO exampledb.events SELECT now() - number, number FROM numbers(100);\nINSERT INTO exampledb.aged SELECT now() - INTERVAL 10 DAY - number, number FROM numbers(50);\n' | chq >/dev/null
+    tl="TABLE exampledb.events, TABLE exampledb.aged"
   else
     printf 'INSERT INTO exampledb.records SELECT now() - number, number, 1 FROM numbers(100);\nINSERT INTO exampledb.records SELECT now() - number, number, 2 FROM numbers(40);\n' | chq >/dev/null
   fi
+  [ "$s" = audit ] || tl="TABLE exampledb.$t"
   chq <<SQL >/dev/null || fail "backup of $s"
-BACKUP TABLE exampledb.$t TO S3('$U/$s/c1/c1/', '@@AK@@', '@@SK@@');
+BACKUP $tl TO S3('$U/$s/c1/c1/', '@@AK@@', '@@SK@@');
 SQL
   if [ "$s" = audit ]; then
     echo "INSERT INTO exampledb.events SELECT now() + number, number + 1000 FROM numbers(20)" | chq >/dev/null
@@ -204,14 +208,19 @@ SQL
     echo "INSERT INTO exampledb.records SELECT now() + number, number + 1000, 1 FROM numbers(20)" | chq >/dev/null
   fi
   chq <<SQL >/dev/null || fail "incremental backup of $s"
-BACKUP TABLE exampledb.$t TO S3('$U/$s/c1/c2/', '@@AK@@', '@@SK@@') SETTINGS base_backup = S3('$U/$s/c1/c1/', '@@AK@@', '@@SK@@');
+BACKUP $tl TO S3('$U/$s/c1/c2/', '@@AK@@', '@@SK@@') SETTINGS base_backup = S3('$U/$s/c1/c1/', '@@AK@@', '@@SK@@');
 SQL
   entry=$(table_meta "$s" "exampledb.$t")
+  tables_json=$(jq -nc --arg t "exampledb.$t" --argjson e "$entry" '{($t):$e}')
+  if [ "$s" = audit ]; then
+    tables_json=$(jq -c --argjson e "$(table_meta audit exampledb.aged)" '. + {"exampledb.aged": $e}' <<<"$tables_json")
+    [ "$(jq -r '.["exampledb.aged"].row_ttl' <<<"$tables_json")" = true ] && pass "the aged table's metadata says it has a row TTL" || fail "ttl flag"
+  fi
   # The full backup's metadata (its own counts at its own time) and the incremental's, as the backup chart writes them.
   for id in c1 c2; do
     kind=full; [ "$id" = c2 ] && kind=incremental
-    meta=$(jq -nc --arg s "$s" --arg id "$id" --arg kind "$kind" --arg v "$CHV" --arg t "exampledb.$t" --argjson e "$entry" --arg et "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-      '{set:$s,chain:"c1",id:$id,kind:$kind,base:"c1",end_time:$et,clickhouse_version:$v,tables:{($t):$e}}')
+    meta=$(jq -nc --arg s "$s" --arg id "$id" --arg kind "$kind" --arg v "$CHV" --argjson tb "$tables_json" --arg et "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      '{set:$s,chain:"c1",id:$id,kind:$kind,base:"c1",end_time:$et,clickhouse_version:$v,tables:$tb}')
     [ "$id" != c2 ] || printf "%s" "$meta" > "$S/meta-$s.json"
     [ "$id" = c2 ] || meta=$(jq -c '.tables[].rows_before = 0 | .tables[].rows_after = 0 | .tables[].rows_final_before = null | .tables[].rows_final_after = null | .tables[].final_exact = null | .tables[].note = "full backup entry, not compared"' <<<"$meta")
     printf 'INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n' "'$U/$s/c1/$id/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$meta'" | chq >/dev/null && pass "$s: c1/$id and its metadata.json written" || fail "$s metadata $id"
@@ -229,7 +238,7 @@ h upgrade --install restore-check "$S/chart" --namespace restore-check-system --
   --set "sets.audit.store.url=$U" --set "sets.billing.store.url=$U" \
   --set "sets.audit.clickhouse.repository=$CH_REPO" --set "sets.billing.clickhouse.repository=$CH_REPO" \
   --set-json "sets.audit.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" --set-json "sets.billing.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" \
-  --set "sets.audit.tables[0]=exampledb.events" --set "sets.billing.tables[0]=exampledb.records" \
+  --set "sets.audit.tables[0]=exampledb.events" --set "sets.audit.tables[1]=exampledb.aged" --set "sets.billing.tables[0]=exampledb.records" \
   --set sets.audit.newest.table=exampledb.events --set sets.audit.newest.column=event_time \
   --set sets.billing.newest.table=exampledb.records --set sets.billing.newest.column=rated_at \
   --set sets.audit.credentials.existingSecret.name=reader --set sets.billing.credentials.existingSecret.name=reader \
@@ -265,6 +274,7 @@ check "billing: ok" "$(line billing '.result + "/" + .reason')" "ok/none"
 check "audit: the counts were compared exactly" "$(line audit .comparison)" exact
 check "billing: plain and FINAL counts were both compared exactly" "$(line billing .comparison)" exact
 has_in_log() { grep -qF -- "$1" "$S/run.log"; }
+has_in_log "exampledb.aged=50" && pass "audit: 50 rows past their TTL survived the restore (merges and TTL clean-up were stopped)" || fail "aged rows in the log"
 has_in_log "audit counts exampledb.events=120" && pass "audit: the Replicated table restored 120 rows" || fail "audit row count in the log"
 has_in_log "billing counts exampledb.records=160" && pass "billing: the plain count includes the duplicates (160), FINAL is compared separately" || fail "billing plain count in the log"
 check "billing: the newest complete backup" "$(line billing .backup_id)" c2
