@@ -14,8 +14,7 @@ Two things, both read at render, no manual ordering:
 
 1. The parent keeps ConfigMap `cmp-tag-properties` (key `keys`: the tag keys the platform mirrors, comma separated) in the broker namespace.
 2. The child's installer tag is at least the constant `$minInstallerTagProps` in `chart/templates/vcluster.yaml`. A constant, not a value:
-   which installer tag pins what is a fact, and an operator-settable floor is one more knob to set wrong. It is empty (closed for every child)
-   until an installer tag pins `github-provider-kog-config` 0.26.0 or later and a `github-provider-kog` that serves
+   which installer tag pins what is a fact, and an operator-settable floor is one more knob to set wrong. It is `0.3.927`, the first installer tag that pins `github-provider-kog-config` 0.26.0 or later and a `github-provider-kog` that serves
    `RepoCustomPropertyValue` on a valid `oasgen-provider` pair: chart 0.23.0 on oasgen [1.8.6, 1.14.0), or 0.24.0 and later on oasgen
    1.14.0 and later (chart before 0.24.0 on oasgen 1.14.0 or later leaves the Collaborator, PullRequest and UserRepository lookups
    Indeterminate). `hack/check-child-tag-properties-pin.sh` unpacks the installer chart at the constant's tag and at the profile's installer

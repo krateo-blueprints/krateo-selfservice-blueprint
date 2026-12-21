@@ -146,9 +146,8 @@ GONE under vcluster's syncer.
      github-provider-kog-config release renders its Configuration (componentValues kinds below). All of it is per child: it needs the
      ConfigMap AND a child installer at or above $minInstallerTagProps, the first installer tag that pins github-provider-kog-config >= 0.26.0
      (the `kinds` value) on a valid oasgen pair; hack/check-child-tag-properties-pin.py proves the constant against that tag's pins in CI.
-     The constant is empty until such a tag exists: closed for every child. An older installer gets nothing even with the ConfigMap
-     present. Absent ConfigMap: nothing here renders and the output is unchanged. */}}
-{{- $minInstallerTagProps := "" -}}
+     An older installer gets nothing even with the ConfigMap present. Absent ConfigMap: nothing here renders and the output is unchanged. */}}
+{{- $minInstallerTagProps := "0.3.927" -}}
 {{- $tagPropsKeys := "" -}}
 {{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
 {{-   $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
