@@ -11,6 +11,14 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-20 — service desk conversation, reply and history on by default
+
+- `childKrateo.serviceDesk.conversation`, `.reply` and `.history` now default to `true` (they were `false`). A child whose desk is on
+  lets the tenant read a request's reply thread, its status and times, and post a reply, with no further setting; they still render
+  nothing while the desk is off, and each can be set to `false`. The wiring was already there (zendesk-kog `restDefinitions.*.enabled`,
+  the organisation's per-kind Configuration and its Role for `requesterGroups`), so no template changed. The child installer in use
+  (0.3.902) pins zendesk-kog and zendesk-organisations at 0.5.0, above the history floor.
+
 ## 2026-12-17 — trial facts as data, installer floor 0.3.854
 
 - A change of a tenant's trial length or plan no longer rolls the child's control plane: the trial's end and plan travel as the host ConfigMap `<cluster>-trial-info`, mapped by a static `sync.fromHost` entry to `krateo-system/tenant-trial-info`, instead of an init-manifest ConfigMap (hashed into `vClusterConfigHash`). The child portal must read the new name: from the installers' `files/component-pins.yaml` at their tags, installer 0.3.853 pins portal 1.8.305 and 0.3.854 pins portal 1.8.306, the first to read `tenant-trial-info` (falling back to `tenant-trial`). The chart therefore fails the render below `childKrateo.installer.version` 0.3.854 (`trial_info_installer_floor`); the profile's 0.3.858 satisfies it. Tests that used older pins moved to 0.3.854.

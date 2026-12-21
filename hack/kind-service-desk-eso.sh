@@ -20,8 +20,8 @@
 # POST /oauth/tokens that enforces the refresh-token chain.
 # What is a stand-in, said plainly: the composition controller (the upgrade is `helm upgrade`, which
 # is what the controller calls for an existing release); vcluster (the init-helm entry is installed
-# with `helm upgrade --install`); the ZendeskRequestConfiguration kind (its CRD comes from
-# zendesk-kog and oasgen, so that one object is dropped from the render); Zendesk (the mock; the
+# with `helm upgrade --install`); the Zendesk*Configuration kinds (their CRDs come from
+# zendesk-kog and oasgen, so those objects are dropped from the render); Zendesk (the mock; the
 # tokens in it are placeholders); and the mock's URL (the chart insists on https, so the rendered
 # generator's URL is rewritten to the in-cluster http mock).
 #
@@ -165,7 +165,7 @@ ok "mock token endpoint is up"
 
 # --- 4. the rotation, as the desk renders it ------------------------------------------------------
 # helm template the zendesk-organisations chart at the installer's pin with the componentValues the
-# chart hands the installer; keep everything but the ZendeskRequestConfiguration (kind not served here).
+# chart hands the installer; keep everything but the Zendesk*Configuration kinds (request, conversation, reply, history: not served here).
 helm pull "oci://ghcr.io/krateo-blueprints/charts/zendesk-organisations" --version "$org_ver" -d "$work/orgchart" --untar >/dev/null
 jq '.installer.values.componentValues."zendesk-organisations"' "$work/on.json" > "$work/org-values.json"
 helm template zendesk-organisations "$work/orgchart/zendesk-organisations" -f "$work/org-values.json" > "$work/org.yaml"
@@ -175,7 +175,7 @@ w = sys.argv[1]
 docs = [d for d in yaml.safe_load_all(open(f"{w}/org.yaml")) if d]
 out = []
 for d in docs:
-    if d["kind"] == "ZendeskRequestConfiguration":
+    if d["kind"].startswith("Zendesk") and d["kind"].endswith("Configuration"):
         continue
     if d["kind"] == "Webhook":
         d["spec"]["url"] = "http://zendesk-mock.mock.svc:8080/oauth/tokens"

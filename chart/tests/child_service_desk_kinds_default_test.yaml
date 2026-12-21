@@ -1,0 +1,53 @@
+# The service desk's conversation, reply and history kinds are ON by default: a child whose desk is on lets the tenant read a
+# request's thread, its status and times, and post a reply, with no further setting. The kinds still do nothing while the desk
+# is off, and each can be turned off on its own.
+suite: child service desk kinds default on
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+tests:
+  - it: "desk on, nothing else set: the three kinds are enabled in zendesk-kog"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'restDefinitions:\n      conversation:\n        enabled: true\n      reply:\n        enabled: true\n      history:\n        enabled: true\n  zendesk-organisations:'
+
+  - it: "desk on, nothing else set: the organisation asks for its three Configuration kinds"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'oauthClientId: "krateo-acme-public"\n      conversation: true\n      reply: true\n      history: true\n  service-desk-page:'
+
+  - it: "one kind switched off leaves the other two"
+    set:
+      childKrateo.serviceDesk.reply: false
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'conversation:\n        enabled: true\n      history:\n        enabled: true\n  zendesk-organisations:'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'conversation: true\n      history: true\n  service-desk-page:'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "reply"
+
+  - it: "desk off: the defaults add nothing"
+    set:
+      childKrateo.serviceDesk.enabled: false
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?i)zendesk|restDefinitions|serviceDesk"

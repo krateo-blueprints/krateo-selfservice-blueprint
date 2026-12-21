@@ -35,9 +35,9 @@ With `enabled: true` the child installer gets:
 | `childKrateo.serviceDesk.oauthClientId` | admin | the public OAuth client the support contact's token was authorized with (one per customer). Required while rotation is on. Not a secret. |
 | `childKrateo.serviceDesk.tokenRotation` | tenant or admin | default `true`: External Secrets Operator rotates the token in the child. |
 | `childKrateo.serviceDesk.requesterGroups` | tenant or admin | child groups that use the desk. Empty (what a portal form submits) means `admins`, plus the instance's parent-SSO group when parent SSO is on. |
-| `childKrateo.serviceDesk.conversation` | tenant or admin | default `false`: read a request's public comments (kind `ZendeskRequestConversation`). |
-| `childKrateo.serviceDesk.reply` | tenant or admin | default `false`: add a public comment to a request (kind `ZendeskRequestReply`). |
-| `childKrateo.serviceDesk.history` | tenant or admin | default `false`: read a request's status and created / last-update / resolved times (kind `ZendeskRequestHistory`, read-only). |
+| `childKrateo.serviceDesk.conversation` | tenant or admin | default `true`: read a request's public comments (kind `ZendeskRequestConversation`). |
+| `childKrateo.serviceDesk.reply` | tenant or admin | default `true`: add a public comment to a request (kind `ZendeskRequestReply`). |
+| `childKrateo.serviceDesk.history` | tenant or admin | default `true`: read a request's status and created / last-update / resolved times (kind `ZendeskRequestHistory`, read-only). |
 | `childKrateo.serviceDesk.verifyRequest.id` | platform administrator | default empty: a Zendesk request id; renders the one-shot verification Job below. |
 | `childKrateo.serviceDesk.platform.*` | platform only | Zendesk base URL, the queue field id, the namespace prefix and the Secret name. Refused at admission when a CR sets it. |
 
@@ -116,12 +116,12 @@ That renders, in the child installer values, `componentValues.zendesk-kog.restDe
 `.reply.enabled`, and `conversation: true` / `reply: true` on the one organisation, so `zendesk-organisations`
 renders a `ZendeskRequestConversationConfiguration` and a `ZendeskRequestReplyConfiguration` naming the same token
 Secret and adds the kinds' rules to the organisation's Role for `requesterGroups`: the existing authorization path,
-no second one. Both default to `false` and then the render is byte-identical.
+no second one. Both default to `true` (with `enabled`); set `false` to keep the desk to filing requests, and then the render has neither key.
 
 **The pin is the installer's.** This chart pins no `zendesk-kog` version: the child installer does
 (`childKrateo.installer.version`, 0.3.5 at installer 0.3.860) and its values schema is closed, so a child installer
-that still pins `zendesk-kog` 0.3.x refuses these keys and the child's render fails. Turn `conversation` or
-`reply` on only with a child installer that pins `zendesk-kog` 0.4.0 or later and declares the keys;
+that still pins `zendesk-kog` 0.3.x refuses these keys and the child's render fails. The default installer does; `conversation` or
+`reply` need a child installer that pins `zendesk-kog` 0.4.0 or later and declares the keys;
 `hack/check-child-installer-schema.sh` renders the shape and skips it, saying so, until the pinned installer does.
 
 ### Verification Job
@@ -158,7 +158,7 @@ That renders `componentValues.zendesk-kog.restDefinitions.history.enabled` in th
 `history: true` on the one organisation, so `zendesk-organisations` renders a `ZendeskRequestHistoryConfiguration`
 naming the same token Secret and adds `zendeskrequesthistories` (get, list, watch, create) and its Configuration
 kind to the organisation's Role for `requesterGroups`: the existing authorization path, no second one. It defaults
-to `false` and then the render is byte-identical. It is independent of `conversation` and `reply`.
+to `true` (with `enabled`); set `false` and the render has neither key. It is independent of `conversation` and `reply`.
 
 **It needs a child installer release that pins both `zendesk-kog` and `zendesk-organisations` at 0.5.0 or later** (such a
 release also declares `restDefinitions.history` and `organisations[].history`). On an older installer the keys are
