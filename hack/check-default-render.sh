@@ -30,6 +30,7 @@ declare -A EXPECT_FAIL=(
   [git-provider-token]="privateKeyStore.name is required"
   # org and the token Secret name have no default.
   [github-property-definitions]="org is required"
+  [child-tag-properties]="configurationName is required"
   # The PAM gateway's ServiceAccount name has no default: the chart renders no guess (values.yaml).
   [break-glass]="pamHop.serviceAccount.name is required"
   # A test fixture whose defaults violate its own schema ON PURPOSE (its README); the portal's Register/Validate pages need it.
