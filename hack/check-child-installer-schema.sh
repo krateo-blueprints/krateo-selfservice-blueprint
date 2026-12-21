@@ -27,7 +27,7 @@ render() {
   local name="$1"; shift
   local pargs=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do pargs+=("$1"); shift; done
   [ $# -gt 0 ] && shift
-  profile_chart "$tmp/chart-$name" ${pargs[@]+"${pargs[@]}"}
+  profile_chart "$tmp/chart-$name" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com ${pargs[@]+"${pargs[@]}"}
   helm template ci "$tmp/chart-$name" "${base[@]}" "$@" > "$tmp/$name.yaml"
 }
 render default
