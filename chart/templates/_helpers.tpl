@@ -182,6 +182,14 @@ mutates .Values in place and is idempotent, so file render order does not matter
    every later key is made by External Secrets and adopted by selfservice-krateo.llmKeyRotation (docs/llm-key-rotation.md).
 */}}
 {{/*
+The tenant's name as parent SSO forms it into its group and client: <owner>.<instance>, the owner being the host namespace without
+its tenant- prefix. "." joins them because neither may contain one. Used by the agents-tenants list.
+*/}}
+{{- define "selfservice-krateo.tenantName" -}}
+{{- printf "%s.%s" (trimPrefix "tenant-" .Release.Namespace) .Values.instanceName -}}
+{{- end -}}
+
+{{/*
 The child-side name of the tenant's raw LLM client key Secret (data key apiKey), synced from the host Secret
 <cluster>-llm-client. Fixed on purpose: agents.keySecretName is ignored (deprecated). Every name the key ever had as
 an init-manifest object (the default llm-gateway-key, or a CR's own choice) is deleted by vcluster once the object
@@ -221,6 +229,26 @@ leaves the manifests, so a synced Secret of any of those names would race that d
 {{-     with (include "selfservice-krateo.platformKey" (list $ $p "registry-pull-secret")) }}{{ $_ := set $agents.registryPull "secretName" . }}{{ end -}}
 {{-   end -}}
 {{-   with (include "selfservice-krateo.platformKey" (list $ $p "agents-enabled")) }}{{ $_ := set $agents "enabled" (eq . "true") }}{{ end -}}
+{{/*  agents-tenants (platform key, optional): the tenants that may have the assistant, as <owner>.<instance> (the name parent SSO builds
+      its group and client from, selfservice-krateo.tenantName). Unset or empty: nothing changes. Set: a tenant that is not listed has
+      the assistant off, and so has everything that follows it (the key, the budget alert, the fleet and the gateway features, the
+      agent host, the voice UI), because those all read agents.enabled, specialistAgents and voiceUi.enabled, which are set here. */}}
+{{-   $atKey := include "selfservice-krateo.platformKey" (list $ $p "agents-tenants") -}}
+{{-   $atList := list -}}
+{{-   range $e := splitList "," $atKey -}}
+{{-     $e = trim $e -}}
+{{-     if $e -}}
+{{-       if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?[.][a-z0-9]([-a-z0-9]*[a-z0-9])?$" $e) -}}
+{{-         fail (printf "krateo-system/selfservice-platform agents-tenants: entry %q must be <owner>.<instance>, two DNS labels joined by a dot" $e) -}}
+{{-       end -}}
+{{-       $atList = append $atList $e -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if and $atList (not (has (include "selfservice-krateo.tenantName" .) $atList)) -}}
+{{-     $_ := set $agents "enabled" false -}}
+{{-     $_ := set $ck.features "specialistAgents" false -}}
+{{-     if $ck.voiceUi -}}{{- $_ := set $ck.voiceUi "enabled" false -}}{{- end -}}
+{{-   end -}}
 {{-   with (include "selfservice-krateo.platformKey" (list $ $p "sso-federation")) }}{{ $_ := set $ck.ssoFederation "enabled" (eq . "true") }}{{ end -}}
 {{/*  Telemetry gateway: platform-owned. The platform key telemetry-gateway ("true"/"false") wins. On a
       platform the CR never supplies it (the schema also refuses a CR that sets it): absent key => off.
