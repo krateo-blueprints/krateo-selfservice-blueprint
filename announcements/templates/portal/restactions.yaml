@@ -45,6 +45,7 @@ spec:
             severity: (.spec.severity // ""),
             title: (.spec.title // ""),
             blueprint: bp,
+            blueprintNamespace: (.spec.blueprintNamespace // ""),
             startsAt: (.spec.startsAt // ""),
             endsAt: (.spec.endsAt // ""),
             active: (if active($now) then "yes" else "no" end) } ]
@@ -83,7 +84,8 @@ spec:
        [ "endsAt", ({ type: "string", pattern: stamp } + txt("Ends at (UTC)"; "Same format. It must be after the start.")) ],
        [ "__scope__", ({ type: "string", enum: (if ($ns | length) > 0 then [ "platform", "tenant" ] else [ "platform" ] end), default: "platform" } + txt("Scope"; "Platform: shown to everyone. Tenant: shown to one tenant only.")) ],
        (if ($ns | length) > 0 then [ "__namespace__", ({ type: "string", enum: $ns, default: $ns[0] } + txt("Tenant namespace"; "Only namespaces you may create announcements in are listed.")) ] else empty end),
-       [ "blueprint", ({ type: "string", maxLength: 253, pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" } + txt("Blueprint (optional)"; "Set it to show the notice on that service's page only.")) ] ]) as $ordered
+       [ "blueprint", ({ type: "string", maxLength: 253, pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" } + txt("Blueprint (optional)"; "Set it to show the notice on that service's page only.")) ],
+       [ "blueprintNamespace", ({ type: "string", maxLength: 63, pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" } + txt("Blueprint namespace (optional)"; "Needs a blueprint (refused without one): limit the notice to the blueprint of that namespace. Empty means any namespace.")) ] ]) as $ordered
     | ("{\"type\":\"object\",\"required\":[\"__name__\",\"severity\",\"title\",\"text\",\"startsAt\",\"endsAt\",\"__scope__\"],\"properties\":{" + ($ordered | map((.[0] | tojson) + ":" + (.[1] | tojson)) | join(",")) + "}}") as $stringSchema
     | { stringSchema: $stringSchema,
         initialValues: { severity: "info", __scope__: "platform", startsAt: (now | floor | strftime("%Y-%m-%dT%H:%M:%SZ")), endsAt: ((now + 3600) | floor | strftime("%Y-%m-%dT%H:%M:%SZ")) },
@@ -110,7 +112,7 @@ spec:
   filter: |
     (.name // "") as $n
     | (.namespace // "{{ .Values.platformNamespace }}") as $ns
-    | { values: ((.announcement.spec // {}) | { severity, title, text, startsAt, endsAt } + (if (.blueprint // "") != "" then { blueprint } else {} end)),
+    | { values: ((.announcement.spec // {}) | { severity, title, text, startsAt, endsAt } + (if (.blueprint // "") != "" then { blueprint } else {} end) + (if (.blueprintNamespace // "") != "" then { blueprintNamespace } else {} end)),
         gvr: { apiVersion: "selfservice.krateo.io/v1alpha1", resource: "announcements",
                name: (.announcement.metadata.name // $n), namespace: (.announcement.metadata.namespace // $ns) } }
 {{- end }}
