@@ -11,12 +11,13 @@
 # copier-wo-test-access-id and copier-wo-test-secret). The only output is the copier's own result line (status words and counts) and its
 # log (object keys, no secret).
 #
-#   1. edit BUCKET and the copier image tag below
-#   2. kubectl apply -f backup-copy/hack/gcs-live-copier-proof.yaml
+#   1. COPIER_IMAGE = a published backup-copier image that has layout locked-versions (a tag built from this change or later), by digest if
+#      you can; BUCKET = the throwaway bucket. Nothing else is substituted: the $(POD_NAME) in the prefix is Kubernetes's own.
+#   2. COPIER_IMAGE=... BUCKET=... envsubst '$COPIER_IMAGE $BUCKET' < backup-copy/hack/gcs-live-copier-proof.yaml | kubectl apply -f -
 #   3. kubectl -n backup-copy-system wait --for=condition=complete job/gcs-live-copier-proof --timeout=600s
 #      kubectl -n backup-copy-system logs job/gcs-live-copier-proof -c copy-1 | grep '^{'
 #      kubectl -n backup-copy-system logs job/gcs-live-copier-proof -c copy-2 | grep '^{'
-#   4. kubectl delete -f backup-copy/hack/gcs-live-copier-proof.yaml
+#   4. kubectl -n backup-copy-system delete job/gcs-live-copier-proof externalsecret/gcs-proof-hmac
 #
 # What it does NOT prove: the 412 path of the copier. A credential that can read the bucket always finds an existing object by HEAD and
 # never sends the PUT; the 412 itself is proven by gcs-conditional-proof.yaml. Objects the copier writes carry no lock of their own: the
@@ -66,7 +67,7 @@ spec:
               printf 'second version, longer' > /tmp/obj; rc cp /tmp/obj src/proofsrc/rec/a.bin >/dev/null
               echo "seeded: 2 versions of rec/a.bin"
         - name: copy-1
-          image: ghcr.io/krateo-blueprints/backup-copier:REPLACE-WITH-THE-RELEASED-TAG
+          image: ${COPIER_IMAGE}
           env: &copierEnv
             - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
             - {name: JOB_NAME, value: gcs-live-proof}
@@ -79,7 +80,7 @@ spec:
             - {name: SRC_ACCESS_KEY_ID, value: rustfsadmin}
             - {name: SRC_SECRET_ACCESS_KEY, value: rustfsadmin}
             - {name: DST_ENDPOINT, value: "https://storage.googleapis.com"}
-            - {name: DST_BUCKET, value: "REPLACE-WITH-THE-THROWAWAY-BUCKET"}
+            - {name: DST_BUCKET, value: "${BUCKET}"}
             - {name: DST_PREFIX, value: "copier-live-proof/$(POD_NAME)"}
             - {name: DST_REGION, value: auto}
             - {name: DST_CONDITIONAL_WRITE, value: gcsGeneration}
@@ -90,7 +91,7 @@ spec:
           securityContext: &sc {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
       containers:
         - name: copy-2
-          image: ghcr.io/krateo-blueprints/backup-copier:REPLACE-WITH-THE-RELEASED-TAG
+          image: ${COPIER_IMAGE}
           env:
             - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
             - {name: JOB_NAME, value: gcs-live-proof}
@@ -103,7 +104,7 @@ spec:
             - {name: SRC_ACCESS_KEY_ID, value: rustfsadmin}
             - {name: SRC_SECRET_ACCESS_KEY, value: rustfsadmin}
             - {name: DST_ENDPOINT, value: "https://storage.googleapis.com"}
-            - {name: DST_BUCKET, value: "REPLACE-WITH-THE-THROWAWAY-BUCKET"}
+            - {name: DST_BUCKET, value: "${BUCKET}"}
             - {name: DST_PREFIX, value: "copier-live-proof/$(POD_NAME)"}
             - {name: DST_REGION, value: auto}
             - {name: DST_CONDITIONAL_WRITE, value: gcsGeneration}
