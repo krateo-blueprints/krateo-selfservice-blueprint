@@ -1,0 +1,4 @@
+# files/tag-properties.yaml is a verbatim copy of the file the platform's tag-governance generator writes from its tag policy
+# (the one source of both the tag policy and these definitions). Re-copy it from a new commit; never edit it here.
+commit: b02f17ee83c307decd7288a13f4c55120d208cf1
+sha256: acb55d7544f99fac555b68dfd47ac1e640bd68a5cee6afdc87f07ae4883a7954

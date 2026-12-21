@@ -1,0 +1,11 @@
+# Deployment configuration with NO default: org, configurationName. The render fails, naming the value, when one is missing.
+#
+# org: <the GitHub organization the properties are defined in>
+# configurationName: <the name of the CustomPropertyConfiguration the parent's github-provider-kog-config release renders:
+#   a second release of that chart with kinds: [CustomProperty], this configurationName, and secretName: github-property-definitions-token (key token),
+#   the Secret of the parent's `definitions` git-provider-token instance (tenantStore.enabled=false). The parent's github-provider-kog must serve CustomProperty (its `kinds`), or that
+#   release does not render.>
+#
+# Off by default. On, the chart also keeps ConfigMap cmp-tag-properties, which makes every child whose installer pins a valid provider serve
+# RepoCustomPropertyValue and receive the key list (docs/child-tag-properties.md; the child side stays closed for an older installer).
+publishToChildren: false

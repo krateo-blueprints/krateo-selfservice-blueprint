@@ -1,0 +1,19 @@
+suite: github-property-definitions refuses a missing identifier
+templates:
+  - templates/definitions.yaml
+release:
+  name: gpd
+  namespace: krateo-system
+tests:
+  - it: names org
+    set: {configurationName: github-property-definitions}
+    asserts:
+      - failedTemplate: {errorPattern: "org is required"}
+  - it: names configurationName
+    set: {org: example-org}
+    asserts:
+      - failedTemplate: {errorPattern: "configurationName is required"}
+  - it: refuses a value that is not an organization name
+    set: {org: "bad org", configurationName: github-property-definitions}
+    asserts:
+      - failedTemplate: {}

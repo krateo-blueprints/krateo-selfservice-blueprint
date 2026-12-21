@@ -56,7 +56,7 @@ and the feed are generated from the tag's commits), so it needs nothing from thi
    `oci://ghcr.io/krateo-blueprints/charts/<name>:<tag>` (a published version is never replaced with
    different contents), the charts are resolved anonymously, and the indexed ones are pulled back from
    GHCR and published to the Marketplace index with the same bytes (rules 1 and 8), once per channel.
-4. **packages-are-our-charts.** The packages release-oci built are exactly the thirty charts below at
+4. **packages-are-our-charts.** The packages release-oci built are exactly the thirty-one charts below at
    the tag's version.
 5. **release-assets.** The stamped CompositionDefinition (`chart/compositiondefinition.yaml`) is
    attached to this repository's release as `compositiondefinition.yaml`, after the charts are
@@ -79,7 +79,7 @@ directory is a `blueprints` chart, one without is an `operators` chart.
 | `fixture-valid-blueprint`, `fixture-invalid-defaults` (test fixtures for the portal's blueprint onboarding pages; top-level because the release prunes any directory named `test`) | yes | not indexed (channel none) |
 | `fixture-sandbox-values-oversize`, `fixture-sandbox-values-not-a-map` (test fixtures for the blueprint sandbox's sandbox-values preflight: a root `sandbox-values.yaml` over the runner's size cap, and one that is a list) | yes | not indexed (channel none) |
 | `contract-fixture-conforming`, `contract-fixture-bad-contract`, `contract-fixture-not-ready`, `contract-fixture-metered` (test fixtures for blueprint-contract and blueprint-sandbox conformance; a sandbox run pulls its chart anonymously, so these packages must be public) | yes, public (see below) | not indexed (channel none) |
-| `announcements`, `backup-copy`, `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `break-glass`, `child-platform-profile`, `child-platform-profile-crd`, `git-provider-token`, `restore-check`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
+| `announcements`, `backup-copy`, `blueprint-contract`, `blueprint-rollout`, `blueprint-sandbox`, `break-glass`, `child-platform-profile`, `child-platform-profile-crd`, `git-provider-token`, `github-property-definitions`, `restore-check`, `tenant-access`, `tenant-admission`, `tenant-capacity`, `tenant-onboarding`, `tenant-placement`, `trial-reaper`, `user-layouts` | yes, private package | not indexed |
 
 The release log names the channel and the evidence for every chart (`derive: chart=... channel=...`).
 A chart added to the repository is pushed to GHCR automatically but is not indexed until it is added

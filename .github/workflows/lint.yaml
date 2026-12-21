@@ -398,6 +398,8 @@ jobs:
           helm unittest blueprint-sandbox
           helm unittest tenant-onboarding
           helm unittest user-layouts
+          helm unittest github-property-definitions
+          test "$(shasum -a 256 github-property-definitions/files/tag-properties.yaml | cut -d' ' -f1)" = "$(sed -n 's/^sha256: //p' github-property-definitions/files/VENDORED)"
           helm unittest selfservice-status
           helm unittest composition-images
           helm unittest child-platform-status
@@ -451,6 +453,12 @@ jobs:
       # every object it declares, so a key it refuses or no longer declares fails here instead of at install time.
       - name: child installer values satisfy the pinned installer schema
         run: bash hack/check-child-installer-schema.sh
+      # Authoritative. The tag-properties constant ($minInstallerTagProps in chart/templates/vcluster.yaml) must name an installer tag that pins
+      # github-provider-kog-config >= 0.26.0 and a github-provider-kog serving RepoCustomPropertyValue on a valid oasgen pair; empty = closed.
+      - name: the tag-properties constant is a real pin
+        run: |
+          bash hack/check-child-tag-properties-pin.sh --self-test
+          bash hack/check-child-tag-properties-pin.sh
       # Authoritative. The installer chart itself, at the pinned version (public, pulled anonymously), rendered with the exact
       # child values in four shapes (agents on/off, edge on/off): the child's helm install, the installer's composition render
       # with its guards, and what the Installer CR carries; two planted controls must fail.

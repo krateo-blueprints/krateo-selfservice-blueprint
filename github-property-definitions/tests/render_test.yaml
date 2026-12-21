@@ -1,0 +1,45 @@
+suite: github-property-definitions renders one orphaned definition per tag key
+templates:
+  - templates/definitions.yaml
+release:
+  name: gpd
+  namespace: krateo-system
+set:
+  org: example-org
+  configurationName: github-property-definitions
+tests:
+  - it: renders one CustomProperty per key and no Configuration (the config chart's release renders it)
+    asserts:
+      - hasDocuments: {count: 3}
+  - it: points every definition at the configuration the config release renders
+    documentSelector: {path: kind, value: CustomProperty, matchMany: true}
+    asserts:
+      - equal: {path: spec.configurationRef.name, value: github-property-definitions}
+  - it: lets repository-level tokens write every value, and never requires one
+    documentSelector: {path: kind, value: CustomProperty, matchMany: true}
+    asserts:
+      - equal: {path: spec.values_editable_by, value: org_and_repo_actors}
+      - equal: {path: spec.required, value: false}
+      - equal: {path: spec.org, value: example-org}
+  - it: orphans every definition, so deleting the CR never deletes the organization's values
+    documentSelector: {path: kind, value: CustomProperty, matchMany: true}
+    asserts:
+      - equal: {path: metadata.annotations, value: {krateo.io/deletion-policy: orphan}}
+  - it: carries the select values and the pattern from the generated file
+    documentSelector: {path: spec.property_name, value: environment}
+    asserts:
+      - equal: {path: spec.value_type, value: single_select}
+      - equal: {path: spec.allowed_values, value: [dev, test, prod]}
+  - it: carries the string pattern
+    documentSelector: {path: spec.property_name, value: cost-center}
+    asserts:
+      - equal: {path: spec.regex, value: "^[a-z0-9][a-z0-9-]{0,31}$"}
+      - notExists: {path: spec.allowed_values}
+  - it: keeps no ConfigMap for the children by default
+    asserts:
+      - notMatchRegex: {path: metadata.name, pattern: "^cmp-tag-properties$"}
+  - it: keeps the key list for the children when asked
+    set: {publishToChildren: true}
+    documentSelector: {path: metadata.name, value: cmp-tag-properties}
+    asserts:
+      - equal: {path: data.keys, value: "cost-center,owner,environment"}
