@@ -13,8 +13,17 @@
       "description": "Where the GitHub App's private key lives. Required; no defaults.",
       "additionalProperties": false,
       "properties": {
-        "name": {"type": "string", "description": "Name of the ClusterSecretStore (Google Secret Manager provider) the private key is read through.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
-        "remoteKey": {"type": "string", "description": "The Secret Manager secret that holds the App's PEM private key.", "minLength": 1}
+        "name": {
+          "type": "string",
+          "description": "Name of the ClusterSecretStore (Google Secret Manager provider) the private key is read through.",
+          "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+          "maxLength": 253
+        },
+        "remoteKey": {
+          "type": "string",
+          "description": "The Secret Manager secret that holds the App's PEM private key.",
+          "minLength": 1
+        }
       }
     },
     "github": {
@@ -22,32 +31,129 @@
       "description": "The GitHub App and its installation. Required; no defaults.",
       "additionalProperties": false,
       "properties": {
-        "appID": {"type": "string", "description": "The GitHub App's numeric ID, as a string.", "pattern": "^[0-9]+$"},
-        "installID": {"type": "string", "description": "The numeric ID of the App's installation on the one organization, as a string.", "pattern": "^[0-9]+$"}
+        "appID": {
+          "type": "string",
+          "description": "The GitHub App's numeric ID, as a string.",
+          "pattern": "^[0-9]+$"
+        },
+        "installID": {
+          "type": "string",
+          "description": "The numeric ID of the App's installation on the one organization, as a string.",
+          "pattern": "^[0-9]+$"
+        }
       }
     },
-    "tokenSecretName": {"type": "string", "description": "Name of the Secret, in this release's namespace, that holds the minted token under key `token`. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
-    "tokenStoreName": {"type": "string", "description": "Name of the ClusterSecretStore this chart creates, through which tenant namespaces read that one Secret. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
+    "tokenSecretName": {
+      "type": "string",
+      "description": "Name of the Secret, in this release's namespace, that holds the minted token under key `token`. Required; no default.",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 40
+    },
+    "tokenStoreName": {
+      "type": "string",
+      "description": "Name of the ClusterSecretStore this chart creates, through which tenant namespaces read that one Secret. Required; no default.",
+      "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+      "maxLength": 253
+    },
     "permissions": {
-      "type": "object",
-      "description": "The permissions the installation token is narrowed to. Only these keys, at these levels. organization_custom_properties is for a release with tenantStore.enabled=false only.",
-      "additionalProperties": false,
-      "properties": {
-        "administration": {"type": "string", "enum": ["write"]},
-        "metadata": {"type": "string", "enum": ["read"]},
-        "repository_custom_properties": {"type": "string", "enum": ["write"]},
-        "organization_custom_properties": {"type": "string", "enum": ["admin"]}
-      }
+      "$ref": "#/$defs/permissions"
     },
     "tenantStore": {
       "type": "object",
       "description": "The door tenants read the token through. Turn it off for a release whose token must never reach a tenant (the parent-only token that defines the organization's custom properties).",
       "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean"}
+        "enabled": {
+          "type": "boolean"
+        }
       }
     },
-    "tokenRefreshInterval": {"type": "string", "description": "How often the token is re-minted. GitHub installation tokens last 60 minutes.", "pattern": "^[0-9]+(s|m|h)$"},
-    "privateKeyRefreshInterval": {"type": "string", "description": "How often the private key is re-read from Secret Manager.", "pattern": "^[0-9]+(s|m|h)$"}
+    "tokenRefreshInterval": {
+      "type": "string",
+      "description": "How often the token is re-minted. GitHub installation tokens last 60 minutes.",
+      "pattern": "^[0-9]+(s|m|h)$"
+    },
+    "privateKeyRefreshInterval": {
+      "type": "string",
+      "description": "How often the private key is re-read from Secret Manager.",
+      "pattern": "^[0-9]+(s|m|h)$"
+    },
+    "tokens": {
+      "type": "array",
+      "description": "One entry per token (the list form; do not combine with the top-level tokenSecretName / tokenStoreName). Each entry has its own Secret, generator and, when tenantStore.enabled, its own tenant store. All entries share github.*, privateKeyStore.* and the refresh intervals.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "secretName"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Unique name of this token in the release; labels its objects.",
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+            "maxLength": 40
+          },
+          "secretName": {
+            "type": "string",
+            "description": "Name of the Secret that holds this token under key `token`. Unique across entries.",
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+            "maxLength": 40
+          },
+          "storeName": {
+            "type": "string",
+            "description": "Name of the ClusterSecretStore tenants read this token through. Required when tenantStore.enabled (the default); unique across entries.",
+            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+            "maxLength": 253
+          },
+          "permissions": {
+            "$ref": "#/$defs/permissions"
+          },
+          "tenantStore": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "permissions": {
+      "type": "object",
+      "description": "The permissions an installation token is narrowed to. Only these keys, at these levels. organization_custom_properties is for a token with tenantStore.enabled=false only.",
+      "additionalProperties": false,
+      "properties": {
+        "administration": {
+          "type": "string",
+          "enum": [
+            "write"
+          ]
+        },
+        "metadata": {
+          "type": "string",
+          "enum": [
+            "read"
+          ]
+        },
+        "repository_custom_properties": {
+          "type": "string",
+          "enum": [
+            "write"
+          ]
+        },
+        "organization_custom_properties": {
+          "type": "string",
+          "enum": [
+            "admin"
+          ]
+        }
+      }
+    }
   }
 }

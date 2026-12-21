@@ -37,6 +37,31 @@ Why not a ClusterGenerator: ESO reads a generator's private key Secret from the 
 
 Optional: `permissions` (accepted: `administration: write`, `metadata: read` (both the default), `repository_custom_properties: write`, and `organization_custom_properties: admin` only with `tenantStore.enabled: false`), `tenantStore.enabled` (default `true`; `false` renders no store, Role or RoleBinding, for a parent-only token that is never served to tenants), `tokenRefreshInterval` (default `50m`, keep it under an hour), `privateKeyRefreshInterval` (default `1h`). The render fails, naming the value, when a required one is missing. No value is secret material.
 
+## Several tokens in one release: `tokens`
+
+Instead of the top-level `tokenSecretName`, `tokenStoreName`, `permissions` and `tenantStore`, set `tokens`: a list, one token per entry. Setting both forms is refused. `privateKeyStore`, `github` and the refresh intervals are shared by all entries; each entry reads the App's key into a Secret of its own (`<secretName>-app-key`) and has its own generator, token Secret and, when it has a tenant store, its own ServiceAccount, Role, RoleBinding and ClusterSecretStore.
+
+```yaml
+tokens:
+  - name: tenant                    # served to tenants, default permissions
+    secretName: git-token
+    storeName: git-token-store
+  - name: definitions               # parent-only: no store, no Role, no door
+    secretName: git-definitions-token
+    permissions: {administration: write, metadata: read, organization_custom_properties: admin}
+    tenantStore: {enabled: false}
+```
+
+| Entry key | Meaning |
+|---|---|
+| `name` | Required, unique; labels the entry's objects (`app.kubernetes.io/component`). |
+| `secretName` | Required, unique; the token Secret (key `token`) and the prefix of the entry's other objects. |
+| `storeName` | The ClusterSecretStore tenants read through. Required unless `tenantStore.enabled` is `false`; unique. |
+| `permissions` | The same closed set as the top-level `permissions`; default `administration: write`, `metadata: read`. |
+| `tenantStore.enabled` | Default `true`. An `organization_custom_properties` permission is accepted only with `false`. |
+
+Refused: a duplicate `name`, `secretName` or `storeName`; a `secretName` equal to another entry's `<secretName>-app-key`; an organization permission with a tenant store; both forms at once; a top-level `permissions` or `tenantStore` that is not at its default (set them per entry). With `tokens` unset or empty the chart renders exactly what it always did.
+
 ## Platform keys for selfservice-krateo
 
 In the ConfigMap `krateo-system/selfservice-platform`, set together:

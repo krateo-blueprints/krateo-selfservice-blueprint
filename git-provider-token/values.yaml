@@ -16,6 +16,14 @@
 #   tenantStore.enabled    serve the token to tenant namespaces (default true); false renders no store, no Role, no door
 #   tokenRefreshInterval   how often the token is re-minted; GitHub tokens last 60 minutes, so keep it under that
 #   privateKeyRefreshInterval  how often the private key is re-read from Secret Manager
+# The list form (instead of tokenSecretName / tokenStoreName / permissions / tenantStore; setting both is refused): one token per entry,
+# each with its own Secret, generator and (optionally) tenant store. privateKeyStore, github and the refresh intervals are shared.
+#   tokens:
+#     - {name: tenant, secretName: git-token, storeName: git-token-store}                 # served to tenants (permissions default as below)
+#     - name: definitions                                                                # parent-only: no store, no Role, no door
+#       secretName: git-definitions-token
+#       permissions: {administration: write, metadata: read, organization_custom_properties: admin}
+#       tenantStore: {enabled: false}
 permissions:
   administration: write
   metadata: read

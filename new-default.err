@@ -1,0 +1,1 @@
+Error: non-absolute URLs should be in form of repo_name/path_to_chart, got: new

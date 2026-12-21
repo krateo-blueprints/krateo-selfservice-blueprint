@@ -1,7 +1,16 @@
 {{- include "git-provider-token.cfg" . -}}
 {{- $v := .Values -}}
 {{- $ns := .Release.Namespace -}}
-{{- if .Values.tenantStore.enabled }}
+{{- $n := 0 -}}
+{{- range $e := (include "git-provider-token.entries" . | fromJsonArray) }}
+{{- if $e.store }}
+{{- $root := $ }}
+{{- $secret := $e.secretName }}
+{{- $L := include "git-provider-token.entryLabels" (dict "root" $root "e" $e) }}
+{{- if $n }}
+---
+{{- end }}
+{{- $n = add1 $n }}
 {{/* The only door tenants have to the token: a ClusterSecretStore (kubernetes provider) that reads THIS namespace as its own ServiceAccount.
         - conditions: only namespaces labelled krateo.io/tenant=true may use the store; ESO refuses any other namespace's ExternalSecret.
         - the ServiceAccount's Role grants `get` on the one token Secret (resourceNames) and nothing else: not the private key Secret,
@@ -9,42 +18,42 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "git-provider-token.reader" . }}
+  name: {{ include "git-provider-token.reader" $secret }}
   namespace: {{ $ns }}
-  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+  labels: {{- $L | nindent 4 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "git-provider-token.reader" . }}
+  name: {{ include "git-provider-token.reader" $secret }}
   namespace: {{ $ns }}
-  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+  labels: {{- $L | nindent 4 }}
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [{{ $v.tokenSecretName | quote }}]
+    resourceNames: [{{ $secret | quote }}]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "git-provider-token.reader" . }}
+  name: {{ include "git-provider-token.reader" $secret }}
   namespace: {{ $ns }}
-  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+  labels: {{- $L | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "git-provider-token.reader" . }}
+  name: {{ include "git-provider-token.reader" $secret }}
 subjects:
   - kind: ServiceAccount
-    name: {{ include "git-provider-token.reader" . }}
+    name: {{ include "git-provider-token.reader" $secret }}
     namespace: {{ $ns }}
 ---
 apiVersion: external-secrets.io/v1
 kind: ClusterSecretStore
 metadata:
-  name: {{ $v.tokenStoreName }}
-  labels: {{- include "git-provider-token.labels" . | nindent 4 }}
+  name: {{ $e.storeName }}
+  labels: {{- $L | nindent 4 }}
 spec:
   conditions:
     - namespaceSelector:
@@ -61,6 +70,7 @@ spec:
           namespace: {{ $ns }}
       auth:
         serviceAccount:
-          name: {{ include "git-provider-token.reader" . }}
+          name: {{ include "git-provider-token.reader" $secret }}
           namespace: {{ $ns }}
+{{- end }}
 {{- end }}

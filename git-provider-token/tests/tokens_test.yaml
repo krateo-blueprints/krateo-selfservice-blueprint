@@ -1,0 +1,197 @@
+suite: git-provider-token renders a list of tokens
+templates:
+  - templates/token.yaml
+  - templates/store.yaml
+release:
+  name: gpt
+  namespace: token-ns
+set:
+  privateKeyStore: {name: gsm-store, remoteKey: gsm-key-placeholder}
+  github: {appID: "1000", installID: "2000"}
+tests:
+  - it: two entries (tenant and parent-only definitions) render two token chains, three objects each
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: tenant, secretName: git-token, storeName: git-token-store}
+        - name: definitions
+          secretName: git-definitions-token
+          permissions: {administration: write, metadata: read, organization_custom_properties: admin}
+          tenantStore: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 6}
+      - {equal: {path: metadata.name, value: git-token-app-key}, documentIndex: 0}
+      - {equal: {path: metadata.name, value: git-token-generator}, documentIndex: 1}
+      - {equal: {path: metadata.name, value: git-token}, documentIndex: 2}
+      - {equal: {path: metadata.name, value: git-definitions-token-app-key}, documentIndex: 3}
+      - {equal: {path: metadata.name, value: git-definitions-token-generator}, documentIndex: 4}
+      - {equal: {path: metadata.name, value: git-definitions-token}, documentIndex: 5}
+      - {isKind: {of: ExternalSecret}, documentIndex: 5}
+      - {isKind: {of: GithubAccessToken}, documentIndex: 4}
+
+  - it: each entry has its own permissions and token Secret
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: tenant, secretName: git-token, storeName: git-token-store}
+        - name: definitions
+          secretName: git-definitions-token
+          permissions: {administration: write, metadata: read, organization_custom_properties: admin}
+          tenantStore: {enabled: false}
+    documentSelector: {path: metadata.name, value: git-definitions-token-generator}
+    asserts:
+      - equal: {path: spec.permissions, value: {administration: write, metadata: read, organization_custom_properties: admin}}
+      - equal: {path: spec.auth.privateKey.secretRef.name, value: git-definitions-token-app-key}
+      - equal: {path: 'metadata.labels["app.kubernetes.io/component"]', value: definitions}
+
+  - it: the tenant entry keeps the default permissions
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: tenant, secretName: git-token, storeName: git-token-store}
+    documentSelector: {path: metadata.name, value: git-token-generator}
+    asserts:
+      - equal: {path: spec.permissions, value: {administration: write, metadata: read}}
+
+  - it: only the entry with a tenant store renders a ServiceAccount, Role, RoleBinding and ClusterSecretStore
+    template: templates/store.yaml
+    set:
+      tokens:
+        - {name: tenant, secretName: git-token, storeName: git-token-store}
+        - name: definitions
+          secretName: git-definitions-token
+          permissions: {administration: write, metadata: read, organization_custom_properties: admin}
+          tenantStore: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 4}
+      - {isKind: {of: ServiceAccount}, documentIndex: 0}
+      - {isKind: {of: Role}, documentIndex: 1}
+      - {isKind: {of: RoleBinding}, documentIndex: 2}
+      - {equal: {path: metadata.name, value: git-token-store}, documentIndex: 3}
+      - {equal: {path: metadata.name, value: git-token-reader}, documentIndex: 1}
+      - {equal: {path: "rules[0].resourceNames", value: [git-token]}, documentIndex: 1}
+
+  - it: two entries with a store each get their own store, Role and object names
+    template: templates/store.yaml
+    set:
+      tokens:
+        - {name: a, secretName: tok-a, storeName: store-a}
+        - {name: b, secretName: tok-b, storeName: store-b}
+    asserts:
+      - hasDocuments: {count: 8}
+      - {equal: {path: "rules[0].resourceNames", value: [tok-a]}, documentIndex: 1}
+      - {equal: {path: metadata.name, value: store-a}, documentIndex: 3}
+      - {equal: {path: "rules[0].resourceNames", value: [tok-b]}, documentIndex: 5}
+      - {equal: {path: metadata.name, value: store-b}, documentIndex: 7}
+      - {equal: {path: metadata.name, value: tok-b-reader}, documentIndex: 5}
+
+  - it: an empty list is the original form (a missing token Secret name is still refused)
+    template: templates/token.yaml
+    set: {tokens: []}
+    asserts:
+      - failedTemplate: {errorPattern: "tokenSecretName is required"}
+
+  - it: the original form renders what it always did
+    template: templates/token.yaml
+    set: {tokenSecretName: git-token, tokenStoreName: git-token-store}
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: metadata.labels, value: {app.kubernetes.io/name: git-provider-token, app.kubernetes.io/instance: gpt, app.kubernetes.io/managed-by: Helm}}
+        documentIndex: 0
+
+  - it: both forms at once are refused
+    template: templates/token.yaml
+    set:
+      tokenSecretName: git-token
+      tokens:
+        - {name: tenant, secretName: other, storeName: other-store}
+    asserts:
+      - failedTemplate: {errorPattern: "two forms of the same thing"}
+
+  - it: a top-level permissions change with tokens is refused
+    template: templates/token.yaml
+    set:
+      permissions: {administration: write, metadata: read, repository_custom_properties: write}
+      tokens:
+        - {name: tenant, secretName: git-token, storeName: git-token-store}
+    asserts:
+      - failedTemplate: {errorPattern: "permissions is set per entry"}
+
+  - it: a duplicate name is refused
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: a, secretName: tok-a, storeName: store-a}
+        - {name: a, secretName: tok-b, storeName: store-b}
+    asserts:
+      - failedTemplate: {errorPattern: 'the name "a" is used twice'}
+
+  - it: a duplicate secretName is refused
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: a, secretName: tok, storeName: store-a}
+        - {name: b, secretName: tok, storeName: store-b}
+    asserts:
+      - failedTemplate: {errorPattern: 'the secretName "tok" is used twice'}
+
+  - it: a duplicate storeName is refused
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: a, secretName: tok-a, storeName: store}
+        - {name: b, secretName: tok-b, storeName: store}
+    asserts:
+      - failedTemplate: {errorPattern: 'the storeName "store" is used twice'}
+
+  - it: a secretName that equals another entry's app-key Secret is refused
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: a, secretName: tok, storeName: store-a}
+        - {name: b, secretName: tok-app-key, storeName: store-b}
+    asserts:
+      - failedTemplate: {errorPattern: 'the object name "tok-app-key" is produced twice'}
+
+  - it: an organization permission with a tenant store is refused
+    template: templates/token.yaml
+    set:
+      tokens:
+        - name: a
+          secretName: tok-a
+          storeName: store-a
+          permissions: {administration: write, metadata: read, organization_custom_properties: admin}
+    asserts:
+      - failedTemplate: {errorPattern: "may only be set with tenantStore.enabled=false"}
+
+  - it: an entry with a store and no storeName is refused
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: a, secretName: tok-a}
+    asserts:
+      - failedTemplate: {errorPattern: "storeName is required"}
+
+  - it: an entry without a name or secretName is refused
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {secretName: tok-a, storeName: s}
+    asserts:
+      - failedTemplate: {}
+
+  - it: the schema is closed (an unknown key in an entry is refused)
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: a, secretName: tok-a, storeName: s, surprise: 1}
+    asserts:
+      - failedTemplate: {}
+
+  - it: the schema allows only the known permissions in an entry
+    template: templates/token.yaml
+    set:
+      tokens:
+        - {name: a, secretName: tok-a, tenantStore: {enabled: false}, permissions: {contents: write}}
+    asserts:
+      - failedTemplate: {}
