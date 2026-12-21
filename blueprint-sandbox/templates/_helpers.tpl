@@ -44,6 +44,33 @@ app.kubernetes.io/instance: sandbox-collector
 {{- define "blueprint-sandbox.cidrPeers" -}}
 {{- range $i, $c := . -}}{{- if $i }}{{ "\n" }}{{ end -}}- ipBlock:{{ "\n" }}    cidr: {{ $c | quote }}{{- end -}}
 {{- end }}
+{{- /*
+The API server egress rule body (the lines of one egress item), shared by the runner and the verdict policies. Called with
+(dict "root" . "who" "the runner").
+  apiServerCIDRs set    to those addresses, on apiServerPorts.
+  apiServerCIDRs empty  the ports with NO `to`: any destination. For a network where the API server address is on every node (a
+                        Cilium cluster such as OVH managed Kubernetes) and a NetworkPolicy ipBlock never selects it. apiServerPorts
+                        must then be set to the API server's own port and must not list 443: a port without an address would open
+                        that port to every destination, so the chart refuses it (the default apiServerPorts lists 443, so the
+                        ports have to be set explicitly).
+*/ -}}
+{{- define "blueprint-sandbox.apiServerRule" -}}
+{{- $np := .root.Values.networkPolicy -}}
+{{- if not $np.apiServerCIDRs -}}
+{{- range $np.apiServerPorts -}}
+{{- if eq (int .) 443 -}}
+{{- fail (printf "blueprint-sandbox: runner.mode real needs networkPolicy.apiServerCIDRs (the API server's addresses): %s cannot work without them. Where the API server address is on every node and no address can name it, leave apiServerCIDRs empty and set networkPolicy.apiServerPorts to the API server's own port without 443 (6443 on such a cluster): port 443 without an address would open every HTTPS destination, so it is refused" $.who) -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+to:
+{{- include "blueprint-sandbox.cidrPeers" $np.apiServerCIDRs | nindent 2 }}
+{{ end -}}
+ports:
+{{- range $np.apiServerPorts }}
+  - {protocol: TCP, port: {{ . }}}
+{{- end }}
+{{- end }}
 {{- /* DNS egress rule: the cluster DNS pods, and each CIDR in networkPolicy.dnsCIDRs (a node-local DNS cache answers on the node, not in a pod). */}}
 {{- define "blueprint-sandbox.dnsEgress" -}}
 to:

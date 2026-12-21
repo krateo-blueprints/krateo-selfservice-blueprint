@@ -1,0 +1,31 @@
+# Only the runner template is listed: helm reports a render failure against the first failing template, and the verdict policy
+# fails on the same condition, so the runner's own refusal is only visible when the verdict template is not in the suite.
+suite: blueprint-sandbox runner refuses 443 without an address
+templates:
+  - templates/runner-networkpolicy.yaml
+set:
+  runner.mode: real
+  networkPolicy.dnsCIDRs: [192.0.2.53/32]
+  networkPolicy.egressDenyCIDRs: [10.0.0.0/8, 169.254.0.0/16]
+  networkPolicy.denyLoadBalancerAddresses: false
+  verdict.clickhouse:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+    podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}
+    port: 8123
+tests:
+  - it: no address with the default ports (which list 443) is refused for the runner, with the reason
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerCIDRs: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "port 443 without an address would open every HTTPS destination"
+
+  - it: 443 among other ports without an address is refused
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerCIDRs: []
+      networkPolicy.apiServerPorts: [6443, 443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs networkPolicy.apiServerCIDRs"
