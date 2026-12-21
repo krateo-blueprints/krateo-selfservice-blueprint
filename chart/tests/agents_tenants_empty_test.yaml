@@ -47,7 +47,7 @@ kubernetesProvider:
         registry-pull-secret: pull-src
         agents-enabled: "true"
         llm-budget-daily-usd-trial: "11"
-        agents-tenants: "  ,  "
+        agents-tenants: "   "
     - apiVersion: v1
       kind: Namespace
       metadata:

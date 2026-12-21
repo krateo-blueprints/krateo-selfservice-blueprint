@@ -233,13 +233,14 @@ leaves the manifests, so a synced Secret of any of those names would race that d
       its group and client from, selfservice-krateo.tenantName). Unset or empty: nothing changes. Set: a tenant that is not listed has
       the assistant off, and so has everything that follows it (the key, the budget alert, the fleet and the gateway features, the
       agent host, the voice UI), because those all read agents.enabled, specialistAgents and voiceUi.enabled, which are set here. */}}
-{{-   $atKey := include "selfservice-krateo.platformKey" (list $ $p "agents-tenants") -}}
+{{-   $atKey := include "selfservice-krateo.platformKey" (list $ $p "agents-tenants") | trim -}}
 {{-   $atList := list -}}
-{{-   range $e := splitList "," $atKey -}}
-{{-     $e = trim $e -}}
-{{-     if $e -}}
-{{-       if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?[.][a-z0-9]([-a-z0-9]*[a-z0-9])?$" $e) -}}
-{{-         fail (printf "krateo-system/selfservice-platform agents-tenants: entry %q must be <owner>.<instance>, two DNS labels joined by a dot" $e) -}}
+{{-   if $atKey -}}
+{{-     range $e := splitList "," $atKey -}}
+{{-       $e = trim $e -}}
+{{-       $parts := splitList "." $e -}}
+{{-       if or (ne (len $parts) 2) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 0))) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 1))) (gt (len (index $parts 0)) 56) (gt (len (index $parts 1)) 40) -}}
+{{-         fail (printf "krateo-system/selfservice-platform agents-tenants: entry %q must be <owner>.<instance>: two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40; empty entries and stray commas are refused" $e) -}}
 {{-       end -}}
 {{-       $atList = append $atList $e -}}
 {{-     end -}}
