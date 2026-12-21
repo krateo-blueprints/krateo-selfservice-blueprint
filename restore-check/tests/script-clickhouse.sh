@@ -129,6 +129,18 @@ run audit COUNT=250 META_LINE="$(meta 26.1.2.3 "$RANGE")"
 check "above the range fails" "$(J '.reason')" count_mismatch
 run audit COUNT=50 META_LINE="$(meta 26.1.2.3 "$RANGE")"
 check "below the range fails" "$(J '.reason')" count_mismatch
+FALL=$(jq -c '.rows_before = 200 | .rows_after = 100 | .exact = false' <<<"$ENTRY_PLAIN")
+run audit COUNT=150 META_LINE="$(meta 26.1.2.3 "$FALL")"
+check "rows that FELL during the backup (before 200, after 100) pass inside the range" "$(J '.result + "/" + .comparison')" "ok/range"
+run audit COUNT=250 META_LINE="$(meta 26.1.2.3 "$FALL")"
+check "above the larger of the two fails" "$(J '.reason')" count_mismatch
+run audit COUNT=99 META_LINE="$(meta 26.1.2.3 "$FALL")"
+check "below the smaller of the two fails" "$(J '.reason')" count_mismatch
+FALLF=$(jq -c '.rows_final_before = 90 | .rows_final_after = 70 | .final_exact = false' <<<"$ENTRY_REPL")
+run billing FINAL_COUNT=80 META_LINE="$(meta 26.1.2.3 "$FALLF" exampledb.records)"
+check "a falling FINAL pair (90 then 70) passes at 80" "$(J '.result')" ok
+run billing FINAL_COUNT=95 META_LINE="$(meta 26.1.2.3 "$FALLF" exampledb.records)"
+check "and fails above the larger" "$(J '.reason')" count_mismatch
 run billing FINAL_COUNT=80 META_LINE="$(meta 26.1.2.3 "$ENTRY_REPL" exampledb.records)"
 check "FINAL equal to the recorded one passes" "$(J '.result')" ok
 run billing FINAL_COUNT=79 META_LINE="$(meta 26.1.2.3 "$ENTRY_REPL" exampledb.records)"
@@ -169,6 +181,23 @@ contains "the engine lost its Replicated prefix and path arguments" "$(grep -A8 
 lacks "no ATTACH and no UUID is left in the CREATE" "$(grep -A8 'CREATE TABLE exampledb.events' "$work/sql")" "ATTACH"
 lacks "no Replicated engine is created" "$(grep -A8 'CREATE TABLE exampledb.events' "$work/sql")" "ReplicatedMergeTree"
 contains "the restore goes into the existing table" "$(sqlall)" "SETTINGS create_table = 'must-exist', allow_different_table_def = 1"
+REPL_META="$(meta 26.1.2.3 "$(jq -c '.engine = "ReplicatedMergeTree"' <<<"$ENTRY_PLAIN")")"
+run audit DEF="ATTACH TABLE _ UUID 'a'
+(\`ts\` DateTime)
+ENGINE = ReplicatedMergeTree(\"/p\", \"{replica}\")
+ORDER BY ts" META_LINE="$REPL_META"
+check "an engine written in a form the edit does not match is definition_unrecognised, not run unedited" "$(J '.reason')" definition_unrecognised
+lacks "and no RESTORE was sent" "$(sqlall)" "RESTORE TABLE"
+run audit DEF="ATTACH TABLE _ UUID 'a'
+(\`ts\` DateTime, \`x\` String COMMENT 'ReplicatedMergeTree')
+ENGINE = ReplicatedMergeTree('/p', '{replica}')
+ORDER BY ts" META_LINE="$REPL_META"
+check "two matches of a Replicated engine are definition_unrecognised" "$(J '.reason')" definition_unrecognised
+run audit DEF="ATTACH TABLE _ UUID 'a'
+(\`ts\` DateTime)
+ENGINE = SomeOtherEngine()
+ORDER BY ts" META_LINE="$REPL_META"
+check "no Replicated engine in the definition of a Replicated table is definition_unrecognised" "$(J '.reason')" definition_unrecognised
 run audit DEF="" META_LINE="$(meta 26.1.2.3 "$(jq -c '.engine = "ReplicatedMergeTree"' <<<"$ENTRY_PLAIN")")"
 check "a definition that cannot be read from the backup is reason restore, not a guess" "$(J '.reason')" restore
 

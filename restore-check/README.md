@@ -57,7 +57,7 @@ The result is **one JSON object per set per run on stdout**, closed-set values o
 {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok","reason":"none","backup_id":"20261218T020000","newest":"2026-12-18T13:20:00Z","rto_seconds":53,"rpo_seconds":3600,"run_id":"20261219t033000z-1a2b3c4d"}
 ```
 
-- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (reserved, no longer printed), and, for the ClickHouse sets, `download`, `chain_mismatch` and `version_unlisted` (below).
+- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (reserved, no longer printed), and, for the ClickHouse sets, `download`, `chain_mismatch` and `version_unlisted` and `definition_unrecognised` (below).
 - A field that is not known is **omitted**, never 0 or -1: no `rto_seconds` when the copy never became Ready, no `rpo_seconds` and no `newest` when the recovered point could not be shown, no `backup_id` when the source's Backup could not be read.
 - Everything else (progress, the RPO source, the counts, diagnostics, the cleanup outcome, what the sweeper deleted) is free text on **stderr**, for people.
 
@@ -87,9 +87,9 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    **A Replicated table** cannot be created on a server without Keeper, so the check creates it first: the table's definition is read from
    the backup itself (`<backup>/metadata/<db>/<table>.sql`), with only the engine changed (the `Replicated` prefix and its two path arguments
    removed, so `ReplicatedMergeTree(...)` becomes `MergeTree()`), then restores into it with `create_table = 'must-exist'` and
-   `allow_different_table_def = 1`. No column is written in this chart. A definition that cannot be read is `reason: restore`.
-5. Counts (`ch_compare`, one function), against the table's entry of `metadata.json`: the plain count must lie between `rows_before` and
-   `rows_after` (equal bounds: exact); for a table with `merges_rows` the `count() FINAL` of the restore must lie between `rows_final_before`
+   `allow_different_table_def = 1`. No column is written in this chart. A definition that cannot be read is `reason: restore`. The engine is edited by text, so the edit must match exactly once and leave no Replicated engine behind; otherwise the run fails with `reason: definition_unrecognised` and the unedited statement is never run.
+5. Counts (`ch_compare`, one function), against the table's entry of `metadata.json`: the plain count must lie between the smaller and the larger of `rows_before` and
+   `rows_after` (rows can fall during a backup) (equal bounds: exact); for a table with `merges_rows` the `count() FINAL` of the restore must lie between `rows_final_before`
    and `rows_final_after`. A count the backup could not take (null, or FINAL skipped above its size limit) is **not compared**: never a pass
    of that comparison and never zero, the note is logged, and the line says `"comparison": "not_compared"`. No plain count at all is
    `verify_failed`. Otherwise the line says `exact` or `range` (a table written during the backup). A mismatch is `count_mismatch`. The

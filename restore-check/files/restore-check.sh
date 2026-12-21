@@ -410,7 +410,7 @@ ch_meta_at() { # <read url glob or file> -> the first metadata line (path and JS
 
 run_set_clickhouse() { # <set>
   local set=$1 name suffix url bset t0 out meta path_ line mver bver chain bid table rows eng e n s ready rd rs target col
-  local img rimg rver def tdb tbl worst=exact f final
+  local img rimg rver def raw tdb tbl worst=exact f final
   RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; CMP=""; MIXED=""
   cfg=$(jq -c --arg s "$set" '.sets[$s]' "$CONFIG")
   url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg")
@@ -476,8 +476,17 @@ run_set_clickhouse() { # <set>
     eng=$(jq -r --arg t "$table" '.tables[$t].engine // empty' <<<"$meta")
     def=""
     if [[ "$eng" == Replicated* ]]; then
-      def=$(printf "SELECT raw FROM s3('%s/metadata/%s/%s.sql','@@AK@@','@@SK@@','RawBLOB','raw String') FORMAT TSVRaw;\n" "$burl" "$tdb" "$tbl" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err" | ch_plain_definition "$table") || def=""
-      case "$def" in "CREATE TABLE $table"*) ;; *) fail_set "$set" restore "the definition of $table could not be read from the backup: $(head -c 200 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1 ;; esac
+      raw=$(printf "SELECT raw FROM s3('%s/metadata/%s/%s.sql','@@AK@@','@@SK@@','RawBLOB','raw String') FORMAT TSVRaw;\n" "$burl" "$tdb" "$tbl" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err") || raw=""
+      case "$raw" in "ATTACH TABLE"*|"CREATE TABLE"*) ;; *) fail_set "$set" restore "the definition of $table could not be read from the backup: $(head -c 200 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1 ;; esac
+      # The engine is edited by text, so the edit must be exactly the one expected: one Replicated engine in the definition and none left
+      # after it. Anything else (an engine this does not know, two matches, another quoting) is its own failure, and the unedited statement is
+      # never run.
+      if [ "$(grep -oE 'Replicated[A-Za-z]*MergeTree' <<<"$raw" | wc -l | tr -d ' ')" != 1 ]; then
+        fail_set "$set" definition_unrecognised "the definition of $table does not hold exactly one Replicated MergeTree-family engine"; return 1
+      fi
+      def=$(ch_plain_definition "$table" <<<"$raw")
+      case "$def" in "CREATE TABLE $table"*) ;; *) fail_set "$set" definition_unrecognised "the definition of $table does not start as a table definition"; return 1 ;; esac
+      if grep -q 'Replicated' <<<"$def"; then fail_set "$set" definition_unrecognised "the engine of $table was not edited as expected (still Replicated)"; return 1; fi
     fi
     stmts+="CREATE DATABASE IF NOT EXISTS $tdb;"$'\n'
     stmts+=$(ch_restore_stmt "$table" "$burl/" "$def")$'\n'
