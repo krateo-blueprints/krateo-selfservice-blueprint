@@ -73,12 +73,21 @@ stub() { # stub <docs file> <install|upgrade>: Helm applies the documents the wa
   printf -- '---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: keyobjs-anchor}\n' >> "$work/stub/templates/key.yaml"
   H upgrade --install keyobjs "$work/stub" -n "$ns" >/dev/null
 }
-echo "STEP 1: agents ON, first install: one host Secret with a generated key, and the gateway's hash Secret"
+echo "STEP 0: agents OFF from the very first render: the Secret is rendered with an empty key, nothing is issued"
+render off "$work/r0.yaml"; keydocs "$work/r0.yaml" "$work/k0.yaml" >/dev/null
+stub "$work/k0.yaml" install
+U0="$(uid)"
+[ -n "$U0" ] || die "UID check: the host Secret does not exist while the agents are off (it was deleted)"
+[ -z "$(hostkey)" ] || die "the host Secret holds a key although the agents were never on"
+[ "$(hashsecrets)" = 0 ] || die "a gateway hash Secret exists although the agents were never on"
+pass "STEP 0: host Secret $U0 exists with an empty key, no hash Secret"
+
+echo "STEP 1: agents switched ON for the first time: exactly one key generated into the same object (the guard does not fire), and the gateway's hash Secret"
 render on "$work/r1.yaml"; names="$(keydocs "$work/r1.yaml" "$work/k1.yaml")"
 echo "$names" | grep -q "^vc-llm-client" || die "the render emitted no key Secret: [$names]"
-stub "$work/k1.yaml" install
+stub "$work/k1.yaml" upgrade
 U1="$(uid)"; KEY1="$(hostkey)"
-[ -n "$U1" ] || die "the host Secret was not created"
+[ "$U1" = "$U0" ] || die "UID changed when the agents were first switched on ($U0 -> $U1)"
 [ "${#KEY1}" -ge 32 ] || die "the host Secret holds no generated key"
 [ "$(hashsecrets)" -ge 1 ] || die "no gateway hash Secret while the agents are on"
 pass "STEP 1: host Secret $U1 holds a key (not printed); the hash Secret exists"
@@ -102,6 +111,19 @@ U3="$(uid)"; KEY3="$(hostkey)"
 [ "$(hashsecrets)" -ge 1 ] || die "no gateway hash Secret after the agents came back"
 pass "STEP 3: same UID $U3, same key, the hash Secret is back"
 if [ "${MUTATE:-0}" = 1 ]; then echo "MUTATE=1 reached the end: the mutation was NOT detected"; exit 0; fi
+
+echo "STEP 3b: a Secret deleted by hand while the agents are off, then on: nothing was live, so one new key is generated (the documented lost-Secret case needs a live hash Secret)"
+stub "$work/k2.yaml" upgrade
+K -n "$ns" delete secret "$host" >/dev/null
+[ -z "$(uid)" ] || die "the host Secret was not deleted"
+render on "$work/r3b.yaml"; keydocs "$work/r3b.yaml" "$work/k3b.yaml" >/dev/null
+stub "$work/k3b.yaml" upgrade
+KEYB="$(hostkey)"
+[ "${#KEYB}" -ge 32 ] || die "no key was generated after the deleted Secret was switched on"
+[ "$KEYB" != "$KEY1" ] || die "the key after a hand-deleted Secret equals the old one"
+[ "$(hashsecrets)" -ge 1 ] || die "no gateway hash Secret after switching on"
+cp "$work/k3b.yaml" "$work/k3.yaml"; U1="$(uid)"; KEY1="$KEYB"; KEY3="$KEYB"
+pass "STEP 3b: the Secret is back with one new key and the hash Secret"
 
 echo "STEP 4: part 2, a pod-referenced consumer in a real vcluster; off, then on, in the same Helm release"
 python3 -I - "$work/r1.yaml" "$work/values.yaml" <<'PY'
