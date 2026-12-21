@@ -67,12 +67,12 @@ tests:
     profile:
       childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca}
     asserts:
-      - failedTemplate: {errorPattern: 'caBundleRef\.key is required'}
+      - failedTemplate: {errorPattern: 'caBundleRef is set without its key'}
   - it: a key without a name is refused
     profile:
       childKrateo.ssoFederation.openstack.caBundleRef: {key: ca.crt}
     asserts:
-      - failedTemplate: {errorPattern: 'caBundleRef\.name is required'}
+      - failedTemplate: {errorPattern: 'caBundleRef is set without its name'}
   - it: a federation chart below 0.1.27 is refused when it is set
     profile:
       childKrateo.ssoFederation.chart.version: "0.1.26"
@@ -98,9 +98,14 @@ tests:
       childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca, key: ca.crt}
     asserts:
       - failedTemplate: {errorPattern: 'caBundleRef'}
-  - it: a kind alone is not a reference (a CRD default could fill it in), nothing is passed
+  - it: a kind alone is refused naming both missing fields, never ignored (it would fail open on the CA)
+    profile:
+      childKrateo.ssoFederation.openstack.caBundleRef: {kind: Secret}
+    asserts:
+      - failedTemplate: {errorPattern: 'caBundleRef is set without its name and key'}
+  - it: an empty map is the unset form
     documentSelector: {path: kind, value: Vcluster}
     profile:
-      childKrateo.ssoFederation.openstack.caBundleRef: {kind: ConfigMap}
+      childKrateo.ssoFederation.openstack.caBundleRef: {}
     asserts:
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'caBundleRef'}

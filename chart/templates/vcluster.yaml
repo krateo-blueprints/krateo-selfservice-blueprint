@@ -704,8 +704,9 @@ openstack:
       The federation chart puts it at keystone's oidc.caBundleRef and, with back-channel logout on, Horizon's ca_bundle_ref. An older
       federation chart ignores the key and the CA would silently not apply, so it is refused here. */}}
 {{-   $caRef := $osf.caBundleRef | default dict -}}
-{{/*  Set means name or key given: kind alone does not count (a CRD default could fill it into an empty reference). */}}
-{{-   if or $caRef.name $caRef.key -}}
+{{/*  {} is the only unset form (the profile CRD has no default for kind). Anything else is a reference, and a partial one is refused naming
+      the missing fields, never ignored: an operator who wrote it meant a CA, and ignoring it would fail open. */}}
+{{-   if $caRef -}}
 {{-     if not (kindIs "map" $caRef) -}}
 {{-       fail "childKrateo.ssoFederation.openstack.caBundleRef must be a map {kind, name, key}" -}}
 {{-     end -}}
@@ -713,11 +714,11 @@ openstack:
 {{-     if not (has $caKind (list "ConfigMap" "Secret")) -}}
 {{-       fail (printf "childKrateo.ssoFederation.openstack.caBundleRef.kind %q must be ConfigMap or Secret" $caKind) -}}
 {{-     end -}}
-{{-     if not $caRef.name -}}
-{{-       fail "childKrateo.ssoFederation.openstack.caBundleRef.name is required when caBundleRef is set; remove caBundleRef to use the system trust store" -}}
-{{-     end -}}
-{{-     if not $caRef.key -}}
-{{-       fail "childKrateo.ssoFederation.openstack.caBundleRef.key is required when caBundleRef is set (the data key holding the PEM certificate)" -}}
+{{-     $caMissing := list -}}
+{{-     if not $caRef.name -}}{{- $caMissing = append $caMissing "name" -}}{{- end -}}
+{{-     if not $caRef.key -}}{{- $caMissing = append $caMissing "key" -}}{{- end -}}
+{{-     if $caMissing -}}
+{{-       fail (printf "childKrateo.ssoFederation.openstack.caBundleRef is set without its %s: both name (the ConfigMap or Secret) and key (the data key holding the PEM certificate) are required; use {} for the system trust store" (join " and " $caMissing)) -}}
 {{-     end -}}
 {{-     if semverCompare "<0.1.27" $ck.ssoFederation.chart.version -}}
 {{-       fail (printf "childKrateo.ssoFederation.openstack.caBundleRef is set but childKrateo.ssoFederation.chart.version %s is below 0.1.27, the first child-sso-federation that takes it (openstack.caBundleRef); an older release would ignore it" $ck.ssoFederation.chart.version) -}}
