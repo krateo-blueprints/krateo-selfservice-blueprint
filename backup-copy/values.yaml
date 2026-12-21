@@ -74,8 +74,11 @@ networkPolicy:
   # A node-local DNS cache answers on the node, not in a pod: list its addresses here.
   dnsCIDRs: []
   # Where a locked-versions job reaches the API server (it holds a Lease while it runs). No default: cidrs and/or to, like an endpoint's
-  # egress, and the port when it is not 443. Take both from `kubectl get endpoints kubernetes`: on GKE (Calico and Dataplane V2) and on
-  # most CNIs the policy sees the control plane's own address and port after the Service is translated, not the Service's ClusterIP.
+  # egress, and the port when it is not 443. Take both from `kubectl get endpoints kubernetes`: where the policy sees the control plane's
+  # own address and port after the Service is translated (GKE with Calico or Dataplane V2, most CNIs), not the Service's ClusterIP, name
+  # that address and that port. Where the API server address is on every node (a Cilium cluster such as OVH managed Kubernetes) a
+  # NetworkPolicy ipBlock never selects it: leave cidrs and to empty and set port to the API server's own port (6443 there). The rule is
+  # then that one port to any destination. Port 443 without an address is refused at render: it would open every HTTPS destination.
   # Every CIDR of this chart (here, dnsCIDRs and the endpoints' egress) is parsed: a malformed one is refused, and so is any prefix length
   # 0 (0.0.0.0/0, ::/0, 1.2.3.4/0, 0::0/0 ...), which would open the pod to every address.
   apiServer:

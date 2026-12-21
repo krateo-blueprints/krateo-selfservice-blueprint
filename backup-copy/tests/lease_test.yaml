@@ -93,3 +93,36 @@ tests:
     template: templates/validate.yaml
     asserts:
       - notFailedTemplate: {}
+  # ---- the API server named by its port alone, where no address can name it (an ipBlock never selects a node)
+  - it: with no address and port 6443 the NetworkPolicy rule is that one port and no `to`
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy: {apiServer: {port: 6443}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    asserts:
+      - equal: {path: 'spec.egress[1]', value: {ports: [{protocol: TCP, port: 6443}]}}
+      - notExists: {path: 'spec.egress[1].to'}
+  - it: with no address and the default port 443 the render is refused, with the reason
+    template: templates/validate.yaml
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    asserts:
+      - failedTemplate: {errorPattern: 'Port 443 without an address is refused'}
+  - it: with no address and port 443 set explicitly the render is refused too
+    template: templates/validate.yaml
+    set:
+      networkPolicy: {apiServer: {port: 443}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    asserts:
+      - failedTemplate: {errorPattern: 'Port 443 without an address is refused'}
+  - it: an address with port 6443 still renders the address and that port
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"], port: 6443}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    asserts:
+      - equal: {path: 'spec.egress[1]', value: {to: [{ipBlock: {cidr: "10.96.0.1/32"}}], ports: [{protocol: TCP, port: 6443}]}}

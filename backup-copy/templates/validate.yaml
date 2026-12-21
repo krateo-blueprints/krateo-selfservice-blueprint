@@ -52,8 +52,8 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-   if and (eq $j.layout "locked-versions") (not $j.destination.conditionalWrite) -}}
 {{-     fail (printf "jobs[%s].destination.conditionalWrite is required for layout locked-versions: ifNoneMatch (S3, RustFS, MinIO) or gcsGeneration (Google Cloud Storage). It says which create-only precondition the destination store enforces; it is not guessed from the endpoint" $j.name) -}}
 {{-   end -}}
-{{-   if and (eq $j.layout "locked-versions") (not (include "backup-copy.peers" (dict "egress" $.Values.networkPolicy.apiServer) | fromYamlArray)) -}}
-{{-     fail (printf "networkPolicy.apiServer needs cidrs or to for the locked-versions job %q: the copier holds a Lease, so its pod must reach the API server (the NetworkPolicy lets it reach nothing else); give the address of the kubernetes Service or of the control plane, and port if it is not 443" $j.name) -}}
+{{-   if and (eq $j.layout "locked-versions") (not (include "backup-copy.peers" (dict "egress" $.Values.networkPolicy.apiServer) | fromYamlArray)) (eq (int ($.Values.networkPolicy.apiServer.port | default 443)) 443) -}}
+{{-     fail (printf "networkPolicy.apiServer needs cidrs or to for the locked-versions job %q: the copier holds a Lease, so its pod must reach the API server (the NetworkPolicy lets it reach nothing else); give the address of the kubernetes Service or of the control plane, and port if it is not 443. Where the API server address is on every node and no address can name it (a Cilium cluster such as OVH managed Kubernetes: a NetworkPolicy ipBlock never selects a node), leave cidrs and to empty and set port to the API server's own port, which is not 443 (6443 there); the rule is then that one port to any destination. Port 443 without an address is refused: it would open every HTTPS destination" $j.name) -}}
 {{-   end -}}
 {{-   if and (eq ($j.destination.conditionalWrite | default "") "gcsGeneration") (not (hasPrefix "https://" $j.destination.endpoint)) -}}
 {{-     fail (printf "jobs[%s].destination.conditionalWrite gcsGeneration needs an https endpoint" $j.name) -}}

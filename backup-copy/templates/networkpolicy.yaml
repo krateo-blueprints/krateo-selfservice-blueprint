@@ -1,7 +1,7 @@
 {{- /*
 One NetworkPolicy per job, selecting that job's pods. Ingress: none (the copier serves nothing). Egress: cluster DNS, the source
 endpoint and the destination endpoint, each on its port and to the peers the job names, and for a locked-versions job the API server
-(its Lease) at networkPolicy.apiServer; nothing else, so not the node's metadata service, not another pod.
+(its Lease) at networkPolicy.apiServer (its addresses, or its port alone where no address can name it); nothing else, so not the node's metadata service, not another pod.
 */ -}}
 {{- $np := .Values.networkPolicy }}
 {{- range $j := .Values.jobs }}
@@ -33,9 +33,14 @@ spec:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
     {{- if eq $j.layout "locked-versions" }}
-    {{- /* the Lease: the API server, on the port and at the peers networkPolicy.apiServer names */}}
-    - to:
+    {{- /* the Lease: the API server, on the port and at the peers networkPolicy.apiServer names. With no peer (validate.yaml
+           allows that only for a port other than 443) the rule is that one port and NO `to`: any destination, for a network
+           where the API server address is on every node and an ipBlock never selects it. */}}
+    {{- $apiPeers := include "backup-copy.peers" (dict "egress" $np.apiServer) | fromYamlArray }}
+    - {{- if $apiPeers }}
+      to:
         {{- include "backup-copy.peers" (dict "egress" $np.apiServer) | nindent 8 }}
+      {{- end }}
       ports:
         - {protocol: TCP, port: {{ default 443 $np.apiServer.port }}}
     {{- end }}
