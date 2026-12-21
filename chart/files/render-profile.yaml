@@ -294,6 +294,8 @@ spec:
       keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
       openstack:
         adoptExisting: false
+    tagProperties:
+      minInstallerVersion: ''
     telemetryGateway:
       enabled: false
     voiceUi:
