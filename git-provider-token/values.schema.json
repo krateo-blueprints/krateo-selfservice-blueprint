@@ -30,11 +30,21 @@
     "tokenStoreName": {"type": "string", "description": "Name of the ClusterSecretStore this chart creates, through which tenant namespaces read that one Secret. Required; no default.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
     "permissions": {
       "type": "object",
-      "description": "The permissions the installation token is narrowed to. Only these two keys, at these levels.",
+      "description": "The permissions the installation token is narrowed to. Only these keys, at these levels. organization_custom_properties is for a release with tenantStore.enabled=false only.",
       "additionalProperties": false,
       "properties": {
         "administration": {"type": "string", "enum": ["write"]},
-        "metadata": {"type": "string", "enum": ["read"]}
+        "metadata": {"type": "string", "enum": ["read"]},
+        "repository_custom_properties": {"type": "string", "enum": ["write"]},
+        "organization_custom_properties": {"type": "string", "enum": ["admin"]}
+      }
+    },
+    "tenantStore": {
+      "type": "object",
+      "description": "The door tenants read the token through. Turn it off for a release whose token must never reach a tenant (the parent-only token that defines the organization's custom properties).",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"}
       }
     },
     "tokenRefreshInterval": {"type": "string", "description": "How often the token is re-minted. GitHub installation tokens last 60 minutes.", "pattern": "^[0-9]+(s|m|h)$"},
