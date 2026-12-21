@@ -109,7 +109,7 @@ chk "the config chart rendered the parent's and the child's Configurations (kind
 # ---- the definitions chart (this repository) ---------------------------------------------------------------------
 defchart="$(stamp "$here/github-property-definitions")"
 render_defs_check() { # <rendered yaml>: every CustomProperty sets values_editable_by=org_and_repo_actors and required=false; prints PASS/FAIL
-  yq -N -r 'select(.kind == "CustomProperty") | [.spec.property_name, (.spec.values_editable_by // "-"), (.spec.required // "-" | tostring)] | @tsv' "$1" \
+  yq -N -r 'select(.kind == "CustomProperty") | [.spec.property_name, (.spec.values_editable_by // "-"), (.spec.required | tostring)] | @tsv' "$1" \
     | awk -F'\t' '{ n++; if ($2 != "org_and_repo_actors" || $3 != "false") f++ } END { print (n >= 1 && f == 0) ? "PASS" : "FAIL" }'; }
 H template defs "$defchart" -n "$NS" --set org=probe-owner --set configurationName=github-property-definitions > "$work/defs.yaml"
 chk "render: every definition is org_and_repo_actors and not required" "$(render_defs_check "$work/defs.yaml")" PASS
