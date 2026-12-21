@@ -56,11 +56,12 @@ die() { echo "FATAL: $*"; exit 1; }
 diag() {
   echo; echo "######## diagnostics"
   K get pods -A -o wide 2>&1 | sed -n 1,90p
-  K -n "$cns" get compositiondefinitions.core.krateo.io -o yaml 2>&1 | grep -v "^\s*f:" | sed -n 1,200p
+  K -n "$cns" get compositiondefinitions.core.krateo.io -o json 2>&1 | jq -c '.items[] | {name: .metadata.name, spec: .spec, ann: .metadata.annotations, versions: .status.managed.versionInfo, conds: [.status.conditions[]? | {type, status, reason}]}' 2>&1 | cut -c1-1500
   K get crd vclusters.composition.krateo.io -o jsonpath='{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}' 2>&1
   K -n "$ns" get vclusters.composition.krateo.io -o yaml 2>&1 | sed -n 1,120p
-  K -n "$ns" get events --sort-by=.lastTimestamp 2>&1 | tail -40
-  for d in $(K -n "$cns" get deploy -o name 2>/dev/null | grep -E 'core-provider|vcluster|selfservice' || true); do echo "---- logs $d"; K -n "$cns" logs "$d" --tail=60 2>&1; done
+  K -n "$ns" get events --sort-by=.lastTimestamp 2>&1 | tail -25 | cut -c1-600
+  for d in $(K -n "$cns" get deploy -o name 2>/dev/null | grep -E 'core-provider|vcluster|selfservice' || true); do echo "---- logs $d"; K -n "$cns" logs "$d" --tail=40 2>&1 | cut -c1-700 | tail -12; done
+  K -n "$ns" get selfservicekrateoes.composition.krateo.io "$name" -o json 2>&1 | jq -c '{conds: [.status.conditions[]? | {type, status, reason, message: (.message // "" | .[0:300])}], ann: .metadata.annotations, labels: .metadata.labels}' 2>&1 | head -5
   echo "---- control plane log (errors)"; K -n "$ns" logs "deploy/$name" --tail=300 2>&1 | grep -E "ERROR|WARN" | tail -15
   echo "---- helm history"; H history "$name" -n "$ns" --max 20 2>&1
 }
@@ -212,7 +213,7 @@ metadata: {name: $name, namespace: $ns}
 spec:
   instanceName: $name
   datastore: etcd
-  childAdmin: {username: $name}
+  childAdmin: {username: $name, password: rehearsal-placeholder-not-a-secret}
 EOF
 poll "the Vcluster exists" 600 K -n "$ns" get vclusters.composition.krateo.io "$name" || die "no Vcluster rendered"
 poll "the control plane and etcd are up" 900 child_up || die "child at $VC_OLD not up"
