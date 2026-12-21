@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: krateo-blueprints/app-with-repo-blueprint
-          ref: 8ebadaba4ad85eaf911efb6e5546dc4850eeeb7e
+          ref: e982dc9c2a9a847c06b3a2ef994ebd1cc24a1c7e
           path: app-with-repo-blueprint
 
       - name: Install kind (no cluster; the script creates its own)
