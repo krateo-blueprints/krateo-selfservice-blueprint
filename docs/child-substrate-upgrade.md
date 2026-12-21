@@ -47,9 +47,15 @@ Its VolumeSnapshot API is a stand-in (kind has no snapshot driver); the composit
 core-provider and the published charts: the `vcluster` definition moves to the new chart with `upgradePolicy: Manual` and no
 `krateo.io/upgrade-to-version` (both versions are served, the old controller stays and the existing `Vcluster` is not migrated), the
 parent composition is paused, the `selfservice-krateo` definition and the profile move together (the parent migrates while paused and
-the `Vcluster` still does not change), and the parent is unpaused. The old controller must treat the delete of the old-version
-`Vcluster` as a handover, the new controller must upgrade the same helm release in place, the etcd disk must be the same one, data
-written in the child must survive, and the control plane must restart once. A second job runs the same sequence with
-`upgradePolicy: Automatic`: core-provider then migrates the existing `Vcluster` before the parent renders, the later delete is a real
-one, and the job passes only if the release is uninstalled and the data is lost. Keep the `vcluster` definition on `Manual` for
-the roll, and move it to `Automatic` only afterwards, to retire the old controller.
+the `Vcluster` still does not change), and the parent is unpaused. The new controller must upgrade the same helm
+release in place (no uninstall), the `Vcluster` object must keep its uid (it is re-versioned, not deleted and recreated, so the old
+controller sees no delete), the etcd disk and StatefulSet must be the same ones, data written in the child must survive, the parent
+must render once and the control plane must restart once. A final step flips the definition to `Automatic`; the rehearsal asserts that
+the old version is then pruned from the served versions and only records whether the old controller Deployment is also removed (see
+the TODO in the script: it is a known core-provider defect, the clean-up check for a version that changed under `Manual` runs once and is
+not retried; it is harmless, the old version is no longer served and has no instances). A second job runs the same sequence with
+`upgradePolicy: Automatic` as a control: it asserts only its premise (the existing `Vcluster` is migrated before the parent renders)
+and prints what it observed with `OBSERVED`. In the last runs nothing was uninstalled and the data survived, so Automatic is not
+shown to be destructive; it costs a second control-plane restart (first onto the new chart's default images, then onto the pins).
+Keep the `vcluster` definition on `Manual` for the roll for that reason, to restart the child once, and move it to `Automatic`
+only afterwards.

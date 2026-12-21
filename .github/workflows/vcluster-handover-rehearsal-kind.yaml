@@ -7,15 +7,13 @@ name: vcluster-handover-rehearsal-kind
 #              one restart).
 #   automatic  the control: the same move with Automatic migrates the child out of band; the job records what really happens to the
 #              child and prints it as OBSERVED.
+# It tests the PUBLISHED chart versions only, so it runs on changes to this script and workflow, or on demand.
 # A separate workflow rather than a lint job: it needs the network and a dozen images, and must not be able to hold a release.
 on:
   pull_request:
     paths:
       - "hack/kind-vcluster-handover-rehearsal.sh"
       - ".github/workflows/vcluster-handover-rehearsal-kind.yaml"
-      - "chart/templates/vcluster.yaml"
-      - "child-platform-profile/**"
-      - "child-platform-profile-crd/**"
   workflow_dispatch:
 
 permissions:
