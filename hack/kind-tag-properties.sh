@@ -3,7 +3,7 @@
 #
 # What is real: oasgen-provider (the version in OASGEN_VER) and the github-provider-kog chart (GITHUB_PROVIDER_KOG_DIR, a checkout at a pinned
 # commit) serving CustomProperty, RepoCustomPropertyValue and Repository; THIS repository's github-property-definitions and
-# child-tag-properties charts, installed with helm; the app-with-repo chart (APP_WITH_REPO_DIR, a checkout at a pinned commit) rendered with
+# two github-provider-kog-config releases (kinds [CustomProperty] and [Repository, RepoCustomPropertyValue]), installed with helm; the app-with-repo chart (APP_WITH_REPO_DIR, a checkout at a pinned commit) rendered with
 # the cluster's lookup (`helm template --dry-run=server`) against a composition carrying tags as labels and the ConfigMap cmp-tag-properties.
 # What is a stand-in, said plainly: GitHub (fake.py from the github-provider-kog checkout, stdlib python in a pod; it STORES values_editable_by
 # but does not enforce it, so that field is asserted on what the controller SENT and on the render, never on a refusal) and the composition
@@ -85,7 +85,7 @@ except Exception as e: print(e)" "$1" >/dev/null; }
 getlog() { K -n "$NS" logs deploy/fake --tail=-1 > "$work/fake.log" 2>&1; }
 # win <jq filter over the sliced array> <from> <to>
 win() { jq -sr --arg a "$2" --arg b "$3" '(map(.p) | index("/_marker/"+$a)) as $i | (map(.p) | index("/_marker/"+$b)) as $j | if $i == null or $j == null then "MISSING" else (.[$i:$j] | '"$1"') end' "$work/fake.log"; }
-state() { fx wget -q -T 5 -O - "http://127.0.0.1:8080/_state/$1" 2>/dev/null | jq -c '.properties'; }
+state() { fx wget -q -T 5 -O - "http://127.0.0.1:8080/_state/$1" 2>/dev/null | jq -cS '.properties'; }
 defs() { fx wget -q -T 5 -O - "http://127.0.0.1:8080/_defs" 2>/dev/null | jq -c '.definitions'; }
 
 stamp() { local d; d="$(mktemp -d)/$(basename "$1")"; cp -R "$1" "$d"; find "$d" \( -name Chart.yaml -o -name compositiondefinition.yaml \) -exec sed -i.bak 's/CHART_VERSION/0.0.0-ci/g;s/APP_VERSION/0.0.0-ci/g' {} + ; find "$d" -name '*.bak' -delete; echo "$d"; }
@@ -100,19 +100,25 @@ for k in repository repocustompropertyvalue customproperty; do
 done
 ok "provider up at oasgen $oasgen"
 
+# ---- the Configurations: two releases of github-provider-kog-config (kinds), one per cluster role ---------------------------------------
+cfgchart="$(stamp "$kog/config-chart")"
+H install cfg-parent "$cfgchart" -n "$NS" --set 'kinds={CustomProperty}' --set configurationName=github-property-definitions --set secretName=org-token >/dev/null || die "config release (parent)"
+H install cfg-child "$cfgchart" -n "$NS" --set 'kinds={Repository,RepoCustomPropertyValue}' --set configurationName=github-blueprints-config --set secretName=git-provider-credentials >/dev/null || die "config release (child)"
+chk "the config chart rendered the parent's and the child's Configurations (kinds)" "$(K -n "$NS" get custompropertyconfigurations.github.krateo.io/github-property-definitions repocustompropertyvalueconfigurations.github.krateo.io/github-blueprints-config repositoryconfigurations.github.krateo.io/github-blueprints-config -o name 2>&1 | wc -l | tr -d ' ')" 3
+
 # ---- the definitions chart (this repository) ---------------------------------------------------------------------
 defchart="$(stamp "$here/github-property-definitions")"
 render_defs_check() { # <rendered yaml>: every CustomProperty sets values_editable_by=org_and_repo_actors and required=false; prints PASS/FAIL
-  yq -r 'select(.kind == "CustomProperty") | [.spec.property_name, (.spec.values_editable_by // "-"), (.spec.required // "-" | tostring)] | @tsv' "$1" \
+  yq -N -r 'select(.kind == "CustomProperty") | [.spec.property_name, (.spec.values_editable_by // "-"), (.spec.required // "-" | tostring)] | @tsv' "$1" \
     | awk -F'\t' '{ n++; if ($2 != "org_and_repo_actors" || $3 != "false") f++ } END { print (n >= 1 && f == 0) ? "PASS" : "FAIL" }'; }
-H template defs "$defchart" -n "$NS" --set org=probe-owner --set tokenSecretName=org-token > "$work/defs.yaml"
+H template defs "$defchart" -n "$NS" --set org=probe-owner --set configurationName=github-property-definitions > "$work/defs.yaml"
 chk "render: every definition is org_and_repo_actors and not required" "$(render_defs_check "$work/defs.yaml")" PASS
 # PLANTED CONTROL: the same check must fail when the field is missing, or the check above proves nothing
 sed '/values_editable_by:/d' "$work/defs.yaml" > "$work/defs-planted.yaml"
 chk "control: the render check fails on a definition without values_editable_by" "$(render_defs_check "$work/defs-planted.yaml")" FAIL
 
 ctl _marker/defstart
-H install defs "$defchart" -n "$NS" --set org=probe-owner --set tokenSecretName=org-token --wait --timeout 5m >/dev/null || die "definitions chart"
+H install defs "$defchart" -n "$NS" --set org=probe-owner --set configurationName=github-property-definitions --wait --timeout 5m >/dev/null || die "definitions chart"
 cpwait() { local r=-; for _ in $(seq 1 60); do r=$(K -n "$NS" get customproperty "$1" -o json 2>/dev/null | jq -r '[.status.conditions[]?|select(.type=="Ready")][0].status // "-"'); [ "$r" = True ] && break; sleep 10; done; echo "$r"; }
 chk "the three CustomProperty CRs reach Ready" "$(cpwait tag-cost-center)/$(cpwait tag-owner)/$(cpwait tag-environment)" True/True/True
 ctl _marker/defend; getlog
@@ -122,16 +128,9 @@ chk "every PUT body sends values_editable_by=org_and_repo_actors and required=fa
 chk "the fake holds the same on every definition" "$(defs | jq -r 'map(.values_editable_by == "org_and_repo_actors") | all')" true
 chk "cost-center carries the policy's pattern and environment its allowed values" "$(defs | jq -rc '[.["cost-center"].regex, .environment.allowed_values] | tojson')" '["^[a-z0-9][a-z0-9-]{0,31}$",["dev","test","prod"]]'
 
-# ---- the child side: the Configuration (child-tag-properties chart) and the composition ----------------------------
-tpchart="$(stamp "$here/child-tag-properties")"
-H install tag-properties "$tpchart" -n "$NS" --set configurationName=github-blueprints-config --set secretName=git-provider-credentials >/dev/null || die "child-tag-properties chart"
-# the Repository CR (and its configuration) are served only so the app-with-repo render can be validated against the cluster
+# ---- the child side: the composition --------------------------------------------------------------------------------
+# the AppWithRepo CRD stub, the tenant namespace and the platform ConfigMap (Repository is served so the app-with-repo render validates)
 K apply -f - >/dev/null <<YAML
-apiVersion: github.krateo.io/v1alpha1
-kind: RepositoryConfiguration
-metadata: {name: github-blueprints-config, namespace: $NS}
-spec: {authentication: {bearer: {tokenRef: {name: git-provider-credentials, namespace: $NS, key: token}}}}
----
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata: {name: appwithrepoes.composition.krateo.io}
@@ -173,7 +172,7 @@ render_values() { # prints the RepoCustomPropertyValue documents of the app-with
     | yq 'select(.kind == "RepoCustomPropertyValue")'; }
 apply_composition prod
 render_values > "$work/values.yaml"; [ -s "$work/values.yaml" ] || { cat "$work/render.err"; die "the app-with-repo render produced no RepoCustomPropertyValue"; }
-chk "the render holds one value CR per labelled key" "$(yq -r '.spec.property_name' "$work/values.yaml" | sort | tr '\n' ' ')" "cost-center environment owner "
+chk "the render holds one value CR per labelled key" "$(yq -N -r '.spec.property_name' "$work/values.yaml" | sort | tr '\n' ' ')" "cost-center environment owner "
 ctl _marker/valstart
 K apply -n "$NS" -f "$work/values.yaml" >/dev/null || die "apply value CRs"
 vwait() { local want="$1" end=$(( $(date +%s) + $2 )) got; while [ "$(date +%s)" -lt "$end" ]; do got="$(state shop-code)"; [ "$got" = "$want" ] && { echo yes; return; }; sleep 10; done; echo "no ($got)"; }

@@ -9,7 +9,6 @@ on:
   pull_request:
     paths:
       - "github-property-definitions/**"
-      - "child-tag-properties/**"
       - "hack/kind-tag-properties.sh"
       - ".github/workflows/tag-properties-kind.yaml"
   workflow_dispatch:
@@ -25,12 +24,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Pinned by commit: the fake and the chart that serves the kinds. ab32217 is the commit that added the fake.
+      # Pinned by commit: the fake and the chart that serves the kinds. 6bfd42e is config-chart 0.26.0 (kinds) on the commit that added the fake (ab32217).
       - name: Checkout github-provider-kog
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: krateo-blueprints/github-provider-kog
-          ref: ab322174bc57d4646f187ce0d5cf031570f17b61
+          ref: 6bfd42ee858c794081b1813e7b68a084dec64afb
           path: github-provider-kog
 
       # Pinned by commit: the chart that renders the value CRs from a composition's labels.
