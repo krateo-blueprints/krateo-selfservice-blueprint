@@ -562,8 +562,8 @@
                             "properties": {
                               "baseUrl": {
                                 "type": "string",
-                                "pattern": "^https://[^/?#]+$",
-                                "description": "The Zendesk instance, https, no path."
+                                "pattern": "^(https://[^/?#]+)?$",
+                                "description": "The Zendesk instance, https, no path. Empty (the default) is accepted; a tenant that turns the service desk on is refused at render until it is set."
                               },
                               "queueFieldId": {
                                 "type": "integer",

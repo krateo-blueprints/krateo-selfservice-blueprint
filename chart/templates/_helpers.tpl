@@ -72,6 +72,45 @@ key that file does not list. Empty when the ConfigMap has no such key.
 {{- end -}}
 
 {{/*
+Two infrastructure-dependent settings of child-sso-federation, platform-wide and required with no default. Neither can be guessed:
+whether the OpenStack operator auth bridges can reach the OpenStack internal endpoints, and the tunnel MTU of the nodes the OpenStack
+runs on, depend on the platform's infrastructure. Tenants must not set them, so they are keys of the platform's ConfigMap
+krateo-system/selfservice-platform, or the one in the broker namespace of a standalone install (read through selfservice-krateo.platformKey, declared in files/platform-keys.yaml), never of the CR:
+  osInterface   key os-interface: public, internal or admin, the OS_INTERFACE of every OpenStack operator auth bridge
+  underlayMTU   key underlay-mtu: an integer from 1280 to 9216
+Both are called only where SSO federation is active; a missing or invalid value fails the render with the ConfigMap, the key and an
+example. The value that keeps the behaviour of earlier versions is os-interface: internal and underlay-mtu: "1460".
+*/}}
+{{- define "selfservice-krateo.osInterface" -}}
+{{- $p := dict -}}
+{{- $ns := include "selfservice-krateo.brokerNamespace" . -}}
+{{- with (lookup "v1" "ConfigMap" $ns "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list $ $p "os-interface") | trim -}}
+{{- /* The image render (render-values.yaml, no cluster) has no ConfigMap to read; the value changes no image. */ -}}
+{{- if and (not $v) (eq (.Values.renderPreview | default false) true) -}}{{- $v = "internal" -}}{{- end -}}
+{{- if not (has $v (list "public" "internal" "admin")) -}}
+{{-   fail (printf "SSO federation is on, so the ConfigMap selfservice-platform in the namespace %s (krateo-system on a platform) must carry the key os-interface: the OpenStack catalog interface the operator auth bridges use, one of public, internal or admin (internal only where the OpenStack internal endpoints are reachable from the child), got %q. To keep the behaviour of earlier versions set os-interface: internal" $ns $v) -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+{{- define "selfservice-krateo.underlayMTU" -}}
+{{- $p := dict -}}
+{{- $ns := include "selfservice-krateo.brokerNamespace" . -}}
+{{- with (lookup "v1" "ConfigMap" $ns "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list $ $p "underlay-mtu") | trim -}}
+{{- /* The image render (render-values.yaml, no cluster) has no ConfigMap to read; the value changes no image. */ -}}
+{{- if and (not $v) (eq (.Values.renderPreview | default false) true) -}}{{- $v = "1460" -}}{{- end -}}
+{{- if or (not (regexMatch "^[0-9]{4}$" $v)) (lt ($v | int) 1280) (gt ($v | int) 9216) -}}
+{{-   fail (printf "SSO federation is on, so the ConfigMap selfservice-platform in the namespace %s (krateo-system on a platform) must carry the key underlay-mtu: the tunnel NIC MTU of the nodes the OpenStack runs on, an integer from 1280 to 9216 (for example \"1460\" or \"1500\"), got %q. To keep the behaviour of earlier versions set underlay-mtu: \"1460\"" $ns $v) -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+
+{{/*
 The tenant edge's names, in ONE place: ingress.yaml renders the Gateway and the portal route from them, vcluster.yaml pins the
 child frontend's URLs on the host, and the voice feature (childKrateo.voiceUi) attaches its route to the same Gateway on the
 same host. Both read childKrateo.ingress.domain, so call them after applyPlatform.
@@ -605,6 +644,18 @@ Used by parent-sso.yaml (parent side) and vcluster.yaml (the child's OIDCConfig)
 owner: {{ $owner | quote }}
 instance: {{ $instance | quote }}
 group: {{ printf "child:%s.%s:member" $owner $instance | quote }}
+{{- /* group is the Keycloak group's NAME (KeycloakGroup.spec.name, a top-level group). claimGroup is the string the
+       token's groups claim carries for it: "/<name>" when the mapper emits full paths (groups-full-path "true"), else
+       <name>. claimGroups is what a consumer that compares with the claim accepts: [claimGroup], or both forms while
+       groups-dual-form is "true". Every consumer of the claim uses claimGroups, never group. */}}
+{{- $claim := printf "child:%s.%s:member" $owner $instance -}}
+{{- if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}{{- $claim = printf "/%s" $claim -}}{{- end }}
+claimGroup: {{ $claim | quote }}
+{{- if eq (include "selfservice-krateo.groupsDualForm" .) "true" }}
+claimGroups: {{ list (trimPrefix "/" $claim) (printf "/%s" (trimPrefix "/" $claim)) | toJson }}
+{{- else }}
+claimGroups: {{ list $claim | toJson }}
+{{- end }}
 clientId: {{ printf "child-%s.%s" $owner $instance | quote }}
 objectName: {{ printf "child-%s.%s" $owner $instance | quote }}
 redirectURI: {{ printf "%s/auth?kind=oidc" $portal | quote }}

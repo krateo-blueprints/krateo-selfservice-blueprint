@@ -24,6 +24,7 @@ helm template child-platform-profile "$tmp/profile" -s templates/profile.yaml \
   --set childKrateo.blueprintRollout.enabled=true \
   --set childKrateo.telemetryGateway.enabled=true \
   --set childKrateo.platformStatus.enabled=true \
+  --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com \
   --set childAccess.enabled=false > "$tmp/profile.raw.yaml"
 python3 -I - "$tmp/profile.raw.yaml" "$tmp/profile.yaml" <<'PY'
 import sys, yaml
@@ -74,6 +75,8 @@ data:
   llm-gateway-url: https://llm.ci.example.test/v1
   agents-enabled: "true"
   sso-federation: "true"
+  os-interface: internal
+  underlay-mtu: "1460"
   etcd-snapshot-class: ci-snapshots
   telemetry-gateway: "true"
   telemetry-gateway-dns-ip: 10.96.0.10

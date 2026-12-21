@@ -32,6 +32,13 @@ const (
 	ReasonDestination Reason = "destination"
 	ReasonMismatch    Reason = "mismatch"
 	ReasonVerify      Reason = "verify"
+	ReasonOrder       Reason = "order"        // locked-versions: the store does not say which version of a key is the newest
+	ReasonSize        Reason = "size"         // a version above the single-PUT limit of a conditional write: it cannot be copied
+	ReasonSourceEmpty Reason = "source-empty" // the source has no version now, and had some before: it vanished
+	ReasonKey         Reason = "key"          // a version whose destination key would exceed the S3 limit: it cannot be copied
+	ReasonConcurrent  Reason = "concurrent"   // locked-versions: another run of this job holds the lease: this run writes nothing
+	ReasonLease       Reason = "lease"        // locked-versions: the lease could not be acquired or kept for a reason other than a holder
+	ReasonIndex       Reason = "index"        // locked-versions: the index of a key is damaged or could not be written: nothing of that key is copied
 )
 
 // The user metadata the copier writes with every object. They are an optimisation, never the authority: an object without them is
@@ -47,6 +54,7 @@ type Layout string
 const (
 	LayoutBarman Layout = "barman"
 	LayoutPlain  Layout = "plain"
+	// LayoutLockedVersions is declared in locked.go.
 )
 
 // Config is one job's run.
@@ -57,6 +65,11 @@ type Config struct {
 	SrcPrefix string // "" or "a/b/": the part of the source key that is not copied
 	DstPrefix string // "" or "x/y/": prepended to every destination key
 	MaxErrors int    // the run stops after this many failed objects (0: 10)
+	// locked-versions checkpoints: the run's manifest is written in parts, after this many entries (0: 500) or this long since the last
+	// part (0: one minute), so a run that is stopped (SIGTERM, the deadline) loses at most the part in progress.
+	CheckpointEntries  int
+	CheckpointInterval time.Duration
+	LeaseName          string // locked-versions: the Lease that serialises the runs of this job (see Locker)
 }
 
 // Result is the one JSON line of a run. Field order is the line's key order (the Alerts match the start of the line).
@@ -70,6 +83,11 @@ type Result struct {
 	Bytes   int64  `json:"bytes"`
 	Newest  string `json:"newest"`
 	RunID   string `json:"run_id"`
+	// LockUpdates is the number of already copied versions whose lock state at the source changed and was recorded (locked-versions).
+	LockUpdates int `json:"lock_updates,omitempty"`
+	// Unrecorded is the number of versions written to the destination that no valid manifest lists because the final manifest part could
+	// not be written (locked-versions). The run is failed; the next run records those the source still lists.
+	Unrecorded int `json:"unrecorded,omitempty"`
 }
 
 // Event is the value of Result.Event.
@@ -84,14 +102,38 @@ type opError struct {
 func (e *opError) Error() string { return fmt.Sprintf("%s: %s: %v", e.reason, e.key, e.err) }
 func (e *opError) Unwrap() error { return e.err }
 
+// Locker takes the lease of a job. Acquire returns *HeldError when another holder has it and it has not expired.
+type Locker interface {
+	Acquire(ctx context.Context, name, holder string) (Lock, error)
+}
+
+// Lock is a lease held. Lost is closed when the lease can no longer be kept (another holder took it, or renewals kept failing).
+type Lock interface {
+	Lost() <-chan struct{}
+	Release(ctx context.Context) error
+}
+
+// HeldError says another run holds the lease.
+type HeldError struct{ Name, Holder string }
+
+func (e *HeldError) Error() string {
+	return fmt.Sprintf("the lease %q is held by %q", e.Name, e.Holder)
+}
+
 // Copier runs one job.
 type Copier struct {
 	Src  store.Source
 	Dst  store.Destination
 	Log  *slog.Logger
 	Conf Config
+	Now  func() time.Time // the clock of the manifest name; nil: time.Now
+	// Locker makes two runs of one job against one destination impossible (locked-versions): the run holds the job's lease while it runs.
+	// nil: no coordination (a run embedded in a test).
+	Locker Locker
 
 	copied, skipped int
+	lockUpdates     int
+	unrecorded      int
 	bytes           int64
 	newest          time.Time
 	firstReason     Reason
@@ -121,6 +163,8 @@ func (c *Copier) Run(ctx context.Context) Result {
 		err = c.runBarman(ctx)
 	case LayoutPlain:
 		err = c.runPlain(ctx)
+	case LayoutLockedVersions:
+		err = c.runLocked(ctx)
 	default:
 		err = &opError{ReasonSource, "", fmt.Errorf("unknown layout %q", c.Conf.Layout)}
 	}
@@ -131,7 +175,7 @@ func (c *Copier) Run(ctx context.Context) Result {
 }
 
 func (c *Copier) result() Result {
-	r := Result{Event: Event, Job: c.Conf.Job, Result: "ok", Reason: ReasonNone, Copied: c.copied, Skipped: c.skipped, Bytes: c.bytes, RunID: c.Conf.RunID}
+	r := Result{Event: Event, Job: c.Conf.Job, Result: "ok", Reason: ReasonNone, Copied: c.copied, Skipped: c.skipped, Bytes: c.bytes, RunID: c.Conf.RunID, LockUpdates: c.lockUpdates, Unrecorded: c.unrecorded}
 	if c.firstReason != "" {
 		r.Result, r.Reason = "failed", c.firstReason
 	}

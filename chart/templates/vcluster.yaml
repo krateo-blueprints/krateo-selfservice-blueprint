@@ -205,7 +205,7 @@ GONE under vcluster's syncer.
 {{-     if semverCompare "<0.3.800-0" $ck.installer.version -}}
 {{-       fail (printf "childKrateo.installer.version %s is below 0.3.800: with agents and parent SSO on, the child installer must declare agentgateway-policies.toolWriters.groups, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." $ck.installer.version) -}}
 {{-     end -}}
-{{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml (list $parentSSO.group | toJson) -}}
+{{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
 {{-   end -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}
@@ -243,10 +243,13 @@ GONE under vcluster's syncer.
 {{-   $sdGroups := $sd.requesterGroups | default list -}}
 {{-   if not $sdGroups -}}
 {{-     $sdGroups = splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{-     if $parentSSO -}}{{- $sdGroups = append $sdGroups $parentSSO.group -}}{{- end -}}
+{{-     if $parentSSO -}}{{- $sdGroups = concat $sdGroups $parentSSO.claimGroups -}}{{- end -}}
 {{-   end -}}
 {{-   $sdSecret := $sdp.tokenSecret | default dict -}}
-{{-   $sdBase := $sdp.baseUrl | default "https://krateo.zendesk.com" -}}
+{{-   $sdBase := $sdp.baseUrl | default "" -}}
+{{-   if not $sdBase -}}
+{{-     fail "childKrateo.serviceDesk.platform.baseUrl is required while the service desk is on: it is the Zendesk instance the service desk files requests in. It is a platform setting (spec.childKrateo.serviceDesk.platform.baseUrl of the ChildPlatformProfile named default), not a tenant value, and has no default. Set it to https://<subdomain>.zendesk.com, for example https://example.zendesk.com." -}}
+{{-   end -}}
 {{-   $serviceDeskFeature = "\n  serviceDesk: true" -}}
 {{-   $serviceDeskOwned = "\n  - serviceDesk" -}}
 {{-   $sdConv := eq (toString $sd.conversation) "true" -}}
@@ -689,7 +692,7 @@ componentValues:
 {{-   end -}}
 {{-   $mfaGroup := $ck.ssoFederation.adminGroup | default (printf "%s-admins" .Values.instanceName) -}}
 {{-   if $parentSSO -}}
-{{-     $mfaGroup = $parentSSO.group -}}
+{{-     $mfaGroup = $parentSSO.claimGroup -}}
 {{-   end -}}
 {{-   $osProject := $ck.ssoFederation.openstackProject | default .Values.instanceName -}}
 {{-   $ssoValues = printf `baseHost: %s
@@ -773,7 +776,7 @@ openstack:
 {{-     if and $netNs (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $netNs)) -}}
 {{-       fail (printf "childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace %q is not a valid namespace name" $netNs) -}}
 {{-     end -}}
-{{-     $readers := $pn.readerGroups | default (list $mfaGroup) -}}
+{{-     $readers := $pn.readerGroups | default ($parentSSO | default dict).claimGroups | default (list $mfaGroup) -}}
 {{-     if not (kindIs "slice" $readers) -}}
 {{-       fail "childKrateo.ssoFederation.openstack.platformNeutron.readerGroups must be a list of group names" -}}
 {{-     end -}}
@@ -787,6 +790,10 @@ openstack:
 {{-       $ssoValues = printf "%s    networksNamespace: %s\n" $ssoValues ($netNs | quote) -}}
 {{-     end -}}
 {{-   end -}}
+{{/*  Two infrastructure-dependent settings (the last keys of the `openstack:` map) of the federation chart, platform-wide (tenants must not set them) and required with no
+      default: see the helpers osInterface and underlayMTU. Passed as openstack.osInterface and openstack.underlayMTU. A federation
+      chart that does not read osInterface yet (up to 0.1.27) ignores it; underlayMTU it already reads. */}}
+{{-   $ssoValues = printf "%s  osInterface: %s\n  underlayMTU: %s\n" $ssoValues (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
 {{/*  keystone.backchannelLogout.enabled: OIDC Back-Channel Logout, so signing out of the platform ends the user's Horizon and
       Keystone sessions (child-sso-federation >= 0.1.25). Passed only when true, so a child that leaves it off keeps
       byte-identical release values. It is a top-level key of the federation chart, not under `openstack:`. */}}
@@ -1060,7 +1067,7 @@ adminTokenSecret:
      apply (acrValues [gold], maxAge 5m, sendMaxAge, ttl 15m). Only "off" is passed, so the values on
      the default path are unchanged. */}}
 {{- if $parentSSO -}}
-{{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" (list $parentSSO.group) "adminGroups" (list $parentSSO.group) -}}
+{{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" $parentSSO.claimGroups "adminGroups" $parentSSO.claimGroups -}}
 {{-   if eq $parentSSO.stepUp "false" -}}
 {{-     $_ := set $ssoValues "stepUp" (dict "enabled" false) -}}
 {{-   end -}}
@@ -1088,7 +1095,7 @@ adminTokenSecret:
      uses). Same chart repository and tag as this chart. Off renders no entry. */}}
 {{- if (($ck.platformStatus | default dict).enabled | default false) -}}
 {{-   $psGroups := splitList "," (include "selfservice-krateo.adminGroups" $) -}}
-{{-   if $parentSSO -}}{{- $psGroups = append $psGroups $parentSSO.group -}}{{- end -}}
+{{-   if $parentSSO -}}{{- $psGroups = concat $psGroups $parentSSO.claimGroups -}}{{- end -}}
 {{-   $helm = append $helm (dict
         "chart" (dict "name" "child-platform-status" "repo" "oci://ghcr.io/krateo-blueprints/charts" "version" .Chart.Version)
         "release" (dict "name" "platform-status" "namespace" $childNs)

@@ -26,14 +26,21 @@ type memObj struct {
 
 // memStore is an in-memory bucket that implements both interfaces and records every call.
 type memStore struct {
-	mu      sync.Mutex
-	objs    map[string]*memObj
-	ops     []string // "put k", "stat k", "get k", "list p"
-	puts    map[string]int
-	forbid  map[string]bool // Stat answers a non-404 error
-	corrupt bool            // Put stores a flipped last byte
-	listErr error
-	clock   time.Time
+	mu            sync.Mutex
+	objs          map[string]*memObj
+	ops           []string // "put k", "stat k", "get k", "list p"
+	puts          map[string]int
+	forbid        map[string]bool                  // Stat answers a non-404 error
+	corrupt       bool                             // Put stores a flipped last byte
+	corruptMatch  string                           // when set, only keys containing it are corrupted
+	limit         int64                            // MaxPutBytes
+	onPutCtx      func(ctx context.Context, n int) // like onPut, with the context of the Put
+	onPut         func(n int)                      // called after each successful Put of a version object with the number of such puts so far
+	failPut       string                           // a Put of a key containing it fails (once armed)
+	failManifests int                              // the next N Puts of a manifest part fail
+	race          map[string]string                // key -> content that appears just before a Put of that key (another writer won)
+	listErr       error
+	clock         time.Time
 }
 
 func newMem() *memStore {
@@ -93,13 +100,26 @@ func (m *memStore) Stat(_ context.Context, key string) (store.Info, error) {
 	return store.Info{Size: int64(len(o.data)), ETag: etagOf(o.data), LastModified: o.mod, User: um}, nil
 }
 
-func (m *memStore) Put(_ context.Context, key string, r io.Reader, size int64, meta map[string]string) error {
+func (m *memStore) Put(ctx context.Context, key string, r io.Reader, size int64, meta map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ops = append(m.ops, "put "+key)
 	m.puts[key]++
+	if (strings.Contains(key, "/_manifests/") || strings.Contains(key, "/_index/")) && ctx.Err() != nil {
+		return ctx.Err() // a manifest written on a cancelled context is lost
+	}
+	if m.failPut != "" && strings.Contains(key, m.failPut) {
+		return errors.New("injected: the write failed")
+	}
+	if m.failManifests > 0 && strings.Contains(key, "/_manifests/") {
+		m.failManifests--
+		return errors.New("injected: the manifest write failed")
+	}
+	if c, ok := m.race[key]; ok {
+		m.objs[key] = &memObj{data: []byte(c), meta: map[string]string{}, mod: time.Now()}
+	}
 	if _, ok := m.objs[key]; ok {
-		return fmt.Errorf("retention policy: %s exists", key) // a write-once bucket refuses
+		return fmt.Errorf("%w: %s", store.ErrExists, key) // a write-once bucket refuses
 	}
 	b, err := io.ReadAll(r)
 	if err != nil {
@@ -108,7 +128,7 @@ func (m *memStore) Put(_ context.Context, key string, r io.Reader, size int64, m
 	if int64(len(b)) != size {
 		return errors.New("size mismatch")
 	}
-	if m.corrupt && len(b) > 0 {
+	if m.corrupt && len(b) > 0 && strings.Contains(key, m.corruptMatch) {
 		b[len(b)-1] ^= 0xff
 	}
 	mm := map[string]string{}
@@ -116,6 +136,24 @@ func (m *memStore) Put(_ context.Context, key string, r io.Reader, size int64, m
 		mm[k] = v
 	}
 	m.objs[key] = &memObj{data: b, meta: mm, mod: time.Now()}
+	if m.onPut != nil && strings.Contains(key, "/objects/") {
+		n := 0
+		for k := range m.objs {
+			if strings.Contains(k, "/objects/") {
+				n++
+			}
+		}
+		m.onPut(n)
+	}
+	if m.onPutCtx != nil && strings.Contains(key, "/objects/") {
+		n := 0
+		for k := range m.objs {
+			if strings.Contains(k, "/objects/") {
+				n++
+			}
+		}
+		m.onPutCtx(ctx, n)
+	}
 	return nil
 }
 
@@ -146,3 +184,5 @@ func run(t *testing.T, src, dst *memStore, cfg Config) Result {
 	c := &Copier{Src: src, Dst: dst, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Conf: cfg}
 	return c.Run(context.Background())
 }
+
+func (m *memStore) MaxPutBytes() int64 { return m.limit }

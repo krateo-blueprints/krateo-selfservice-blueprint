@@ -55,8 +55,9 @@ wait_for() { # description, tries, command...
 cp -R "$here/chart" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"; rm -f "$work/chart/Chart.yaml.bak"
 # The platform-wide settings are the ChildPlatformProfile's (a lookup, empty in `helm template`): stub the default profile.
-bash "$here/hack/profile-shim.sh" "$work/chart"
-base=(--set instanceName=acme --set childAdmin.username=a
+bash "$here/hack/profile-shim.sh" "$work/chart" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com
+# renderPreview: the platform keys os-interface and underlay-mtu (required while SSO federation is on) take the render-only stand-ins.
+base=(--set instanceName=acme --set childAdmin.username=a --set renderPreview=true
       --set childKrateo.ingress.domain=example.test --set childKrateo.ingress.clusterIssuer=render-only)
 helm template acme "$work/chart" "${base[@]}" > "$work/off.yaml"
 helm template acme "$work/chart" "${base[@]}" --set childKrateo.serviceDesk.enabled=true \

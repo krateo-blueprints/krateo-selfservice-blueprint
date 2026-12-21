@@ -2,6 +2,8 @@
 # parent-SSO group, so that group joins the default requester groups (the built-in admins group
 # stays: it is the break-glass account's).
 suite: child service desk with parent SSO
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
 templates:
   - templates/vcluster.yaml
 release:
@@ -29,6 +31,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         parent-sso-enabled: "true"
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo

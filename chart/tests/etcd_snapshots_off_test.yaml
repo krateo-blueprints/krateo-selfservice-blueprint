@@ -33,7 +33,7 @@ kubernetesProvider:
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
-      data: { ingress-domain: x.test }
+      data: { ingress-domain: x.test , os-interface: internal, underlay-mtu: "1460"}
 tests:
   - it: renders nothing
     asserts:

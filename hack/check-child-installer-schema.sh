@@ -20,14 +20,15 @@ curl -fsSL "${auth[@]}" "https://ghcr.io/v2/krateo-platformops/charts/installer/
 tar -xzf "$tmp/installer.tgz" -C "$tmp/installer"
 schema="$tmp/installer/installer/values.schema.json"
 
-base=(--set instanceName=ci --set childAdmin.username=ci-admin)
+# renderPreview: no cluster here, so the platform keys os-interface and underlay-mtu (required while SSO federation is on) take the render-only stand-ins.
+base=(--set instanceName=ci --set childAdmin.username=ci-admin --set renderPreview=true)
 # render NAME [profile args ...] [-- chart args ...]: the profile args are --set on child-platform-profile (a platform-wide
 # key), the chart args --set on the blueprint (a tenant key).
 render() {
   local name="$1"; shift
   local pargs=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do pargs+=("$1"); shift; done
   [ $# -gt 0 ] && shift
-  profile_chart "$tmp/chart-$name" ${pargs[@]+"${pargs[@]}"}
+  profile_chart "$tmp/chart-$name" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com ${pargs[@]+"${pargs[@]}"}
   helm template ci "$tmp/chart-$name" "${base[@]}" "$@" > "$tmp/$name.yaml"
 }
 render default

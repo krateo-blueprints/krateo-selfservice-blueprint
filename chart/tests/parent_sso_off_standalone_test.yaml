@@ -17,6 +17,7 @@ release:
   name: dev
   namespace: selfservice
 set:
+  childKrateo.agents.parentBrokerNamespace: standalone-broker
   instanceName: dev
   childAdmin.username: a
   childAdmin.password: not-a-credential
@@ -31,6 +32,10 @@ kubernetesProvider:
       namespaced: true
     "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
   objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: standalone-broker}
+      data: {os-interface: internal, underlay-mtu: "1460"}
     # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
     - apiVersion: apps/v1
       kind: StatefulSet

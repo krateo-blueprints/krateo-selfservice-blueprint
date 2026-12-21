@@ -37,3 +37,9 @@ jobs:
           set -euo pipefail
           export SCRATCH="$(mktemp -d)"
           bash backup-copy/hack/kind-e2e.sh
+
+      - name: backup-copy locked-versions and restore live run (backup-copy/hack/kind-e2e-locked.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          NAME=bc-lock-e2e bash backup-copy/hack/kind-e2e-locked.sh

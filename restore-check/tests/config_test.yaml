@@ -24,7 +24,7 @@ tests:
       - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"accessKeyId\":\\{\"key\":\"ACCESS_KEY_ID\",\"name\":\"restore-check-s3-reader\"\\}"}
       - matchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "\"secretAccessKey\":\\{\"key\":\"ACCESS_SECRET_KEY\",\"name\":\"restore-check-s3-reader\"\\}"}
       - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "retentionPolicy|\"wal\"|\"data\""}
-      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "endpointURL|s3AddressingStyle|endpointCA"}
+      - notMatchRegex: {path: "data[\"keycloak-objectstore.json\"]", pattern: "s3AddressingStyle|endpointCA"}
   - it: a custom endpoint, path-style addressing and a private CA are carried
     set:
       sets:

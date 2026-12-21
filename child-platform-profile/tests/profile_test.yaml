@@ -29,7 +29,7 @@ tests:
       - equal: {path: spec.childKrateo.nodes.mode, value: fake}
       - equal: {path: spec.childKrateo.exposure.type, value: LoadBalancer}
       - equal: {path: spec.childKrateo.exposure.edgeType, value: Gateway}
-      - equal: {path: spec.childKrateo.serviceDesk.platform.baseUrl, value: "https://krateo.zendesk.com"}
+      - equal: {path: spec.childKrateo.serviceDesk.platform.baseUrl, value: ""}
       - equal: {path: spec.childKrateo.agents.registryPull.username, value: krateo}
       - equal: {path: spec.etcdSnapshots.keep, value: 7}
       - exists: {path: spec.vcluster.controlPlane}

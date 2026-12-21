@@ -11,6 +11,9 @@
 # ingress.* is a per-deployment setting: honoured from the CR by a standalone install only. On a
 # platform (selfservice-platform or tenant-onboarding in krateo-system) it comes from the
 # selfservice-platform ConfigMap (ingress-domain, cluster-issuer) and the CR's values are ignored.
+#
+# SSO federation also needs two platform keys in that ConfigMap, with no default: os-interface (public, internal or admin) and
+# underlay-mtu (an integer, for example "1460"). A render without them fails and names them.
 apiVersion: v1
 kind: Namespace
 metadata:

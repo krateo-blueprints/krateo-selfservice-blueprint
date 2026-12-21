@@ -15,6 +15,7 @@ set:
   childKrateo.serviceDesk.oauthClientId: client-x
 profile:
   childKrateo.platformStatus.enabled: true
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
 kubernetesProvider:
   scheme:
     "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
@@ -24,6 +25,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
         cluster-issuer: issuer
         admin-groups: "admins,/admins"
 tests:

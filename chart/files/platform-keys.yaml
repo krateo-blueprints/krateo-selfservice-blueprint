@@ -18,6 +18,8 @@ keys:
   llm-key-grace-window: {type: string}
   agents-enabled: {type: boolean}
   sso-federation: {type: boolean}
+  os-interface: {type: string}
+  underlay-mtu: {type: integer}
   registry-pull-secret: {type: object-name}
   registry-pull-secret-key: {type: string}
   git-provider-token-store: {type: object-name}
