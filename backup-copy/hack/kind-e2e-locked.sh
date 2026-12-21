@@ -428,10 +428,24 @@ ev "$(cat "$S/h2.line")"
 check "the holder stopped renewing: after a full duration the run takes the lease over and is ok" "$(f h2 result)/$(f h2 reason)" "ok/none"
 check "the lease is released at the end" "$(k -n backup-copy-system get lease "$LEASE" -o jsonpath='{.spec.holderIdentity}')/" "/"
 
-step "8b. two Jobs at once: never two writers (the second ends concurrent, or runs after the first and copies nothing)"
+step "8b. two Jobs: the second starts while the first is held inside its copy (paused by this script), then both go on"
 for i in $(seq 1 100); do SH "head -c 4194304 /dev/urandom > /tmp/big && rc cp /tmp/big src/recsrc/rec/big/$i" >/dev/null; done
 before=$(dstkeys | wc -l | tr -d ' ')
-k -n backup-copy-system create job bc-rec-pa --from=cronjob/backup-copy-rec >/dev/null && k -n backup-copy-system create job bc-rec-pb --from=cronjob/backup-copy-rec >/dev/null || fail "create the two jobs"
+NODE="$NAME-control-plane"
+k -n backup-copy-system create job bc-rec-pa --from=cronjob/backup-copy-rec >/dev/null || fail "create the first job"
+holds() { [ "$(k -n backup-copy-system get lease backup-copy-rec -o jsonpath='{.spec.holderIdentity}' 2>/dev/null)" = bc-rec-pa ]; }
+waitFor 150 holds || fail "the first run never took the lease"
+# The first run's process, found by its exact name in /proc of the (docker) node, is stopped for a while: it holds the lease and is inside
+# its copy (it renews nothing meanwhile, which is far shorter than the 40 s deadline).
+PID=$(docker exec "$NODE" sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = backup-copier ] && echo ${p#/proc/}; done')
+check "exactly one copier process runs on the node" "$(printf '%s\n' "$PID" | grep -c .)" 1
+docker exec "$NODE" kill -STOP $PID
+k -n backup-copy-system create job bc-rec-pb --from=cronjob/backup-copy-rec >/dev/null || fail "create the second job"
+pbrunning() { [ "$(k -n backup-copy-system get pods -l job-name=bc-rec-pb -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" = Running ]; }
+waitFor 90 pbrunning || fail "the second run never started"
+sleep 12   # the second run has read the lease, seen it unchanged, and is waiting
+check "the lease still names the first run while it is held" "$(k -n backup-copy-system get lease backup-copy-rec -o jsonpath='{.spec.holderIdentity}')" bc-rec-pa
+docker exec "$NODE" kill -CONT $PID
 jdone() { local st; st=$(k -n backup-copy-system get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
 waitFor 300 jdone bc-rec-pa; waitFor 300 jdone bc-rec-pb
 for x in pa pb; do
@@ -439,6 +453,7 @@ for x in pa pb; do
   grep '^{"event":"krateo.backup.copy"' "$S/$x.log" | tail -1 > "$S/$x.line" || true
   ev "$x: $(cat "$S/$x.line")"
 done
-check "each run is ok, or concurrent with nothing copied" "$(for x in pa pb; do { [ "$(f $x result)" = ok ] || { [ "$(f $x reason)" = concurrent ] && [ "$(f $x copied)" = 0 ]; }; } && echo good || echo bad; done | tr '\n' ' ')" "good good "
-check "the 100 new versions were copied exactly once, by one run" "$(( $(f pa copied) + $(f pb copied) ))" 100
+check "exactly one run is ok and exactly one is concurrent" "$(printf '%s\n%s\n' "$(f pa result)/$(f pa reason)" "$(f pb result)/$(f pb reason)" | sort | tr '\n' ' ')" "failed/concurrent ok/none "
+check "the first run is the ok one: 100 copied" "$(f pa result)/$(f pa copied)" "ok/100"
+check "the refused run copied nothing" "$(f pb copied)" 0
 check "the destination grew by 100 version objects, a manifest and 100 index states, once" "$(( $(dstkeys | wc -l | tr -d ' ') - before ))" 201

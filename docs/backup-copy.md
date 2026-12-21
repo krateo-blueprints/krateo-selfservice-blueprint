@@ -292,7 +292,7 @@ that exists is complete). `result` is `failed` with `reason` `source` (a list or
   ClusterRole is ever rendered.
 - **The NetworkPolicy** (one per job) allows no ingress and egress to cluster DNS and to the two endpoints on their ports (443, 80, or
   the port in the endpoint, or `egress.port`), and for a `locked-versions` job to the API server at `networkPolicy.apiServer` (`cidrs` and/or `to`,
-  `port` 443 by default; no default address, the chart refuses to render without it, and refuses `0.0.0.0/0` and `::/0`). Take the address
+  `port` 443 by default; no default address, the chart refuses to render without it, and refuses `0.0.0.0/0` and `::/0` in `cidrs` and in `to[].ipBlock.cidr`). Take the address
   and port from `kubectl get endpoints kubernetes`: on GKE (Calico and Dataplane V2) and most CNIs the policy sees the control plane after
   the Service is translated, not the Service's ClusterIP. The peers of each endpoint (`egress.cidrs` and/or `egress.to`) have no default and the
   chart refuses to render without them: an in-cluster store is a `namespaceSelector`/`podSelector`, a public one is the CIDRs its name
@@ -301,7 +301,8 @@ that exists is complete). `result` is `failed` with `reason` `source` (a list or
   would not be covered by it and two runs writing one destination can lose history (a late version placed without knowing what the other
   run recorded). The run holds a `coordination.k8s.io` Lease named `backup-copy-<job>` in its own namespace (holder = run id), with the
   timings of client-go's leader election: valid 60 s, renewed every 5 s, **lost** when no renewal succeeded within 40 s (a deadline timer,
-  not a check on the next tick; one failed renewal is not a loss). The renew deadline is shorter than the lease, so a holder has always
+  not a check on the next tick; one failed renewal is not a loss). The deadline runs from the START of the last successful renewal attempt, not
+  from when its response arrived, so a slow response cannot push it past the moment a taker may take over; a request is cut off after 10 s. The renew deadline is shorter than the lease, so a holder has always
   stopped before anyone may take over.
   - A run that finds the Lease held by a live run ends within a few seconds, `result: failed`, `reason: concurrent`, naming the holder,
     having written nothing. "Live" is judged on the taker's own clock, never by comparing the holder's `renewTime` with it (the pods'

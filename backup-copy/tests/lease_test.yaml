@@ -100,3 +100,35 @@ tests:
     template: templates/validate.yaml
     asserts:
       - failedTemplate: {errorPattern: 'opens the pod to every address'}
+  - it: a catch-all IPv4 apiServer.to ipBlock is refused
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "0.0.0.0/0"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'to\[\]\.ipBlock\.cidr.*opens the pod to every address'}
+  - it: a catch-all IPv6 apiServer.to ipBlock is refused
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "::/0"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'to\[\]\.ipBlock\.cidr.*opens the pod to every address'}
+  - it: a catch-all apiServer.to ipBlock catch-all hidden behind a valid cidr is refused
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"], to: [{ipBlock: {cidr: "0.0.0.0/0"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'to\[\]\.ipBlock\.cidr.*opens the pod to every address'}
+  - it: a namespaceSelector peer in apiServer.to is accepted
+    set:
+      networkPolicy: {apiServer: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}

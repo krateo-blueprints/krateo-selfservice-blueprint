@@ -21,7 +21,11 @@ type fakeAPI struct {
 	lease    *object
 	rv       int
 	failPuts int
-	puts     chan string // "ok" or "fail" per PUT
+	slow     int           // the next N successful PUTs commit at once and answer after delay
+	delay    time.Duration // see slow
+	then     bool          // after the slow ones every PUT fails
+	commitAt time.Time     // when the last successful PUT committed
+	puts     chan string   // "ok" or "fail" per PUT
 }
 
 func newAPI() *fakeAPI { return &fakeAPI{puts: make(chan string, 1000)} }
@@ -72,7 +76,18 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.rv++
 		o.Metadata.ResourceVersion = strconv.Itoa(f.rv)
 		f.lease = &o
+		f.commitAt = time.Now()
 		f.note("ok")
+		if f.slow > 0 {
+			f.slow--
+			if f.slow == 0 && f.then {
+				f.failPuts = -1
+			}
+			d := f.delay
+			f.mu.Unlock()
+			time.Sleep(d) // the response is slow; the write has committed
+			f.mu.Lock()
+		}
 		write(200)
 	}
 }
@@ -251,5 +266,27 @@ func TestARefusedAPICallIsAnErrorNotAHolder(t *testing.T) {
 func TestTheDefaultsKeepTheDeadlineBelowTheDuration(t *testing.T) {
 	if !(RenewDeadline < Duration && Retry < RenewDeadline) || Duration != 60*time.Second || RenewDeadline != 40*time.Second || Retry != 5*time.Second {
 		t.Fatal(Duration, RenewDeadline, Retry)
+	}
+}
+
+// A renewal that succeeds with a slow response is measured from when it was SENT: the loss is declared by sent+deadline, not by
+// response+deadline (which would leave a taker free to take over at the same moment the holder still believes it holds the lease).
+func TestTheDeadlineRunsFromTheStartOfTheLastSuccessfulRenewalNotFromItsResponse(t *testing.T) {
+	f := newAPI()
+	c := client(t, f, nil)
+	c.Deadline, c.Timeout = 600*time.Millisecond, 5*time.Second
+	l, _ := c.Acquire(t.Context(), "backup-copy-x", "run-1")
+	f.set(func() { f.slow, f.delay, f.then = 1, 500*time.Millisecond, true })
+	select {
+	case <-l.Lost():
+	case <-time.After(10 * time.Second):
+		t.Fatal("never lost")
+	}
+	lostAt := time.Now()
+	f.mu.Lock()
+	sent := f.commitAt
+	f.mu.Unlock()
+	if after := lostAt.Sub(sent); after > c.Deadline+250*time.Millisecond {
+		t.Fatalf("lost %v after the last renewal was sent: the deadline is %v (measured from the response it would be %v)", after, c.Deadline, c.Deadline+500*time.Millisecond)
 	}
 }

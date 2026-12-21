@@ -45,6 +45,7 @@ type Client struct {
 	Duration  time.Duration // 0: Duration
 	Deadline  time.Duration // 0: RenewDeadline
 	Retry     time.Duration // 0: Retry
+	Timeout   time.Duration // one request; 0: the smaller of 10 s and half the renew deadline
 }
 
 // InCluster builds a Client from the pod's service account.
@@ -112,6 +113,13 @@ func (c *Client) deadline() time.Duration {
 		return c.Deadline
 	}
 	return RenewDeadline
+}
+
+func (c *Client) timeout() time.Duration {
+	if c.Timeout > 0 {
+		return c.Timeout
+	}
+	return min(10*time.Second, c.deadline()/2)
 }
 
 func (c *Client) retry() time.Duration {
@@ -265,7 +273,10 @@ func (h *held) renewLoop() {
 			return
 		case <-t.C:
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), h.c.deadline()/2)
+		// The deadline runs from the START of the attempt that succeeds: the write committed somewhere after t0, so a response that is
+		// slow to arrive must not push the deadline later than the moment a taker may take over.
+		t0 := h.c.now()
+		ctx, cancel := context.WithTimeout(context.Background(), h.c.timeout())
 		_, cur, err := h.c.do(ctx, http.MethodGet, h.c.url(h.name), nil)
 		if err == nil {
 			if cur.Spec.HolderIdentity != h.holder {
@@ -278,7 +289,12 @@ func (h *held) renewLoop() {
 		}
 		cancel()
 		if err == nil {
-			h.deadline.Reset(h.c.deadline())
+			if remaining := h.c.deadline() - h.c.now().Sub(t0); remaining > 0 {
+				h.deadline.Reset(remaining)
+			} else {
+				h.markLost() // the success came too late to count
+				return
+			}
 		}
 	}
 }

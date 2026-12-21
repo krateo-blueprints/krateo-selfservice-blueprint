@@ -32,9 +32,14 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-     fail (printf "jobs[%s].destination.conditionalWrite is required for layout locked-versions: ifNoneMatch (S3, RustFS, MinIO) or gcsGeneration (Google Cloud Storage). It says which create-only precondition the destination store enforces; it is not guessed from the endpoint" $j.name) -}}
 {{-   end -}}
 {{-   if eq $j.layout "locked-versions" -}}
-{{-     range $c := $.Values.networkPolicy.apiServer.cidrs | default list -}}
-{{-       if or (eq $c "0.0.0.0/0") (eq $c "::/0") -}}
-{{-         fail (printf "networkPolicy.apiServer.cidrs: %q opens the pod to every address, not to the API server: use the address from `kubectl get endpoints kubernetes` (the control plane, as the CNI sees it after translation)" $c) -}}
+{{-     $cidrs := list -}}
+{{-     range $c := $.Values.networkPolicy.apiServer.cidrs | default list -}}{{- $cidrs = append $cidrs (dict "where" "cidrs" "cidr" $c) -}}{{- end -}}
+{{-     range $t := $.Values.networkPolicy.apiServer.to | default list -}}
+{{-       if $t.ipBlock -}}{{- $cidrs = append $cidrs (dict "where" "to[].ipBlock.cidr" "cidr" ($t.ipBlock.cidr | default "")) -}}{{- end -}}
+{{-     end -}}
+{{-     range $x := $cidrs -}}
+{{-       if or (eq $x.cidr "0.0.0.0/0") (eq $x.cidr "::/0") -}}
+{{-         fail (printf "networkPolicy.apiServer.%s: %q opens the pod to every address, not to the API server: use the address from `kubectl get endpoints kubernetes` (the control plane, as the CNI sees it after translation)" $x.where $x.cidr) -}}
 {{-       end -}}
 {{-     end -}}
 {{-   end -}}
