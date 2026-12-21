@@ -181,6 +181,7 @@ spec:
       - fields: [__scope__]
       - fields: [__namespace__]
       - fields: [blueprint]
+      - fields: [blueprintNamespace]
     {{- /* The tenant namespace is asked only for a tenant-scoped notice. */}}
     displayingDependencies:
       - name: __namespace__
@@ -265,6 +266,11 @@ spec:
           title: Blueprint (optional)
           description: Empty means the notice is not tied to one service.
           maxLength: 253
+        blueprintNamespace:
+          type: string
+          title: Blueprint namespace (optional)
+          description: Only with a blueprint. Empty means any namespace.
+          maxLength: 63
     buttonConfig:
       primary:
         label: Save changes
@@ -278,7 +284,7 @@ spec:
           successMessage: Announcement updated
           {{- /* A merge-patch: an emptied blueprint is sent as null, which removes the field. */}}
           payloadToOverride:
-            - { name: spec, value: '${ .json | { severity, title, text, startsAt, endsAt, blueprint: (if (.blueprint // "") == "" then null else .blueprint end) } }' }
+            - { name: spec, value: '${ .json | { severity, title, text, startsAt, endsAt, blueprint: (if (.blueprint // "") == "" then null else .blueprint end), blueprintNamespace: (if (.blueprintNamespace // "") == "" then null else .blueprintNamespace end) } }' }
   widgetDataTemplate:
     - forPath: initialValues
       expression: '${ .values }'

@@ -21,6 +21,9 @@ Which blueprint, in this order:
      "Each instance also carries krateo.io/composition-definition-name ... identifying the one CompositionDefinition that
      owns it"). A blueprint is a CompositionDefinition (docs/blueprint-contract.md), so the CompositionDefinition's name IS
      the blueprint name, and the label gives it without a second read (a tenant cannot read CompositionDefinitions).
+     The label `krateo.io/composition-definition-namespace` next to it is the CompositionDefinition's namespace: a notice that sets
+     spec.blueprintNamespace shows only for a composition whose label equals it (a composition without the label does not match
+     such a notice). With the plain `blueprint` extra above, the match is on the name only.
   Every extra spliced into a path is validated first (group, composition name: DNS-1123 subdomain; namespace, version:
   DNS-1123 label; kind: identifier; plural: lower-case letters and digits). A value that does not validate makes the
   iterator yield nothing, so no call is made and the result is the home list; snowplow also escapes each spliced value as
@@ -85,8 +88,8 @@ spec:
         - 'Accept: application/json'
       filter: |
         {{- include "announcements.validate" . | nindent 8 }}
-        { cd: ((try .composition.metadata.labels["krateo.io/composition-definition-name"] catch "") | str) }
+        { cd: ((try .composition.metadata.labels["krateo.io/composition-definition-name"] catch "") | str), cdns: ((try .composition.metadata.labels["krateo.io/composition-definition-namespace"] catch "") | str) }
       continueOnError: true
       errorKey: compositionError
   filter: |
-    {{- include "announcements.finalFilter" (dict "derive" true "select" "(bp == \"\" or bp == $bp)" "max" .Values.maxItems "platform" .Values.platformNamespace) | nindent 4 }}
+    {{- include "announcements.finalFilter" (dict "derive" true "select" (include "announcements.matchBlueprint" .) "max" .Values.maxItems "platform" .Values.platformNamespace) | nindent 4 }}

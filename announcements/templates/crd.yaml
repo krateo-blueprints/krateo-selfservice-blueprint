@@ -75,6 +75,11 @@ spec:
                   maxLength: 253
                   pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                   description: The name of one blueprint. When set, the notice concerns that service only and is shown on its page, not on the home page.
+                blueprintNamespace:
+                  type: string
+                  maxLength: 63
+                  pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                  description: Optional, with blueprint (ignored without it). The namespace of the blueprint (its CompositionDefinition), for two blueprints that share a name. Absent means any namespace, so a notice that does not set it shows for every blueprint of that name.
                 titleKey:
                   type: string
                   maxLength: 128
