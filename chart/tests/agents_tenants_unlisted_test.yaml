@@ -62,10 +62,10 @@ tests:
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'llm-client|llm-gateway-key'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  coreAgents: false\n  specialistAgents: false\n  agentGateway: false\n'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'AUTOPILOT_API_BASE_URL|agentgateway-policies|voice-ui|KrateoVoiceUi'}
-  - it: only the Vcluster is rendered, so no key Secret document
+  - it: only the Vcluster and the kept key Secret are rendered, not the gateway's hash Secrets (one Secret for the life of the composition)
     template: templates/vcluster.yaml
     asserts:
-      - hasDocuments: {count: 1}
+      - hasDocuments: {count: 2}
   - it: no budget alert
     template: templates/llm-budget-alert.yaml
     asserts:
