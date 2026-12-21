@@ -43,6 +43,8 @@ defaults:
 #         storeRef: {kind: ClusterSecretStore, name: ""}   # required when enabled
 #         accessKeyIdRemoteKey: ""                       # required when enabled
 #         secretAccessKeyRemoteKey: ""                   # required when enabled
+#         accessKeyIdRemoteProperty: ""                  # optional: one field of the store entry (see README); unset = not rendered
+#         secretAccessKeyRemoteProperty: ""              # optional: same; both properties may name fields of ONE remote key
 #         refreshInterval: 1h
 #       egress:                                  # who the NetworkPolicy lets the pod reach (required, no default)
 #         cidrs: ["203.0.113.0/24"]              #   ip blocks, and/or

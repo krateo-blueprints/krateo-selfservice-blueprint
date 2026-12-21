@@ -29,7 +29,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-       end -}}
 {{-       if hasKey $es $def.name -}}
 {{-         if ne (index $es $def.name) $d -}}
-{{-           fail (printf "jobs[%s].%s.externalSecret: the Secret %q is declared twice with different definitions (another store, remote key, key name or refresh interval). One Secret has one ExternalSecret: make the two identical, or give the endpoints different Secret names" $j.name $side $def.name) -}}
+{{-           fail (printf "jobs[%s].%s.externalSecret: the Secret %q is declared twice with different definitions (another store, remote key or property, key name or refresh interval). One Secret has one ExternalSecret: make the two identical, or give the endpoints different Secret names" $j.name $side $def.name) -}}
 {{-         end -}}
 {{-       end -}}
 {{-       $_ := set $es $def.name $d -}}

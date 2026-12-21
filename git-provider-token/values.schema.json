@@ -14,7 +14,8 @@
       "additionalProperties": false,
       "properties": {
         "name": {"type": "string", "description": "Name of the ClusterSecretStore (Google Secret Manager provider) the private key is read through.", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253},
-        "remoteKey": {"type": "string", "description": "The Secret Manager secret that holds the App's PEM private key.", "minLength": 1}
+        "remoteKey": {"type": "string", "description": "The Secret Manager secret that holds the App's PEM private key.", "minLength": 1},
+        "remoteProperty": {"type": "string", "description": "Optional: the one field of the store entry (a JSON object) that holds the PEM private key. Empty reads the whole entry."}
       }
     },
     "github": {
