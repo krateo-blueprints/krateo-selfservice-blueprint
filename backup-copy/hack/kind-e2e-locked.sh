@@ -448,16 +448,45 @@ for i in $(seq 1 40); do
 done
 check "while the real run copies, the Lease names it and renewals change its record at least twice (versions seen: $(echo $RVS | wc -w | tr -d ' '))" "$HOLDER_OK/$([ "$(echo $RVS | wc -w | tr -d ' ')" -ge 3 ] && echo yes || echo no)" "1/yes"
 # The first run's process, found by its exact name in /proc of the (docker) node, is stopped for a while: it holds the lease and is inside
-# its copy (it renews nothing meanwhile, which is far shorter than the 40 s deadline).
+# its copy, and it renews nothing meanwhile. The lease is lost when a renewal is overdue by 40 s, so the whole stop window (from the STOP
+# to the CONT) has an explicit upper bound, STOP_MAX, well below that: the second pod must be Running within START_MAX seconds, then the
+# script holds for HOLD seconds, and if the window is longer than STOP_MAX the script resumes the process FIRST, prints what the cluster
+# says (describe, events, logs of both Jobs) and fails: the step proved nothing, and the reason is on the screen, not a puzzling later check.
+STOP_MAX=32 START_MAX=15 HOLD=12
 PID=$(docker exec "$NODE" sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = backup-copier ] && echo ${p#/proc/}; done')
 check "exactly one copier process runs on the node" "$(printf '%s\n' "$PID" | grep -c .)" 1
+stopdiag() {
+  echo "----- diagnostics: $1"
+  for x in pa pb; do
+    echo "--- kubectl describe job/bc-rec-$x"; k -n backup-copy-system describe "job/bc-rec-$x" 2>&1 | tail -40
+    echo "--- kubectl describe pods of bc-rec-$x"; k -n backup-copy-system describe pods -l "job-name=bc-rec-$x" 2>&1 | tail -60
+    echo "--- logs of bc-rec-$x"; k -n backup-copy-system logs "job/bc-rec-$x" --tail=40 2>&1 | cut -c1-400
+  done
+  echo "--- events"; k -n backup-copy-system get events --sort-by=.lastTimestamp 2>&1 | tail -40
+  echo "--- the Lease"; k -n backup-copy-system get lease backup-copy-rec -o yaml 2>&1 | head -30
+  echo "-----"
+}
+STOPPED_AT=$SECONDS
 docker exec "$NODE" kill -STOP $PID
-k -n backup-copy-system create job bc-rec-pb --from=cronjob/backup-copy-rec >/dev/null || fail "create the second job"
+k -n backup-copy-system create job bc-rec-pb --from=cronjob/backup-copy-rec >/dev/null || { docker exec "$NODE" kill -CONT $PID; fail "create the second job"; exit 1; }
 pbrunning() { [ "$(k -n backup-copy-system get pods -l job-name=bc-rec-pb -o jsonpath='{.items[0].status.phase}' 2>/dev/null)" = Running ]; }
-waitFor 90 pbrunning || fail "the second run never started"
-sleep 12   # the second run has read the lease, seen it unchanged, and is waiting
+until pbrunning; do
+  if [ $((SECONDS - STOPPED_AT)) -ge "$START_MAX" ]; then
+    docker exec "$NODE" kill -CONT $PID
+    stopdiag "the second pod was not Running $START_MAX s after the first run was stopped"
+    fail "NOT-EXERCISED: the second run did not start within $START_MAX s of the stop (bound STOP_MAX=$STOP_MAX s, renew deadline 40 s): this step proved nothing"; exit 1
+  fi
+  sleep 1
+done
+sleep "$HOLD"   # the second run has read the lease, seen it unchanged, and is waiting
 check "the lease still names the first run while it is held" "$(k -n backup-copy-system get lease backup-copy-rec -o jsonpath='{.spec.holderIdentity}')" bc-rec-pa
 docker exec "$NODE" kill -CONT $PID
+STOP_WINDOW=$((SECONDS - STOPPED_AT))
+if [ "$STOP_WINDOW" -gt "$STOP_MAX" ]; then
+  stopdiag "the first run was stopped for $STOP_WINDOW s (bound $STOP_MAX s, renew deadline 40 s)"
+  fail "NOT-EXERCISED: the stop window was $STOP_WINDOW s, above the bound of $STOP_MAX s: the first run may have lost its lease because of it, not because of the second Job"; exit 1
+fi
+pass "the first run was stopped for $STOP_WINDOW s (bound $STOP_MAX s, below the 40 s renew deadline)"
 jdone() { local st; st=$(k -n backup-copy-system get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
 waitFor 300 jdone bc-rec-pa; waitFor 300 jdone bc-rec-pb
 for x in pa pb; do

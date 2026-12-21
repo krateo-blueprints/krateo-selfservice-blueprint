@@ -1368,6 +1368,44 @@ func TestALeaseOfADeadRunIsTakenOverAndReleasedAtTheEnd(t *testing.T) {
 	}
 }
 
+// An index state that cannot be written fails the run, but the versions are already in its manifest: the next run finds them covered
+// (it copies nothing), writes the index from what the manifests recorded, and the index then lists every version with the order key
+// the manifest holds. This is the guarantee the "unrecorded index" comment of copyGroup states.
+func TestAnIndexThatCouldNotBeWrittenIsWrittenByTheNextRunFromWhatTheManifestsRecorded(t *testing.T) {
+	s := &memVersions{}
+	for i, id := range []string{"v1", "v2", "v3"} {
+		s.add("rec/a.bin", id, "content-"+id, t0.Add(time.Duration(i)*time.Second), comp)
+	}
+	d := newMem()
+	d.failPut = "/_index/"
+	r1 := lockedRun(t, s, d, "run-1", t0.Add(time.Hour))
+	if r1.Result != "failed" || r1.Copied != 3 {
+		t.Fatalf("a failed index write fails the run, the copies stand: %+v", r1)
+	}
+	if got := indexKeysOf(d, "a.bin"); len(got) != 0 {
+		t.Fatalf("no index state may exist yet: %v", got)
+	}
+	d.failPut = ""
+	r2 := lockedRun(t, s, d, "run-2", t0.Add(2*time.Hour))
+	if r2.Result != "ok" || r2.Copied != 0 || r2.Skipped != 3 {
+		t.Fatalf("the versions are covered, nothing is copied again: %+v", r2)
+	}
+	ks := indexKeysOf(d, "a.bin")
+	if len(ks) != 1 {
+		t.Fatalf("the next run must write state 1: %v", keysUnder(d, "_index/"))
+	}
+	doc, err := DecodeIndex(d.objs[ks[0]].data)
+	if err != nil || doc.N != 1 || len(doc.Versions) != 3 {
+		t.Fatalf("%v %+v", err, doc)
+	}
+	orders := orderOf(t, d, "a.bin")
+	for _, iv := range doc.Versions {
+		if orders[iv.SourceVersionID] != iv.Order || iv.Order == "" {
+			t.Errorf("%s: index order %q, manifest order %q", iv.SourceVersionID, iv.Order, orders[iv.SourceVersionID])
+		}
+	}
+}
+
 func TestARunThatLosesItsLeaseStopsAndIsNotOk(t *testing.T) {
 	src, dst := fixture(), newMem()
 	clock := t0

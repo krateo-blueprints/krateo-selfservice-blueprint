@@ -292,7 +292,7 @@ that exists is complete). `result` is `failed` with `reason` `source` (a list or
   ClusterRole is ever rendered.
 - **The NetworkPolicy** (one per job) allows no ingress and egress to cluster DNS and to the two endpoints on their ports (443, 80, or
   the port in the endpoint, or `egress.port`), and for a `locked-versions` job to the API server at `networkPolicy.apiServer` (`cidrs` and/or `to`,
-  `port` 443 by default; no default address, the chart refuses to render without it, and refuses `0.0.0.0/0` and `::/0` in `cidrs` and in `to[].ipBlock.cidr`). Take the address
+  `port` 443 by default; no default address, the chart refuses to render without it, and every CIDR of the chart, in `cidrs`, `to[].ipBlock.cidr` and `dnsCIDRs`, is parsed: a malformed one is refused, and so is any prefix length 0 in any spelling, such as `0.0.0.0/0`, `1.2.3.4/0`, `::/0` or `0::0/0`). Take the address
   and port from `kubectl get endpoints kubernetes`: on GKE (Calico and Dataplane V2) and most CNIs the policy sees the control plane after
   the Service is translated, not the Service's ClusterIP. The peers of each endpoint (`egress.cidrs` and/or `egress.to`) have no default and the
   chart refuses to render without them: an in-cluster store is a `namespaceSelector`/`podSelector`, a public one is the CIDRs its name

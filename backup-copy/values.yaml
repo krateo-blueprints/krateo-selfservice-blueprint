@@ -74,7 +74,8 @@ networkPolicy:
   # Where a locked-versions job reaches the API server (it holds a Lease while it runs). No default: cidrs and/or to, like an endpoint's
   # egress, and the port when it is not 443. Take both from `kubectl get endpoints kubernetes`: on GKE (Calico and Dataplane V2) and on
   # most CNIs the policy sees the control plane's own address and port after the Service is translated, not the Service's ClusterIP.
-  # 0.0.0.0/0 and ::/0 are refused.
+  # Every CIDR of this chart (here, dnsCIDRs and the endpoints' egress) is parsed: a malformed one is refused, and so is any prefix length
+  # 0 (0.0.0.0/0, ::/0, 1.2.3.4/0, 0::0/0 ...), which would open the pod to every address.
   apiServer:
     cidrs: []
     to: []
