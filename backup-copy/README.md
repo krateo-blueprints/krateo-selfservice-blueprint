@@ -3,7 +3,7 @@
 A write-once S3 to S3 copier. One CronJob per entry of `jobs` keeps a destination bucket that refuses overwrite and delete a
 faithful, restorable copy of a source bucket: layout `barman` for a barman-cloud backup set (WAL, and a base backup only when it is DONE,
 its `backup.info` last), layout `plain` for any prefix of write-once objects, layout `locked-versions` for every version of an Object Lock bucket (with a manifest per run and a `restore` subcommand that rebuilds a fresh locked bucket). It never overwrites, never deletes, verifies every object
-it writes by its SHA-256 and never lists the destination. Nothing is configured by default.
+it writes by its SHA-256 and never lists the destination. A restore reports in `legal_hold_from_union` every legal hold it keeps ON that the newest recorded state had released. Nothing is configured by default.
 
 Everything about it (guarantees, the result line, the checksum and why rclone is not used, credentials, network, Alerts, limits) is in
 [docs/backup-copy.md](../docs/backup-copy.md). The values and their placeholders are in `values.yaml`; `ci/jobs.yaml` is a complete example.

@@ -46,20 +46,23 @@ const RetentionMargin = 2 * time.Minute
 // Result is the one JSON line of a restore. lock_expired counts the versions written WITHOUT their lock because the retain-until had
 // passed (each is a WARN in the log): a restore with lock_expired above 0 is ok, and says so. result is "ok", "partial" (with
 // uncovered: skip, objects of the copy that no valid manifest lists were left out: skipped_keys names every one) or "failed".
-// already_present counts the versions a resumed restore found in the target, verified, and did not write again.
+// legal_hold_from_union counts the versions restored with a legal hold ON although the NEWEST recorded lock state says OFF: a hold is
+// applied when any recorded state says ON, so an older ON that was later released at the source is kept (each is a WARN in the log,
+// and the hold is released in the target by whoever may). already_present counts the versions a resumed restore found in the target, verified, and did not write again.
 type Result struct {
-	Event             string   `json:"event"`
-	Result            string   `json:"result"`
-	Reason            Reason   `json:"reason"`
-	Manifests         int      `json:"manifests"`
-	ManifestsInvalid  int      `json:"manifests_invalid"`
-	LockStatesIgnored int      `json:"lock_states_ignored"`
-	Restored          int      `json:"restored"`
-	AlreadyPresent    int      `json:"already_present"`
-	LockExpired       int      `json:"lock_expired"`
-	Skipped           int      `json:"skipped"`
-	SkippedKeys       []string `json:"skipped_keys,omitempty"`
-	Bytes             int64    `json:"bytes"`
+	Event              string   `json:"event"`
+	Result             string   `json:"result"`
+	Reason             Reason   `json:"reason"`
+	Manifests          int      `json:"manifests"`
+	ManifestsInvalid   int      `json:"manifests_invalid"`
+	LockStatesIgnored  int      `json:"lock_states_ignored"`
+	Restored           int      `json:"restored"`
+	AlreadyPresent     int      `json:"already_present"`
+	LockExpired        int      `json:"lock_expired"`
+	LegalHoldFromUnion int      `json:"legal_hold_from_union"`
+	Skipped            int      `json:"skipped"`
+	SkippedKeys        []string `json:"skipped_keys,omitempty"`
+	Bytes              int64    `json:"bytes"`
 }
 
 // What a restore does with an object of the copy that no valid manifest lists.
@@ -130,8 +133,10 @@ func (r *Restorer) Run(ctx context.Context) Result {
 
 type entry struct {
 	copier.ManifestVersion
-	started string // the start of the manifest that gave the lock state
-	dstKey  string
+	started    string // the start of the manifest that gave the lock state
+	latestN    int    // the highest lock state number seen (0: the entry's own)
+	latestHold string // the legal hold that state says
+	dstKey     string
 }
 
 type id struct{ key, ver string }
@@ -232,7 +237,7 @@ func (r *Restorer) plan(ctx context.Context, res *Result) ([]entry, error) {
 			k := id{v.Key, v.SourceVersionID}
 			prev, ok := merged[k]
 			if !ok {
-				merged[k] = &entry{ManifestVersion: v, started: m.Started}
+				merged[k] = &entry{ManifestVersion: v, started: m.Started, latestN: v.LockN, latestHold: v.LegalHold}
 				continue
 			}
 			if prev.SHA256 != v.SHA256 || prev.Size != v.Size || prev.CopyKey != v.CopyKey {
@@ -245,6 +250,9 @@ func (r *Restorer) plan(ctx context.Context, res *Result) ([]entry, error) {
 			}
 			// Every lock state a valid manifest lists counts, and a lock is never shortened by a restore: the retention is the LONGEST
 			// retain-until among them, a legal hold is applied when any of them says ON.
+			if v.LockN >= prev.latestN {
+				prev.latestN, prev.latestHold = v.LockN, v.LegalHold
+			}
 			mergeLock(&prev.ManifestVersion, v)
 		}
 	}
@@ -253,6 +261,10 @@ func (r *Restorer) plan(ctx context.Context, res *Result) ([]entry, error) {
 	}
 	byCopyKey := map[string]*entry{}
 	for _, e := range merged {
+		if e.LegalHold == "ON" && e.latestHold != "ON" {
+			res.LegalHoldFromUnion++
+			r.Log.Warn("a legal hold is restored ON although the newest recorded state says it is released: a hold from any recorded state is kept", "key", e.Key, "version", e.SourceVersionID)
+		}
 		byCopyKey[e.CopyKey] = e
 	}
 	// 2. The later lock states (_locks/<copy key>/<n>) are applied from the manifests that list them (above). The objects are only a

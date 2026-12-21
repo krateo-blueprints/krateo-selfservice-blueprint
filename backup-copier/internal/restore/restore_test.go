@@ -614,6 +614,9 @@ func TestRestoreNeverShortensARetentionAStaleHigherNumberedStateDoesNotWin(t *te
 	if got.Mode != "COMPLIANCE" || !got.Until.Equal(until.Add(48*time.Hour)) || got.LegalHold != "ON" {
 		t.Errorf("the longest retention and the union of holds: %+v", got)
 	}
+	if res := run(c, &memTarget{locked: true}); res.LegalHoldFromUnion != 1 {
+		t.Errorf("a hold kept from an older state is never silent: %+v", res)
+	}
 }
 
 func TestRestoreComparesLastModifiedAsTimesNotStrings(t *testing.T) {

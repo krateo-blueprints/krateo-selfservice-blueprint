@@ -21,6 +21,7 @@ const (
 	ManifestsDir    = "_manifests/"    // one write-once manifest per run that had something to say
 	LocksDir        = "_locks/"        // later lock states of a copied version, numbered from 2 (state 1 is the manifest's)
 	StateDir        = "_state/"        // one marker: this job has seen versions at its source
+	IndexDir        = "_index/"        // per source key: numbered write-once states listing every version recorded for it
 	CoversDir       = "_covers/"       // for a version recovered after its own manifest failed: the manifest that lists it now
 	MaxKeyBytes     = 1024             // the longest object key S3 accepts
 
@@ -43,19 +44,78 @@ type Manifest struct {
 	Started      string            `json:"started"`
 	SourcePrefix string            `json:"source_prefix"`
 	Versions     []ManifestVersion `json:"versions"`
-	// Peers are versions of the keys this manifest lists that EARLIER manifests recorded (they are not repeated in Versions): their
-	// order keys and times. A version copied late is placed among every recorded version of its key, including the ones that have
-	// expired at the source since, and this is where it finds them: the destination cannot be listed.
-	Peers     []ManifestPeer `json:"peers,omitempty"`
-	Integrity string         `json:"integrity"`
+	// Indexes lists the per-key index states (see IndexKey) this run wrote: an index state is trusted only when a valid manifest lists
+	// its key, number and SHA-256 here.
+	Indexes   []ManifestIndex `json:"indexes,omitempty"`
+	Integrity string          `json:"integrity"`
 }
 
-// ManifestPeer is a version recorded by an earlier manifest.
-type ManifestPeer struct {
-	Key             string `json:"key"`
+// ManifestIndex says which index state a run wrote and the SHA-256 of its body.
+type ManifestIndex struct {
+	Key    string `json:"key"` // the source key relative to the prefix
+	N      int    `json:"n"`
+	SHA256 string `json:"sha256"`
+}
+
+// IndexFormat is the "format" of every index state.
+const IndexFormat = "krateo.backup.index/v1"
+
+// IndexVersion is one recorded version of a key: its order key and time.
+type IndexVersion struct {
 	SourceVersionID string `json:"source_version_id"`
 	Order           string `json:"order"`
 	LastModified    string `json:"last_modified"`
+}
+
+// IndexDoc is the body of an _index/ state: EVERY version of one key that a valid manifest has recorded, including the ones the
+// source has expired since, with their order keys. A version copied late is placed among all of them. The destination cannot be
+// listed, so the copier finds the newest state of a key by name (IndexKey) and a state counts only when a valid manifest lists it.
+type IndexDoc struct {
+	Format    string         `json:"format"`
+	Key       string         `json:"key"`
+	N         int            `json:"n"`
+	Versions  []IndexVersion `json:"versions"`
+	Integrity string         `json:"integrity"`
+}
+
+// EncodeIndex returns the bytes of d with its Integrity set (the SHA-256 of the document written with Integrity empty).
+func EncodeIndex(d IndexDoc) ([]byte, error) {
+	d.Format, d.Integrity = IndexFormat, ""
+	plain, err := json.Marshal(d)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(plain)
+	d.Integrity = "sha256:" + hex.EncodeToString(sum[:])
+	return json.Marshal(d)
+}
+
+// DecodeIndex parses an index state and checks its format and integrity.
+func DecodeIndex(b []byte) (IndexDoc, error) {
+	var d IndexDoc
+	if err := json.Unmarshal(b, &d); err != nil {
+		return IndexDoc{}, err
+	}
+	if d.Format != IndexFormat {
+		return IndexDoc{}, fmt.Errorf("format %q, expected %q", d.Format, IndexFormat)
+	}
+	want := d.Integrity
+	re, err := EncodeIndex(d)
+	if err != nil {
+		return IndexDoc{}, err
+	}
+	var back IndexDoc
+	_ = json.Unmarshal(re, &back)
+	if want == "" || back.Integrity != want {
+		return IndexDoc{}, errors.New("integrity check failed: the index state is not the document that was written")
+	}
+	return d, nil
+}
+
+// IndexKey is the destination key (relative) of index state n (n >= 1) of a source key (relative to the source prefix).
+func IndexKey(relKey string, n int) string {
+	sum := sha256.Sum256([]byte(relKey))
+	return fmt.Sprintf("%s%s/%06d.json", IndexDir, hex.EncodeToString(sum[:]), n)
 }
 
 // ManifestVersion is one version. Key is relative to the source prefix ("" for the key that equals it), CopyKey to the destination
@@ -183,14 +243,26 @@ func ParseLockKey(k string) (copyKey string, n int, ok bool) {
 	return rest[:i], n, true
 }
 
+// MaxManifestParts is the most parts one run's manifest can have: part numbers are six digits wide, so they sort as names.
+const MaxManifestParts = 999999
+
+// ErrTooManyManifestParts is returned for a part number beyond MaxManifestParts.
+var ErrTooManyManifestParts = errors.New("a run's manifest cannot have more than 999999 parts")
+
 // ManifestPartKey is the key of part n (n >= 1) of a run's manifest: part 1 is the run's ManifestKey, later parts sort after it
-// ("json" < "p002" at the position after the dot).
-func ManifestPartKey(t time.Time, runID string, n int) string {
-	if n <= 1 {
-		return ManifestKey(t, runID)
+// ("json" < "p000002" at the position after the dot, and the fixed width keeps part 10 after part 9).
+func ManifestPartKey(t time.Time, runID string, n int) (string, error) {
+	if n > maxManifestParts {
+		return "", fmt.Errorf("part %d: %w", n, ErrTooManyManifestParts)
 	}
-	return strings.TrimSuffix(ManifestKey(t, runID), ".json") + fmt.Sprintf(".p%03d.json", n)
+	if n <= 1 {
+		return ManifestKey(t, runID), nil
+	}
+	return strings.TrimSuffix(ManifestKey(t, runID), ".json") + fmt.Sprintf(".p%06d.json", n), nil
 }
+
+// maxManifestParts is MaxManifestParts; a test lowers it.
+var maxManifestParts = MaxManifestParts
 
 // ManifestKey is the destination key (relative to the prefix) of the manifest of a run started at t.
 func ManifestKey(t time.Time, runID string) string {

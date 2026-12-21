@@ -103,7 +103,7 @@ func (m *memStore) Put(ctx context.Context, key string, r io.Reader, size int64,
 	defer m.mu.Unlock()
 	m.ops = append(m.ops, "put "+key)
 	m.puts[key]++
-	if strings.Contains(key, "/_manifests/") && ctx.Err() != nil {
+	if (strings.Contains(key, "/_manifests/") || strings.Contains(key, "/_index/")) && ctx.Err() != nil {
 		return ctx.Err() // a manifest written on a cancelled context is lost
 	}
 	if m.failPut != "" && strings.Contains(key, m.failPut) {
