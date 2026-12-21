@@ -1,0 +1,33 @@
+{{- /*
+announcements-blueprint: the notices for a BLUEPRINT's page (the portal's blueprints-page, route /blueprints/{namespace}/{name}).
+That page sends the extras `name` and `namespace`, the blueprint's own: the name and namespace of its CompositionDefinition. It sends
+nothing else (no apiVersion, no kind), which is why announcements-service, that reads `name`/`namespace` as a COMPOSITION's identity,
+cannot serve it.
+
+Returns what announcements-home returns (platform-wide and the caller's tenant's notices without a blueprint) plus the notices whose
+spec.blueprint equals `name`; a notice that also sets spec.blueprintNamespace shows only when it equals `namespace`. Same list, same
+per-item RBAC filter, same output shape, order and maxItems as announcements-home. It makes no read but the one list: `name` and
+`namespace` are only compared, never put in a path. A missing or invalid `name` gives the home list; an invalid `namespace` is taken as
+absent, so a notice that names a namespace is not shown.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: announcements-blueprint
+  namespace: {{ .Values.platformNamespace }}
+spec:
+  api:
+    - name: announcements
+      path: /apis/selfservice.krateo.io/v1alpha1/announcements
+      verb: GET
+      userAccessFilter:
+        verb: get
+        group: selfservice.krateo.io
+        resource: announcements
+        namespaceFrom: .metadata.namespace
+      filter: |
+        {{- include "announcements.stageFilter" . | nindent 8 }}
+      continueOnError: true
+      errorKey: announcementsError
+  filter: |
+    {{- include "announcements.finalFilter" (dict "page" true "select" (include "announcements.matchBlueprint" .) "max" .Values.maxItems "platform" .Values.platformNamespace) | nindent 4 }}

@@ -16,9 +16,10 @@ sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 helm template announcements "$work/chart" --namespace krateo-system > "$work/rendered.yaml"
 get() { yq "select(.kind == \"RESTAction\" and .metadata.name == \"$1\") | $2" "$work/rendered.yaml"; }
 home_stage=$(get announcements-home '.spec.api[0].filter');   home_final=$(get announcements-home '.spec.filter')
+blp_stage=$(get announcements-blueprint '.spec.api[0].filter'); blp_final=$(get announcements-blueprint '.spec.filter')
 svc_stage=$(get announcements-service '.spec.api[0].filter'); svc_final=$(get announcements-service '.spec.filter')
 derive_it=$(get announcements-service '.spec.api[2].dependsOn.iterator'); disc_it=$(get announcements-service '.spec.api[1].dependsOn.iterator')
-for v in "$home_stage" "$home_final" "$svc_stage" "$svc_final"; do
+for v in "$home_stage" "$home_final" "$svc_stage" "$svc_final" "$blp_stage" "$blp_final"; do
   [ -n "$v" ] && [ "$v" != null ] || { echo "FAIL: a filter did not render"; exit 1; }
 done
 
@@ -30,9 +31,10 @@ past=$(iso -7200); soon=$(iso 7200); farpast=$(iso -86400); justpast=$(iso -60);
 
 # item <name> <namespace> <severity> <startsAt> <endsAt> [blueprint] [withkeys]  -> a raw Announcement as the API returns it
 item() {
-  jq -nc --arg n "$1" --arg ns "$2" --arg sev "$3" --arg s "$4" --arg e "$5" --arg bp "${6:-}" --arg key "${7:-}" \
+  jq -nc --arg bpns "${8:-}" --arg n "$1" --arg ns "$2" --arg sev "$3" --arg s "$4" --arg e "$5" --arg bp "${6:-}" --arg key "${7:-}" \
     '{metadata:{name:$n,namespace:$ns,managedFields:[{x:1}]},spec:({severity:$sev,title:("T "+$n),text:("body "+$n),startsAt:$s,endsAt:$e}
       + (if $bp != "" then {blueprint:$bp} else {} end)
+      + (if $bpns != "" then {blueprintNamespace:$bpns} else {} end)
       + (if $key != "" then {titleKey:($key+".t"),titleParams:{a:"b"},textKey:($key+".x"),textParams:{c:"d"}} else {} end))}'
 }
 list() { jq -sc '{announcements:{items:.}}'; } # stdin: items
@@ -100,9 +102,9 @@ check "the list is cut at maxItems (50), after sorting" \
 disc_doc='{"resources":[{"kind":"Shop","name":"shops"},{"kind":"Shop","name":"shops/status"},{"kind":"Other","name":"others"}]}'
 disc_flt=$(get announcements-service '.spec.api[1].filter'); comp_flt=$(get announcements-service '.spec.api[2].filter')
 derive_run() { # <extras json> <composition cd label or empty> -> names (the chart's own stage filters over stand-in answers)
-  local ex="$1" cd="$2" disc comp
+  local ex="$1" cd="$2" cdns="${3:-}" disc comp
   disc=$(jq -c '{disc: .}' <<<"$disc_doc" | jq -c "$disc_flt")
-  comp=$(jq -nc --arg cd "$cd" 'if $cd == "" then {composition: {}} else {composition: {metadata: {labels: {"krateo.io/composition-definition-name": $cd}}}} end' | jq -c "$comp_flt")
+  comp=$(jq -nc --arg cd "$cd" --arg cdns "$cdns" 'if $cd == "" then {composition: {}} else {composition: {metadata: {labels: ({"krateo.io/composition-definition-name": $cd} + (if $cdns == "" then {} else {"krateo.io/composition-definition-namespace": $cdns} end))}}} end' | jq -c "$comp_flt")
   fixture | jq -c "$svc_stage" | jq -c --argjson ex "$ex" --argjson disc "$disc" --argjson comp "$comp" '({announcements: .} + $ex + {disc: $disc, composition: $comp})' | jq -c "$svc_final" | names
 }
 good='{"apiVersion":"composition.krateo.io/v1-0-0","kind":"Shop","name":"s1","namespace":"tenant-a"}'
@@ -129,4 +131,50 @@ check "iterators refuse non-string extras" "$(iter "$disc_it" '{"apiVersion":5,"
 check "a kind with no plural in discovery makes no call" "$(iter "$derive_it" "$(jq -c '. + {kind:"Nope"} + '"$dres" <<<"$good")")" '[]'
 check "the sub-resource entry (shops/status) is never taken as the plural" \
   "$(iter "$derive_it" "$(jq -c '. + {disc:{resources:[{kind:"Shop",name:"shops/status"}]}}' <<<"$good")")" '[]'
+
+# Blueprints that share a name: a notice that names a namespace shows only for that namespace, one that does not shows for the name anywhere.
+nsfix() {
+  {
+    item plat-info krateo-system info "$past" "$soon"
+    item shop-any krateo-system warning "$past" "$soon" shop
+    item shop-a krateo-system warning "$past" "$soon" shop "" team-a
+    item shop-b krateo-system warning "$past" "$soon" shop "" team-b
+    item other-a krateo-system error "$past" "$soon" other "" team-a
+  } | list
+}
+page() { # <extras json> -> names, through the blueprint-page action's own stage and final filter
+  nsfix | jq -c "$blp_stage" | jq -c --argjson ex "$1" '{announcements: .} + $ex' | jq -c "$blp_final" | names
+}
+check "page: same name in team-a, a notice for team-a and one for any namespace, not team-b's" \
+  "$(page '{"name":"shop","namespace":"team-a"}')" '["shop-a","shop-any","plat-info"]'
+check "page: same name in team-b" "$(page '{"name":"shop","namespace":"team-b"}')" '["shop-any","shop-b","plat-info"]'
+check "page: a blueprint of another namespace sees no notice of this name that names another namespace" \
+  "$(page '{"name":"shop","namespace":"team-c"}')" '["shop-any","plat-info"]'
+check "page: another blueprint's notices are not shown" "$(page '{"name":"shop","namespace":"team-a"}' | jq 'any(. == "other-a")')" false
+check "page: no namespace extra shows only the notices that name none" "$(page '{"name":"shop"}')" '["shop-any","plat-info"]'
+check "page: an invalid namespace is taken as absent" "$(page '{"name":"shop","namespace":"a/b"}')" '["shop-any","plat-info"]'
+for ex in '{}' '{"namespace":"team-a"}' '{"name":"a/b","namespace":"team-a"}' '{"name":"../x"}' '{"name":5}' '{"name":"UPPER"}'; do
+  check "page: a missing or invalid name ($ex) gives the home list" "$(page "$ex")" "$(nsfix | jq -c "$home_stage" | jq -c '{announcements: .}' | jq -c "$home_final" | names)"
+done
+check "page: same output as the service action for the same blueprint (shape, order)" \
+  "$(nsfix | jq -c "$blp_stage" | jq -c '{announcements: ., name: "shop", namespace: "team-a"}' | jq -c "$blp_final")" \
+  "$(nsfix | jq -c "$svc_stage" | jq -c '{announcements: ., blueprint: "shop"}' | jq -c "$svc_final" | jq -c '.items |= map(select(.name != "shop-b")) | .count = (.items | length)')"
+check "page: a notice that names a namespace carries no extra field" "$(page '{"name":"shop","namespace":"team-a"}' >/dev/null; nsfix | jq -c "$blp_stage" | jq -c '{announcements: ., name: "shop", namespace: "team-a"}' | jq -c "$blp_final" | jq -c '[.items[] | has("blueprintNamespace")] | any')" false
+check "page: the name is only compared, never spliced into a path" "$(get announcements-blueprint '.spec.api | length')/$(get announcements-blueprint '.spec.api[0].path')" "1//apis/selfservice.krateo.io/v1alpha1/announcements"
+
+# the same rule on the composition page: the composition's own namespace label
+check "derived: a composition of team-a gets team-a's notice and the any-namespace one" \
+  "$(nsfix | jq -c "$svc_stage" | jq -c --argjson ex "$good" '({announcements: .} + $ex + {disc: '"$(jq -c '{disc: .}' <<<"$disc_doc" | jq -c "$disc_flt" | jq -c .)"', composition: {cd: "shop", cdns: "team-a"}})' | jq -c "$svc_final" | names)" '["shop-a","shop-any","plat-info"]'
+nsderive() { # <cd> <cdns> -> names for the nsfix list
+  local disc comp
+  disc=$(jq -c '{disc: .}' <<<"$disc_doc" | jq -c "$disc_flt")
+  comp=$(jq -nc --arg cd "$1" --arg ns "$2" '{composition: {metadata: {labels: ({"krateo.io/composition-definition-name": $cd} + (if $ns == "" then {} else {"krateo.io/composition-definition-namespace": $ns} end))}}}' | jq -c "$comp_flt")
+  nsfix | jq -c "$svc_stage" | jq -c --argjson ex "$good" --argjson disc "$disc" --argjson comp "$comp" '({announcements: .} + $ex + {disc: $disc, composition: $comp})' | jq -c "$svc_final" | names
+}
+check "derived: a composition of team-a: its notice and the any-namespace one, not team-b's" "$(nsderive shop team-a)" '["shop-a","shop-any","plat-info"]'
+check "derived: a composition of team-b" "$(nsderive shop team-b)" '["shop-any","shop-b","plat-info"]'
+check "derived: a composition with no namespace label matches no notice that names a namespace" "$(nsderive shop '')" '["shop-any","plat-info"]'
+check "derived: the plain blueprint override matches on the name only" \
+  "$(nsfix | jq -c "$svc_stage" | jq -c '{announcements: ., blueprint: "shop"}' | jq -c "$svc_final" | names)" '["shop-a","shop-any","shop-b","plat-info"]'
+check "home: never shows a notice that has a blueprint, whatever its namespace" "$(nsfix | jq -c "$home_stage" | jq -c '{announcements: .}' | jq -c "$home_final" | names)" '["plat-info"]'
 exit $fail
