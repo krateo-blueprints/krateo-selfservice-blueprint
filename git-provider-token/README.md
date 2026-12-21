@@ -35,7 +35,7 @@ Why not a ClusterGenerator: ESO reads a generator's private key Secret from the 
 | `tokenSecretName` | Name of the token Secret (also the prefix of the other objects). |
 | `tokenStoreName` | Name of the ClusterSecretStore tenants read through. |
 
-Optional: `permissions` (only `administration: write` and `metadata: read` are accepted; both are the default), `tokenRefreshInterval` (default `50m`, keep it under an hour), `privateKeyRefreshInterval` (default `1h`). The render fails, naming the value, when a required one is missing. No value is secret material.
+Optional: `permissions` (accepted: `administration: write`, `metadata: read` (both the default), `repository_custom_properties: write`, and `organization_custom_properties: admin` only with `tenantStore.enabled: false`), `tenantStore.enabled` (default `true`; `false` renders no store, Role or RoleBinding, for a parent-only token that is never served to tenants), `tokenRefreshInterval` (default `50m`, keep it under an hour), `privateKeyRefreshInterval` (default `1h`). The render fails, naming the value, when a required one is missing. No value is secret material.
 
 ## Platform keys for selfservice-krateo
 

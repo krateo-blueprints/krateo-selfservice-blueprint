@@ -11,7 +11,9 @@
 # tokenStoreName: <name of the ClusterSecretStore this chart creates; tenants' ExternalSecrets read the token through it>
 #
 # Optional (defaults below):
-#   permissions            the installation token is narrowed to these; the schema allows only these two keys, at these levels
+#   permissions            the installation token is narrowed to these; the schema allows only administration, metadata,
+#                          repository_custom_properties (write) and organization_custom_properties (admin), at these levels
+#   tenantStore.enabled    serve the token to tenant namespaces (default true); false renders no store, no Role, no door
 #   tokenRefreshInterval   how often the token is re-minted; GitHub tokens last 60 minutes, so keep it under that
 #   privateKeyRefreshInterval  how often the private key is re-read from Secret Manager
 permissions:
@@ -19,3 +21,5 @@ permissions:
   metadata: read
 tokenRefreshInterval: 50m
 privateKeyRefreshInterval: 1h
+tenantStore:
+  enabled: true
