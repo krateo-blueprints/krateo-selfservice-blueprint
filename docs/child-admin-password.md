@@ -65,6 +65,22 @@ An earlier release seeded the password as a Secret inside the `Vcluster` spec's 
 
 Remove `childAdmin.password` from the composition first (a render that still finds it would adopt it again), then delete the host Secret `<instance>-admin-password` and let the next render run. With no Secret, no field and no live seed, the render produces the generator, External Secrets creates a new password, and the sync replaces the child's `admin-password` with it. The admin then signs in with the new password; hand it over as above. A Secret that was generated (not adopted) is rotated the same way, by deleting it: the ExternalSecret recreates it with a new value. Existing sessions are not ended by the change.
 
+## A mapped host Secret that a child pod uses
+
+An observation from vcluster 0.37.9 (read from its source and from CI runs on kind), not a guarantee of any vcluster version.
+
+A `sync.fromHost` mapping copies the host Secret into the child. If a pod in the child also references that Secret (`secretKeyRef`, `envFrom` or a volume), vcluster's own `sync.toHost` secrets syncer treats it as used and keeps a host copy of it too, so the same Secret is synced in two directions at once. Nothing in the vcluster configuration turns the second direction off for one mapped Secret.
+
+An update in place is safe: the host value reaches the child, and an edit made in the child is put back from the host. What was seen is a rare race when the host Secret is deleted and created again under a running pod that references it. The two syncers delete and re-create each other's copy several times a second, and now and then the child ends on the old value, or the Secret goes missing, until something touches it again. Measured on kind with a pod-referenced consumer: about 1 stale child copy in 190 delete-and-re-create cycles, no stale copy in 260 in-place updates. Restarting the vcluster pod just before the re-make made no difference (0 of 20, against 0 of 20 without a restart). The race could not be made to happen on demand, so it cannot be a must-fail test; `hack/kind-child-admin-password.sh` avoids it by stopping the consumer first and waiting until the child copy is gone.
+
+The rule for operators:
+
+- Update a mapped host Secret **in place** (`kubectl patch`, or `kubectl apply` of the same object).
+- Do not delete and re-create a host Secret that a child pod uses. If it has to be done, stop the consumer in the child first, wait until its pod is gone, delete the host Secret, wait until the child copy is gone, make the new one, and start the consumer.
+- The child admin's own password Secret is not pod-referenced (the child's authn reads it through the API), so rotating it by deletion, as above, does not meet this race. A Secret that something in the child does mount or reference does.
+
+The child's LLM client key (`llm-client-credential`, synced from the host Secret `<instance>-llm-client`) is such a Secret: the voice UI mounts it as a volume, and every kagent Agent pod reads it as the env var `OPENAI_API_KEY` through a `secretKeyRef`. Key rotation (`docs/llm-key-rotation.md`) updates the host Secret in place, which is the safe way. A consumer that reads it as an env var keeps the old value until its pod restarts; the kagent secret hash rolls the agent pods when the data changes, and the voice UI's mounted file follows by itself.
+
 ## Checks
 
 - `chart/tests/child_admin_password_*_test.yaml` (helm unittest): the generator and ExternalSecret, the sync mapping, no object but the host Secret carries the password (plain or base64), adoption from the composition and from the live `Vcluster`, an adopted Secret kept, fail closed.
