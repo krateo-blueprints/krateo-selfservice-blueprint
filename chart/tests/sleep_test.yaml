@@ -11,10 +11,12 @@ set:
   childAdmin.password: p
 tests:
   - it: renders no sleep block by default
+    documentSelector: {path: kind, value: Vcluster}
     asserts:
       - notExists:
           path: spec.sleep
   - it: passes the sleep tree through unchanged when set
+    documentSelector: {path: kind, value: Vcluster}
     set:
       childKrateo.sleep:
         auto:

@@ -17,6 +17,7 @@ tests:
       - failedTemplate:
           errorPattern: "must be >= 0.3.854"
   - it: renders at 0.3.854
+    documentSelector: {path: kind, value: Vcluster}
     template: templates/vcluster.yaml
     profile:
       childKrateo.installer.version: "0.3.854"
