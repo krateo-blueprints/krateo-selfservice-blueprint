@@ -45,7 +45,7 @@ type Client struct {
 	Duration  time.Duration // 0: Duration
 	Deadline  time.Duration // 0: RenewDeadline
 	Retry     time.Duration // 0: Retry
-	Timeout   time.Duration // one request; 0: the smaller of 10 s and half the renew deadline
+	Timeout   time.Duration // one request; 0: the smaller of 10 s and a quarter of the renew deadline
 }
 
 // InCluster builds a Client from the pod's service account.
@@ -119,7 +119,7 @@ func (c *Client) timeout() time.Duration {
 	if c.Timeout > 0 {
 		return c.Timeout
 	}
-	return min(10*time.Second, c.deadline()/2)
+	return min(10*time.Second, c.deadline()/4)
 }
 
 func (c *Client) retry() time.Duration {

@@ -429,12 +429,22 @@ check "the holder stopped renewing: after a full duration the run takes the leas
 check "the lease is released at the end" "$(k -n backup-copy-system get lease "$LEASE" -o jsonpath='{.spec.holderIdentity}')/" "/"
 
 step "8b. two Jobs: the second starts while the first is held inside its copy (paused by this script), then both go on"
-for i in $(seq 1 100); do SH "head -c 4194304 /dev/urandom > /tmp/big && rc cp /tmp/big src/recsrc/rec/big/$i" >/dev/null; done
-before=$(dstkeys | wc -l | tr -d ' ')
+for i in $(seq 1 200); do SH "head -c 4194304 /dev/urandom > /tmp/big && rc cp /tmp/big src/recsrc/rec/big/$i" >/dev/null; done
+before=$(dstkeys | grep -c "^locked/\(objects\|_index\)/")
 NODE="$NAME-control-plane"
 k -n backup-copy-system create job bc-rec-pa --from=cronjob/backup-copy-rec >/dev/null || fail "create the first job"
 holds() { [ "$(k -n backup-copy-system get lease backup-copy-rec -o jsonpath='{.spec.holderIdentity}' 2>/dev/null)" = bc-rec-pa ]; }
 waitFor 150 holds || fail "the first run never took the lease"
+# The real run's renewals: while it copies, the Lease names it and its record moves (acquire, then two renewals at least).
+RVS=""; HOLDER_OK=1
+for i in $(seq 1 40); do
+  rv=$(k -n backup-copy-system get lease backup-copy-rec -o jsonpath='{.metadata.resourceVersion}' 2>/dev/null)
+  [ "$(k -n backup-copy-system get lease backup-copy-rec -o jsonpath='{.spec.holderIdentity}' 2>/dev/null)" = bc-rec-pa ] || HOLDER_OK=0
+  case " $RVS " in *" $rv "*) ;; *) RVS="$RVS $rv";; esac
+  [ "$(echo $RVS | wc -w | tr -d ' ')" -ge 3 ] && break
+  sleep 1
+done
+check "while the real run copies, the Lease names it and renewals change its record at least twice (versions seen: $(echo $RVS | wc -w | tr -d ' '))" "$HOLDER_OK/$([ "$(echo $RVS | wc -w | tr -d ' ')" -ge 3 ] && echo yes || echo no)" "1/yes"
 # The first run's process, found by its exact name in /proc of the (docker) node, is stopped for a while: it holds the lease and is inside
 # its copy (it renews nothing meanwhile, which is far shorter than the 40 s deadline).
 PID=$(docker exec "$NODE" sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = backup-copier ] && echo ${p#/proc/}; done')
@@ -453,7 +463,10 @@ for x in pa pb; do
   grep '^{"event":"krateo.backup.copy"' "$S/$x.log" | tail -1 > "$S/$x.line" || true
   ev "$x: $(cat "$S/$x.line")"
 done
+PAEND=$(k -n backup-copy-system get pods -l job-name=bc-rec-pa -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.finishedAt}')
+PBSTART=$(k -n backup-copy-system get pods -l job-name=bc-rec-pb -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.startedAt}')
+if [ -n "$PAEND" ] && [ -n "$PBSTART" ] && [[ "$PBSTART" < "$PAEND" ]]; then pass "the two runs overlapped: the second started ($PBSTART) before the first finished ($PAEND)"; else fail "NOT-EXERCISED: the two runs did not overlap (second started '$PBSTART', first finished '$PAEND'): this step proved nothing"; fi
 check "exactly one run is ok and exactly one is concurrent" "$(printf '%s\n%s\n' "$(f pa result)/$(f pa reason)" "$(f pb result)/$(f pb reason)" | sort | tr '\n' ' ')" "failed/concurrent ok/none "
-check "the first run is the ok one: 100 copied" "$(f pa result)/$(f pa copied)" "ok/100"
+check "the first run is the ok one: 200 copied" "$(f pa result)/$(f pa copied)" "ok/200"
 check "the refused run copied nothing" "$(f pb copied)" 0
-check "the destination grew by 100 version objects, a manifest and 100 index states, once" "$(( $(dstkeys | wc -l | tr -d ' ') - before ))" 201
+check "the destination grew by 200 version objects and 200 index states, once (manifest parts: the run may checkpoint)" "$(( $(dstkeys | grep -c "^locked/\(objects\|_index\)/") - before ))" 400

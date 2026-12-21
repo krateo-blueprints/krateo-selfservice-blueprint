@@ -1402,4 +1402,25 @@ func TestARunThatLosesItsLeaseStopsAndIsNotOk(t *testing.T) {
 	if listed != r.Copied {
 		t.Fatalf("the final part still records what was copied (%d): %d listed", r.Copied, listed)
 	}
+	// The next run indexes the versions whose index state the lost run skipped, with the order keys the manifest recorded.
+	dst.onPutCtx = nil
+	if r2 := lockedRun(t, src, dst, "run-2", t0.Add(time.Hour)); r2.Result != "ok" {
+		t.Fatalf("%+v", r2)
+	}
+	for _, key := range []string{"a.bin", "dir/b.bin", "gone.bin"} {
+		orders := orderOf(t, dst, key)
+		ks := indexKeysOf(dst, key)
+		if len(ks) == 0 {
+			t.Fatalf("no index state for %s after the next run: %v", key, keysUnder(dst, "_index/"))
+		}
+		doc, err := DecodeIndex(dst.objs[ks[len(ks)-1]].data)
+		if err != nil || len(doc.Versions) != len(orders) {
+			t.Fatalf("%s: the index must list its %d versions: %v %+v", key, len(orders), err, doc)
+		}
+		for _, iv := range doc.Versions {
+			if orders[iv.SourceVersionID] != iv.Order {
+				t.Errorf("%s %s: index order %q, manifest order %q", key, iv.SourceVersionID, iv.Order, orders[iv.SourceVersionID])
+			}
+		}
+	}
 }
