@@ -37,6 +37,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: example.test
+        os-interface: internal
+        underlay-mtu: "1460"
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: cmp-tag-properties, namespace: krateo-system}
@@ -90,6 +92,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: example.test
+        os-interface: internal
+        underlay-mtu: "1460"
 tests:
   - it: renders no tag-properties object
     asserts:
@@ -140,6 +144,8 @@ kubernetesProvider:
       metadata: {name: selfservice-platform, namespace: krateo-system}
       data:
         ingress-domain: example.test
+        os-interface: internal
+        underlay-mtu: "1460"
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: cmp-tag-properties, namespace: krateo-system}

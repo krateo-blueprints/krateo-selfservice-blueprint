@@ -9,6 +9,7 @@ release:
   name: acme
   namespace: tenant-acme
 set:
+  childKrateo.agents.parentBrokerNamespace: standalone-broker
   instanceName: acme
   childAdmin.username: a
   childAdmin.password: not-a-credential
@@ -16,6 +17,23 @@ set:
   childKrateo.ingress.clusterIssuer: issuer
 profile:
   childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+  objects:
+    # A standalone install reads the platform keys from its broker namespace (no ConfigMap in krateo-system, so it is no platform).
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: standalone-broker}
+      data: {os-interface: internal, underlay-mtu: "1460"}
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: placeholder-ns}
 tests:
   - it: installs ESO from the installer's source as the release external-secrets in krateo-system, with no values
     documentSelector: {path: kind, value: Vcluster}

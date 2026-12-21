@@ -790,6 +790,10 @@ openstack:
 {{-       $ssoValues = printf "%s    networksNamespace: %s\n" $ssoValues ($netNs | quote) -}}
 {{-     end -}}
 {{-   end -}}
+{{/*  Two infrastructure-dependent settings (the last keys of the `openstack:` map) of the federation chart, platform-wide (tenants must not set them) and required with no
+      default: see the helpers osInterface and underlayMTU. Passed as openstack.osInterface and openstack.underlayMTU. A federation
+      chart that does not read osInterface yet (up to 0.1.27) ignores it; underlayMTU it already reads. */}}
+{{-   $ssoValues = printf "%s  osInterface: %s\n  underlayMTU: %s\n" $ssoValues (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
 {{/*  keystone.backchannelLogout.enabled: OIDC Back-Channel Logout, so signing out of the platform ends the user's Horizon and
       Keystone sessions (child-sso-federation >= 0.1.25). Passed only when true, so a child that leaves it off keeps
       byte-identical release values. It is a top-level key of the federation chart, not under `openstack:`. */}}

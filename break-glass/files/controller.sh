@@ -2,7 +2,8 @@
 # Break-glass controller: a reconcile loop over LIVE reads (kubectl talks to the API server on every call, never to an informer
 # cache), like trial-reaper. For each Grant:
 #   (none)    stamp phase Requested
-#   Approved  activate: approvedAt = now, expiresAt = now + spec.duration, phase Active
+#   Approved  activate: ensure the binding FIRST, then approvedAt = now, expiresAt = now + spec.duration, phase Active (Active means usable;
+#             a failed create leaves the grant Approved, a binding made before a failed status write is kept and found next pass)
 #   Active    before expiresAt: ensure ONE binding exists, named pam-<grant>-<uid>, whose only subject is the Group
 #             <GROUP_PREFIX><grant>:<uid> (<uid> = the live Grant's metadata.uid, so a re-created Grant of the same name is a new group);
 #             at or after expiresAt: delete the binding and the gateway's Secret pam-<grant>, then phase Expired
@@ -155,7 +156,7 @@ patch_status() { # patch_status <grant> <resourceVersion> <status json>: a failu
 }
 
 reconcile() {
-  local g="$1" live phase uid rv scope sc dur d exp
+  local g="$1" live phase uid rv scope sc dur d exp t
   local rerr; rerr=$(mktemp) || { log "ERROR grant $g: mktemp failed"; PH_ERR=$((PH_ERR+1)); return 0; }
   if ! live=$(kubectl get "$G" "$g" -o json 2>"$rerr"); then   # live read
     if grep -q NotFound "$rerr"; then note "$g" "gone since the list"; else log "ERROR grant $g: live read failed: $(head -c 200 "$rerr")"; PH_ERR=$((PH_ERR+1)); fi
@@ -171,8 +172,12 @@ reconcile() {
     Approved)
       [ -n "$sc" ] || { log "ERROR grant $g: scope $scope is not declared"; return 0; }
       dur=$(jq -r '.spec.duration // "1h"' <<<"$live"); d=$(secs "$dur") || { log "ERROR grant $g: bad duration $dur"; return 0; }
-      exp=$(( $(now) + d ))
-      patch_status "$g" "$rv" "$(jq -nc --arg a "$(iso "$(now)")" --arg e "$(iso "$exp")" '{phase:"Active",approvedAt:$a,expiresAt:$e}')" \
+      # Active means usable: the binding first, the phase only once it exists. A failed create leaves the grant Approved (the next pass
+      # retries); a failed status write leaves the binding, which the next pass finds and keeps (ensure_binding is idempotent), and the
+      # expiry is computed here, after the binding, at activation, so retries never extend the maximum duration.
+      ensure_binding "$g" "$uid" "$sc" || { log "ERROR grant $g: binding not created, grant stays Approved, retrying next pass"; PH_ERR=$((PH_ERR+1)); return 0; }
+      t=$(now); exp=$(( t + d ))
+      patch_status "$g" "$rv" "$(jq -nc --arg a "$(iso "$t")" --arg e "$(iso "$exp")" '{phase:"Active",approvedAt:$a,expiresAt:$e}')" \
         && log "grant $g: Active until $(iso "$exp") (approved by $(jq -r '.status.approvedBy' <<<"$live"))" ;;
     Active)
       exp=$(toepoch "$rawexp"); pexp="${exp:-unparsed}"
