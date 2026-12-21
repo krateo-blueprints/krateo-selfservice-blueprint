@@ -67,6 +67,8 @@ PY
 }
 stub() { # stub <docs file> <install|upgrade>: Helm applies the documents the way the composition's release does
   mkdir -p "$work/stub/templates"; printf 'apiVersion: v2\nname: stub\nversion: 0.0.1\n' > "$work/stub/Chart.yaml"; cp "$1" "$work/stub/templates/key.yaml"
+  # an anchor object, so a render with no key document at all still leaves a release that deletes what it no longer carries
+  printf -- '---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: keyobjs-anchor}\n' >> "$work/stub/templates/key.yaml"
   H upgrade --install keyobjs "$work/stub" -n "$ns" >/dev/null
 }
 echo "STEP 1: agents ON, first install: one host Secret with a generated key, and the gateway's hash Secret"
