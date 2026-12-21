@@ -238,7 +238,7 @@ K delete secret "$hostsecret" -n "$ns" --ignore-not-found >/dev/null
 K apply -f "$work/gen-objects.yaml" >/dev/null
 poll 60 host_exists || die "no host secret"
 cur="$(host_hash)"; poll 60 child_is "$cur" || echo "EXP warmup: child did not follow"
-vclog() { K -n "$ns" logs "$name-0" --since-time="$1" 2>&1 | grep -c "$2"; }
+vclog() { K -n "$ns" logs "$name-0" --since-time="$1" 2>&1 | grep -c "$2" || true; }
 stress() { # stress <mode> <cycles>: per cycle the end state (fresh, stale or absent), the seconds to converge and the delete lines
   local mode=$1 n=$2 i ok=0 bad=0 new t0 t1 st dv dh iso0
   for i in $(seq 1 "$n"); do
