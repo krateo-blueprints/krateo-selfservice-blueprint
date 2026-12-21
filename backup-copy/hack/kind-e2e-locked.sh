@@ -410,14 +410,28 @@ ev "$(cat "$S/resumed.line")"
 check "resume into the same target: nothing written again, 6 already present and verified" "$(f resumed result)/$(f resumed restored)/$(f resumed already_present)" "partial/0/6"
 check "the target still holds exactly 6 versions" "$(RC ls -r --versions --json dst/restored2 2>/dev/null | jq '[.items[] | select(.is_delete_marker // false | not)] | length')" 6
 
-step "8. two Jobs, the second started while the first holds the lease: exactly one runs, the other ends concurrent and writes nothing"
+step "8. the lease: a live holder refuses a run, a dead one is taken over after a full duration"
+LEASE=backup-copy-rec
+lpatch() { k -n backup-copy-system patch lease "$LEASE" --type merge -p "$1" >/dev/null; }
+renewnow() { lpatch "{\"spec\":{\"holderIdentity\":\"someone-else\",\"leaseDurationSeconds\":60,\"renewTime\":\"$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)\"}}"; }
+renewnow
+( while :; do sleep 2; renewnow 2>/dev/null; done ) & RENEWER=$!
+before=$(dstkeys | wc -l | tr -d ' ')
+runjob h1 || { fail "run job h1"; exit 1; }
+ev "$(cat "$S/h1.line")"
+check "a live holder: the run ends failed, reason concurrent, 0 copied" "$(f h1 result)/$(f h1 reason)/$(f h1 copied)" "failed/concurrent/0"
+check "the refused run wrote nothing" "$(dstkeys | wc -l | tr -d ' ')" "$before"
+check "the log names the holder" "$(grep -c 'someone-else' "$S/h1.log")" 1
+kill "$RENEWER" 2>/dev/null; wait "$RENEWER" 2>/dev/null
+runjob h2 || { fail "run job h2"; exit 1; }
+ev "$(cat "$S/h2.line")"
+check "the holder stopped renewing: after a full duration the run takes the lease over and is ok" "$(f h2 result)/$(f h2 reason)" "ok/none"
+check "the lease is released at the end" "$(k -n backup-copy-system get lease "$LEASE" -o jsonpath='{.spec.holderIdentity}')/" "/"
+
+step "8b. two Jobs at once: never two writers (the second ends concurrent, or runs after the first and copies nothing)"
 for i in $(seq 1 100); do SH "head -c 4194304 /dev/urandom > /tmp/big && rc cp /tmp/big src/recsrc/rec/big/$i" >/dev/null; done
 before=$(dstkeys | wc -l | tr -d ' ')
-k -n backup-copy-system create job bc-rec-pa --from=cronjob/backup-copy-rec >/dev/null || fail "create the first job"
-# the second Job starts while the first is certainly running: once the Lease names the first
-holds() { [ "$(k -n backup-copy-system get lease backup-copy-rec -o jsonpath='{.spec.holderIdentity}' 2>/dev/null)" = bc-rec-pa ]; }
-waitFor 150 holds || fail "the first run never took the lease"
-k -n backup-copy-system create job bc-rec-pb --from=cronjob/backup-copy-rec >/dev/null || fail "create the second job"
+k -n backup-copy-system create job bc-rec-pa --from=cronjob/backup-copy-rec >/dev/null && k -n backup-copy-system create job bc-rec-pb --from=cronjob/backup-copy-rec >/dev/null || fail "create the two jobs"
 jdone() { local st; st=$(k -n backup-copy-system get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
 waitFor 300 jdone bc-rec-pa; waitFor 300 jdone bc-rec-pb
 for x in pa pb; do
@@ -425,9 +439,6 @@ for x in pa pb; do
   grep '^{"event":"krateo.backup.copy"' "$S/$x.log" | tail -1 > "$S/$x.line" || true
   ev "$x: $(cat "$S/$x.line")"
 done
-check "exactly one run is ok and exactly one is concurrent" "$(printf '%s\n%s\n' "$(f pa result)/$(f pa reason)" "$(f pb result)/$(f pb reason)" | sort | tr '\n' ' ')" "failed/concurrent ok/none "
-if [ "$(f pa result)" = ok ]; then WINNER=pa LOSER=pb; else WINNER=pb LOSER=pa; fi
-check "the refused run copied nothing" "$(f $LOSER copied)" 0
-check "the other run copied the 100 new versions" "$(f $WINNER copied)" 100
+check "each run is ok, or concurrent with nothing copied" "$(for x in pa pb; do { [ "$(f $x result)" = ok ] || { [ "$(f $x reason)" = concurrent ] && [ "$(f $x copied)" = 0 ]; }; } && echo good || echo bad; done | tr '\n' ' ')" "good good "
+check "the 100 new versions were copied exactly once, by one run" "$(( $(f pa copied) + $(f pb copied) ))" 100
 check "the destination grew by 100 version objects, a manifest and 100 index states, once" "$(( $(dstkeys | wc -l | tr -d ' ') - before ))" 201
-check "the lease is released: a run right after is ok" "$(runjob r9 >/dev/null; f r9 result)" ok
