@@ -237,7 +237,7 @@ spec:
     installer:
       name: installer
       repo: oci://ghcr.io/krateo-platformops/charts
-      version: 0.3.927
+      version: 0.3.937
     keycloak:
       installerSource:
         clusterName: keycloak-db
@@ -286,7 +286,7 @@ spec:
       chart:
         name: child-sso-federation
         repo: oci://ghcr.io/krateo-blueprints/charts
-        version: 0.1.27
+        version: 0.2.0
       identityChart:
         name: child-sso-identity
         repo: oci://ghcr.io/krateo-blueprints/charts

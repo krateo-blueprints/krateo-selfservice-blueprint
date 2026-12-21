@@ -1,0 +1,2 @@
+### Changed
+- **Children follow child installer 0.3.937.** `childKrateo.installer.version` in the platform profile moves from 0.3.927 to 0.3.937, the tag that declares the keys the chart now writes (`openstack.osInterface` and `openstack.underlayMTU` through child-sso-federation, the collector's `tolerations`). Rolling this selfservice upgrades every existing child's installer through the composition update, so each child's control plane restarts once.
