@@ -24,7 +24,7 @@ tests:
     asserts:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "conversation|reply|restDefinitions"
+          pattern: "conversation: |reply: |restDefinitions"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "zendesk-verify|ZendeskRequestConversation"
@@ -42,7 +42,7 @@ tests:
           pattern: 'oauthClientId: "krateo-acme-public"\n      conversation: true\n  service-desk-page:'
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "reply"
+          pattern: "reply: "
 
   - it: both kinds, next to the queue field when the platform sets one, rights through the organisation
     set:
@@ -71,7 +71,7 @@ tests:
     asserts:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "(?i)zendesk|conversation|reply"
+          pattern: "(?i)zendesk-kog|conversation: |reply: "
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "zendesk-verify"
@@ -134,7 +134,7 @@ tests:
           pattern: 'oauthClientId: "krateo-acme-public"\n      history: true\n  service-desk-page:'
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "conversation|reply"
+          pattern: "conversation: |reply: "
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: "zendesk-verify|zendeskrequesthistor"
@@ -149,7 +149,7 @@ tests:
           pattern: "conversation: true"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "history"
+          pattern: "history: "
 
   - it: "all three kinds, next to the queue field, in a fixed order"
     set:
@@ -193,7 +193,7 @@ tests:
           pattern: "name: zendesk-verify-4242"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          pattern: "history|histories"
+          pattern: "history: |history:\\n"
 
   - it: "the Job with history on reads the history kind read-only and holds no Secret"
     set:
@@ -238,19 +238,14 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: 'history:\n        enabled: true'
 
-  - it: "control: history off with the low installer version still renders, with no history key"
+  - it: "control: history off with the low installer is still refused, by the requiresKinds floor and not the history floor"
     set:
       childKrateo.serviceDesk.conversation: true
     profile:
       childKrateo.installer.version: "0.3.855"
-    documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "conversation: true"
-      - notMatchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "history: true|history:\\n        enabled"
+      - failedTemplate:
+          errorPattern: "childKrateo.serviceDesk needs childKrateo.installer.version >= 0.3.921"
 
   - it: "history on with the desk off and the low installer version is ignored, not refused (same as conversation)"
     set:
@@ -273,13 +268,11 @@ tests:
       - failedTemplate:
           errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= 0.3.875 .* It is 0.3.874"
 
-  - it: "boundary: the floor itself is accepted"
+  - it: "boundary: the history floor itself passes the history check and meets the requiresKinds floor"
     set:
       childKrateo.serviceDesk.history: true
     profile:
       childKrateo.installer.version: "0.3.875"
-    documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: 'history:\n        enabled: true'
+      - failedTemplate:
+          errorPattern: "childKrateo.serviceDesk needs childKrateo.installer.version >= 0.3.921 .* It is 0.3.875"

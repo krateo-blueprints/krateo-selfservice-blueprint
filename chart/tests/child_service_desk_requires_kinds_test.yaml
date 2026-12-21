@@ -1,0 +1,51 @@
+# The service desk's zendesk-organisations component is withheld by the child installer until the three zendesk-kog request kinds
+# exist (components[].requiresKinds, installer 0.3.921 and later). Below that installer the render is refused: dropping the guard
+# would let the organisation render before its kinds exist.
+suite: child service desk requiresKinds
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.serviceDesk.enabled: true
+  childKrateo.serviceDesk.oauthClientId: krateo-acme-public
+tests:
+  - it: "the floor itself renders the guard with exactly the three kinds, in this order"
+    profile:
+      childKrateo.installer.version: "0.3.921"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '  - name: zendesk-organisations\n    requiresKinds:\n    - zendeskrequestconversations\.zendesk\.ogen\.krateo\.io\n    - zendeskrequestreplies\.zendesk\.ogen\.krateo\.io\n    - zendeskrequesthistories\.zendesk\.ogen\.krateo\.io\n(  - |features:)'
+
+  - it: "above the floor renders the guard"
+    profile:
+      childKrateo.installer.version: "0.9.0"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'requiresKinds:\n    - zendeskrequestconversations'
+
+  - it: "just below the floor is refused and names the floor"
+    profile:
+      childKrateo.installer.version: "0.3.920"
+    asserts:
+      - failedTemplate:
+          errorPattern: "childKrateo.serviceDesk needs childKrateo.installer.version >= 0.3.921 .* It is 0.3.920"
+
+  - it: "the desk off renders no guard, whatever the installer"
+    set:
+      childKrateo.serviceDesk.enabled: false
+    profile:
+      childKrateo.installer.version: "0.3.921"
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "requiresKinds"

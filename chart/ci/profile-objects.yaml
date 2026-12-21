@@ -286,7 +286,7 @@ spec:
     installer:
       name: installer
       repo: oci://ghcr.io/krateo-platformops/charts
-      version: 0.3.902
+      version: 0.3.921
     keycloak:
       installerSource:
         clusterName: keycloak-db
