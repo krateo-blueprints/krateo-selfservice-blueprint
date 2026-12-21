@@ -80,6 +80,8 @@ With `s3Reader.externalSecret.enabled`, the chart renders an ExternalSecret in t
 `s3Reader.secretName` from two remote keys in the store you name (`store.kind`, `store.name`, `remoteKeys`). Without it, create that
 Secret in the scratch namespace yourself, with the two keys named by `accessKeyIdKey` and `secretAccessKeyKey`.
 
+Some secret managers store each secret as a JSON object. Without a property the whole object is read, so a credential that is one field of such an object needs `s3Reader.externalSecret.remoteProperties.accessKeyId` / `.secretAccessKey` (a `remoteRef.property`). With External Secrets 2.14.0 and the `ovh` provider the property is a gjson path, so a `.` or other path character in a field name has a special meaning (hyphens are fine: `access-key-id`); a property that does not exist makes the sync fail; with no property the provider returns the whole object as JSON. Other providers differ: check yours. Unset, no `property` is rendered. Both may name fields of the same remote key.
+
 The Secret is read by the plugin's sidecar in the copy's pod, never by the job: the job's ServiceAccount has no right on Secrets. For the
 optional live comparison, the connection Secret (keys `host`, `port`, `dbname`, `user`, `password`, the names of a CloudNativePG
 application Secret) lives in the release namespace and reaches the job as environment through the kubelet. Use a role that can only

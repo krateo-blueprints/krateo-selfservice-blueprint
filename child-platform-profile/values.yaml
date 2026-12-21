@@ -335,7 +335,8 @@ childKrateo:
     # blueprint-onboarding-page, git-provider-token) and core-provider and core-provider-crds 2.13.175 -> 2.13.177, so each existing child's
     # composition controllers also roll once, on top of the one control-plane restart.
     #
-    # Bumped 0.3.927 -> 0.3.937 (the parent installer tag, which children follow; published). Schema comparison: docs/log.md.
+    # Bumped 0.3.927 -> 0.3.937 (the parent installer tag, which children follow; published). The 0.3.937 values.schema.json is a strict
+    # superset of 0.3.927's: 19 nodes added, none removed, retyped or newly required.
     # Bumped 0.3.902 -> 0.3.927 (the parent installer tag, which children follow; it runs on the parent). Two reasons. The service
     # desk's zendesk-organisations entry is withheld until the three zendesk-kog request kinds exist, which needs components[].requiresKinds,
     # read from 0.3.921 (templates/vcluster.yaml refuses a desk-on render below that version). And github-provider-kog 0.25.0 and later is
