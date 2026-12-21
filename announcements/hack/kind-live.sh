@@ -92,7 +92,7 @@ Y
 done
 K apply -f "$work/chart.yaml" >/dev/null
 K apply -f "$work/all.yaml" >/dev/null
-check "the chart's RESTActions are accepted (two public, three for the admin page)" "$(K get restactions -n "$P" -o name | sort | tr '\n' ' ')" "restaction.templates.krateo.io/announcements-admin-edit restaction.templates.krateo.io/announcements-admin-form restaction.templates.krateo.io/announcements-admin-list restaction.templates.krateo.io/announcements-home restaction.templates.krateo.io/announcements-service "
+check "the chart's RESTActions are accepted (three public, three for the admin page)" "$(K get restactions -n "$P" -o name | sort | tr '\n' ' ')" "restaction.templates.krateo.io/announcements-admin-edit restaction.templates.krateo.io/announcements-admin-form restaction.templates.krateo.io/announcements-admin-list restaction.templates.krateo.io/announcements-blueprint restaction.templates.krateo.io/announcements-home restaction.templates.krateo.io/announcements-service "
 check "the admin page's widgets are accepted" "$(K get flexes,pageheaders,buttons,tables,forms -n "$P" -o name | sort | tr '\n' ' ')" "button.widgets.templates.krateo.io/announcements-new flex.widgets.templates.krateo.io/page-announcements form.widgets.templates.krateo.io/announcements-create-form form.widgets.templates.krateo.io/announcements-edit-form pageheader.widgets.templates.krateo.io/announcements-header table.widgets.templates.krateo.io/announcements-table "
 K wait --for=condition=Established crd/announcements.selfservice.krateo.io --timeout=60s >/dev/null
 check "no RoleBinding or ClusterRoleBinding names a tenant group or a tenant" \
@@ -193,8 +193,8 @@ check "alice cannot list across namespaces"       "$(can alice list announcement
 check "bob lists his own namespace, and not tenant-a" "$(lsnames bob tenant-b)|$(can bob list announcements -n tenant-a)" "b-1|no"
 check "carol (signed in, no tenant) lists the platform namespace" "$(lsnames carol $P)" "plat-1,plat-expired,plat-future,plat-svc"
 check "carol cannot list any tenant namespace"    "$(can carol list announcements -n tenant-a)/$(can carol list announcements -n tenant-b)" no/no
-check "a signed-in user can get the two RESTActions in the platform namespace" \
-  "$(can carol get restactions.templates.krateo.io/announcements-home -n $P)/$(can carol get restactions.templates.krateo.io/announcements-service -n $P)" yes/yes
+check "a signed-in user can get the three RESTActions in the platform namespace" \
+  "$(can carol get restactions.templates.krateo.io/announcements-home -n $P)/$(can carol get restactions.templates.krateo.io/announcements-service -n $P)/$(can carol get restactions.templates.krateo.io/announcements-blueprint -n $P)" yes/yes/yes
 check "a signed-in user cannot get another RESTAction there" "$(can carol get restactions.templates.krateo.io/other -n $P)" no
 
 echo "== 3. who may write"
@@ -238,6 +238,23 @@ check "home for carol: platform only" "$(home carol)" "plat-1"
 check "home for root: platform and every tenant's, active only, no service-scoped" "$(home root)" "b-1,a-1,plat-1"
 check "service page 'shop' for alice: her own and the platform's service items beside the wide ones" "$(home alice shop)" "a-svc,plat-svc,a-1,plat-1"
 check "service page 'shop' for bob: not alice's service notice" "$(home bob shop)" "b-1,plat-svc,plat-1"
+
+echo "== 4a. the blueprint page: two blueprints that share a name"
+bfinal=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-blueprint") | .spec.filter' "$work/all.yaml")
+mkns() { mk "$@" | sed '/^  blueprint: /a\
+  blueprintNamespace: team-a'; }
+{ mk $P bpns-any info shop; echo ---; mkns $P bpns-a info shop | sed 's/team-a/team-a/'; echo ---; mkns $P bpns-b info shop | sed 's/team-a/team-b/'; } | K apply -f - >/dev/null
+page_names() { # <name> <namespace> -> the blueprint action's item names (every notice, as the cluster admin)
+  K get announcements -A -o json | jq -c '{announcements: .}' | jq -c "$stage" \
+    | jq -c --arg n "$1" --arg ns "$2" '{announcements: ., name: $n, namespace: $ns}' | jq -c "$bfinal" | jq -r '[.items[].name] | join(",")'
+}
+check "blueprint page, shop in team-a: the any-namespace notice and team-a's, not team-b's" \
+  "$(page_names shop team-a | tr ',' '\n' | grep '^bpns-' | sort | tr '\n' ' ')" "bpns-a bpns-any "
+check "blueprint page, shop in team-b" "$(page_names shop team-b | tr ',' '\n' | grep '^bpns-' | sort | tr '\n' ' ')" "bpns-any bpns-b "
+check "blueprint page with no blueprint name is the home list" "$(page_names '' team-a)" "$(home root)"
+refused "a blueprintNamespace without a blueprint" "$(mk $P bpns-nobp info | sed '/^  text:/a\
+  blueprintNamespace: team-a')" "blueprintNamespace needs blueprint"
+K delete announcement bpns-any bpns-a bpns-b -n $P >/dev/null
 
 echo "== 4b. the four translation fields in the RESTAction output, and the order contract"
 { pairs_ok $P pairs-out; echo ---; mk $P pairs-none info; } | K apply -f - >/dev/null
