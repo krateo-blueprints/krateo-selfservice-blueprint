@@ -1,0 +1,109 @@
+# Tags as GitHub custom properties, the child side. While the parent keeps ConfigMap cmp-tag-properties in the broker namespace, each
+# child gets a host copy <cluster>-tag-properties that vcluster syncs to krateo-system/cmp-tag-properties, and its github-provider-kog
+# serves RepoCustomPropertyValue. Without that ConfigMap nothing changes. A faked parent cluster: the ConfigMap is read with `lookup`.
+suite: the platform serves tag properties
+templates:
+  - templates/vcluster.yaml
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: example.test
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: cmp-tag-properties, namespace: krateo-system}
+      data:
+        keys: "billing,owner"
+
+tests:
+  - it: copies the key list into the tenant's host namespace
+    documentSelector: {path: metadata.name, value: acme-tag-properties}
+    asserts:
+      - isKind: {of: ConfigMap}
+      - equal: {path: metadata.namespace, value: tenant-acme}
+      - equal: {path: data.keys, value: "billing,owner"}
+  - it: maps that copy to krateo-system/cmp-tag-properties in the child
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.sync.fromHost.configMaps.mappings.byName
+          value:
+            "/tenant-credit": krateo-system/tenant-credit
+            "/acme-trial-info": krateo-system/tenant-trial-info
+            "/acme-tag-properties": krateo-system/cmp-tag-properties
+  - it: serves RepoCustomPropertyValue next to the two publishing kinds
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest, RepoCustomPropertyValue\\]"}
+---
+# Without the parent's ConfigMap the output is what it was: no copy, no mapping, the two kinds.
+suite: the platform without tag properties renders none of it
+templates:
+  - templates/vcluster.yaml
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: example.test
+
+tests:
+  - it: renders no tag-properties ConfigMap
+    asserts:
+      - notMatchRegex: {path: metadata.name, pattern: "tag-properties"}
+  - it: maps nothing for it and keeps the two kinds
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.sync.fromHost.configMaps.mappings.byName
+          value:
+            "/tenant-credit": krateo-system/tenant-credit
+            "/acme-trial-info": krateo-system/tenant-trial-info
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest\\]"}

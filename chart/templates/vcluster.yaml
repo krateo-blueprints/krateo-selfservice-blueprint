@@ -139,6 +139,19 @@ GONE under vcluster's syncer.
 {{- if and (or $gitStore $gitSecret) (not (and $gitStore $gitSecret)) -}}
 {{-   fail "selfservice-platform keys git-provider-token-store (the ClusterSecretStore) and git-provider-token-secret (the Secret it serves) must be set together: one is set without the other" -}}
 {{- end -}}
+{{/* Tags as GitHub custom properties. The parent's github-property-definitions chart keeps ConfigMap cmp-tag-properties (key `keys`: the
+     tag keys the platform mirrors, one source with the tag policy) in the broker namespace. While it exists, each child gets a host copy
+     <cluster>-tag-properties, which vcluster syncs (the static fromHost mapping below) to krateo-system/cmp-tag-properties, where the
+     app-with-repo blueprint reads it, and its github-provider-kog serves RepoCustomPropertyValue. Absent: nothing here renders and the
+     output is unchanged. The child installer must then carry github-provider-kog with that kind (>= 0.24.0 on oasgen >= 1.14.0). */}}
+{{- $tagPropsKeys := "" -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "cmp-tag-properties") -}}
+{{-   $tagPropsKeys = (.data | default dict).keys | default "" | trim -}}
+{{- end -}}
+{{- $tagPropsKind := "" -}}
+{{- if $tagPropsKeys -}}
+{{-   $tagPropsKind = ", RepoCustomPropertyValue" -}}
+{{- end -}}
 {{- $gitHostSecret := printf "%s-git-provider" (include "selfservice-krateo.clusterName" .) -}}
 {{- $gitChildSecret := "git-provider-credentials" -}}
 {{- $registryAuthYaml := "" -}}
@@ -563,7 +576,7 @@ componentValues:
   # others in start order (frontend, on one child). Publishing needs exactly these two, and
   # the installer refuses to render a list without them.
   github-provider-kog:
-    kinds: [Repository, PullRequest]
+    kinds: [Repository, PullRequest%s]
   # The platform creates the checks namespace (see the init manifests).
   incident-provider:
     checks:
@@ -593,6 +606,7 @@ componentValues:
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
   $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides
   $telemetryGatewayValues
+  $tagPropsKind
   $snowplowCPU
   $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
@@ -1081,6 +1095,9 @@ adminTokenSecret:
      vcluster config. The child-side name differs from the old init-manifest ConfigMap tenant-trial on purpose: vcluster deletes an
      init-manifest object when it leaves the manifests, which would race the sync writing the same name. */}}
 {{- $_ := set $cmByName (printf "/%s-trial-info" (include "selfservice-krateo.clusterName" .)) (printf "%s/tenant-trial-info" $childNs) -}}
+{{- if $tagPropsKeys -}}
+{{-   $_ := set $cmByName (printf "/%s-tag-properties" (include "selfservice-krateo.clusterName" .)) (printf "%s/cmp-tag-properties" $childNs) -}}
+{{- end -}}
 {{- $_ := set $cmMappings "byName" $cmByName -}}
 {{- $_ := set $cms "enabled" true -}}
 {{- $_ := set $cms "mappings" $cmMappings -}}
@@ -1334,6 +1351,18 @@ metadata:
 data:
   expiresAt: {{ $trialExpires | quote }}
   plan: {{ $plan | quote }}
+{{- end }}
+{{- if $tagPropsKeys }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "selfservice-krateo.clusterName" . }}-tag-properties
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" . | nindent 4 }}
+data:
+  keys: {{ $tagPropsKeys | quote }}
 {{- end }}
 {{- if $coreAgents }}
 {{- /* One accepted-key Secret per hash: one in steady state, two while a key rotation is under way (selfservice-krateo.llmKeyRotation,
