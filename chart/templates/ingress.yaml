@@ -163,6 +163,10 @@ metadata:
     krateo.io/portal-route: "true"
   annotations:
     krateo.io/plan: {{ include "selfservice-krateo.plan" $ | quote }}
+    krateo.io/assistant: {{ ternary "On" "Off" (($.Values.childKrateo.agents | default dict).enabled | default false) | quote }}
+{{- with ($.Values.childKrateo.agents | default dict)._offReason }}
+    krateo.io/assistant-reason: {{ . | quote }}
+{{- end }}
 {{- with include "selfservice-krateo.trialExpires" $ }}
     krateo.io/trial-expires-at: {{ . | quote }}
 {{- end }}

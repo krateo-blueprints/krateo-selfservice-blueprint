@@ -245,11 +245,25 @@ leaves the manifests, so a synced Secret of any of those names would race that d
 {{-       $atList = append $atList $e -}}
 {{-     end -}}
 {{-   end -}}
-{{-   if and $atList (not (has (include "selfservice-krateo.tenantName" .) $atList)) -}}
+{{-   $atOut := and $atList (not (has (include "selfservice-krateo.tenantName" .) $atList)) -}}
+{{-   if $atOut -}}
 {{-     $_ := set $agents "enabled" false -}}
 {{-     $_ := set $ck.features "specialistAgents" false -}}
 {{-     if $ck.voiceUi -}}{{- $_ := set $ck.voiceUi "enabled" false -}}{{- end -}}
 {{-   end -}}
+{{/*  Why the assistant is on or off for THIS tenant, shown on the portal route for the composition's status (no tenant name in it):
+      the platform's own switch first, then the list, else the tenant's own settings. */}}
+{{-   $why := "" -}}
+{{-   if not $agents.enabled -}}
+{{-     if eq (include "selfservice-krateo.platformKey" (list $ $p "agents-enabled")) "false" -}}
+{{-       $why = "switched off for the platform (agents-enabled)" -}}
+{{-     else if $atOut -}}
+{{-       $why = "this tenant isn't on the platform's list (agents-tenants)" -}}
+{{-     else -}}
+{{-       $why = "switched off in the tenant's own settings" -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $_ := set $agents "_offReason" $why -}}
 {{-   with (include "selfservice-krateo.platformKey" (list $ $p "sso-federation")) }}{{ $_ := set $ck.ssoFederation "enabled" (eq . "true") }}{{ end -}}
 {{/*  Telemetry gateway: platform-owned. The platform key telemetry-gateway ("true"/"false") wins. On a
       platform the CR never supplies it (the schema also refuses a CR that sets it): absent key => off.
