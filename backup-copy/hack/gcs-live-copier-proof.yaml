@@ -11,9 +11,8 @@
 # copier-wo-test-access-id and copier-wo-test-secret). The only output is the copier's own result line (status words and counts) and its
 # log (object keys, no secret).
 #
-#   1. COPIER_IMAGE = a published backup-copier image that has layout locked-versions (a tag built from this change or later), by digest if
-#      you can; BUCKET = the throwaway bucket. Nothing else is substituted: the $(POD_NAME) in the prefix is Kubernetes's own.
-#   2. COPIER_IMAGE=... BUCKET=... envsubst '$COPIER_IMAGE $BUCKET' < backup-copy/hack/gcs-live-copier-proof.yaml | kubectl apply -f -
+#   1. COPIER_TAG = a published backup-copier tag that has layout locked-versions (a build of this change or later); BUCKET = the throwaway bucket. Nothing else is substituted: the $(POD_NAME) in the prefix is Kubernetes's own.
+#   2. COPIER_TAG=... BUCKET=... envsubst '$COPIER_TAG $BUCKET' < backup-copy/hack/gcs-live-copier-proof.yaml | kubectl apply -f -
 #   3. kubectl -n backup-copy-system wait --for=condition=complete job/gcs-live-copier-proof --timeout=600s
 #      kubectl -n backup-copy-system logs job/gcs-live-copier-proof -c copy-1 | grep '^{'
 #      kubectl -n backup-copy-system logs job/gcs-live-copier-proof -c copy-2 | grep '^{'
@@ -44,21 +43,30 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
       initContainers:
         - name: rustfs # the source, a sidecar for the lifetime of the pod
           restartPolicy: Always
           image: mirror.gcr.io/rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
           ports: [{containerPort: 9000}]
+          env:
+            - {name: RUSTFS_ACCESS_KEY, value: proofadmin}
+            - {name: RUSTFS_SECRET_KEY, value: proofadmin-secret}
           startupProbe: {tcpSocket: {port: 9000}, periodSeconds: 2, failureThreshold: 60}
-          volumeMounts: [{name: data, mountPath: /data}]
+          securityContext: &sc {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: &res {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+          volumeMounts: [{name: data, mountPath: /data}, {name: logs, mountPath: /logs}, {name: tmp, mountPath: /tmp}]
         - name: seed
           image: mirror.gcr.io/rustfs/rc:v0.1.38@sha256:3c080aff53f0d3b06554fd08711d05c80be40bd7e56001874d7df5e18d5ec88a
           env: [{name: HOME, value: /tmp}]
+          securityContext: *sc
+          resources: *res
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
           command: ["sh", "-c"]
           args:
             - |
               set -eu
-              rc alias set src http://127.0.0.1:9000 rustfsadmin rustfsadmin >/dev/null
+              rc alias set src http://127.0.0.1:9000 proofadmin proofadmin-secret >/dev/null
               rc bucket create src/proofsrc --with-lock >/dev/null
               rc bucket version enable src/proofsrc >/dev/null
               rc retention set compliance 1d src/proofsrc --default >/dev/null
@@ -67,7 +75,7 @@ spec:
               printf 'second version, longer' > /tmp/obj; rc cp /tmp/obj src/proofsrc/rec/a.bin >/dev/null
               echo "seeded: 2 versions of rec/a.bin"
         - name: copy-1
-          image: ${COPIER_IMAGE}
+          image: ghcr.io/krateo-blueprints/backup-copier:${COPIER_TAG}
           env: &copierEnv
             - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
             - {name: JOB_NAME, value: gcs-live-proof}
@@ -77,32 +85,8 @@ spec:
             - {name: SRC_BUCKET, value: proofsrc}
             - {name: SRC_PREFIX, value: rec}
             - {name: SRC_PATH_STYLE, value: "true"}
-            - {name: SRC_ACCESS_KEY_ID, value: rustfsadmin}
-            - {name: SRC_SECRET_ACCESS_KEY, value: rustfsadmin}
-            - {name: DST_ENDPOINT, value: "https://storage.googleapis.com"}
-            - {name: DST_BUCKET, value: "${BUCKET}"}
-            - {name: DST_PREFIX, value: "copier-live-proof/$(POD_NAME)"}
-            - {name: DST_REGION, value: auto}
-            - {name: DST_CONDITIONAL_WRITE, value: gcsGeneration}
-            - name: DST_ACCESS_KEY_ID
-              valueFrom: {secretKeyRef: {name: gcs-proof-hmac, key: ACCESS_KEY_ID}}
-            - name: DST_SECRET_ACCESS_KEY
-              valueFrom: {secretKeyRef: {name: gcs-proof-hmac, key: ACCESS_SECRET_KEY}}
-          securityContext: &sc {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
-      containers:
-        - name: copy-2
-          image: ${COPIER_IMAGE}
-          env:
-            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
-            - {name: JOB_NAME, value: gcs-live-proof}
-            - {name: RUN_ID, value: run-2}
-            - {name: LAYOUT, value: locked-versions}
-            - {name: SRC_ENDPOINT, value: "http://127.0.0.1:9000"}
-            - {name: SRC_BUCKET, value: proofsrc}
-            - {name: SRC_PREFIX, value: rec}
-            - {name: SRC_PATH_STYLE, value: "true"}
-            - {name: SRC_ACCESS_KEY_ID, value: rustfsadmin}
-            - {name: SRC_SECRET_ACCESS_KEY, value: rustfsadmin}
+            - {name: SRC_ACCESS_KEY_ID, value: proofadmin}
+            - {name: SRC_SECRET_ACCESS_KEY, value: proofadmin-secret}
             - {name: DST_ENDPOINT, value: "https://storage.googleapis.com"}
             - {name: DST_BUCKET, value: "${BUCKET}"}
             - {name: DST_PREFIX, value: "copier-live-proof/$(POD_NAME)"}
@@ -113,4 +97,30 @@ spec:
             - name: DST_SECRET_ACCESS_KEY
               valueFrom: {secretKeyRef: {name: gcs-proof-hmac, key: ACCESS_SECRET_KEY}}
           securityContext: *sc
-      volumes: [{name: data, emptyDir: {}}]
+          resources: *res
+      containers:
+        - name: copy-2
+          image: ghcr.io/krateo-blueprints/backup-copier:${COPIER_TAG}
+          env:
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: JOB_NAME, value: gcs-live-proof}
+            - {name: RUN_ID, value: run-2}
+            - {name: LAYOUT, value: locked-versions}
+            - {name: SRC_ENDPOINT, value: "http://127.0.0.1:9000"}
+            - {name: SRC_BUCKET, value: proofsrc}
+            - {name: SRC_PREFIX, value: rec}
+            - {name: SRC_PATH_STYLE, value: "true"}
+            - {name: SRC_ACCESS_KEY_ID, value: proofadmin}
+            - {name: SRC_SECRET_ACCESS_KEY, value: proofadmin-secret}
+            - {name: DST_ENDPOINT, value: "https://storage.googleapis.com"}
+            - {name: DST_BUCKET, value: "${BUCKET}"}
+            - {name: DST_PREFIX, value: "copier-live-proof/$(POD_NAME)"}
+            - {name: DST_REGION, value: auto}
+            - {name: DST_CONDITIONAL_WRITE, value: gcsGeneration}
+            - name: DST_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: gcs-proof-hmac, key: ACCESS_KEY_ID}}
+            - name: DST_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: gcs-proof-hmac, key: ACCESS_SECRET_KEY}}
+          securityContext: *sc
+          resources: *res
+      volumes: [{name: data, emptyDir: {}}, {name: logs, emptyDir: {}}, {name: tmp, emptyDir: {}}]
