@@ -119,28 +119,47 @@ func (c *Copier) runLocked(ctx context.Context) error {
 	// The manifest is written in parts (checkpoints). The objects written after a part name the NEXT part in their metadata, so a part
 	// is only ever flushed between two groups of versions, and it lists exactly the objects that name it.
 	part, lastFlush := 1, c.now()
-	flushPart := func() error {
+	carriedV, carriedI := 0, 0 // the leading entries of m that an EARLIER part, which could not be written, held: their objects name that part
+	flushPart := func(final bool) error {
 		if len(m.Versions) == 0 && len(m.Indexes) == 0 {
 			return nil
 		}
-		// Every flush, mid-run or final, runs on a context of its own: a run that was cancelled must still record what it wrote, and a
-		// failed checkpoint must not stop the final one.
+		// Every flush, mid-run or final, runs on a context of its own: a run that was cancelled must still record what it wrote.
 		fctx, cancel := c.fresh(ctx)
 		defer cancel()
 		werr := c.writeManifest(fctx, m, rs.manifestKey)
 		if werr == nil {
-			// The versions this part recovered are covered by it now: say so, so the next run does not read them again.
-			for _, e := range m.Versions {
-				if e.Status == StatusPresent {
-					if err := c.writeCover(fctx, e.CopyKey, rs.manifestKey); err != nil {
+			// Entries whose objects name another manifest (a part that failed, or a recovered version) are covered by _covers/ objects:
+			// that is how a later run finds the manifest that lists them now.
+			for i, e := range m.Versions {
+				if e.Status == StatusPresent || i < carriedV {
+					if err := c.writeCover(fctx, coverRel(e), rs.manifestKey); err != nil {
+						c.fail(err)
+						if e.Status != StatusLockUpdate {
+							c.unrecorded++
+						}
+					}
+				}
+			}
+			for i, ix := range m.Indexes {
+				if i < carriedI {
+					if err := c.writeCover(fctx, IndexKey(ix.Key, ix.N), rs.manifestKey); err != nil {
 						c.fail(err)
 					}
 				}
 			}
+			m.Versions, m.Indexes, carriedV, carriedI = []ManifestVersion{}, nil, 0, 0
+		} else {
+			// A part that fails keeps its entries: they are written with the next part, which also covers them.
+			carriedV, carriedI = len(m.Versions), len(m.Indexes)
+			if final {
+				for _, e := range m.Versions {
+					if e.Status != StatusLockUpdate {
+						c.unrecorded++
+					}
+				}
+			}
 		}
-		// A part that failed is dropped (its objects name it, so no valid manifest lists them: the next run finds them present and
-		// records them); the objects written after it name the next part.
-		m.Versions, m.Indexes = []ManifestVersion{}, nil
 		lastFlush = c.now()
 		if next, err := ManifestPartKey(started, c.Conf.RunID, part+1); err == nil {
 			part++
@@ -191,7 +210,7 @@ func (c *Copier) runLocked(ctx context.Context) error {
 		m.Versions = append(m.Versions, es...)
 		m.Indexes = append(m.Indexes, ixs...)
 		if part < maxManifestParts && (len(m.Versions) >= every || (len(m.Versions)+len(m.Indexes) > 0 && c.now().Sub(lastFlush) >= interval)) {
-			if err := flushPart(); err != nil {
+			if err := flushPart(false); err != nil {
 				c.fail(err)
 			}
 		}
@@ -232,10 +251,45 @@ func (c *Copier) runLocked(ctx context.Context) error {
 		}
 		c.Log.Warn("the source has no version under the prefix and this job has copied none yet: nothing to copy", "prefix", c.Conf.SrcPrefix, "delete_markers", markers)
 	}
-	return flushPart()
+	return flushPart(true)
 }
 
 // fresh is a bounded context that outlives ctx's cancellation, for the writes that record what a run has already done.
+// coverRel is the name a _covers/ object of an entry is kept under: its copy key, or its lock state's key for a lock update.
+func coverRel(e ManifestVersion) string {
+	if e.Status == StatusLockUpdate {
+		return LockKey(e.CopyKey, e.LockN)
+	}
+	return e.CopyKey
+}
+
+// manifestsFor loads the manifests that may list an object: the one its metadata names and the one a _covers/ object names.
+func (c *Copier) manifestsFor(ctx context.Context, rs *runState, meta, coverRel string) ([]*loadedManifest, error) {
+	var out []*loadedManifest
+	lm, err := c.loadManifest(ctx, rs, meta)
+	if err != nil {
+		return nil, err
+	}
+	if lm != nil {
+		out = append(out, lm)
+	}
+	body, err := c.readAll(ctx, c.Conf.DstPrefix+CoversDir+coverRel)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return out, nil
+	case err != nil:
+		return nil, &opError{ReasonDestination, CoversDir + coverRel, err}
+	}
+	if mk := strings.TrimSpace(string(body)); mk != meta {
+		if lm, err := c.loadManifest(ctx, rs, mk); err != nil {
+			return nil, err
+		} else if lm != nil {
+			out = append(out, lm)
+		}
+	}
+	return out, nil
+}
+
 func (c *Copier) fresh(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 }
@@ -305,13 +359,35 @@ func (c *Copier) copyGroup(ctx context.Context, vs store.VersionSource, vers []s
 	if !grew {
 		return out, nil
 	}
-	ix, err := c.writeIndex(ctx, rs, rel, hi+1, known)
-	if err != nil {
-		c.fail(err) // the versions are in this run's manifest; the next run finds them covered and writes the index then
-		return out, nil
+	// Another writer may take the number first (a state is write-once): reload the index and write at the new highest number, a few times.
+	var ix ManifestIndex
+	for attempt := 1; ; attempt++ {
+		ix, err = c.writeIndex(ctx, rs, rel, hi+1, known)
+		if err == nil {
+			return out, []ManifestIndex{ix}
+		}
+		if !errors.Is(err, store.ErrExists) || attempt >= maxIndexAttempts {
+			break
+		}
+		nb, nhi, lerr := c.loadIndex(ctx, rs, rel)
+		if lerr != nil {
+			err = lerr
+			break
+		}
+		for _, iv := range nb {
+			if _, ok := known[iv.SourceVersionID]; !ok && ValidOrder(iv.Order) {
+				known[iv.SourceVersionID] = iv
+			}
+		}
+		hi = nhi
 	}
-	return out, []ManifestIndex{ix}
+	// The versions are in this run's manifest; the next run finds them covered and writes the index then, if the source still lists them.
+	c.fail(&opError{ReasonIndex, rel, fmt.Errorf("the index state could not be written after %d attempt(s): %w", maxIndexAttempts, err)})
+	return out, nil
 }
+
+// maxIndexAttempts bounds the retries of an index write that lost a race for its number.
+const maxIndexAttempts = 3
 
 // writeIndex writes index state n of a key: every version in known, oldest first by order key.
 func (c *Copier) writeIndex(ctx context.Context, rs *runState, rel string, n int, known map[string]IndexVersion) (ManifestIndex, error) {
@@ -405,27 +481,32 @@ func (c *Copier) loadIndex(ctx context.Context, rs *runState, rel string) ([]Ind
 	return nil, lo, nil
 }
 
-// trustedIndex reads index state n and says whether a valid manifest lists it with the SHA-256 of what is stored.
+// trustedIndex reads index state n. It is trusted when a valid manifest lists it with the SHA-256 of what is stored. A state no valid
+// manifest lists is the leftover of a run that died before its manifest: ignored. A state a valid manifest DOES list whose body does not
+// match is damage: an error, and nothing of the key is copied, because its history can no longer be known.
 func (c *Copier) trustedIndex(ctx context.Context, rs *runState, rel string, n int, info store.Info) (IndexDoc, bool, error) {
-	lm, err := c.loadManifest(ctx, rs, info.User[MetaManifest])
-	if err != nil || lm == nil {
+	lms, err := c.manifestsFor(ctx, rs, info.User[MetaManifest], IndexKey(rel, n))
+	if err != nil {
 		return IndexDoc{}, false, err
 	}
-	ix, ok := lm.index[indexID{rel, n}]
-	if !ok {
-		return IndexDoc{}, false, nil
+	for _, lm := range lms {
+		ix, ok := lm.index[indexID{rel, n}]
+		if !ok {
+			continue
+		}
+		key := c.Conf.DstPrefix + IndexKey(rel, n)
+		body, err := c.readAll(ctx, key)
+		if err != nil {
+			return IndexDoc{}, false, &opError{ReasonDestination, key, err}
+		}
+		sum := sha256.Sum256(body)
+		d, derr := DecodeIndex(body)
+		if hex.EncodeToString(sum[:]) != ix.SHA256 || derr != nil || d.Key != rel || d.N != n {
+			return IndexDoc{}, false, &opError{ReasonIndex, key, fmt.Errorf("state %d of the index of %q is listed by a valid manifest but its body is not what was written: the history of this key cannot be known, so nothing of it is copied", n, rel)}
+		}
+		return d, true, nil
 	}
-	key := c.Conf.DstPrefix + IndexKey(rel, n)
-	body, err := c.readAll(ctx, key)
-	if err != nil {
-		return IndexDoc{}, false, &opError{ReasonDestination, key, err}
-	}
-	sum := sha256.Sum256(body)
-	d, derr := DecodeIndex(body)
-	if hex.EncodeToString(sum[:]) != ix.SHA256 || derr != nil || d.Key != rel || d.N != n {
-		return IndexDoc{}, false, nil
-	}
-	return d, true, nil
+	return IndexDoc{}, false, nil
 }
 
 // assignOrders returns the order key of every listed version of one key (oldest first). A version recorded by a valid manifest keeps the
@@ -720,24 +801,27 @@ func (c *Copier) lockUpdate(ctx context.Context, e ManifestVersion, cur LockStat
 
 // trustedLock reads lock state n and says whether a valid manifest lists it with the SHA-256 of what is stored.
 func (c *Copier) trustedLock(ctx context.Context, rs *runState, e ManifestVersion, key string, n int, info store.Info) (LockState, bool, error) {
-	lm, err := c.loadManifest(ctx, rs, info.User[MetaManifest])
-	if err != nil || lm == nil {
+	lms, err := c.manifestsFor(ctx, rs, info.User[MetaManifest], LockKey(e.CopyKey, n))
+	if err != nil {
 		return LockState{}, false, err
 	}
-	le, ok := lm.locks[lockID{e.Key, e.SourceVersionID, n}]
-	if !ok {
-		return LockState{}, false, nil
+	for _, lm := range lms {
+		le, ok := lm.locks[lockID{e.Key, e.SourceVersionID, n}]
+		if !ok {
+			continue
+		}
+		body, err := c.readAll(ctx, key)
+		if err != nil {
+			return LockState{}, false, &opError{ReasonDestination, key, err}
+		}
+		sum := sha256.Sum256(body)
+		var st LockState
+		if hex.EncodeToString(sum[:]) != le.LockSHA || json.Unmarshal(body, &st) != nil {
+			return LockState{}, false, nil
+		}
+		return st, true, nil
 	}
-	body, err := c.readAll(ctx, key)
-	if err != nil {
-		return LockState{}, false, &opError{ReasonDestination, key, err}
-	}
-	sum := sha256.Sum256(body)
-	var st LockState
-	if hex.EncodeToString(sum[:]) != le.LockSHA || json.Unmarshal(body, &st) != nil {
-		return LockState{}, false, nil
-	}
-	return st, true, nil
+	return LockState{}, false, nil
 }
 
 func (c *Copier) hashVersion(ctx context.Context, vs store.VersionSource, v store.Version) (string, error) {

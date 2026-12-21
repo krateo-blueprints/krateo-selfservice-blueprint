@@ -36,6 +36,7 @@ const (
 	ReasonSize        Reason = "size"         // a version above the single-PUT limit of a conditional write: it cannot be copied
 	ReasonSourceEmpty Reason = "source-empty" // the source has no version now, and had some before: it vanished
 	ReasonKey         Reason = "key"          // a version whose destination key would exceed the S3 limit: it cannot be copied
+	ReasonIndex       Reason = "index"        // locked-versions: the index of a key is damaged or could not be written: nothing of that key is copied
 )
 
 // The user metadata the copier writes with every object. They are an optimisation, never the authority: an object without them is
@@ -81,6 +82,9 @@ type Result struct {
 	RunID   string `json:"run_id"`
 	// LockUpdates is the number of already copied versions whose lock state at the source changed and was recorded (locked-versions).
 	LockUpdates int `json:"lock_updates,omitempty"`
+	// Unrecorded is the number of versions written to the destination that no valid manifest lists because the final manifest part could
+	// not be written (locked-versions). The run is failed; the next run records those the source still lists.
+	Unrecorded int `json:"unrecorded,omitempty"`
 }
 
 // Event is the value of Result.Event.
@@ -105,6 +109,7 @@ type Copier struct {
 
 	copied, skipped int
 	lockUpdates     int
+	unrecorded      int
 	bytes           int64
 	newest          time.Time
 	firstReason     Reason
@@ -146,7 +151,7 @@ func (c *Copier) Run(ctx context.Context) Result {
 }
 
 func (c *Copier) result() Result {
-	r := Result{Event: Event, Job: c.Conf.Job, Result: "ok", Reason: ReasonNone, Copied: c.copied, Skipped: c.skipped, Bytes: c.bytes, RunID: c.Conf.RunID, LockUpdates: c.lockUpdates}
+	r := Result{Event: Event, Job: c.Conf.Job, Result: "ok", Reason: ReasonNone, Copied: c.copied, Skipped: c.skipped, Bytes: c.bytes, RunID: c.Conf.RunID, LockUpdates: c.lockUpdates, Unrecorded: c.unrecorded}
 	if c.firstReason != "" {
 		r.Result, r.Reason = "failed", c.firstReason
 	}

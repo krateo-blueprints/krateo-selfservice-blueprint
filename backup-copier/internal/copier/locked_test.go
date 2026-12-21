@@ -978,41 +978,134 @@ func TestAnIndexStateWhoseManifestWasNeverWrittenIsIgnoredAndTheNextNumberIsUsed
 	}
 }
 
-func TestACorruptIndexStateIsIgnoredAndTheRunStillSucceeds(t *testing.T) {
-	s := &memVersions{}
-	s.add("rec/a.bin", "v1", "one", t0, comp)
-	d := newMem()
-	lockedRun(t, s, d, "run-1", t0.Add(time.Hour))
-	s.add("rec/a.bin", "v2", "two", t0.Add(time.Second), comp)
-	lockedRun(t, s, d, "run-2", t0.Add(2*time.Hour))
-	d.objs["turin/rec/"+IndexKey("a.bin", 2)].data = []byte("{not json") // damaged after it was listed
-	s.add("rec/a.bin", "v3", "three", t0.Add(2*time.Second), comp)
-	if r := lockedRun(t, s, d, "run-3", t0.Add(3*time.Hour)); r.Result != "ok" || r.Copied != 1 {
-		t.Fatalf("%+v", r)
-	}
-	if _, ok := d.objs["turin/rec/"+IndexKey("a.bin", 3)]; !ok {
-		t.Fatalf("no state 3: %v", keysUnder(d, "_index/"))
-	}
-	if doc, err := DecodeIndex(d.objs["turin/rec/"+IndexKey("a.bin", 3)].data); err != nil || len(doc.Versions) != 3 {
-		t.Fatalf("every listed or covered version is in the new state: %v %+v", err, doc)
+// A state that a valid manifest lists but whose body is damaged is not a dead run's leftover: the key's history cannot be known.
+func TestACorruptIndexStateThatAManifestListsFailsItsKeyAndCopiesNothingOfIt(t *testing.T) {
+	for _, which := range []string{"every state", "only the newest", "well-formed but forged"} {
+		t.Run(which, func(t *testing.T) {
+			s := &memVersions{}
+			s.add("rec/a.bin", "v1", "one", t0, comp)
+			s.add("rec/a.bin", "v2", "two", t0.Add(time.Second), comp)
+			s.add("rec/a.bin", "v3", "three", t0.Add(2*time.Second), comp)
+			d := newMem()
+			lockedRun(t, s, d, "run-1", t0.Add(time.Hour))
+			ks := indexKeysOf(d, "a.bin")
+			if which == "only the newest" {
+				s.add("rec/a.bin", "v4", "four", t0.Add(3*time.Second), comp)
+				lockedRun(t, s, d, "run-2", t0.Add(2*time.Hour))
+				ks = indexKeysOf(d, "a.bin")
+				ks = ks[len(ks)-1:]
+			}
+			for _, k := range ks {
+				if which == "well-formed but forged" {
+					d.objs[k].data, _ = EncodeIndex(IndexDoc{Key: "a.bin", N: 1, Versions: []IndexVersion{{"vx", "zzzz", t0.Format(time.RFC3339Nano)}}})
+				} else {
+					d.objs[k].data = []byte("{not json")
+				}
+			}
+			for _, id := range []string{"v1", "v2", "v3"} {
+				s.expire("rec/a.bin", id)
+			}
+			s.add("rec/a.bin", "v5", "five", t0.Add(4*time.Second), comp)
+			r := lockedRun(t, s, d, "run-3", t0.Add(3*time.Hour))
+			if r.Result != "failed" || r.Reason != ReasonIndex || r.Copied != 0 {
+				t.Fatalf("the key must fail by name and copy nothing: %+v", r)
+			}
+			if _, ok := d.objs["turin/rec/"+CopyKey("a.bin", "v5")]; ok {
+				t.Fatal("v5 must not be written: its place among the recorded versions is unknown")
+			}
+		})
 	}
 }
 
-func TestAnIndexStateWithAnotherBodyThanTheManifestListedIsNotTrusted(t *testing.T) {
+func TestAnIndexWriteThatLosesTheRaceForItsNumberIsRetriedAtTheNextNumber(t *testing.T) {
 	s := &memVersions{}
 	s.add("rec/a.bin", "v1", "one", t0, comp)
 	d := newMem()
-	lockedRun(t, s, d, "run-1", t0.Add(time.Hour))
-	// a forged but well-formed state: it lists a version with a high order key, and its hash is not the one the manifest lists
-	forged, _ := EncodeIndex(IndexDoc{Key: "a.bin", N: 1, Versions: []IndexVersion{{"vx", "zzzz", t0.Format(time.RFC3339Nano)}}})
-	d.objs["turin/rec/"+IndexKey("a.bin", 1)].data = forged
+	d.race = map[string]string{"turin/rec/" + IndexKey("a.bin", 1): "another writer's state"}
+	if r := lockedRun(t, s, d, "run-1", t0.Add(time.Hour)); r.Result != "ok" || r.Copied != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if got := indexKeysOf(d, "a.bin"); len(got) != 2 {
+		t.Fatalf("state 1 is the other writer's, state 2 is ours: %v", got)
+	}
+	listed := 0
+	for _, m := range manifestsOf(t, d) {
+		for _, ix := range m.Indexes {
+			if ix.Key == "a.bin" && ix.N == 2 {
+				listed++
+			}
+		}
+	}
+	if listed != 1 {
+		t.Fatal("the manifest must list state 2")
+	}
 	s.expire("rec/a.bin", "v1")
 	s.add("rec/a.bin", "v2", "two", t0.Add(time.Second), comp)
 	if r := lockedRun(t, s, d, "run-2", t0.Add(2*time.Hour)); r.Result != "ok" {
 		t.Fatalf("%+v", r)
 	}
-	if o := orderOf(t, d, "a.bin"); !(o["v2"] < "zzzz") {
-		t.Fatalf("the forged state must not be used: %v", o)
+	if o := orderOf(t, d, "a.bin"); !(o["v1"] < o["v2"]) {
+		t.Fatalf("%v", o)
+	}
+}
+
+func TestAnIndexWriteThatKeepsLosingTheRaceFailsTheKeyAfterThreeAttempts(t *testing.T) {
+	s := &memVersions{}
+	s.add("rec/a.bin", "v1", "one", t0, comp)
+	d := newMem()
+	d.race = map[string]string{}
+	for n := 1; n <= 4; n++ {
+		d.race["turin/rec/"+IndexKey("a.bin", n)] = "x"
+	}
+	r := lockedRun(t, s, d, "run-1", t0.Add(time.Hour))
+	if r.Result != "failed" || r.Reason != ReasonIndex {
+		t.Fatalf("%+v", r)
+	}
+	if n := len(indexKeysOf(d, "a.bin")); n != 3 {
+		t.Fatalf("three attempts, no more: %d states", n)
+	}
+}
+
+func TestAFailedCheckpointKeepsItsEntriesForTheNextPartAndTheFinalPartListsEverything(t *testing.T) {
+	src, dst := fixture(), newMem()
+	dst.failManifests = 3 // the checkpoint after each of the three keys fails; the final part is written
+	c := &Copier{Src: src, Dst: dst, Log: discard(), Now: func() time.Time { return t0.Add(time.Hour) },
+		Conf: Config{Job: "rec", RunID: "run-1", Layout: LayoutLockedVersions, SrcPrefix: "rec", DstPrefix: "turin/rec", CheckpointEntries: 1}}
+	r := c.Run(context.Background())
+	if r.Result != "failed" || r.Copied != 4 || r.Unrecorded != 0 {
+		t.Fatalf("the failed checkpoints are reported: %+v", r)
+	}
+	listed := 0
+	for _, m := range manifestsOf(t, dst) {
+		listed += len(m.Versions)
+	}
+	if listed != 4 {
+		t.Fatalf("every version is listed by the final part: %d of 4 (%v)", listed, keysUnder(dst, "_manifests/"))
+	}
+	// versions that expire before the next run are still recorded, covered, and known to the index
+	src.expire("rec/a.bin", "v1")
+	src.expire("rec/a.bin", "v2")
+	src.add("rec/a.bin", "v3", "third", t0.Add(time.Hour), comp)
+	r2 := lockedRun(t, src, dst, "run-2", t0.Add(2*time.Hour))
+	if r2.Result != "ok" || r2.Copied != 1 {
+		t.Fatalf("%+v", r2)
+	}
+	if _, ok := dst.objs["turin/rec/"+CoversDir+CopyKey("a.bin", "v1")]; !ok {
+		t.Fatal("a version whose object names a part that was not written needs a cover")
+	}
+	if o := orderOf(t, dst, "a.bin"); !(o["v1"] < o["v2"] && o["v2"] < o["v3"]) {
+		t.Fatalf("the expired versions are known through the carried index: %v", o)
+	}
+}
+
+func TestWhenTheFinalPartFailsTooTheRunIsNotOkAndNamesTheUnrecordedVersions(t *testing.T) {
+	src, dst := fixture(), newMem()
+	dst.failManifests = 100
+	c := &Copier{Src: src, Dst: dst, Log: discard(), Now: func() time.Time { return t0.Add(time.Hour) },
+		Conf: Config{Job: "rec", RunID: "run-1", Layout: LayoutLockedVersions, SrcPrefix: "rec", DstPrefix: "turin/rec", CheckpointEntries: 1}}
+	r := c.Run(context.Background())
+	if r.Result != "failed" || r.Unrecorded != 4 || r.Copied != 4 {
+		t.Fatalf("%+v", r)
 	}
 }
 
@@ -1073,8 +1166,13 @@ func TestTheCheckpointIntervalFiresOnAnAdvancingClock(t *testing.T) {
 }
 
 func TestManifestPartNamesHaveAFixedWidthAndTheLimitIsRefused(t *testing.T) {
+	for n, want := range map[int]string{2: "p000002", 10: "p000010", 999: "p000999", 1000: "p001000", 9999: "p009999", 10000: "p010000", 999999: "p999999"} {
+		if k, err := ManifestPartKey(t0, "r", n); err != nil || !strings.HasSuffix(k, "."+want+".json") {
+			t.Fatalf("part %d: %q %v, want the suffix .%s.json", n, k, err, want)
+		}
+	}
 	var prev string
-	for _, n := range []int{1, 2, 9, 10, 99, 100, 1000, 999999} {
+	for _, n := range []int{1, 2, 9, 10, 99, 100, 999, 1000, 9999, 10000, 999999} {
 		k, err := ManifestPartKey(t0, "r", n)
 		if err != nil || k <= prev {
 			t.Fatalf("part %d: %q (after %q) %v", n, k, prev, err)

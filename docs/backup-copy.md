@@ -95,14 +95,18 @@ the destination never listed).
   (`<run start>-<run id>.json`, then `….p000002.json`, …; part numbers are six digits wide and a run is refused a part beyond 999999, after which
   the last part simply grows), each part complete and valid on its own, and the objects written after a part name the next one. Every flush,
   checkpoint or final, runs on a fresh context with a 30-second bound, so a run that is stopped (SIGTERM, the deadline) loses at most the
-  version in flight, a checkpoint that fails does not stop the final part, and the next run finds everything already listed (what a failed
-  part held is found present and recorded).
+  version in flight. A part that cannot be written is never dropped: its entries are kept in memory and written with the next part (and
+  `_covers/` objects tell later runs which manifest lists them, since the objects name the part that failed). If the final part cannot be
+  written either, the run is `failed` and its result line says `unrecorded` with the number of versions written but listed by no manifest.
 - **A per-key index.** For every source key the copier keeps numbered write-once states `_index/<sha256 of the key>/<n>.json` that list EVERY
   version of the key a valid manifest has recorded, with its order key and time, including the versions the source has expired since. A late
   copy (a version that failed earlier, or a new one after every older version expired) is placed among all of them, so the order of a key
   never depends on what the source still lists. The newest state is found by name (probing 1, 2, 4, ... and bisecting; the destination is never
-  listed). A state counts only when a valid manifest lists its key, number and SHA-256 (the manifest's `indexes`); one whose run died before
-  its manifest, or that is corrupt, is ignored and the next number is used. A restore does not read the index: it sorts by the order keys in
+  listed). A state counts only when a valid manifest lists its key, number and SHA-256 (the manifest's `indexes`). One whose run died before
+  its manifest (no valid manifest lists it) is ignored and the next number is used. One that a valid manifest DOES list but whose body no longer
+  matches is damage: that key fails with reason `index`, naming the state, and nothing of it is copied (the history needed to place a new
+  version is gone); other keys are unaffected. A write that loses the race for its number (another run wrote it first) reloads the index and
+  retries at the next number, at most 3 times, then fails the key. A restore does not read the index: it sorts by the order keys in
   the manifests.
 - **A legal hold without a retention** is read like any other lock: the retention and the legal hold are two requests, each with its own
   "nothing is set" answer, and S3 answers the retention request of such a version with 404.
