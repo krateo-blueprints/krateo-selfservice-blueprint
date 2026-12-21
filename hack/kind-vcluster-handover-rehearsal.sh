@@ -399,11 +399,14 @@ fi
 
 if [ "$scenario" = handover ]; then
   log "E. the vcluster definition flips to Automatic: the $(vv "$VC_OLD") controller is retired"
-  hist_e0="$(hist_show)"; vc_uid_e0="$(vc_uid)"; pvc_e0="$(pvc_id)"
+  e_t0=$SECONDS; hist_e0="$(hist_show)"; vc_uid_e0="$(vc_uid)"; pvc_e0="$(pvc_id)"
   K patch compositiondefinition vcluster -n "$cns" --type merge -p '{"spec":{"upgradePolicy":"Automatic"}}' >/dev/null || die "patch vcluster definition (E)"
   old_ctrl_gone() { ! old_ctrl_running && ! K -n "$cns" get deploy -o name | grep -i vcluster | grep -q "$(vv "$VC_OLD")"; }
-  poll "the $(vv "$VC_OLD") controller is retired" 600 old_ctrl_gone || true
-  sleep 60
+  e_state() { echo "vcluster controllers: $(K -n "$cns" get deploy -o name | grep -i vcluster | tr '\n' ' '); served: $(crd_versions); instances by label: $(K -n "$ns" get vclusters.composition.krateo.io -o json | jq -c '[.items[] | {name: .metadata.name, v: .metadata.labels["krateo.io/composition-version"]}]')"; old_ctrl_gone; }
+  poll "the $(vv "$VC_OLD") controller is retired" 600 e_state || true
+  echo "core-provider lines for the vcluster definition since E began:"
+  K -n "$cns" logs deploy/core-provider --since="$((SECONDS - e_t0 + 30))s" 2>&1 | grep '"name":"vcluster"' | grep -iE 'retir|migrat|prun|skip|stale|owned|undeploy|controller' | cut -c1-600 | tail -30
+  sleep 30
   e_retired() { echo "vcluster controllers: $(K -n "$cns" get deploy -o name | grep -i vcluster | tr '\n' ' '); served: $(crd_versions)"; old_ctrl_gone; }
   e_same() { echo "Vcluster uid $(vc_uid) (was $vc_uid_e0); pvc $(pvc_id) (was $pvc_e0)"; [ "$(vc_uid)" = "$vc_uid_e0" ] && [ "$(pvc_id)" = "$pvc_e0" ] && [ "$(hist_show)" = "$hist_e0" ] && [ "$(vc_label)" = "$(vv "$VC_NEW")" ]; }
   assert E_OLD_RETIRED "Automatic retires the $(vv "$VC_OLD") controller" e_retired
