@@ -409,6 +409,7 @@ jobs:
           helm unittest announcements
           helm unittest restore-check
           helm unittest backup-copy
+          bash backup-copy/hack/check-cidr-refusal.sh
 
       # Authoritative. selfservice-status's child-readiness filters (rendered, then run with jq against
       # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.

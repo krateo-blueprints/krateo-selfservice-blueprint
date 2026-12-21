@@ -100,7 +100,8 @@ never in an argument.
 ## Values and refusals
 
 See `values.yaml`. The render is refused, naming the value, when: the chart is on and no set is; a set lacks its `serverName`,
-`objectStore.destinationPath`, or `database`; the ExternalSecret is on without a store
+`objectStore.destinationPath`, `objectStore.endpointURL` (the S3 API of the backup copy; an empty value no longer means AWS, so name the
+AWS endpoint, `https://s3.amazonaws.com`, if that is where the copy is), or `database`; the ExternalSecret is on without a store
 name or a remote key; the live comparison is on without its connection Secret; the scratch namespace is the release namespace or does not
 start with `restore-check-`.
 

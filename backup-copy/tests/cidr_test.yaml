@@ -1,0 +1,730 @@
+suite: backup-copy CIDRs (parsed, not compared as strings)
+# Every CIDR the chart accepts is refused when its prefix length is 0 (whatever the address and the spelling) or when it is malformed. The
+# values schema refuses most of these first; the ones it cannot judge (the structure of an IPv6 address) are refused by the parser in
+# templates/_helpers.tpl, and hack/check-cidr-refusal.sh drives every spelling through that parser with the schema switched off.
+templates:
+  - templates/validate.yaml
+  - templates/networkpolicy.yaml
+tests:
+  - it: networkPolicy.apiServer.cidrs refuses "0.0.0.0/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["0.0.0.0/0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses " - -/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::/0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "1.2.3.4/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1.2.3.4/0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "0 - -0/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["0::0/0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "0 -0 -0 -0 -0 -0 -0 -0/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["0:0:0:0:0:0:0:0/0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses " - -0/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::0/0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "0.0.0.0/00" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["0.0.0.0/00"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses " - -/000" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::/000"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "10.0.0.0/8/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0.0/8/0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses " - -ffff -1.2.3.4/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::ffff:1.2.3.4/0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "2001 -db8 - -/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["2001:db8::/0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "10.0.0.0" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0.0"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "10.0.0.0/33" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0.0/33"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "300.1.1.1/8" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["300.1.1.1/8"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "10.0.0/8" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0/8"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "10.0.0.0.0/8" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0.0.0/8"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "010.0.0.0/8" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["010.0.0.0/8"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "1 - -2 - -3/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1::2::3/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "1 -2 -3 -4 -5 -6 -7 -8 -9/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1:2:3:4:5:6:7:8:9/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "1 -2 -3 -4 -5 -6 -7/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1:2:3:4:5:6:7/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "1 -2 -3 -4 -5 -6 -7 -8 - -/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1:2:3:4:5:6:7:8::/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses " - - -/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: [":::/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "1 - - -2/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1:::2/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses " - -12345/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::12345/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses " - -1/129" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::1/129"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "10.0.0.0/abc" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0.0/abc"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "10.0.0.0/" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0.0/"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "/8" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["/8"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses " - -1.2.3/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::1.2.3/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "1 - -2.3.4.5.6/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1::2.3.4.5.6/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "fe80 - -1%eth0/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["fe80::1%eth0/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "10.0.0.0/-1" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0.0/-1"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "10.0.0.0/8 " (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0.0/8 "]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: [""]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs refuses "not-a-cidr" (malformed)
+    set:
+      networkPolicy: {apiServer: {cidrs: ["not-a-cidr"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]cidrs'}
+  - it: networkPolicy.apiServer.cidrs accepts "10.0.0.0/8"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.0.0.0/8"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "10.96.0.1/32"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "1.2.3.4/1"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1.2.3.4/1"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "0.0.0.0/1"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["0.0.0.0/1"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "128.0.0.0/1"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["128.0.0.0/1"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "fd00 - -/8"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["fd00::/8"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts " - -1/128"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::1/128"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "2001 -db8 - -/32"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["2001:db8::/32"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "2001 -db8 -0 -0 -0 -0 -0 -1/64"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["2001:db8:0:0:0:0:0:1/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts " - -ffff -1.2.3.4/96"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::ffff:1.2.3.4/96"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "1 -2 -3 -4 -5 -6 -7 - -/64"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1:2:3:4:5:6:7::/64"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts " - -/1"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["::/1"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "1 - -/128"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["1::/128"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.cidrs accepts "a -B -c -D -e -F -1 -2/128"
+    set:
+      networkPolicy: {apiServer: {cidrs: ["a:B:c:D:e:F:1:2/128"]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.to ipBlock refuses "0.0.0.0/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "0.0.0.0/0"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]to'}
+  - it: networkPolicy.apiServer.to ipBlock refuses " - -/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "::/0"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]to'}
+  - it: networkPolicy.apiServer.to ipBlock refuses "1.2.3.4/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "1.2.3.4/0"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]to'}
+  - it: networkPolicy.apiServer.to ipBlock refuses "0 - -0/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "0::0/0"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]to'}
+  - it: networkPolicy.apiServer.to ipBlock refuses "0 -0 -0 -0 -0 -0 -0 -0/0" (prefix length 0)
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "0:0:0:0:0:0:0:0/0"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]to'}
+  - it: networkPolicy.apiServer.to ipBlock refuses "10.0.0.0/33" (malformed)
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "10.0.0.0/33"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]to'}
+  - it: networkPolicy.apiServer.to ipBlock refuses "1 - -2 - -3/64" (malformed)
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "1::2::3/64"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]to'}
+  - it: networkPolicy.apiServer.to ipBlock refuses "not-a-cidr" (malformed)
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "not-a-cidr"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]apiServer[./]to'}
+  - it: networkPolicy.apiServer.to ipBlock accepts "10.96.0.1/32"
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "10.96.0.1/32"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.to ipBlock accepts "fd00 - -/8"
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "fd00::/8"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.apiServer.to ipBlock accepts " - -ffff -1.2.3.4/96"
+    set:
+      networkPolicy: {apiServer: {to: [{ipBlock: {cidr: "::ffff:1.2.3.4/96"}}]}}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: locked-versions, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, prefix: copy/rec, conditionalWrite: ifNoneMatch, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.dnsCIDRs refuses "0.0.0.0/0" (prefix length 0)
+    set:
+      networkPolicy: {dnsCIDRs: ["0.0.0.0/0"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]dnsCIDRs'}
+  - it: networkPolicy.dnsCIDRs refuses " - -/0" (prefix length 0)
+    set:
+      networkPolicy: {dnsCIDRs: ["::/0"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]dnsCIDRs'}
+  - it: networkPolicy.dnsCIDRs refuses "1.2.3.4/0" (prefix length 0)
+    set:
+      networkPolicy: {dnsCIDRs: ["1.2.3.4/0"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]dnsCIDRs'}
+  - it: networkPolicy.dnsCIDRs refuses "0 - -0/0" (prefix length 0)
+    set:
+      networkPolicy: {dnsCIDRs: ["0::0/0"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]dnsCIDRs'}
+  - it: networkPolicy.dnsCIDRs refuses "0 -0 -0 -0 -0 -0 -0 -0/0" (prefix length 0)
+    set:
+      networkPolicy: {dnsCIDRs: ["0:0:0:0:0:0:0:0/0"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]dnsCIDRs'}
+  - it: networkPolicy.dnsCIDRs refuses "10.0.0.0/33" (malformed)
+    set:
+      networkPolicy: {dnsCIDRs: ["10.0.0.0/33"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]dnsCIDRs'}
+  - it: networkPolicy.dnsCIDRs refuses "1 - -2 - -3/64" (malformed)
+    set:
+      networkPolicy: {dnsCIDRs: ["1::2::3/64"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]dnsCIDRs'}
+  - it: networkPolicy.dnsCIDRs refuses "not-a-cidr" (malformed)
+    set:
+      networkPolicy: {dnsCIDRs: ["not-a-cidr"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'networkPolicy[./]dnsCIDRs'}
+  - it: networkPolicy.dnsCIDRs accepts "10.96.0.1/32"
+    set:
+      networkPolicy: {dnsCIDRs: ["10.96.0.1/32"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.dnsCIDRs accepts "fd00 - -/8"
+    set:
+      networkPolicy: {dnsCIDRs: ["fd00::/8"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: networkPolicy.dnsCIDRs accepts " - -ffff -1.2.3.4/96"
+    set:
+      networkPolicy: {dnsCIDRs: ["::ffff:1.2.3.4/96"]}
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: a plain job's source egress.cidrs refuses "0.0.0.0/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["0.0.0.0/0"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]cidrs'}
+  - it: a plain job's source egress.cidrs refuses " - -/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["::/0"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]cidrs'}
+  - it: a plain job's source egress.cidrs refuses "1.2.3.4/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["1.2.3.4/0"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]cidrs'}
+  - it: a plain job's source egress.cidrs refuses "0 - -0/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["0::0/0"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]cidrs'}
+  - it: a plain job's source egress.cidrs refuses "0 -0 -0 -0 -0 -0 -0 -0/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["0:0:0:0:0:0:0:0/0"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]cidrs'}
+  - it: a plain job's source egress.cidrs refuses "10.0.0.0/33" (malformed)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/33"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]cidrs'}
+  - it: a plain job's source egress.cidrs refuses "1 - -2 - -3/64" (malformed)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["1::2::3/64"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]cidrs'}
+  - it: a plain job's source egress.cidrs refuses "not-a-cidr" (malformed)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["not-a-cidr"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]cidrs'}
+  - it: a plain job's source egress.cidrs accepts "10.96.0.1/32"
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.96.0.1/32"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: a plain job's source egress.cidrs accepts "fd00 - -/8"
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["fd00::/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: a plain job's source egress.cidrs accepts " - -ffff -1.2.3.4/96"
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["::ffff:1.2.3.4/96"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: a plain job's destination egress.to ipBlock refuses "0.0.0.0/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "0.0.0.0/0"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]to'}
+  - it: a plain job's destination egress.to ipBlock refuses " - -/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "::/0"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]to'}
+  - it: a plain job's destination egress.to ipBlock refuses "1.2.3.4/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "1.2.3.4/0"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]to'}
+  - it: a plain job's destination egress.to ipBlock refuses "0 - -0/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "0::0/0"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]to'}
+  - it: a plain job's destination egress.to ipBlock refuses "0 -0 -0 -0 -0 -0 -0 -0/0" (prefix length 0)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "0:0:0:0:0:0:0:0/0"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]to'}
+  - it: a plain job's destination egress.to ipBlock refuses "10.0.0.0/33" (malformed)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "10.0.0.0/33"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]to'}
+  - it: a plain job's destination egress.to ipBlock refuses "1 - -2 - -3/64" (malformed)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "1::2::3/64"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]to'}
+  - it: a plain job's destination egress.to ipBlock refuses "not-a-cidr" (malformed)
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "not-a-cidr"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress[./]to'}
+  - it: a plain job's destination egress.to ipBlock accepts "10.96.0.1/32"
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "10.96.0.1/32"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: a plain job's destination egress.to ipBlock accepts "fd00 - -/8"
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "fd00::/8"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: a plain job's destination egress.to ipBlock accepts " - -ffff -1.2.3.4/96"
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://d.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "::ffff:1.2.3.4/96"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}

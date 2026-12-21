@@ -10,6 +10,7 @@ sets:
     enabled: true
     objectStore:
       destinationPath: s3://example-bucket/example-prefix
+      endpointURL: https://s3.example.test
     serverName: example-keycloak-db
     source: {namespace: example-keycloak, clusterName: example-keycloak-db}
     database: keycloak

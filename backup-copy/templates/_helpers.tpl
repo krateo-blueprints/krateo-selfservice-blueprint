@@ -22,6 +22,62 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
+{{- /*
+Parses one CIDR and says what is wrong with it, or renders nothing when it is acceptable. The value is PARSED, not compared with a
+spelling: an address (four decimal octets 0-255 without a leading zero, or an IPv6 form of 1-4 hex digit groups with at most one "::" and
+an optional dotted IPv4 tail, no zone) and a decimal prefix length no longer than the address allows. A prefix length of 0, whatever the
+address and however it is written (0.0.0.0/0, 1.2.3.4/0, ::/0, 0::0/0, 0:0:0:0:0:0:0:0/00), matches every address and is refused.
+*/ -}}
+{{- define "backup-copy.cidrProblem" -}}
+{{- $s := toString . -}}
+{{- $parts := splitList "/" $s -}}
+{{- if ne (len $parts) 2 -}}
+is not a CIDR: it needs an address, a "/" and a prefix length
+{{- else -}}
+{{- $addr := index $parts 0 -}}
+{{- $plen := index $parts 1 -}}
+{{- $v4 := "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$" -}}
+{{- $max := 0 -}}
+{{- $ok := false -}}
+{{- if regexMatch $v4 $addr -}}
+{{-   $ok = true -}}{{- $max = 32 -}}
+{{- else if contains ":" $addr -}}
+{{-   $max = 128 -}}
+{{-   $halves := splitList "::" $addr -}}
+{{-   if le (len $halves) 2 -}}
+{{-     $groups := 0 -}}
+{{-     $bad := false -}}
+{{-     range $hi, $half := $halves -}}
+{{-       if $half -}}
+{{-         $gs := splitList ":" $half -}}
+{{-         range $gi, $g := $gs -}}
+{{-           if and (eq $hi (sub (len $halves) 1)) (eq $gi (sub (len $gs) 1)) (contains "." $g) -}}
+{{-             if regexMatch $v4 $g -}}{{- $groups = add $groups 2 -}}{{- else -}}{{- $bad = true -}}{{- end -}}
+{{-           else if regexMatch "^[0-9a-fA-F]{1,4}$" $g -}}{{- $groups = add1 $groups -}}
+{{-           else -}}{{- $bad = true -}}
+{{-           end -}}
+{{-         end -}}
+{{-       end -}}
+{{-     end -}}
+{{-     if not $bad -}}
+{{-       if and (eq (len $halves) 2) (le $groups 7) -}}{{- $ok = true -}}
+{{-       else if and (eq (len $halves) 1) (eq $groups 8) -}}{{- $ok = true -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- if not $ok -}}
+has an address that is not a valid IPv4 or IPv6 address
+{{- else if not (regexMatch "^[0-9]{1,3}$" $plen) -}}
+has a prefix length that is not a decimal number
+{{- else if gt ($plen | int) $max -}}
+has a prefix length above {{ $max }}
+{{- else if eq ($plen | int) 0 -}}
+has prefix length 0: it matches every address, so it opens the pod to every address
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* The peers of one endpoint, as a YAML list of NetworkPolicyPeers (ip blocks first, then the raw peers). */ -}}
 {{- define "backup-copy.peers" -}}
 {{- $peers := list -}}

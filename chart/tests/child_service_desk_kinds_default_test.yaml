@@ -2,6 +2,8 @@
 # request's thread, its status and times, and post a reply, with no further setting. The kinds still do nothing while the desk
 # is off, and each can be turned off on its own.
 suite: child service desk kinds default on
+profile:
+  childKrateo.serviceDesk.platform.baseUrl: https://example.zendesk.com
 templates:
   - templates/vcluster.yaml
 release:

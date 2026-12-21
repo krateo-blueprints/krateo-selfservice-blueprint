@@ -1,6 +1,19 @@
 {{- /*
 Every refusal of the chart, in one place, so each reads the same: it names the value and says what to do. Renders nothing.
 */ -}}
+{{- $np := .Values.networkPolicy | default dict -}}
+{{- $api := $np.apiServer | default dict -}}
+{{- range $c := $np.dnsCIDRs | default list -}}
+{{-   with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "networkPolicy.dnsCIDRs: %q %s" $c .) -}}{{- end -}}
+{{- end -}}
+{{- range $c := $api.cidrs | default list -}}
+{{-   with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "networkPolicy.apiServer.cidrs: %q %s. Use the address from `kubectl get endpoints kubernetes` (the control plane, as the CNI sees it after translation)" $c .) -}}{{- end -}}
+{{- end -}}
+{{- range $t := $api.to | default list -}}
+{{-   if $t.ipBlock -}}
+{{-     with include "backup-copy.cidrProblem" ($t.ipBlock.cidr | default "") -}}{{- fail (printf "networkPolicy.apiServer.to[].ipBlock.cidr: %q %s. Use the address from `kubectl get endpoints kubernetes` (the control plane, as the CNI sees it after translation)" ($t.ipBlock.cidr | default "") .) -}}{{- end -}}
+{{-   end -}}
+{{- end -}}
 {{- $seen := dict -}}
 {{- $es := dict -}}
 {{- range $j := .Values.jobs -}}
@@ -21,9 +34,29 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-       end -}}
 {{-       $_ := set $es $def.name $d -}}
 {{-     end -}}
+{{-     range $c := (default dict $e.egress).cidrs | default list -}}
+{{-       with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "jobs[%s].%s.egress.cidrs: %q %s" $j.name $side $c .) -}}{{- end -}}
+{{-     end -}}
+{{-     range $t := (default dict $e.egress).to | default list -}}
+{{-       if $t.ipBlock -}}
+{{-         with include "backup-copy.cidrProblem" ($t.ipBlock.cidr | default "") -}}{{- fail (printf "jobs[%s].%s.egress.to[].ipBlock.cidr: %q %s" $j.name $side ($t.ipBlock.cidr | default "") .) -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
 {{-     if not (include "backup-copy.peers" $e | fromYamlArray) -}}
 {{-       fail (printf "jobs[%s].%s.egress needs cidrs or to: the NetworkPolicy lets the pod reach the endpoint %s and nothing else, so it must be told where that is" $j.name $side $e.endpoint) -}}
 {{-     end -}}
+{{-   end -}}
+{{-   if $j.source.conditionalWrite -}}
+{{-     fail (printf "jobs[%s].source.conditionalWrite: it is a property of the destination, which is what must refuse a replacement" $j.name) -}}
+{{-   end -}}
+{{-   if and (eq $j.layout "locked-versions") (not $j.destination.conditionalWrite) -}}
+{{-     fail (printf "jobs[%s].destination.conditionalWrite is required for layout locked-versions: ifNoneMatch (S3, RustFS, MinIO) or gcsGeneration (Google Cloud Storage). It says which create-only precondition the destination store enforces; it is not guessed from the endpoint" $j.name) -}}
+{{-   end -}}
+{{-   if and (eq $j.layout "locked-versions") (not (include "backup-copy.peers" (dict "egress" $.Values.networkPolicy.apiServer) | fromYamlArray)) -}}
+{{-     fail (printf "networkPolicy.apiServer needs cidrs or to for the locked-versions job %q: the copier holds a Lease, so its pod must reach the API server (the NetworkPolicy lets it reach nothing else); give the address of the kubernetes Service or of the control plane, and port if it is not 443" $j.name) -}}
+{{-   end -}}
+{{-   if and (eq ($j.destination.conditionalWrite | default "") "gcsGeneration") (not (hasPrefix "https://" $j.destination.endpoint)) -}}
+{{-     fail (printf "jobs[%s].destination.conditionalWrite gcsGeneration needs an https endpoint" $j.name) -}}
 {{-   end -}}
 {{-   if and (eq $j.destination.endpoint $j.source.endpoint) (eq $j.destination.bucket $j.source.bucket) (eq (default "" $j.destination.prefix) (default "" $j.source.prefix)) -}}
 {{-     fail (printf "jobs[%s]: source and destination are the same bucket and prefix" $j.name) -}}

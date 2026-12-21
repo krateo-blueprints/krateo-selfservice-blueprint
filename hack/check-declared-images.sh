@@ -16,7 +16,7 @@ got="$(declared chart/Chart.yaml)"
 echo "declaration = profile keystoneImage: $want"
 
 render() { # name, profile args: the keystoneImage the chart renders
-  profile_chart "$tmp/$1" "${@:2}"
+  profile_chart "$tmp/$1" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com "${@:2}"
   helm template ci "$tmp/$1" -f hack/render-diff/full-child.yaml | sed -n 's/^ *keystoneImage: *//p' | sort -u
 }
 [ "$(render default)" = "$want" ] || { echo "::error::the render does not emit $want as keystoneImage"; exit 1; }

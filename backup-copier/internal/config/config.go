@@ -39,10 +39,10 @@ func Load(getenv func(string) string) (Job, error) {
 	}
 	j.Copy.RunID = getenv("RUN_ID")
 	switch l := getenv("LAYOUT"); l {
-	case string(copier.LayoutBarman), string(copier.LayoutPlain):
+	case string(copier.LayoutBarman), string(copier.LayoutPlain), string(copier.LayoutLockedVersions):
 		j.Copy.Layout = copier.Layout(l)
 	default:
-		errs = append(errs, fmt.Errorf("LAYOUT must be barman or plain"))
+		errs = append(errs, fmt.Errorf("LAYOUT must be barman, plain or locked-versions"))
 	}
 	j.Copy.SrcPrefix = getenv("SRC_PREFIX")
 	j.Copy.DstPrefix = getenv("DST_PREFIX")
@@ -62,5 +62,23 @@ func Load(getenv func(string) string) (Job, error) {
 	}
 	j.Src, j.Dst = end("SRC"), end("DST")
 	j.Dst.ForbiddenIsAbsent = strings.EqualFold(getenv("DST_FORBIDDEN_IS_ABSENT"), "true")
+	j.Dst.ConditionalWrite = getenv("DST_CONDITIONAL_WRITE")
+	switch j.Dst.ConditionalWrite {
+	case "", store.CondIfNoneMatch, store.CondGCSGeneration:
+	default:
+		errs = append(errs, fmt.Errorf("DST_CONDITIONAL_WRITE must be %s or %s", store.CondIfNoneMatch, store.CondGCSGeneration))
+	}
+	if j.Copy.Layout == copier.LayoutLockedVersions && j.Dst.ConditionalWrite == "" {
+		// Layout locked-versions never relies on its own HEAD alone: the store must refuse a replacement, and which precondition
+		// the store understands is the operator's statement, not a guess from the host.
+		errs = append(errs, fmt.Errorf("DST_CONDITIONAL_WRITE is required for layout locked-versions: %s or %s", store.CondIfNoneMatch, store.CondGCSGeneration))
+	}
+	j.Copy.LeaseName = getenv("LEASE_NAME")
+	if j.Copy.Layout == copier.LayoutLockedVersions && !leaseName.MatchString(j.Copy.LeaseName) {
+		// The Lease that makes two runs of the job impossible: named by the chart after the job, never guessed here.
+		errs = append(errs, fmt.Errorf("LEASE_NAME is required for layout locked-versions and must be a DNS-1123 name (at most 63 characters)"))
+	}
 	return j, errors.Join(errs...)
 }
+
+var leaseName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
