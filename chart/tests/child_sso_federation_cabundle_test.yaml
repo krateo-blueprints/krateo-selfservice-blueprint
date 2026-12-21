@@ -1,0 +1,111 @@
+# childKrateo.ssoFederation.openstack.caBundleRef (a ChildPlatformProfile key, operator-only): passed to the federation release only when set, by name;
+# refused below child-sso-federation 0.1.27; not accepted from a tenant. Fixtures use neutral names.
+suite: child SSO federation caBundleRef
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The tenant owner, as tenant-onboarding annotates the composition's namespace.
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: unset (the default), nothing is passed
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'caBundleRef'}
+  - it: set in the profile, passed by name with kind defaulting to ConfigMap
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca, key: ca.crt}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n  compositionVersion: "0.3.77"\n  project: "dev"\n  caBundleRef:\n    kind: "ConfigMap"\n    name: "corp-ca"\n    key: "ca.crt"\n'}
+  - it: a Secret is passed as a Secret
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.openstack.caBundleRef: {kind: Secret, name: corp-ca, key: ca.crt}
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'caBundleRef:\n    kind: "Secret"\n    name: "corp-ca"\n    key: "ca.crt"\n'}
+  - it: a name without a key is refused
+    profile:
+      childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca}
+    asserts:
+      - failedTemplate: {errorPattern: 'caBundleRef is set without its key'}
+  - it: a key without a name is refused
+    profile:
+      childKrateo.ssoFederation.openstack.caBundleRef: {key: ca.crt}
+    asserts:
+      - failedTemplate: {errorPattern: 'caBundleRef is set without its name'}
+  - it: a federation chart below 0.1.27 is refused when it is set
+    profile:
+      childKrateo.ssoFederation.chart.version: "0.1.26"
+      childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca, key: ca.crt}
+    asserts:
+      - failedTemplate: {errorPattern: 'chart\.version 0\.1\.26 is below 0\.1\.27'}
+  - it: a federation chart below 0.1.27 is fine when it is not set
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.chart.version: "0.1.26"
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'caBundleRef'}
+  - it: with federation off, a set caBundleRef on an old chart does not fail
+    set:
+      childKrateo.ssoFederation.enabled: false
+    profile:
+      childKrateo.ssoFederation.chart.version: "0.1.22"
+      childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca, key: ca.crt}
+    asserts:
+      - notFailedTemplate: {}
+  - it: a tenant cannot set it, the composition schema refuses it
+    set:
+      childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca, key: ca.crt}
+    asserts:
+      - failedTemplate: {errorPattern: 'caBundleRef'}
+  - it: a kind alone is refused naming both missing fields, never ignored (it would fail open on the CA)
+    profile:
+      childKrateo.ssoFederation.openstack.caBundleRef: {kind: Secret}
+    asserts:
+      - failedTemplate: {errorPattern: 'caBundleRef is set without its name and key'}
+  - it: an empty map is the unset form
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.openstack.caBundleRef: {}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'caBundleRef'}

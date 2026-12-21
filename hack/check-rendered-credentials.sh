@@ -17,7 +17,6 @@ if [ "${1:-}" = "--self-test" ]; then exec python3 -I "$scan" --self-test; fi
 declare -A NOT_RENDERABLE=(
   [child-parent-sso]="issuer is required"
   [git-provider-token]="privateKeyStore.name is required"
-  [child-tag-properties]="configurationName is required"
   [fixture-invalid-defaults]="missing property 'message'"
 )
 declare -A KUBE_VERSION=([tenant-placement]="1.36.0")

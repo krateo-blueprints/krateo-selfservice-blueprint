@@ -1,5 +1,0 @@
-# configurationName and secretName have no default: selfservice-krateo passes the names the child's other Configurations use.
-# configurationName: <the name github-provider-kog-config gives its Configurations; the app-with-repo blueprint's repository.configurationRef.name>
-# secretName: <the child's GitHub token Secret, in this release's namespace>
-secretKey: token
-resourceGroup: github.krateo.io

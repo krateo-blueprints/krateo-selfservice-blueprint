@@ -74,7 +74,7 @@ path under `spec`:
 `childKrateo.exposure`, `childKrateo.nodes`, `childKrateo.coreProvider`, `childKrateo.snowplow`,
 `childKrateo.blueprintRollout`, `childKrateo.platformStatus`, `childKrateo.voiceUi`, `childKrateo.telemetryGateway`,
 `childKrateo.gatedActions`, `childKrateo.agents.registryPull.repo`, `childKrateo.agents.registryPull.username`,
-`childKrateo.agents.kagentSettle.image`, `childKrateo.serviceDesk.platform`, `childKrateo.ssoFederation.chart`, `childKrateo.ssoFederation.openstack.adoptExisting`,
+`childKrateo.agents.kagentSettle.image`, `childKrateo.serviceDesk.platform`, `childKrateo.ssoFederation.chart`, `childKrateo.ssoFederation.openstack.adoptExisting`, `childKrateo.ssoFederation.openstack.caBundleRef`,
 `childKrateo.ssoFederation.identityChart`, `childKrateo.ssoFederation.keystoneImage`.
 
 `global` stays declared on the composition schema: Helm and the Composition Dynamic Controller inject it at install, and

@@ -347,18 +347,6 @@
             }
           }
         },
-        "tagProperties": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "Tags as GitHub custom properties on a child (docs/child-tag-properties.md).",
-          "properties": {
-            "minInstallerVersion": {
-              "type": "string",
-              "pattern": "^([0-9]+\\.[0-9]+\\.[0-9]+)?$",
-              "description": "The first child installer tag whose github-provider-kog serves RepoCustomPropertyValue on a valid oasgen-provider pair (CI proves it against that tag's pins). Empty: closed, no child gets the kind, even when the parent publishes the ConfigMap."
-            }
-          }
-        },
         "platformStatus": {
           "type": "object",
           "additionalProperties": false,
@@ -696,6 +684,16 @@
                 "adoptExisting": {
                   "type": "boolean",
                   "description": "Migration only, off by default. Set for the upgrade that moves existing federated children whose Openstack object an older federation job created (no krateo.io/created-by label), then remove it: the job labels that object and changes nothing else. An assertion by the operator that the object came from the federation chart; an object carrying another creator's label is never adopted. Operator-only: a tenant cannot set it, because it switches off the ownership check."
+                },
+                "caBundleRef": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "A private CA for the identity provider (Keycloak), by name only: a ConfigMap or Secret in the Openstack object's namespace in the child that holds the CA certificate (PEM). Passed to child-sso-federation's openstack.caBundleRef (0.1.27 or later), which puts it at keystone's oidc.caBundleRef and, with back-channel logout on, Horizon's backchannel_logout.ca_bundle_ref. The bundle is never read or copied here. Empty: the system trust store. Operator-only.",
+                  "properties": {
+                    "kind": {"type": "string", "enum": ["ConfigMap", "Secret"], "description": "ConfigMap (the default when empty) or Secret. No schema default: a CRD default would fill kind into an empty reference and make it look set."},
+                    "name": {"type": "string", "description": "Name of the ConfigMap or Secret. Required when the reference is set."},
+                    "key": {"type": "string", "description": "The data key holding the PEM certificate(s), e.g. ca.crt. Required when the reference is set."}
+                  }
                 }
               }
             }

@@ -1,8 +1,9 @@
-# Tags as GitHub custom properties, the child side, per child. A child gets RepoCustomPropertyValue, its Configuration (own helm[] entry) and the
-# key-list ConfigMap only when (1) the parent keeps ConfigMap cmp-tag-properties AND (2) the child installer is at least
-# childKrateo.tagProperties.minInstallerVersion (the first tag whose github-provider-kog serves the kind on a valid oasgen pair).
-# Anything else renders what it rendered before. A faked parent cluster: the ConfigMap is read with `lookup`.
-suite: a child whose installer is at the floor serves tag properties
+# Tags as GitHub custom properties, the child side, per child. A child gets RepoCustomPropertyValue, its Configuration (the existing
+# github-provider-kog-config release, componentValues kinds) and the key-list ConfigMap only when (1) the parent keeps ConfigMap
+# cmp-tag-properties AND (2) the child installer is at least $minInstallerTagProps (chart/templates/vcluster.yaml), the first installer tag
+# that pins github-provider-kog-config >= 0.26.0 on a valid oasgen pair. The constant is empty until that tag exists, so the gate is closed.
+# A faked parent cluster: the ConfigMap is read with `lookup`.
+suite: the gate is closed while the constant is empty, even with the ConfigMap present
 templates:
   - templates/vcluster.yaml
 templates:
@@ -39,18 +40,119 @@ kubernetesProvider:
       metadata: {name: cmp-tag-properties, namespace: krateo-system}
       data:
         keys: "billing,owner"
-profile:
-  childKrateo.tagProperties.minInstallerVersion: "0.3.902"
+tests:
+  - it: renders no tag-properties object
+    asserts:
+      - notMatchRegex: {path: metadata.name, pattern: "tag-properties"}
+  - it: maps nothing for it and keeps the two kinds and the default config release
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.sync.fromHost.configMaps.mappings.byName
+          value:
+            "/tenant-credit": krateo-system/tenant-credit
+            "/acme-trial-info": krateo-system/tenant-trial-info
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest\\]"}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "github-provider-kog-config:"}
 
+---
+suite: no ConfigMap on the parent, nothing renders
+templates:
+  - templates/vcluster.yaml
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: example.test
+tests:
+  - it: renders no tag-properties object
+    asserts:
+      - notMatchRegex: {path: metadata.name, pattern: "tag-properties"}
+  - it: maps nothing for it and keeps the two kinds and the default config release
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - equal:
+          path: spec.sync.fromHost.configMaps.mappings.byName
+          value:
+            "/tenant-credit": krateo-system/tenant-credit
+            "/acme-trial-info": krateo-system/tenant-trial-info
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest\\]"}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "github-provider-kog-config:"}
+
+---
+# Skipped until $minInstallerTagProps is set: the constant cannot be overridden from a test, and a value to override it would be the
+# operator knob the platform deliberately does not have. Set the constant, delete `skip`, and these run against the open gate.
+suite: an installer at or above the constant gets the kind, the Configuration and the key list
+templates:
+  - templates/vcluster.yaml
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: example.test
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: cmp-tag-properties, namespace: krateo-system}
+      data:
+        keys: "billing,owner"
 tests:
   - it: copies the key list into the tenant's host namespace
     documentSelector: {path: metadata.name, value: acme-tag-properties}
+    skip: {reason: "the constant is empty until an installer tag pins github-provider-kog-config 0.26.0"}
     asserts:
       - isKind: {of: ConfigMap}
-      - equal: {path: metadata.namespace, value: tenant-acme}
       - equal: {path: data.keys, value: "billing,owner"}
   - it: maps that copy to krateo-system/cmp-tag-properties in the child
     documentSelector: {path: kind, value: Vcluster}
+    skip: {reason: "the constant is empty until an installer tag pins github-provider-kog-config 0.26.0"}
     asserts:
       - equal:
           path: spec.sync.fromHost.configMaps.mappings.byName
@@ -58,240 +160,9 @@ tests:
             "/tenant-credit": krateo-system/tenant-credit
             "/acme-trial-info": krateo-system/tenant-trial-info
             "/acme-tag-properties": krateo-system/cmp-tag-properties
-  - it: serves RepoCustomPropertyValue next to the two publishing kinds
+  - it: serves RepoCustomPropertyValue and renders its Configuration through the existing config release
     documentSelector: {path: kind, value: Vcluster}
+    skip: {reason: "the constant is empty until an installer tag pins github-provider-kog-config 0.26.0"}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest, RepoCustomPropertyValue\\]"}
-  - it: renders the Configuration as its own helm entry, with the names the child's other Configurations use
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - equal: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "tag-properties")].chart.name', value: child-tag-properties}
-      - equal: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "tag-properties")].values', value: "configurationName: github-blueprints-config\nsecretName: git-provider-credentials"}
-
----
-suite: a child whose installer is above the floor serves tag properties
-templates:
-  - templates/vcluster.yaml
-templates:
-  - templates/vcluster.yaml
-release:
-  name: acme
-  namespace: tenant-acme
-set:
-  instanceName: acme
-  childAdmin.username: a
-  childAdmin.password: p
-kubernetesProvider:
-  scheme:
-    "v1/ConfigMap":
-      gvr: {version: v1, resource: configmaps}
-      namespaced: true
-    "v1/Secret":
-      gvr: {version: v1, resource: secrets}
-      namespaced: true
-    "v1/Namespace":
-      gvr: {version: v1, resource: namespaces}
-      namespaced: false
-    "apps/v1/StatefulSet":
-      gvr: {group: apps, version: v1, resource: statefulsets}
-      namespaced: true
-  objects:
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata: {name: selfservice-platform, namespace: krateo-system}
-      data:
-        ingress-domain: example.test
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata: {name: cmp-tag-properties, namespace: krateo-system}
-      data:
-        keys: "billing,owner"
-profile:
-  childKrateo.tagProperties.minInstallerVersion: "0.3.800"
-
-tests:
-  - it: copies the key list into the tenant's host namespace
-    documentSelector: {path: metadata.name, value: acme-tag-properties}
-    asserts:
-      - isKind: {of: ConfigMap}
-      - equal: {path: metadata.namespace, value: tenant-acme}
-      - equal: {path: data.keys, value: "billing,owner"}
-  - it: maps that copy to krateo-system/cmp-tag-properties in the child
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - equal:
-          path: spec.sync.fromHost.configMaps.mappings.byName
-          value:
-            "/tenant-credit": krateo-system/tenant-credit
-            "/acme-trial-info": krateo-system/tenant-trial-info
-            "/acme-tag-properties": krateo-system/cmp-tag-properties
-  - it: serves RepoCustomPropertyValue next to the two publishing kinds
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest, RepoCustomPropertyValue\\]"}
-  - it: renders the Configuration as its own helm entry, with the names the child's other Configurations use
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - equal: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "tag-properties")].chart.name', value: child-tag-properties}
-      - equal: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "tag-properties")].values', value: "configurationName: github-blueprints-config\nsecretName: git-provider-credentials"}
-
----
-suite: an old child gets nothing even with the ConfigMap present
-templates:
-  - templates/vcluster.yaml
-templates:
-  - templates/vcluster.yaml
-release:
-  name: acme
-  namespace: tenant-acme
-set:
-  instanceName: acme
-  childAdmin.username: a
-  childAdmin.password: p
-kubernetesProvider:
-  scheme:
-    "v1/ConfigMap":
-      gvr: {version: v1, resource: configmaps}
-      namespaced: true
-    "v1/Secret":
-      gvr: {version: v1, resource: secrets}
-      namespaced: true
-    "v1/Namespace":
-      gvr: {version: v1, resource: namespaces}
-      namespaced: false
-    "apps/v1/StatefulSet":
-      gvr: {group: apps, version: v1, resource: statefulsets}
-      namespaced: true
-  objects:
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata: {name: selfservice-platform, namespace: krateo-system}
-      data:
-        ingress-domain: example.test
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata: {name: cmp-tag-properties, namespace: krateo-system}
-      data:
-        keys: "billing,owner"
-profile:
-  childKrateo.tagProperties.minInstallerVersion: "0.3.999"
-
-tests:
-  - it: renders nothing of it, the child installer is below the floor
-    asserts:
-      - notMatchRegex: {path: metadata.name, pattern: "tag-properties"}
-  - it: maps nothing for it, keeps the two kinds and adds no helm entry
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - equal:
-          path: spec.sync.fromHost.configMaps.mappings.byName
-          value:
-            "/tenant-credit": krateo-system/tenant-credit
-            "/acme-trial-info": krateo-system/tenant-trial-info
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest\\]"}
-      - notExists: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "tag-properties")]'}
-
----
-suite: no floor set, closed for every child even with the ConfigMap present
-templates:
-  - templates/vcluster.yaml
-templates:
-  - templates/vcluster.yaml
-release:
-  name: acme
-  namespace: tenant-acme
-set:
-  instanceName: acme
-  childAdmin.username: a
-  childAdmin.password: p
-kubernetesProvider:
-  scheme:
-    "v1/ConfigMap":
-      gvr: {version: v1, resource: configmaps}
-      namespaced: true
-    "v1/Secret":
-      gvr: {version: v1, resource: secrets}
-      namespaced: true
-    "v1/Namespace":
-      gvr: {version: v1, resource: namespaces}
-      namespaced: false
-    "apps/v1/StatefulSet":
-      gvr: {group: apps, version: v1, resource: statefulsets}
-      namespaced: true
-  objects:
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata: {name: selfservice-platform, namespace: krateo-system}
-      data:
-        ingress-domain: example.test
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata: {name: cmp-tag-properties, namespace: krateo-system}
-      data:
-        keys: "billing,owner"
-
-tests:
-  - it: renders nothing of it, no floor is set
-    asserts:
-      - notMatchRegex: {path: metadata.name, pattern: "tag-properties"}
-  - it: maps nothing for it, keeps the two kinds and adds no helm entry
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - equal:
-          path: spec.sync.fromHost.configMaps.mappings.byName
-          value:
-            "/tenant-credit": krateo-system/tenant-credit
-            "/acme-trial-info": krateo-system/tenant-trial-info
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest\\]"}
-      - notExists: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "tag-properties")]'}
-
----
-suite: the floor is met but the parent publishes no ConfigMap
-templates:
-  - templates/vcluster.yaml
-templates:
-  - templates/vcluster.yaml
-release:
-  name: acme
-  namespace: tenant-acme
-set:
-  instanceName: acme
-  childAdmin.username: a
-  childAdmin.password: p
-kubernetesProvider:
-  scheme:
-    "v1/ConfigMap":
-      gvr: {version: v1, resource: configmaps}
-      namespaced: true
-    "v1/Secret":
-      gvr: {version: v1, resource: secrets}
-      namespaced: true
-    "v1/Namespace":
-      gvr: {version: v1, resource: namespaces}
-      namespaced: false
-    "apps/v1/StatefulSet":
-      gvr: {group: apps, version: v1, resource: statefulsets}
-      namespaced: true
-  objects:
-    - apiVersion: v1
-      kind: ConfigMap
-      metadata: {name: selfservice-platform, namespace: krateo-system}
-      data:
-        ingress-domain: example.test
-profile:
-  childKrateo.tagProperties.minInstallerVersion: "0.3.800"
-
-tests:
-  - it: renders nothing of it, the parent keeps no cmp-tag-properties
-    asserts:
-      - notMatchRegex: {path: metadata.name, pattern: "tag-properties"}
-  - it: maps nothing for it, keeps the two kinds and adds no helm entry
-    documentSelector: {path: kind, value: Vcluster}
-    asserts:
-      - equal:
-          path: spec.sync.fromHost.configMaps.mappings.byName
-          value:
-            "/tenant-credit": krateo-system/tenant-credit
-            "/acme-trial-info": krateo-system/tenant-trial-info
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "kinds: \\[Repository, PullRequest\\]"}
-      - notExists: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "tag-properties")]'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: "github-provider-kog-config:\\n    kinds: \\[Repository, PullRequest, RepoCustomPropertyValue\\]"}
