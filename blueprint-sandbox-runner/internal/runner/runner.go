@@ -264,7 +264,9 @@ func CollectorValues(cfg config.Config) map[string]any {
 		"opentelemetry-collector": map[string]any{
 			"mode":              "deployment",
 			"priorityClassName": "",
-			"fullnameOverride":  CollectorRelease,
+			// From collector 0.1.56 the chart refuses to render in deployment mode without tolerations.
+			"tolerations":      []any{},
+			"fullnameOverride": CollectorRelease,
 			"presets": map[string]any{
 				"logsCollection":       off,
 				"hostMetrics":          off,
