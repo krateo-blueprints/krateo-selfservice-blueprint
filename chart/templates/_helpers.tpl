@@ -220,16 +220,8 @@ leaves the manifests, so a synced Secret of any of those names would race that d
 {{-   if and $agents.enabled (not $agents.clientKey) -}}
 {{-     $name := printf "%s-llm-client" (include "selfservice-krateo.clusterName" .) -}}
 {{-     $key := "" -}}
-{{-     $reissue := false -}}
 {{-     with (lookup "v1" "Secret" .Release.Namespace $name) -}}
 {{-       $key = (index (.data | default dict) "apiKey") | default "" | b64dec -}}
-{{/*      The Secret outlives the agents (vcluster.yaml): switched off, it stays and its apiKey is emptied in place, and it says so in
-          the annotation krateo.io/llm-key-state=revoked. That annotation, not the absence of a Secret, is what tells "the agents were
-          switched off, issue a new key now" from "the Secret was lost": a revoked Secret is re-issued IN PLACE (same object, no guard),
-          a Secret with an empty key but no such mark is treated as lost (it goes through the guard below like a missing one). */}}
-{{-       if eq (index ((.metadata | default dict).annotations | default dict) "krateo.io/llm-key-state" | default "") "revoked" -}}
-{{-         $key = "" -}}{{- $reissue = true -}}
-{{-       end -}}
 {{-     end -}}
 {{/*    A render never replaces a key that exists. The key lives in the host Secret <cluster>-llm-client, which vcluster syncs into
         the child (the child's copy is deleted with it, so the host Secret is the ONLY raw copy), and it is no longer part of the
@@ -245,7 +237,7 @@ leaves the manifests, so a synced Secret of any of those names would race that d
             exists, so if it is not seen the lookups are not answering: FAIL CLOSED, whatever else they said.
         Neither: agents are being enabled for the first time (an install, or an upgrade of a composition that never
         had agents), and the key is generated ONCE. Every later render finds the Secret and reuses it. */}}
-{{-     if and (not $key) (not $reissue) -}}
+{{-     if not $key -}}
 {{-       if and .Release.IsUpgrade (or (lookup "v1" "Secret" $brokerNs (printf "%s-llm-client-key" (include "selfservice-krateo.clusterName" .))) (lookup "v1" "Secret" $brokerNs (printf "%s-llm-client-key-b" (include "selfservice-krateo.clusterName" .)))) -}}
 {{-         fail (printf "refusing to generate a new LLM client key: the Secret %s/%s (key apiKey) is missing, but this composition was issued a key before (the gateway's hash Secret %s/%s-llm-client-key exists). A new key would replace the live one. If the lookup failed transiently, the next resync renders again. If the Secret was deleted, the key is lost: it was the only raw copy (the child's Secret %s is synced from it and is removed with it, and the parent holds only a hash), so the way forward is a rotation, which interrupts the tenant's agents until the child holds the new key" .Release.Namespace $name $brokerNs (include "selfservice-krateo.clusterName" .) (include "selfservice-krateo.llmChildSecret" .)) -}}
 {{-       end -}}
@@ -255,9 +247,6 @@ leaves the manifests, so a synced Secret of any of those names would race that d
 {{-     end -}}
 {{-     $_ := set $agents "clientKey" ($key | default (randAlphaNum 48)) -}}
 {{-     $_ := set $agents "_clientKeyManaged" true -}}
-{{/*    A re-issue after the agents were off: the parent hash Secrets were removed with them, so a leftover one (a half-applied off render) is
-        ignored and replaced by the hash of this key (llmKeyRotation). */}}
-{{-     if $reissue -}}{{- $_ := set $agents "_reissue" true -}}{{- end -}}
 {{-   end -}}
 {{/*  Key rotation (docs/llm-key-rotation.md): which parent hash Secrets are accepted and which raw key the child's host Secret holds.
       The two durations are platform-owned (a tenant edits its CR): on a platform the keys llm-key-refresh-interval and
@@ -869,7 +858,7 @@ Sets on .Values.childKrateo.agents: clientKey (what the host Secret holds), _rot
 {{- $hostHash := printf "sha256:%s" ($hostKey | sha256sum) -}}
 {{- $now := int64 (now | unixEpoch) -}}
 {{/* An install has no earlier state: a stale hash Secret of a failed first install is overwritten by this render's key (applyPlatform). */}}
-{{- $sec := dict "a" (ternary (lookup "v1" "Secret" $brokerNs (index $names "a")) "" (and .Release.IsUpgrade (not $agents._reissue))) "b" (ternary (lookup "v1" "Secret" $brokerNs (index $names "b")) "" (and .Release.IsUpgrade (not $agents._reissue))) -}}
+{{- $sec := dict "a" (ternary (lookup "v1" "Secret" $brokerNs (index $names "a")) "" .Release.IsUpgrade) "b" (ternary (lookup "v1" "Secret" $brokerNs (index $names "b")) "" .Release.IsUpgrade) -}}
 {{- $hashOf := dict "a" "" "b" "" -}}
 {{- $supOf := dict "a" "" "b" "" -}}
 {{- range $slot, $s := $sec -}}

@@ -52,22 +52,16 @@ Secret in both directions, and deleting and re-creating it under a running consu
 
 | Event | What happens to the host Secret | The gateway |
 | --- | --- | --- |
-| agents switched on, first time | created with a generated key, annotated `krateo.io/llm-key-state: active` | the hash Secret is rendered |
+| agents switched on, first time | created with a generated key | the hash Secret is rendered |
 | rotation (promote) | the same object is patched: `apiKey` takes the new key | the old hash stays for the grace window |
-| agents switched **off** | the same object stays: `apiKey` is emptied in place, annotated `krateo.io/llm-key-state: revoked` | the hash Secrets are no longer rendered, so Helm deletes them in the same upgrade: the key is refused at once, as before |
-| agents switched **on** again | a NEW key is written into the same object (never the revoked one), annotated `active` | the new key's hash Secret is rendered; a leftover hash from a half-applied off render is replaced |
+| agents switched **off** | the same object stays, with the key it holds, byte-identical; nothing is generated | the hash Secrets are no longer rendered, so Helm deletes them in the same upgrade: the key is refused at once |
+| agents switched **on** again | the same object, the same key | the hash Secret is rendered again from that key |
 
-Revocation does not depend on the host Secret: the gateway accepts keys only by the hash Secrets, and they exist only while the agents are on. Emptying
-the host Secret also takes the raw key out of the tenant namespace.
+Revocation does not depend on the host Secret: the gateway accepts keys only by the hash Secrets, and they exist only while the agents are on. A
+composition that never had agents holds an empty Secret; nothing in the child reads it, because the sync mapping exists only while the agents are on.
 
-The annotation is what tells "the agents were switched off, issue a new key" from "the Secret was lost". A Secret marked `revoked` is re-issued in place.
-A Secret that is missing, or empty without the mark, is a lost key: on an upgrade where the gateway's hash Secret exists, or where the namespace cannot be
-read, the render refuses to generate a new key (the guard described under Recovery is unchanged). A composition that never had agents also holds the
-empty, `revoked` Secret; nothing in the child reads it, because the sync mapping exists only while the agents are on.
-
-Consumers: the voice UI's mounted file follows the new key by itself; an env var is read when the container starts, so a consumer that reads
-`OPENAI_API_KEY` keeps the value it started with until its pod restarts. kagent's secret hash rolls the agent pods when the Secret's data changes, so
-agents restart once at each change, including when the key is emptied and when the new key arrives. Switching the agents off removes the agents themselves.
+A Secret that is lost (missing, or empty) is not re-issued by a render: on an upgrade where the gateway's hash Secret exists, or where the namespace
+cannot be read, the render refuses to generate a new key (the guard described under Recovery is unchanged).
 
 ## Settings
 

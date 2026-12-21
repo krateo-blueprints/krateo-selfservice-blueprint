@@ -1,5 +1,5 @@
-# Agents disabled (the default): no sync mapping, no key anywhere, no key in the Vcluster spec. The host Secret <cluster>-llm-client is rendered EMPTY
-# and marked revoked (it lives for the whole life of the composition: llm_client_key_one_secret_off_test.yaml); the Vcluster itself is unchanged.
+# Agents disabled (the default): no sync mapping, no key in the Vcluster spec. The host Secret <cluster>-llm-client is rendered EMPTY (it lives for
+# the whole life of the composition: llm_client_key_one_secret_off_test.yaml); the Vcluster itself is unchanged.
 suite: agents disabled renders no LLM client key and no mapping
 templates:
   - templates/vcluster.yaml
@@ -28,11 +28,10 @@ tests:
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'must-not-appear|llm-client|llm-gateway-key'}
       - equal: {path: spec.sync.fromHost.secrets.mappings.byName, value: {"/acme-admin-password": "krateo-system/admin-password"}}
 
-  - it: only the Vcluster and the empty, revoked host Secret are rendered; the supplied key appears nowhere
+  - it: only the Vcluster and the empty host Secret are rendered; the supplied key appears nowhere
     asserts:
       - hasDocuments: {count: 2}
   - it: the host Secret holds no key
     documentSelector: {path: kind, value: Secret}
     asserts:
       - equal: {path: stringData.apiKey, value: ""}
-      - equal: {path: 'metadata.annotations["krateo.io/llm-key-state"]', value: revoked}

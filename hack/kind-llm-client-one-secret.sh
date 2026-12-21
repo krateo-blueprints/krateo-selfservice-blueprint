@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# The host Secret <cluster>-llm-client is ONE object for the life of the composition (docs/llm-key-rotation.md): switching the agents off empties its key
-# IN PLACE and switching them on writes a new key into the SAME object, so a pod in the child that reads it never sees the Secret deleted and re-created
-# (vcluster syncs it both ways, and a delete and re-create under a running consumer can leave a stale child copy: docs/child-admin-password.md).
+# The host Secret <cluster>-llm-client is ONE object with ONE key for the life of the composition (docs/llm-key-rotation.md): switching the agents off
+# leaves it as it is (same UID, same key) and switching them on finds the same key, so a pod in the child that reads it never sees the Secret deleted,
+# re-created or changed (vcluster syncs it both ways, and a delete and re-create under a running consumer can leave a stale child copy:
+# docs/child-admin-password.md).
 #
 # Real: the chart (rendered three times against the live cluster, so every lookup reads real state: agents on, off, on), Helm's own create / patch /
 # delete of the rendered objects (a stub release carries exactly the documents the chart emits for the key), a REAL vcluster 0.37.9 with its fromHost
 # sync, kube-apiserver, kubelet. Stand-in: the child's consumers (a Deployment that reads llm-client-credential by secretKeyRef and by volume).
-# Part 1 (no vcluster): the host Secret's UID never changes, its key is empty while off and new after, and the gateway's hash Secrets are gone while off.
-# Part 2: with a pod-referenced consumer running in the child, the child copy ends on the new key and the consumer pod is not replaced.
+# Part 1 (no vcluster): the host Secret's UID and key never change, and the gateway's hash Secrets are gone while off and back after.
+# Part 2: with a pod-referenced consumer running in the child, the child copy keeps the same key through off and on and the consumer pod is not replaced.
 # MUTATE=1 renders the Secret only while the agents are on (the old behaviour): Part 1 must then FAIL on the UID. Run by .github/workflows/llm-client-one-secret-kind.yaml.
 set -Eeuo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -75,30 +76,27 @@ stub "$work/k1.yaml" install
 U1="$(uid)"; KEY1="$(hostkey)"
 [ -n "$U1" ] || die "the host Secret was not created"
 [ "${#KEY1}" -ge 32 ] || die "the host Secret holds no generated key"
-[ "$(K -n "$ns" get secret "$host" -o jsonpath='{.metadata.annotations.krateo\.io/llm-key-state}')" = active ] || die "the host Secret is not marked active"
 [ "$(hashsecrets)" -ge 1 ] || die "no gateway hash Secret while the agents are on"
-pass "STEP 1: host Secret $U1 holds a key (not printed) and is marked active; the hash Secret exists"
+pass "STEP 1: host Secret $U1 holds a key (not printed); the hash Secret exists"
 
-echo "STEP 2: agents OFF: the same host Secret, key emptied in place; the hash Secrets go (the key is refused at once)"
+echo "STEP 2: agents OFF: the same host Secret with the same key; the hash Secrets go (the key is refused at once)"
 render off "$work/r2.yaml"; keydocs "$work/r2.yaml" "$work/k2.yaml" >/dev/null
 stub "$work/k2.yaml" upgrade
 U2="$(uid)"
 [ -n "$U2" ] || die "UID check: the host Secret does not exist while the agents are off (it was deleted)"
 [ "$U2" = "$U1" ] || die "UID changed: the host Secret was deleted and re-created when the agents went off ($U1 -> $U2)"
-[ -z "$(hostkey)" ] || die "the host Secret still holds a key while the agents are off"
-[ "$(K -n "$ns" get secret "$host" -o jsonpath='{.metadata.annotations.krateo\.io/llm-key-state}')" = revoked ] || die "the host Secret is not marked revoked"
+[ "$(hostkey)" = "$KEY1" ] || die "the host Secret's key changed while the agents are off"
 [ "$(hashsecrets)" = 0 ] || die "a gateway hash Secret is still accepted while the agents are off"
-pass "STEP 2: same UID, key empty, marked revoked, no hash Secret left"
+pass "STEP 2: same UID, same key, no hash Secret left"
 
-echo "STEP 3: agents ON again: a new key in the SAME object (no guard fired, no leftover hash needed)"
+echo "STEP 3: agents ON again: the same key in the SAME object, and the hash Secret is back"
 render on "$work/r3.yaml"; keydocs "$work/r3.yaml" "$work/k3.yaml" >/dev/null
 stub "$work/k3.yaml" upgrade
 U3="$(uid)"; KEY3="$(hostkey)"
 [ "$U3" = "$U1" ] || die "UID changed: the host Secret was deleted and re-created when the agents came back ($U1 -> $U3)"
-[ "${#KEY3}" -ge 32 ] || die "no new key after the agents came back"
-[ "$KEY3" != "$KEY1" ] || die "the key after off -> on is the revoked one: a revoked key must never come back"
+[ "$KEY3" = "$KEY1" ] || die "the key after off -> on is not the one the Secret always held"
 [ "$(hashsecrets)" -ge 1 ] || die "no gateway hash Secret after the agents came back"
-pass "STEP 3: same UID $U3, a NEW key, marked active, the hash Secret is back"
+pass "STEP 3: same UID $U3, same key, the hash Secret is back"
 if [ "${MUTATE:-0}" = 1 ]; then echo "MUTATE=1 reached the end: the mutation was NOT detected"; exit 0; fi
 
 echo "STEP 4: part 2, a pod-referenced consumer in a real vcluster; off, then on, in the same Helm release"
@@ -165,28 +163,23 @@ C -n "$cns" rollout status deploy/consumer --timeout=240s >/dev/null || die "con
 puid="$(C -n "$cns" get pod -l app=consumer -o jsonpath='{.items[0].metadata.uid}')"
 pass "STEP 4: the consumer reads llm-client-credential by secretKeyRef and by volume"
 
-echo "STEP 5: agents OFF under the running consumer"
+echo "STEP 5: agents OFF under the running consumer: the host Secret and the child copy do not change"
 stub "$work/k2.yaml" upgrade
 [ "$(uid)" = "$U1" ] || die "UID changed at off, under a running consumer"
-EMPTY="$(printf '' | sha)"
-poll 120 child_is "$EMPTY" || die "the child copy did not follow the emptied host Secret"
-pass "STEP 5: the host Secret kept its UID and the child copy followed it to empty"
+sleep 20
+child_is "$H3" || die "the child copy changed when the agents went off"
+pass "STEP 5: the host Secret kept its UID and the child copy kept the key"
 
-echo "STEP 6: agents ON again: the new key reaches the child; the consumer pod is not replaced; the env reader keeps the old value until a restart"
+echo "STEP 6: agents ON again: still the same key; the consumer pod is not replaced"
 render on "$work/r4.yaml"; keydocs "$work/r4.yaml" "$work/k4.yaml" >/dev/null
 stub "$work/k4.yaml" upgrade
 [ "$(uid)" = "$U1" ] || die "UID changed at on, under a running consumer"
-KEY4="$(hostkey)"; H4="$(printf %s "$KEY4" | sha)"
-[ "${#KEY4}" -ge 32 ] || die "no new key after on"
-[ "$H4" != "$H3" ] || die "the key after off -> on is the revoked one"
-poll 180 child_is "$H4" || die "the child copy did not end on the new key (stale or empty)"
+[ "$(hostkey)" = "$KEY1" ] || die "the host key changed at on"
+sleep 20
+child_is "$H3" || die "the child copy changed when the agents came back"
 mount_is() { [ "$(C -n "$cns" exec deploy/consumer -- cat /k/apiKey 2>/dev/null | sha)" = "$1" ]; }
-poll 180 mount_is "$H4" || die "the mounted file did not follow to the new key"
+mount_is "$H3" || die "the mounted file does not hold the key"
 [ "$(C -n "$cns" get pod -l app=consumer -o jsonpath='{.items[0].metadata.uid}')" = "$puid" ] || die "the consumer pod was replaced"
-envhash="$(C -n "$cns" exec deploy/consumer -- sh -c 'printf %s "$KEY"' | sha)"
-echo "NOTE env reader holds: $([ "$envhash" = "$H3" ] && echo 'the key it started with' || echo 'something else')"
-[ "$envhash" = "$H3" ] || die "the env reader's value changed without a restart"
-C -n "$cns" rollout restart deploy/consumer >/dev/null; C -n "$cns" rollout status deploy/consumer --timeout=240s >/dev/null
-[ "$(C -n "$cns" exec deploy/consumer -- sh -c 'printf %s "$KEY"' | sha)" = "$H4" ] || die "the restarted env reader does not hold the new key"
-pass "STEP 6: host UID unchanged, child copy and mounted file on the new key, env reader on the new key after a restart"
+[ "$(C -n "$cns" exec deploy/consumer -- sh -c 'printf %s "$KEY"' | sha)" = "$H3" ] || die "the env reader does not hold the key"
+pass "STEP 6: host UID and key unchanged, child copy, mounted file and env reader on the same key, consumer pod not replaced"
 echo "DONE"

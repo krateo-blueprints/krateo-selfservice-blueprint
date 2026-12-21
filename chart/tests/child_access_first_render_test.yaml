@@ -50,7 +50,6 @@ tests:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: 'name: showback-reader-token-1\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.manifests', pattern: '  - nodes\n  verbs:\n  - get\n  - list\n  - watch\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding'}
   - it: renders nothing on the parent until the child's copy exists
-    documentSelector: {path: kind, value: Vcluster}
     template: templates/child-access.yaml
     asserts:
       - hasDocuments: {count: 0}

@@ -144,7 +144,6 @@ tests:
       - equal: {path: roleRef.name, value: dev-child-access}
 
   - it: renders no tenant-facing grant (only one Role and one RoleBinding, both for the collector)
-    documentSelector: {path: kind, value: Vcluster}
     template: templates/child-access.yaml
     asserts:
       - hasDocuments: {count: 4}
