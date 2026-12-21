@@ -12,9 +12,24 @@ if [ "${1:-}" = "--self-test" ]; then
   for ok in "0.23.0 1.11.0" "0.23.0 1.8.6" "0.24.0 1.14.0" "0.24.1 1.17.0"; do try $ok || { echo "::error::self-test: valid pair $ok refused"; exit 1; }; done
   for bad in "0.22.1 1.11.0" "0.23.0 1.14.0" "0.22.1 1.17.0" "0.23.0 1.8.5" "0.24.0 1.13.0"; do try $bad && { echo "::error::self-test: invalid pair $bad accepted"; exit 1; }; done
   try 0.24.0 1.14.0 0.25.0 && { echo "::error::self-test: config 0.25.0 accepted"; exit 1; }
-  echo "self-test ok: valid pairs pass, invalid pairs refused"; exit 0
+  # the guard between the constant and the suites: both directions, on planted copies of the template and the tests
+  tpl="$here/chart/templates/vcluster.yaml"; tst="$here/chart/tests/child_tag_properties_test.yaml"
+  guard() { python3 -I "$here/hack/check-child-tag-properties-guard.py" "$1" "$2" >/dev/null 2>&1; }
+  guard "$tpl" "$tst" || { echo "::error::self-test: the real constant and suites disagree"; exit 1; }
+  sed 's/\(minInstallerTagProps := \)""/\1"0.3.999"/' "$tpl" > "$t/open.yaml"
+  guard "$t/open.yaml" "$tst" && { echo "::error::self-test: a non-empty constant with the open-path suite still skipped was accepted"; exit 1; }
+  sed '/skip: {reason/d' "$tst" > "$t/unskipped.yaml"
+  guard "$t/open.yaml" "$t/unskipped.yaml" || { echo "::error::self-test: a non-empty constant with the open-path suite running was refused"; exit 1; }
+  python3 - "$tst" "$t/skipclosed.yaml" <<'PY'
+import sys
+s = open(sys.argv[1]).read().replace("  - it: renders no tag-properties object\n", "  - it: renders no tag-properties object\n    skip: {reason: planted}\n", 1)
+open(sys.argv[2], "w").write(s)
+PY
+  guard "$tpl" "$t/skipclosed.yaml" && { echo "::error::self-test: an empty constant with the closed-gate suite skipped was accepted"; exit 1; }
+  echo "self-test ok: valid pairs pass, invalid pairs refused, the constant/suite guard fails in both directions"; exit 0
 fi
 . "$here/hack/lib-profile.sh"
+python3 -I "$here/hack/check-child-tag-properties-guard.py" "$here/chart/templates/vcluster.yaml" "$here/chart/tests/child_tag_properties_test.yaml" || exit 1
 floor="$(sed -n 's/^{{- \$minInstallerTagProps := "\(.*\)" -}}$/\1/p' "$here/chart/templates/vcluster.yaml")"
 if [ -z "${floor+x}" ] || ! grep -q 'minInstallerTagProps :=' "$here/chart/templates/vcluster.yaml"; then echo "::error::the constant \$minInstallerTagProps is gone from vcluster.yaml"; exit 1; fi
 if [ -z "$floor" ]; then echo "tag properties closed (empty constant): nothing to prove"; exit 0; fi
