@@ -4,7 +4,7 @@
 usage: unittest-chart-profile.py <profile-cr.yaml> <tests-dir>
 The default profile is the `default` CR rendered by the child-platform-profile chart. A `profile:` map at suite or test level
 (dotted paths, like `set:`; the value __unset__ removes the key) is applied over it for that test; `profile: absent` at test level
-leaves the profile out of the cluster; the key is removed, helm-unittest does not know it. A suite's own
+leaves the profile out of the cluster; the token @profile.childKrateo.installer.version@ in an assertion is replaced by the profile's installer version for that test; the key is removed, helm-unittest does not know it. A suite's own
 kubernetesProvider is kept: a test-level provider adds to the suite-level one, so the profile goes at test level only.
 """
 import copy, glob, sys, yaml
@@ -33,6 +33,19 @@ PLACEHOLDERS = [
     {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "placeholder"}},
     {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": {"name": "placeholder.example.test"}},
 ]
+
+
+TOKEN = "@profile.childKrateo.installer.version@"  # in an assertion value: the installer version of THIS test's profile
+
+
+def subst(x, version):
+    if isinstance(x, str):
+        return x.replace(TOKEN, str(version))
+    if isinstance(x, dict):
+        return {k: subst(v, version) for k, v in x.items()}
+    if isinstance(x, list):
+        return [subst(v, version) for v in x]
+    return x
 
 
 UNSET = "__unset__"  # as a value: remove the key (a profile that lacks it)
@@ -75,6 +88,8 @@ for f in sorted(glob.glob(tests_dir + "/*.yaml")):
             test_over = t.pop("profile", None)
             absent = test_over == "absent"  # no ChildPlatformProfile in the cluster at all
             apply(cr["spec"], None if absent else test_over)
+            if "asserts" in t:
+                t["asserts"] = subst(t["asserts"], cr["spec"].get("childKrateo", {}).get("installer", {}).get("version", ""))
             prov = t.setdefault("kubernetesProvider", {})
             objs = prov.setdefault("objects", [])
             have = {(o.get("kind"), o.get("metadata", {}).get("name")) for o in objs}
