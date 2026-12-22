@@ -10,7 +10,6 @@ chart:
 set:
   instanceName: dev
   childAdmin.username: a
-  childAdmin.password: not-a-credential
   childKrateo.ingress.clusterIssuer: issuer
   childKrateo.ssoFederation.enabled: false
   childKrateo.agents.enabled: true
@@ -51,7 +50,6 @@ kubernetesProvider:
 tests:
   - it: readers listed and agents on - refused, naming the missing gateway value
     template: templates/vcluster.yaml
-    documentSelector: {path: kind, value: Vcluster}
     asserts:
       - failedTemplate:
           errorPattern: 'parent-sso-readers lists a reader for this tenant, and childKrateo\.agents\.enabled is true.*authorization\.defaultSubjects'

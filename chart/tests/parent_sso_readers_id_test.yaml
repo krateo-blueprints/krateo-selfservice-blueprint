@@ -65,7 +65,7 @@ tests:
       - equal: {path: metadata.name, value: child-acme.dev-reader-monitor-6e5d7d1e}
   - it: the tenant owner's own membership (no id) is untouched - no field, the name it always had
     template: templates/parent-sso.yaml
-    documentSelector: {path: metadata.name, value: child-acme.dev-member}
+    documentSelector: {path: spec.group, value: "child:acme.dev:member"}
     asserts:
       - isKind: {of: GroupMembership}
       - notExists: {path: spec.expectedUserId}

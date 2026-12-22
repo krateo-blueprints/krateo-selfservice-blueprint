@@ -10,7 +10,6 @@ chart:
 set:
   instanceName: dev
   childAdmin.username: a
-  childAdmin.password: not-a-credential
   childKrateo.ingress.clusterIssuer: issuer
   childKrateo.ssoFederation.enabled: false
   childKrateo.agents.enabled: true

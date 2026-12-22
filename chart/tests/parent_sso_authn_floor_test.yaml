@@ -10,11 +10,10 @@ chart:
 set:
   instanceName: dev
   childAdmin.username: a
-  childAdmin.password: not-a-credential
   childKrateo.ingress.clusterIssuer: issuer
   childKrateo.ssoFederation.enabled: false
-  childKrateo.installer.version: "0.3.900"
 profile:
+  childKrateo.installer.version: "0.3.900"
   childKrateo.platformStatus.enabled: false
 kubernetesProvider:
   scheme:
@@ -49,7 +48,6 @@ kubernetesProvider:
 tests:
   - it: a reader listed for a tenant whose child installer is 0.3.900 - refused (RED while selfservice-krateo.minInstallerAuthn is empty)
     template: templates/vcluster.yaml
-    documentSelector: {path: kind, value: Vcluster}
     asserts:
       - failedTemplate:
           errorPattern: 'parent-sso-readers lists a reader for this tenant, which needs childKrateo\.installer\.version >= .*pins authn and authn-crds 0\.83\.0.*It is 0\.3\.900'
