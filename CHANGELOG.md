@@ -4,6 +4,17 @@
 
 ## Unreleased
 
+## 0.2.168
+
+**Every existing tenant's control plane restarts once with this release**, for about a minute. Data, volumes and etcd are untouched.
+
+### Changed
+
+- **Every child's control plane runs the open-source vCluster image.** `child-platform-profile` sets `vcluster.controlPlane.statefulSet.image` to `ghcr.io/loft-sh/vcluster-oss` 0.37.9 (Apache 2.0), pinned by the multi-arch index digest, in place of the chart's default `loft-sh/vcluster-pro`. The version stays the same, and no feature that only the pro image honours is used. A rehearsal in CI covers it: a new child comes up, the host-to-child Secret mapping still syncs, and an existing child moves to the open-source image in place, with the same helm release, StatefulSet, volume and etcd pod.
+  **Before you upgrade:** nothing to set. A new tenant simply starts with the new image; an existing one moves on its next reconcile, with the one restart above. If your cluster pulls images only from an allow-listed registry or mirror, make sure `ghcr.io/loft-sh/vcluster-oss` 0.37.9 is available there.
+- **The chart refuses a value that only the pro image honours**, at render and with the key named, because the open-source build does not start with it: `childKrateo.sleep`, a custom resource sync, sync patches, namespace sync, embedded etcd, an external database, embedded CoreDNS, central admission webhooks, private nodes, hybrid scheduling, resource claims, `snapshots`, `deletion`, `platform` and the like (the list is vCluster 0.37.9 `IsProFeatureEnabled` plus the translate patches).
+  **Before you upgrade:** if a tenant or your profile uses one of these, remove it first. If you hold a licence and want the pro image, set `vcluster.controlPlane.statefulSet.image.repository` to `loft-sh/vcluster-pro` in the ChildPlatformProfile; the refusal then no longer applies.
+
 ## 0.2.167
 
 No control plane restarts in this release: nothing in it changes what the chart renders for a tenant's control plane.
