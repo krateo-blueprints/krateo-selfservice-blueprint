@@ -1,7 +1,7 @@
-# Platform key agents-tenants: the tenants that may have the assistant (the key present but empty or blank: nobody, unlike the key absent, which changes nothing). Everything that follows the assistant must
+# Platform key agents-tenants: the tenants that may have the assistant (a present but blank list means nobody). Everything that follows the assistant must
 # follow the same answer: the LLM client key Secret, the budget alert, the fleet and gateway features, the Autopilot URL, the agent
 # route and host, the voice UI and specialistAgents. The tenant's own CR says agents.enabled: true throughout; only the platform decides.
-suite: agents-tenants, a present but empty or blank list means nobody
+suite: agents-tenants, a present but blank list means nobody
 templates:
   - templates/vcluster.yaml
   - templates/ingress.yaml

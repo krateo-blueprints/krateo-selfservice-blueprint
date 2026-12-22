@@ -81,6 +81,8 @@ has no password anywhere in the rendered output (every document of every templat
     kind: HTTPRoute
     metadata:
       annotations:
+        krateo.io/assistant: "Off"
+        krateo.io/assistant-reason: switched off in the tenant's own settings
         krateo.io/plan: trial
       labels:
         app.kubernetes.io/instance: dev
