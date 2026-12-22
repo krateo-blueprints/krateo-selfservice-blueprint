@@ -3,7 +3,8 @@ Approver RBAC: what the portal's Approve step needs from the caller's own identi
 approverGroups. Roles and RoleBindings only, never a ClusterRole: a tenant must never hold one.
 
   {{ .Values.recordNamespace }}   configmaps get, patch, unnamed (record names vary and RBAC has no prefix match;
-                                  the record guard decides every write). No list, no create, no delete.
+                                  the record guard decides every write). No list, no delete. No create: the approvers' create right
+                                  for the typed sandbox test values belongs to the blueprint-sandbox chart, next to the guard that limits it.
   {{ .Values.config.namespace }}  configmaps get, named {{ .Values.config.name }}
   {{ .Values.settingsNamespace }} configmaps get, named {{ .Values.settingsName }}
 

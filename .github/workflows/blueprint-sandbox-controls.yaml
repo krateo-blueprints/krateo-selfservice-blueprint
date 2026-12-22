@@ -1,0 +1,55 @@
+name: blueprint-sandbox-controls
+
+# The planted defects of the typed test values: each is one deliberate change to a rendered policy (a limit moved, a check removed, a credential
+# shape dropped) and the Kyverno CLI cases must fail on it; a defect that survives means no case watches that line. They take a long time, so they
+# run in their own jobs (one per script, in parallel) and only when the policies, the cases or these scripts change.
+on:
+  pull_request:
+    paths:
+      - "blueprint-sandbox/templates/**"
+      - "blueprint-sandbox/tests/kyverno/**"
+      - "blueprint-sandbox/hack/**"
+      - "blueprint-rollout/templates/**"
+      - "blueprint-rollout/tests/**"
+      - "blueprint-rollout/hack/**"
+      - ".github/workflows/blueprint-sandbox-controls.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        script:
+          - blueprint-sandbox/hack/kyverno-values-controls.sh
+          - blueprint-sandbox/hack/kyverno-typed-controls.sh
+          - blueprint-rollout/hack/kyverno-typed-controls.sh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Install the Kyverno CLI (checksum verified)
+        env:
+          KYVERNO_CLI_VERSION: v1.19.2
+        run: |
+          set -euo pipefail
+          f="kyverno-cli_${KYVERNO_CLI_VERSION}_linux_x86_64.tar.gz"
+          base="https://github.com/kyverno/kyverno/releases/download/${KYVERNO_CLI_VERSION}"
+          curl -fsSLO "${base}/${f}"
+          curl -fsSL "${base}/checksums.txt" | grep " ${f}\$" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/kyverno" && tar -xzf "$f" -C "$RUNNER_TEMP/kyverno" kyverno
+
+      - name: Planted defects (${{ matrix.script }})
+        run: |
+          set -euo pipefail
+          PATH="$RUNNER_TEMP/kyverno:$PATH" bash "${{ matrix.script }}"

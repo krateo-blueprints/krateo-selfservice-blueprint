@@ -1,0 +1,38 @@
+{{- /*
+The approvers' `create` on ConfigMaps in the record namespace, for the test values typed in the portal (docs/blueprint-sandbox.md, "Test values typed in the
+portal"). RBAC cannot restrict a name on create: the guard (templates/values-guard.yaml) is the only limit on WHICH ConfigMap, so this Role is rendered
+only while that guard is in the cluster (helper blueprint-sandbox.approverCreate). Kubernetes adds nothing else: the approvers' get and patch on the same
+ConfigMaps come from blueprint-rollout. One binding per approver group, named with a hash of the group name (group names are not valid object names).
+*/}}
+{{- if include "blueprint-sandbox.approverCreate" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: blueprint-sandbox-approver-create
+  namespace: {{ .Values.recordNamespace }}
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-sandbox
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+{{- range $group := .Values.approverGroups }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: blueprint-sandbox-approver-create-{{ $group | sha256sum | trunc 10 }}
+  namespace: {{ $.Values.recordNamespace }}
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: blueprint-sandbox-approver-create
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ $group | quote }}
+{{- end }}
+{{- end }}

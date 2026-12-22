@@ -19,6 +19,20 @@ recordNamespace: krateo-blueprint-records
 approverGroups:
   - admins
 
+# The test values a person types in the portal (ConfigMap blueprint-sandbox-values-<blueprint> in recordNamespace): the guard that is
+# the only protection of that object (docs/blueprint-sandbox.md, "Test values typed in the portal"). OFF by default: with it off nothing
+# below renders (no policy, no create right, no marker). The create right is rendered only while the guard policy is in the cluster; without it the page offers nothing.
+valuesGuard:
+  enabled: false
+  # The group a writer must belong to (the installer maps acr gold to krateo:loa:2). No default that switches the check off: enabled with
+  # an empty stepUpGroup fails the render.
+  stepUpGroup: ""
+  # How this chart learns what is in the cluster: that blueprint-rollout's approval rule and platform-only keys are in force (the capability marker),
+  # and that this chart's own guard policy and the record namespace are there (the approvers' create right).
+  # auto: a lookup at install or upgrade time. assumed: no lookup, for a rendering applied by another tool (helm template cannot look anything up);
+  # the marker and the create right are then rendered without any check, so use it only when both charts come from one release with both switches on.
+  rolloutRules: auto
+
 # The username the sandbox runs report telemetry under (the namespace annotation krateo.io/tenant-username).
 tenantUsername: sandbox-test
 
@@ -86,6 +100,11 @@ runner:
   # real: the image repository. The tag is this chart's version (.Chart.Version), set by the release that builds the
   # image; it is not a value.
   imageRepository: ghcr.io/krateo-blueprints/blueprint-sandbox-runner
+  # real: this release's runner reads the typed test values (docs/blueprint-sandbox.md, "Test values typed in the portal"): it merges
+  # the run's copy sandbox-typed-values over the chart's sandbox-values.yaml and reports the chart file's hash. The run policy stamps the
+  # typed hash on a run only when this is true AND valuesGuard.enabled AND mode is real, so a pass never claims values an older runner
+  # image never read. It moves with the runner: the release that builds a runner without this capability sets it false.
+  typedValues: true
   # real: the runner's budgets, in seconds.
   pullTimeoutSeconds: 120
   installTimeoutSeconds: 600

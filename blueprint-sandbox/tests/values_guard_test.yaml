@@ -1,0 +1,103 @@
+suite: blueprint-sandbox typed values guard
+templates:
+  - templates/values-guard.yaml
+tests:
+  - it: renders nothing by default (the guard is off)
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders nothing when enabled is false even with a group
+    set:
+      valuesGuard:
+        stepUpGroup: krateo:loa:2
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: refuses to render when enabled without a step-up group (no default that switches the check off)
+    set:
+      valuesGuard:
+        enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: valuesGuard.stepUpGroup
+  - it: renders the stamp and the guard when enabled
+    set:
+      valuesGuard:
+        enabled: true
+        stepUpGroup: krateo:loa:2
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: MutatingPolicy
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: krateo-sandbox-values-stamp
+        documentIndex: 0
+      - isKind:
+          of: ValidatingPolicy
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: krateo-sandbox-values
+        documentIndex: 1
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+        documentIndex: 1
+      - equal:
+          path: spec.validationActions
+          value: [Deny]
+        documentIndex: 1
+  - it: matches only CREATE and UPDATE, never DELETE, in the record namespace (a refused delete would hang the namespace controller)
+    set:
+      valuesGuard:
+        enabled: true
+        stepUpGroup: krateo:loa:2
+    asserts:
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].operations
+          value: [CREATE, UPDATE]
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules[0].operations
+          value: [CREATE, UPDATE]
+        documentIndex: 1
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: krateo-blueprint-records
+        documentIndex: 1
+  - it: asks for the configured step-up group and the configured approver groups
+    set:
+      valuesGuard:
+        enabled: true
+        stepUpGroup: acme:gold
+      approverGroups: [ops, leads]
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "hasStepUp")].expression
+          pattern: '"acme:gold" in variables.groups'
+        documentIndex: 1
+      - matchRegex:
+          path: spec.variables[?(@.name == "isApprover")].expression
+          pattern: '\["ops","leads"\]'
+        documentIndex: 1
+  - it: the stamp writes the three stamps from the platform's own facts
+    set:
+      valuesGuard:
+        enabled: true
+        stepUpGroup: krateo:loa:2
+    asserts:
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'krateo.io/values-set-by": request.userInfo.username'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'krateo.io/values-sha256": hash.sha256\('
+        documentIndex: 0
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'krateo.io/values-set-at": string\(time.now\(\)\)'
+        documentIndex: 0

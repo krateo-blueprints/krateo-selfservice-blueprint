@@ -131,6 +131,9 @@ jobs:
       - name: Every chart renders from its default values
         run: bash hack/check-default-render.sh
 
+      - name: The approvers' create right and the typed-values guard are switched together (hack/check-values-guard-switch.sh)
+        run: bash hack/check-values-guard-switch.sh
+
   # A credential must never sit in a CR spec, a values file or a ConfigMap: every published chart is rendered and every object that is not a
   # Secret is scanned for credential-shaped values, including inside the YAML text a Vcluster CR carries (hack/check-rendered-credentials.sh).
   # The planted control proves the scanner finds a literal in a ConfigMap, a CR spec, an init manifest and an installer values string.
@@ -630,7 +633,11 @@ jobs:
           # run), the runner's own NetworkPolicy is there, and the verdict Job's account is: 19 - 1 - 1 + 1, then + Namespace
           # (the verdict namespace), ServiceAccount, 2 Roles and 2 RoleBindings for its account, 2 Roles and 2 RoleBindings that give Kyverno
           # Jobs in exactly two namespaces, and 4 NetworkPolicies: 24 + 8.
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 38 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 38"; exit 1; }
+          # ci/render-values.yaml also switches the typed test values on (valuesGuard), which adds exactly two kinds: the MutatingPolicy
+          # krateo-sandbox-values-stamp and the ValidatingPolicy krateo-sandbox-values (the approvers' create right, the marker and the
+          # read Role need a lookup, so they are not in a template render): 38 + 2.
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 40 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 40 (38 + the typed values' stamp MutatingPolicy and guard ValidatingPolicy)"; exit 1; }
+          for n in krateo-sandbox-values-stamp krateo-sandbox-values; do grep -qx "  name: $n" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml" || { echo "::error::real mode does not render the typed values' policy $n"; exit 1; }; done
           for kind in NetworkPolicy:5 ServiceAccount:1 RoleBinding:6 Role:7 ClusterRole:4 GeneratingPolicy:2 Namespace:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = "${kind##*:}" ] || { echo "::error::blueprint-sandbox in real mode renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done

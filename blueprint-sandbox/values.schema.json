@@ -232,6 +232,11 @@
           "pattern": "^[a-z0-9][a-z0-9._/-]*$",
           "description": "The runner image's repository, without a tag: the tag is the chart's version."
         },
+        "typedValues": {
+          "type": "boolean",
+          "default": true,
+          "description": "This release's runner image reads the typed test values; the typed hash is stamped on a run only when it does (and valuesGuard.enabled, and mode real)."
+        },
         "pullTimeoutSeconds": {
           "type": "integer",
           "minimum": 1,
@@ -495,6 +500,28 @@
             "minimum": 1,
             "maximum": 65535
           }
+        }
+      }
+    },
+    "valuesGuard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Render the typed-values guard, its stamp, the run copy and the capability marker. Off by default."
+        },
+        "rolloutRules": {
+          "type": "string",
+          "enum": ["auto", "assumed"],
+          "default": "auto",
+          "description": "auto: the capability marker is rendered only when a lookup finds blueprint-rollout's approval rule, platform-only keys and create right. assumed: no lookup (helm template); no check."
+        },
+        "stepUpGroup": {
+          "type": "string",
+          "maxLength": 253,
+          "description": "The group a writer of typed values must be in. Required (non-empty) when enabled."
         }
       }
     }

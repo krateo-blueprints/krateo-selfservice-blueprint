@@ -144,3 +144,28 @@ func (p PodPhase) SetPhase(ctx context.Context, phase string, at time.Time) erro
 	_, err = p.Kube.CoreV1().Pods(p.Namespace).Patch(ctx, p.Pod, types.MergePatchType, patch, metav1.PatchOptions{})
 	return err
 }
+
+// PodAnnotator sets one annotation on the runner's own pod (the same pod, and the same guard, as PodPhase).
+type PodAnnotator struct {
+	Kube           kubernetes.Interface
+	Namespace, Pod string
+}
+
+// SetAnnotation implements Annotator: one merge patch.
+func (p PodAnnotator) SetAnnotation(ctx context.Context, key, value string) error {
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{key: value}}})
+	if err != nil {
+		return err
+	}
+	_, err = p.Kube.CoreV1().Pods(p.Namespace).Patch(ctx, p.Pod, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
+}
+
+// EnvTyped is the run's copy of the typed values: the bytes the platform put in the Job's pod template and the downward API handed over
+// in TYPED_VALUES_DOC. It reads nothing from the cluster, so nothing can change it while the run is going.
+type EnvTyped struct{ Doc string }
+
+// Typed implements TypedReader.
+func (r EnvTyped) Typed(context.Context, string) ([]byte, bool, error) {
+	return []byte(r.Doc), r.Doc != "", nil
+}
