@@ -98,6 +98,12 @@ is accepted; the default `cluster-admin` does.
   `ScopeRemoved`). An Approved grant
   whose role is not acceptable stays Approved with the reason and starts when the role is acceptable. A role that cannot be READ (a
   refused read is not "missing") makes no binding and leaves an existing one until the grant expires; an error is logged each pass.
+- Measured with core-provider 2.13.183 (kind, one disposable machine, 22 December): a chart that does a COLLECTION lookup of ClusterRoles
+  and calls `fail` when it sees a planted role with `*/*` get/list/watch is refused by chart-inspector (`ChartRenderable=False`, reason
+  `TemplateRefused`, "execution error at (...)" from the chart's own template) and by the composition's own render; the same chart with the
+  guard off is rendered and its RBAC applied. So chart-inspector's render sees the live ClusterRoles without anything added, and the render
+  guard works when the chart is installed as a composition. The measurement used a small probe chart with the same lookup, not this chart
+  (which needs `pamHop.serviceAccount.name`, so it does not render at its defaults).
 - The grant status carries `scopeReadsSecrets` (kept equal to the scope's declaration while the grant is Requested or Approved, so the approver
   sees the current value), and the admin page shows it in the column "Reads Secrets". `status.reason` and `status.scopeReadsSecrets` are the
   CONTROLLER's: the admission policy refuses a change of either by anybody else, alone or together with an approval or a revoke, because the
