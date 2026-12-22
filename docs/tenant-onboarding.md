@@ -261,6 +261,14 @@ not (the plan, for example). The policy never adopts and never squats, so the or
    - `authn.krateo.io/claim: '["<method>","<issuer>","<subject>"]'`: a JSON array of three strings, **no spaces** after the commas
      (for example `'["oidc","https://issuer.example/realms/x","00000000-0000-0000-0000-000000000001"]'`).
    Without labels the policy never matches it, so nothing is generated yet.
+   **Why the reservation comes first.** authn refuses a person's first sign-in (403, `UsernameUnavailable`) when a RoleBinding or
+   ClusterRoleBinding already names that user and no claim exists for it. A prepared tenant gets such bindings quickly (a cost reader,
+   for example), so the reservation comes before the namespace and before any role for the person. Rights given through groups are not
+   affected.
+   **Where the three claim values come from.** `<method>` is the kind of sign-in (for example `oidc`). `<issuer>` is the field `issuer`
+   of the provider's `/.well-known/openid-configuration`. `<subject>` is the person's id at the provider (for an account made through
+   our objects, the GroupMembership's `status.userId`). Compare them by program against the provider's answer, not by eye. If the claim
+   is wrong the person is refused; correct the annotation, and never delete the Secret for that.
 2. **Create the namespace** with the labels and annotations the policy itself writes, plus what you want to keep:
    labels `krateo.io/tenant=true` and `krateo.io/tenant-user=<user>`, annotation `krateo.io/tenant-username=<user>` (this one is what
    makes it the user's), and for example `llm.krateo.io/plan=standard`.
