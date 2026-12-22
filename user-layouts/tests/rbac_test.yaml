@@ -152,7 +152,7 @@ tests:
           value:
             - apiGroups: [""]
               resources: [namespaces]
-              verbs: [get, list, watch]
+              verbs: [get]
             - apiGroups: [""]
               resources: [configmaps]
               resourceNames: [trial-ledger]

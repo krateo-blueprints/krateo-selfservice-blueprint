@@ -83,7 +83,7 @@ the layout ConfigMap policy (synchronize off) never deletes, so the person's sav
 - name: ledgerExempt
   expression: >-
     object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
-    .exists(g, (g.startsWith("/") ? g.substring(1) : g) in {{ .Values.noAccess.ledger.adminGroups | toJson }})
+    .exists(g, (g.startsWith("/") ? g.substring(1) : g) in {{ $ag := list }}{{ range .Values.noAccess.ledger.adminGroups }}{{ $ag = append $ag (trimPrefix "/" .) }}{{ end }}{{ $ag | toJson }})
 - name: personNamespace
   expression: dyn(resource.Get("v1", "namespaces", "", "tenant-" + object.metadata.?labels[?"authn.krateo.io/username-label"].orValue(variables.user)))
 - name: marked

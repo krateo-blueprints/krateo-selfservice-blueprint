@@ -13,6 +13,8 @@
 #        nothing is generated, also after a policy change and a scan; the same sequence for a person with access generates the area
 #   5    the label on the namespace: a sign-in gives nothing new, the onboarding binding deleted once stays gone; saved layout stays
 #   6    the label removed and a sign-in: everything is back
+#   7    the ledger cannot be read (the background controller loses its ConfigMap reads): a new person gets nothing, existing objects keep
+#        their UIDs; with the reads restored the new person gets the area
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"; root="$(cd "$here/.." && pwd)"
 : "${KUBECONFIG:?point KUBECONFIG at a disposable kind cluster}"
@@ -187,6 +189,54 @@ step "6. the mark removed, one sign-in"
 k label ns tenant-acme "$LBL-" >/dev/null; signin acme
 echo "   onboarding binding back after $(waitFor 60 "\$(obRb acme)"), layout binding back after $(waitFor 60 "\$(lyRb acme)")"; snap acme
 expect "acme layout binding" "$([ -n "$(lyRb acme)" ] && echo yes)" yes; expect "acme onboarding binding" "$([ -n "$(obRb acme)" ] && echo yes)" yes
+
+step "7. the ledger cannot be read (Kyverno's background controller loses every read of ConfigMaps): nothing is generated, nothing existing changes"
+BG=system:serviceaccount:kyverno:kyverno-background-controller
+canCm() { k auth can-i get configmaps -n krateo-system --as="$BG"; }
+# control, the ledger is readable: a new person with a ledger of other people's entries gets the area
+k -n krateo-system patch configmap trial-ledger --type merge -p '{"data":{"somebody":"2026-12-22T10:00:00Z"}}' >/dev/null 2>&1 || k -n krateo-system create configmap trial-ledger --from-literal=somebody=2026-12-22T10:00:00Z >/dev/null
+signinCert kim; echo "   kim (ledger readable, no entry for kim): namespace after $(waitFor 60 "\$(nsUid kim)"), layout binding after $(waitFor 60 "\$(lyRb kim)")"
+expect "control: with a readable ledger a new person gets the namespace" "$([ -n "$(nsUid kim)" ] && echo yes)" yes
+expect "control: with a readable ledger a new person gets the layout binding" "$([ -n "$(lyRb kim)" ] && echo yes)" yes
+K_NS=$(nsUid kim); K_OB=$(obRb kim); K_LY=$(lyRb kim); A_LY=$(lyRb acme); A_OB=$(obRb acme); A_NS=$(nsUid acme)
+# remove every right to read ConfigMaps from the background controller (saved first, restored below)
+mkdir -p "$WORK/roles"; k get clusterrole -l rbac.kyverno.io/aggregate-to-background-controller=true -o json > "$WORK/roles/all.json"
+python3 - "$WORK/roles/all.json" > "$WORK/roles/names" <<'PY'
+import json,sys
+for r in json.load(open(sys.argv[1]))["items"]:
+    if any("configmaps" in (x.get("resources") or []) or "*" in (x.get("resources") or []) for x in r.get("rules") or []): print(r["metadata"]["name"])
+PY
+echo "   roles that grant ConfigMap reads: $(tr '\n' ' ' < "$WORK/roles/names")"
+while read -r n; do
+  k get clusterrole "$n" -o json | python3 -c "
+import json,sys
+r=json.load(sys.stdin)
+r['rules']=[x for x in r['rules'] if not ('configmaps' in (x.get('resources') or []) or '*' in (x.get('resources') or []))]
+for f in ('resourceVersion','uid','creationTimestamp','managedFields'): r['metadata'].pop(f,None)
+json.dump(r,open('$WORK/roles/new-$n.json','w'))"
+  k replace -f "$WORK/roles/new-$n.json" >/dev/null
+done < "$WORK/roles/names"
+sleep 5; echo "   the background controller may read ConfigMaps in krateo-system: $(canCm)"
+expect "the read is really gone" "$(canCm)" no
+signinCert jo; sleep 40; echo "   jo (new, ledger unreadable): $(area jo)"
+expect "unreadable ledger: a new person gets no namespace" "$(nsUid jo)" ""
+expect "unreadable ledger: a new person gets no onboarding binding" "$(obRb jo)" ""
+expect "unreadable ledger: a new person gets no layout binding" "$(lyRb jo)" ""
+signin acme; signin kim; sleep 40
+same "unreadable ledger: acme layout binding" "$A_LY" "$(lyRb acme)"; same "unreadable ledger: acme onboarding binding" "$A_OB" "$(obRb acme)"; same "unreadable ledger: acme namespace" "$A_NS" "$(nsUid acme)"
+same "unreadable ledger: kim layout binding" "$K_LY" "$(lyRb kim)"; same "unreadable ledger: kim namespace" "$K_NS" "$(nsUid kim)"
+# restore the roles and write jo's Secret once more: the read works again and jo gets the area
+python3 - "$WORK/roles/all.json" "$WORK/roles" <<'PY'
+import json,sys
+for r in json.load(open(sys.argv[1]))["items"]:
+    for f in ("resourceVersion","uid","creationTimestamp","managedFields"): r["metadata"].pop(f,None)
+    json.dump(r,open("%s/orig-%s.json"%(sys.argv[2],r["metadata"]["name"]),"w"))
+PY
+while read -r n; do k replace -f "$WORK/roles/orig-$n.json" >/dev/null; done < "$WORK/roles/names"
+sleep 5; expect "the read is back" "$(canCm)" yes
+signin jo; echo "   jo, ledger readable again: namespace after $(waitFor 60 "\$(nsUid jo)")"
+expect "readable again: the new person gets the namespace" "$([ -n "$(nsUid jo)" ] && echo yes)" yes
+k -n krateo-system patch configmap trial-ledger --type merge -p '{"data":{"somebody":null}}' >/dev/null
 
 echo; [ "$FAIL" = 0 ] && echo "NO-ACCESS E2E: ALL EXPECTATIONS HELD" || echo "NO-ACCESS E2E: $FAIL FAILED"
 exit $FAIL

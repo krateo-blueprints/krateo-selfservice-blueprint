@@ -101,7 +101,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [namespaces]
-    verbs: [get, list, watch]
+    verbs: [get]
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [{{ .Values.noAccess.ledger.configMap | quote }}]

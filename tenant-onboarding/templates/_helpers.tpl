@@ -159,7 +159,7 @@ A third source later (authn's Person object, state Blocked) is one more variable
 - name: ledgerExempt
   expression: >-
     object.metadata.?annotations[?"authn.krateo.io/groups"].orValue("").split("\n")
-    .exists(g, (g.startsWith("/") ? g.substring(1) : g) in {{ .Values.noAccess.ledger.adminGroups | toJson }})
+    .exists(g, (g.startsWith("/") ? g.substring(1) : g) in {{ $ag := list }}{{ range .Values.noAccess.ledger.adminGroups }}{{ $ag = append $ag (trimPrefix "/" .) }}{{ end }}{{ $ag | toJson }})
 - name: marked
   expression: >-
     variables.existing != null &&
