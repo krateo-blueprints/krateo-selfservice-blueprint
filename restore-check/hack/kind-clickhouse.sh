@@ -114,20 +114,8 @@ mc() { # <alias user> <alias pass> <mc args...>
   done
   return 1
 }
-# The one call that needs stdin (mc pipe): through kubectl run -i. Lost output can only turn its checks into failures, never into passes:
-# the control must succeed (exit status) and the refusal must carry the store's error text.
-mci() { # <alias user> <alias pass> <mc args...>, stdin is the body
-  local u=$1 p=$2; shift 2; mcn=$((mcn+1))
-  k -n store run "mc$mcn" --rm -i --quiet --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@$MINIO_HP" -- "$@"
-}
-# Does an mc --json error carry the store's AccessDenied code? The S3 error code is in the JSON (error.cause.error.Code). mc words
-# AccessDenied as "Insufficient permissions to access this path" for some calls and gives no code there, so for exactly that sentence,
-# and only when no code is present, it is accepted too (mc's own text for the store's AccessDenied); the pass line says which one it saw.
-denied_by() { # <mc --json output> -> prints "code" or "text", returns 0 when the store refused for lack of permission
-  if jq -e '[.. | objects | .Code? // empty] | any(. == "AccessDenied")' <<<"$1" >/dev/null 2>&1; then echo code; return 0; fi
-  if ! jq -e '[.. | objects | .Code? // empty] | length > 0' <<<"$1" >/dev/null 2>&1 && grep -q 'Insufficient permissions to access this path' <<<"$1"; then echo text; return 0; fi
-  return 1
-}
+# The refusal checks read mc's --json error by its fields (hack/denied-by.sh, tested against real answers in tests/denied-by.sh).
+. "$HERE/hack/denied-by.sh"
 mcr() { mc "$ROOT_USER" "$ROOT_PASS" "$@"; }
 waitFor 60 mcr ls a || { fail "mc cannot reach MinIO"; exit 1; }
 mcr mb --with-lock a/bkt >/dev/null && pass "bucket created with object lock (and so versioning)" || fail "mb --with-lock"
@@ -337,7 +325,7 @@ versions_list() {
 step "1. the passing run, both sets"
 # CONTROL for the refused write of step 2: the same command with the writer's key (the root key here) succeeds on a path outside the set,
 # so a refusal later means the store refused, not that the command or the address was wrong. Done before the "before" listing.
-printf 'written by the writer key' | mci "$ROOT_USER" "$ROOT_PASS" pipe a/bkt/pre/control/written-by-the-writer >/dev/null 2>&1 && pass "CONTROL: the same PutObject with the writer's key works outside the set" || { fail "CONTROL: the writer's key could not write"; exit 1; }
+mcr --json cp /etc/hosts a/bkt/pre/control/written-by-the-writer >/dev/null 2>&1 && pass "CONTROL: the same PutObject with the writer's key works outside the set" || { fail "CONTROL: the writer's key could not write"; exit 1; }
 versions_list > "$S/versions.before" || { fail "listing incomplete (before the run)"; exit 1; }; V0=$(wc -l < "$S/versions.before" | tr -d " ")
 run_check
 check "audit: ok" "$(line audit '.result + "/" + .reason')" "ok/none"
@@ -371,7 +359,7 @@ out=$(mc "$RO_USER" "$RO_PASS" ls a/bkt/pre/audit/ 2>&1) && pass "list works wit
 out=$(mc "$RO_USER" "$RO_PASS" --json rm a/bkt/pre/audit/c1/c2/metadata.json 2>&1); rc=$?
 echo "      | delete with the read-only key (rc=$rc): $(head -c 300 <<<"$out" | tr '\n' ' ')"
 w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a delete with it is refused by the store (AccessDenied, seen as $w)" || fail "the delete was not answered with AccessDenied (rc=$rc)"
-out=$(printf 'written by the read-only key' | mci "$RO_USER" "$RO_PASS" --json pipe a/bkt/pre/audit/c1/written-by-the-read-only-key 2>&1); rc=$?
+out=$(mc "$RO_USER" "$RO_PASS" --json cp /etc/hosts a/bkt/pre/audit/c1/written-by-the-read-only-key 2>&1); rc=$?
 echo "      | PutObject with the read-only key (rc=$rc): $(head -c 300 <<<"$out" | tr '\n' ' ')"
 w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a PutObject with it into the set's prefix is refused by the store (AccessDenied, seen as $w)" || fail "the PutObject was not answered with AccessDenied (rc=$rc)"
 versions_list > "$S/versions.put" || { fail "listing incomplete (after the refused write)"; exit 1; }
