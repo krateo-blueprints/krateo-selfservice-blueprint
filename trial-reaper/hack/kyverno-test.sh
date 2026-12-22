@@ -11,7 +11,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$here" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-helm template trial-reaper "$work/chart" --show-only templates/relogin-policy.yaml > "$work/policy-native.yaml"
+helm template trial-reaper "$work/chart" -f "$work/chart/ci/render-values.yaml" --show-only templates/relogin-policy.yaml > "$work/policy-native.yaml"
 old='      expression: "oldObject"'
 [ "$(grep -cxF "$old" "$work/policy-native.yaml")" = 1 ] || { echo "FAIL: the policy must have exactly one 'previous' expression"; exit 1; }
 new="      expression: 'dyn(resource.Get(\"v1\", \"secrets\", \"krateo-system\", \"previous\"))'"

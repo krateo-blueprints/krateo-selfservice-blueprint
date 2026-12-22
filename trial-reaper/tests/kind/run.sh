@@ -118,6 +118,9 @@ YAML
   kubectl -n $NS create secret generic "$inst-llm-client-key" --from-literal="$inst"='{"keyHash":"sha256:00","metadata":{"tenant":"'"$inst"'"}}'
 done
 kubectl -n $NS create configmap tenant-plans --from-literal=tenant-std-s=standard
+# The reaper chart now creates krateo-system/tenant-onboarding, which selfservice-krateo takes as the sign of a PLATFORM: a tenant's own settings
+# (here the gateway address) are then ignored and the platform's ConfigMap decides, as on a real platform.
+kubectl -n $NS create configmap selfservice-platform --from-literal=llm-gateway-url=https://llm.test/v1
 uid(){ kubectl -n $NS get secret "$1" -o jsonpath='{.metadata.uid}'; }
 UID_ACME="$(uid acme-llm-client-key)"; UID_GLOBEX="$(uid globex-llm-client-key)"
 addspend alice 4.0; addspend alice 3.6; addspend bob 3.0
@@ -125,7 +128,7 @@ addspend carol 999        # another owner: must not count
 
 # --- install the reaper (real chart), enforcing, a short interval; showback at its default URL
 # This cluster has no Kyverno (the re-login policy and the credit sync have their own e2e, trial-reaper/tests/kind/): no policy CRDs to apply.
-helm install trial-reaper "$WORK/reaper" -n $NS --set dryRun=false --set intervalSeconds=$INTERVAL --set credits.enabled=true --set reloginPolicy.enabled=false --set creditSync.enabled=false
+helm install trial-reaper "$WORK/reaper" -n $NS -f "$WORK/reaper/ci/render-values.yaml" --set dryRun=false --set trial.acceptEndingAtHours=168 --set intervalSeconds=$INTERVAL --set credits.enabled=true --set reloginPolicy.enabled=false --set creditSync.enabled=false
 kubectl -n $NS set env deploy/trial-reaper CREDIT_NOW="$(at $((BASE + 3600)))"
 kubectl -n $NS rollout status deploy/trial-reaper --timeout=300s
 

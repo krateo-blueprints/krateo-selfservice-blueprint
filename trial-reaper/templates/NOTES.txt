@@ -1,0 +1,6 @@
+Trial rules: {{ .Values.creditNamespace }}/tenant-onboarding
+  default plan: {{ .Values.trial.defaultPlan }}, trial length: {{ .Values.trial.durationHours }} h (counted from the creation of each tenant's namespace).
+  Reaper mode: {{ if .Values.dryRun }}DRY RUN, it only reports (log lines ending "DRY_RUN (would tear down)"). Nothing is deleted until dryRun is false.{{ else }}ENFORCING, it deletes tenants that passed their length.{{ end }}
+  See which tenants a length would end, without changing anything (read-only, uses the reaper's own code):
+    kubectl -n {{ .Release.Namespace }} exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=<hours> bash /scripts/trial-reaper.sh
+  The ConfigMap stays when this release is uninstalled. A ConfigMap of that name that Helm did not make is never changed.

@@ -22,8 +22,8 @@ CERT=client-certificate-data=ZmFicmljYXRlZA==   # a made-up string, never a real
 
 # Render with the toggle off: no policy object (offline, before any cluster).
 cp -R "$here" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-if H template trial-reaper "$work/chart" --set reloginPolicy.enabled=false 2>/dev/null | grep -q 'kind: ValidatingPolicy'; then die "reloginPolicy.enabled=false still renders a ValidatingPolicy"; fi
-H template trial-reaper "$work/chart" 2>/dev/null | grep -q 'kind: ValidatingPolicy' || die "the policy is not rendered by default"
+if H template trial-reaper "$work/chart" -f "$work/chart/ci/render-values.yaml" --set reloginPolicy.enabled=false 2>/dev/null | grep -q 'kind: ValidatingPolicy'; then die "reloginPolicy.enabled=false still renders a ValidatingPolicy"; fi
+H template trial-reaper "$work/chart" -f "$work/chart/ci/render-values.yaml" 2>/dev/null | grep -q 'kind: ValidatingPolicy' || die "the policy is not rendered by default"
 ok "reloginPolicy.enabled=false renders no ValidatingPolicy; the default renders one"
 
 docker pull -q "$node_image" >/dev/null
@@ -53,9 +53,9 @@ sa=system:serviceaccount:kyverno:kyverno-admission-controller
 echo "RBAC before the chart: get configmaps/trial-ledger in krateo-system as the admission controller = $(K auth can-i get configmaps/trial-ledger -n krateo-system --as="$sa" 2>&1 || true)"
 
 # The chart's own render, applied: only the policy (and any grant) it ships. The reaper Deployment is not needed here.
-H template trial-reaper "$work/chart" -s templates/relogin-policy.yaml > "$work/policy.yaml"
+H template trial-reaper "$work/chart" -f "$work/chart/ci/render-values.yaml" -s templates/relogin-policy.yaml > "$work/policy.yaml"
 [ -s "$work/policy.yaml" ] || die "no policy rendered"
-if [ -f "$here/templates/relogin-rbac.yaml" ]; then H template trial-reaper "$work/chart" -s templates/relogin-rbac.yaml -n krateo-system > "$work/rbac.yaml"; K apply -f "$work/rbac.yaml" >/dev/null; fi
+if [ -f "$here/templates/relogin-rbac.yaml" ]; then H template trial-reaper "$work/chart" -f "$work/chart/ci/render-values.yaml" -s templates/relogin-rbac.yaml -n krateo-system > "$work/rbac.yaml"; K apply -f "$work/rbac.yaml" >/dev/null; fi
 K apply -f "$work/policy.yaml"
 K wait --for=jsonpath='{.status.conditionStatus.ready}'=true validatingpolicy/tenant-trial-relogin --timeout=120s \
   || { K get validatingpolicy tenant-trial-relogin -o jsonpath='{.status}{"\n"}'; die "policy not ready"; }

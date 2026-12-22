@@ -335,5 +335,45 @@ astate "$NSS" "$SECS" '{"root":"2026-01-02T00:00:00Z"}'
 ONESHOT=1 DRY_RUN=0 ADMIN_GROUPS=$'ops\nplatform' bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
 check "ADMIN_GROUPS is configurable: admins is no longer the admin group" 'ledger_keys | grep -qw root'
 
+echo "# 19 preview (TRIAL_PREVIEW_HOURS / TRIAL_PREVIEW_PLAN): a read-only pass for a length that is not configured yet"
+# dstate: tenant-onboarding says trial/168; tenant-recent is 2h old, the others were created 2026-01-01.
+dstate "" '{}'
+writes(){ grep -E '^(delete|apply|patch|create) ' "$FAKE_LOG"; }   # the fake logs reads too: only mutations count
+snap(){ { cat "$FAKE_STATE"; echo; writes; ls "$WORK" | grep -v '^out$' | sort; } | sha256sum | cut -c1-16; }
+pv(){ ONESHOT=1 DRY_RUN=1 "$@" bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; }
+dpass; check "control: with the configured 168h a 2h-old tenant is not expired" '! grep -q "ns/tenant-recent: EXPIRED" "$WORK/out" && grep -q "ns/tenant-none: EXPIRED" "$WORK/out"'
+before="$(snap)"
+pv env TRIAL_PREVIEW_HOURS=1; rc=$?
+check "preview 1h: exit 0, says it is a preview and writes nothing" '[ $rc = 0 ] && grep -q "PREVIEW: tenant-onboarding is replaced for this pass by hours=1" "$WORK/out" && grep -q "nothing is written" "$WORK/out"'
+check "preview 1h: the 2h-old tenant would now end (the configured length alone keeps it)" 'grep -q "ns/tenant-recent: EXPIRED .*DRY_RUN (would tear down)" "$WORK/out"'
+check "preview leaves the state, the mutation log and the work directory exactly as they were" '[ "$(snap)" = "$before" ] && [ -z "$(writes)" ]'
+pv env TRIAL_PREVIEW_HOURS=100000; rc=$?
+check "preview: a length above 87600 is refused before any read" '[ $rc = 2 ] && grep -q "REFUSED" "$WORK/out" && ! grep -q "ns/tenant" "$WORK/out"'
+pv env TRIAL_PREVIEW_HOURS=0; check "preview: 0 is refused" '[ $? = 2 ]'
+pv env TRIAL_PREVIEW_HOURS=1,5; check "preview: 1,5 is refused" '[ $? = 2 ]'
+pv env TRIAL_PREVIEW_PLAN=unmetered; check "preview: a plan other than trial or standard is refused" '[ $? = 2 ]'
+pv env TRIAL_PREVIEW_PLAN=standard; rc=$?
+check "preview plan standard: no tenant would end on the default (tenant-ann has its own 1h annotation, which wins)" '[ $rc = 0 ] && ! grep -q "ns/tenant-none: EXPIRED" "$WORK/out" && grep -q "ns/tenant-ann: EXPIRED" "$WORK/out"'
+ONESHOT=1 DRY_RUN=0 TRIAL_PREVIEW_HOURS=1 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1; rc=$?
+check "preview with DRY_RUN off is refused and tears nothing down" '[ $rc = 2 ] && grep -q "a preview needs DRY_RUN=1" "$WORK/out" && [ -z "$(writes)" ]'
+pv env TRIAL_PREVIEW_HOURS=1 CREDITS_ENABLED=1; rc=$?
+check "preview with credits on: the credit pass is skipped, no credit state written" '[ $rc = 0 ] && [ -z "$(writes)" ] && ! grep -q "credit" "$WORK/out"'
+# the loop and the preview share a pod: a preview run while a pass has its files must not touch them
+mkdir -p "$WORK/loop" && echo '{"keep":1}' > "$WORK/ns.json"
+pv env TRIAL_PREVIEW_HOURS=1; check "preview does not touch the running pass's files in the shared TMPDIR" '[ "$(cat "$WORK/ns.json")" = "{\"keep\":1}" ]'
+rm -rf "$WORK/loop" "$WORK/ns.json"
+
+echo "# 19b mutations of the preview: each broken copy of the script must be caught by the symptom the checks above look for"
+mutant(){ rm -rf "$WORK/mut"; cp -R "$FILES" "$WORK/mut"; sed -i.bak "$1" "$WORK/mut/trial-reaper.sh"; rm -f "$WORK/mut/trial-reaper.sh.bak"
+  if cmp -s "$FILES/trial-reaper.sh" "$WORK/mut/trial-reaper.sh"; then ko "mutation '$1' changed nothing (the test proves nothing)"; return 1; fi; }
+mrun(){ dstate "" '{}'; ONESHOT=1 DRY_RUN="${DR:-1}" TRIAL_PREVIEW_HOURS=1 "$@" bash "$WORK/mut/trial-reaper.sh" > "$WORK/out" 2>&1; }
+mutant 's|^  TMP="$(mktemp -d)".*$|  :|' && { echo '{"keep":1}' > "$WORK/ns.json"; mrun env
+  check "mutation: a preview that works in the shared directory overwrites the loop's files (caught)" '[ "$(cat "$WORK/ns.json")" != "{\"keep\":1}" ]'; rm -f "$WORK/ns.json"; }
+mutant 's|if \[ "$DRY" != 1 \]; then echo "\[reap\] REFUSED: a preview needs DRY_RUN=1" >&2; exit 2; fi|:|' && { DR=0 mrun env
+  check "mutation: a preview that does not insist on DRY_RUN=1 tears tenants down (caught)" '[ -n "$(writes)" ]'; }
+mutant 's|onboarding\["trial-duration-hours"\]=os.environ\["TRIAL_PREVIEW_HOURS"\]|pass|' && { mrun env
+  check "mutation: a preview that ignores its length reports the configured one (caught)" '! grep -q "ns/tenant-recent: EXPIRED" "$WORK/out"'; }
+rm -rf "$WORK/mut"
+
 echo "# $pass passed, $fail failed"
 [ "$fail" = 0 ]

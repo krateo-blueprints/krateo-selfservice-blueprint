@@ -11,7 +11,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$here" "$work/chart"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-helm template trial-reaper "$work/chart" --set credits.enabled=true --show-only templates/credit-sync-policy.yaml > "$work/rendered.yaml"
+helm template trial-reaper "$work/chart" -f "$work/chart/ci/render-values.yaml" --set credits.enabled=true --show-only templates/credit-sync-policy.yaml > "$work/rendered.yaml"
 # the GeneratingPolicy document only (the file also carries the aggregated ClusterRole)
 python3 -I - "$work/rendered.yaml" "$work/policy.yaml" <<'PY'
 import sys

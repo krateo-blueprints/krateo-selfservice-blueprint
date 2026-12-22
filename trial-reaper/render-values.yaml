@@ -1,0 +1,6 @@
+# The trial rules have no default (values.yaml). This file stands in for them where a chart must render with no caller: the release
+# image gate and the lint jobs read it as ci/render-values.yaml (kept out of the package); core-provider renders the packaged copy,
+# render-values.yaml, to record the chart's images (Chart.yaml annotation krateo.io/render-values). The two files must stay identical.
+trial:
+  defaultPlan: trial
+  durationHours: 168

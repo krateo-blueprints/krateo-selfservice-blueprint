@@ -130,6 +130,33 @@
           "type": "boolean"
         }
       }
+    },
+    "trial": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The trial rules written into the ConfigMap tenant-onboarding (values.yaml). defaultPlan and durationHours have no default: a wrong silent value either ends tenants that should keep running or never ends any. The two have no schema default and no schema \"required\" (the schema becomes the composition CRD, where a required value would lock an existing object out): the template refuses their absence with a readable message.",
+      "properties": {
+        "defaultPlan": {
+          "type": "string",
+          "enum": [
+            "trial",
+            "standard"
+          ],
+          "description": "REQUIRED, no default. The plan of a tenant no admin has put on a plan: trial or standard."
+        },
+        "durationHours": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 87600,
+          "description": "REQUIRED, no default. How long a trial tenant lives, in hours counted from its namespace creation: a decimal number, more than 0 and at most 87600 (ten years). A tenant older than this ends at the next reaper pass."
+        },
+        "acceptEndingAtHours": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 87600,
+          "description": "Consent for ONE value: counts only when it equals durationHours. Needed when this release would start to end tenants (first setting, a shorter length, standard to trial, or dryRun turned off) while tenant namespaces exist."
+        }
+      }
     }
   }
 }

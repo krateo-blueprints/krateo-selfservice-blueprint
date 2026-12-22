@@ -1,4 +1,6 @@
 suite: trial-reaper credits (showback read)
+values:
+  - ../ci/render-values.yaml
 templates:
   - templates/reaper.yaml
 release:
