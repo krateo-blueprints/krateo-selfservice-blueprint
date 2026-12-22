@@ -61,3 +61,13 @@ approverRbac:
 # `create` right for the typed values is NOT here: the blueprint-sandbox chart renders it next to its guard, only while that guard is installed.
 valuesGuard:
   enabled: false
+
+# The critical actions (a capability's `gate` in a blueprint's contract). The record guard accepts a gate only for a level named here, and
+# the platform translates it ONCE, here: the key is the capability's requiresAcr, `acr` is the name the denial text carries
+# (krateo:step-up-required acr=<acr> capability=<capability>; <label>) and `group` is the group a person must carry to be admitted.
+# The groups an operation's caller must carry are the ones authn stamps after a step-up, so this map and authn's configuration are set together.
+gatedActions:
+  levels:
+    "urn:krateo:loa:2":
+      acr: gold
+      group: krateo:loa:2
