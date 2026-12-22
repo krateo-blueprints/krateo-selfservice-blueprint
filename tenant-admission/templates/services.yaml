@@ -1,0 +1,120 @@
+{{/*
+What a tenant's child may put on the host through a synced Service (docs/hostile-tenant-review.md).
+
+vcluster's syncer writes each child Service into the tenant's host namespace. Two kinds of Service
+there reach beyond the tenant:
+
+  1. type LoadBalancer. On a platform with a tenant edge the edge Gateway is the only public entry,
+     so a tenant's own LoadBalancer only costs a public address that nothing is served on.
+  2. spec.externalIPs. A tenant that may claim any address can draw other tenants' traffic to itself.
+     This one is refused on every Service of a tenant namespace.
+
+Two policies, because only the first depends on the platform and on who wrote the Service:
+
+  krateo-tenant-no-loadbalancer  has a parameter, the platform ConfigMap (krateo-system/selfservice-platform).
+                                 It refuses only while the key ingress-domain there is present and not empty,
+                                 which is exactly when the platform gives every tenant an edge. With
+                                 parameterNotFoundAction Allow a MISSING ConfigMap makes the binding a no-op, so a
+                                 platform without edges keeps its LoadBalancers. Only "not found" is covered: any
+                                 other error reading the parameter follows failurePolicy Fail, so the Service is
+                                 refused rather than let through.
+  krateo-tenant-no-external-ips  has no parameter and no condition on the requester: it holds with or without an
+                                 edge, with or without the ConfigMap, and for every Service in a tenant namespace
+                                 whoever creates it (the syncer, a blueprint, anyone). Nothing the platform puts
+                                 there (the edge proxy, the log shipper alias, the control plane, the edge alias
+                                 Services) uses externalIPs.
+
+For the LoadBalancer rule, "synced from a child" is decided by two things a tenant cannot influence: the requester is the syncer's
+ServiceAccount of THIS namespace (system:serviceaccount:<namespace>:<prefix>...), or the object carries the
+syncer's marker label. The edge Gateway's own proxy Service is created by the gateway controller: it is not
+that ServiceAccount and has no marker, so it is never refused.
+
+Only a NEW violation is refused. A Service that already is a LoadBalancer keeps working, can be updated (the
+cloud controller removes its finalizer with an update on delete) and deleted. An externalIPs list passes when
+every address in it was already there, so an unchanged or smaller list is fine. Nothing is deleted or
+changed by installing these policies.
+
+The namespace comes from request.namespace: namespaceObject is not in scope in matchConditions (see docs/trusted-tenant-placement.md).
+
+Services only, CREATE and UPDATE. services/status is not matched (the load balancer controller reports there).
+*/}}
+{{- $synced := printf "request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':%s') || (has(object.metadata.labels) && 'vcluster.loft.sh/managed-by' in object.metadata.labels)" .Values.syncerServiceAccountPrefix -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-no-loadbalancer
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  matchConditions:
+    - name: synced-from-a-child
+      expression: {{ $synced | quote }}
+    - name: becomes-a-load-balancer
+      expression: >-
+        has(object.spec.type) && object.spec.type == 'LoadBalancer' &&
+        (oldObject == null || !has(oldObject.spec.type) || oldObject.spec.type != 'LoadBalancer')
+  variables:
+    - name: edge
+      expression: >-
+        has(params.data) && {{ .Values.platformConfig.edgeKey | quote }} in params.data &&
+        params.data[{{ .Values.platformConfig.edgeKey | quote }}] != ''
+  validations:
+    - expression: "!variables.edge"
+      message: "a Service of type LoadBalancer is not allowed in this tenant: its only public entry is the tenant's edge Gateway, which serves the platform's own addresses. Use type ClusterIP for access inside the tenant."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-no-loadbalancer
+spec:
+  policyName: krateo-tenant-no-loadbalancer
+  validationActions: ["Deny"]
+  paramRef:
+    name: {{ .Values.platformConfig.name | quote }}
+    namespace: {{ .Values.platformConfig.namespace | quote }}
+    parameterNotFoundAction: Allow
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{ .Values.tenantNamespaceLabel.key | quote }}: {{ .Values.tenantNamespaceLabel.value | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-no-external-ips
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  matchConditions:
+    - name: has-external-ips
+      expression: "has(object.spec.externalIPs) && size(object.spec.externalIPs) > 0"
+  validations:
+    - expression: >-
+        object.spec.externalIPs.all(ip,
+        oldObject != null && has(oldObject.spec.externalIPs) && ip in oldObject.spec.externalIPs)
+      message: "spec.externalIPs is not allowed on a tenant's Service: an address that is claimed here would draw other tenants' traffic"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-no-external-ips
+spec:
+  policyName: krateo-tenant-no-external-ips
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{ .Values.tenantNamespaceLabel.key | quote }}: {{ .Values.tenantNamespaceLabel.value | quote }}

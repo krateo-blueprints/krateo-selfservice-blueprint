@@ -4,3 +4,13 @@
 tenantNamespaceLabel:
   key: krateo.io/tenant
   value: "true"
+# The platform's own settings ConfigMap. The LoadBalancer rule applies only while the key below is present and not empty in it:
+# a platform has tenant edges exactly when it sets ingress-domain (the same key the selfservice chart reads). A missing ConfigMap
+# means no edge, so no refusal.
+platformConfig:
+  namespace: krateo-system
+  name: selfservice-platform
+  edgeKey: ingress-domain
+# The syncer of a child writes to the host as the ServiceAccount <prefix><child name> of the tenant's namespace (the loft vcluster chart
+# names it vc-<release>). A Service written by that identity is "synced from a child" whatever labels it carries.
+syncerServiceAccountPrefix: vc-

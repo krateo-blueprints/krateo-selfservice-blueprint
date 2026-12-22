@@ -165,3 +165,91 @@ platform secrets or see other tenants. The two open items — the node-identity 
 leak** and the child-to-child **network isolation** — now have chart-level fixes that
 **render clean and lint green but are NOT yet validated on a live child**. Both must be
 re-validated on a disposable child before public signup.
+
+## Host-side Service floor (`tenant-admission`)
+
+vcluster writes every Service a tenant creates in its child into the tenant's host namespace. Two kinds
+of Service there reach beyond the tenant, and the child cannot be what stops them: a tenant admin is
+admin inside the child and can delete any policy there. The `tenant-admission` chart therefore also
+renders two native policies on the host (`templates/services.yaml`), bound to the same
+`krateo.io/tenant=true` namespaces as the hostPath floor:
+
+- **`krateo-tenant-no-loadbalancer`.** A synced Service of type `LoadBalancer` is refused while the
+  platform has tenant edges. With an edge the tenant's Gateway is the only public entry, so a tenant's
+  own LoadBalancer only costs a public address that nothing is served on. The switch is the platform's
+  own setting: the policy's parameter is the ConfigMap `krateo-system/selfservice-platform`, and it
+  refuses only while the key `ingress-domain` is present and not empty there, which is exactly when the
+  selfservice chart gives every tenant an edge. There is nothing for an installer to set twice. With
+  the key absent or empty, or the ConfigMap missing (`parameterNotFoundAction: Allow`), the rule does
+  nothing and a platform without edges keeps its LoadBalancers. Only "not found" is covered: any other
+  error reading the ConfigMap follows `failurePolicy: Fail`, so the Service is refused, not let through.
+- **`krateo-tenant-no-external-ips`.** Any Service in a tenant namespace with `spec.externalIPs` is
+  refused, whoever creates it (the syncer, a blueprint, anyone), with or without an edge and with or
+  without the ConfigMap (it has no parameter and no condition on the requester): a tenant that may
+  claim any address can draw other tenants' traffic to itself. Nothing the platform puts into a tenant
+  namespace uses it: this chart's edge alias Services, the log shipper alias and the control plane set
+  none, the edge proxy Service comes from the gateway controller without it, and the charts a child
+  installs by default leave `externalIPs` empty (checked in a rendered default child set: agentgateway
+  and kagent's redis).
+
+**Why a quota would not do.** The edge Gateway's own proxy Service is a `LoadBalancer` in the same
+host namespace, created by the gateway controller. A `services.loadbalancers: 0` quota would refuse it
+and take the tenant's own entry down. The policies tell the two apart.
+
+**What "synced from a child" means (the LoadBalancer rule only).** Either the requester is the syncer's ServiceAccount of that
+namespace (`system:serviceaccount:<namespace>:vc-<name>`, the prefix is `syncerServiceAccountPrefix`),
+or the object carries the syncer's marker label `vcluster.loft.sh/managed-by`. A tenant cannot be the
+syncer, and a label it sets in the child does not reach the host in place of the marker (step A of the
+script below). The gateway controller is neither, so the edge's LoadBalancer is never refused.
+
+**Who can write a Service in the host namespace.** By default no tenant user can: the tenant Role
+(`tenant-onboarding`) grants create only on a few kinds (`composition.krateo.io` kinds in
+`tenantRole.compositionResources`, service desk requests), and the tenant reader capability
+(`tenant-access`) gives get, list and watch on Services. The one indirect route is a composition that a
+tenant may create and whose blueprint renders a Service; the selfservice chart renders only ClusterIP
+Services. A Service made that way carries no marker and is not the syncer, so the LoadBalancer rule
+would not refuse it; the externalIPs rule would.
+
+**Updates and deletion.** Only a new violation is refused. A Service that already is a LoadBalancer can
+still be updated (the cloud controller removes its finalizer with an update when the Service is deleted)
+and deleted, so installing the policies changes and deletes nothing. A list of `externalIPs` passes when
+every address in it was already there: unchanged or smaller is fine, a new address is not. A Service
+changed from another type to LoadBalancer counts as new.
+
+**What the person in the child sees.** A refusal. vcluster writes the host Service while it serves the
+child's request, so the host's refusal is the error of the child's own `kubectl create` (or `patch`), and
+no Service is created in the child. Measured on a real vcluster 0.37.9 (CI job
+`tenant-admission-services-kind`, `CHILD VIEW` lines): `error: failed to create LoadBalancer service:
+services "<name>-x-default-x-<instance>" is forbidden: ValidatingAdmissionPolicy
+'krateo-tenant-no-loadbalancer' with binding 'krateo-tenant-no-loadbalancer' denied request: a Service of
+type LoadBalancer is not allowed in this tenant: its only public entry is the tenant's edge Gateway, which serves the platform's own addresses. Use type ClusterIP for access inside the tenant`. So no rule in the child is needed for a message.
+
+That holds for a **create**, with LoadBalancer and with externalIPs (measured: the second error reads
+`... denied request: spec.externalIPs is not allowed on a tenant's Service ...`). A **later change** is
+different: the child's apiserver accepts it (a patch that adds externalIPs, or turns a ClusterIP Service
+into a LoadBalancer), and the host refuses the syncer's write afterwards. Measured on the same real
+vcluster: the host copy never changed over 40 to 45 seconds (still no externalIPs, still ClusterIP); the
+child's own object keeps showing what the tenant asked for; the refusal is visible to the tenant as a
+`Warning SyncError` event on that Service (`kubectl describe svc`) with the full policy message, and in
+the syncer's log, not in the Service's status. That one Service stays stuck at its last accepted state,
+including harmless changes (a port change did not reach the host). Other Services are not affected: a
+Service created, and a change made to another Service, after the refused update still reached the host.
+Taking the change back brings the Service into sync again: removing externalIPs in the child, or putting the Service back to ClusterIP, lets the pending changes reach the host (proved, steps E14 and E15 of the script).
+A Service that is already a LoadBalancer or already has externalIPs is not touched.
+
+**Publishing a tenant's own application.** There is no way yet for a tenant to publish an application of
+its own under a public name, so the refusal offers none. The edge Gateway lives in the host namespace and
+takes routes from its own namespace only (`allowedRoutes: from: Same` in `chart/templates/ingress.yaml`);
+nothing syncs an HTTPRoute from the child to the host (the platform profile syncs only host nodes into the
+child); the chart does not enable vcluster's Ingress sync (vcluster's default is off, taken from its
+documentation, not measured here), and the tenant's network rules admit visitors only to the edge
+Gateway's pods. Tracked as a separate issue.
+
+**NodePort.** Not covered: a child's `NodePort` Service reaches the host with a node port. Where the
+cluster enforces NetworkPolicy the default tenant isolation does not admit node-port traffic, so it is
+a weaker gap than the two above. Tracked as a separate issue; the proof records the behaviour (step G).
+
+Proved by `hack/kind-service-floor.sh`, run by `.github/workflows/tenant-admission-services-kind.yaml`:
+a real vcluster and a real apiserver on kind, the policies from the checkout, and planted controls
+(the edge's own LoadBalancer, a ClusterIP, a namespace without the tenant label, a platform with the key
+absent, empty, or the ConfigMap missing).

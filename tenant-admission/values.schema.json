@@ -17,6 +17,24 @@
         "key": {"type": "string", "title": "Key", "minLength": 1, "default": "krateo.io/tenant"},
         "value": {"type": "string", "title": "Value", "minLength": 1, "default": "true"}
       }
+    },
+    "platformConfig": {
+      "type": "object",
+      "title": "Platform settings ConfigMap",
+      "description": "The ConfigMap whose key edgeKey, present and not empty, means the platform gives its tenants an edge.",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"type": "string", "title": "Namespace", "minLength": 1, "default": "krateo-system"},
+        "name": {"type": "string", "title": "Name", "minLength": 1, "default": "selfservice-platform"},
+        "edgeKey": {"type": "string", "title": "Edge key", "minLength": 1, "default": "ingress-domain"}
+      }
+    },
+    "syncerServiceAccountPrefix": {
+      "type": "string",
+      "title": "Syncer ServiceAccount prefix",
+      "description": "Prefix of the ServiceAccount the vcluster syncer writes to the host as (the loft vcluster chart names it vc-<release>).",
+      "minLength": 1,
+      "default": "vc-"
     }
   }
 }

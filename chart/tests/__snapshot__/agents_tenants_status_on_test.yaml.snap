@@ -1,0 +1,6 @@
+the portal route says On:
+  1: |
+    krateo.io/assistant: "On"
+    krateo.io/plan: trial
+  2: |
+    - acme.cmp.example.test

@@ -19,6 +19,8 @@
 #   3. A planted wrong row count: count_mismatch. A metadata.json that names a ClickHouse version the set does not list:
 #      version_unlisted, and no restore is attempted. A stale backup (limit 60 s): rpo_exceeded.
 #   4. A store that does not answer (a blackhole address): the read hits its own limit and fails as timeout, within it.
+#   4b. The daily light check (no restore): ok on the newest complete backup; with every audit metadata.json deleted by the writer
+#      key it fails with download, and billing stays ok.
 #   5. After every one of these runs no pod of the run is left in the scratch namespace.
 set -uo pipefail
 : "${SCRATCH:?an empty scratch directory for the kubeconfig}"
@@ -28,19 +30,8 @@ KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
 k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
 h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
 
-NODE_IMAGE=mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
-CH_REPO=mirror.gcr.io/clickhouse/clickhouse-server
-CH_TAG=26.3.82.2
-CH_DIGEST=sha256:14849583f06e339de058ac85a111379dc45620c61e231106009a2efe1669532e
-MINIO_IMAGE=cgr.dev/chainguard/minio:latest@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
-MC_IMAGE=cgr.dev/chainguard/minio-client:latest@sha256:42e12600bb3c827e81f6d65edd19d1f627f781963c614061b8b00d4453b02a86
-JOB_IMAGE=mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
-N=0 FAILS=0
-pass() { N=$((N+1)); echo "PASS  $*"; }
-fail() { N=$((N+1)); FAILS=$((FAILS+1)); echo "FAIL  $*"; }
-step() { echo; echo "== $* =="; }
-check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want '$3', got '$2')"; fi; }
 
 cleanup() {
   rc=$?
@@ -57,7 +48,6 @@ S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/hel
 cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
 rand() { openssl rand -hex 12; }
 ROOT_USER=root$(rand); ROOT_PASS=$(rand); RO_USER=reader$(rand); RO_PASS=$(rand)
-waitFor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
 
 step "kind cluster $NAME"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --image "$NODE_IMAGE" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; exit 1; }
@@ -94,14 +84,26 @@ YAML
 k -n store rollout status deploy/minio --timeout=300s >/dev/null || { k -n store describe pods | tail -30; fail "MinIO did not start"; exit 1; }
 mcn=0
 MINIO_HP=minio.store":9000"   # written so, because the Docker Hub reference check reads host:port as an image
+# Every mc call that is not fed through stdin runs as a plain pod and is read from the LOG of the finished pod: kubectl run --rm -i can lose or
+# cut output, and a decision (a refusal, a version id, a listing) must never rest on that. The exit status is the pod's phase (Succeeded or
+# Failed); a pod that does not finish is a failure of the call, never a result, and the call is tried again twice.
+mc_phase() { k -n store get pod "$1" -o jsonpath='{.status.phase}' 2>/dev/null; }
+mc_done() { case "$(mc_phase "$1")" in Succeeded|Failed) return 0 ;; *) return 1 ;; esac; }
 mc() { # <alias user> <alias pass> <mc args...>
-  local u=$1 p=$2 try; shift 2
-  for try in 1 2 3; do   # kubectl run --rm -i sometimes fails to attach on a busy runner: the command itself is idempotent here
-    mcn=$((mcn+1))
-    k -n store run "mc$mcn" --rm -i --quiet --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@$MINIO_HP" -- "$@" && return 0
+  local u=$1 p=$2 try n ph; shift 2
+  for try in 1 2 3; do
+    mcn=$((mcn+1)); n="mc$mcn"
+    k -n store run "$n" --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@$MINIO_HP" -- "$@" >/dev/null 2>&1 || { sleep 2; continue; }
+    if waitFor 90 mc_done "$n"; then
+      ph=$(mc_phase "$n"); k -n store logs "$n" 2>&1; k -n store delete pod "$n" --wait=false >/dev/null 2>&1
+      [ "$ph" = Succeeded ]; return $?
+    fi
+    k -n store delete pod "$n" --wait=false >/dev/null 2>&1
   done
   return 1
 }
+# The refusal checks read mc's --json error by its fields (hack/denied-by.sh, tested against real answers in tests/denied-by.sh).
+. "$HERE/hack/denied-by.sh"
 mcr() { mc "$ROOT_USER" "$ROOT_PASS" "$@"; }
 waitFor 60 mcr ls a || { fail "mc cannot reach MinIO"; exit 1; }
 mcr mb --with-lock a/bkt >/dev/null && pass "bucket created with object lock (and so versioning)" || fail "mb --with-lock"
@@ -271,24 +273,48 @@ k -n restore-check-scratch create secret generic reader --from-literal=ACCESS_KE
 
 runs=0
 job_done() { local st; st=$(k -n restore-check-system get job "$JOB" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null); [ "$st" = "1/" ] || [ "${st#*/}" -ge 1 ] 2>/dev/null; }
-run_check() { # <label>: starts the weekly job, waits, leaves its log in $S/run.log, the JSON lines in $S/lines
+run_check() { # [cronjob]: starts the weekly job (or the named CronJob), waits, leaves its log in $S/run.log, the JSON lines in $S/lines
   runs=$((runs+1)); local j="rc-run-$runs"
-  k -n restore-check-system create job "$j" --from=cronjob/restore-check >/dev/null || return 1
+  k -n restore-check-system create job "$j" --from="cronjob/${1:-restore-check}" >/dev/null || return 1
   JOB=$j; waitFor 400 job_done || { echo "job $j did not finish"; k -n restore-check-system get pods -o wide; }
   k -n restore-check-system logs "job/$j" --tail=-1 > "$S/run.log" 2>&1 || true
-  grep '^{"event":"krateo.backup.restore_check"' "$S/run.log" > "$S/lines" || : > "$S/lines"
+  grep -E '^\{"event":"krateo\.backup\.(restore_check|backup_probe)"' "$S/run.log" > "$S/lines" || : > "$S/lines"
+  echo "      --- job $j: succeeded/failed = $(k -n restore-check-system get job "$j" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>&1), $(wc -l < "$S/lines" | tr -d ' ') result lines ---"
   echo "      --- job log of run $runs (no key is ever in it) ---"; cut -c1-400 "$S/run.log" | tail -25 | sed 's/^/      | /'
 }
 line() { jq -r --arg s "$1" "select(.set == \$s) | $2" "$S/lines"; }   # a jq expression over the line of a set
 nopods() { check "$1: no pod of a run is left in the scratch namespace" "$(k -n restore-check-scratch get pods -o name 2>/dev/null | tr '\n' ' ')" ""; }
-versions() { # the bucket is never empty here: a count of 0 is a failed read (kubectl run --rm -i can lose the output), so read again
-  local n i
-  for i in 1 2 3 4 5; do n=$(mcr ls --versions --recursive a/bkt | wc -l | tr -d ' '); [ "${n:-0}" -gt 0 ] && break; sleep 3; done
-  echo "$n"
+# Every object version of the bucket, read from the LOG of a pod that has finished (not through kubectl run --rm -i, which can lose or cut
+# output), and accepted only if the listing proves its own end: `mc ls --summarize` prints "Total Objects: N" after the last entry, and the
+# number of entries read must be N. Otherwise it is read again; after 5 tries it is "listing incomplete", never a count.
+mc_pod_ok() { [ "$(k -n store get pod "$1" -o jsonpath='{.status.phase}' 2>/dev/null)" = Succeeded ]; }
+versions_list() {
+  local i n out total entries
+  for i in 1 2 3 4 5; do
+    mcn=$((mcn+1)); n="mcl$mcn"
+    k -n store run "$n" --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$ROOT_USER:$ROOT_PASS@$MINIO_HP" -- ls --versions --recursive --summarize a/bkt >/dev/null 2>&1
+    if waitFor 60 mc_pod_ok "$n"; then
+      out=$(k -n store logs "$n" 2>/dev/null)
+      total=$(sed -nE 's/^Total Objects: *([0-9]+).*/\1/p' <<<"$out" | tail -1)
+      entries=$(grep -cE '^\[[0-9-]+ ' <<<"$out")
+      k -n store delete pod "$n" --wait=false >/dev/null 2>&1
+      if [ -n "$total" ] && [ "$total" -gt 0 ] && [ "$total" = "$entries" ]; then
+        grep -E '^\[[0-9-]+ ' <<<"$out" | sed -E 's/^\[[^]]*\] +//' | sort; return 0
+      fi
+      echo "      (listing try $i: $entries entries read, summary says '${total:-none}')" >&2
+    else
+      k -n store delete pod "$n" --wait=false >/dev/null 2>&1
+    fi
+    sleep 2
+  done
+  return 1
 }
 
 step "1. the passing run, both sets"
-V0=$(versions)
+# CONTROL for the refused write of step 2: the same command with the writer's key (the root key here) succeeds on a path outside the set,
+# so a refusal later means the store refused, not that the command or the address was wrong. Done before the "before" listing.
+mcr --json cp /etc/hosts a/bkt/pre/control/written-by-the-writer >/dev/null 2>&1 && pass "CONTROL: the same PutObject with the writer's key works outside the set" || { fail "CONTROL: the writer's key could not write"; exit 1; }
+versions_list > "$S/versions.before" || { fail "listing incomplete (before the run)"; exit 1; }; V0=$(wc -l < "$S/versions.before" | tr -d " ")
 run_check
 check "audit: ok" "$(line audit '.result + "/" + .reason')" "ok/none"
 check "audit: the newest COMPLETE backup (c3 has no metadata.json and is ignored)" "$(line audit .backup_id)" c2
@@ -307,13 +333,27 @@ has_in_log "audit counts exampledb.events=120" && pass "audit: the Replicated ta
 has_in_log "billing counts exampledb.records=160" && pass "billing: the plain count includes the duplicates (160), FINAL is compared separately" || fail "billing plain count in the log"
 check "billing: the newest complete backup" "$(line billing .backup_id)" c2
 nopods "pass"
-check "the bucket holds nothing the job wrote (object versions before and after)" "$(versions)" "$V0"
+versions_list > "$S/versions.after" || { fail "listing incomplete (after the run)"; exit 1; }
+check "the bucket holds nothing the job wrote (object versions before and after)" "$(wc -l < "$S/versions.after" | tr -d ' ')" "$V0"
+appeared=$(comm -13 "$S/versions.before" "$S/versions.after"); gone=$(comm -23 "$S/versions.before" "$S/versions.after")
+check "no object version appeared" "$(printf '%s\n' "$appeared" | grep -c .)" 0
+check "no object version disappeared" "$(printf '%s\n' "$gone" | grep -c .)" 0
+[ -z "$appeared" ] || echo "$appeared" | head -20 | sed 's/^/      | appeared: /'
+[ -z "$gone" ] || echo "$gone" | head -20 | sed 's/^/      | disappeared: /'
 grep -q "$RO_PASS" "$S/run.log" && fail "the secret key is in the job log" || pass "the secret key is not in the job log"
 
 step "2. the key is read-only"
 out=$(mc "$RO_USER" "$RO_PASS" ls a/bkt/pre/audit/ 2>&1) && pass "list works with it" || fail "list with the read-only key: $out"
-mc "$RO_USER" "$RO_PASS" rm a/bkt/pre/audit/c1/c2/metadata.json >/dev/null 2>&1 && fail "the read-only key could delete" || pass "a delete with it is refused"
-mc "$RO_USER" "$RO_PASS" mb a/other >/dev/null 2>&1 && fail "the read-only key could create a bucket" || pass "a write with it is refused"
+out=$(mc "$RO_USER" "$RO_PASS" --json rm a/bkt/pre/audit/c1/c2/metadata.json 2>&1); rc=$?
+echo "      | delete with the read-only key (rc=$rc): $(head -c 300 <<<"$out" | tr '\n' ' ')"
+w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a delete with it is refused by the store (AccessDenied, seen as $w)" || fail "the delete was not answered with AccessDenied (rc=$rc)"
+out=$(mc "$RO_USER" "$RO_PASS" --json cp /etc/hosts a/bkt/pre/audit/c1/written-by-the-read-only-key 2>&1); rc=$?
+echo "      | PutObject with the read-only key (rc=$rc): $(head -c 300 <<<"$out" | tr '\n' ' ')"
+w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a PutObject with it into the set's prefix is refused by the store (AccessDenied, seen as $w)" || fail "the PutObject was not answered with AccessDenied (rc=$rc)"
+versions_list > "$S/versions.put" || { fail "listing incomplete (after the refused write)"; exit 1; }
+check "and no such object exists" "$(grep -c written-by-the-read-only-key "$S/versions.put")" 0
+out=$(mc "$RO_USER" "$RO_PASS" --json mb a/other 2>&1); rc=$?
+w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a bucket creation with it is refused by the store (AccessDenied, seen as $w)" || fail "the bucket creation was not answered with AccessDenied (rc=$rc): $(head -c 200 <<<"$out")"
 
 step "3a. a planted wrong row count"
 bad=$(jq -c '.tables["exampledb.events"].rows_after += 1 | .tables["exampledb.events"].rows_before += 1' "$S/meta-audit.json")
@@ -378,8 +418,25 @@ check "billing: the restore failed" "$(line billing '.result + "/" + .reason')" 
 grep -qF "$RO_PASS" "$S/run.log" && fail "the secret key is in the log of a failed restore" || pass "the secret key is not in the log of a failed restore"
 grep -qF "$RO_USER" "$S/run.log" && fail "the access key is in the log of a failed restore" || pass "the access key is not in the log of a failed restore"
 nopods "failed restore"
-vid=$(for i in 1 2 3 4 5 6; do v=$(mcr ls --versions "a/bkt/pre/billing/c1/c1/$obj" 2>/dev/null | grep ' DEL ' | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1); [ -n "$v" ] && { echo "$v"; break; }; sleep 3; done)
-[ -n "$vid" ] && mcr rm --version-id "$vid" "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "the delete marker is removed again" || { fail "could not remove the delete marker of $obj"; exit 1; }
+# The delete marker's version id, from mc's JSON (isDeleteMarker, versionId), read from the finished pod's log. What was seen is printed.
+vlist=$(mcr --json ls --versions "a/bkt/pre/billing/c1/c1/$obj" 2>&1)
+echo "      | versions of $obj: $(head -c 500 <<<"$vlist" | tr '\n' ' ')"
+vid=$(jq -r 'select(.isDeleteMarker == true) | .versionId' <<<"$vlist" 2>/dev/null | head -1)
+[ -n "$vid" ] && mcr rm --version-id "$vid" "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "the delete marker is removed again" || { fail "could not remove the delete marker of $obj (version id '${vid:-none}')"; exit 1; }
+
+step "3e. the daily light check, then every backup of audit hidden from the key"
+h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
+run_check restore-check-probe
+check "probe: audit ok, with its own event, on the newest complete backup" "$(jq -r 'select(.set == "audit") | .event + " " + .result + " " + .backup_id' "$S/lines")" "krateo.backup.backup_probe ok c2"
+check "probe: billing ok" "$(jq -r 'select(.set == "billing") | .result' "$S/lines")" ok
+grep -q "RESTORE" "$S/run.log" && fail "the light check restored something" || pass "the light check restored nothing"
+nopods "probe"
+# What a holder of the writer key could do: delete the metadata.json of every audit backup (on a versioned bucket a delete marker).
+mcr rm a/bkt/pre/audit/c1/c1/metadata.json a/bkt/pre/audit/c1/c2/metadata.json >/dev/null && pass "the metadata.json of every audit backup is deleted with the root key" || fail "hide the backups"
+run_check restore-check-probe
+check "probe: audit now fails with download (nothing can be found), though the backup job knows nothing of it" "$(jq -r 'select(.set == "audit") | .result + "/" + .reason' "$S/lines")" "failed/download"
+check "probe: billing is unaffected" "$(jq -r 'select(.set == "billing") | .result' "$S/lines")" ok
+nopods "probe-hidden"
 
 step "4. a store that does not answer: the read hits its own limit (30 s)"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 \

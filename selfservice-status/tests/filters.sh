@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Runs the RESTAction's own jq filters, extracted from the rendered chart, against fixture JSON, and the
-# statusDataTemplate expression the installer must declare (health-expression.jq, copied verbatim into
-# docs/child-readiness.md; this script fails if the two drift).
+# statusDataTemplate expression the installer must declare (health-expression.jq; component-entry.sh fails if the entry file drifts from it).
 # Needs helm, jq and yq (mikefarah v4). snowplow evaluates filters with gojq; jq 1.7 is the closest
 # available stand-in, and the filters use only constructs both implement.
 set -euo pipefail
@@ -82,8 +81,7 @@ check "expr: vcluster not found yet -> no output, not a false Creating on empty 
 check "expr: no output is not {ready:true} for any input" \
   "$(for h in null "$not_ready" '{}'; do for a in '{}' "$(api vcluster-none pods-none)" "$(api vcluster-one pods-none)"; do health "$h" "$a"; echo; done; done | grep -c '"ready":true' || true)" '0'
 
-doc="$repo/docs/child-readiness.md"; doc_path="$doc"
-# The projected value must validate against the schema the installer entry declares in the doc:
+# The projected value must validate against the schema the installer entry declares (component-entry file):
 # object, ready boolean, reason and message strings, nothing required ({} is the ready verdict).
 valid='type == "object" and ((has("ready") | not) or (.ready | type) == "boolean") and ((has("reason") | not) or (.reason | type) == "string") and ((has("message") | not) or (.message | type) == "string")'
 bad=0; n=0
@@ -93,14 +91,8 @@ for h in null "$not_ready" '{}'; do for p in pods-none pods-frontend-missing pod
   n=$((n+1)); [ "$(printf '%s' "$out" | jq "$valid")" = true ] || { bad=$((bad+1)); echo "  invalid: $out"; }
 done; done
 check "expr: every projected value validates against the declared schema ($n sampled)" "$bad" '0'
-for s in 'ready: {type: boolean}' 'reason: {type: string}' 'message: {type: string}' 'schema:'; do
-  if grep -qF "$s" "$doc_path"; then :; else echo "FAIL docs/child-readiness.md lacks '$s' in the entry"; fail=1; fi
-done
-
-# The doc carries the expression verbatim, so the installer copies what is tested.
-norm() { tr -s ' \n' '  ' | sed 's/^ //; s/ $//'; }
-if grep -qF "$(norm < "$here/health-expression.jq")" <(norm < "$doc"); then echo "ok   docs/child-readiness.md carries the tested expression"
-else echo "FAIL docs/child-readiness.md does not contain tests/health-expression.jq verbatim"; fail=1; fi
+# The entry itself (expressions, schema, apiRef) is selfservice-status/component-entry/selfservice-krateo.component-entry.yaml and is
+# tested by component-entry.sh; the docs point to it and carry no copy.
 
 # ---- childFleet stage: the child's images and platform health, from the synced pods only --------------------------
 fleet() { jq -c "$fleet_filter" "$here/fixtures/$1.json"; }
@@ -153,8 +145,7 @@ planted2="${fleet_filter/'.metadata.deletionTimestamp == null'/true}"
 check "planted: without the terminating guard the terminating pod IS counted" \
   "$(jq -c "$planted2" "$here/fixtures/fleet-mixed.json" | jq -c '.platform.total')" '12'
 
-# statusDataTemplate expressions the installer declares, verbatim in docs/child-composition-status.md.
-fdoc="$repo/docs/child-composition-status.md"
+# statusDataTemplate expressions the installer declares (the entry file; component-entry.sh compares them with these files).
 fexpr() { # file api-json
   local out; out=$(jq -nc --argjson a "$2" '{api:$a}' | jq -c "$(cat "$here/$1")"); printf '%s' "${out:-<no output>}"
 }
@@ -166,8 +157,6 @@ for e in images bycomposition platform; do
   check "expr: $e, the vcluster not found yet -> no output (never a false zero)" "$(fexpr fleet-$e-expression.jq "$(fapi fleet-none '')")" '<no output>'
   check "expr: $e, the stage failed (only its errorKey) -> no output" "$(fexpr fleet-$e-expression.jq '{"vcluster":{"name":"acme"},"childFleetError":{"message":"forbidden"}}')" '<no output>'
   check "expr: $e, .api missing -> no output" "$(fexpr fleet-$e-expression.jq '{}')" '<no output>'
-  if grep -qF "$(norm < "$here/fleet-$e-expression.jq")" <(norm < "$fdoc"); then echo "ok   docs/child-composition-status.md carries the tested $e expression"
-  else echo "FAIL docs/child-composition-status.md does not contain tests/fleet-$e-expression.jq verbatim"; fail=1; fi
 done
 
 # Existing output unchanged: the portal stage is byte-identical to the one before the new stages.
@@ -196,7 +185,4 @@ check "childAccess expr: an object is projected" "$(caexpr "{\"childAccess\":$(c
 check "childAccess expr: null (no credential yet) -> no output, never a false value" "$(caexpr '{"childAccess":null}')" '<no output>'
 check "childAccess expr: the stage failed (only its errorKey) -> no output" "$(caexpr '{"childAccessError":{"message":"forbidden"}}')" '<no output>'
 check "childAccess expr: .api missing -> no output" "$(caexpr '{}')" '<no output>'
-cadoc="$repo/docs/child-access.md"
-if grep -qF "$(norm < "$here/child-access-expression.jq")" <(norm < "$cadoc"); then echo "ok   docs/child-access.md carries the tested expression"
-else echo "FAIL docs/child-access.md does not contain tests/child-access-expression.jq verbatim"; fail=1; fi
 exit $fail
