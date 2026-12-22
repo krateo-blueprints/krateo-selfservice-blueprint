@@ -78,10 +78,27 @@ has prefix length 0: it matches every address, so it opens the pod to every addr
 {{- end -}}
 {{- end -}}
 
-{{- /* The peers of one endpoint, as a YAML list of NetworkPolicyPeers (ip blocks first, then the raw peers). */ -}}
+{{- /*
+The addresses egress.publicInternet never reaches: the private IPv4 ranges (RFC 1918), the carrier-grade NAT range and link-local (which holds the cloud
+metadata service), so a public store cannot be a way into the cluster network or the node. egress.exceptExtra adds to them. IPv4 only.
+*/ -}}
+{{- define "backup-copy.publicExcept" -}}
+{{- $x := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "100.64.0.0/10" "169.254.0.0/16" -}}
+{{- range ((default dict .egress).exceptExtra | default list) -}}{{- if not (has . $x) -}}{{- $x = append $x . -}}{{- end -}}{{- end -}}
+{{- $x | toYaml -}}
+{{- end -}}
+
+{{- /*
+The peers of one endpoint, as a YAML list of NetworkPolicyPeers (ip blocks first, then the raw peers). With egress.publicInternet (validate.yaml
+refuses it together with cidrs or to) the one peer is 0.0.0.0/0 minus the private ranges: an object store on the public internet that publishes no
+address ranges. IPv4 only: an IPv6 address of the store is not reachable through it.
+*/ -}}
 {{- define "backup-copy.peers" -}}
 {{- $peers := list -}}
 {{- if .egress -}}
+{{- if .egress.publicInternet -}}
+{{- $peers = append $peers (dict "ipBlock" (dict "cidr" "0.0.0.0/0" "except" (include "backup-copy.publicExcept" . | fromYamlArray))) -}}
+{{- end -}}
 {{- range .egress.cidrs | default list }}{{ $peers = append $peers (dict "ipBlock" (dict "cidr" .)) }}{{ end -}}
 {{- range .egress.to | default list }}{{ $peers = append $peers . }}{{ end -}}
 {{- end -}}
