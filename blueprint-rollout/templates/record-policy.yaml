@@ -97,6 +97,11 @@ Rules, in the order a violation is reported (the first wins):
       reported only when the first test is satisfied, so a blueprint with no passing test is told that first. A
       record that has not opted in is asked nothing more. contract.version is read from the new record, so an approver
       who opts a record in on the same write as an approval is held to it.
+{{- if .Values.valuesGuard.enabled }}
+  18b the typed sandbox values did not change after the test passed: <name>.tested-values-typed in the rollout ConfigMap (written by
+      the platform from the run; absent = none) equals the sha256 of the bytes of values.yaml in blueprint-sandbox-values-<name> (none when
+      the object is absent or its document is empty). Reported after both rule 18 messages. Only with valuesGuard.enabled.
+{{- end }}
 
 `previous` is the object before the request, as its own variable so the kyverno CLI suite can supply a
 different old state (the CLI sets oldObject equal to the object on UPDATE); see hack/kyverno-test.sh.
@@ -316,6 +321,20 @@ spec:
         : cel.bind(cfg, dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }})),
         cfg != null && has(cfg.data)
         && (variables.name + ".tested-contract") in cfg.data && string(cfg.data[variables.name + ".tested-contract"]) == "v2")
+{{- if .Values.valuesGuard.enabled }}
+    # The typed sandbox test values (blueprint-sandbox chart, valuesGuard), read only when an approval is being written: the pass counts only for the
+    # values it was tested with. tested = <name>.tested-values-typed, written by the platform from the run (absent = none); current = the sha256 of
+    # the exact bytes of blueprint-sandbox-values-<name>'s values.yaml (the same bytes the run policy hashed, and the object's values-sha256 stamp),
+    # none when the object is absent or its document is empty. A change or a clearing after the pass makes them differ.
+    - name: typedFresh
+      expression: >-
+        !variables.appChanged || variables.appMissing ? true
+        : cel.bind(cfg, dyn(resource.Get("v1", "configmaps", {{ .Values.config.namespace | quote }}, {{ .Values.config.name | quote }})),
+        cel.bind(cur, dyn(resource.Get("v1", "configmaps", {{ .Values.recordNamespace | quote }}, "blueprint-sandbox-values-" + variables.name)),
+        cel.bind(doc, cur != null && has(cur.data) && "values.yaml" in cur.data ? string(cur.data["values.yaml"]) : "",
+        (cfg != null && has(cfg.data) && (variables.name + ".tested-values-typed") in cfg.data ? string(cfg.data[variables.name + ".tested-values-typed"]) : "none")
+        == (doc == "" ? "none" : hash.sha256(doc)))))
+{{- end }}
     - name: violations
       expression: >-
         (
@@ -375,6 +394,10 @@ spec:
         ? ["18\u0001blueprint-rollout: " + variables.name + ": the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required)."] : [])
         + (variables.appChanged && !variables.appMissing && variables.tested && !variables.contractTested
         ? ["18\u0001blueprint-rollout: " + variables.name + ": this blueprint has opted in to the blueprint contract (contract.version v2) and the sandbox test did not prove it for this digest (tested-contract v2 is required)."] : [])
+{{- if .Values.valuesGuard.enabled }}
+        + (variables.appChanged && !variables.appMissing && !variables.typedFresh
+        ? ["18b\u0001blueprint-rollout: " + variables.name + ": the typed sandbox values changed after the test passed; test again before approving (tested-values-typed must equal the current values)."] : [])
+{{- end }}
         + (variables.pinTouched && !variables.pinUrlOk
         ? ["27\u0001blueprint-rollout: " + variables.name + ": chart.url must be oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (a Helm repository URL and the chart's name); plain http:// is not accepted."] : [])
         + (variables.pinTouched && variables.pinUrlOk && variables.pinMixed

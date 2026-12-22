@@ -32,8 +32,17 @@ while IFS= read -r line; do
   if [ "$line" = "$old" ]; then printf '%s\n' "$rnew"; else printf '%s\n' "$line"; fi
 done < "$work/record-native.yaml" > "$work/record-previous.yaml"
 [ "$(diff "$work/record-native.yaml" "$work/record-previous.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the injected record policy differs from the render by more than one line"; exit 1; }
+# The typed sandbox values (valuesGuard.enabled): the approval rule 18b, in its own render of the record guard (the same `previous` injection).
+helm template blueprint-rollout "$work/chart" --set 'reservedNames={openstack,snowplow}' --set valuesGuard.enabled=true --show-only templates/record-policy.yaml > "$work/record-typed-native.yaml"
+[ "$(grep -cxF "$old" "$work/record-typed-native.yaml")" = 1 ] || { echo "FAIL: the typed record policy must have exactly one 'previous' expression"; exit 1; }
+while IFS= read -r line; do
+  if [ "$line" = "$old" ]; then printf '%s\n' "$rnew"; else printf '%s\n' "$line"; fi
+done < "$work/record-typed-native.yaml" > "$work/record-typed-previous.yaml"
+[ "$(diff "$work/record-typed-native.yaml" "$work/record-typed-previous.yaml" | grep -c '^>')" = 1 ] || { echo "FAIL: the injected typed record policy differs from the render by more than one line"; exit 1; }
 # Not `kyverno version | head -1`: head exits after one line and, under pipefail, kyverno's SIGPIPE
 # on its next write fails the script with 141. Read all of it, print the first line.
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
 mkdir "$work/cases"
 python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work/policy-native.yaml" "$work/policy-previous.yaml" "$work/cases" "$work/record-native.yaml" "$work/record-previous.yaml"
+mkdir "$work/typed-cases"
+python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/typed-values-cases.json" "$work/policy-native.yaml" "$work/policy-previous.yaml" "$work/typed-cases" "$work/record-typed-native.yaml" "$work/record-typed-previous.yaml"
