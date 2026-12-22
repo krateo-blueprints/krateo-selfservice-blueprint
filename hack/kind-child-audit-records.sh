@@ -28,9 +28,10 @@ cleanup() { rc=$?; [ "$rc" -eq 0 ] && [ "$FAILS" -eq 0 ] || { echo "######## dia
 trap cleanup EXIT
 . "$root/hack/lib-profile.sh"
 
-# has_signal <file> <ResourceSpans|ResourceMetrics|ResourceLogs> <service>: does a block of that signal carry service.name <service>? Reads a file, never
-# a pipe (grep -q on a pipe under pipefail reads a hit as 141). The debug exporter prints the header behind a timestamp and a level.
-has_signal() { awk -v sig="$2" -v svc="service.name: Str($3)" 'match($0, /Resource(Spans|Metrics|Logs) #/) { cur = (substr($0, RSTART, RLENGTH - 2) == sig) } cur && index($0, svc) { found = 1; exit } END { exit !found }' "$1" 2>/dev/null; }
+# has_signal <file> <ResourceSpans|ResourceMetrics|ResourceLog> <service>: does a block of that signal carry service.name <service>? Reads a file, never
+# a pipe (grep -q on a pipe under pipefail reads a hit as 141). The debug exporter prints the header behind a timestamp and a level, and SINGULAR for logs
+# ("ResourceLog #0", against "ResourceSpans #0" and "ResourceMetrics #0").
+has_signal() { awk -v sig="$2" -v svc="service.name: Str($3)" 'match($0, /Resource(Spans|Metrics|Log) #/) { cur = (substr($0, RSTART, RLENGTH - 2) == sig) } cur && index($0, svc) { found = 1; exit } END { exit !found }' "$1" 2>/dev/null; }
 save_log() { K -n krateo-system logs deploy/collector --tail=-1 > "$work/collector.log" 2>&1 || true; }
 
 step "1. the child installer values of this checkout"
@@ -145,8 +146,8 @@ spec:
 Y
 cd_apply() { K apply -f "$work/cd.yaml" >/dev/null && echo "CompositionDefinition applied"; }
 cd_apply
-for i in $(seq 1 36); do save_log; has_signal "$work/collector.log" ResourceLogs core-provider && break; sleep 5; done
-if has_signal "$work/collector.log" ResourceLogs core-provider; then pass "a log record of service.name core-provider arrived in the child's collector"
+for i in $(seq 1 36); do save_log; has_signal "$work/collector.log" ResourceLog core-provider && break; sleep 5; done
+if has_signal "$work/collector.log" ResourceLog core-provider; then pass "a log record of service.name core-provider arrived in the child's collector"
 else
   fail "no core-provider log record in the collector"
   echo "--- what the collector received:"; grep -E "service.name|Resource(Spans|Metrics|Logs) #" "$work/collector.log" | sed 's/^[^ ]*\t//' | sort | uniq -c | head -20
@@ -154,8 +155,12 @@ else
   echo "--- the CompositionDefinition:"; K -n krateo-system get compositiondefinition audit-proof -o yaml 2>&1 | tail -25
 fi
 # an audit record, not just any log: its body or attributes name the audit
-grep -iE "audit" "$work/collector.log" > "$work/audit-lines.out"; [ -s "$work/audit-lines.out" ] && pass "the collector's log carries audit-labelled records" || fail "no audit-labelled record in the collector's log"
-head -6 "$work/audit-lines.out" | cut -c1-240
+grep -E "event.name: Str\(audit\)" "$work/collector.log" > "$work/audit-lines.out"; [ -s "$work/audit-lines.out" ] && pass "the collector's log carries audit records (event.name audit): $(wc -l < "$work/audit-lines.out")" || fail "no audit record (event.name audit) in the collector's log"
+# the composition controller the CompositionDefinition started: its own finished ConfigMap carries the same switch
+K -n krateo-system get cm -o json > "$work/cms2.json"
+jq -r '.items[] | select(.metadata.name != "core-provider") | select(.data // {} | has("OTEL_AUDIT_LOGS_ENABLED")) | "\(.metadata.name) audit=\(.data.OTEL_AUDIT_LOGS_ENABLED) enabled=\(.data.OTEL_ENABLED) tracing=\(.data.OTEL_TRACING_ENABLED) endpoint=\(.data.OTEL_EXPORTER_OTLP_ENDPOINT)"' "$work/cms2.json" > "$work/cdc-cm.out"
+cat "$work/cdc-cm.out"
+[ -s "$work/cdc-cm.out" ] && ! grep -v 'audit=true enabled=true tracing=false endpoint=http://otel-collector-daemonset-local.krateo-system.svc:4318' "$work/cdc-cm.out" >/dev/null && pass "the composition controller's finished ConfigMap carries audit true, tracing false and the collector Service" || fail "the composition controller's finished ConfigMap is not as the child's values say"
 
 step "5. planted control: the node's address as the endpoint delivers nothing, and core-provider says why"
 yq '.otel.endpoint = "http://172.18.0.1:4318"' "$work/cp-values.yaml" > "$work/cp-values-node.yaml"
@@ -163,7 +168,8 @@ K -n krateo-system delete compositiondefinition audit-proof --wait=false >/dev/n
 cp_install "$work/cp-values-node.yaml" && pass "core-provider installed with an endpoint nobody listens on"
 K -n krateo-system rollout restart deploy/collector >/dev/null; K -n krateo-system rollout status deploy/collector --timeout=120s >/dev/null 2>&1
 sleep 5; cd_apply; sleep 100; save_log
-has_signal "$work/collector.log" ResourceLogs core-provider && fail "(control) a log record arrived although the endpoint is an address nobody listens on: the test has no teeth" || pass "(control) no core-provider record arrives with the wrong endpoint"
+has_signal "$work/collector.log" ResourceLog core-provider && fail "(control) a log record arrived although the endpoint is an address nobody listens on: the test has no teeth" || pass "(control) no core-provider record arrives with the wrong endpoint"
 K -n krateo-system logs deploy/core-provider --tail=-1 > "$work/cp-control.log" 2>&1 || true
-grep -iE '(otel|export).*(refused|timeout|deadline|unreachable)' "$work/cp-control.log" > "$work/control-tried.out"; [ -s "$work/control-tried.out" ] && pass "(control) core-provider tried the wrong endpoint and logged the failure" || fail "(control) the control did not try: no export failure in core-provider's log"
+# core-provider logs the failed log export as: Post "http://<address>:4318/v1/logs": dial tcp ...: connect: connection refused
+grep -E 'v1/logs.*(refused|timeout|deadline|unreachable)' "$work/cp-control.log" > "$work/control-tried.out"; [ -s "$work/control-tried.out" ] && pass "(control) core-provider tried to send its log records to the wrong endpoint and logged the failure" || fail "(control) the control did not try: no failed log export (v1/logs) in core-provider's log"
 head -3 "$work/control-tried.out" | cut -c1-300
