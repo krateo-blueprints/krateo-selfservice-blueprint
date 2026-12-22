@@ -2,6 +2,17 @@
 # filesystem. Pinned, never :latest.
 image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 
+# The trial rules of every tenant, written into the ConfigMap <creditNamespace>/tenant-onboarding (keys default-llm-plan and
+# trial-duration-hours), which this chart's reaper and the selfservice-krateo chart both read. defaultPlan and durationHours have NO
+# default on purpose: a wrong silent value either ends tenants that should keep running or never ends any. The render refuses without
+# them (README, "The trial rules").
+#   defaultPlan          trial | standard, the plan of a tenant no admin has put on a plan
+#   durationHours        decimal, more than 0, at most 87600: how long a trial tenant lives, counted from its namespace's creation
+#   acceptEndingAtHours  consent, only needed when this release would START to end tenants (first setting, a shorter length, a change
+#                        from standard to trial, or dryRun turned off) while tenant namespaces exist. It names the length it is
+#                        for and counts only when it equals durationHours.
+trial: {}
+
 # Seconds between reconcile passes.
 intervalSeconds: 300
 

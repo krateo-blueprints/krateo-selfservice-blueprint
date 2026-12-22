@@ -1,4 +1,6 @@
 suite: trial-reaper per-tenant credit sync policy
+values:
+  - ../ci/render-values.yaml
 templates:
   - templates/credit-sync-policy.yaml
 release:

@@ -34,9 +34,9 @@ wait_for() { local t=$1; shift; local i; for i in $(seq 1 "$t"); do if eval "$*"
 # Render: the policy and its grant (credits on), and nothing with creditSync off.
 cp -R "$here" "$work/reaper"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/reaper/Chart.yaml"
 cp -R "$root/chart" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
-helm template trial-reaper "$work/reaper" --set credits.enabled=true -s templates/credit-sync-policy.yaml > "$work/sync.yaml"
+helm template trial-reaper "$work/reaper" -f "$work/reaper/ci/render-values.yaml" --set credits.enabled=true -s templates/credit-sync-policy.yaml > "$work/sync.yaml"
 grep -q 'kind: GeneratingPolicy' "$work/sync.yaml" || die "no GeneratingPolicy rendered"
-if helm template trial-reaper "$work/reaper" --set credits.enabled=true --set creditSync.enabled=false -s templates/credit-sync-policy.yaml 2>/dev/null | grep -q 'kind: GeneratingPolicy'; then die "creditSync.enabled=false still renders the policy"; fi
+if helm template trial-reaper "$work/reaper" -f "$work/reaper/ci/render-values.yaml" --set credits.enabled=true --set creditSync.enabled=false -s templates/credit-sync-policy.yaml 2>/dev/null | grep -q 'kind: GeneratingPolicy'; then die "creditSync.enabled=false still renders the policy"; fi
 ok "the chart renders the GeneratingPolicy with credits on and none with creditSync off"
 
 docker pull -q "$node_image" >/dev/null

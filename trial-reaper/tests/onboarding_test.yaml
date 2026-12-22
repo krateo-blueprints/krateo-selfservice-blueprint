@@ -1,0 +1,681 @@
+# Unit tests of templates/onboarding.yaml: the ConfigMap tenant-onboarding, its guard and the foreign-ConfigMap rules.
+# The cluster is mocked with kubernetesProvider; the live proof on a real cluster is tests/kind/onboarding.sh.
+---
+suite: "trial rules ConfigMap - empty cluster (no tenants, no ConfigMap)"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    []
+tests:
+  - it: "renders the two keys, canonical, and keeps the ConfigMap on uninstall"
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+      - equal: {path: metadata.namespace, value: krateo-system}
+  - it: "a decimal length is written as is"
+    set: {"trial.durationHours": 0.5}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "0.5"}}
+  - it: "the upper bound 87600 is accepted"
+    set: {"trial.durationHours": 87600}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "87600"}}
+  - it: "a standard default plan is accepted with dryRun off and needs no consent"
+    set: {"trial.defaultPlan": "standard", "dryRun": false}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "standard", "trial-duration-hours": "168"}}
+  - it: "an empty platform needs no consent even with dryRun off"
+    set: {"dryRun": false}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}
+  - it: "a length of 0 is refused"
+    set: {"trial.durationHours": 0}
+    asserts:
+      - failedTemplate: {errorPattern: "durationHours"}
+  - it: "a negative length is refused"
+    set: {"trial.durationHours": -5}
+    asserts:
+      - failedTemplate: {errorPattern: "durationHours"}
+  - it: "a text length is refused"
+    set: {"trial.durationHours": "168"}
+    asserts:
+      - failedTemplate: {errorPattern: "durationHours"}
+  - it: "an unknown plan is refused"
+    set: {"trial.defaultPlan": "free"}
+    asserts:
+      - failedTemplate: {errorPattern: "defaultPlan"}
+  - it: "a consent that is not a number is refused"
+    set: {"trial.acceptEndingAtHours": "yes"}
+    asserts:
+      - failedTemplate: {errorPattern: "acceptEndingAtHours"}
+---
+suite: "trial rules ConfigMap - the values are required, with no default"
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "no trial values at all is refused, naming both"
+    asserts:
+      - failedTemplate: {errorPattern: "defaultPlan"}
+  - it: "only the plan is refused, naming the length"
+    set: {trial.defaultPlan: trial}
+    asserts:
+      - failedTemplate: {errorPattern: "durationHours"}
+  - it: "only the length is refused, naming the plan"
+    set: {trial.durationHours: 168}
+    asserts:
+      - failedTemplate: {errorPattern: "defaultPlan"}
+---
+suite: "trial rules ConfigMap - first setting while tenants exist (no ConfigMap yet)"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-globex
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-std
+        labels: {"krateo.io/tenant": "true"}
+        annotations: {"llm.krateo.io/plan": "standard"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: kube-system
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: krateo-system
+tests:
+  - it: "dryRun on (the default): nothing ends, so no consent: renders"
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}
+  - it: "dryRun off, no consent: refused, with the count of tenants and the preview command"
+    set: {"dryRun": false}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end trial tenants.*2 tenant namespace.*TRIAL_PREVIEW_HOURS=168"}
+  - it: "dryRun off, consent for another length: refused"
+    set: {"dryRun": false, "trial.acceptEndingAtHours": 48}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end"}
+  - it: "dryRun off, consent naming this length: renders"
+    set: {"dryRun": false, "trial.acceptEndingAtHours": 168}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}
+  - it: "a consent given for 168 does not carry to 72"
+    set: {"dryRun": false, "trial.durationHours": 72, "trial.acceptEndingAtHours": 168}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end"}
+  - it: "a standard default plan ends nothing: no consent"
+    set: {"dryRun": false, "trial.defaultPlan": "standard"}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "standard", "trial-duration-hours": "168"}}
+---
+suite: "trial rules ConfigMap - only standard-plan tenants exist"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-std
+        labels: {"krateo.io/tenant": "true"}
+        annotations: {"llm.krateo.io/plan": "standard"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: kube-system
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: krateo-system
+tests:
+  - it: "nothing to end: dryRun off needs no consent"
+    set: {"dryRun": false}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}
+---
+suite: "trial rules ConfigMap - a tenant is found by the name prefix as well"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-by-name
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: kube-system
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: krateo-system
+tests:
+  - it: "counted: refused without consent"
+    set: {"dryRun": false}
+    asserts:
+      - failedTemplate: {errorPattern: "1 tenant namespace"}
+---
+suite: "trial rules ConfigMap - this release made it: 48 hours, trial"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: trial-reaper, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "48"}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: trial-reaper, namespace: krateo-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reaper
+                env:
+                  - {name: DRY_RUN, value: "false"}
+tests:
+  - it: "a longer length renders without consent"
+    set: {"dryRun": false, "trial.durationHours": 168}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}
+  - it: "the same length renders without consent"
+    set: {"dryRun": false, "trial.durationHours": 48}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "48"}}
+  - it: "a shorter length is refused without consent"
+    set: {"dryRun": false, "trial.durationHours": 24}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end"}
+  - it: "a shorter length with its own consent renders"
+    set: {"dryRun": false, "trial.durationHours": 24, "trial.acceptEndingAtHours": 24}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "24"}}
+  - it: "an old consent (48) does not work for the new length (24)"
+    set: {"dryRun": false, "trial.durationHours": 24, "trial.acceptEndingAtHours": 48}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end"}
+  - it: "a shorter length with dryRun on renders (nothing ends)"
+    set: {"dryRun": true, "trial.durationHours": 24}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "24"}}
+---
+suite: "trial rules ConfigMap - this release made it: standard"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: trial-reaper, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "standard", "trial-duration-hours": "48"}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: trial-reaper, namespace: krateo-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reaper
+                env:
+                  - {name: DRY_RUN, value: "false"}
+tests:
+  - it: "standard to trial with tenants is refused without consent"
+    set: {"dryRun": false, "trial.durationHours": 48}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end"}
+  - it: "standard to trial with its consent renders"
+    set: {"dryRun": false, "trial.durationHours": 48, "trial.acceptEndingAtHours": 48}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "48"}}
+  - it: "staying standard needs none"
+    set: {"dryRun": false, "trial.defaultPlan": "standard"}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "standard", "trial-duration-hours": "168"}}
+---
+suite: "trial rules ConfigMap - this release made it, the running reaper is dry"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: trial-reaper, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "168"}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: trial-reaper, namespace: krateo-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reaper
+                env:
+                  - {name: DRY_RUN, value: "true"}
+tests:
+  - it: "switching enforcement on (dryRun off) is the same start: refused without consent"
+    set: {"dryRun": false}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end"}
+  - it: "switching enforcement on with its consent renders"
+    set: {"dryRun": false, "trial.acceptEndingAtHours": 168}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}
+  - it: "staying dry renders"
+    set: {"dryRun": true}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}
+---
+suite: "trial rules ConfigMap - this release made it, the running reaper already enforces"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: trial-reaper, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "168"}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: trial-reaper, namespace: krateo-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reaper
+                env:
+                  - {name: DRY_RUN, value: "false"}
+tests:
+  - it: "no change: renders without consent"
+    set: {"dryRun": false}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}
+---
+suite: "trial rules ConfigMap - this release made it, its length is unreadable"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: trial-reaper, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "soon"}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: trial-reaper, namespace: krateo-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: reaper
+                env:
+                  - {name: DRY_RUN, value: "false"}
+tests:
+  - it: "an unreadable old length counts as a start"
+    set: {"dryRun": false}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end"}
+---
+suite: "trial rules ConfigMap - a ConfigMap Helm did not make, the same values"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "168"}
+tests:
+  - it: "left alone: nothing rendered"
+    set: {"dryRun": false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: "left alone also with a decimal that is equal (168.0)"
+    set: {"dryRun": false, "trial.durationHours": 168.0}
+    asserts:
+      - hasDocuments: {count: 0}
+---
+suite: "trial rules ConfigMap - a ConfigMap Helm did not make, other values"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "48"}
+tests:
+  - it: "refused, naming both sets and never overwritten"
+    set: {"dryRun": false}
+    asserts:
+      - failedTemplate: {errorPattern: "already exists and was not made by this release.*\"48\".*168"}
+  - it: "refused also with dryRun on"
+    set: {"dryRun": true}
+    asserts:
+      - failedTemplate: {errorPattern: "already exists and was not made"}
+---
+suite: "trial rules ConfigMap - a ConfigMap Helm did not make, a key missing"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+      data: {"default-llm-plan": "trial"}
+tests:
+  - it: "refused"
+    asserts:
+      - failedTemplate: {errorPattern: "already exists and was not made by this release"}
+---
+suite: "trial rules ConfigMap - a ConfigMap another release made"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: kube-system
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+        annotations: {meta.helm.sh/release-name: some-other-release, meta.helm.sh/release-namespace: krateo-system}
+        labels: {app.kubernetes.io/managed-by: Helm}
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "48"}
+tests:
+  - it: "it is foreign to this release: refused"
+    asserts:
+      - failedTemplate: {errorPattern: "already exists and was not made by this release"}
+---
+suite: "trial rules ConfigMap - a ConfigMap Helm did not make, extra keys, same values"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: kube-system
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: tenant-onboarding
+        namespace: krateo-system
+      data: {"default-llm-plan": "trial", "trial-duration-hours": "168", "x": "y"}
+tests:
+  - it: "left alone"
+    asserts:
+      - hasDocuments: {count: 0}
+---
+suite: "trial rules ConfigMap - the foreign ConfigMap was deleted: the next render creates ours"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/onboarding.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+    "apps/v1/Deployment": {gvr: {group: apps, version: "v1", resource: "deployments"}, namespaced: true}
+  objects:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        labels: {"krateo.io/tenant": "true"}
+tests:
+  - it: "absent again: created"
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: data, value: {"default-llm-plan": "trial", "trial-duration-hours": "168"}}

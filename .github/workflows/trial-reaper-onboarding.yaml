@@ -1,0 +1,32 @@
+name: trial-reaper-onboarding
+
+# End-to-end test of the trial rules ConfigMap (tenant-onboarding) on a throw-away kind cluster: a fresh install, a tenant namespace,
+# expiry after a short length, a standard tenant that stays, the preview (resourceVersions unchanged), the consent guard, a foreign ConfigMap,
+# and the selfservice-krateo chart rendered against the same values. The cluster lives and dies inside the script
+# (trial-reaper/tests/kind/onboarding.sh). The offline tests are in lint.yaml (helm unittest trial-reaper, the mutation script).
+on:
+  pull_request:
+    paths:
+      - "trial-reaper/**"
+      - "chart/templates/**"
+      - ".github/workflows/trial-reaper-onboarding.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Trial rules on kind (trial-reaper/tests/kind/onboarding.sh)
+        run: bash trial-reaper/tests/kind/onboarding.sh

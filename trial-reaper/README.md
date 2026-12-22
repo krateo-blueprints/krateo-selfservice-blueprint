@@ -3,6 +3,52 @@
 Platform singleton that tears down expired Self-Service Krateo trials, credential-first, and records the user in
 `krateo-system/trial-ledger`. See `docs/trial-lifecycle.md` in the repository for the full lifecycle.
 
+## The trial rules (`trial.defaultPlan`, `trial.durationHours`), the ConfigMap `tenant-onboarding`
+
+The reaper and the selfservice-krateo chart both read the ConfigMap `<creditNamespace>/tenant-onboarding`, keys
+`default-llm-plan` and `trial-duration-hours`. Without it a tenant is a trial with no end. This chart creates it from two values:
+
+| value | meaning |
+|---|---|
+| `trial.defaultPlan` | `trial` or `standard`: the plan of a tenant no admin has put on a plan |
+| `trial.durationHours` | a number above 0, at most 87600: how long a trial tenant lives, counted from its namespace's creation |
+| `trial.acceptEndingAtHours` | consent for one length, see below |
+
+**Both are required and have no default.** Both are numbers: with the `helm` command line a decimal needs `--set-json trial.durationHours=0.5` (or a values file), because `--set` reads it as text and the schema refuses text. A wrong silent value either ends tenants that should keep running or never ends any,
+so the render refuses without them. `ci/render-values.yaml` (kept out of the package) stands in for them in the release gate and
+the lint jobs; `render-values.yaml` (in the package, identical) is what core-provider renders to record the chart's images.
+Through a composition, a missing value is the CRD's own "Required value" on `spec.trial`.
+
+**A ConfigMap that exists and Helm did not make.** With the same two values the chart leaves it alone and renders nothing. With
+other values, or a missing key, the render fails and names both sets. It is never adopted and never overwritten (a shorter length
+would end running trials at once): set the two values to what it holds, or change or delete it yourself. Once it is deleted the
+next render creates ours. A ConfigMap another release made is foreign as well. The ConfigMap is kept when the release is
+uninstalled (without it no trial ends, and selfservice-krateo would take the platform for a standalone install).
+
+**What would end.** The clock starts when the namespace is created, so a length that is new or shorter ends every trial tenant
+older than it at the next pass. A render that would START to end tenants stops unless `trial.acceptEndingAtHours` equals
+`trial.durationHours`: that is the first setting while tenant namespaces exist, a shorter length, a change from `standard` to
+`trial`, and `dryRun` turned off while the running reaper is dry. The message gives the number of tenant namespaces (a count: it
+includes machines and platform admins, which the reaper skips) and the preview command. The consent names its length, so a consent
+left in the values cannot approve a later, shorter one. It is not needed while `dryRun` is on, because nothing is deleted then; that
+makes the order: upgrade with `dryRun=true`, read the preview, upgrade with `dryRun=false` and the consent.
+
+**Preview.** The reaper's own pass, once, read-only, for a length that is not configured yet:
+
+```sh
+kubectl -n krateo-system exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=48 TRIAL_PREVIEW_PLAN=trial bash /scripts/trial-reaper.sh
+```
+
+It reads everything the loop reads, replaces the two `tenant-onboarding` values for that pass, and prints the same
+`ns/<name>: EXPIRED ... DRY_RUN (would tear down)` lines. It refuses unless `DRY_RUN=1`, uses a work directory of its own (the
+running loop in the same pod never sees it) and writes nothing: no teardown, no ledger entry, no credit state, no Secret.
+The Deployment of an older chart version does not know it; upgrade with `dryRun=true` first.
+
+Tests: `helm unittest trial-reaper` (the guard, with the cluster mocked), `bash trial-reaper/hack/onboarding-mutations.sh`
+(each rule broken in turn must fail the suite), `bash trial-reaper/tests/run.sh` (the preview and its mutations),
+`bash trial-reaper/tests/kind/onboarding.sh` (kind: a fresh install, a tenant namespace, expiry, a standard tenant, a foreign
+ConfigMap, and the selfservice-krateo chart reading the same values).
+
 ## Trial length, per tenant
 
 A trial's deadline is the tenant namespace's creation time plus its length in hours. The length comes from, first match wins:
@@ -12,7 +58,7 @@ A trial's deadline is the tenant namespace's creation time plus its length in ho
 2. the admin ConfigMap **`krateo-system/tenant-trial-durations`**, `<namespace>: "<hours>"` (decimal allowed, e.g.
    `tenant-zz-example: "0.5"`), trial plan only. Optional: when it does not exist there are no overrides. This is how an
    admin shortens or extends ONE tenant's trial;
-3. `tenant-onboarding` `trial-duration-hours` (the deploy-time default), trial plan only.
+3. `tenant-onboarding` `trial-duration-hours` (the platform default, written by this chart from `trial.durationHours`), trial plan only.
 
 An entry must be a plain decimal greater than 0 and at most 87600 (ten years). Anything else (`soon`, `0`, `-5`, `NaN`,
 `1e3`, an empty value) is logged as a warning, ignored, and the next source applies; it never fails the pass. An entry for

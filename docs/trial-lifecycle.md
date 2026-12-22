@@ -29,8 +29,8 @@ credit. The plan and the trial length therefore come from, in order:
      an optional admin-written override of ONE tenant's trial length, trial plan only; an invalid
      entry (not a decimal in (0, 87600]) is logged and ignored. Precedence: namespace annotation,
      then this, then `tenant-onboarding`;
-   - `tenant-onboarding`: `default-llm-plan` and `trial-duration-hours`, deploy-time config
-     (shipped by the krateo-saas installer, empty by default);
+   - `tenant-onboarding`: `default-llm-plan` and `trial-duration-hours`, platform config, created
+     by the trial-reaper chart from `trial.defaultPlan` and `trial.durationHours` (both required; trial-reaper README, "The trial rules");
 3. otherwise the plan is `trial` with no length, which never expires.
 
 A tenant on the `trial` plan with a length is a trial. The blueprint reads the same sources for
@@ -75,11 +75,14 @@ than judged blind.
 
 ```
 helm install trial-reaper oci://ghcr.io/krateo-blueprints/charts/trial-reaper \
-  --version <x.y.z> -n krateo-system            # dryRun: true by default
+  --version <x.y.z> -n krateo-system \
+  --set trial.defaultPlan=trial --set trial.durationHours=168   # dryRun: true by default
 ```
 
-It starts in **dry run**: it logs `EXPIRED … DRY_RUN (would tear down)` and deletes nothing.
-Read a dry pass, then set `dryRun: false`.
+`trial.defaultPlan` and `trial.durationHours` have no default and write the ConfigMap `tenant-onboarding` (trial-reaper
+README, "The trial rules"). It starts in **dry run**: it logs `EXPIRED … DRY_RUN (would tear down)` and deletes nothing.
+Read a dry pass, or preview another length with `TRIAL_PREVIEW_HOURS` (README), then set `dryRun: false`. A render that
+would start to end tenants while `dryRun` is off needs `trial.acceptEndingAtHours` equal to `trial.durationHours`.
 
 ### What the tenant sees
 

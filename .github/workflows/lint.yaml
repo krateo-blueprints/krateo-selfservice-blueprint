@@ -408,6 +408,7 @@ jobs:
           helm unittest child-platform-status
           helm unittest child-parent-sso
           helm unittest trial-reaper
+          bash trial-reaper/hack/onboarding-mutations.sh
           helm unittest break-glass
           helm unittest announcements
           helm unittest restore-check
