@@ -61,8 +61,8 @@ jobs:
 
   kind-gone:
     # The whole cluster is gone (restore-check/hack/kind-gone.sh): cluster A backs up into a store outside both clusters and is deleted;
-    # cluster B starts empty, gets a NEWLY issued read-only key, restores the sign-in database and the audit and billing sets, and the data
-    # must equal A's. Two kind clusters in one job, so a little longer than the others.
+    # cluster B starts empty, gets a NEWLY issued read-only key and restores the sign-in database, and the data must equal A's (the
+    # ClickHouse sets are not covered yet). Two kind clusters in one job, so a little longer than the others.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

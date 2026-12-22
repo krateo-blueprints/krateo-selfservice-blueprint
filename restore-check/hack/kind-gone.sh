@@ -5,25 +5,21 @@
 #   usage: SCRATCH=<empty dir for the kubeconfigs> bash hack/kind-gone.sh
 #
 # What happens, in this order (the runbook it proves is restore-without-old-cluster):
-#   A  makes the backups into the outside store: a PostgreSQL database through CloudNativePG + plugin-barman-cloud (a base backup,
-#      then more rows that only the archived WAL carries), and two ClickHouse sets, "audit" (a MergeTree table) and "billing" (a
-#      ReplacingMergeTree table with duplicate keys), each a full backup and an incremental one with a metadata.json. The expected
-#      state (counts, newest record, a hash of every row) is recorded from A itself.
+#   A  makes the backup into the outside store: a PostgreSQL database through CloudNativePG + plugin-barman-cloud (a base backup,
+#      then more rows that only the archived WAL carries). The expected state (counts, a hash of every row) is recorded from A itself.
 #   A  is deleted completely (kind delete, and the test proves that nothing of it answers any more). The store keeps its data.
 #   B  starts EMPTY (the test proves that: no namespaces beyond the defaults, no operators). The operators are installed at the
 #      pinned versions. The store's owner issues a NEW read-only key, and it is piped into B (as the in-cluster secret store does:
 #      namespace platform-secrets), never printed. Nothing in B writes to the bucket (no archiving, no backup job).
-#   B  restores: the PostgreSQL database by a recovery Cluster from the store (the image's major version read from backup.info),
-#      the two ClickHouse sets by RESTORE of the newest complete backup. Counts, newest records and hashes must equal A's.
-#   The old key is then deleted by the owner and is refused; the new one still works; the bucket is byte-for-byte what it was
-#   when A was deleted (the restore wrote nothing).
+#   B  restores the PostgreSQL database by a recovery Cluster from the store (the image's major version is read from backup.info).
+#      Counts and a hash of every row must equal A's.
+#   The old key is shown to work, is then deleted by the owner and is refused; the new one still works; the bucket is exactly what
+#   it was when A was deleted (the restore wrote nothing).
 #
-# GAP, marked: by default only the sign-in database is restored. The ClickHouse sets run only with WITH_CLICKHOUSE=1, and then WITHOUT Keeper,
-# which is not how the platform restores them (with Keeper, table by table, before the writers start); that waits for the tested recipe.
-# What it does NOT prove (stated, not hidden): ClickHouse here is WITHOUT Keeper (plain MergeTree-family tables); the real
-# platform's ClickHouse may have Keeper and Replicated tables, which is an open question with its owners. The store is MinIO, not
-# the provider's own; the bucket is not object-locked and the S3 keys are MinIO users. The in-cluster store is a plain Secret in
-# platform-secrets, and the copy into the consuming namespace stands in for the ExternalSecret (External Secrets is not installed).
+# Not covered yet: the ClickHouse sets (audit, billing). The platform restores them with Keeper, table by table, before the writers
+# start; that part waits for a tested recipe. Also not proven: the store is MinIO, not the provider's own; the bucket is not
+# object-locked; the in-cluster store is a plain Secret in platform-secrets, and the copy into the consuming namespace stands in
+# for the ExternalSecret (External Secrets is not installed).
 #
 # Every kubectl call names --kubeconfig and --context; the default kubeconfig is never read or written. Every credential is a random
 # one made for these throwaway clusters, held in memory, in environment variables and in cluster Secrets; none is printed.
@@ -34,7 +30,6 @@ HACK=$HERE/hack
 . "$HACK/lib.sh"
 . "$HACK/denied-by.sh"
 NAME_A=${NAME_A:-rc-gone-a}; NAME_B=${NAME_B:-rc-gone-b}; MINIO=${MINIO:-rc-gone-minio}; NET=kind
-WITH_CLICKHOUSE=${WITH_CLICKHOUSE:-0}   # 0: the sign-in database only. The platform's ClickHouse restore (with Keeper, table by table, restore before the writers start) is a marked gap until its recipe is tested.
 use() { KC="$SCRATCH/kubeconfig-$1"; CTX="kind-$([ "$1" = a ] && echo "$NAME_A" || echo "$NAME_B")"; }
 k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
 use a
@@ -81,8 +76,8 @@ mcx() { # <user> <password> <mc args...>: mc in a plain container on the same ne
 mcr() { mcx "$ROOT_USER" "$ROOT_PASS" "$@"; }
 waitFor 60 mcr ls a || { fail "mc cannot reach the store"; docker logs --tail 15 "$MINIO" 2>&1 | sed 's/^/      | /'; mcr ls a 2>&1 | head -5 | sed 's/^/      | /'; exit 1; }
 mcr mb a/bkt >/dev/null && pass "bucket created" || fail "mb"
-mcr admin policy create a listread /pol/policy.json >/dev/null && pass "the list-and-read policy exists" || fail "policy create"
-mcr admin user add a "$AK1" "$SK1" >/dev/null && mcr admin policy attach a listread --user "$AK1" >/dev/null && pass "the old read-only user exists (it is the one A knew)" || fail "old reader"
+mcr admin policy create a listread /pol/policy.json >/dev/null && pass "the list-and-read policy exists" || { fail "policy create"; exit 1; }
+mcr admin user add a "$AK1" "$SK1" >/dev/null && mcr admin policy attach a listread --user "$AK1" >/dev/null && pass "the old read-only user exists (it is the one A knew)" || { fail "old reader"; exit 1; }
 listing() { mcr ls --recursive --json a/bkt | jq -r '[.key, (.size|tostring)] | join(" ")' | sort; }
 
 step "cluster A: the operators"
@@ -158,68 +153,7 @@ pgstate() { # <ns> <pod>: one line per table: name|count|md5 of every row (id, n
 pgstate src src-1 > "$S/pg-expected.txt"
 check "A's database holds the expected row counts (the control: a restore of nothing would not match)" "$(cut -d'|' -f1,2 "$S/pg-expected.txt" | tr '\n' ' ')" "realm|1 user_entity|25 client|4 "
 
-if [ "$WITH_CLICKHOUSE" = 1 ]; then
-step "cluster A: ClickHouse (no Keeper) makes a full and an incremental backup of two sets, with a metadata.json each"
-k create ns ch >/dev/null
-k -n ch create secret generic writer --from-literal=ak="$ROOT_USER" --from-literal=sk="$ROOT_PASS" >/dev/null
-chpod() { # <name> <secret> <ak key> <sk key>
-  k apply -f - >/dev/null <<EOF
-apiVersion: v1
-kind: Pod
-metadata: {name: $1, namespace: ch}
-spec:
-  securityContext: {runAsUser: 101, runAsGroup: 101, fsGroup: 101}
-  containers:
-    - name: clickhouse
-      image: $CH_REPO:$CH_TAG@$CH_DIGEST
-      env:
-        - {name: AK, valueFrom: {secretKeyRef: {name: $2, key: $3}}}
-        - {name: SK, valueFrom: {secretKeyRef: {name: $2, key: $4}}}
-      readinessProbe: {exec: {command: ["clickhouse-client", "-q", "select 1"]}, periodSeconds: 3}
-EOF
-  k -n ch wait --for=condition=Ready "pod/$1" --timeout=300s >/dev/null; }
-CHP=ch-src
-chpod ch-src writer ak sk || { k -n ch describe pod ch-src | tail -20; fail "ch-src not Ready"; exit 1; }
-# one statement batch from stdin; the key placeholders are replaced INSIDE the pod, from its environment
-chq() { k -n ch exec -i "$CHP" -- bash -c 'shopt -u patsub_replacement 2>/dev/null; s=$(cat); s=${s//@@AK@@/$AK}; s=${s//@@SK@@/$SK}; printf "%s" "$s" | clickhouse-client -n'; }
-U=http://$MIP:9000/bkt
-chq <<'SQL' >/dev/null || { fail "source tables"; exit 1; }
-SYSTEM STOP MERGES;
-CREATE DATABASE auditdb;
-CREATE DATABASE billingdb;
-CREATE TABLE auditdb.events (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts;
-CREATE TABLE billingdb.records (rated_at DateTime, id UInt64, v UInt64) ENGINE = ReplacingMergeTree(v) ORDER BY id;
-INSERT INTO auditdb.events SELECT now() - number, number FROM numbers(100);
-INSERT INTO billingdb.records SELECT now() - number, number, 1 FROM numbers(100);
-INSERT INTO billingdb.records SELECT now() - number, number, 2 FROM numbers(40);
-SQL
-writemeta() { # <set> <backup id> <rows json>
-  local meta; meta=$(jq -nc --arg s "$1" --arg id "$2" --argjson r "$3" '{set:$s,chain:"c1",id:$id} + $r')
-  printf 'INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n' "'$U/$1/c1/$2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$meta'" | chq >/dev/null; }
-for s in audit billing; do
-  if [ "$s" = audit ]; then tbl=auditdb.events; else tbl=billingdb.records; fi
-  chq <<SQL >/dev/null || fail "full backup of $s"
-BACKUP TABLE $tbl TO S3('$U/$s/c1/c1/', '@@AK@@', '@@SK@@');
-SQL
-  if [ "$s" = audit ]; then echo "INSERT INTO auditdb.events SELECT now() + number, number + 1000 FROM numbers(20)" | chq >/dev/null
-  else echo "INSERT INTO billingdb.records SELECT now() + number, number + 1000, 1 FROM numbers(20)" | chq >/dev/null; fi
-  chq <<SQL >/dev/null || fail "incremental backup of $s"
-BACKUP TABLE $tbl TO S3('$U/$s/c1/c2/', '@@AK@@', '@@SK@@') SETTINGS base_backup = S3('$U/$s/c1/c1/', '@@AK@@', '@@SK@@');
-SQL
-done
-# the expected state, from A itself: rows, newest record, hash of every row. Billing is read with FINAL: duplicate keys merge in the
-# background, and the backup's counts must not depend on when that happens.
-chstate() { { echo "SELECT 'audit', count(), max(ts), sum(cityHash64(ts, n)) FROM auditdb.events"
-              echo "SELECT 'billing', count(), max(rated_at), sum(cityHash64(rated_at, id, v)) FROM billingdb.records FINAL"; } | chq | sed 's/\t/|/g' | sort; }
-chstate > "$S/ch-expected.txt"
-writemeta audit c1 '{"rows_after":100}'; writemeta audit c2 '{"rows_after":120}'
-writemeta billing c1 '{"rows_final_after":100}'; writemeta billing c2 '{"rows_final_after":120}'
-check "A's ClickHouse holds the expected counts (the control)" "$(cut -d'|' -f1,2 "$S/ch-expected.txt" | tr '\n' ' ')" "audit|120 billing|120 "
-fi
-SETS=keycloak; [ "$WITH_CLICKHOUSE" = 1 ] && SETS="keycloak audit billing"
-for set in $SETS; do
-  [ -n "$(mcr ls "a/bkt/$set/" 2>/dev/null)" ] && pass "the store holds $set" || fail "the store holds nothing for $set"
-done
+[ -n "$(mcr ls a/bkt/keycloak/ 2>/dev/null)" ] && pass "the store holds the database's backup" || fail "the store holds nothing for the database"
 
 step "cluster A is deleted completely"
 kind delete cluster --name "$NAME_A" > "$S/kind-del-a.log" 2>&1 && pass "kind delete cluster A" || fail "kind delete A"
@@ -238,7 +172,7 @@ check "B has no CloudNativePG kinds" "$(k get crd -o name | grep -c cnpg.io)" "0
 install_operators
 
 step "the store's owner issues a NEW read-only key; it is piped into B and never shown"
-mcr admin user add a "$AK2" "$SK2" >/dev/null && mcr admin policy attach a listread --user "$AK2" >/dev/null && pass "the new read-only user exists" || fail "new reader"
+mcr admin user add a "$AK2" "$SK2" >/dev/null && mcr admin policy attach a listread --user "$AK2" >/dev/null && pass "the new read-only user exists" || { fail "new reader"; exit 1; }
 k create ns platform-secrets >/dev/null
 AK=$AK2 SK=$SK2 jq -n '{apiVersion:"v1",kind:"Secret",metadata:{name:"krateo-restore-reader-s3",namespace:"platform-secrets"},type:"Opaque",stringData:{"access-key-id":env.AK,"secret-access-key":env.SK}}' \
   | k apply -f - >/dev/null && pass "the key is in platform-secrets, piped from the issuing side" || fail "pipe the key"
@@ -294,31 +228,8 @@ pass "the restored Cluster is Ready"
 pgstate kc restored-1 > "$S/pg-restored.txt"
 check "the restored database equals A's: every table, count and hash of every row (the late rows came from the WAL)" "$(cat "$S/pg-restored.txt")" "$(cat "$S/pg-expected.txt")"
 
-if [ "$WITH_CLICKHOUSE" = 1 ]; then
-step "B restores audit, then billing, into a new ClickHouse (no Keeper), from the newest complete backup of each"
-chpod ch-new reader ak sk || { k -n ch describe pod ch-new | tail -20; fail "ch-new not Ready"; exit 1; }
-CHP=ch-new
-echo "CREATE DATABASE auditdb; CREATE DATABASE billingdb;" | chq >/dev/null && pass "empty databases in the new ClickHouse" || fail "create databases"
-newest() { # <set>: the directory of the newest backup that has a metadata.json (greatest path), as a URL
-  local m; m=$(mcx "$AK2" "$SK2" find "a/bkt/$1" --name metadata.json 2>/dev/null | tr -d '\r' | sort | tail -1)
-  [ -n "$m" ] && echo "http://$MIP:9000/${m#a/}" | sed 's#metadata.json$##'; }
-for s in audit billing; do
-  if [ "$s" = audit ]; then tbl=auditdb.events; else tbl=billingdb.records; fi
-  u=$(newest "$s"); check "$s: the newest complete backup is the incremental" "${u##*/bkt/}" "$s/c1/c2/"
-  printf "RESTORE TABLE %s FROM S3('%s', '@@AK@@', '@@SK@@');\n" "$tbl" "$u" | chq >/dev/null 2>"$S/restore-$s.err" && pass "$s: restored" || { fail "$s: RESTORE failed"; sed 's/^/      | /' "$S/restore-$s.err" | head -5; }
-done
-chstate > "$S/ch-restored.txt"
-check "the restored audit and billing equal A's: counts, newest record, hash of every row" "$(cat "$S/ch-restored.txt")" "$(cat "$S/ch-expected.txt")"
-for s in audit billing; do
-  want=$(mcx "$AK2" "$SK2" cat "a/bkt/$s/c1/c2/metadata.json" | jq -r '.rows_after // .rows_final_after')
-  check "$s: the count equals the backup's own metadata.json" "$(grep "^$s|" "$S/ch-restored.txt" | cut -d'|' -f2)" "$want"
-done
-
-else
-echo; echo "== GAP: audit and billing are NOT restored by this test yet (WITH_CLICKHOUSE=1 runs a without-Keeper version); the platform recipe is pending =="
-fi
-
 step "afterwards: the old key is deleted by the owner and refused; the new one works; the restore wrote nothing"
+check "the old key works right before the owner deletes it (the control for the refusal below)" "$(mcx "$AK1" "$SK1" ls a/bkt/ >/dev/null 2>&1; echo $?)" "0"
 mcr admin user remove a "$AK1" >/dev/null && pass "the owner deleted the old key" || fail "remove old user"
 for _ in 1 2 3 4 5; do out=$(mcx "$AK1" "$SK1" --json ls a/bkt/ 2>&1); rc=$?; [ "$rc" != 0 ] && break; sleep 3; done
 [ "$rc" != 0 ] && ! grep -q '"key"' <<<"$out" && pass "the old key is refused" || fail "the old key still works (rc=$rc)"
