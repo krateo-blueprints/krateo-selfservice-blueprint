@@ -285,7 +285,7 @@ tests:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: '"18b\\u0001blueprint-rollout: " \+ variables\.name \+ ": the typed sandbox values changed after the test passed; test again before approving \(tested-values-typed must equal the current values\)\."'
 
-  - it: treats chart.gate and chart.groups as part of a submission, and binds approved.gate and approved.groups to it (rules 30 to 39)
+  - it: treats chart.gate and chart.groups as part of a submission, and binds approved.gate and approved.groups to it (rules 30 to 40)
     asserts:
       - matchRegex:
           path: spec.variables[?(@.name == "verChanged")].expression
