@@ -192,7 +192,8 @@ expect "$(k get ns "$RUN" -o jsonpath='{.metadata.annotations.krateo\.io/typed-v
 expect "$(k -n "$RUN" get cm sandbox-typed-values 2>&1 | grep -c NotFound)" 1 "no ConfigMap copy is written anywhere (the bytes travel in the Job)"
 expect "$(k -n krateo-sandbox get job "sandbox-runner-$RID" -o jsonpath='{.spec.template.metadata.annotations.krateo\.io/sandbox-typed-values}' 2>/dev/null)" "$(vget web '{.data.values\.yaml}')" "the Job's pod template carries the bytes, byte for byte, fixed with the Job"
 k -n krateo-sandbox get job "sandbox-runner-$RID" -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="TYPED_VALUES_DOC")].valueFrom.fieldRef.fieldPath}' 2>/dev/null | grep -q "metadata.annotations" && pass "TYPED_VALUES_DOC is a downward-API fieldRef, so Kubernetes expands nothing in it" || fail "TYPED_VALUES_DOC is not a fieldRef"
-o=$(k annotate ns "$RUN" krateo.io/typed-values-sha256=none --overwrite 2>&1); contains "$o" "the typed values hash of a run namespace is fixed when it is created" "the stamp of a run namespace cannot be changed"
+o=$(k annotate ns "$RUN" krateo.io/typed-values-sha256=none --overwrite 2>&1); contains "$o" "set by the platform only" "cluster-admin cannot change the stamp of a run namespace"
+o=$(P annotate ns "$RUN" krateo.io/typed-values-sha256=none --overwrite 2>&1); contains "$o" "the typed values hash of a run namespace is fixed when it is created" "not even the platform's identity can change the stamp of a run namespace (it is fixed at creation)"
 o=$(values web 'replicaCount: 9'); expect "$(k get ns "$RUN" -o jsonpath='{.metadata.annotations.krateo\.io/typed-values-sha256}')" "$WANT" "changing the values later does not change the run that already started"
 POD=$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$RID" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
 echo "      runner pod: ${POD:-none}"
@@ -201,10 +202,11 @@ k -n krateo-sandbox get job "sandbox-runner-$RID" -o jsonpath='{.spec.template.s
 step "3. The reason guard lets the run's own account report the chart-hash annotation, and only that, only on its own pod"
 if [ -n "$POD" ]; then
   RSA=$(k -n krateo-sandbox get pod "$POD" -o jsonpath='{.spec.serviceAccountName}')
-  R() { k --as="system:serviceaccount:krateo-sandbox:$RSA" -n krateo-sandbox "$@"; }
+  # the run's own account as the API server sees it from its pod: the service account, and the pod it is projected into (the guard checks both)
+  R() { k --as="system:serviceaccount:krateo-sandbox:$RSA" --as-user-extra="authentication.kubernetes.io/pod-name=$POD" -n krateo-sandbox "$@"; }
   o=$(R annotate pod "$POD" krateo.io/sandbox-values-chart-sha256=absent --overwrite 2>&1); expect "$(k -n krateo-sandbox get pod "$POD" -o jsonpath='{.metadata.annotations.krateo\.io/sandbox-values-chart-sha256}')" absent "the run's own account sets the chart hash on its own pod (answer: $(head -c 100 <<<"$o"))"
   o=$(R annotate pod "$POD" krateo.io/sandbox-values-chart-sha256=nothex --overwrite 2>&1); contains "$o" "the hash of the chart's values file is a sha256 or absent" "a malformed chart hash is refused"
-  o=$(R annotate pod "$POD" krateo.io/some-other=1 --overwrite 2>&1); contains "$o" "set by that runner on its own pod only" "no other annotation is open to the run's account"
+  o=$(R annotate pod "$POD" krateo.io/some-other=1 --overwrite 2>&1); contains "$o" "a runner may change the reason of a pod of its own run and nothing else" "no other annotation is open to the run's account"
 else fail "no runner pod to test the reason guard on"; fi
 
 step "4. The platform-only keys and the approval rule 18b (the platform's identity writes what a verdict would write)"
