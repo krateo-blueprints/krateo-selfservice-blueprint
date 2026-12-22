@@ -1,0 +1,119 @@
+# Component entry selfservice-krateo: the status block for selfservice-krateo 0.2.166 (statusDataTemplate, apiRef, upgradePolicy).
+# Eight entries are the ones the previous platform ran; assistant and assistantReason are new with 0.2.166.
+# type string: a scalar. schema: required for everything else, without it core-provider types the field as a string.
+# upgradeToVersion is left out on purpose: with upgradePolicy Manual an existing tenant moves only when it is set.
+apiRef:
+  name: selfservice-status
+  namespace: krateo-system
+upgradePolicy: Manual
+statusDataTemplate:
+- forPath: url
+  type: string
+  expression: '${ (.api.portal.items[0].spec.hostnames[0] // "") as $h | if $h == "" then "" else "https://" + $h end }'
+- forPath: plan
+  type: string
+  expression: '${ .api.portal.items[0].metadata.annotations["krateo.io/plan"] // "" }'
+- forPath: expiresAt
+  type: string
+  expression: '${ .api.portal.items[0].metadata.annotations["krateo.io/trial-expires-at"] // "" }'
+- forPath: assistant
+  type: string
+  expression: '${ .api.portal.items[0].metadata.annotations["krateo.io/assistant"] // "" }'
+- forPath: assistantReason
+  type: string
+  expression: '${ .api.portal.items[0].metadata.annotations["krateo.io/assistant-reason"] // "" }'
+- forPath: health
+  expression: |-
+    ${ if ((.api.childPods | type) == "object")
+         and ((.api.childPods.ready | type) == "boolean")
+         and ((.api.vcluster.name // "") != "")
+    then (if .api.childPods.ready
+          then {}
+          else {ready: false, reason: "Creating", message: .api.childPods.message}
+          end)
+    else empty
+    end }
+  schema:
+    properties:
+      message:
+        type: string
+      ready:
+        type: boolean
+      reason:
+        type: string
+    type: object
+- forPath: runningImages
+  expression: '${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.images else empty end }'
+  schema:
+    items:
+      type: string
+    maxItems: 64
+    type: array
+- forPath: runningImagesByComposition
+  expression: '${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.byComposition else empty end }'
+  schema:
+    items:
+      properties:
+        compositionId:
+          type: string
+        group:
+          type: string
+        images:
+          items:
+            type: string
+          maxItems: 16
+          type: array
+        kind:
+          type: string
+        namespace:
+          type: string
+      type: object
+    maxItems: 64
+    type: array
+- forPath: childPlatform
+  expression: '${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.platform else empty end }'
+  schema:
+    properties:
+      notReady:
+        type: integer
+      notReadyPods:
+        items:
+          properties:
+            count:
+              type: integer
+            name:
+              type: string
+            namespace:
+              type: string
+            reason:
+              type: string
+          type: object
+        maxItems: 50
+        type: array
+      ready:
+        type: integer
+      total:
+        type: integer
+      versions:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
+- forPath: childAccess
+  expression: '${ if (.api.childAccess | type) == "object" then .api.childAccess else empty end }'
+  schema:
+    properties:
+      identity:
+        type: string
+      observedAt:
+        type: string
+      secretRef:
+        properties:
+          key:
+            type: string
+          name:
+            type: string
+        type: object
+      version:
+        type: string
+    type: object

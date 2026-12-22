@@ -62,3 +62,5 @@ tests:
       - equal: {path: 'metadata.annotations["krateo.io/assistant"]', value: "Off"}
       - equal: {path: 'metadata.annotations["krateo.io/assistant-reason"]', value: "this tenant isn't on the platform's list (agents-tenants)"}
       - notMatchRegex: {path: 'metadata.annotations["krateo.io/assistant-reason"]', pattern: 'other|acme'}
+      - matchSnapshot: {path: metadata.annotations}
+      - matchSnapshot: {path: spec.hostnames}

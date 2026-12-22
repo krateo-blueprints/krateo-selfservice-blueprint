@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Child readiness (hold a SelfserviceKrateo at Creating until the child portal's pods are Ready)
-description: How the selfservice-status RESTAction reports whether a tenant's child Krateo frontend, authn and snowplow pods are Ready, the exact statusDataTemplate entry the platform installer declares to project it into Ready, and what core-provider does with it.
+description: How the selfservice-status RESTAction reports whether a tenant's child Krateo frontend, authn and snowplow pods are Ready, the health statusDataTemplate entry (one of the ten in the component entry file the platform installer must carry) that projects it into Ready, and what core-provider does with it.
 tags: [status, readiness, restaction, statusDataTemplate, health, vcluster]
 timestamp: 2026-11-28T00:00:00Z
 ---
@@ -43,34 +43,17 @@ rollout or an evicted pod does not hold the answer. `components` maps each name 
 Both new stages are `continueOnError`, so a failure in them never costs the portal URL, plan or
 deadline.
 
-## The entry the installer declares
+## The entry the installer carries
 
-The CompositionDefinition's `statusDataTemplate` lives in the installer's component list, not here. It
-needs one more entry beside url, plan, expiresAt and urlLabel, and unlike those scalar entries it declares
-a `schema`:
+The `health` entry is one of ten `statusDataTemplate` entries of the component entry the platform installer registers
+SelfserviceKrateo with. The whole entry (`apiRef`, `upgradePolicy` and the ten entries, expressions and schemas) is one file,
+`selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`
+(tested by `selfservice-status/tests/component-entry.sh`, attached to every release as `selfservice-krateo.component-entry.yaml`). This
+chart does not render the CompositionDefinition and the installer does not write the entry: **the installer must carry the file
+as it is**, or the portal shows no address, plan, expiry or health for a tenant. Unlike the scalar entries (url, plan, expiresAt,
+assistant, assistantReason), `health` declares a `schema`.
 
-```yaml
-statusDataTemplate:
-  - forPath: health
-    expression: >-
-      ${ if ((.api.childPods | type) == "object")
-           and ((.api.childPods.ready | type) == "boolean")
-           and ((.api.vcluster.name // "") != "")
-      then (if .api.childPods.ready
-            then {}
-            else {ready: false, reason: "Creating", message: .api.childPods.message}
-            end)
-      else empty
-      end }
-    schema:
-      type: object
-      properties:
-        ready: {type: boolean}
-        reason: {type: string}
-        message: {type: string}
-```
-
-The `schema` is required, and it must be exactly this. core-provider types a status field from its `schema`
+The `schema` is required, and it must be exactly the one in the file. core-provider types a status field from its `schema`
 first, then from preserve-unknown (`preserveUnknownFields: true`, or `type: object`/`array`), then from a
 scalar `type`, and falls back to `string`. An untyped `statusDataTemplate` entry is typed `string` (since core-provider 2.12.0), so `health` must
 declare its schema: without it the composition fails with `health in body must be of type string`. With the exact schema the apiserver also rejects a mistyped
@@ -78,7 +61,7 @@ declare its schema: without it the composition fails with `health in body must b
 boolean, not a string, and `{}` (the ready verdict) is valid because no property is required.
 
 The expression between `${ ` and ` }` is `selfservice-status/tests/health-expression.jq`, and
-`selfservice-status/tests/filters.sh` fails if this page and that file differ.
+`selfservice-status/tests/component-entry.sh` fails if the entry file and that file differ.
 
 It reports live health: each resync projects the current pod readiness, so a child that was Ready and later
 has a pod NotReady moves the composition back to `Ready=False` and returns to the rollup when it recovers.
@@ -201,5 +184,5 @@ files in one commit.
 
 ## Ships in
 
-`selfservice-status` is released with the blueprint's tag. The installer entry above, with its `schema`, is declared on the
-CompositionDefinition in the platform installer, after that tag is pinned.
+`selfservice-status` is released with the blueprint's tag. The component entry (`selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`, with its `schema`) is the release asset
+`selfservice-krateo.component-entry.yaml`; the platform installer carries it for `selfservice-krateo`, after that tag is pinned.

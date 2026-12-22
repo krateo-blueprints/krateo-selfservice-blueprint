@@ -89,35 +89,11 @@ of the child's token Secret, which sits in the same namespace.
 The status is projected the way `status.childPlatform` is (`docs/child-composition-status.md`): the CompositionDefinition's
 `apiRef` RESTAction, `selfservice-status`, gains a stage `childAccess` (only when that chart's own `childAccess.enabled` is on; it is a platform chart, not a composition) that
 reads the state ConfigMap by label in the composition's namespace and yields the object above only once a credential has been
-installed; the installer declares one `statusDataTemplate` entry for it, beside the others (the CompositionDefinition is the
-installer's, not this chart's):
-
-```yaml
-statusDataTemplate:
-  - forPath: childAccess
-    expression: >-
-      ${ if (.api.childAccess | type) == "object" then .api.childAccess else empty end }
-    schema:
-      type: object
-      properties:
-        version: {type: string}
-        secretRef:
-          type: object
-          properties:
-            name: {type: string}
-            key: {type: string}
-        identity: {type: string}
-        observedAt: {type: string}
-```
-
-The expression as the tests run it (the text between `${ ` and ` }`):
-
-```
-if ((.api.childAccess | type) == "object")
-then .api.childAccess
-else empty
-end
-```
+installed. The `statusDataTemplate` entry for it, `childAccess`, is one of the ten in the component entry the installer registers
+SelfserviceKrateo with (the CompositionDefinition is the installer's, not this chart's), in `selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`
+(attached to every release as `selfservice-krateo.component-entry.yaml`); the installer must carry that file as it is. Its
+expression is `selfservice-status/tests/child-access-expression.jq`, with the object `schema` the file declares, and
+`selfservice-status/tests/component-entry.sh` fails if they differ.
 
 The CDC's generated Role for the RESTAction's read set gains `list configmaps` in the composition's namespace and nothing
 else (no Secrets).

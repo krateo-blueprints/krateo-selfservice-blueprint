@@ -1,0 +1,7 @@
+the portal route says Off and why:
+  1: |
+    krateo.io/assistant: "Off"
+    krateo.io/assistant-reason: switched off in the tenant's own settings
+    krateo.io/plan: trial
+  2: |
+    - acme.cmp.example.test
