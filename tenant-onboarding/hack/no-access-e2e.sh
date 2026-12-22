@@ -3,7 +3,7 @@
 # ledger entry, or the label identity.krateo.io/access=none on the person's namespace), and change nothing for anybody else.
 # Kyverno chart 3.9.2 (v1.19.2) with the platform values from saas. authn is not run: its session Secret is written as authn writes it.
 # Never reads a Secret's data.   KUBECONFIG=<kind kubeconfig> tenant-onboarding/hack/no-access-e2e.sh
-#   1-2  for each previous release in RELEASES (default 0.2.168 0.2.170): its charts give two people their tenant; this checkout replaces
+#   1-2  for each previous release in RELEASES (default 0.2.169 0.2.170): its charts give two people their tenant; this checkout replaces
 #        them and a policy change with a scan runs: every existing object keeps its UID. A release that cannot be installed FAILS the
 #        run (ALLOW_NO_PREV=1 skips it).
 #   3    no ledger at all: a new person gets everything
@@ -21,7 +21,7 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 export HELM_CONFIG_HOME="$WORK/helm/config" HELM_CACHE_HOME="$WORK/helm/cache" HELM_DATA_HOME="$WORK/helm/data"
 k() { kubectl "$@"; }
 T0=$(date +%s); step() { echo; echo "== [$(( $(date +%s) - T0 ))s] $* =="; }
-RELEASES="${RELEASES:-0.2.168 0.2.170}"; LBL=identity.krateo.io/access; FAIL=0
+RELEASES="${RELEASES:-0.2.169 0.2.170}"; LBL=identity.krateo.io/access; FAIL=0
 claim='["oidc","https://issuer.example/realms/x","00000000-0000-0000-0000-000000000001"]'
 signin() { # signin <user> [groups]
   k apply -f - >/dev/null <<EOT

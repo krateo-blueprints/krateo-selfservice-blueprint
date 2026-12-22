@@ -2,7 +2,7 @@ name: tenant-onboarding-no-access-kind
 
 # Proof that tenant-onboarding and user-layouts generate nothing new for a person with no access: a trial-ledger entry, or the label
 # identity.krateo.io/access=none on the person's namespace. Throw-away kind cluster, Kyverno chart 3.9.2 (app v1.19.2, what the platform
-# runs), the charts of this checkout replacing each of the releases 0.2.168 and 0.2.170. tenant-onboarding/hack/no-access-e2e.sh checks:
+# runs), the charts of this checkout replacing each of the releases 0.2.169 and 0.2.170 (0.2.168 has the same templates as 0.2.169). tenant-onboarding/hack/no-access-e2e.sh checks:
 # existing objects keep their UIDs; no ledger and no label change nothing; an entry or the label stops new objects (an administrator is
 # exempt from the ledger); a binding deleted once stays deleted; removing the label gives the objects back; a person whose session Secret
 # loses certificate and key, before or after the namespace is deleted, gets nothing while an entry exists (a person with access does).
