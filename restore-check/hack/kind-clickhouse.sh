@@ -278,19 +278,26 @@ run_check() { # [cronjob]: starts the weekly job (or the named CronJob), waits, 
   k -n restore-check-system create job "$j" --from="cronjob/${1:-restore-check}" >/dev/null || return 1
   JOB=$j; waitFor 400 job_done || { echo "job $j did not finish"; k -n restore-check-system get pods -o wide; }
   k -n restore-check-system logs "job/$j" --tail=-1 > "$S/run.log" 2>&1 || true
-  grep '^{"event":"krateo.backup.restore_check"' "$S/run.log" > "$S/lines" || : > "$S/lines"
+  grep -E '^\{"event":"krateo\.backup\.(restore_check|backup_probe)"' "$S/run.log" > "$S/lines" || : > "$S/lines"
+  echo "      --- job $j: succeeded/failed = $(k -n restore-check-system get job "$j" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>&1), $(wc -l < "$S/lines" | tr -d ' ') result lines ---"
   echo "      --- job log of run $runs (no key is ever in it) ---"; cut -c1-400 "$S/run.log" | tail -25 | sed 's/^/      | /'
 }
 line() { jq -r --arg s "$1" "select(.set == \$s) | $2" "$S/lines"; }   # a jq expression over the line of a set
 nopods() { check "$1: no pod of a run is left in the scratch namespace" "$(k -n restore-check-scratch get pods -o name 2>/dev/null | tr '\n' ' ')" ""; }
-versions() { # the bucket is never empty here: a count of 0 is a failed read (kubectl run --rm -i can lose the output), so read again
-  local n i
-  for i in 1 2 3 4 5; do n=$(mcr ls --versions --recursive a/bkt | wc -l | tr -d ' '); [ "${n:-0}" -gt 0 ] && break; sleep 3; done
-  echo "$n"
+versions_list() { # every object version of the bucket, sorted, read until two reads in a row are the same and not empty (a lost or cut
+  # output of kubectl run --rm -i must not look like a change in the bucket)
+  local i prev="" cur
+  for i in 1 2 3 4 5 6 7 8; do
+    cur=$(mcr ls --versions --recursive a/bkt 2>/dev/null | sed -E 's/^\[[^]]*\] +//' | sort)
+    [ -n "$cur" ] && [ "$cur" = "$prev" ] && { echo "$cur"; return 0; }
+    prev=$cur; sleep 2
+  done
+  echo "$cur"
 }
+versions() { versions_list | wc -l | tr -d ' '; }
 
 step "1. the passing run, both sets"
-V0=$(versions)
+versions_list > "$S/versions.before"; V0=$(wc -l < "$S/versions.before" | tr -d " ")
 run_check
 check "audit: ok" "$(line audit '.result + "/" + .reason')" "ok/none"
 check "audit: the newest COMPLETE backup (c3 has no metadata.json and is ignored)" "$(line audit .backup_id)" c2
@@ -309,7 +316,11 @@ has_in_log "audit counts exampledb.events=120" && pass "audit: the Replicated ta
 has_in_log "billing counts exampledb.records=160" && pass "billing: the plain count includes the duplicates (160), FINAL is compared separately" || fail "billing plain count in the log"
 check "billing: the newest complete backup" "$(line billing .backup_id)" c2
 nopods "pass"
-check "the bucket holds nothing the job wrote (object versions before and after)" "$(versions)" "$V0"
+versions_list > "$S/versions.after"
+check "the bucket holds nothing the job wrote (object versions before and after)" "$(wc -l < "$S/versions.after" | tr -d ' ')" "$V0"
+diff "$S/versions.before" "$S/versions.after" | head -20 | sed 's/^/      | version diff: /'
+job_wrote=$(diff "$S/versions.before" "$S/versions.after" | grep -c '^>' || true)
+check "no object version appeared between the two reads (the diff, not the count)" "$job_wrote" 0
 grep -q "$RO_PASS" "$S/run.log" && fail "the secret key is in the job log" || pass "the secret key is not in the job log"
 
 step "2. the key is read-only"
