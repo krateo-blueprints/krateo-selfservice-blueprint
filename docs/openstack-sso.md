@@ -44,6 +44,23 @@ platform pods. Keycloak's call needs nothing from the network of the platform's 
 Limit of that reading, for the first real tenant: the egress rule for the parent gateway pods covers Keycloak only if its route hangs
 off one of the listed gateways (`krateo-gateway`, `krateo-agent-gateway`, `krateo-agent-gateway-platform`).
 
+## What the sign-in proof ran, and what a tenant gets
+
+The proof of the sign-in (in the child-sso-federation repository) runs Keystone and Horizon from the charts of the OpenStack blueprint, rendered for the Openstack object that the federation chart builds. A tenant gets the same charts through the platform. Compared:
+
+| what | proof | tenant | same |
+|---|---|---|---|
+| OpenStack umbrella version | the blueprint at one commit, one documentation commit after tag 0.3.77 | `childKrateo.openstack.version`, 0.3.77 | yes for Keystone, Horizon, the umbrella, the cache and the database charts (diffed); the proof's checkout differs by one helper file of the compute and network agents, which this tenant does not install |
+| Keystone image | `keystone-oidc:2026.1-ubuntu_noble-0.2.0`, by digest | the image the pinned federation chart names (`keystoneImage` is empty in the profile), the same one | yes |
+| Horizon image | `horizon:2026.1-ubuntu_noble-20261117`, by digest | the same tag from the umbrella's Horizon chart, without a digest | same today (the tag resolves to the proof's digest); a tag can move |
+| Back-channel logout receiver | the Horizon chart's | the same chart, switched on by the federation chart's Openstack object | yes |
+| Keystone chart and Apache settings | rendered from the same chart | the same chart | yes, except the overlays listed in the federation README |
+| Operators | keystone 0.5.0, neutron 0.4.1 (pinned by the federation chart) | the same pins | same pins; the proof starts no operator and Neutron is never run |
+| Platform values (hosts, issuer, client, group, interface, MTU) | set by the proof from the same names | set by the platform from its keys | not compared byte for byte |
+| Installer, core-provider and other component pins | not part of the proof | as pinned by their owners | not covered |
+
+Not covered by the proof and checked on the first real tenant: the umbrella's mapping from the Openstack object to the Keystone and Horizon values, the real HTTPS route from Keycloak to Horizon, a sign-out started at the portal, and two Keystone pods with a shared cache.
+
 ## To check on the first real tenant
 
 1. child-sso-federation's mapping from its Openstack object to the Keystone and Horizon charts (see that repository's README).
