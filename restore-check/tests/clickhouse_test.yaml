@@ -7,6 +7,8 @@ templates:
   - templates/validate.yaml
   - templates/cronjobs.yaml
   - templates/alerts.yaml
+  - templates/networkpolicy.yaml
+  - templates/secretstore.yaml
 values:
   - ../ci/render-values.yaml
   - ../ci/render-values-clickhouse.yaml
@@ -177,3 +179,102 @@ tests:
     asserts:
       - equal: {path: spec.consecutiveWindows, value: 3}
       - equal: {path: spec.thresholdType, value: below}
+  - it: sealChain is off by default and the config says so
+    template: templates/config.yaml
+    asserts:
+      - matchRegex: {path: 'data["config.json"]', pattern: '"sealChain":\{"enabled":false'}
+  - it: a set with a seal chain carries both tables in its config
+    template: templates/config.yaml
+    set: {sets: {audit: {tables: ["exampledb.events", "default.krateo_audit_seal", "default.krateo_audit_worm"], sealChain: {enabled: true, sealTable: "default.krateo_audit_seal", wormTable: "default.krateo_audit_worm"}}}}
+    asserts:
+      - matchRegex: {path: 'data["config.json"]', pattern: '"sealChain":\{"enabled":true,"scripts":\{"configMap":"krateo-audit-worm-scripts","namespace":"krateo-system"\},"sealTable":"default.krateo_audit_seal","wormTable":"default.krateo_audit_worm"\}'}
+  - it: refuses a seal chain without its two tables
+    template: templates/validate.yaml
+    set: {sets: {audit: {sealChain: {enabled: true}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sealChain.sealTable and .wormTable are required"}
+  - it: refuses a seal chain whose tables are not restored by the set
+    template: templates/validate.yaml
+    set: {sets: {audit: {sealChain: {enabled: true, sealTable: "default.krateo_audit_seal", wormTable: "default.krateo_audit_worm"}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "must be among sets.audit.tables"}
+  - it: refuses a seal chain with one table named twice
+    template: templates/validate.yaml
+    set: {sets: {audit: {tables: ["exampledb.events", "default.krateo_audit_seal"], sealChain: {enabled: true, sealTable: "default.krateo_audit_seal", wormTable: "default.krateo_audit_seal"}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "are the same table"}
+  - it: a table name that is not database.table is refused by the schema
+    template: templates/validate.yaml
+    set: {sets: {audit: {sealChain: {enabled: true, sealTable: "seal; DROP", wormTable: "default.krateo_audit_worm"}}}}
+    asserts:
+      - failedTemplate: {}
+  - it: a seal chain gives the run one read of ONE named ConfigMap in the scripts namespace, and nothing else there
+    template: templates/rbac.yaml
+    set: {sets: {audit: {tables: ["exampledb.events", "default.krateo_audit_seal", "default.krateo_audit_worm"], sealChain: {enabled: true, sealTable: "default.krateo_audit_seal", wormTable: "default.krateo_audit_worm"}}}}
+    asserts:
+      - hasDocuments: {count: 10}
+      - equal: {path: metadata.name, value: restore-check-audit-seal-scripts}
+        documentIndex: 8
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 8
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [configmaps], resourceNames: [krateo-audit-worm-scripts], verbs: [get]}]}
+        documentIndex: 8
+      - equal: {path: 'subjects[0].name', value: restore-check}
+        documentIndex: 9
+  - it: without a seal chain no Role is made in the scripts namespace
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 8}
+  - it: the throwaway pod has a writable /scripts for the verifier's scripts
+    template: templates/config.yaml
+    asserts:
+      - matchRegex: {path: 'data["audit-pod.json"]', pattern: '"mountPath":"/scripts"'}
+  - it: the throwaway pods get a NetworkPolicy with no ingress and egress to DNS and the store port only
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.ingress, value: []}
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/managed-by: restore-check}}
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal: {path: 'spec.egress[1].ports', value: [{protocol: TCP, port: 443}]}
+      - contains: {path: 'spec.egress[1].to[0].ipBlock.except', content: 10.0.0.0/8}
+  - it: a store inside the cluster network is allowed by allowPrivate
+    template: templates/networkpolicy.yaml
+    set: {networkPolicy: {allowPrivate: true, storePorts: [9000]}}
+    asserts:
+      - notExists: {path: 'spec.egress[1].to[0].ipBlock.except'}
+      - equal: {path: 'spec.egress[1].ports', value: [{protocol: TCP, port: 9000}]}
+  - it: the policy is not rendered when switched off
+    template: templates/networkpolicy.yaml
+    set: {networkPolicy: {enabled: false}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the consumer's own narrow store is off by default
+    template: templates/secretstore.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: scratchStore renders a ServiceAccount and a namespaced SecretStore in the scratch namespace, reading the remote namespace as that account
+    template: templates/secretstore.yaml
+    set: {scratchStore: {enabled: true, name: reader-store, remoteNamespace: platform-secrets}}
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: kind, value: ServiceAccount}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+        documentIndex: 0
+      - equal: {path: automountServiceAccountToken, value: false}
+        documentIndex: 0
+      - equal: {path: kind, value: SecretStore}
+        documentIndex: 1
+      - equal: {path: apiVersion, value: external-secrets.io/v1}
+        documentIndex: 1
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+        documentIndex: 1
+      - equal: {path: spec.provider.kubernetes.remoteNamespace, value: platform-secrets}
+        documentIndex: 1
+      - equal: {path: spec.provider.kubernetes.auth.serviceAccount.name, value: reader-store}
+        documentIndex: 1
+  - it: scratchStore without a remote namespace is refused
+    template: templates/validate.yaml
+    set: {scratchStore: {enabled: true}}
+    asserts:
+      - failedTemplate: {errorPattern: "scratchStore.remoteNamespace is required"}

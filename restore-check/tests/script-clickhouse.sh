@@ -22,7 +22,7 @@ sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 render() { # <dir> [helm args]: the ConfigMap's files into <dir>
   helm template rc "$work/chart" --namespace restore-check-system -f "$work/chart/ci/render-values.yaml" -f "$work/chart/ci/render-values-clickhouse.yaml" "${@:2}" > "$work/rendered.yaml"
   mkdir -p "$1"
-  for key in restore-check.sh config.json audit-pod.json billing-pod.json; do
+  for key in restore-check.sh config.json audit-pod.json billing-pod.json ; do
     yq "select(.kind == \"ConfigMap\" and .metadata.name == \"restore-check\") | .data[\"$key\"]" "$work/rendered.yaml" > "$1/$key"
   done
 }
@@ -34,6 +34,11 @@ mkdir -p "$work/bin"
 cat > "$work/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE/calls"
+if [ "$*" = "-n krateo-system get configmap krateo-audit-worm-scripts -o json" ]; then
+  [ -z "${NO_SCRIPTS:-}" ] || { echo "Error from server (Forbidden)" >&2; exit 1; }
+  jq -n '{data: {"verify.sh": "echo verify", "lib.sh": "echo lib", "verify-chain.sql": "select 1", "extra.sh": "echo extra"}} | if env.NO_VERIFY_SQL == "1" then del(.data["verify-chain.sql"]) else . end'
+  exit 0
+fi
 [ "$1" = "-n" ] || echo "no -n: $*" >> "$FAKE/violations"
 [ "$2" = restore-check-scratch ] || echo "namespace $2: $*" >> "$FAKE/violations"
 shift 2
@@ -48,6 +53,12 @@ case "$cmd" in
        esac ;;
   exec)
     execargs=("$@")
+    case "$*" in
+      *'cat > "/scripts/$1"'*) cat >/dev/null; printf '%s\n' "${execargs[$((${#execargs[@]}-1))]}" >> "$FAKE/placed"; exit 0 ;;
+      *"/scripts/verify.sh"*) echo "ran: $*" >> "$FAKE/verify-ran"; [ -z "${VERIFY_HANG:-}" ] || exit 124; exit 0 ;;
+      *"cat /tmp/verify.out"*) if [ -n "${VERIFY_LINE:-}" ]; then printf '%s\n' "$VERIFY_LINE"; else echo '{"attributes":{"krateo.audit.status":"unprotected","krateo.audit.checked_seals":"100","krateo.audit.problem_seals":"","krateo.audit.problem_seal_count":"0"}}'; fi; exit 0 ;;
+      *"/tmp/verify.err"*) echo "verify.sh: boom" ; exit 0 ;;
+    esac
     sql=$(cat)
     echo "$sql" >> "$FAKE/sql"
     # which way the pod is called: with the key replacement and --multiquery (ours only), or as one plain statement (text from the bucket)
@@ -66,13 +77,18 @@ case "$cmd" in
         [ -z "${READ_HANG:-}" ] || exit 124
         [ -z "${NO_BACKUP:-}" ] || exit 0
         printf '%s\n' "$META_LINE" ;;
+      *"CHECK TABLE"*)
+        [ -z "${CHECK_HANG:-}" ] || exit 124
+        [ -z "${CHECK_ERR:-}" ] || { echo "Code: 40. DB::Exception: Checksum doesn't match: SECRETPARTDETAIL (CHECKSUM_DOESNT_MATCH)" >&2; exit 1; }
+        echo "${CHECK_RESULT:-1}" ;;
       *"/metadata/"*".sql"*)
         if [ -n "${DEF_MISSING_IN:-}" ] && [[ "$sql" == *"$DEF_MISSING_IN"* ]]; then echo "Code: 499. DB::Exception: Failed to get object info: No response body.. HTTP response code: 404" >&2; exit 1; fi
         [ -z "${DEF_ERR:-}" ] || { echo "Code: 243. DB::Exception: Access denied" >&2; exit 1; }
         printf '%s\n' "$DEF" ;;
       *"SYSTEM STOP MERGES"*) [ -z "${RESTORE_HANG:-}" ] || exit 124 ;;
       *"FINAL"*) echo "${FINAL_COUNT:-100}" ;;
-      *"toUnixTimestamp"*) echo "${NEWEST_EPOCH:-1797600000}" ;;
+      *"min(event_time)"*) echo "${OLDEST_EPOCH:-1797555600}" ;;
+      *"toUnixTimestamp"*) echo "${NEWEST_EPOCH:-1797559200}" ;;
       *"SELECT count()"*) echo "${COUNT:-100}" ;;
     esac ;;
 esac
@@ -134,7 +150,7 @@ sqlall() { cat "$work/sql"; }
 run audit
 check "the passing run exits 0" "$RC" 0
 check "result ok, reason none" "$(J '.result + "/" + .reason')" "ok/none"
-check "the line names the backup, the newest record and the comparison" "$(J '.backup_id + " " + .newest + " " + .comparison')" "b2 2026-12-18T13:20:00Z exact"
+check "the line names the backup, the newest record and the comparison" "$(J '.backup_id + " " + .newest + " " + .comparison')" "b2 2026-12-18T02:00:00Z exact"
 check "the RPO is the backup's age" "$(J '.rpo_seconds')" 3600
 check "the line has an RTO" "$(J 'has("rto_seconds")')" true
 contains "the key never appears as an argument: only the placeholders are sent" "$(sqlall)" "@@AK@@"
@@ -195,6 +211,68 @@ run audit META_LINE="$(meta 26.1.2.3 "$NOPLAIN")"
 check "no plain count recorded is verify_failed, not a pass" "$(J '.reason')" verify_failed
 run audit NEWEST_EPOCH=0
 check "a newest record at the epoch is verify_failed" "$(J '.reason')" verify_failed
+
+# The oldest and the newest record, and the seal chain of the restored tables.
+check "the line carries the oldest record too" "$(run audit; J .oldest)" "2026-12-18T01:00:00Z"
+run audit OLDEST_EPOCH=1797600000
+check "an oldest record later than the newest is verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
+run audit NEWEST_EPOCH=1797560000
+check "a newest record later than the end of the backup that holds it is verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
+render "$work/cfgc" --set sets.audit.sealChain.enabled=true --set sets.audit.sealChain.sealTable=default.krateo_audit_seal --set sets.audit.sealChain.wormTable=default.krateo_audit_worm \
+  --set 'sets.audit.tables={exampledb.events,default.krateo_audit_seal,default.krateo_audit_worm}'
+META3=$(jq -nc --argjson e "$ENTRY_PLAIN" '{path: "bkt/pre/audit/c1/b2/metadata.json", line: ({set:"audit",chain:"c1",id:"b2",kind:"full",base:"c1",end_time:"2026-12-18T02:00:30Z",clickhouse_version:"26.1.2.3",tables:{"exampledb.events":$e,"default.krateo_audit_seal":$e,"default.krateo_audit_worm":$e}} | tojson)}')
+vline() { jq -nc --arg st "$1" --arg c "$2" --arg pc "$3" --arg ps "$4" '{attributes:{"krateo.audit.status":$st,"krateo.audit.checked_seals":$c,"krateo.audit.problem_seals":$ps,"krateo.audit.problem_seal_count":$pc}}'; }
+SECRETLINE='krateo.audit.status'
+CFGDIR=cfgc run audit META_LINE="$META3"
+check "a set with a seal chain: ok, and the line says how many seals were verified" "$(J '.result + "/" + (.chain_seals|tostring)')" "ok/100"
+check "every file of the ConfigMap was placed in the pod (not three by name)" "$(sort "$work/placed" | tr '\n' ' ')" "extra.sh lib.sh verify-chain.sql verify.sh "
+contains "verify.sh ran in the pod with the restored server's own address and database" "$(cat "$work/verify-ran")" "CH_DB=default"
+contains "told it is a restored copy (AUDIT_VERIFY_RESTORED=true)" "$(cat "$work/verify-ran")" "AUDIT_VERIFY_RESTORED=true"
+contains "without the storage key in its environment" "$(cat "$work/verify-ran")" "-u S3_AK -u S3_SK"
+lacks "the verifier's JSON line is nowhere in the output" "$(cat "$work/out")" "$SECRETLINE"
+lacks "nor in the log" "$(cat "$work/stderr")" "$SECRETLINE"
+contains "the log says PASS" "$(cat "$work/stderr")" "seal chain PASS"
+contains "the ConfigMap was read with get, in its namespace" "$(cat "$work/calls")" "-n krateo-system get configmap krateo-audit-worm-scripts -o json"
+for okst in ok stale unsealed unprotected; do
+  CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline $okst 100 0 '')"
+  check "status $okst passes" "$(J .result)" ok
+done
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline tampered 100 0 '')"
+check "CONTROL 1: a changed row (the verifier says tampered, no seal problem) is chain_broken" "$(J '.result + "/" + .reason')" "failed/chain_broken"
+lacks "and the line is not in the output" "$(cat "$work/stderr")$(cat "$work/out")" "$SECRETLINE"
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline tampered 100 2 '2:segment 3:linkage')"
+check "CONTROL 2: a deleted seal in the middle (problem seals) is chain_broken" "$(J '.result + "/" + .reason')" "failed/chain_broken"
+contains "and the seals and rules are named for people" "$(cat "$work/stderr")" "2:segment 3:linkage"
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline ok 100 1 '2:segment')"
+check "a problem seal under a status of ok is still chain_broken" "$(J '.reason')" chain_broken
+CFGDIR=cfgc run audit META_LINE="$META3" COUNT=100 VERIFY_LINE="$(vline ok 99 0 '')"
+check "fewer checked seals than the table holds is chain_broken" "$(J '.reason')" chain_broken
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline ok 0 0 '')"
+check "no seal checked is verify_failed, never a pass" "$(J '.reason')" verify_failed
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline mystery 100 0 '')"
+check "a status the contract does not list is chain_broken" "$(J '.reason')" chain_broken
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE='garbage'
+check "an unreadable answer is verify_failed" "$(J '.reason')" verify_failed
+CFGDIR=cfgc run audit META_LINE="$META3" NO_SCRIPTS=1
+check "scripts that cannot be read are verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
+CFGDIR=cfgc run audit META_LINE="$META3" NO_VERIFY_SQL=1
+check "a ConfigMap without one of the three scripts is verify_failed" "$(J '.reason')" verify_failed
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_HANG=1
+check "a verifier that hangs is verify_failed" "$(J '.reason')" verify_failed
+CFGDIR=cfgc run audit META_LINE="$META3" COUNT=99
+check "a wrong expected count per table still fails first: count_mismatch" "$(J '.reason')" count_mismatch
+check "the pod is deleted after a chain failure too" "$(grep -c 'delete pods' "$work/calls")" 1
+run audit
+check "without sealChain the ConfigMap is never read" "$(grep -c 'krateo-system' "$work/calls")" 0
+
+# The age limit belongs to the backup's schedule: a nightly backup is checked against 26 h (93600 s)
+render "$work/cfg26" --set rpoTargetSeconds.audit=93600
+CFGDIR=cfg26 run audit FAKE_NOW=$((1797559230 + 25 * 3600))
+check "a backup 25 h old passes the 26 h limit" "$(J '.result + "/" + (.rpo_seconds|tostring)')" "ok/90000"
+CFGDIR=cfg26 run audit FAKE_NOW=$((1797559230 + 27 * 3600))
+check "a backup 27 h old fails it: rpo_exceeded" "$(J '.result + "/" + .reason')" "failed/rpo_exceeded"
+run audit FAKE_NOW=$((1797559230 + 25 * 3600))
+check "CONTROL: the same 25 h old backup fails the 2 h limit of the other config" "$(J '.reason')" rpo_exceeded
 
 # age, version
 run audit FAKE_NOW=$((NOW + 100000))
@@ -319,6 +397,17 @@ check "a read that hits its limit is timeout" "$(J '.reason')" timeout
 run audit RESTORE_HANG=1
 check "a restore that hits its limit is timeout" "$(J '.reason')" timeout
 check "and the pod is still deleted" "$(grep -c 'delete pods' "$work/calls")" 1
+run audit
+contains "every restored table is checked (CHECK TABLE) and the time is logged" "$(sqlall)" "CHECK TABLE"
+contains "the check line is in the log" "$(cat "$work/stderr")" "check_table tables="
+run audit CHECK_RESULT=0
+check "CONTROL: a restored table that fails CHECK TABLE (result 0) is data_corrupt" "$(J '.result + "/" + .reason')" "failed/data_corrupt"
+contains "and stderr names the table" "$(cat "$work/stderr")" "restored table"
+run audit CHECK_ERR=1
+check "CONTROL: CHECK TABLE that errors (checksum mismatch) is data_corrupt" "$(J '.reason')" data_corrupt
+lacks "and the server's text (part names) is not in the output" "$(cat "$work/stderr")$(cat "$work/out")" "SECRETPARTDETAIL"
+run audit CHECK_HANG=1
+check "a CHECK TABLE that hits its limit is check_timeout (not data_corrupt)" "$(J '.reason')" check_timeout
 run audit NEVER_READY=1
 check "a pod that never becomes Ready is timeout" "$(J '.reason')" timeout
 run audit META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN" | jq -c '.path = "bkt/pre/audit/c9/b2/metadata.json"')"

@@ -34,10 +34,11 @@ extract() { # <dir> : the ConfigMap's files into <dir>
 }
 render; extract "$work/cfg"
 
-# --- 1. static: two kubectl call sites, namespaces pinned ----------------------------------------------------------------------
+# --- 1. static: three kubectl call sites, namespaces pinned ----------------------------------------------------------------------
 sites=$(grep -v '^[[:space:]]*#' "$work/cfg/restore-check.sh" | grep -c 'kubectl')
-check "exactly two non-comment lines name kubectl" "$sites" 2
+check "exactly three non-comment lines name kubectl" "$sites" 3
 contains "one pins the scratch namespace" "$(grep -v '^[[:space:]]*#' "$work/cfg/restore-check.sh" | grep kubectl)" 'kubectl -n "$NS" "$@"'
+contains "the third can only get ONE named ConfigMap (the audit verifier's scripts), in the scripts namespace" "$(grep -v '^[[:space:]]*#' "$work/cfg/restore-check.sh" | grep kubectl)" 'kubectl -n "$SEAL_NS" get configmap "$SEAL_CM" -o json'
 contains "the other can only get, in the source namespace" "$(grep -v '^[[:space:]]*#' "$work/cfg/restore-check.sh" | grep kubectl)" 'kubectl -n "$SRC_NS" get "$@"'
 bash -n "$work/cfg/restore-check.sh" && echo "ok   the script parses" || { echo "FAIL the script does not parse"; fail=1; }
 

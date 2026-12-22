@@ -827,6 +827,19 @@ openstack:
 {{-   if $osf.adoptExisting -}}
 {{-     $ssoValues = printf "%s  adoptExisting: true\n" $ssoValues -}}
 {{-   end -}}
+{{/*  auditNotifications (child-sso-federation >= 0.4.0), platform-owned: Keystone's audit records in its log (openstack.auditNotifications.enabled
+      of the federation chart). Passed only when true, so a platform that leaves it off keeps byte-identical release values. An older federation
+      chart ignores the key, and the records would silently not appear, so it is refused. The Openstack object is created once and never re-patched:
+      this applies to children created from now on. */}}
+{{-   if not (kindIs "bool" ($osf.auditNotifications | default false)) -}}
+{{-     fail "childKrateo.ssoFederation.openstack.auditNotifications must be a boolean" -}}
+{{-   end -}}
+{{-   if $osf.auditNotifications -}}
+{{-     if semverCompare "<0.4.0" $ck.ssoFederation.chart.version -}}
+{{-       fail (printf "childKrateo.ssoFederation.openstack.auditNotifications is set but childKrateo.ssoFederation.chart.version %s is below 0.4.0, the first child-sso-federation that takes it (openstack.auditNotifications.enabled); an older release would ignore it and no audit record would appear" $ck.ssoFederation.chart.version) -}}
+{{-     end -}}
+{{-     $ssoValues = printf "%s  auditNotifications:\n    enabled: true\n" $ssoValues -}}
+{{-   end -}}
 {{/*  caBundleRef (child-sso-federation >= 0.1.27): a private CA for the identity provider, by name; the profile sets it, passed only when set.
       The federation chart puts it at keystone's oidc.caBundleRef and, with back-channel logout on, Horizon's ca_bundle_ref. An older
       federation chart ignores the key and the CA would silently not apply, so it is refused here. */}}
@@ -1080,7 +1093,14 @@ metadata:
      for sign-in, and the tenant edge routes only those two (ingress.yaml). The client exists in the parent realm (parent-sso.yaml).
      ESO stays: the OpenStack blueprint generates every credential through it. */}}
 {{- $osEntries := list -}}
+{{- $osFederationEntry := dict -}}
 {{- if and $osSso $ck.ingress.domain -}}
+{{/*  Like own mode (above), external mode needs the child's portal feature: the federation release brings a Markdown widget (widgets.templates.krateo.io)
+      whose CRD exists only when the portal is installed, and init-helm retries a failing entry forever (every ~10 s, no limit), so without the portal
+      the sso-federation entry, and every entry after it, would never converge and nobody would be told. Refused here instead. */}}
+{{-   if not $ck.features.portal -}}
+{{-     fail "childKrateo.openstackSso needs the child's portal feature: the federation release renders a Markdown widget (widgets.templates.krateo.io) that exists only when the portal is installed, and a missing CRD would make the release retry forever. Set childKrateo.features.portal=true, or childKrateo.openstackSso.enabled=false." -}}
+{{-   end -}}
 {{- /* The first child-sso-federation release with identityProvider.mode external. A constant, not a value: the tenant's CR must not lower it. */ -}}
 {{-   $osFloor := "0.3.0" -}}
 {{-   if semverCompare (printf "<%s" $osFloor) $ck.ssoFederation.chart.version -}}
@@ -1109,15 +1129,28 @@ openstack:
 {{-   with $osf.caBundleRef -}}
 {{-     $osValues = printf "%s  caBundleRef:\n    kind: %s\n    name: %s\n    key: %s\n" $osValues (.kind | default "ConfigMap" | quote) (.name | quote) (.key | quote) -}}
 {{-   end -}}
+{{/*  auditNotifications: as above (platform-owned, child-sso-federation >= 0.4.0, passed only when true). */}}
+{{-   if not (kindIs "bool" ($osf.auditNotifications | default false)) -}}
+{{-     fail "childKrateo.ssoFederation.openstack.auditNotifications must be a boolean" -}}
+{{-   end -}}
+{{-   if $osf.auditNotifications -}}
+{{-     if semverCompare "<0.4.0" $ck.ssoFederation.chart.version -}}
+{{-       fail (printf "childKrateo.ssoFederation.openstack.auditNotifications is set but childKrateo.ssoFederation.chart.version %s is below 0.4.0, the first child-sso-federation that takes it (openstack.auditNotifications.enabled); an older release would ignore it and no audit record would appear" $ck.ssoFederation.chart.version) -}}
+{{-     end -}}
+{{-     $osValues = printf "%s  auditNotifications:\n    enabled: true\n" $osValues -}}
+{{-   end -}}
 {{-   $osEso := $ck.operators.eso -}}
 {{-   $osEntries = list
         (dict "chart" (dict "name" $osEso.name "repo" $osEso.repo "version" $osEso.version) "release" (dict "name" "external-secrets" "namespace" $childNs) "timeout" "10m")
-        $installerEntry
-        (dict
+        $installerEntry -}}
+{{/*  The federation entry is the LAST of the whole list (appended after every other entry, below): init-helm stops at the first failing entry and
+      retries it forever (vcluster 0.37.9, pkg/controllers/deploy/start.go and deploy.go), so an entry behind it never runs. Nothing after it
+      (parent-sso, composition-images, platform-status) needs OpenStack or this release, and the customer's sign-in must not wait for it. */}}
+{{-   $osFederationEntry = dict
           "chart" (dict "name" $ck.ssoFederation.chart.name "repo" $ck.ssoFederation.chart.repo "version" $ck.ssoFederation.chart.version)
           "release" (dict "name" "sso-federation" "namespace" $childNs)
           "values" $osValues
-          "timeout" "30m") -}}
+          "timeout" "30m" -}}
 {{- end -}}
 {{- $helm := list $installerEntry -}}
 {{- if $ssoEnabled -}}
@@ -1255,6 +1288,8 @@ adminTokenSecret:
         "values" (dict "readerGroups" $psGroups | toYaml)
         "timeout" "10m") -}}
 {{- end -}}
+{{/* External mode: the federation release goes last (see the note at its definition). */}}
+{{- if $osFederationEntry -}}{{- $helm = append $helm $osFederationEntry -}}{{- end -}}
 {{- $deploy := dict "vcluster" (dict
       "manifests" $manifests
       "helm" $helm
