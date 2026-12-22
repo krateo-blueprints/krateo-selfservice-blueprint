@@ -110,11 +110,11 @@ svc() { # name type labels-json-body extra-spec-line
 cat <<Y
 apiVersion: v1
 kind: Service
-metadata: {name: $1, labels: {$3}}
+metadata: {name: $1, labels: {${3:-}}}
 spec:
   type: $2
   ports: [{port: 80}]
-$4
+${4:-}
 Y
 }
 MARK="\"vcluster.loft.sh/managed-by\": \"$name\""
