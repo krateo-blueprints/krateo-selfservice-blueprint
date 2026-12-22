@@ -521,7 +521,8 @@ ch_seal_chain() {
     || { fail_set "$set" verify_failed "the verification script did not run to its end: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
   line=$(k exec "$CH_POD" -c clickhouse -- cat /tmp/verify.out 2>/dev/null | tail -n 1)
   # Read as data only: one jq, closed values out. The line itself is never echoed.
-  IFS=$'\t' read -r st pc ps cs <<<"$(jq -r '[(.attributes["krateo.audit.status"] // ""), (.attributes["krateo.audit.problem_seal_count"] // ""), (.attributes["krateo.audit.problem_seals"] // ""), (.attributes["krateo.audit.checked_seals"] // "")] | @tsv' <<<"$line" 2>/dev/null)"
+  # one value per line (a tab-separated read would swallow the empty problem list)
+  { IFS= read -r st; IFS= read -r pc; IFS= read -r ps; IFS= read -r cs; } < <(jq -r '(.attributes["krateo.audit.status"] // ""), (.attributes["krateo.audit.problem_seal_count"] // ""), (.attributes["krateo.audit.problem_seals"] // "" | gsub("\n"; " ")), (.attributes["krateo.audit.checked_seals"] // "")' <<<"$line" 2>/dev/null)
   if ! [[ "$pc" =~ ^[0-9]+$ && "$cs" =~ ^[0-9]+$ && "$st" =~ ^[a-z]+$ ]]; then
     fail_set "$set" verify_failed "the verification script gave no readable result (status '${st:-none}'; its stderr: $(k exec "$CH_POD" -c clickhouse -- head -c 300 /tmp/verify.err 2>/dev/null | tr -d '\n'))"; return 1
   fi

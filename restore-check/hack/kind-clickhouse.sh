@@ -260,7 +260,7 @@ SQL
     tables_json=$(jq -c --argjson e "$(table_meta audit exampledb.aged)" '. + {"exampledb.aged": $e}' <<<"$tables_json")
     for t2 in evolved late; do tables_json=$(jq -c --arg t "exampledb.$t2" --argjson e "$(table_meta audit "exampledb.$t2")" '. + {($t): $e}' <<<"$tables_json"); done
     tables_json=$(jq -c --argjson e "$(table_meta audit exampledb.agg)" '. + {"exampledb.agg": $e}' <<<"$tables_json")
-    for t2 in seal worm; do tables_json=$(jq -c --arg t "exampledb.$t2" --argjson e "$(table_meta audit "exampledb.$t2")" '. + {($t): $e}' <<<"$tables_json"); done
+    for t2 in seal worm; do tables_json=$(jq -c --arg t "default.krateo_audit_$t2" --argjson e "$(table_meta audit "default.krateo_audit_$t2")" '. + {($t): $e}' <<<"$tables_json"); done
     [ "$(jq -r '.["exampledb.agg"].rows_before' <<<"$tables_json")" = 80 ] && pass "the aggregating table has four unmerged parts (80 rows, 20 with FINAL)" || fail "agg source rows"
     [ "$(jq -r '.["exampledb.aged"].row_ttl' <<<"$tables_json")" = true ] && pass "the aged table's metadata says it has a row TTL" || fail "ttl flag"
   fi
@@ -298,8 +298,8 @@ h upgrade --install restore-check "$S/chart" --namespace restore-check-system --
 OBS_COMMIT=afeea2cbe292c92dfa11be510e285d42b3cb3fea
 curl -fsSL "https://codeload.github.com/krateo-platformops/observability/tar.gz/$OBS_COMMIT" | tar xz -C "$S" || { fail "fetch the audit-worm chart"; exit 1; }
 h template aw "$S/observability-$OBS_COMMIT/charts/krateo-audit-worm" --namespace krateo-system -s templates/configmap-scripts.yaml > "$S/aw-scripts.yaml" 2>"$S/aw.err" \
-  && grep -q 'name: aw-krateo-audit-worm-scripts' "$S/aw-scripts.yaml" && pass "the audit-worm scripts ConfigMap rendered from its chart" || { cat "$S/aw.err"; fail "render the audit-worm scripts"; exit 1; }
-sed 's/name: aw-krateo-audit-worm-scripts/name: krateo-audit-worm-scripts/' "$S/aw-scripts.yaml" | k apply -f - >/dev/null && pass "and applied under the name the platform uses" || { fail "apply the scripts"; exit 1; }
+  && grep -q 'verify.sh: |' "$S/aw-scripts.yaml" && pass "the audit-worm scripts ConfigMap rendered from its chart" || { cat "$S/aw.err"; head -20 "$S/aw-scripts.yaml"; fail "render the audit-worm scripts"; exit 1; }
+sed -E 's/^  name: .*-scripts$/  name: krateo-audit-worm-scripts/' "$S/aw-scripts.yaml" | k apply -f - >/dev/null && pass "and applied under the name the platform uses" || { fail "apply the scripts"; exit 1; }
 k -n restore-check-scratch create secret generic reader --from-literal=ACCESS_KEY_ID="$RO_USER" --from-literal=ACCESS_SECRET_KEY="$RO_PASS" >/dev/null
 
 runs=0
