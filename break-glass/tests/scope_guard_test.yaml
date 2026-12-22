@@ -1,0 +1,91 @@
+# The guard that keeps a scope from reaching Secrets without saying so (templates/scope-guard.yaml). The table of roles is in
+# predicate_table_test.yaml (generated); these are the cases around it.
+suite: scope guard
+templates:
+  - templates/scope-guard.yaml
+set:
+  pamHop.serviceAccount.name: hop
+tests:
+  - it: the default scopes render (offline, no cluster)
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: the cluster's aggregated view is refused, offline too, and the message names the way out
+    set:
+      scopes: [{name: view, clusterRole: view}]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'aggregated role.*krateo-break-glass-view.*readsSecrets: true'
+
+  - it: edit is refused
+    set:
+      scopes: [{name: e, clusterRole: edit}]
+    asserts:
+      - failedTemplate: {errorPattern: 'binds the cluster role "edit"'}
+
+  - it: admin is refused
+    set:
+      scopes: [{name: a, clusterRole: admin}]
+    asserts:
+      - failedTemplate: {errorPattern: 'binds the cluster role "admin"'}
+
+  - it: the aggregated view is accepted when the scope declares readsSecrets
+    set:
+      scopes: [{name: view, clusterRole: view, readsSecrets: true}]
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: a live aggregated view that reads everything is refused when it is not one of the three names either (a custom aggregated role)
+    set:
+      scopes: [{name: mine, clusterRole: custom-aggregate}]
+    kubernetesProvider:
+      scheme:
+        "rbac.authorization.k8s.io/v1/ClusterRole": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: clusterroles}, namespaced: false}
+      objects:
+        - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: custom-aggregate}, rules: [{apiGroups: ["*"], resources: ["*"], verbs: [get, list, watch]}]}
+    asserts:
+      - failedTemplate: {errorPattern: 'scope "mine": the role "custom-aggregate" reaches Secrets.*reads Secrets'}
+
+  - it: the same role is accepted when the scope declares readsSecrets
+    set:
+      scopes: [{name: mine, clusterRole: custom-aggregate, readsSecrets: true}]
+    kubernetesProvider:
+      scheme:
+        "rbac.authorization.k8s.io/v1/ClusterRole": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: clusterroles}, namespaced: false}
+      objects:
+        - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: custom-aggregate}, rules: [{apiGroups: ["*"], resources: ["*"], verbs: [get, list, watch]}]}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: a cluster that answers but does not have the role yet renders (a first install, before the chart's own role exists)
+    set:
+      scopes: [{name: view, clusterRole: krateo-break-glass-view}]
+    kubernetesProvider:
+      scheme:
+        "rbac.authorization.k8s.io/v1/ClusterRole": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: clusterroles}, namespaced: false}
+      objects:
+        - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: unrelated}, rules: [{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}]}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: a Role scope is looked up in its namespace and refused when it reaches Secrets
+    set:
+      scopes: [{name: payments-ops, role: {namespace: payments, name: ops}}]
+    kubernetesProvider:
+      scheme:
+        "rbac.authorization.k8s.io/v1/Role": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: roles}, namespaced: true}
+      objects:
+        - {apiVersion: rbac.authorization.k8s.io/v1, kind: Role, metadata: {name: ops, namespace: payments}, rules: [{apiGroups: [""], resources: [secrets], verbs: [get], resourceNames: [db]}]}
+    asserts:
+      - failedTemplate: {errorPattern: 'scope "payments-ops": the role "payments/ops" reaches Secrets.*only db'}
+
+  - it: a Role of the same name in another namespace is not looked at
+    set:
+      scopes: [{name: payments-ops, role: {namespace: payments, name: ops}}]
+    kubernetesProvider:
+      scheme:
+        "rbac.authorization.k8s.io/v1/Role": {gvr: {group: rbac.authorization.k8s.io, version: v1, resource: roles}, namespaced: true}
+      objects:
+        - {apiVersion: rbac.authorization.k8s.io/v1, kind: Role, metadata: {name: ops, namespace: other}, rules: [{apiGroups: [""], resources: [secrets], verbs: [get]}]}
+    asserts:
+      - notFailedTemplate: {}

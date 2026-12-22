@@ -50,14 +50,27 @@ rules:
     resources: [grants/status]
     verbs: [get, update, patch]
 {{- $cr := list }}{{- range .Values.scopes }}{{- if .clusterRole }}{{- $cr = append $cr .clusterRole }}{{- end }}{{- end }}
+  {{- /*
+  Finding and removing a grant's bindings does NOT depend on the scopes declared today: a scope can change from a clusterRole to a role, or be
+  removed, while a grant is Active, and its binding must still be found and deleted (an access with no end otherwise). So list and delete of
+  both kinds of binding are rendered whatever the scopes are; only CREATING a binding, and `bind`, follow the declared scopes.
+  */}}
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterrolebindings, rolebindings]
+    verbs: [get, list, delete]
+  {{- /* The controller makes no binding while the policy that limits it (binding-policy.yaml) is missing: it reads exactly these two objects. */}}
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames: [krateo-break-glass-bindings]
+    verbs: [get]
 {{- if $cr }}
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterrolebindings]
-    verbs: [get, list, create, delete]
+    verbs: [create]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
     resourceNames: {{ $cr | uniq | toJson }}
-    verbs: [bind]
+    verbs: [bind, get]   # get: the run-time check reads the declared role (and only these) before every binding
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -88,11 +101,11 @@ metadata:
 rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [rolebindings]
-    verbs: [get, list, create, delete]
+    verbs: [create]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles]
     resourceNames: {{ $roles | uniq | toJson }}
-    verbs: [bind]
+    verbs: [bind, get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

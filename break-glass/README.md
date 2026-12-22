@@ -53,11 +53,65 @@ ClusterRoleBinding) or a Role in one namespace (bound with a RoleBinding there):
 ```yaml
 scopes:
   - {name: cluster-admin, clusterRole: cluster-admin}
-  - {name: view, clusterRole: view}
+  - {name: view, clusterRole: krateo-break-glass-view}   # the chart's own read-only role, see "The view scope" below
   - {name: payments-ops, role: {namespace: payments, name: ops-admin}}
 ```
 
 The CRD's `scope` is an enum of these names, and the controller's RBAC carries `bind` on exactly these roles.
+
+## The `view` scope: the chart's own read-only role
+
+The default scope `view` binds `krateo-break-glass-view`, a ClusterRole this chart ships with FIXED rules (`templates/view-clusterrole.yaml`):
+no `aggregationRule`, and no `rbac.authorization.k8s.io/aggregate-to-*` label, so nothing outside the chart can add a rule to it.
+
+It does not bind the cluster's own `view`, `edit` or `admin`. Those three are AGGREGATED roles: every ClusterRole that carries the
+label `rbac.authorization.k8s.io/aggregate-to-view` (`-edit`, `-admin`) flows into them, and some managed Kubernetes services ship a
+ClusterRole with that label that allows `get`, `list` and `watch` on every resource. On such a cluster a break-glass "view" would read
+every Secret of the platform.
+
+`krateo-break-glass-view` reads, with `get`, `list` and `watch` only: pods, pod logs, services, endpoints, config maps, events,
+namespaces, nodes, volumes and claims, quotas, deployments, stateful sets, daemon sets, replica sets, jobs, cron jobs, autoscalers,
+disruption budgets, ingresses and network policies, Gateway API objects, endpoint slices, storage and priority classes, CRD definitions,
+pod and node metrics, and the composition definitions and the grants of the platform. It never reads: Secrets, service accounts and their
+tokens, RBAC objects, `pods/exec`, `pods/attach`, `pods/portforward`, any `proxy` subresource, and the platform kinds whose spec can hold
+a password or a key: the compositions themselves (`SelfserviceKrateo`, `Vcluster` and the others: an older one can carry a password or a
+key in its spec), and the installer's objects.
+
+Config maps are in the list because an incident needs them; they are not meant to hold credentials, and a cluster that keeps one there
+should not let an operator view them: change the role in the chart, not on the cluster (Helm undoes a manual edit at the next upgrade).
+
+### The scope check: at render, and on every pass
+
+Every declared scope's role is judged by ONE table of rights (`files/reads-secrets.jq`, mirrored for Helm in `templates/_roleRisks.tpl`, both
+run against the same 43 test roles in `tests/roles-table.json`). A role is refused when it can read or write Secrets, impersonate, mint
+service account tokens, bind or escalate, write RBAC objects, create or change pods and workloads, open `exec`, `attach`, `portforward` or
+any `proxy`, write admission policies or CRDs, or touch compositions; `*` and `*/exec`-style wildcards count, and so does a rule limited by
+`resourceNames` (the message names them). A scope that declares `readsSecrets: true` (this scope can read Secrets, directly or indirectly)
+is accepted; the default `cluster-admin` does.
+
+- At render: the live role is read with a COLLECTION lookup filtered in the template (never a named one, which would give the chart's
+  inspector a wider right). Offline, and for a role that does not exist yet, the render passes. A scope of `view`, `edit` or `admin` without
+  the declaration is refused at once, naming `krateo-break-glass-view`.
+- At run time: before it binds, and on EVERY pass for an Active grant too, the controller reads the role (it holds `get` on the declared
+  role names only, besides `bind`). A role that now reaches Secrets, is gone, or is not the role the grant was bound to ends the grant at
+  once: bindings and credential removed, phase Expired, `status.reason` says why (`ScopeReadsSecrets`, `ScopeRoleMissing`, `ScopeChanged`,
+  `ScopeRemoved`). An Approved grant
+  whose role is not acceptable stays Approved with the reason and starts when the role is acceptable. A role that cannot be READ (a
+  refused read is not "missing") makes no binding and leaves an existing one until the grant expires; an error is logged each pass.
+- The grant status carries `scopeReadsSecrets` (kept equal to the scope's declaration while the grant is Requested or Approved, so the approver
+  sees the current value), and the admin page shows it in the column "Reads Secrets". `status.reason` and `status.scopeReadsSecrets` are the
+  CONTROLLER's: the admission policy refuses a change of either by anybody else, alone or together with an approval or a revoke, because the
+  approver decides by that column.
+- The controller's right to create and delete bindings is broad (RBAC cannot name `pam-<grant>-<uid>`); the admission policy
+  `krateo-break-glass-bindings` limits it to its own bindings, for both kinds and every namespace, and refuses a binding to any role no
+  scope names. Before it makes a binding the controller reads that policy and its binding (get on those two names): if either is missing, or
+  the binding does not Deny, it makes no binding and logs an error. Ending an access never waits for that check (teardown only deletes
+  bindings that carry the grant label). Known limit: while the policy is missing, the controller's right to DELETE any binding is not
+  narrowed; only the controller's own code limits it.
+- A scope may change kind (clusterRole to role, or back) or vanish from the values while a grant is Active. The controller finds a grant's
+  bindings by label, of BOTH kinds and in every namespace, so the access still ends (reason `ScopeChanged` or `ScopeRemoved`, at once). For
+  that its ClusterRole holds get, list and delete on clusterrolebindings AND rolebindings cluster-wide whatever the scopes are; only creating a
+  binding and `bind` follow the declared scopes.
 
 ## Four eyes, and how approval is recorded
 
