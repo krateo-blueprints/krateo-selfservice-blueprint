@@ -136,16 +136,17 @@ print("\n".join(seen))
 PY
   while read -r cand; do
     [ -n "$cand" ] || continue
-    # Only the Secret's metadata is asked for (uid, annotations, labels): the proof of ownership needs nothing else, and the reaper never needs a credential.
-    if ! "${K[@]}" get secret "$cand" -n "$CREDIT_NS" -o 'jsonpath={.metadata}' > "$TMPD/s.json" 2> "$TMPD/err"; then
+    # Only the two fields the decision needs are asked for (the uid and the username annotation), never the whole metadata: an object that
+    # was ever made with `kubectl apply` carries the annotation kubectl.kubernetes.io/last-applied-configuration, which holds the complete
+    # object, data included. (The right to `get` a Secret would allow reading its contents; this script does not, and prints nothing it reads.)
+    if ! "${K[@]}" get secret "$cand" -n "$CREDIT_NS" -o 'jsonpath={.metadata.uid}{"\t"}{.metadata.annotations.authn\.krateo\.io/username}' > "$TMPD/s.tsv" 2> "$TMPD/err"; then
       grep -q NotFound "$TMPD/err" && continue
       echo "$T ERROR: cannot read secret ${cand}: $(cat "$TMPD/err")"; exit 1
     fi
-    verdict="$(TUSER="$TUSER" TSRC="$TSRC" TRIGGER_UID="$TRIGGER_UID" python3 - "$TMPD/s.json" <<'PY'
-import json, os, sys
-m = json.load(open(sys.argv[1]))
-owner = (m.get("annotations") or {}).get("authn.krateo.io/username", "")
-if os.environ["TRIGGER_UID"] and m.get("uid") == os.environ["TRIGGER_UID"]:
+    verdict="$(TUSER="$TUSER" TSRC="$TSRC" TRIGGER_UID="$TRIGGER_UID" python3 - "$TMPD/s.tsv" <<'PY'
+import os, sys
+uid, owner = (open(sys.argv[1]).read().split("\t") + ["", ""])[:2]
+if os.environ["TRIGGER_UID"] and uid == os.environ["TRIGGER_UID"]:
     print("delete trigger-uid")
 elif os.environ["TSRC"] == "annotation" and owner == os.environ["TUSER"]:
     print("delete username")

@@ -48,6 +48,10 @@ verb, kind = args[0], args[1]
 name = args[2] if len(args) > 2 and not args[2].startswith("-") else None
 ns = opt("-n")
 out = opt("-o")
+# the one jsonpath the reaper may use to read a person's identity (trial-reaper.sh, read_identity)
+IDENTITY_FIELDS = 'jsonpath={.metadata.uid}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/strategy}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/username}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/groups}'
+# the one jsonpath the teardown may use on a session Secret (trial-teardown.sh)
+SESSION_FIELDS = 'jsonpath={.metadata.uid}{"\\t"}{.metadata.annotations.authn\\.krateo\\.io/username}'
 
 if verb == "get" and kind in ("namespaces", "namespace"):
     if name:
@@ -82,9 +86,12 @@ if kind == "secret":
             sys.stderr.write("Error from server (%s): secrets \"%s\" is forbidden\n" % (o["_error"], name)); sys.exit(1)
         if out is None:  # a plain get: the table of names, no content
             print(name)
-        elif out == "jsonpath={.metadata}":
-            print(json.dumps(o["metadata"]))  # metadata only
-        elif out.startswith("jsonpath={.metadata.uid}"):
+        elif out == SESSION_FIELDS:
+            # exactly the two fields the teardown's decision needs; the rest of the metadata (the annotation last-applied-configuration holds a
+            # whole object) and any content are never printed
+            m = o["metadata"]; a = m.get("annotations") or {}
+            sys.stdout.write("\t".join([m.get("uid", ""), a.get("authn.krateo.io/username", "")]))
+        elif out == IDENTITY_FIELDS:
             # metadata only, the reaper's person/admin check: uid, strategy, username, groups (TAB-separated)
             m = o["metadata"]; a = m.get("annotations") or {}
             sys.stdout.write("\t".join([m.get("uid", ""), a.get("authn.krateo.io/strategy", ""),

@@ -396,11 +396,15 @@ rm -rf "$WORK/mutd"
 echo "# 20b the reaper asks for a Secret's metadata only, never its content"
 state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
 teardown tenant-john; rc=$?
-check "the teardown reads the session Secret as metadata and never as -o json/yaml or .data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata}$" "$FAKE_LOG" && ! grep -E "^get secret .* -o (json|yaml)|\.data" "$FAKE_LOG" | grep -q .'
-mutant_td "s|-o 'jsonpath={.metadata}'|-o json|" && {
+check "the teardown asks for two named fields of the session Secret, never the whole metadata, never json/yaml/.data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata.uid}.*username$" "$FAKE_LOG" && ! grep -Eq "^get secret .* -o (json|yaml|jsonpath=.*\\.data|jsonpath=\\{\\.metadata\\}|jsonpath=\\{\\.metadata\\.annotations\\})" "$FAKE_LOG"'
+mutant_td "s|-o 'jsonpath={.metadata.uid}[^']*'|-o json|" && {
   state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
   check "mutation: a teardown that asks for the whole Secret is stopped by the fake (caught)" '[ $rc != 0 ] && grep -q "asked for a Secret.s content" "$WORK/out"'; }
+mutant_td "s|-o 'jsonpath={.metadata.uid}[^']*'|-o 'jsonpath={.metadata}'|" && {
+  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+  HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
+  check "mutation: a teardown that asks for the whole metadata (last-applied-configuration with it) is stopped by the fake (caught)" '[ $rc != 0 ] && grep -q "asked for a Secret.s content" "$WORK/out"'; }
 rm -rf "$WORK/mutd"
 
 echo "# $pass passed, $fail failed"
