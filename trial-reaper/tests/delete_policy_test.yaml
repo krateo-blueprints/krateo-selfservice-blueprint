@@ -1,0 +1,67 @@
+suite: "trial-reaper delete policy: what the reaper may delete in the credit namespace"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/delete-policy.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "binds only the reaper's ServiceAccount, on DELETE of Secrets, and fails closed"
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [DELETE]}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [secrets]}
+      - equal: {path: "spec.matchConditions[0].expression", value: "request.userInfo.username == \"system:serviceaccount:krateo-system:trial-reaper\""}
+
+  - it: "allows exactly four name forms, and a session only when it is a person's"
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    asserts:
+      - matchRegex: {path: "spec.validations[0].expression", pattern: "endsWith\\('-llm-client-key'\\) \\|\\| variables.name.endsWith\\('-llm-client-key-b'\\) \\|\\|\\s+\\(variables.isPerson && \\(variables.name.endsWith\\('-clientconfig'\\) \\|\\| variables.name.endsWith\\('-clientconfig-stepup'\\)\\)\\)$"}
+      - matchRegex: {path: "spec.variables[2].expression", pattern: "\"authn.krateo.io/principal\"\\]\\.orValue\\(''\\) == \"human\" && !variables.isAdmin"}
+      - matchRegex: {path: "spec.variables[1].expression", pattern: "split\\('\\\\n'\\)\\.exists\\(g, \\(g\\.startsWith\\('/'\\) \\? g\\.substring\\(1\\) : g\\) in \\[\"admins\"\\]\\)"}
+
+  - it: "the administrator groups are the chart's adminGroups"
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    set: {adminGroups: [admins, ops]}
+    asserts:
+      - matchRegex: {path: "spec.variables[1].expression", pattern: "\\? g\\.substring\\(1\\) : g\\) in \\[\"admins\",\"ops\"\\]"}
+
+  - it: "an empty personLabel keeps only the administrator test"
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    set: {deletePolicy.personLabel: ""}
+    asserts:
+      - equal: {path: "spec.variables[2].expression", value: "!variables.isAdmin"}
+
+  - it: "a personLabel that is not key=value is refused"
+    set: {deletePolicy.personLabel: "human"}
+    asserts:
+      - failedTemplate: {}
+
+  - it: "the binding denies, in the credit namespace only"
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+    asserts:
+      - equal: {path: spec.policyName, value: trial-reaper-delete}
+      - equal: {path: spec.validationActions, value: [Deny, Audit]}
+      - equal: {path: "spec.matchResources.namespaceSelector.matchLabels[\"kubernetes.io/metadata.name\"]", value: krateo-system}
+
+  - it: "the namespace follows creditNamespace and the user follows the release namespace"
+    set: {creditNamespace: platform-gw}
+    release: {name: trial-reaper, namespace: ops}
+    asserts:
+      - equal: {path: "spec.matchResources.namespaceSelector.matchLabels[\"kubernetes.io/metadata.name\"]", value: platform-gw}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+      - matchRegex: {path: "spec.matchConditions[0].expression", pattern: "system:serviceaccount:ops:trial-reaper"}
+        documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+
+  - it: "switched off, nothing is rendered"
+    set: {deletePolicy.enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: "a configured group with a leading slash is compared without it, so '/admins' and 'admins' are one group"
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    set: {adminGroups: ["/admins", "ops"]}
+    asserts:
+      - matchRegex: {path: "spec.variables[1].expression", pattern: "\\? g\\.substring\\(1\\) : g\\) in \\[\"admins\",\"ops\"\\]"}

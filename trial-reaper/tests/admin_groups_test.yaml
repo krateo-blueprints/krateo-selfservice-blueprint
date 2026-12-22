@@ -1,0 +1,22 @@
+suite: "trial-reaper administrator groups: one rule, three places"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/reaper.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "the reaper's ADMIN_GROUPS is the configured list without a leading slash, one per line"
+    set: {adminGroups: ["/admins", "ops"]}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ADMIN_GROUPS, value: "admins\nops"}
+  - it: "the default is admins"
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ADMIN_GROUPS, value: "admins"}

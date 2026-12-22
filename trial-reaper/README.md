@@ -58,6 +58,43 @@ Tests: `helm unittest trial-reaper` (the guard, with the cluster mocked), `bash 
 `bash trial-reaper/tests/kind/onboarding.sh` (kind: a fresh install, a tenant namespace, expiry, a standard tenant, a foreign
 ConfigMap, and the selfservice-krateo chart reading the same values).
 
+## What the reaper may delete (`deletePolicy`, default on)
+
+The reaper's Role holds `get` and `delete` on every Secret of `creditNamespace`: RBAC cannot name the Secrets it removes, their names derive
+from tenant data. A taken-over reaper could therefore sign every administrator out. A `ValidatingAdmissionPolicy` (`trial-reaper-delete`, with a
+binding that denies) narrows the reaper's ServiceAccount, and only it (other callers are outside the policy), to four name forms:
+`<cluster>-llm-client-key`, `<cluster>-llm-client-key-b`, `<user>-clientconfig`, `<user>-clientconfig-stepup`. A session Secret counts only when
+`oldObject` proves it is a person's: it carries `deletePolicy.personLabel` (default `authn.krateo.io/principal=human`, written by authn) and no
+group of its `authn.krateo.io/groups` annotation is in `adminGroups`. A machine's, an administrator's, an unlabelled and any other Secret is refused
+with a message that names none. `failurePolicy: Fail`. Needs Kubernetes 1.30 or later; with an empty `personLabel` only the administrator test remains.
+Tests: `helm unittest trial-reaper` and `bash trial-reaper/tests/kind/delete-policy.sh` (the deletes are made as the reaper's ServiceAccount; with the
+binding removed the same delete goes through).
+
+**Deletion is narrowed, reading is not.** The policy limits what the reaper may DELETE. The reaper's Role still holds `get` on every Secret of
+`creditNamespace`, and an admission policy cannot prevent a read: a taken-over reaper could read every Secret there, administrators' sessions included. The scripts read
+only the uid and the username annotation of a session Secret and print nothing they read, but that is the script's discipline, not a barrier. Planned for the next
+release: the reaper stops needing a general `get`. It reads a data-less index of the sessions (uid, username, principal, groups, no credential) instead of the Secrets,
+and the gateway's client keys move to a namespace of their own with its own Role.
+
+**Both spellings of an administrator group.** authn stores a group as the identity source states it: `admins`, or with the full path `/admins` (as on OVH). The rule
+stands in one place, `templates/_helpers.tpl`, and three things use it: this policy, the re-login policy and the reaper's own administrator exemption (`ADMIN_GROUPS`,
+which the chart renders from the same helper and the script compares the same way). Each configured group of `adminGroups` and each group of the annotation is taken
+without one leading slash, so both spellings are the administrators' group: such an administrator's session is never deleted, never reaped and never refused at sign-in.
+
+**Where the person label comes from.** authn writes `authn.krateo.io/principal`, `authn.krateo.io/username-label` and the username annotation only with exact
+usernames on (`exactUsernames.enabled: true`, `AUTHN_EXACT_USERNAMES`). The session Secret and the step-up Secret are written by the same code with the same labels and
+annotations: `storage.go` (`Put`) calls `ExactIdentity` (`naming.go`) for every credential Secret it writes, and the step-up flag only changes the name
+(`StepUpSecretName`); read in authn 0.79.0 and 0.80.0. So a person's step-up carries the label and the groups annotation too. Without exact usernames the policy lets no
+session Secret be deleted: the safe direction; set `deletePolicy.personLabel` empty to keep the administrator test only.
+
+**If one delete is refused.** The teardown records the user in the ledger before it touches a session Secret. A delete the policy refuses (a session Secret without the
+person label) is reported as a warning and the Secret is left in place; the teardown goes on and deletes the namespace, and the ledger refuses the user's next sign-in. Any
+other delete error still stops the teardown before the namespace is deleted, and the next pass tries again. Known limit: `delegated-<hash>` (an agent's credential on behalf
+of a person) carries username, groups and strategy but on purpose no `principal` label, so the policy does not let the reaper delete it; it runs out with the person's token.
+
+**A session Secret written before authn labelled it** (no `principal` label) is left in place by the teardown (a warning, the rest goes on); relabel it
+or set `deletePolicy.personLabel` empty.
+
 ## Trial length, per tenant
 
 A trial's deadline is the tenant namespace's creation time plus its length in hours. The length comes from, first match wins:
