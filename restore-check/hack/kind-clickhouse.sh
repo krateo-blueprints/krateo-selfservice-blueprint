@@ -312,6 +312,9 @@ versions_list() {
 versions() { versions_list | wc -l | tr -d ' '; }
 
 step "1. the passing run, both sets"
+# CONTROL for the refused write of step 2: the same command with the writer's key (the root key here) succeeds on a path outside the set,
+# so a refusal later means the store refused, not that the command or the address was wrong. Done before the "before" listing.
+printf 'written by the writer key' | mcr pipe a/bkt/pre/control/written-by-the-writer >/dev/null 2>&1 && pass "CONTROL: the same PutObject with the writer's key works outside the set" || { fail "CONTROL: the writer's key could not write"; exit 1; }
 versions_list > "$S/versions.before" || { fail "listing incomplete (before the run)"; exit 1; }; V0=$(wc -l < "$S/versions.before" | tr -d " ")
 run_check
 check "audit: ok" "$(line audit '.result + "/" + .reason')" "ok/none"
@@ -343,7 +346,8 @@ grep -q "$RO_PASS" "$S/run.log" && fail "the secret key is in the job log" || pa
 step "2. the key is read-only"
 out=$(mc "$RO_USER" "$RO_PASS" ls a/bkt/pre/audit/ 2>&1) && pass "list works with it" || fail "list with the read-only key: $out"
 mc "$RO_USER" "$RO_PASS" rm a/bkt/pre/audit/c1/c2/metadata.json >/dev/null 2>&1 && fail "the read-only key could delete" || pass "a delete with it is refused"
-printf 'written by the read-only key' | mc "$RO_USER" "$RO_PASS" pipe a/bkt/pre/audit/c1/written-by-the-read-only-key >/dev/null 2>&1 && fail "the read-only key could write an object into the set's prefix" || pass "a PutObject with it into the set's prefix is refused"
+out=$(printf 'written by the read-only key' | mc "$RO_USER" "$RO_PASS" pipe a/bkt/pre/audit/c1/written-by-the-read-only-key 2>&1); rc=$?
+{ [ "$rc" != 0 ] && grep -qiE 'access denied|AccessDenied' <<<"$out"; } && pass "a PutObject with it into the set's prefix is refused by the store (Access Denied)" || fail "the PutObject was not answered with Access Denied (rc=$rc): $(head -c 200 <<<"$out")"
 check "and no such object exists" "$(versions_list | grep -c written-by-the-read-only-key)" 0
 mc "$RO_USER" "$RO_PASS" mb a/other >/dev/null 2>&1 && fail "the read-only key could create a bucket" || pass "a write with it is refused"
 
