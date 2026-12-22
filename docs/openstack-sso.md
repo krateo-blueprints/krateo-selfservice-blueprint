@@ -32,7 +32,7 @@ A tenant keeps the sign-in mode it was created with. `childKrateo.openstackSso.e
 - The rule cannot see whether a federation exists, so it also refuses switching on for a tenant that has no federation. The way to change the mode is a new instance, in either direction.
 - Deleting an instance is not an update and stays possible.
 - Taking the tenant off the platform's list (`openstack-sso-tenants`) while `enabled` is still `true` is refused by the render, naming the key. Delete the instance first, then edit the list.
-- `childKrateo.openstackSso.project` is not covered by the rule. The federation release writes it into the Keystone project object and the sign-in mapping on every reconcile, not only at creation. What a later change does to a tenant that already has users has not been tried. Treat it as fixed too until it has been.
+- `childKrateo.openstackSso.project` can't change while `enabled` is `true`: the API server refuses it, naming the key. The project is written into the tenant's Keystone project and the sign-in mapping at every reconcile, and a change has not been proven on a tenant that already has users (the likely result is a second project, with the users mapped to it and the first one's resources left behind). What counts is the effective project: the key, or the instance name when it is absent. So leaving the key out and setting it to the instance name are the same, in either direction. While `enabled` is `false` nothing uses the project and it can change. This is not a statement that a change is impossible, only that it is unproven; the rule can be relaxed once it has been tried.
 
 ## Who gets in, and for how long
 
