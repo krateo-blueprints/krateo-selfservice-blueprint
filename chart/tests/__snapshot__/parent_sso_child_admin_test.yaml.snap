@@ -635,8 +635,8 @@ has no password anywhere in the rendered output (every document of every templat
               cpu: "6"
               memory: 4Gi
             requests:
-              cpu: "2"
-              memory: 256Mi
+              cpu: 750m
+              memory: 3Gi
       experimental:
         deploy:
           vcluster:

@@ -4,6 +4,17 @@
   "title": "Trial reaper",
   "additionalProperties": false,
   "properties": {
+    "tenancy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "word": {
+          "type": "string",
+          "enum": ["tenant", "organization"],
+          "description": "The word this chart's texts use for the owner of a namespace: tenant (a customer's own platform) or organization (the main platform). Another word is refused."
+        }
+      }
+    },
     "global": {
       "type": "object",
       "description": "Injected by Helm and by the Composition Dynamic Controller (global.compositionName and others) at install time. Platform-owned: set by the blueprint release (chart values), never per composition. A CR that sets it is refused at admission.",
