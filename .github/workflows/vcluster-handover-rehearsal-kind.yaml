@@ -15,6 +15,11 @@ on:
       - "hack/kind-vcluster-handover-rehearsal.sh"
       - ".github/workflows/vcluster-handover-rehearsal-kind.yaml"
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Run only this scenario (handover, automatic or telemetry); empty runs all"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -27,21 +32,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [handover, automatic]
+        scenario: [handover, automatic, telemetry]
     steps:
       - name: Checkout
+        if: ${{ github.event.inputs.only == '' || github.event.inputs.only == matrix.scenario }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install kind (no cluster; the script creates its own)
+        if: ${{ github.event.inputs.only == '' || github.event.inputs.only == matrix.scenario }}
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
           node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: Install Helm
+        if: ${{ github.event.inputs.only == '' || github.event.inputs.only == matrix.scenario }}
         uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:
           version: v3.19.0
 
       - name: Rehearse the roll (${{ matrix.scenario }})
+        if: ${{ github.event.inputs.only == '' || github.event.inputs.only == matrix.scenario }}
         run: bash hack/kind-vcluster-handover-rehearsal.sh "${{ matrix.scenario }}"

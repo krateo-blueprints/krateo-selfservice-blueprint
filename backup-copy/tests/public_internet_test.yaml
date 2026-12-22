@@ -1,0 +1,148 @@
+suite: backup-copy egress.publicInternet
+# One rule: 0.0.0.0/0 minus the private, carrier-grade NAT and link-local ranges, on the endpoint's port. IPv4 only, https only, no other peer.
+templates:
+  - templates/validate.yaml
+  - templates/networkpolicy.yaml
+tests:
+  - it: publicInternet renders the one rule with the default exceptions on the endpoint's port
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true}}}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: "spec.egress[2]", value: {to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]}}], ports: [{protocol: TCP, port: 443}]}}
+      - equal: {path: "spec.egress[1].to", value: [{ipBlock: {cidr: 10.0.0.0/8}}]}
+  - it: publicInternet uses the port written in the endpoint
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid:8443", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true}}}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: "spec.egress[2].ports", value: [{protocol: TCP, port: 8443}]}
+  - it: publicInternet on the source side renders there
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "https://src.example.invalid", bucket: bkt, credentialsSecretRef: {name: s}, egress: {publicInternet: true}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: "spec.egress[1].to[0].ipBlock.cidr", value: 0.0.0.0/0}
+      - equal: {path: "spec.egress[2].to", value: [{ipBlock: {cidr: 10.0.0.0/8}}]}
+  - it: exceptExtra is added after the default exceptions
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true, exceptExtra: ["203.0.113.0/24", "198.51.100.0/24"]}}}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: "spec.egress[2].to[0].ipBlock.except", value: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 203.0.113.0/24, 198.51.100.0/24]}
+  - it: publicInternet false renders no 0.0.0.0/0
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: false, cidrs: ["198.51.100.0/24"]}}}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: "spec.egress[2].to", value: [{ipBlock: {cidr: 198.51.100.0/24}}]}
+  - it: publicInternet with https endpoints is accepted
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true}}}
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+  - it: publicInternet with cidrs is refused naming the job, the side and the key
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true, cidrs: ["198.51.100.0/24"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'jobs\[rec\]\.destination\.egress: publicInternet is true and cidrs is also set'}
+  - it: publicInternet with to is refused
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true, to: [{namespaceSelector: {matchLabels: {a: b}}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'jobs\[rec\]\.destination\.egress: publicInternet is true and to is also set'}
+  - it: publicInternet with cidrs and to names both
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "https://src.example.invalid", bucket: bkt, credentialsSecretRef: {name: s}, egress: {publicInternet: true, cidrs: ["198.51.100.0/24"], to: [{namespaceSelector: {matchLabels: {a: b}}}]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["10.0.0.0/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'jobs\[rec\]\.source\.egress: publicInternet is true and cidrs and to are|cidrs and to is also set'}
+  - it: publicInternet with an http endpoint is refused
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "http://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'jobs\[rec\]\.destination\.endpoint "http://s3\.example\.invalid" is not https'}
+  - it: exceptExtra without publicInternet is refused
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["198.51.100.0/24"], exceptExtra: ["203.0.113.0/24"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'jobs\[rec\]\.destination\.egress\.exceptExtra is set without publicInternet'}
+  - it: exceptExtra with a prefix length 0 is refused
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true, exceptExtra: ["0.0.0.0/0"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'exceptExtra\[0\] has prefix length 0'}
+  - it: exceptExtra with a malformed CIDR is refused
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true, exceptExtra: ["203.0.113.0/24", "300.1.1.1/8"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'exceptExtra\[1\] has an address'}
+  - it: exceptExtra with an IPv6 CIDR is refused - publicInternet is IPv4 only
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true, exceptExtra: ["2001:db8::/32"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'exceptExtra'}
+  - it: a hand-written 0.0.0.0/0 stays refused and the error names publicInternet
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["0.0.0.0/0"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'jobs\[rec\]\.destination\.egress\.cidrs\[0\] has prefix length 0.*set egress\.publicInternet: true'}
+  - it: a hand-written 0.0.0.0/0 in to[].ipBlock stays refused and names publicInternet
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {to: [{ipBlock: {cidr: "0.0.0.0/0"}}]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress\.to\[0\]\.ipBlock\.cidr has prefix length 0.*publicInternet'}
+  - it: a hand-written ::/0 stays refused
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["::/0"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'egress\.cidrs\[0\] has prefix length 0'}
+  - it: a hand-written 0.0.0.0/00 is a prefix length 0 too
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {cidrs: ["0.0.0.0/00"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'has prefix length 0'}
+  - it: publicInternet must be a boolean
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: "yes"}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'publicInternet'}
+  - it: an unknown egress key is still refused
+    set:
+      jobs:
+        - {name: rec, schedule: "7 * * * *", layout: plain, source: {endpoint: "http://s:9000", bucket: bkt, credentialsSecretRef: {name: s}, egress: {cidrs: ["10.0.0.0/8"]}}, destination: {endpoint: "https://s3.example.invalid", bucket: bkt2, credentialsSecretRef: {name: d}, egress: {publicInternet: true, exceptions: ["203.0.113.0/24"]}}}
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'exceptions|Additional property'}
