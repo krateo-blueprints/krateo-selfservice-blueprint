@@ -4,6 +4,9 @@ templates:
   - templates/policies.yaml
 release:
   name: tenant-placement
+capabilities:
+  majorVersion: 1
+  minorVersion: 37
 tests:
   - it: says tenant by default, in both guard policies
     asserts:

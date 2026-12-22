@@ -128,7 +128,7 @@ resources in tenantRole.compositionResources (the read verbs on every compositio
 {{- if not (has $w (list "tenant" "organization")) -}}
 {{- fail (printf "tenancy.word must be \"tenant\" or \"organization\", got %q" $w) -}}
 {{- end -}}
-{{- if eq $w "organization" }true{{ end -}}
+{{- if eq $w "organization" }}true{{ end -}}
 {{- end -}}
 
 {{- /* A whole sentence in the owner's word: the first text for "tenant", the second for "organization" (tenancy.word). */ -}}
