@@ -101,6 +101,10 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    environment; the pod's bash does the HTTP, nothing is installed), one containing `@@` is `definition_unrecognised`, and only the chart's own statements (the stops and the restore)
    are sent with the key. What clickhouse-client prints on failure (it includes the query) leaves the pod with both key values replaced
    by `[hidden]`.
+4b. **A restore that succeeds does not prove intact data.** A flipped byte in a stored part restores without an error; only reading it fails
+   (`CHECKSUM_DOESNT_MATCH`). So after the restore, `CHECK TABLE <table> SETTINGS check_query_single_value_result = 1` runs on EVERY restored table
+   (it reads every part and checks it against its checksums; merges are still stopped). Anything but a result of 1, or an error, is `data_corrupt`;
+   the line and stderr name the table, never the data or the server's text. The time all checks took is logged as `check_table ... seconds=`.
 5. Counts (`ch_compare`, one function), against the table's entry of `metadata.json`: the plain count must lie between the smaller and the larger of `rows_before` and
    `rows_after` (rows can fall during a backup) (equal bounds: exact); for a table with `merges_rows` the `count() FINAL` of the restore must lie between `rows_final_before`
    and `rows_final_after`. A count the backup could not take (null, or FINAL skipped above its size limit) is **not compared**: never a pass
@@ -126,7 +130,7 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
 
 The result line is the same as for `keycloak` (`set` is `audit` or `billing`); `rpo_seconds` is the backup's age and `newest` the newest
 record. New fields: `comparison` and, when it applies, `mixed_versions`. New reasons: `download`, `chain_mismatch` (a metadata.json read from
-another directory than it names), `chain_broken` (the seal chain or a row hash of the restored tables does not verify), `version_unlisted`. New fields: `oldest`, `chain_seals`. Alerts: the same `missing` and `failed` pair per enabled set.
+another directory than it names), `data_corrupt` (a restored table fails CHECK TABLE: the backup holds damaged data), `chain_broken` (the seal chain or a row hash of the restored tables does not verify), `version_unlisted`. New fields: `oldest`, `chain_seals`. Alerts: the same `missing` and `failed` pair per enabled set.
 
 **The daily light check (`probe`).** A CronJob `restore-check-probe` (`probe.schedule`, default 04:40 UTC; `probe.enabled`, rendered only when a
 ClickHouse set is on) runs `restore-check.sh probe`: with the same read-only key it only finds the newest complete backup of each set (the

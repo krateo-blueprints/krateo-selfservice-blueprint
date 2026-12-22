@@ -77,6 +77,10 @@ case "$cmd" in
         [ -z "${READ_HANG:-}" ] || exit 124
         [ -z "${NO_BACKUP:-}" ] || exit 0
         printf '%s\n' "$META_LINE" ;;
+      *"CHECK TABLE"*)
+        [ -z "${CHECK_HANG:-}" ] || exit 124
+        [ -z "${CHECK_ERR:-}" ] || { echo "Code: 40. DB::Exception: Checksum doesn't match: SECRETPARTDETAIL (CHECKSUM_DOESNT_MATCH)" >&2; exit 1; }
+        echo "${CHECK_RESULT:-1}" ;;
       *"/metadata/"*".sql"*)
         if [ -n "${DEF_MISSING_IN:-}" ] && [[ "$sql" == *"$DEF_MISSING_IN"* ]]; then echo "Code: 499. DB::Exception: Failed to get object info: No response body.. HTTP response code: 404" >&2; exit 1; fi
         [ -z "${DEF_ERR:-}" ] || { echo "Code: 243. DB::Exception: Access denied" >&2; exit 1; }
@@ -393,6 +397,17 @@ check "a read that hits its limit is timeout" "$(J '.reason')" timeout
 run audit RESTORE_HANG=1
 check "a restore that hits its limit is timeout" "$(J '.reason')" timeout
 check "and the pod is still deleted" "$(grep -c 'delete pods' "$work/calls")" 1
+run audit
+contains "every restored table is checked (CHECK TABLE) and the time is logged" "$(sqlall)" "CHECK TABLE"
+contains "the check line is in the log" "$(cat "$work/stderr")" "check_table tables="
+run audit CHECK_RESULT=0
+check "CONTROL: a restored table that fails CHECK TABLE (result 0) is data_corrupt" "$(J '.result + "/" + .reason')" "failed/data_corrupt"
+contains "and stderr names the table" "$(cat "$work/stderr")" "restored table"
+run audit CHECK_ERR=1
+check "CONTROL: CHECK TABLE that errors (checksum mismatch) is data_corrupt" "$(J '.reason')" data_corrupt
+lacks "and the server's text (part names) is not in the output" "$(cat "$work/stderr")$(cat "$work/out")" "SECRETPARTDETAIL"
+run audit CHECK_HANG=1
+check "a CHECK TABLE that hits its limit is timeout" "$(J '.reason')" timeout
 run audit NEVER_READY=1
 check "a pod that never becomes Ready is timeout" "$(J '.reason')" timeout
 run audit META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN" | jq -c '.path = "bkt/pre/audit/c9/b2/metadata.json"')"

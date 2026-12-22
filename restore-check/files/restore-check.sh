@@ -7,7 +7,7 @@
 #
 # What it prints: on STDOUT, ONE JSON object per set per run, closed-set values only, no free text (the Alerts read it):
 #   {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok|failed","reason":"none|download|restore|count_mismatch|
-#    chain_mismatch|chain_broken|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
+#    chain_mismatch|chain_broken|data_corrupt|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
 #    "rpo_seconds":N,"run_id":".."}
 # A field that is not known is OMITTED (never 0 or -1): no rto_seconds when the copy never became Ready, no rpo_seconds and no newest
 # when the RPO could not be read, no backup_id when the locked copy's inventory could not be read. Everything else (progress, diagnostics, the
@@ -629,6 +629,19 @@ run_set_clickhouse() { # <set>
     if [ "$s" != 0 ]; then fail_set "$set" restore "RESTORE failed: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
   done < <(jq -r '.tables[]' <<<"$cfg")
   RTO=$(( $(now) - t0 ))
+
+  # 4b. A successful RESTORE does not prove intact data: one flipped byte in a stored part restores without an error and only reading it
+  #     fails (CHECKSUM_DOESNT_MATCH). CHECK TABLE reads every part of the restored table and checks it against its checksums. Result 1 = intact.
+  #     A failure names the TABLE only; neither the data nor the server's text (it can hold part names and values) goes to the log.
+  CHECK_SECONDS=0
+  for table in "${tables[@]}"; do
+    c0=$(now)
+    n=$(printf 'CHECK TABLE %s SETTINGS check_query_single_value_result = 1;\n' "$table" | ch_sql "$rs" 2>/dev/null); s=$?
+    CHECK_SECONDS=$(( CHECK_SECONDS + $(now) - c0 ))
+    if [ "$s" = 124 ]; then fail_set "$set" timeout "CHECK TABLE of $table took more than ${rs}s"; return 1; fi
+    if [ "$s" != 0 ] || [ "$n" != 1 ]; then fail_set "$set" data_corrupt "the restored table $table does not pass CHECK TABLE: the backup holds damaged data"; return 1; fi
+  done
+  log "restore-check: $set check_table tables=${#tables[@]} seconds=$CHECK_SECONDS"
 
   # 5. The counts against metadata.json (ch_compare). Merges are still stopped.
   line=""
