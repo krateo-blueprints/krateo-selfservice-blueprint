@@ -1072,6 +1072,8 @@ has no password anywhere in the rendered output (every document of every templat
         toHost:
           pods:
             useSecretsForSATokens: true
+      telemetry:
+        enabled: false
   27: |
     apiVersion: v1
     data:

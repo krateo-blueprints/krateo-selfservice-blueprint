@@ -40,6 +40,13 @@ logShipper:
 # Platform-owned: a SelfserviceKrateo CR that sets vcluster (or nameOverride, or global) is
 # refused at admission (x-kubernetes-validations in values.schema.json).
 vcluster:
+  # No usage reporting to the vendor. The syncer's telemetry is ON by default (vcluster chart `telemetry.enabled: true`): about 30 s after
+  # start and then every 5 min it posts events to the vendor's analytics endpoint (analytics.loft.rocks) with the instance id, versions, a
+  # summary of which settings are set (no free-form values) and, on an error, the kind of the error. The platform's data stays in the EU
+  # and nobody chose to send anything, so it is off for every child. The syncer reads it at start, so a child created before this key
+  # restarts its control plane once when the profile reaches it (the Vcluster spec, hence the chart config, changes).
+  telemetry:
+    enabled: false
   # controlPlane: keep vcluster 0.37 defaults (k8s distro, kine on SQLite, a single
   # StatefulSet). Bound the control-plane pod so tenants are quota-bounded.
   controlPlane:
