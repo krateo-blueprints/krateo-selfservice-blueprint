@@ -30,9 +30,9 @@ pods()  { jq -c "$pods_filter" "$here/fixtures/$1.json"; }
 vc()    { jq -c "$vcluster_filter" "$here/fixtures/$1.json"; }
 
 # vcluster stage: the vcluster Helm release name, the value vcluster stamps as managed-by
-check "vcluster: release-name label wins over metadata.name" "$(vc vcluster-one)" '{"name":"acme"}'
-check "vcluster: falls back to metadata.name"               "$(vc vcluster-no-release-label)" '{"name":"acme"}'
-check "vcluster: none found gives an empty name"            "$(vc vcluster-none)" '{"name":""}'
+check "vcluster: release-name label wins over metadata.name; no annotation or timestamp gives null expected and empty createdAt" "$(vc vcluster-one)" '{"name":"acme","createdAt":"","expected":null}'
+check "vcluster: falls back to metadata.name"               "$(vc vcluster-no-release-label)" '{"name":"acme","createdAt":"","expected":null}'
+check "vcluster: none found gives an empty name"            "$(vc vcluster-none)" '{"name":"","createdAt":"","expected":null}'
 
 # childPods stage
 check "all three Ready -> ready" \
@@ -98,7 +98,7 @@ check "expr: every projected value validates against the declared schema ($n sam
 fleet() { jq -c "$fleet_filter" "$here/fixtures/$1.json"; }
 fj()    { fleet "$1" | jq -c "$2"; }
 check "fleet: no pods gives empty images, no compositions, zero counts" "$(fleet fleet-none)" \
-  '{"images":[],"byComposition":[],"platform":{"total":0,"ready":0,"notReady":0,"notReadyPods":[],"versions":{}}}'
+  '{"images":[],"presentApps":[],"byComposition":[],"platform":{"total":0,"ready":0,"notReady":0,"notReadyPods":[],"versions":{}}}'
 check "fleet: counts exclude pods without managed-by, terminating, Succeeded and Failed pods (15 in, 11 counted)" \
   "$(fj fleet-mixed .platform | jq -c '[.total,.ready,.notReady]')" '[11,6,5]'
 check "fleet: not-Ready pods are grouped by inner namespace and app name, sorted, with the reason (multi-container pods use the container's waiting reason)" \
@@ -185,4 +185,155 @@ check "childAccess expr: an object is projected" "$(caexpr "{\"childAccess\":$(c
 check "childAccess expr: null (no credential yet) -> no output, never a false value" "$(caexpr '{"childAccess":null}')" '<no output>'
 check "childAccess expr: the stage failed (only its errorKey) -> no output" "$(caexpr '{"childAccessError":{"message":"forbidden"}}')" '<no output>'
 check "childAccess expr: .api missing -> no output" "$(caexpr '{}')" '<no output>'
+
+# ---- the expected parts (the Vcluster's annotation) and the cause (childCause) -----------------------------------------------------
+check "vcluster: the annotation gives the expected parts and the creation time" "$(vc vcluster-expected-portal)" \
+  '{"name":"acme","createdAt":"2026-12-22T08:00:00Z","expected":["frontend","authn","snowplow"]}'
+check "vcluster: the annotation '-' means none are expected" "$(vc vcluster-expected-none | jq -c .expected)" '[]'
+check "vcluster: a list of two is a list of two" "$(vc vcluster-expected-two | jq -c .expected)" '["authn","snowplow"]'
+check "fleet: presentApps are the app names of the live pods, sorted" "$(fj fleet-mixed .presentApps | jq -c 'index("frontend") != null and index("authn") != null and index("snowplow") != null')" 'true'
+
+cause_filter=$(stage_filter childCause)
+[ -n "$cause_filter" ] && [ "$cause_filter" != null ] || { echo "FAIL: no childCause stage filter rendered"; exit 1; }
+# one ConfigMap as vcluster's syncer leaves it on the host: the translated object plus its object-name/object-namespace annotations
+cmap() { # data-json [object-name] [object-namespace]
+  jq -nc --argjson d "$1" --arg n "${2-installer-cause}" --arg ns "${3-krateo-system}" '{metadata:{name:"installer-cause-x-acme",annotations:{"vcluster.loft.sh/object-name":$n,"vcluster.loft.sh/object-namespace":$ns}},data:$d}'
+}
+cause_in() { jq -nc --argjson i "$1" '{childCause:{items:$i}}'; }
+cause() { cause_in "[$(cmap "$@")]" | jq -c "$cause_filter"; }
+now_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+old_iso=$(date -u -r $(( $(date +%s) - 900 )) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '-15 min' +%Y-%m-%dT%H:%M:%SZ)
+dns_msg='chart could not be read: failed to resolve reference ghcr.io/krateo-platformops/charts/installer:0.3.957: dial tcp: lookup ghcr.io on 10.96.0.10:53: server misbehaving'
+good=$(jq -nc --arg m "$dns_msg" --arg t "$now_iso" '{state:"notReady",source:"CompositionDefinition/installer",reason:"Unavailable",message:$m,observedAt:$t}')
+check "cause: the reporter's ConfigMap gives state, source, reason, message and time, the message intact" "$(cause "$good")" "$(jq -nc --arg m "$dns_msg" --arg t "$now_iso" '{state:"notReady",source:"CompositionDefinition/installer",reason:"Unavailable",message:$m,observedAt:$t}')"
+check "cause: a ConfigMap with another object name is not the reporter's" "$(cause "$good" some-other)" 'null'
+check "cause: a ConfigMap from another inner namespace is not the reporter's" "$(cause "$good" installer-cause kube-system)" 'null'
+check "cause: no ConfigMap at all -> null" "$(cause_in '[]' | jq -c "$cause_filter")" 'null'
+check "cause: the stage absent from the input -> null" "$(echo '{}' | jq -c "$cause_filter")" 'null'
+check "cause: a ConfigMap the reporter has not written yet (no data) -> null" "$(jq -nc '{childCause:{items:[{metadata:{annotations:{"vcluster.loft.sh/object-name":"installer-cause","vcluster.loft.sh/object-namespace":"krateo-system"}}}]}}' | jq -c "$cause_filter")" 'null'
+check "cause: a state it does not know is reported as unknown, never as ok" "$(cause '{"state":"fine","message":"x"}' | jq -c .state)" '"unknown"'
+check "cause: a time that is not an RFC3339 UTC time is dropped" "$(cause '{"state":"notReady","message":"x","observedAt":"yesterday"}' | jq -c .observedAt)" '""'
+
+# Safety of what reaches a tenant's status. Every planted secret must be gone; the useful words must stay.
+leaks=0
+safe_check() { # description, raw message, a string that must NOT survive, a string that must survive
+  local out; out=$(cause "$(jq -nc --arg m "$2" '{state:"notReady",source:"s",reason:"r",message:$m,observedAt:"2026-12-22T08:00:00Z"}')" | jq -r .message)
+  if printf '%s' "$out" | grep -qF -- "$3"; then echo "FAIL $1: the secret survived: $out"; fail=1
+  elif [ -n "${4-}" ] && ! printf '%s' "$out" | grep -qF -- "$4"; then echo "FAIL $1: the useful text was lost: $out"; fail=1
+  else echo "ok   $1"; fi
+}
+safe_check "cause safe: user:password in a registry address" "failed to fetch oci://deploy:s3cr3tPassw0rd@ghcr.io/org/chart: 401 unauthorized" "s3cr3tPassw0rd" "401 unauthorized"
+safe_check "cause safe: a user without a password in an address" "pull https://tokenvalue123456@registry.example.test/v2/ failed" "tokenvalue123456" "registry.example.test"
+safe_check "cause safe: a token in a URL query" "GET https://reg.example.test/v2/token?service=reg&access_token=abcDEF123456xyz&scope=pull denied" "abcDEF123456xyz" "denied"
+safe_check "cause safe: an api_key in a URL query" "GET https://x.example.test/a?api_key=SuperSecretKey99 failed" "SuperSecretKey99" "failed"
+safe_check "cause safe: Bearer token" "Authorization: Bearer abc.def-ghi_jkl123456789 rejected" "abc.def-ghi_jkl123456789" "rejected"
+safe_check "cause safe: Basic credentials" "sent Basic dXNlcjpwYXNzd29yZDEyMw== to registry" "dXNlcjpwYXNzd29yZDEyMw" "to registry"
+# Secret-shaped values are built at run time from pieces, so that no complete token stands in the source (secret scanners read it).
+jh="ey""Jhbgc"; jp="ey""Jzd"; jwt="${jh}iOiJSUzI1NiJ9.${jp}WIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlMTIz"
+safe_check "cause safe: a JWT" "token $jwt was refused" "${jp}WIiOiIxMjM0NTY3ODkwIn0" "was refused"
+gh="gh""p_"; ghtok="${gh}abcdefghijklmnopqrstuvwxyz0123456789"
+safe_check "cause safe: a GitHub token" "pull with $ghtok failed" "${gh}abcdefghijkl" "failed"
+safe_check "cause safe: password=value" "login failed password=hunter2hunter2 for user" "hunter2hunter2" "login failed"
+safe_check "cause safe: a long hex string" "digest 0123456789abcdef0123456789abcdef0123456789abcdef not found" "0123456789abcdef0123456789abcdef" "not found"
+safe_check "cause safe: a long opaque token" "cannot use credential AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCd+ rejected" "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCd" "rejected"
+safe_check "cause safe: an escaped ampersand (JSON text) before a token" 'GET /x?a=1\u0026token=secretvalue12345 failed' "secretvalue12345" "failed"
+safe_check "cause safe: a path with a long name stays readable" "chart oci://ghcr.io/krateo-platformops/charts/otel-collector-tailsampling could not be read" "XXXXXX-never" "otel-collector-tailsampling"
+check "cause safe: the real DNS message passes unchanged (the words an administrator needs)" "$(cause "$good" | jq -r .message)" "$dns_msg"
+check "cause safe: control characters and line breaks become spaces, plain text only" \
+  "$(cause "$(jq -nc '{state:"notReady",message:"line one\nline\ttwo\u0000\u001b[31mred\u007f end"}')" | jq -c .message)" '"line one line two [31mred end"'
+long=$(printf 'word %.0s' $(seq 1 400))
+check "cause safe: a very long text is cut at 500 characters and says so" "$(cause "$(jq -nc --arg m "$long" '{state:"notReady",message:$m}')" | jq -r '.message | [length, (.[-3:])] | @csv')" '503,"..."'
+check "cause safe: a very long reason and source are cut at 80" "$(cause "$(jq -nc --arg r "$(printf 'ab %.0s' $(seq 1 100))" '{state:"notReady",reason:$r,source:$r,message:"m"}')" | jq -c '[(.reason|length),(.source|length)]')" '[83,83]'
+# planted control: with the user-info mask cut out of the filter, the secret in an address MUST survive, so the test above can fail.
+planted_c="${cause_filter/'| gsub("://[^/\\s@]+@"; "://***@")'/}"
+[ "$planted_c" != "$cause_filter" ] || { echo "FAIL planted control: the user-info mask text was not found in the childCause filter"; fail=1; }
+check "planted: without the user-info mask the password in an address IS shown (control: the mask test can fail)" \
+  "$(cause_in "[$(cmap "$(jq -nc '{state:"notReady",message:"oci://u:s3cr3tPassw0rd@ghcr.io/x"}')")]" | jq -c "$planted_c" | jq -r .message | grep -c s3cr3tPassw0rd || true)" '1'
+planted_t="${cause_filter/'| gsub("[0-9a-fA-F]{32,}"; "***")'/}"
+[ "$planted_t" != "$cause_filter" ] || { echo "FAIL planted control: the hex mask text was not found"; fail=1; }
+check "planted: without the long-hex mask a digest-like secret IS shown" \
+  "$(cause_in "[$(cmap "$(jq -nc '{state:"notReady",message:"k 0123456789abcdef0123456789abcdef0123"}')")]" | jq -c "$planted_t" | jq -r .message | grep -c 0123456789abcdef0123456789abcdef || true)" '1'
+
+# health expression with the cause. The expression is the file the installer entry carries (component-entry.sh compares them).
+hexpr() { # api-json -> compact output
+  local out; out=$(jq -nc --argjson a "$1" '{status:{health:null}, api:$a}' | jq -c "$expr"); printf '%s' "${out:-<no output>}"
+}
+hapi() { # vcluster-fixture pods-fixture cause-json
+  jq -nc --argjson v "$(vc "$1")" --argjson p "$(pods "$2")" --argjson c "${3-null}" '{vcluster:$v, childPods:$p} + (if $c == null then {} else {childCause:$c} end)'
+}
+hmsg() { jq -r '.message' ; }
+check "health: a fresh cause is appended, with the hint for a name that does not resolve" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(cause "$good")")" | hmsg)" \
+  "child portal not ready: frontend has no pod yet, authn has no pod yet, snowplow has no pod yet. Cause: CompositionDefinition/installer is Unavailable: $dns_msg. Hint: check tenant-isolation nodeResolverCIDRs and outgoing port 443."
+check "health: the hint never replaces the message (both present)" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(cause "$good")")" | hmsg | grep -c "server misbehaving.*Hint: check")" '1'
+for m in "no such host" "dial tcp 1.2.3.4:443: i/o timeout"; do
+  check "health: the hint also for '$m'" \
+    "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(cause "$(jq -nc --arg m "x: $m" --arg t "$now_iso" '{state:"notReady",source:"s",reason:"r",message:$m,observedAt:$t}')")")" | hmsg | grep -c 'Hint: check tenant-isolation nodeResolverCIDRs')" '1'
+done
+check "health: no hint for a cause that is not about the network" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(cause "$(jq -nc --arg t "$now_iso" '{state:"notReady",source:"s",reason:"r",message:"401 unauthorized",observedAt:$t}')")")" | hmsg | grep -c Hint || true)" '0'
+stale=$(jq -nc --arg m "$dns_msg" --arg t "$old_iso" '{state:"notReady",source:"CompositionDefinition/installer",reason:"Unavailable",message:$m,observedAt:$t}')
+check "health: a cause older than 5 minutes is shown as last known, with the time it was read" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(cause "$stale")")" | hmsg | grep -c "Last known cause (read $old_iso, not refreshed since): CompositionDefinition/installer is Unavailable")" '1'
+check "health: a cause without a usable time is last known too, never current" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(cause "$(jq -nc --arg m x '{state:"notReady",source:"s",reason:"r",message:$m,observedAt:"bad"}')")")" | hmsg | grep -c "Last known cause (read at an unknown time")" '1'
+check "health: the reporter says ok -> no cause text, the pods message only" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(cause "$(jq -nc --arg t "$now_iso" '{state:"ok",message:"",observedAt:$t}')")")" | hmsg)" \
+  "child portal not ready: frontend has no pod yet, authn has no pod yet, snowplow has no pod yet"
+check "health: the reporter says unknown (installer not created yet) -> its message, labelled Installer" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(cause "$(jq -nc --arg t "$now_iso" '{state:"unknown",source:"CompositionDefinition/installer",reason:"NotCreated",message:"the child installer CompositionDefinition does not exist yet",observedAt:$t}')")")" | hmsg | grep -c "Installer: the child installer CompositionDefinition does not exist yet")" '1'
+check "health: no reporter output at all -> the same message as before plus since when the child was created" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none)" | hmsg)" \
+  "child portal not ready: frontend has no pod yet, authn has no pod yet, snowplow has no pod yet (child created 2026-12-22T08:00:00Z; no cause reported)"
+check "health: pods exist but one is not Ready, no reporter output -> exactly the old message, no 'child created'" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-snowplow-notready)" | hmsg)" "child portal not ready: snowplow is not Ready"
+check "health: no reporter output and no creation time -> exactly the old message" \
+  "$(hexpr "$(hapi vcluster-one pods-none)" | hmsg)" "child portal not ready: frontend has no pod yet, authn has no pod yet, snowplow has no pod yet"
+check "health: the cause stage failed (only its errorKey) -> as if no cause was reported" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none | jq -c '. + {childCauseError:{message:"forbidden"}}')" | hmsg)" \
+  "child portal not ready: frontend has no pod yet, authn has no pod yet, snowplow has no pod yet (child created 2026-12-22T08:00:00Z; no cause reported)"
+check "health: all parts Ready -> {} whatever the cause says (the cause never decides readiness)" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-all-ready "$(cause "$good")")")" '{}'
+check "health: a forged cause cannot make a not-ready child ready" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(cause "$(jq -nc --arg t "$now_iso" '{state:"ok",message:"all fine",observedAt:$t}')")")" | jq -c .ready)" 'false'
+check "health: the message is capped at 1000 characters" \
+  "$(hexpr "$(hapi vcluster-expected-portal pods-none "$(jq -nc --arg m "$(printf 'w%.0s' $(seq 1 450))" --arg t "$now_iso" '{state:"notReady",source:"s",reason:"r",message:$m,observedAt:$t}')")" | jq -r '.message | length <= 1000')" 'true'
+check "health: a child with no portal feature (expected '-') and no pods is not held back" \
+  "$(hexpr "$(hapi vcluster-expected-none pods-none)")" '{}'
+check "health: two expected parts, no pods -> only authn and snowplow are named, frontend is not expected" \
+  "$(hexpr "$(hapi vcluster-expected-two pods-none)" | hmsg)" "child portal not ready: authn has no pod yet, snowplow has no pod yet"
+
+# childPlatform expression with the expected parts
+pexpr() { local out; out=$(jq -nc --argjson a "$1" '{api:$a}' | jq -c "$(cat "$here/fleet-platform-expression.jq")"); printf '%s' "${out:-<no output>}"; }
+papi() { jq -nc --argjson v "$(vc "$1")" --argjson f "$(fleet "$2")" '{vcluster:$v, childFleet:$f}'; }
+check "platform: a child with no pods at all is not healthy: three expected parts missing, installing true" \
+  "$(pexpr "$(papi vcluster-expected-portal fleet-none)" | jq -c '[.total,.ready,.notReady,.installing,([.notReadyPods[]|.name]|sort)]')" '[3,0,3,true,["authn","frontend","snowplow"]]'
+check "platform: a missing part is listed with the reason NoPod, in the platform namespace" \
+  "$(pexpr "$(papi vcluster-expected-portal fleet-none)" | jq -c '.notReadyPods[0]')" '{"namespace":"krateo-system","name":"frontend","count":1,"reason":"NoPod"}'
+check "platform: all expected parts have pods -> counts unchanged, installing false" \
+  "$(pexpr "$(papi vcluster-expected-portal fleet-mixed)" | jq -c '[.total,.ready,.notReady,.installing]')" '[11,6,5,false]'
+check "platform: no portal feature, no pods -> nothing missing, installing false" \
+  "$(pexpr "$(papi vcluster-expected-none fleet-none)" | jq -c '[.total,.notReady,.installing]')" '[0,0,false]'
+check "platform: no annotation (a Vcluster rendered before it existed) -> the three default parts are expected" \
+  "$(pexpr "$(papi vcluster-one fleet-none)" | jq -c '[.total,.notReady,.installing]')" '[3,3,true]'
+check "platform: the vcluster not found yet -> no output (never a false zero)" "$(pexpr "$(papi vcluster-none fleet-none)")" '<no output>'
+check "platform: one part missing among live pods -> counted once" \
+  "$(pexpr "$(jq -nc --argjson v "$(vc vcluster-expected-portal)" --argjson f "$(fleet fleet-mixed | jq -c '.presentApps -= ["authn"]')" '{vcluster:$v, childFleet:$f}')" | jq -c '[.total,.notReady,.installing]')" '[12,6,true]'
+check "platform: notReadyPods stays capped at 50 with missing parts added" \
+  "$(pexpr "$(jq -nc --argjson v "$(vc vcluster-expected-portal)" --argjson f "$(echo "$many_bad" | jq -c "$fleet_filter")" '{vcluster:$v, childFleet:$f}')" | jq -c '.notReadyPods | length')" '50'
+# Mutations of the health expression: each changed expression MUST give a different answer on the case that guards it, or that case is blind.
+mut() { # description, text to replace, replacement, api-json, a grep that the ORIGINAL output satisfies and the mutant must not
+  local m="${expr/"$2"/"$3"}"
+  [ "$m" != "$expr" ] || { echo "FAIL mutation '$1': the text to mutate was not found in the health expression"; fail=1; return; }
+  local orig mut_out
+  orig=$(jq -nc --argjson a "$4" '{status:{health:null}, api:$a}' | jq -c "$expr" | jq -r .message)
+  mut_out=$(jq -nc --argjson a "$4" '{status:{health:null}, api:$a}' | jq -c "$m" | jq -r '.message // "<no output>"')
+  if printf '%s' "$orig" | grep -q -- "$5" && ! printf '%s' "$mut_out" | grep -q -- "$5"; then echo "ok   mutation: $1"
+  else echo "FAIL mutation '$1': original=[$orig] mutant=[$mut_out]"; fail=1; fi
+}
+mut "the 5 minute staleness limit removed: a stale cause is shown as current" '> 300' '> 300000000' "$(hapi vcluster-expected-portal pods-none "$(cause "$stale")")" 'Last known cause'
+mut "the hint dropped" 'server misbehaving|no such host|i/o timeout' 'never-matches-anything' "$(hapi vcluster-expected-portal pods-none "$(cause "$good")")" 'Hint: check tenant-isolation nodeResolverCIDRs'
+mut "the default expected parts removed: an unannotated Vcluster expects nothing" '["frontend", "authn", "snowplow"]' '[]' "$(hapi vcluster-one pods-none)" 'frontend has no pod yet'
+
 exit $fail

@@ -50,6 +50,7 @@ ocirepo=oci://ghcr.io/krateo-platformops/charts
 ns=krateo-system
 tenant=tenant-ci
 img_busybox=public.ecr.aws/docker/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+img_tools=docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 img_nginx=public.ecr.aws/docker/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
@@ -68,6 +69,31 @@ diag() {
   K -n "$tenant" get pods --show-labels 2>&1 || true
   echo '---- vcluster syncer logs'; K -n "$tenant" logs statefulset/ci-child --tail=80 2>&1 || true
   K -n "$tenant" get pods,events 2>&1 | tail -60 || true
+  cause_diag
+}
+# The four states of the cause path, printed when a run fails: (1) does the reporter run in the child and what does it see, (2) what is
+# in the child's ConfigMap, (3) did the ConfigMap arrive on the host, under which name and labels, (4) what the RESTAction stage reads.
+cause_diag() {
+  echo; echo "######## cause path"
+  local rp; rp="$(K -n "$tenant" get pods -o name 2>/dev/null | grep installer-cause | head -1)"; rp="${rp#pod/}"
+  echo "---- (1) reporter pod on the host: ${rp:-NONE}"
+  if [ -n "$rp" ]; then
+    K -n "$tenant" get pod "$rp" -o wide 2>&1 || true
+    K -n "$tenant" logs "$rp" --tail=40 2>&1 || true
+    echo "---- (1) what the reporter sees inside the child (kubectl run in the reporter's own pod, its own ServiceAccount)"
+    K -n "$tenant" exec "$rp" -- kubectl -n krateo-system get compositiondefinitions.core.krateo.io installer -o jsonpath='{.status.conditions}' 2>&1 || true; echo
+    K -n "$tenant" exec "$rp" -- kubectl -n krateo-system get installers.composition.krateo.io 2>&1 || true
+    echo "---- (2) the child's ConfigMap installer-cause"
+    K -n "$tenant" exec "$rp" -- kubectl -n krateo-system get configmap installer-cause -o yaml 2>&1 || true
+  fi
+  echo "---- (3) ConfigMaps on the host in $tenant, with labels and the syncer's annotations"
+  K -n "$tenant" get configmaps -o json 2>&1 | jq -c '.items[] | {name: .metadata.name, labels: .metadata.labels, ann: (.metadata.annotations // {} | with_entries(select(.key | startswith("vcluster")))), keys: ((.data // {}) | keys)}' 2>&1 | head -40 || true
+  echo "---- (4) what the RESTAction stage childCause reads and returns"
+  if declare -F stages >/dev/null 2>&1; then stages 2>&1 | jq -c '{vcluster, childCause, childCauseError, errors: (to_entries | map(select(.key | test("Error$"))) | from_entries)}' 2>&1 || true; fi
+  K -n "$ns" get restaction selfservice-status -o json 2>&1 | jq -c '[.spec.api[] | {name, path: (.path // "" | .[0:140])}]' 2>&1 || true
+  K -n "$tenant" get cm,deploy,po -o name 2>&1 | head -0 || true
+  echo "---- composition status.health"
+  K -n "$tenant" get "${crd_kind:-childreadinessfixtures}.composition.krateo.io" ci -o json 2>&1 | jq -c '.status.health' 2>&1 || true
 }
 cleanup() {
   rc=$?
@@ -162,6 +188,8 @@ kind: Vcluster
 metadata:
   name: {{ .Values.instanceName }}
   namespace: {{ .Release.Namespace }}
+  annotations:
+    selfservice.krateo.io/expected-parts: "frontend,authn,snowplow"
   labels:
     # as the real chart does: pins the vcluster Helm release name, so synced pods are managed-by=<instanceName>
     krateo.io/release-name: {{ .Values.instanceName }}
@@ -206,6 +234,101 @@ spec:
                       periodSeconds: 2
                       failureThreshold: 1
           {{- end }}
+          ---
+          {{- include "fixture.standin" . | nindent 10 }}
+          ---
+          {{- include "selfservice-krateo.installerCause" (list "krateo-system" "${img_tools}") | nindent 10 }}
+EOF
+# The REAL reporter of why the child's platform has not come up (chart/templates/_installer-cause.tpl, copied, not retyped), included in the
+# Vcluster's init manifests exactly as chart/templates/vcluster.yaml does.
+cp "$here/../chart/templates/_installer-cause.tpl" "$fx/templates/_installer-cause.tpl"
+# Stand-in for what the child's own core-provider would publish (only the kinds and the Ready conditions the reporter reads; the real
+# CompositionDefinition of a child with a wrong resolver cannot be made in kind): two CRDs, their two objects, and a small driver that
+# sets their Ready condition. While /tmp/fixed is absent the installer CompositionDefinition says what a child with a wrong resolver says,
+# with two PLANTED credentials in it (a password in a registry address, a token in a URL) that no status may ever carry.
+cat > "$fx/templates/_standin.tpl" <<EOF
+{{- define "fixture.standin" -}}
+apiVersion: v1
+kind: Namespace
+metadata: {name: krateo-system}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: compositiondefinitions.core.krateo.io}
+spec:
+  group: core.krateo.io
+  scope: Namespaced
+  names: {kind: CompositionDefinition, plural: compositiondefinitions, singular: compositiondefinition}
+  versions:
+    - {name: v1alpha1, served: true, storage: true, subresources: {status: {}}, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: installers.composition.krateo.io}
+spec:
+  group: composition.krateo.io
+  scope: Namespaced
+  names: {kind: Installer, plural: installers, singular: installer}
+  versions:
+    - {name: v0-3-0, served: true, storage: true, subresources: {status: {}}, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: cause-standin, namespace: krateo-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: cause-standin, namespace: krateo-system}
+rules:
+  - apiGroups: ["core.krateo.io"]
+    resources: ["compositiondefinitions", "compositiondefinitions/status"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: ["composition.krateo.io"]
+    resources: ["installers", "installers/status"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: cause-standin, namespace: krateo-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cause-standin}
+subjects: [{kind: ServiceAccount, name: cause-standin, namespace: krateo-system}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cause-standin, namespace: krateo-system}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: cause-standin}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: cause-standin}}
+    spec:
+      serviceAccountName: cause-standin
+      containers:
+        - name: driver
+          image: ${img_tools}
+          resources: {requests: {cpu: 5m, memory: 24Mi}}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -u
+              # The driver holds no right on CustomResourceDefinitions: it simply retries creating the two objects until the kinds are served.
+              until kubectl -n krateo-system create -f - <<<'{"apiVersion":"core.krateo.io/v1alpha1","kind":"CompositionDefinition","metadata":{"name":"installer"}}' >/dev/null 2>&1 \\
+                 || kubectl -n krateo-system get compositiondefinitions.core.krateo.io installer >/dev/null 2>&1; do sleep 2; done
+              until kubectl -n krateo-system create -f - <<<'{"apiVersion":"composition.krateo.io/v0-3-0","kind":"Installer","metadata":{"name":"installer"}}' >/dev/null 2>&1 \\
+                 || kubectl -n krateo-system get installers.composition.krateo.io installer >/dev/null 2>&1; do sleep 2; done
+              while true; do
+                t=\$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                if [ -f /tmp/fixed ]; then st=True; reason=Available; msg=""
+                else st=False; reason=Unavailable
+                  msg='chart could not be read: failed to resolve reference oci://deploy:s3cr3tPassw0rd@ghcr.io/org/installer:0.3.957: Get "https://ghcr.io/v2/token?service=ghcr.io&access_token=PLANTEDTOKEN123456": dial tcp: lookup ghcr.io on 10.96.0.10:53: server misbehaving'
+                fi
+                p=\$(jq -nc --arg s "\$st" --arg r "\$reason" --arg m "\$msg" --arg t "\$t" '{status:{conditions:[{type:"Ready",status:\$s,reason:\$r,message:\$m,lastTransitionTime:\$t}]}}')
+                kubectl -n krateo-system patch compositiondefinitions.core.krateo.io installer --subresource=status --type merge -p "\$p" >/dev/null 2>&1
+                kubectl -n krateo-system patch installers.composition.krateo.io installer --subresource=status --type merge -p '{"status":{"conditions":[{"type":"Ready","status":"True","reason":"Available","lastTransitionTime":"2026-12-22T00:00:00Z"}]}}' >/dev/null 2>&1
+                sleep 3
+              done
+{{- end -}}
 EOF
 cat > "$fx/templates/httproute.yaml" <<'EOF'
 apiVersion: gateway.networking.k8s.io/v1
@@ -426,6 +549,18 @@ check "3. the Vcluster CR carries krateo.io/composition-id = the composition's u
 state_none() { stages | jq -e --arg vc "$vc" '.vcluster.name == $vc and .childPods.ready == false and (.childPods.components | to_entries | all(.value == "Missing"))' >/dev/null; }
 poll "4a. not ready: vcluster found, no child pod yet (all three Missing)" 300 state_none
 stages | jq -c '{vcluster, childPods}'
+# 4a'. A child whose platform is not installed yet must not look healthy: no pod at all means the three expected parts count as not ready
+# and the field says it is installing. One snapshot of the stages is judged by snowplow's gojq and by jq 1.7 (they must agree).
+plat_expr="$(cat "$here/tests/fleet-platform-expression.jq")"
+installing_now() {
+  local s; s="$(stages)"
+  [ "$(jq -r '(.childFleet.presentApps // []) | length' <<<"$s")" = 0 ] || return 1
+  jq -nc --argjson a "$s" '{api: $a}' > "$work/installing.json"
+  local mine theirs; mine="$(sp_jq "$plat_expr" "$work/installing.json")"; theirs="$(local_jq "$plat_expr" "$work/installing.json")"
+  [ "$mine" = "$theirs" ] || { echo "snowplow: $mine"; echo "jq:       $theirs"; return 1; }
+  jq -e '.total == 3 and .ready == 0 and .notReady == 3 and .installing == true and ([.notReadyPods[].name] | sort) == ["authn","frontend","snowplow"]' <<<"$mine" >/dev/null || { echo "$mine"; return 1; }
+}
+poll "4a. no pod at all: childPlatform is installing with the three expected parts not ready (gojq == jq)" 300 installing_now
 portal_one_route() { [ "$(stages | jq -r '.portal.items | length')" = 1 ]; }
 poll "4a. the portal stage is intact (one HTTPRoute of this composition appears)" 300 portal_one_route
 check "4a. the portal stage is intact (one HTTPRoute of this composition)" "$(stages | jq -r '.portal.items | length')" 1
@@ -433,7 +568,7 @@ check "4a. the portal stage is intact (one HTTPRoute of this composition)" "$(st
 # ---------------------------------------------------------------------------------------------------------------
 log "3. the vcluster syncs the stand-in pods with the labels the stage selects on"
 host_pods() { K -n "$tenant" get pods -l "vcluster.loft.sh/managed-by=$vc" -o json; }
-three_pods() { host_pods | jq -e '[.items[] | .metadata.labels["app.kubernetes.io/name"] | select(. != null)] | sort == ["authn","frontend","snowplow"]' >/dev/null || { K -n "$tenant" get pods --show-labels; return 1; }; }
+three_pods() { host_pods | jq -e '[.items[] | .metadata.labels["app.kubernetes.io/name"] | select(. == "frontend" or . == "authn" or . == "snowplow")] | sort == ["authn","frontend","snowplow"]' >/dev/null || { K -n "$tenant" get pods --show-labels; return 1; }; }
 poll "3. three pods labelled vcluster.loft.sh/managed-by=$vc and app.kubernetes.io/name appear on the host (the vcluster DNS pod carries managed-by only, and is not counted)" 300 three_pods
 host_pods | jq -c '[.items[] | {n: .metadata.labels["app.kubernetes.io/name"], phase: .status.phase, ready: ([.status.conditions[]? | select(.type == "Ready") | .status] | first)}]'
 # positive counterpart of the managed-by selector: a different release name selects nothing
@@ -461,8 +596,19 @@ child | jq -c .
 log "4. the composition's status.health follows (Creating while the child is not Ready)"
 comp() { K -n "$tenant" get "$crd_kind.composition.krateo.io" ci -o json; }
 ready_cond() { comp | jq -r '[.status.conditions[]? | select(.type == "Ready")] | first | "\(.status)/\(.reason)/\(.message // "")"'; }
-health_creating() { ready_cond | grep -q '^False/Creating/child portal not ready: frontend is not Ready, authn is not Ready, snowplow is not Ready$'; }
+# The child's installer cannot read its chart (the stand-in CompositionDefinition says what a wrong resolver says, with two planted
+# credentials in it): within minutes the composition's own status carries the real message, masked, with the hint, and no credential.
+health_creating() { ready_cond | grep -q '^False/Creating/child portal not ready: frontend is not Ready, authn is not Ready, snowplow is not Ready'; }
 poll "4b. composition Ready=False/Creating naming all three pods" 600 health_creating
+health_msg() { comp | jq -r '.status.health.message // ""'; }
+has_cause() { health_msg | grep -q 'Cause: CompositionDefinition/installer is Unavailable: chart could not be read: .*lookup ghcr.io on 10.96.0.10:53: server misbehaving. Hint: check tenant-isolation nodeResolverCIDRs and outgoing port 443.$'; }
+poll "4b. status.health carries the installer's real message (reason, the lookup text) and the hint, written in the child and read through the synced ConfigMap" 900 has_cause
+health_msg
+check "4b. no planted credential reached the status (password in an address)" "$(comp | jq -r '.status | tostring | contains("s3cr3tPassw0rd")')" false
+check "4b. no planted credential reached the status (token in a URL)" "$(comp | jq -r '.status | tostring | contains("PLANTEDTOKEN123456")')" false
+check "4b. the registry address is still readable, the user-info is masked" "$(health_msg | grep -c 'oci://\*\*\*@ghcr.io/org/installer')" 1
+check "4b. the synced ConfigMap exists on the host, copied by vcluster's force-sync" \
+  "$(K -n "$tenant" get configmaps -l "vcluster.loft.sh/managed-by=$vc" -o json | jq -r '[.items[] | select(.metadata.annotations["vcluster.loft.sh/object-name"] == "installer-cause" and .metadata.annotations["vcluster.loft.sh/object-namespace"] == "krateo-system")] | length')" 1
 ready_cond
 
 mk_ready()   { K -n "$tenant" exec "$1" -- touch /tmp/ready; }
@@ -508,13 +654,28 @@ mk_unready "$(pod_of snowplow)"
 one_down() { live_equal && child_is '.ready == false and .components.snowplow == "NotReady" and .components.frontend == "Ready" and .components.authn == "Ready" and .message == "child portal not ready: snowplow is not Ready"'; }
 poll_ready "4d. not ready again: only snowplow NotReady, ready:false (no latch); snowplow == jq" one_down
 child | jq -c .
-snow_creating() { ready_cond | grep -q '^False/Creating/child portal not ready: snowplow is not Ready$'; }
+# the installer is still broken in this phase, so the pods message is followed by its cause (checked in 4b and 7)
+snow_creating() { ready_cond | grep -q '^False/Creating/child portal not ready: snowplow is not Ready\(\.\|$\)'; }
 poll "4d. composition goes Ready=False/Creating naming snowplow" 600 snow_creating
 ready_cond
 
 mk_ready "$(pod_of snowplow)"
 poll_ready "4e. ready again after recovery; snowplow == jq" all_ready
 poll "4e. composition is Ready=True again, status.health {}" 600 health_clear
+
+# ---------------------------------------------------------------------------------------------------------------
+log "7. the cause follows the child: shown while a part is not Ready and the installer is broken, gone by itself after the correction"
+mk_unready "$(pod_of frontend)"
+cause_shown() { health_msg | grep -q '^child portal not ready: frontend is not Ready. Cause: CompositionDefinition/installer is Unavailable: .*Hint: check tenant-isolation nodeResolverCIDRs'; }
+poll "7a. frontend NotReady and the installer still broken: the cause is in status.health again" 600 cause_shown
+# the correction: the stand-in's condition becomes True. Nothing else is touched: the reporter must notice by itself.
+K -n "$tenant" exec "$(pod_of cause-standin)" -- touch /tmp/fixed
+cause_gone() { [ "$(health_msg)" = "child portal not ready: frontend is not Ready" ]; }
+poll "7b. after the correction the cause is gone from status.health by itself (state ok), the pod part remains" 900 cause_gone
+health_msg
+mk_ready "$(pod_of frontend)"
+poll "7c. composition is Ready=True again, status.health {}" 600 health_clear
+check "7c. planted control: the cause text is not in a healthy status" "$(comp | jq -r '.status | tostring | contains("misbehaving")')" false
 
 # ---------------------------------------------------------------------------------------------------------------
 log "2. the generated grants are namespaced Roles in the composition's namespace"

@@ -26,15 +26,32 @@ statusDataTemplate:
   expression: '${ .api.portal.items[0].metadata.annotations["krateo.io/assistant-reason"] // "" }'
 - forPath: health
   expression: |-
-    ${ if ((.api.childPods | type) == "object")
-         and ((.api.childPods.ready | type) == "boolean")
-         and ((.api.vcluster.name // "") != "")
-    then (if .api.childPods.ready
-          then {}
-          else {ready: false, reason: "Creating", message: .api.childPods.message}
-          end)
-    else empty
-    end }
+    ${ (.api.vcluster.expected // ["frontend", "authn", "snowplow"]) as $exp
+      | if ((.api.childPods | type) == "object")
+           and ((.api.childPods.components | type) == "object")
+           and ((.api.vcluster.name // "") != "")
+        then ([ $exp[] as $n | { name: $n, state: (.api.childPods.components[$n] // "Missing") } | select(.state != "Ready") ]) as $bad
+             | if ($bad | length) == 0
+               then {}
+               else ("child portal not ready: "
+                     + ($bad | map(.name + (if .state == "Missing" then " has no pod yet" else " is not Ready" end)) | join(", "))) as $base
+                    | (.api.childCause // null) as $c
+                    | (if ($c | type) == "object" and (($c.message // "") != "") and ($c.state == "notReady" or $c.state == "unknown")
+                       then ((try ((now - ($c.observedAt | fromdateiso8601)) > 300) catch true) as $old
+                             | (if $c.state == "notReady"
+                                then (if $old then ". Last known cause (read " + (if ($c.observedAt // "") == "" then "at an unknown time" else $c.observedAt end) + ", not refreshed since): "
+                                      else ". Cause: " end) + (if ($c.source // "") != "" then $c.source + " is " else "" end) + ($c.reason // "not Ready") + ": " + $c.message
+                                else ". Installer: " + $c.message end)
+                             + (if ($c.message | test("lookup .* server misbehaving|no such host|i/o timeout"; "i"))
+                                then ". Hint: check tenant-isolation nodeResolverCIDRs and outgoing port 443."
+                                else "" end))
+                       elif ($c | type) == "object" and $c.state == "ok" then ""
+                       elif (($bad | any(.state == "Missing")) and ((.api.vcluster.createdAt // "") != "")) then " (child created " + .api.vcluster.createdAt + "; no cause reported)"
+                       else "" end) as $why
+                    | { ready: false, reason: "Creating", message: (($base + $why) | .[:1000]) }
+               end
+        else empty
+        end }
   schema:
     properties:
       message:
@@ -73,9 +90,21 @@ statusDataTemplate:
     maxItems: 64
     type: array
 - forPath: childPlatform
-  expression: '${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.platform else empty end }'
+  expression: |-
+    ${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object")
+      then (.api.vcluster.expected // ["frontend", "authn", "snowplow"]) as $exp
+           | ((.api.childFleet.presentApps // []) as $have | [ $exp[] | select(. as $n | ($have | index($n)) == null) ]) as $miss
+           | .api.childFleet.platform
+           | .total += ($miss | length)
+           | .notReady += ($miss | length)
+           | .notReadyPods = ((.notReadyPods + ($miss | map({ namespace: "krateo-system", name: ., count: 1, reason: "NoPod" }))) | .[:50])
+           | .installing = (($miss | length) > 0)
+      else empty
+      end }
   schema:
     properties:
+      installing:
+        type: boolean
       notReady:
         type: integer
       notReadyPods:
