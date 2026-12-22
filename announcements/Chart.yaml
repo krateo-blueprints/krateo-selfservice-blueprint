@@ -19,7 +19,8 @@ annotations:
   # userAccessFilter on the RESTAction's read (snowplow 1.12.x), as child-platform-status uses it.
   krateo.io/requires-snowplow: ">= 1.12.92"
   # The admin page uses Flex, PageHeader, Button, Table and Form, a Table row action and a Form whose submit writes through a
-  # target built from the caller's namespace pick (rest `target` is in the frontend CRDs from 1.8.214).
-  krateo.io/requires-frontend: ">= 1.8.214"
-  krateo.io/requires-frontend-crd: ">= 1.8.214"
-  krateo.io/requires-frontend-reason: "silently pruned CR field: the Table/Form rest action `target` is new in the 1.8.214 CRDs, so below it the API server drops it and the Withdraw row action has no object to delete"
+  # target built from the caller's namespace pick (rest `target` is in the frontend CRDs from 1.8.214),
+  # and the Form's `optionLabels` for the Scope and Severity choices (in the published frontend-crds chart from 1.8.218; 1.8.216 has it, 1.8.217 does not).
+  krateo.io/requires-frontend: ">= 1.8.218"
+  krateo.io/requires-frontend-crd: ">= 1.8.218"
+  krateo.io/requires-frontend-reason: "silently pruned CR field: the Form `optionLabels` (the Scope and Severity choice labels) is in the published CRDs from 1.8.218, so below it the API server drops it and the choices show their raw values (platform, tenant, info); the rest action `target` (1.8.214) is also needed, or the Withdraw row action has no object to delete"
