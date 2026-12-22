@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# The official core-provider `crdcheck` over every chart of this repository that core-provider installs as a CompositionDefinition.
+#
+# Which charts. The ones that carry a compositiondefinition.yaml in their own directory: the same rule release-oci uses to tell a blueprint
+# from an operator (today chart/, selfservice-krateo). The list is read from the repository, not written here; an empty list fails.
+#
+# How. Each chart is packaged with a real version (CHART_VERSION replaced, as the release does), then
+#   docker run --rm -v WORK:/w:ro IMAGE crdcheck --chart /w/<chart>.tgz --definition /w/<name>.definition.yaml --output json
+# Exit 0 = the CRD would be accepted, 1 = it would be refused, 2 = usage error (chart unreadable, no values.schema.json). Anything but 0 fails here:
+# a missing or unreadable chart is never valid.
+#
+# Planted controls, which must FAIL, so the step cannot go blind:
+#   1. backup-copy packaged with jobs.maxItems removed from its values.schema.json: its CEL rules are unbounded and the CRD is refused (exit 1);
+#   2. a chart path that does not exist: exit 2, which must fail too.
+# What this does not replace: hack/crdgen-live.sh (CR admission cases against a real kube-apiserver) and hack/crdgen-cost-live.sh (the same CRDs
+# offered to the real API server of Kubernetes 1.36 and 1.37, whose estimators may differ from the one vendored in the image).
+#
+# Env: CRDCHECK_IMAGE (default: hack/crdgen/crdcheck.image), CRDCHECK_DOCKER (the docker command, default docker; the self-test stubs it).
+# Needs docker, helm, python3. Prints no credentials.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+IMAGE="${CRDCHECK_IMAGE:-$(grep -v '^[[:space:]]*#' "$ROOT/hack/crdgen/crdcheck.image" | head -1 | tr -d '[:space:]')}"
+DOCKER="${CRDCHECK_DOCKER:-docker}"
+VERSION_STAMP="${CRDCHECK_CHART_VERSION:-0.0.0}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+die() { echo "FAIL  $*" >&2; exit 1; }
+[ -n "$IMAGE" ] || die "no crdcheck image"
+
+# check TGZ [DEFINITION]: runs crdcheck, prints its output, returns its exit code.
+check() {
+  local args=(crdcheck --chart "/w/$1" --output json)
+  [ -z "${2:-}" ] || args+=(--definition "/w/$2")
+  "$DOCKER" run --rm -v "$WORK:/w:ro" "$IMAGE" "${args[@]}"
+}
+# pack NAME DIR [SCHEMA]: package DIR with a real version (and SCHEMA as its values.schema.json when given) into $WORK/NAME.tgz.
+pack() {
+  local name="$1" src="$2" schema="${3:-}" d="$WORK/src-$1"
+  rm -rf "$d"; mkdir -p "$d"; cp -R "$src" "$d/$name"
+  [ -z "$schema" ] || cp "$schema" "$d/$name/values.schema.json"
+  sed "s/CHART_VERSION/$VERSION_STAMP/g" "$src/Chart.yaml" > "$d/$name/Chart.yaml"
+  helm package "$d/$name" --destination "$WORK" >/dev/null
+  # helm names the file <chart name>-<version>.tgz; give it a stable name
+  mv "$WORK/$(sed -n 's/^name:[[:space:]]*//p' "$d/$name/Chart.yaml" | head -1 | tr -d "\"'")-$VERSION_STAMP.tgz" "$WORK/$name.tgz"
+}
+
+list=()
+for d in "$ROOT"/*/; do d="${d%/}"; [ -f "$d/Chart.yaml" ] && [ -f "$d/compositiondefinition.yaml" ] && list+=("$(basename "$d")"); done
+[ "${#list[@]}" -gt 0 ] || die "no chart carries a compositiondefinition.yaml: the check would be vacuous"
+echo "image: $IMAGE"
+echo "charts installed as a CompositionDefinition: ${list[*]}"
+
+fail=0
+for c in "${list[@]}"; do
+  pack "$c" "$ROOT/$c"
+  sed "s/CHART_VERSION/$VERSION_STAMP/g" "$ROOT/$c/compositiondefinition.yaml" > "$WORK/$c.definition.yaml"
+  set +e; out="$(check "$c.tgz" "$c.definition.yaml" 2>&1)"; rc=$?; set -e
+  case "$rc" in
+    0) echo "ok    $c";;
+    1) echo "FAIL  $c: the CRD would be refused"; echo "$out" | sed 's/^/      /'; fail=$((fail + 1));;
+    *) echo "FAIL  $c: crdcheck exited $rc (usage or input error), which is not valid"; echo "$out" | sed 's/^/      /'; fail=$((fail + 1));;
+  esac
+done
+
+if [ "${CRDCHECK_NO_CONTROL:-}" != 1 ]; then
+  echo "== planted control 1: backup-copy without jobs.maxItems (must exit 1)"
+  python3 -I - "$ROOT/backup-copy/values.schema.json" "$WORK/planted-schema.json" <<'P'
+import json, sys
+s = json.load(open(sys.argv[1]))
+n = 0
+def walk(x, key=None):
+    global n
+    if isinstance(x, dict):
+        if key == "jobs" and "maxItems" in x:
+            del x["maxItems"]; n += 1
+        for k, v in x.items(): walk(v, k)
+    elif isinstance(x, list):
+        for v in x: walk(v)
+walk(s)
+if not n:
+    sys.exit("backup-copy's schema has no jobs.maxItems: the control would prove nothing")
+json.dump(s, open(sys.argv[2], "w"))
+P
+  pack planted "$ROOT/backup-copy" "$WORK/planted-schema.json"
+  set +e; out="$(check planted.tgz 2>&1)"; rc=$?; set -e
+  [ "$rc" -eq 1 ] || { echo "$out"; die "planted control exited $rc, not 1: the check cannot see an unbounded CEL rule"; }
+  echo "planted control refused (exit 1)"
+  echo "== planted control 2: a chart that does not exist (must exit 2, and must count as a failure)"
+  set +e; out="$(check does-not-exist.tgz 2>&1)"; rc=$?; set -e
+  [ "$rc" -eq 2 ] || { echo "$out"; die "a missing chart exited $rc, not 2"; }
+  echo "missing chart: exit 2, not valid"
+fi
+
+[ "$fail" -eq 0 ] || die "$fail chart(s) would generate a CRD that is refused"
+echo "PASS  every CompositionDefinition chart's CRD would be accepted"
