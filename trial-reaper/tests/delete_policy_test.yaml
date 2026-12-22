@@ -30,7 +30,8 @@ tests:
       - matchRegex: {path: "spec.validations[1].expression", pattern: "oldAnn\\[\\?'authn.krateo.io/claim'\\]\\.orValue\\(''\\) != ''"}
       - matchRegex: {path: "spec.validations[1].expression", pattern: "newAnn\\[\\?'authn.krateo.io/credential-stripped-at'\\]\\.orValue\\(''\\) != ''"}
       - matchRegex: {path: "spec.validations[1].expression", pattern: "variables.newAnn.all\\(k, k == 'authn.krateo.io/credential-stripped-at' \\|\\| \\(k in variables.oldAnn && variables.oldAnn\\[k\\] == variables.newAnn\\[k\\]\\)\\)"}
-      - matchRegex: {path: "spec.validations[1].expression", pattern: "variables.oldAnn.all\\(k, k == 'authn.krateo.io/credential-stripped-at' \\|\\| k in variables.newAnn\\)"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "variables.oldAnn.all\\(k, k == 'authn.krateo.io/credential-stripped-at' \\|\\| k == 'kubectl.kubernetes.io/last-applied-configuration' \\|\\| k in variables.newAnn\\)"}
+      - matchRegex: {path: "spec.validations[1].expression", pattern: "!\\('kubectl.kubernetes.io/last-applied-configuration' in variables.newAnn\\)"}
       - matchRegex: {path: "spec.validations[1].expression", pattern: "variables.newLab == variables.oldLab"}
       - matchRegex: {path: "spec.validations[1].expression", pattern: "!\\('client-certificate-data' in variables.newData\\) && !\\('client-key-data' in variables.newData\\)"}
       - matchRegex: {path: "spec.validations[1].expression", pattern: "variables.newData.all\\(k, k in variables.oldData && variables.oldData\\[k\\] == variables.newData\\[k\\]\\)"}

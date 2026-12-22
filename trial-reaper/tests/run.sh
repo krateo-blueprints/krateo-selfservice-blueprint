@@ -444,11 +444,34 @@ rm -rf "$WORK/mutd"
 echo "# 20b the reaper asks for a Secret's metadata only, never its content"
 state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
 teardown tenant-john; rc=$?
-check "the teardown reads the session Secret as metadata and never as -o json/yaml or .data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata}$" "$FAKE_LOG" && ! grep -Eq "^get secret .* -o (json|yaml|jsonpath=.*\.data)" "$FAKE_LOG"'
-mutant_td "s|-o 'jsonpath={.metadata}'|-o json|" && {
+check "the teardown asks for six named fields of the session Secret, never the whole metadata, never json/yaml/.data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata.uid}.*{.metadata.labels.authn.krateo.io/username-label}$" "$FAKE_LOG" && ! grep -Eq "^get secret .* -o (json|yaml|jsonpath=.*\.data|jsonpath=\{\.metadata\}|jsonpath=\{\.metadata\.annotations\})" "$FAKE_LOG"'
+mutant_td "s|-o \"\$JP\" > \"\$TMPD/s.tsv\"|-o json > \"\$TMPD/s.tsv\"|" && {
   state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
   check "mutation: a teardown that asks for the whole Secret is stopped by the fake (caught)" '[ $rc != 0 ] && grep -q "asked for a Secret.s content" "$WORK/out"'; }
+mutant_td "s|-o \"\$JP\" > \"\$TMPD/s.tsv\"|-o 'jsonpath={.metadata}' > \"\$TMPD/s.tsv\"|" && {
+  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+  HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
+  check "mutation: a teardown that asks for the whole metadata (last-applied-configuration with it) is stopped by the fake (caught)" '[ $rc != 0 ] && grep -q "asked for a Secret.s content" "$WORK/out"'; }
+rm -rf "$WORK/mutd"
+
+echo "# 22 a Secret made with kubectl apply carries its whole old contents in last-applied-configuration: the strip removes that too, and nothing is printed"
+plant(){ python3 - "$FAKE_STATE" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+st["claims"]["krateo-system/john-clientconfig"]["metadata"]["annotations"]["kubectl.kubernetes.io/last-applied-configuration"] = '{"data":{"client-key-data":"PLANTED-SECRET-VALUE"}}'
+json.dump(st, open(sys.argv[1], "w"))
+PY
+}
+state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+plant
+check "before: the planted value is in the Secret" 'grep -q PLANTED-SECRET-VALUE "$FAKE_STATE"'
+teardown tenant-john; rc=$?
+check "after: the planted value is nowhere in the Secret, the log or the output, and the Secret is stripped" '[ $rc = 0 ] && stripped john-clientconfig && ! grep -q PLANTED "$FAKE_STATE" "$FAKE_LOG" "$WORK/out"'
+mutant_td "s|\"kubectl.kubernetes.io/last-applied-configuration\": None|\"x\": None|" && {
+  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'; plant
+  HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
+  check "mutation: a strip that leaves last-applied-configuration behind keeps the old contents (caught)" 'grep -q PLANTED-SECRET-VALUE "$FAKE_STATE"'; }
 rm -rf "$WORK/mutd"
 
 echo "# $pass passed, $fail failed"

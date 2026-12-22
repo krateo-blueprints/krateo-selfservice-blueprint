@@ -77,6 +77,13 @@ no certificate and no key in the new object, every other key of `data`, the labe
 marker, and a claim in the old object. A Secret without a claim (or, with exact usernames, without the username annotation) is kept whole with a warning: authn keeps
 such a Secret too, since without the certificate nobody could prove whose it is. The step-up Secret holds no claim and is deleted as before.
 
+**What the reaper reads of a Secret.** The Role's right to `get` a Secret would allow reading its contents; the script does not. It asks for six named
+fields only (uid, resourceVersion, the `authn.krateo.io/username` and `/claim` annotations, the `credential-stripped-at` marker and the `username-label` label),
+never the whole of `.metadata`, never `-o json` or `yaml`, and prints none of them. The reason is `kubectl.kubernetes.io/last-applied-configuration`: a Secret
+ever made with `kubectl apply` carries the complete object, data included, in that annotation. The strip therefore removes that annotation too, and the policy
+requires it to be gone; otherwise the emptied Secret would still carry its old contents. The test kubectl keeps no Secret content, fails a call that asks for more
+than those fields, and a planted Secret with that annotation is shown to hold the planted value before and not after, nor in the log.
+
 **Who does what when a person comes back, or leaves for good.**
 - *Trial ends:* the reaper strips the session Secret and records the user in `trial-ledger`. The re-login policy refuses the person's sign-in while the entry exists.
 - *An administrator approves the return:* remove the user's entry from `trial-ledger`. The same identity (same strategy, issuer and subject) signs in, authn finds its

@@ -135,20 +135,23 @@ for n in (u + "-clientconfig", legacy and legacy + "-clientconfig", u + "-client
         seen.append(n)
 print("\n".join(seen))
 PY
+  JP='jsonpath={.metadata.uid}{"\t"}{.metadata.resourceVersion}{"\t"}{.metadata.annotations.authn\.krateo\.io/username}{"\t"}{.metadata.annotations.authn\.krateo\.io/claim}{"\t"}{.metadata.annotations.authn\.krateo\.io/credential-stripped-at}{"\t"}{.metadata.labels.authn\.krateo\.io/username-label}'
   while read -r cand; do
     [ -n "$cand" ] || continue
-    # Only the Secret's metadata is asked for (uid, annotations, labels): the proof of ownership needs nothing else, and the reaper never needs a credential.
-    if ! "${K[@]}" get secret "$cand" -n "$CREDIT_NS" -o 'jsonpath={.metadata}' > "$TMPD/s.json" 2> "$TMPD/err"; then
+    # Only the fields the decision needs are asked for, never the whole metadata: an object that was ever made with `kubectl apply`
+    # carries the annotation kubectl.kubernetes.io/last-applied-configuration, which holds the complete object, data included. These six are
+    # uid, resourceVersion, the username and claim annotations, the stripped-at marker and the exact-usernames label. (The right to `get` a
+    # Secret would allow reading its contents; this script does not, and nothing it reads is printed.)
+    if ! "${K[@]}" get secret "$cand" -n "$CREDIT_NS" -o "$JP" > "$TMPD/s.tsv" 2> "$TMPD/err"; then
       grep -q NotFound "$TMPD/err" && continue
       echo "$T ERROR: cannot read secret ${cand}: $(cat "$TMPD/err")"; exit 1
     fi
-    verdict="$(CAND="$cand" TUSER="$TUSER" TSRC="$TSRC" TRIGGER_UID="$TRIGGER_UID" python3 - "$TMPD/s.json" <<'PY'
-import json, os, sys
-m = json.load(open(sys.argv[1]))
-owner = (m.get("annotations") or {}).get("authn.krateo.io/username", "")
+    verdict="$(CAND="$cand" TUSER="$TUSER" TSRC="$TSRC" TRIGGER_UID="$TRIGGER_UID" python3 - "$TMPD/s.tsv" <<'PY'
+import os, sys
+uid, rv, owner, claim, stripped_at, ulabel = (open(sys.argv[1]).read().split("\t") + [""] * 6)[:6]
 # The step-up Secret holds no claim: deleted. The main session Secret holds the person's name claim: stripped, never deleted.
 act = "delete" if os.environ["CAND"].endswith("-clientconfig-stepup") else "strip"
-if os.environ["TRIGGER_UID"] and m.get("uid") == os.environ["TRIGGER_UID"]:
+if os.environ["TRIGGER_UID"] and uid == os.environ["TRIGGER_UID"]:
     print(act + " trigger-uid")
 elif os.environ["TSRC"] == "annotation" and owner == os.environ["TUSER"]:
     print(act + " username")
@@ -163,21 +166,22 @@ PY
                # removing the ledger entry lets the same identity back in, with a fresh credential written into this Secret.
                # The patch carries the resourceVersion read: a sign-in that rewrote the Secret meanwhile wins with a Conflict.
                # BEGIN strip-patch
-               patch="$(python3 - "$TMPD/s.json" <<'PY'
+               patch="$(python3 - "$TMPD/s.tsv" <<'PY'
 import datetime, json, sys
-md = json.load(open(sys.argv[1]))  # the Secret's metadata: the reaper never reads its data
-ann = md.get("annotations") or {}; lab = md.get("labels") or {}
+uid, rv, owner, claim, stripped_at, ulabel = (open(sys.argv[1]).read().split("\t") + [""] * 6)[:6]
 # authn's rule (credentialstrip.survivesStrip): without a claim, or (with exact usernames) without the username annotation, the
 # Secret's owner could not be proven once the certificate is gone, so it is not stripped.
-if not ann.get("authn.krateo.io/claim") or ("authn.krateo.io/username-label" in lab and not ann.get("authn.krateo.io/username")):
+if not claim or (ulabel and not owner):
     print("noclaim"); sys.exit(0)
 # The marker is cleared by the person's next sign-in, which rewrites the whole Secret: while it is there, the credential is gone.
-if "authn.krateo.io/credential-stripped-at" in ann:
+if stripped_at:
     print("done"); sys.exit(0)
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 # A session Secret holds the certificate, its key and where the cluster is: the first two go (null removes a key in a merge patch; it is
-# harmless on a Secret that lacks one).
-print(json.dumps({"metadata": {"resourceVersion": md["resourceVersion"], "annotations": {"authn.krateo.io/credential-stripped-at": now}},
+# harmless on a Secret that lacks one). So does the annotation last-applied-configuration, which holds the whole object, data included, when
+# the Secret was ever made with `kubectl apply`: left behind, the "emptied" Secret would still carry its old contents.
+print(json.dumps({"metadata": {"resourceVersion": rv, "annotations": {"authn.krateo.io/credential-stripped-at": now,
+                                                                       "kubectl.kubernetes.io/last-applied-configuration": None}},
                   "data": {"client-certificate-data": None, "client-key-data": None}}))
 PY
 )"
