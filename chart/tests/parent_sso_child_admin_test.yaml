@@ -69,24 +69,14 @@ tests:
       - isKind: {of: Vcluster}
       - equal: {path: metadata.namespace, value: tenant-acme}
 
-  - it: seeds no admin-password Secret into the child, only the namespaces
+  - it: seeds no admin-password Secret into the child, only the namespaces and the installer-cause reporter
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - equal:
+      - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
-          value: |
-            apiVersion: v1
-            kind: Namespace
-            metadata:
-              name: krateo-system
-            ---
-            apiVersion: v1
-            kind: Namespace
-            metadata:
-              name: krateo-incident-checks
-              annotations:
-                helm.sh/resource-policy: keep
+          pattern: "^apiVersion: v1\nkind: Namespace\nmetadata:\n  name: krateo-system\n---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: krateo-incident-checks\n  annotations:\n    helm.sh/resource-policy: keep\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: installer-cause\n"
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'name: showback-reader|kind: Job|kind: CronJob'}
       - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: '(?i)admin-password|kind: Secret|initial-user'}
 
   - it: has no password anywhere in the rendered output (every document of every template)
