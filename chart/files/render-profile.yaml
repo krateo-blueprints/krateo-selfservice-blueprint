@@ -268,6 +268,7 @@ spec:
         repo: oci://ghcr.io/krateo-blueprints/charts
         version: 0.1.3
         watchNamespaces: krateo-system
+    otlpEndpoint: http://otel-collector-daemonset-local.krateo-system.svc:4318
     platformStatus:
       enabled: true
     releaseName: installer
@@ -354,8 +355,8 @@ spec:
             cpu: '6'
             memory: 4Gi
           requests:
-            cpu: '2'
-            memory: 256Mi
+            cpu: 750m
+            memory: 3Gi
     sync:
       fromHost:
         nodes:

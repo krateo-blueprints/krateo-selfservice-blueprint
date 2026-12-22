@@ -1,0 +1,26 @@
+suite: git-provider-token parent-only token needs no store name
+templates:
+  - templates/token.yaml
+  - templates/store.yaml
+release:
+  name: gpt
+  namespace: token-ns
+set:
+  privateKeyStore.name: gsm-store
+  privateKeyStore.remoteKey: gsm-key-placeholder
+  github.appID: "1000"
+  github.installID: "2000"
+  tokenSecretName: git-token
+  tenantStore.enabled: false
+  permissions.metadata: read
+  permissions.organization_custom_properties: admin
+tests:
+  - it: renders without tokenStoreName, with exactly the permissions named
+    template: templates/token.yaml
+    documentSelector: {path: kind, value: GithubAccessToken}
+    asserts:
+      - equal: {path: spec.permissions, value: {metadata: read, organization_custom_properties: admin}}
+  - it: renders no store, so no store name is needed
+    template: templates/store.yaml
+    asserts:
+      - hasDocuments: {count: 0}
