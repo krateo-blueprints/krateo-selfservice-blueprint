@@ -250,6 +250,7 @@ spec:
     matchLabels:
       app.kubernetes.io/instance: otel-collector-daemonset
       vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" . | quote }}
+      vcluster.loft.sh/namespace: {{ required "childKrateo.namespace is required" .Values.childKrateo.namespace | quote }}
   policyTypes:
     - Egress
   egress:
@@ -314,6 +315,7 @@ spec:
     matchLabels:
       clickhouse.com/role: clickhouse-server
       vcluster.loft.sh/managed-by: {{ $ship.cluster | quote }}
+      vcluster.loft.sh/namespace: {{ required "childKrateo.namespace is required" .Values.childKrateo.namespace | quote }}
   policyTypes:
     - Ingress
   ingress:
