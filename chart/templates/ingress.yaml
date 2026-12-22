@@ -77,7 +77,7 @@ spec:
   listeners:
     - name: https-apex
       protocol: HTTPS
-      port: 443
+      port: {{ include "selfservice-krateo.edgePort" $ }}
       hostname: {{ $base | quote }}
       tls:
         mode: Terminate
@@ -89,7 +89,7 @@ spec:
           from: Same
     - name: https-wild
       protocol: HTTPS
-      port: 443
+      port: {{ include "selfservice-krateo.edgePort" $ }}
       hostname: {{ $wild | quote }}
       tls:
         mode: Terminate

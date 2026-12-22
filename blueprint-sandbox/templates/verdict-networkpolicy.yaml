@@ -4,7 +4,7 @@ krateo.io/sandbox-role: verdict, which the run policy puts on them, and allow no
 
   sandbox-verdict-default-deny  ingress and egress, no rule: the Job serves nothing and reaches nothing by default
   sandbox-verdict-dns           the cluster DNS pods, and networkPolicy.dnsCIDRs, on port 53 (as the run namespaces)
-  sandbox-verdict-apiserver     networkPolicy.apiServerCIDRs on networkPolicy.apiServerPorts: to get the runner Job and create the result
+  sandbox-verdict-apiserver     networkPolicy.apiServerCIDRs on networkPolicy.apiServerPorts (or those ports with no address, see runner-networkpolicy.yaml): to get the runner Job and create the result
   sandbox-verdict-clickhouse    the ClickHouse pods named by verdict.clickhouse (namespaceSelector, podSelector), on verdict.clickhouse.port
 
 There is no default for the ClickHouse selectors or the port, and none for the API server's addresses: the chart refuses to render
@@ -16,7 +16,6 @@ without them, as it does for the runner's policy.
 {{- if not $ch.namespaceSelector }}{{ fail "blueprint-sandbox: runner.mode real needs verdict.clickhouse.namespaceSelector (the labels of ClickHouse's namespace): the verdict Job may reach nothing else" }}{{ end }}
 {{- if not $ch.podSelector }}{{ fail "blueprint-sandbox: runner.mode real needs verdict.clickhouse.podSelector (the labels of the ClickHouse server pods): the verdict Job may reach nothing else" }}{{ end }}
 {{- if not $ch.port }}{{ fail "blueprint-sandbox: runner.mode real needs verdict.clickhouse.port (ClickHouse's HTTP port)" }}{{ end }}
-{{- if not .Values.networkPolicy.apiServerCIDRs }}{{ fail "blueprint-sandbox: runner.mode real needs networkPolicy.apiServerCIDRs (the API server's addresses): the verdict Job cannot work without them" }}{{ end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -52,12 +51,7 @@ spec:
       krateo.io/sandbox-role: verdict
   policyTypes: [Egress]
   egress:
-    - to:
-{{- include "blueprint-sandbox.cidrPeers" .Values.networkPolicy.apiServerCIDRs | nindent 8 }}
-      ports:
-{{- range .Values.networkPolicy.apiServerPorts }}
-        - {protocol: TCP, port: {{ . }}}
-{{- end }}
+    - {{ include "blueprint-sandbox.apiServerRule" (dict "root" . "who" "the verdict Job") | nindent 6 | trim }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

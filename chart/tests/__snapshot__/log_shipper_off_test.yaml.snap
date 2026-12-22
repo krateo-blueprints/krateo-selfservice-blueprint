@@ -1070,13 +1070,31 @@ renders the tenant isolation policy as before:
             - namespaceSelector:
                 matchLabels:
                   kubernetes.io/metadata.name: krateo-system
-        - from:
-            - ipBlock:
-                cidr: 0.0.0.0/0
-                except:
-                  - 10.0.0.0/14
-                  - 10.4.0.0/20
       podSelector: {}
       policyTypes:
         - Ingress
         - Egress
+  2: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-0.0.0
+      name: dev-edge-ingress
+      namespace: tenant-acme
+    spec:
+      ingress:
+        - ports:
+            - port: 443
+              protocol: TCP
+      podSelector:
+        matchExpressions:
+          - key: vcluster.loft.sh/managed-by
+            operator: DoesNotExist
+        matchLabels:
+          gateway.networking.k8s.io/gateway-name: dev-edge
+      policyTypes:
+        - Ingress
