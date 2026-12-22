@@ -104,6 +104,10 @@ is accepted; the default `cluster-admin` does.
   guard off is rendered and its RBAC applied. So chart-inspector's render sees the live ClusterRoles without anything added, and the render
   guard works when the chart is installed as a composition. The measurement used a small probe chart with the same lookup, not this chart
   (which needs `pamHop.serviceAccount.name`, so it does not render at its defaults).
+  The rule core-provider derives for that collection lookup is read-only on ALL ClusterRoles, and nothing else: one per-composition
+  ClusterRole with `get`, `list`, `watch` on `rbac.authorization.k8s.io` `clusterroles` (no `resourceNames`; the render saw 83 roles, the
+  planted one included). That is acceptable for the break-glass composition: it can read role definitions (not Secrets) and can neither
+  bind nor change them. A NAMED lookup would instead derive the full verb set on that role, which is why the guard never uses one.
 - The grant status carries `scopeReadsSecrets` (kept equal to the scope's declaration while the grant is Requested or Approved, so the approver
   sees the current value), and the admin page shows it in the column "Reads Secrets". `status.reason` and `status.scopeReadsSecrets` are the
   CONTROLLER's: the admission policy refuses a change of either by anybody else, alone or together with an approval or a revoke, because the
