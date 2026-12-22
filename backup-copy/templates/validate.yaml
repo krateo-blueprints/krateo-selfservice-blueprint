@@ -34,13 +34,30 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-       end -}}
 {{-       $_ := set $es $def.name $d -}}
 {{-     end -}}
-{{-     range $c := (default dict $e.egress).cidrs | default list -}}
-{{-       with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "jobs[%s].%s.egress.cidrs: %q %s" $j.name $side $c .) -}}{{- end -}}
+{{-     $eg := default dict $e.egress -}}
+{{-     $hint := "If the endpoint is on the public internet and publishes no address ranges, set egress.publicInternet: true (https only: the private, carrier-grade NAT and link-local ranges stay excluded)" -}}
+{{-     range $i, $c := $eg.cidrs | default list -}}
+{{-       with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "jobs[%s].%s.egress.cidrs[%d] %s%s" $j.name $side $i . (ternary (printf ". %s" $hint) "" (contains "prefix length 0" .))) -}}{{- end -}}
 {{-     end -}}
-{{-     range $t := (default dict $e.egress).to | default list -}}
+{{-     range $i, $t := $eg.to | default list -}}
 {{-       if $t.ipBlock -}}
-{{-         with include "backup-copy.cidrProblem" ($t.ipBlock.cidr | default "") -}}{{- fail (printf "jobs[%s].%s.egress.to[].ipBlock.cidr: %q %s" $j.name $side ($t.ipBlock.cidr | default "") .) -}}{{- end -}}
+{{-         with include "backup-copy.cidrProblem" ($t.ipBlock.cidr | default "") -}}{{- fail (printf "jobs[%s].%s.egress.to[%d].ipBlock.cidr %s%s" $j.name $side $i . (ternary (printf ". %s" $hint) "" (contains "prefix length 0" .))) -}}{{- end -}}
 {{-       end -}}
+{{-     end -}}
+{{-     if $eg.publicInternet -}}
+{{-       if or $eg.cidrs $eg.to -}}
+{{-         $set := list -}}{{- if $eg.cidrs -}}{{- $set = append $set "cidrs" -}}{{- end -}}{{- if $eg.to -}}{{- $set = append $set "to" -}}{{- end -}}
+{{-         fail (printf "jobs[%s].%s.egress: publicInternet is true and %s is also set: publicInternet is the one rule 0.0.0.0/0 minus the private ranges, so it takes no other peer. Remove %s, or set publicInternet to false" $j.name $side (join " and " $set) (join " and " $set)) -}}
+{{-       end -}}
+{{-       if not (hasPrefix "https://" $e.endpoint) -}}
+{{-         fail (printf "jobs[%s].%s.endpoint %q is not https: with egress.publicInternet the pod reaches the endpoint over the internet, and the credentials would cross it in clear. Use an https endpoint" $j.name $side $e.endpoint) -}}
+{{-       end -}}
+{{-       range $i, $c := $eg.exceptExtra | default list -}}
+{{-         with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "jobs[%s].%s.egress.exceptExtra[%d] %s" $j.name $side $i .) -}}{{- end -}}
+{{-         if contains ":" $c -}}{{- fail (printf "jobs[%s].%s.egress.exceptExtra[%d] is IPv6: publicInternet is IPv4 only (0.0.0.0/0), so an exception must lie inside it" $j.name $side $i) -}}{{- end -}}
+{{-       end -}}
+{{-     else if $eg.exceptExtra -}}
+{{-       fail (printf "jobs[%s].%s.egress.exceptExtra is set without publicInternet: it adds exceptions to the publicInternet rule and has no meaning alone. Set publicInternet: true or remove exceptExtra" $j.name $side) -}}
 {{-     end -}}
 {{-     if not (include "backup-copy.peers" $e | fromYamlArray) -}}
 {{-       fail (printf "jobs[%s].%s.egress needs cidrs or to: the NetworkPolicy lets the pod reach the endpoint %s and nothing else, so it must be told where that is" $j.name $side $e.endpoint) -}}

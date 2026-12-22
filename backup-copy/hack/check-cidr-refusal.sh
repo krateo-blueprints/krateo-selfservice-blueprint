@@ -39,8 +39,29 @@ zero=(0.0.0.0/0 ::/0 1.2.3.4/0 0::0/0 0:0:0:0:0:0:0:0/0 ::0/0 0.0.0.0/00 ::/000 
 bad=(10.0.0.0 10.0.0.0/33 300.1.1.1/8 10.0.0/8 010.0.0.0/8 1::2::3/64 1:2:3:4:5:6:7:8:9/64 1:2:3:4:5:6:7/64 :::/64 ::12345/64 ::1/129 10.0.0.0/abc 10.0.0.0/ /8 ::1.2.3/64 not-a-cidr)
 good=(10.0.0.0/8 0.0.0.0/1 128.0.0.0/1 fd00::/8 ::1/128 2001:db8::/32 2001:db8:0:0:0:0:0:1/64 ::ffff:1.2.3.4/96 1:2:3:4:5:6:7::/64 ::/1)
 for where in api apito dns src dst; do
-  for c in "${zero[@]}"; do refuse "$where" "$c" "prefix length 0"; done
-  for c in "${bad[@]}"; do refuse "$where" "$c" "$c"; done
+  for c in "${zero[@]}"; do refuse "$where" "$c" "prefix length 0.*publicInternet\|prefix length 0"; done
+  for c in "${bad[@]}"; do refuse "$where" "$c" "is not a CIDR\|prefix length\|not a valid\|not a decimal"; done
   for c in "${good[@]}"; do accept "$where" "$c"; done
 done
+# egress.publicInternet: the pieces the parser decides, with the schema off (the schema refuses most of these first)
+pi_render() { # $1 = egress of the destination (a flow mapping), $2 = its endpoint
+  printf '{networkPolicy: {apiServer: {cidrs: ["10.96.0.1/32"]}}, jobs: [%s]}\n' "$(job "$ok" "$1" | sed "s#https://d.example.invalid#$2#")" > "$tmp/values.yaml"
+  # shellcheck disable=SC2069 # stderr is wanted, stdout is not
+  helm template bc "$tmp/chart" --skip-schema-validation -f "$tmp/values.yaml" 2>&1 >/dev/null
+}
+pi_expect() { # name, egress, endpoint, fragment of the error ("" = must render)
+  local out rc=0; out="$(pi_render "$2" "$3")" || rc=$?
+  if [ -z "$4" ]; then
+    if [ "$rc" = 0 ]; then echo "ok: $1"; else echo "FAIL: $1 refused: $out"; fail=1; fi
+  elif [ "$rc" != 0 ] && grep -q -- "$4" <<<"$out"; then echo "ok: $1"; else echo "FAIL: $1 (rc=$rc): $out"; fail=1; fi
+}
+pi_expect "publicInternet alone, https" '{publicInternet: true}' https://s3.example.invalid ""
+pi_expect "publicInternet with a valid exceptExtra" '{publicInternet: true, exceptExtra: ["203.0.113.0/24"]}' https://s3.example.invalid ""
+pi_expect "publicInternet with cidrs" '{publicInternet: true, cidrs: ["198.51.100.0/24"]}' https://s3.example.invalid "publicInternet is true and cidrs is also set"
+pi_expect "publicInternet with an http endpoint" '{publicInternet: true}' http://s3.example.invalid "is not https"
+pi_expect "exceptExtra alone" '{cidrs: ["198.51.100.0/24"], exceptExtra: ["203.0.113.0/24"]}' https://s3.example.invalid "set without publicInternet"
+pi_expect "exceptExtra /0" '{publicInternet: true, exceptExtra: ["0.0.0.0/0"]}' https://s3.example.invalid "exceptExtra\[0\] has prefix length 0"
+pi_expect "exceptExtra /00" '{publicInternet: true, exceptExtra: ["10.0.0.0/00"]}' https://s3.example.invalid "prefix length 0"
+pi_expect "exceptExtra IPv6" '{publicInternet: true, exceptExtra: ["2001:db8::/32"]}' https://s3.example.invalid "is IPv6"
+pi_expect "exceptExtra malformed" '{publicInternet: true, exceptExtra: ["300.1.1.1/8"]}' https://s3.example.invalid "exceptExtra\[0\] has an address"
 exit "$fail"
