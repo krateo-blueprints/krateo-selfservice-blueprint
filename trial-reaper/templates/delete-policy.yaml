@@ -7,13 +7,16 @@ administrator's session. With it a delete of the reaper's ServiceAccount is admi
   <cluster>-llm-client-key, <cluster>-llm-client-key-b       a tenant's gateway client key (these are the tenants', never an administrator's)
   <user>-clientconfig, <user>-clientconfig-stepup            a session Secret, and ONLY one that proves it is a person's in a tenant group:
                                                               the label {{ .Values.deletePolicy.personLabel | default "(none: not required)" }} (written by authn; with the empty value the label is not required)
-                                                              AND no group of the annotation authn.krateo.io/groups is a platform-admin group (adminGroups).
+                                                              AND no group of the annotation authn.krateo.io/groups is a platform-admin group (adminGroups; "admins" and "/admins" count alike).
 
 oldObject carries the Secret at DELETE. Every other caller (an administrator, a controller, authn itself) is outside the policy: it matches only
 the reaper's username through a matchCondition. Anything else the reaper deletes in the namespace is denied with the message below, which names
 no Secret. failurePolicy Fail: a policy that cannot be evaluated denies the reaper's delete, never allows it.
 */ -}}
 {{- if .Values.deletePolicy.enabled }}
+{{- /* authn writes a group as the identity source states it: "admins", or with the full path "/admins" (as on OVH, where the bindings are for /admins). Both spellings
+       are compared: each configured group is taken without a leading slash, and so is each group of the annotation (authn's own Unslash trims one leading slash too). */ -}}
+{{- $admins := list }}{{ range .Values.adminGroups }}{{ $admins = append $admins (trimPrefix "/" .) }}{{ end }}
 {{- $label := .Values.deletePolicy.personLabel | default "" }}
 {{- if and $label (not (regexMatch "^[^=]+=[^=]+$" $label)) }}{{ fail (printf "deletePolicy.personLabel must be key=value or empty, got %q" $label) }}{{- end }}
 {{- $labelKey := first (splitList "=" $label) }}
@@ -38,7 +41,7 @@ spec:
       expression: "oldObject.metadata.name"
     - name: isAdmin
       expression: |-
-        dyn(oldObject).?metadata.annotations[?'authn.krateo.io/groups'].orValue('').split('\n').exists(g, g in {{ .Values.adminGroups | toJson }})
+        dyn(oldObject).?metadata.annotations[?'authn.krateo.io/groups'].orValue('').split('\n').exists(g, (g.startsWith('/') ? g.substring(1) : g) in {{ $admins | toJson }})
     - name: isPerson
       {{- if $label }}
       expression: |-

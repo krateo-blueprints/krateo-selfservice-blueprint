@@ -396,7 +396,7 @@ rm -rf "$WORK/mutd"
 echo "# 20b the reaper asks for a Secret's metadata only, never its content"
 state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
 teardown tenant-john; rc=$?
-check "the teardown asks for two named fields of the session Secret, never the whole metadata, never json/yaml/.data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata.uid}.*username$" "$FAKE_LOG" && ! grep -Eq "^get secret .* -o (json|yaml|jsonpath=.*\\.data|jsonpath=\\{\\.metadata\\}|jsonpath=\\{\\.metadata\\.annotations\\})" "$FAKE_LOG"'
+check "the teardown asks for two named fields of the session Secret, never the whole metadata, never json/yaml/.data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata.uid}.*username}$" "$FAKE_LOG" && ! grep -Eq "^get secret .* -o (json|yaml|jsonpath=.*\\.data|jsonpath=\\{\\.metadata\\}|jsonpath=\\{\\.metadata\\.annotations\\})" "$FAKE_LOG"'
 mutant_td "s|-o 'jsonpath={.metadata.uid}[^']*'|-o json|" && {
   state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
