@@ -102,6 +102,12 @@ is accepted; the default `cluster-admin` does.
   sees the current value), and the admin page shows it in the column "Reads Secrets". `status.reason` and `status.scopeReadsSecrets` are the
   CONTROLLER's: the admission policy refuses a change of either by anybody else, alone or together with an approval or a revoke, because the
   approver decides by that column.
+- The controller's right to create and delete bindings is broad (RBAC cannot name `pam-<grant>-<uid>`); the admission policy
+  `krateo-break-glass-bindings` limits it to its own bindings, for both kinds and every namespace, and refuses a binding to any role no
+  scope names. Before it makes a binding the controller reads that policy and its binding (get on those two names): if either is missing, or
+  the binding does not Deny, it makes no binding and logs an error. Ending an access never waits for that check (teardown only deletes
+  bindings that carry the grant label). Known limit: while the policy is missing, the controller's right to DELETE any binding is not
+  narrowed; only the controller's own code limits it.
 - A scope may change kind (clusterRole to role, or back) or vanish from the values while a grant is Active. The controller finds a grant's
   bindings by label, of BOTH kinds and in every namespace, so the access still ends (reason `ScopeChanged` or `ScopeRemoved`, at once). For
   that its ClusterRole holds get, list and delete on clusterrolebindings AND rolebindings cluster-wide whatever the scopes are; only creating a

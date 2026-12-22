@@ -130,11 +130,24 @@ binding_changed() {
   echo "$d"
 }
 
+# policy_ok: the admission policy that limits this controller to its own bindings (krateo-break-glass-bindings) and its binding exist, and the
+# binding denies. The controller holds create and delete on bindings broadly and only that policy narrows it, so with the policy gone it makes
+# NO binding (an error is logged, the grant stays Approved or its binding is not renewed). Ending access never waits for it: teardown deletes only
+# bindings carrying the grant label and is never blocked by this check.
+POLICY_NAME="${POLICY_NAME:-krateo-break-glass-bindings}"
+policy_ok() {
+  local b
+  kubectl get validatingadmissionpolicies.admissionregistration.k8s.io "$POLICY_NAME" -o name >/dev/null 2>&1 || return 1
+  b=$(kubectl get validatingadmissionpolicybindings.admissionregistration.k8s.io "$POLICY_NAME" -o json 2>/dev/null) || return 1
+  jq -e --arg p "$POLICY_NAME" '.spec.policyName == $p and ((.spec.validationActions // []) | index("Deny") != null)' <<<"$b" >/dev/null 2>&1
+}
+
 # ensure_binding <grant> <uid> <scope json>: exactly the intended binding, named pam-<grant>-<uid>, its only subject the group
 # <GROUP_PREFIX><grant>:<uid>. A binding of the same grant NAME under another uid (a deleted grant's, not yet garbage collected) is
 # deleted first, so a re-created grant never inherits it and its old group is unbound before the new one is.
 ensure_binding() {
   local g="$1" uid="$2" sc="$3" kind ns rk rn live err name="pam-$1-$2" b names
+  policy_ok || { log "ERROR grant $g: the admission policy $POLICY_NAME or its binding is missing or does not deny: no binding is made"; return 1; }
   read -r kind ns rk rn <<<"$(binding_target "$sc")"
   local grp="$GROUP_PREFIX$g:$uid" want
   err=$(mktemp)

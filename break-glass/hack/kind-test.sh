@@ -373,10 +373,18 @@ expect_refused "(b) a group that does not match the labels is refused" "may bind
 expect_refused "(b) a User subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"krateo:pam:probe:u1"}]')
 expect_refused "(b) a binding whose name is not pam-<grant>-<uid> is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml other-name ClusterRole krateo-break-glass-view "$GOODSUBJ")
 expect_refused "(b) a binding without the labels is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view "$GOODSUBJ" '{}')
+# The controller also holds delete on RoleBindings in every namespace (so a moved or removed scope cannot leave an access with no end): only this
+# policy limits it there, so a foreign RoleBinding in ANOTHER namespace must be refused too, with no scope naming a Role (the default values).
+ROOT create rolebinding foreign-rb -n kube-public --clusterrole=empty-probe --group=probe-nobody >/dev/null 2>&1 && pass "(setup) a foreign RoleBinding in kube-public" || fail "could not create the foreign RoleBinding"
+expect_refused "(b) the controller cannot delete a RoleBinding in another namespace (no scope names a Role)" "may delete only a binding it made" CTRL delete rolebinding foreign-rb -n kube-public
+k -n kube-public get rolebinding foreign-rb >/dev/null 2>&1 && pass "(b) the foreign RoleBinding is still there" || fail "(b) the foreign RoleBinding is gone"
+expect_refused "(b) the controller cannot create a RoleBinding to the cluster's view either" "" CTRL create -n kube-public -f <(printf '%s\n' '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"RoleBinding","metadata":{"name":"pam-probe-u1","namespace":"kube-public","labels":{"breakglass.krateo.io/grant":"probe","breakglass.krateo.io/grant-uid":"u1"}},"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"krateo-break-glass-view"},"subjects":[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:u1"}]}')
+expect_refused "(b) a binding to the cluster's own ClusterRole view is refused (RBAC or the policy)" "" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view "$GOODSUBJ")
 # (c) nobody else is touched by the policy.
 expect_ok "(c) a non-controller identity (system:masters) creates a binding of the same unshaped kind" ROOT create clusterrolebinding unshaped-probe --clusterrole=empty-probe --user=probe-nobody
 expect_ok "(c) the same identity deletes a ClusterRoleBinding that is not pam-* and has no label" ROOT delete clusterrolebinding unshaped-probe
 expect_ok "(c) and deletes the throwaway the controller was refused" ROOT delete clusterrolebinding throwaway-probe
+expect_ok "(c) the same identity deletes the foreign RoleBinding the controller was refused" ROOT delete rolebinding foreign-rb -n kube-public
 k delete clusterrole empty-probe >/dev/null 2>&1
 
 step "9c. Admin groups are a list: both spellings of a group are accepted"
@@ -660,5 +668,20 @@ scopes_with '{name: mv, role: {namespace: default, name: bg-role}}' || fail "ins
 active_grant gx4 mv && has_rb gx4 && pass "gx4 holds a RoleBinding"
 scopes_with '' && pass "scope mv is gone again" || fail "install without mv"
 ended gx4 ScopeRemoved
+# the same proof with a scope that names a Role: the controller still cannot delete a foreign RoleBinding in another namespace
+scopes_with '{name: mv, role: {namespace: default, name: bg-role}}' || fail "install with mv as a namespace scope (policy proof)"
+ROOT create rolebinding foreign-rb2 -n kube-public --clusterrole=bg-narrow --group=probe-nobody >/dev/null 2>&1 || fail "could not create foreign-rb2"
+expect_refused "the controller cannot delete a foreign RoleBinding in another namespace (a scope names a Role)" "may delete only a binding it made" k --as="$(sa $REL_NS break-glass-controller)" -n kube-public delete rolebinding foreign-rb2
+ROOT delete rolebinding foreign-rb2 -n kube-public >/dev/null 2>&1
+# the policy's binding is deleted: the controller makes no binding (and logs it); ending access still works
+ROOT delete validatingadmissionpolicybinding krateo-break-glass-bindings >/dev/null 2>&1 && pass "(setup) the policy's binding is deleted" || fail "could not delete the policy binding"
+A create -f <(grant_yaml gx5 admin-a view 10m) >/dev/null 2>&1; waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants gx5 -o jsonpath='{.status.phase}')\" = Requested ]"
+B patch grants gx5 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1
+sleep 15
+[ "$(phase gx5)" = Approved ] && ! has_crb gx5 && pass "without the policy's binding gx5 stays Approved and gets no binding" || fail "gx5 is $(phase gx5) / binding $(has_crb gx5 && echo yes || echo no)"
+logs | grep -q "admission policy krateo-break-glass-bindings or its binding is missing" && pass "the controller says why" || fail "no log about the missing policy"
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -f "$S/mv-scope.yaml" -s templates/binding-policy.yaml | k apply -f - >/dev/null 2>&1 && pass "(restore) the policy and its binding are applied again from the chart's render" || fail "restore the policy binding"
+waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants gx5 -o jsonpath='{.status.phase}')\" = Active ]" && pass "gx5 starts once the policy is back" || fail "gx5 did not start"
+A patch grants gx5 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
 
 echo; k get grants

@@ -108,6 +108,14 @@ tests:
           content: {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [create]}
         documentIndex: 2
 
+  - it: the controller reads exactly the binding policy and its binding, so it makes no binding while they are missing
+    template: templates/rbac.yaml
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], resourceNames: [krateo-break-glass-bindings], verbs: [get]}
+        documentIndex: 2
+
   - it: with only a Role scope the right to find and delete a ClusterRoleBinding stays rendered, creating one and binding a ClusterRole do not
     template: templates/rbac.yaml
     set:

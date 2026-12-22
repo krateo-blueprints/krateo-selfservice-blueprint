@@ -14,6 +14,8 @@ kubectl() { # canned: the grant, no bindings, an absent Secret; every write is r
   echo "kubectl $*" >> "$CALLS"
   case "$*" in
     "get $G "*" -o json") cat "$T/live.json";;
+    *"get validatingadmission"*) [ "${POLICY_RC:-0}" = 0 ] || { echo 'Error from server (NotFound): not found' >&2; return 1; }
+      case "$*" in *policybindings*) echo '{"spec":{"policyName":"krateo-break-glass-bindings","validationActions":["Deny"]}}';; *) echo "policy";; esac;;
     *"get $RB -A -l "*" -o json") if [ -f "$T/rbitems.json" ]; then cat "$T/rbitems.json"; else echo '{"items":[]}'; fi;;
     *"get $CRB -l "*" -o json") [ "${LIST_RC:-0}" = 0 ] || { echo "forbidden" >&2; return "$LIST_RC"; }; if [ -f "$T/items.json" ]; then cat "$T/items.json"; else echo '{"items":[]}'; fi;;
     *"get $CRB -l "*) [ ! -f "$T/names" ] || cat "$T/names";;
@@ -237,5 +239,14 @@ nocheck "Approved: the refresh pass does not bind" "create -f -" "$CALLS"
 # a vanished role has its own reason
 rm -f "$T/binding.json"; livescope Approved - view false; ROLE_RC=1 ROLE_ERR='Error from server (NotFound): not found' run; unset ROLE_RC ROLE_ERR
 check "Approved, role missing: the reason is ScopeRoleMissing" "ScopeRoleMissing" "$CALLS"
+
+# ---- the policy that limits the controller must exist before it makes a binding
+rm -f "$T/binding.json" "$T/role.json" "$T/items.json" "$T/rbitems.json"; livescope Approved - view false; POLICY_RC=1 run; unset POLICY_RC
+nocheck "policy missing: no binding is created" "create -f -" "$CALLS"
+check "policy missing: the error is logged and the grant stays Approved" "admission policy krateo-break-glass-bindings or its binding is missing" "$OUT"
+rm -f "$T/binding.json"; mkbinding krateo-break-glass-view; setitems krateo-break-glass-view; live Active "$FUT"; POLICY_RC=1 KEEP=1 run; unset POLICY_RC
+nocheck "policy missing, Active grant: nothing is created" "create -f -" "$CALLS"
+live Revoked "$FUT"; setitems krateo-break-glass-view; POLICY_RC=1 run; unset POLICY_RC
+check "policy missing: a Revoked grant's binding is still deleted (ending access never waits)" "delete $CRB pam-g-u1" "$CALLS"
 
 echo; echo "$N checks, $FAILS failed"; [ "$FAILS" = 0 ]

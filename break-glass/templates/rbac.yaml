@@ -58,6 +58,11 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterrolebindings, rolebindings]
     verbs: [get, list, delete]
+  {{- /* The controller makes no binding while the policy that limits it (binding-policy.yaml) is missing: it reads exactly these two objects. */}}
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames: [krateo-break-glass-bindings]
+    verbs: [get]
 {{- if $cr }}
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterrolebindings]
