@@ -9,7 +9,7 @@ selfservice-krateo then copies the token into each tenant child as the Secret `g
 | Object | Purpose |
 |---|---|
 | ExternalSecret `<tokenSecretName>-app-key` | Reads the App's private key from the Google Secret Manager `ClusterSecretStore` into a Secret in this namespace. |
-| GithubAccessToken `<tokenSecretName>-generator` | The generator: App ID, installation ID, the key Secret, and the permissions `administration: write`, `metadata: read`. |
+| GithubAccessToken `<tokenSecretName>-generator` | The generator: App ID, installation ID, the key Secret, and the permissions: `administration: write`, `metadata: read` while the tenant store is on; with `tenantStore.enabled: false` exactly the ones you name (see Values). |
 | ExternalSecret `<tokenSecretName>` | Mints the token every 50 minutes (GitHub tokens last 60) into Secret `<tokenSecretName>`, key `token`. |
 | ServiceAccount, Role, RoleBinding `<tokenSecretName>-reader` | The Role grants `get` on the one Secret `<tokenSecretName>` (by `resourceNames`) and nothing else. It cannot read the private key Secret. |
 | ClusterSecretStore `<tokenStoreName>` | Kubernetes provider reading this namespace as that ServiceAccount. `conditions` allow only namespaces labelled `krateo.io/tenant=true`. |
@@ -24,7 +24,7 @@ Why not a ClusterGenerator: ESO reads a generator's private key Secret from the 
 4. Install this chart with the values below, in a namespace tenants cannot read.
 5. Set the two platform keys in `krateo-system/selfservice-platform` (see below).
 
-## Values (all required, no defaults)
+## Values (required, no defaults)
 
 | Value | Meaning |
 |---|---|
@@ -33,9 +33,20 @@ Why not a ClusterGenerator: ESO reads a generator's private key Secret from the 
 | `github.appID` | The App ID, as a **string** (`"<app-id>"`). |
 | `github.installID` | The installation ID, as a **string** (`"<installation-id>"`). |
 | `tokenSecretName` | Name of the token Secret (also the prefix of the other objects). |
-| `tokenStoreName` | Name of the ClusterSecretStore tenants read through. |
+| `tokenStoreName` | Name of the ClusterSecretStore tenants read through. Required only with `tenantStore.enabled: true`; with `false` no store is rendered and the value is not needed. |
 
-Optional: `permissions` (accepted: `administration: write`, `metadata: read` (both the default), `repository_custom_properties: write`, and `organization_custom_properties: admin` only with `tenantStore.enabled: false`), `tenantStore.enabled` (default `true`; `false` renders no store, Role or RoleBinding, for a parent-only token that is never served to tenants), `tokenRefreshInterval` (default `50m`, keep it under an hour), `privateKeyRefreshInterval` (default `1h`). The render fails, naming the value, when a required one is missing. No value is secret material.
+Optional:
+- `tenantStore.enabled` (default `true`; `false` renders no store, Role or RoleBinding, for a parent-only token that is never served to tenants).
+- `permissions` (accepted: `administration: write`, `metadata: read`, `repository_custom_properties: write`, and `organization_custom_properties: admin` only with `tenantStore.enabled: false`).
+  - **`tenantStore.enabled: true`:** the defaults `administration: write` and `metadata: read` apply, and what you set is laid over them.
+  - **`tenantStore.enabled: false`: there is no default at all.** Every permission the token holds must be named, and the render is refused,
+    naming `permissions`, when none is. For the parent-only token that defines the organization's custom properties:
+    `permissions: {metadata: read, organization_custom_properties: admin}`. **Do not write `administration: null` to drop the
+    default.** As a Composition the values pass through a custom resource whose schema types the field as a string, the API server
+    drops the null, and a default would come back; that is why there is no default to drop.
+- `tokenRefreshInterval` (default `50m`, keep it under an hour), `privateKeyRefreshInterval` (default `1h`).
+
+The render fails, naming the value, when a required one is missing. No value is secret material.
 
 ## Platform keys for selfservice-krateo
 
