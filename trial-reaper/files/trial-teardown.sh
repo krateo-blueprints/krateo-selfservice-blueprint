@@ -136,15 +136,17 @@ print("\n".join(seen))
 PY
   while read -r cand; do
     [ -n "$cand" ] || continue
-    if ! "${K[@]}" get secret "$cand" -n "$CREDIT_NS" -o json > "$TMPD/s.json" 2> "$TMPD/err"; then
+    # Only the two fields the decision needs are asked for (the uid and the username annotation), never the whole metadata: an object that
+    # was ever made with `kubectl apply` carries the annotation kubectl.kubernetes.io/last-applied-configuration, which holds the complete
+    # object, data included. (The right to `get` a Secret would allow reading its contents; this script does not, and prints nothing it reads.)
+    if ! "${K[@]}" get secret "$cand" -n "$CREDIT_NS" -o 'jsonpath={.metadata.uid}{"\t"}{.metadata.annotations.authn\.krateo\.io/username}' > "$TMPD/s.tsv" 2> "$TMPD/err"; then
       grep -q NotFound "$TMPD/err" && continue
       echo "$T ERROR: cannot read secret ${cand}: $(cat "$TMPD/err")"; exit 1
     fi
-    verdict="$(TUSER="$TUSER" TSRC="$TSRC" TRIGGER_UID="$TRIGGER_UID" python3 - "$TMPD/s.json" <<'PY'
-import json, os, sys
-m = json.load(open(sys.argv[1]))["metadata"]
-owner = (m.get("annotations") or {}).get("authn.krateo.io/username", "")
-if os.environ["TRIGGER_UID"] and m.get("uid") == os.environ["TRIGGER_UID"]:
+    verdict="$(TUSER="$TUSER" TSRC="$TSRC" TRIGGER_UID="$TRIGGER_UID" python3 - "$TMPD/s.tsv" <<'PY'
+import os, sys
+uid, owner = (open(sys.argv[1]).read().split("\t") + ["", ""])[:2]
+if os.environ["TRIGGER_UID"] and uid == os.environ["TRIGGER_UID"]:
     print("delete trigger-uid")
 elif os.environ["TSRC"] == "annotation" and owner == os.environ["TUSER"]:
     print("delete username")
@@ -153,9 +155,15 @@ else:
 PY
 )"
     case "$verdict" in
-      delete*) "${K[@]}" delete secret "$cand" -n "$CREDIT_NS" --ignore-not-found >/dev/null \
-                 || { echo "$T ERROR: cannot delete secret ${cand}"; exit 1; }
-               echo "$T   deleted ${cand} (${verdict#delete })" ;;
+      delete*) if "${K[@]}" delete secret "$cand" -n "$CREDIT_NS" --ignore-not-found >/dev/null 2> "$TMPD/err"; then
+                 echo "$T   deleted ${cand} (${verdict#delete })"
+               elif grep -q "ValidatingAdmissionPolicy 'trial-reaper-delete'" "$TMPD/err"; then
+                 # The delete policy (templates/delete-policy.yaml) refused: the Secret is not provably a person's (no principal label). The
+                 # keys are revoked and the user is in the ledger, which refuses the next sign-in, so the teardown goes on and leaves it.
+                 echo "$T   ::warning:: ${cand} left in place: refused by the reaper's delete policy (no person label)"
+               else
+                 echo "$T ERROR: cannot delete secret ${cand}: $(cat "$TMPD/err")"; exit 1
+               fi ;;
       *)       echo "$T   ::warning:: kept ${cand}: not provably ${TUSER}'s (${verdict#keep })" ;;
     esac
   done < "$TMPD/candidates"

@@ -199,6 +199,10 @@
             }
           }
         },
+        "auditRecords": {
+          "type": "boolean",
+          "description": "Write the audit trail of a tenant's platform: snowplow, the generated REST controllers, core-provider and the composition controllers (tracing of core-provider stays off). Default true; false writes none of them."
+        },
         "otlpEndpoint": {
           "type": "string",
           "pattern": "^(https?://[^\\s$]+)?$",

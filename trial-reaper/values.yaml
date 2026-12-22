@@ -88,6 +88,17 @@ creditSync:
   rbac:
     aggregateToKyverno: true
 
+# What the reaper may delete in creditNamespace. Its Role grants delete on every Secret there (the names derive from tenant data, RBAC cannot
+# list them), so a ValidatingAdmissionPolicy (templates/delete-policy.yaml, Kubernetes >= 1.30) narrows the reaper's ServiceAccount, and only it, to:
+#   <cluster>-llm-client-key[-b]                       a tenant's gateway client key;
+#   <user>-clientconfig, <user>-clientconfig-stepup    only a person's: the Secret must carry personLabel and no group of authn.krateo.io/groups
+#                                                      may be in adminGroups. A machine's or an administrator's session is never deleted.
+# personLabel is the identity label authn writes (exact naming, authn#144). Empty = the label is not required (only the administrator test
+# remains). Turn the policy off only on a cluster without admission policies.
+deletePolicy:
+  enabled: true
+  personLabel: authn.krateo.io/principal=human
+
 # PLATFORM ADMINS are never trials. A user whose <user>-clientconfig Secret carries one of these groups in the annotation
 # authn.krateo.io/groups (written by authn from the client certificate's O=, one group per line, in a namespace tenants hold
 # no rights in) is never reaped, metered or ledgered, is never refused by the policy above, and is removed from the ledger

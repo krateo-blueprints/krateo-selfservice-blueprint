@@ -58,7 +58,7 @@ tests:
       - equal: {path: "spec.variables[3].expression", value: oldObject}
       - equal:
           path: spec.variables[6].expression
-          value: "dyn(object).?metadata.annotations[?'authn.krateo.io/groups'].orValue('').split('\\n').exists(g, g in [\"admins\"])"
+          value: "dyn(object).?metadata.annotations[?'authn.krateo.io/groups'].orValue('').split('\\n').exists(g, (g.startsWith('/') ? g.substring(1) : g) in [\"admins\"])"
 
   - it: adminGroups feeds the policy
     set:
@@ -66,7 +66,15 @@ tests:
     asserts:
       - matchRegex:
           path: spec.variables[6].expression
-          pattern: 'g in \["ops","platform"\]'
+          pattern: 'g\.substring\(1\) : g\) in \["ops","platform"\]'
+
+  - it: both spellings of an administrator group count (a configured slash is trimmed, the annotation's group is compared without its slash)
+    set:
+      adminGroups: ["/admins"]
+    asserts:
+      - matchRegex:
+          path: spec.variables[6].expression
+          pattern: "\\(g\\.startsWith\\('/'\\) \\? g\\.substring\\(1\\) : g\\) in \\[\"admins\"\\]"
 
   - it: a bad adminGroups entry is refused by the schema
     set:
