@@ -247,6 +247,49 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
 - **Needs** get/list/watch on `apps` Deployments and StatefulSets (granted in `templates/rbac.yaml`;
   the Secret read was already there), still no delete verb.
 
+### An administrator prepares a tenant
+
+An administrator may make a tenant's namespace before the person first signs in, to reserve the name or to set what the policy does
+not (the plan, for example). The policy never adopts and never squats, so the order matters:
+
+1. **Reserve the name.** The tenant namespace is `tenant-<username-label>` (the username itself for a plain DNS label of at most 56
+   characters). Check that it does not exist: `kubectl get namespace tenant-<user>`. If it exists, look at its annotation
+   `krateo.io/tenant-username`: if it names somebody else, choose another name, because the policy generates nothing into it
+   (that is the guard, not a fault). The reservation is the session Secret `<user>-clientconfig` in `krateo-system`, type `Opaque`,
+   **annotations only, no labels, no data**:
+   - `authn.krateo.io/username: <user>`
+   - `authn.krateo.io/claim: '["<method>","<issuer>","<subject>"]'`: a JSON array of three strings, **no spaces** after the commas
+     (for example `'["oidc","https://issuer.example/realms/x","00000000-0000-0000-0000-000000000001"]'`).
+   Without labels the policy never matches it, so nothing is generated yet.
+   **Why the reservation comes first.** authn refuses a person's first sign-in (403, `UsernameUnavailable`) when a RoleBinding or
+   ClusterRoleBinding already names that user and no claim exists for it. A prepared tenant gets such bindings quickly (a cost reader,
+   for example), so the reservation comes before the namespace and before any role for the person. Rights given through groups are not
+   affected.
+   **Where the three claim values come from.** `<method>` is the kind of sign-in (for example `oidc`). `<issuer>` is the field `issuer`
+   of the provider's `/.well-known/openid-configuration`. `<subject>` is the person's id at the provider (for an account made through
+   our objects, the GroupMembership's `status.userId`). Compare them by program against the provider's answer, not by eye. If the claim
+   is wrong the person is refused; correct the annotation, and never delete the Secret for that.
+2. **Create the namespace** with the labels and annotations the policy itself writes, plus what you want to keep:
+   labels `krateo.io/tenant=true` and `krateo.io/tenant-user=<user>`, annotation `krateo.io/tenant-username=<user>` (this one is what
+   makes it the user's), and for example `llm.krateo.io/plan=standard`.
+3. **First sign-in.** authn updates the reserved Secret in one update with the labels `authn.krateo.io/principal=human` and
+   `authn.krateo.io/username-label=<user>`, the groups annotation and the data. That update generates Role, RoleBinding,
+   LimitRange and ResourceQuota in the prepared namespace within seconds.
+
+The namespace itself is never changed by the policy: same UID, your labels and annotations as you wrote them, no Kyverno labels added.
+Another sign-in or a background scan changes nothing that is there and restores a deleted object of the four (a scan runs when the policy
+spec changes and hourly, not when the policy is only annotated). Without step 2 the policy creates the namespace itself.
+
+**Never delete** the prepared namespace, the reserved Secret before the first sign-in, or the four generated objects by hand to "redo"
+a tenant: deleting the namespace deletes everything the tenant has made in it. A missing generated object is restored by the next
+sign-in or scan.
+
+What the CI job proves (`tenant-onboarding/hack/prepared-tenant-e2e.sh`, workflow `tenant-onboarding-prepared-kind`): the reserved Secret
+alone generates nothing; the first sign-in update generates the four objects and leaves the namespace byte-identical in UID, labels and
+annotations; the RoleBinding names exactly the reserved username; a namespace that names somebody else gets nothing, also after repeated
+sign-ins; a second sign-in and a scan change and double nothing; with no namespace beforehand the policy creates it. authn itself does not
+run in the job, so its own refusal of a claim on a name already reserved is not part of this proof.
+
 ### What it never does
 
 - **It never deletes.** `synchronize` is off. In Kyverno 1.19.2 every GeneratingPolicy path that

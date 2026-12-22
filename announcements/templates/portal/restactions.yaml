@@ -10,6 +10,10 @@ The three RESTActions behind the admin page. They live in the page namespace and
                             announcements-home does; with the page admin-only the caller is an admin, so it is all of them.
   announcements-admin-form  the create form's schema: scope (platform | tenant), and the namespaces the caller may CREATE an
                             Announcement in (userAccessFilter verb create), the picker form.alert-create uses in the portal chart.
+                            The tenant namespace is REQUIRED (so the form shows it up front, not under "Advanced") and has no
+                            default: the person must choose. It is hidden, so not required, while the scope is the platform.
+                            The times have no preset: a RESTAction's answer is cached by snowplow with `now` frozen, so a time
+                            computed here would be stale by the time the form is opened; the descriptions carry an example.
   announcements-admin-edit  one Announcement (extras name + namespace), to pre-fill the edit form and give it its PATCH target.
 */}}
 apiVersion: templates.krateo.io/v1
@@ -74,21 +78,22 @@ spec:
       errorKey: namespacesError
   filter: |
     (.namespaces // []) as $ns
-    | def txt($t; $d): { title: $t, description: $d };
+    | def txt($k; $t; $d): { title: $t, titleKey: ("app.announcements.form." + $k + "-title"), description: $d, descriptionKey: ("app.announcements.form." + $k + "-description") };
       def stamp: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$";
-    ([ [ "__name__", ({ type: "string", maxLength: 63, pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" } + txt("Name"; "Lowercase letters, numbers and dashes. It identifies the announcement and cannot be changed later.")) ],
-       [ "severity", ({ type: "string", enum: [ "info", "warning", "error" ], default: "info" } + txt("Severity"; "How the notice is styled.")) ],
-       [ "title", ({ type: "string", minLength: 1, maxLength: 200 } + txt("Title"; "One line.")) ],
-       [ "text", ({ type: "string", maxLength: 4000 } + txt("Text"; "The body of the notice.")) ],
-       [ "startsAt", ({ type: "string", pattern: stamp } + txt("Starts at (UTC)"; "RFC 3339 with a trailing Z, for example 2026-12-20T22:00:00Z.")) ],
-       [ "endsAt", ({ type: "string", pattern: stamp } + txt("Ends at (UTC)"; "Same format. It must be after the start.")) ],
-       [ "__scope__", ({ type: "string", enum: (if ($ns | length) > 0 then [ "platform", "tenant" ] else [ "platform" ] end), default: "platform" } + txt("Scope"; "Platform: shown to everyone. Tenant: shown to one tenant only.")) ],
-       (if ($ns | length) > 0 then [ "__namespace__", ({ type: "string", enum: $ns, default: $ns[0] } + txt("Tenant namespace"; "Only namespaces you may create announcements in are listed.")) ] else empty end),
-       [ "blueprint", ({ type: "string", maxLength: 253, pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" } + txt("Blueprint (optional)"; "Set it to show the notice on that service's page only.")) ],
-       [ "blueprintNamespace", ({ type: "string", maxLength: 63, pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" } + txt("Blueprint namespace (optional)"; "Needs a blueprint (refused without one): limit the notice to the blueprint of that namespace. Empty means any namespace.")) ] ]) as $ordered
-    | ("{\"type\":\"object\",\"required\":[\"__name__\",\"severity\",\"title\",\"text\",\"startsAt\",\"endsAt\",\"__scope__\"],\"properties\":{" + ($ordered | map((.[0] | tojson) + ":" + (.[1] | tojson)) | join(",")) + "}}") as $stringSchema
+    ([ [ "__name__", ({ type: "string", maxLength: 63, pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" } + txt("name"; "Name"; "Lowercase letters, numbers and dashes. It identifies the announcement and cannot be changed later.")) ],
+       [ "severity", ({ type: "string", enum: [ "info", "warning", "error" ], default: "info" } + txt("severity"; "Severity"; "How the notice is styled.")) ],
+       [ "title", ({ type: "string", minLength: 1, maxLength: 200 } + txt("title"; "Title"; "One line.")) ],
+       [ "text", ({ type: "string", maxLength: 4000 } + txt("text"; "Text"; "The body of the notice.")) ],
+       [ "startsAt", ({ type: "string", pattern: stamp } + txt("starts-at"; "Starts at (UTC)"; "RFC 3339 with a trailing Z, for example 2027-01-15T09:00:00Z.")) ],
+       [ "endsAt", ({ type: "string", pattern: stamp } + txt("ends-at"; "Ends at (UTC)"; "Same format. It must be after the start, for example 2027-01-15T10:00:00Z.")) ],
+       [ "__scope__", ({ type: "string", enum: (if ($ns | length) > 0 then [ "platform", "tenant" ] else [ "platform" ] end), default: "platform" } + txt("scope"; "Scope"; "Platform: shown to everyone. Tenant: shown to one tenant only.")) ],
+       (if ($ns | length) > 0 then [ "__namespace__", ({ type: "string", enum: $ns } + txt("namespace"; "Tenant namespace"; "Required for a tenant notice: pick the tenant it is for. Only namespaces you may create announcements in are listed.")) ] else empty end),
+       [ "blueprint", ({ type: "string", maxLength: 253, pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" } + txt("blueprint"; "Blueprint (optional)"; "Set it to show the notice on that service's page only.")) ],
+       [ "blueprintNamespace", ({ type: "string", maxLength: 63, pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" } + txt("blueprint-namespace"; "Blueprint namespace (optional)"; "Needs a blueprint (refused without it): limit the notice to the blueprint of that namespace. Empty means any namespace.")) ] ]) as $ordered
+    | ([ "__name__", "severity", "title", "text", "startsAt", "endsAt", "__scope__" ] + (if ($ns | length) > 0 then [ "__namespace__" ] else [] end)) as $required
+    | ("{\"type\":\"object\",\"required\":" + ($required | tojson) + ",\"properties\":{" + ($ordered | map((.[0] | tojson) + ":" + (.[1] | tojson)) | join(",")) + "}}") as $stringSchema
     | { stringSchema: $stringSchema,
-        initialValues: { severity: "info", __scope__: "platform", startsAt: (now | floor | strftime("%Y-%m-%dT%H:%M:%SZ")), endsAt: ((now + 3600) | floor | strftime("%Y-%m-%dT%H:%M:%SZ")) },
+        initialValues: { severity: "info", __scope__: "platform" },
         tenantNamespaces: $ns }
 ---
 apiVersion: templates.krateo.io/v1

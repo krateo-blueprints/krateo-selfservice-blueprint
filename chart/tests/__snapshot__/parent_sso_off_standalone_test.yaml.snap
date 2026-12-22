@@ -232,6 +232,11 @@ renders the Vcluster as before:
                         limits:
                           cpu: "4"
                           memory: 8Gi
+                      env:
+                        OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                    authn:
+                      otel:
+                        endpoint: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
                     # No componentValues.portal.tenant: the installer's schema closes portal
                     # (additionalProperties: false) and has no tenant key, so passing it fails the
                     # child's helm install outright ("additional properties 'tenant' not allowed").

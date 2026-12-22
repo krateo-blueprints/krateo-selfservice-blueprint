@@ -433,6 +433,13 @@ childKrateo:
   # the key, so leave this off until an installer release does. The check cannot render this shape (it needs a lookup).
   telemetryGateway:
     enabled: false
+  # Where the child's snowplow and authn send their OTLP traces and metrics: the Service of the child's own collector (a Deployment in
+  # the child's krateo-system; nothing listens on the node's address in a tenant, and the tenant isolation would block the way there). Without
+  # it both components keep their chart default http://$(HOST_IP):4318 (the node agent of the host cluster), which in a child times out for
+  # every request and loses response times, errors and audit records. Platform-owned: a CR that sets it is refused. Empty = neither
+  # component is given an endpoint (the only switch). The child installer declares both keys (snowplow env.OTEL_EXPORTER_OTLP_ENDPOINT and
+  # authn otel.endpoint) from 0.3.937 on.
+  otlpEndpoint: http://otel-collector-daemonset-local.krateo-system.svc:4318
   # The child's snowplow. Platform-owned: a CR that sets it is refused. Only the CPU request is a value here:
   # a child's snowplow measured 0.04 to 0.08 CPU in use against the 500m the installer defaults to, so the
   # child asks for less. Memory and the limits stay as templates/vcluster.yaml sets them. This changes the
