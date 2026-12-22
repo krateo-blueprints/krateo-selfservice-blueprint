@@ -1213,22 +1213,19 @@ and refuses a child installer below it. EMPTY UNTIL THAT TAG EXISTS: an empty va
 {{/*
 Does the cluster's GroupMembership CRD (groupmemberships.identity.krateo.io, identity-lifecycle) declare spec.expectedUserId in a SERVED version?
 Answers "present" (it does), "missing" (a cluster answered, and the CRD is absent or has no such field) or "" (no cluster: helm template, CI).
-The field exists from identity-lifecycle's CRD that carries it; an older CRD would prune it SILENTLY, and a reader named by its Keycloak id would then be matched
-by name alone, so a render that lists a reader refuses on "missing". "No cluster" and "a cluster that has no such CRD" are told apart by the CRD list itself,
-read as a COLLECTION (chart-inspector grants it get/list/watch; a named lookup would grant every verb on CustomResourceDefinitions, see the Alert helper above):
-a real cluster always lists at least its own CRDs, a render without a cluster lists none. The same read as the other two CRD checks, no new permission.
+An older CRD would prune the field SILENTLY, and a reader named by its Keycloak id would then be matched by name alone, so a render that lists a reader refuses on "missing".
+Reads exactly ONE CRD, by name (chart-inspector's right for a named read of this one object is the same one this chart's other named lookups use; a collection read of
+every CRD would put tens of megabytes of schemas into each render, every 60 seconds). Empty answer: the namespace kube-system tells a cluster that has no such CRD
+("missing") from no cluster at all ("", no check): the chart already reads namespaces by name (the Release namespace above and in _child-admin.tpl).
 */}}
 {{- define "selfservice-krateo.groupMembershipExpectedUserId" -}}
-{{- $crds := (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "").items | default list -}}
-{{- if $crds -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "groupmemberships.identity.krateo.io" -}}
+{{- if $crd -}}
 {{-   $declares := false -}}
-{{-   range $crd := $crds -}}
-{{-     if eq $crd.metadata.name "groupmemberships.identity.krateo.io" -}}
-{{-       range $v := (dig "spec" "versions" list $crd) -}}
-{{-         if and $v.served (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $v) "expectedUserId") -}}{{- $declares = true -}}{{- end -}}
-{{-       end -}}
-{{-     end -}}
+{{-   range $v := (dig "spec" "versions" list $crd) -}}
+{{-     if and $v.served (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $v) "expectedUserId") -}}{{- $declares = true -}}{{- end -}}
 {{-   end -}}
 {{-   if $declares -}}present{{- else -}}missing{{- end -}}
+{{- else if (lookup "v1" "Namespace" "" "kube-system") -}}missing
 {{- end -}}
 {{- end -}}
