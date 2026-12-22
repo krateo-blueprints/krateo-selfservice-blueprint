@@ -407,7 +407,7 @@ run audit CHECK_ERR=1
 check "CONTROL: CHECK TABLE that errors (checksum mismatch) is data_corrupt" "$(J '.reason')" data_corrupt
 lacks "and the server's text (part names) is not in the output" "$(cat "$work/stderr")$(cat "$work/out")" "SECRETPARTDETAIL"
 run audit CHECK_HANG=1
-check "a CHECK TABLE that hits its limit is timeout" "$(J '.reason')" timeout
+check "a CHECK TABLE that hits its limit is check_timeout (not data_corrupt)" "$(J '.reason')" check_timeout
 run audit NEVER_READY=1
 check "a pod that never becomes Ready is timeout" "$(J '.reason')" timeout
 run audit META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN" | jq -c '.path = "bkt/pre/audit/c9/b2/metadata.json"')"
