@@ -11,6 +11,7 @@ on:
       - "git-provider-token/**"
       - "chart/templates/vcluster.yaml"
       - "hack/kind-git-provider-token.sh"
+      - "hack/kind-git-provider-token-null.sh"
       - ".github/workflows/git-provider-token-kind.yaml"
   workflow_dispatch:
 
@@ -38,3 +39,6 @@ jobs:
 
       - name: Token delivery on kind (hack/kind-git-provider-token.sh)
         run: bash hack/kind-git-provider-token.sh
+
+      - name: A null in permissions does not survive the API server (hack/kind-git-provider-token-null.sh)
+        run: bash hack/kind-git-provider-token-null.sh
