@@ -63,7 +63,7 @@ mutant "credential: xox never refused"        " || e.v.matches('(^|[^A-Za-z0-9])
 mutant "credential: Basic never refused"      " || e.v.matches('^Basic\\\\s+\\\\S{8,}')" ''
 mutant "credential: Slack webhook allowed"    " || e.v.matches('hooks\\\\.slack\\\\.com/services/\\\\S+')" ''
 mutant "credential: weak words never asked"   '(secret|token|credential)' '(sekret)'
-mutant "credential: a reference key with a secret value passes"  'algorithm)$') ? (((' 'algorithm)$') ? false && ((('
+mutant "credential: a reference key with a secret value passes"  "algorithm)\$') ? (((" "algorithm)\$') ? false && ((("
 mutant "credential: references refused"       '(name|names|ref|refs|key|keys|' '(zzname|zznames|zzref|zzrefs|zzkey|zzkeys|'
 mutant "credential: parent key ignored"      'e.pk != "" ? e.pk : e.k' 'e.k'
 mutant "credential: apiKey needs no name"     '(api[-_]?key|private[-_]?key|access[-_]?key)$' '(zzz)$'
