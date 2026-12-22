@@ -74,6 +74,119 @@ tests:
       - equal: {path: 'spec.api[0].userAccessFilter.verb', value: get}
       - equal: {path: 'spec.api[0].userAccessFilter.namespaceFrom', value: .metadata.namespace}
 
+  # The create form: the tenant namespace is required and not preset, and the times are not preset. The schema is built by the
+  # RESTAction's jq, which tests/filters.sh runs (with planted faults); these read the rendered text so a change to it shows up here too.
+  - it: the create form asks for the tenant namespace as a required field, with no preset tenant
+    template: templates/portal/restactions.yaml
+    documentSelector: {path: metadata.name, value: announcements-admin-form}
+    asserts:
+      - matchRegex: {path: spec.filter, pattern: '\$required\b'}
+      - matchRegex: {path: spec.filter, pattern: '"__scope__" \] \+ \(if \(\$ns \| length\) > 0 then \[ "__namespace__" \]'}
+      - notMatchRegex: {path: spec.filter, pattern: 'default: \$ns\['}
+      - notMatchRegex: {path: spec.filter, pattern: 'enum: \$ns, default'}
+
+  - it: the create form presets no time (a cached answer would hold a time that has passed)
+    template: templates/portal/restactions.yaml
+    documentSelector: {path: metadata.name, value: announcements-admin-form}
+    asserts:
+      - notMatchRegex: {path: spec.filter, pattern: 'strftime'}
+      - notMatchRegex: {path: spec.filter, pattern: 'now \|'}
+      - matchRegex: {path: spec.filter, pattern: 'initialValues: \{ severity: "info", __scope__: "platform" \}'}
+      - matchRegex: {path: spec.filter, pattern: 'for example 2027-01-15T09:00:00Z'}
+
+  # Translation keys (area app.announcements): every visible text of the page and of both forms has its key beside the English
+  # literal. tests/filters.sh keeps the full list equal to tests/translation-keys.txt.
+  - it: the menu entry and the header carry the catalog keys while the label is the default one
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: page-announcements}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/nav-label-key"]', value: app.announcements.header.title}
+
+  - it: a label an installation changed carries no key (the key would replace its text)
+    template: templates/portal/widgets.yaml
+    set:
+      portal: {nav: {label: Notices}}
+    documentSelector: {path: metadata.name, value: page-announcements}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/nav-label"]', value: Notices}
+      - notExists: {path: 'metadata.annotations["krateo.io/nav-label-key"]'}
+
+  - it: the header keeps a key for its subtitle, and for its title only while the label is the default
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: announcements-header}
+    asserts:
+      - equal: {path: spec.widgetData.titleKey, value: app.announcements.header.title}
+      - equal: {path: spec.widgetData.subtitleKey, value: app.announcements.header.subtitle}
+
+  - it: a changed label leaves the header title without a key
+    template: templates/portal/widgets.yaml
+    set:
+      portal: {nav: {label: Notices}}
+    documentSelector: {path: metadata.name, value: announcements-header}
+    asserts:
+      - equal: {path: spec.widgetData.title, value: Notices}
+      - notExists: {path: spec.widgetData.titleKey}
+
+  - it: the New button and its drawer carry keys
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: announcements-new}
+    asserts:
+      - equal: {path: spec.widgetData.labelKey, value: app.announcements.new.label}
+      - equal: {path: 'spec.widgetData.actions.openDrawer[0].titleKey', value: app.announcements.new.label}
+
+  - it: every Table column, row action, confirmation and message carries a key
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: announcements-table}
+    asserts:
+      - equal: {path: 'spec.widgetData.columns[0].titleKey', value: app.announcements.table.col-severity}
+      - equal: {path: 'spec.widgetData.columns[1].titleKey', value: app.announcements.table.col-title}
+      - equal: {path: 'spec.widgetData.columns[2].titleKey', value: app.announcements.table.col-scope}
+      - equal: {path: 'spec.widgetData.columns[3].titleKey', value: app.announcements.table.col-namespace}
+      - equal: {path: 'spec.widgetData.columns[4].titleKey', value: app.announcements.table.col-blueprint}
+      - equal: {path: 'spec.widgetData.columns[5].titleKey', value: app.announcements.table.col-starts-at}
+      - equal: {path: 'spec.widgetData.columns[6].titleKey', value: app.announcements.table.col-ends-at}
+      - equal: {path: 'spec.widgetData.columns[7].titleKey', value: app.announcements.table.col-active}
+      - equal: {path: 'spec.widgetData.rowActions[0].labelKey', value: app.announcements.table.row-edit}
+      - equal: {path: 'spec.widgetData.rowActions[1].labelKey', value: app.announcements.table.row-withdraw}
+      - equal: {path: 'spec.widgetData.actions.openDrawer[0].titleKey', value: app.announcements.table.edit-title}
+      - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.titleKey', value: app.announcements.table.withdraw-title}
+      - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.messageKey', value: app.announcements.table.withdraw-message}
+      - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.okLabelKey', value: app.announcements.table.row-withdraw}
+      - equal: {path: 'spec.widgetData.actions.rest[0].successMessageKey', value: app.announcements.table.withdrawn}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'stringValueKey:\("app\.announcements\.severity\."\+\.severity\)'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'stringValueKey:\("app\.announcements\.scope\."\+\.scope\)'}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'stringValueKey:\("app\.announcements\.active\."\+\.active\)'}
+
+  - it: the create form's button, scope and severity choices and success message carry keys
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: announcements-create-form}
+    asserts:
+      - equal: {path: spec.widgetData.buttonConfig.primary.labelKey, value: app.announcements.form.publish}
+      - equal: {path: 'spec.widgetData.optionLabels[0].options[0].labelKey', value: app.announcements.form.scope-platform}
+      - equal: {path: 'spec.widgetData.optionLabels[0].options[1].labelKey', value: app.announcements.form.scope-tenant}
+      - equal: {path: 'spec.widgetData.optionLabels[1].name', value: severity}
+      - equal: {path: 'spec.widgetData.optionLabels[1].options[2].labelKey', value: app.announcements.severity.error}
+      - equal: {path: 'spec.widgetData.actions.rest[0].successMessageKey', value: app.announcements.form.published}
+
+  - it: the edit form's fields, choices, button and success message carry keys
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: announcements-edit-form}
+    asserts:
+      - equal: {path: spec.widgetData.schema.properties.severity.titleKey, value: app.announcements.form.severity-title}
+      - equal: {path: spec.widgetData.schema.properties.title.titleKey, value: app.announcements.form.title-title}
+      - equal: {path: spec.widgetData.schema.properties.text.titleKey, value: app.announcements.form.text-title}
+      - equal: {path: spec.widgetData.schema.properties.startsAt.titleKey, value: app.announcements.form.starts-at-title}
+      - equal: {path: spec.widgetData.schema.properties.startsAt.descriptionKey, value: app.announcements.form.starts-at-description}
+      - equal: {path: spec.widgetData.schema.properties.endsAt.titleKey, value: app.announcements.form.ends-at-title}
+      - equal: {path: spec.widgetData.schema.properties.endsAt.descriptionKey, value: app.announcements.form.ends-at-description}
+      - equal: {path: spec.widgetData.schema.properties.blueprint.titleKey, value: app.announcements.form.blueprint-title}
+      - equal: {path: spec.widgetData.schema.properties.blueprint.descriptionKey, value: app.announcements.form.blueprint-edit-description}
+      - equal: {path: spec.widgetData.schema.properties.blueprintNamespace.titleKey, value: app.announcements.form.blueprint-namespace-title}
+      - equal: {path: spec.widgetData.schema.properties.blueprintNamespace.descriptionKey, value: app.announcements.form.blueprint-namespace-edit-description}
+      - equal: {path: 'spec.widgetData.optionLabels[0].options[0].labelKey', value: app.announcements.severity.info}
+      - equal: {path: spec.widgetData.buttonConfig.primary.labelKey, value: app.announcements.form.save}
+      - equal: {path: 'spec.widgetData.actions.rest[0].successMessageKey', value: app.announcements.form.updated}
+
   - it: makes the page readable by the admin groups only, in one namespaced Role
     template: templates/portal/rbac.yaml
     documentSelector: {path: kind, value: RoleBinding}

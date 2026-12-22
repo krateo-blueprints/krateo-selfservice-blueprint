@@ -190,6 +190,16 @@ action whose `target` is built from the row, here `DELETE` on `announcements/${n
 
 - **Scope** is chosen in the form: platform writes to `platformNamespace`; tenant writes to the namespace picked from the list
   (namespaces labelled `krateo.io/tenant=true` where the caller may create an Announcement). The blueprint is optional and narrows either.
+  The tenant namespace is **required** and has **no preset** (nobody is offered a customer by default): the form shows it directly
+  below Scope, and only while the scope is "One tenant". The blueprint and its namespace stay under "Advanced".
+- **Times** are not preset. A RESTAction's answer is cached by snowplow with `now` frozen, so a time computed in it is the time of
+  the cache fill, not of the person opening the form, and the frontend's `{now}` token is applied only to a literal override value
+  (it would not survive the form's whole-`spec` override, and cannot give "an hour later"). Both fields say how to write one, with an example.
+- **Translations.** Every visible text of the page and of both forms has a catalog key (`app.announcements.*`) beside its English
+  literal, so the portal shows it in the person's language and falls back to the literal where the frontend catalog has no entry.
+  `tests/translation-keys.txt` is the list of keys the chart uses (`tests/filters.sh` keeps it equal to the render); the English and
+  Italian texts live in the frontend's catalog. The menu entry and the header title carry their key only while `portal.nav.label` is
+  the default, so a label an installation changed is shown as written.
 - **Withdraw** deletes the object, after a confirmation. **Edit** cannot change the name or namespace (a different scope means a new
   announcement); an emptied blueprint is sent as `null`, which removes the field.
 - **Who sees it.** The page objects live in the page namespace (`portal.namespace`, default `platformNamespace`) and a namespaced Role
@@ -228,7 +238,8 @@ read needs snowplow's own account to list Announcements cluster-wide, as `child-
 - `helm unittest announcements`: the CRD, the RBAC, the RESTActions and the admin page (widgets, RESTActions, Role and binding).
 - `tests/filters.sh`: both RESTActions' jq, extracted from the render, against lists built from the current time (active window,
   scope, blueprint selection, order, bound, unreadable times), and the blueprint derivation (the iterators, the label, the override,
-  malformed extras).
+  malformed extras), then the create form's schema (the tenant namespace is required with no preset, no preset times, every field
+  has its keys, each with a planted fault that must be caught) and the translation key list.
 - `hack/kind-live.sh` (workflow `announcements-kind`): on kind, the CRD's refusals (endsAt before startsAt, empty and blank title,
   bad severity and others), what alice, bob, carol and an admin may read and write (impersonated), the home list built from real
   objects, and two planted controls that remove the namespace restriction and must make the cross-tenant check fail.
