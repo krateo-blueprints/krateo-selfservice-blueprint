@@ -686,7 +686,10 @@ childKrateo:
       version: "0.3.0"
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
-    keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
+    # Empty: the image the pinned child-sso-federation chart names is used (one source; it is the image that chart was proven with).
+    # Set it only to replace that image on purpose, and then with a digest (name@sha256:...): the render refuses a value without one.
+    # Applies to children created from now on: the image is baked into the Openstack object when it is created and never patched.
+    keystoneImage: ""
     # Migration only (child-sso-federation >= 0.1.26). Set true in the upgrade that moves existing federated children whose Openstack
     # object an older federation job created (it has no krateo.io/created-by label), then remove it: the job labels that object and
     # changes nothing else. An object with another creator's label is never adopted. Operator-only, so a tenant cannot switch the

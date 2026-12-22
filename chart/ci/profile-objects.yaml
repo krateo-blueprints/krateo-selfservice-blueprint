@@ -342,7 +342,7 @@ spec:
         name: child-sso-identity
         repo: oci://ghcr.io/krateo-blueprints/charts
         version: 0.1.27
-      keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
+      keystoneImage: ''
       openstack:
         adoptExisting: false
         caBundleRef: {}

@@ -104,3 +104,22 @@ tests:
     template: templates/ingress.yaml
     asserts:
       - hasDocuments: {count: 20}
+  - it: the external mode passes no keystoneImage by default, the federation chart's own image is used
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'keystoneImage'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'portal: .*\nidentityProvider:'}
+  - it: the external mode passes a replacement that has a digest
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'keystoneImage: ghcr\.io/krateo-blueprints/keystone-oidc:2025\.1-ubuntu_jammy@sha256:0{64}\nidentityProvider:'}
+  - it: the external mode refuses a replacement without a digest, naming the key
+    template: templates/vcluster.yaml
+    profile:
+      childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy"
+    asserts:
+      - failedTemplate: {errorPattern: 'childKrateo\.ssoFederation\.keystoneImage .* must carry a digest'}
