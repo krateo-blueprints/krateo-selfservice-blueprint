@@ -674,7 +674,7 @@
             },
             "keystoneImage": {
               "type": "string",
-              "description": "mod_auth_openidc-enabled Keystone image baked onto the Openstack CR."
+              "description": "Empty (default): the Keystone image the pinned child-sso-federation chart names. Set only to replace it on purpose, with a digest (name@sha256:...); a value without one is refused. Baked onto the Openstack CR at creation, never patched."
             },
             "openstack": {
               "type": "object",
