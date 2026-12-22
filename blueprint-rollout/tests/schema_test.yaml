@@ -97,7 +97,7 @@ tests:
     set:
       gatedActions:
         levels:
-          "urn:krateo:loa:2": {acr: gold}
+          "urn:example:x": {acr: x}
     asserts:
       - failedTemplate: {}
 

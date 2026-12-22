@@ -481,7 +481,7 @@ spec:
         + (variables.appChanged && !variables.appMissing && !variables.appUseBound
         ? ["25\u0001blueprint-rollout: " + variables.name + ": approved.usage must be the chart.usage of the version approved (absent means none)."] : [])
         + (!variables.gateOk
-        ? ["30\u0001blueprint-rollout: " + variables.name + ": chart.gate must be a compact JSON array of 1 to 50 {\"capability\",\"acr\",\"label\",\"operations\",\"covers\"} objects, sorted by capability with no capability twice, each with 1 to 50 {\"group\",\"resource\",\"verbs\"} operations (sorted by group and resource, verbs sorted, none twice), 1 to 100 covers {\"groups\",\"resources\",\"verbs\"} and a label of 1 to 160 characters without a quote, a backslash, a semicolon or a control character."] : [])
+        ? ["30\u0001blueprint-rollout: " + variables.name + ": chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters)."] : [])
         + (!variables.groupsOk
         ? ["31\u0001blueprint-rollout: " + variables.name + ": chart.groups must be a compact JSON array of 1 to 100 API group names, sorted, none twice."] : [])
         + (variables.gateForbidden

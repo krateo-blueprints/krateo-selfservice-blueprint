@@ -324,4 +324,4 @@ tests:
     asserts:
       - equal:
           path: spec.variables[?(@.name == "levelKeys")].expression
-          value: '["urn:example:high","urn:example:low"]'
+          value: '["urn:example:high","urn:example:low","urn:krateo:loa:2"]'
