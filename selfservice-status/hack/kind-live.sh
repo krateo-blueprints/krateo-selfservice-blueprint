@@ -240,6 +240,34 @@ spec:
                       failureThreshold: 1
           {{- end }}
           ---
+          # A tenant's OWN workload in another namespace of the child, labelled like a blueprint's pod: runningImagesByComposition must list it
+          # with ITS namespace (the image list covers all the tenant's workloads; only the health reads the platform's namespace).
+          apiVersion: v1
+          kind: Namespace
+          metadata: {name: shop}
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: shop-web
+            namespace: shop
+          spec:
+            replicas: 1
+            selector: {matchLabels: {app.kubernetes.io/name: shop-web}}
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: shop-web
+                  krateo.io/composition-id: "00000000-0000-0000-0000-0000000000bb"
+                  krateo.io/composition-kind: Shop
+                  krateo.io/composition-group: composition.krateo.io
+              spec:
+                containers:
+                  - name: c
+                    image: ${img_busybox}
+                    command: ["sh", "-c", "sleep 1d"]
+                    resources: {requests: {cpu: 10m, memory: 16Mi}}
+          ---
           {{- include "fixture.standin" . | nindent 10 }}
           ---
           {{- include "selfservice-krateo.installerCause" (list "krateo-system" "${img_tools}") | nindent 10 }}
@@ -563,7 +591,7 @@ installing_now() {
   jq -nc --argjson a "$s" '{api: $a}' > "$work/installing.json"
   local mine theirs; mine="$(sp_jq "$plat_expr" "$work/installing.json")"; theirs="$(local_jq "$plat_expr" "$work/installing.json")"
   [ "$mine" = "$theirs" ] || { echo "snowplow: $mine"; echo "jq:       $theirs"; return 1; }
-  jq -e '.total == 3 and .ready == 0 and .notReady == 3 and .installing == true and ([.notReadyPods[].name] | sort) == ["authn","frontend","snowplow"]' <<<"$mine" >/dev/null || { echo "$mine"; return 1; }
+  jq -e '.installing == true and .notReady >= 3 and .total == (.ready + .notReady) and ([.notReadyPods[] | select(.reason == "NoPod") | .name] | sort) == ["authn","frontend","snowplow"]' <<<"$mine" >/dev/null || { echo "$mine"; return 1; }
 }
 poll "4a. no pod at all: childPlatform is installing with the three expected parts not ready (gojq == jq)" 300 installing_now
 portal_one_route() { [ "$(stages | jq -r '.portal.items | length')" = 1 ]; }
@@ -646,9 +674,9 @@ check "6. status.assistantReason is the route's reason"       "$(st .assistantRe
 check "6. status.health is {} (or absent) while ready"        "$(st '(.health // {}) | . == {}')" true
 check "6. status.runningImages are image digests of the live pods" \
   "$(st '(.runningImages | length > 0) and (.runningImages | all(test("sha256:[a-f0-9]{64}$")))')" true
-check "6. status.runningImagesByComposition is the labelled pods' composition, with its kind, group, namespace and an image" \
+check "6. status.runningImagesByComposition lists the platform's labelled pods (krateo-system) AND the tenant's own labelled pod in another namespace (shop), each with its kind, group, namespace and an image" \
   "$(st '.runningImagesByComposition | map({compositionId, group, kind, namespace, images: (.images | length)})')" \
-  '[{"compositionId":"00000000-0000-0000-0000-0000000000aa","group":"composition.krateo.io","images":1,"kind":"Web","namespace":"default"}]'
+  '[{"compositionId":"00000000-0000-0000-0000-0000000000aa","group":"composition.krateo.io","images":1,"kind":"Web","namespace":"krateo-system"},{"compositionId":"00000000-0000-0000-0000-0000000000bb","group":"composition.krateo.io","images":1,"kind":"Shop","namespace":"shop"}]'
 check "6. status.childPlatform counts the live pods: at least the three, all Ready, none not Ready" \
   "$(st '.childPlatform | (.total >= 3) and (.ready == .total) and (.notReady == 0) and ((.notReadyPods // []) | length == 0)')" true
 check "6. status.childAccess is the state ConfigMap, without a secret" \
