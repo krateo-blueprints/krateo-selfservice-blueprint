@@ -877,6 +877,16 @@ sets it, see [Runner](#runner).
   subresource, a second address, a hostname-only ingress, a type change, a delete, a deletion of the
   NetworkPolicy, a change of values, the run gate, and a planted control (policy deleted, address absent). It proves the object,
   not the traffic: kind's default CNI enforces no NetworkPolicy. CI job `blueprint-sandbox-egress-kind`.
+* `blueprint-sandbox/hack/kind-typed.sh`: the typed test values, live (written, NOT YET RUN: it is not part of CI until it has been run once).
+  Kyverno 3.9.2, `blueprint-rollout` and this chart from the tree, both with `valuesGuard.enabled`, this chart in real mode with no runner image
+  pulled (nothing in it needs a verdict). It proves what the Kyverno CLI cannot, with the real `hash.sha256` and `yaml.parse` of the admission
+  controller: the 4800-byte boundary, a document that does not parse (the evaluator's own text, no code of ours), the step-up refusal, the names an
+  approver may create under the real RBAC, the overwrite of a forged stamp, the generated copy and the run namespace's stamp and that it cannot be
+  changed, the reason guard letting the run's own account report the chart hash on its own pod and nothing else, the platform-only keys, rule 18b
+  (the platform's identity writes the tested key a verdict would write; an approval after a values change is refused, after the matching pass
+  accepted) and the marker (present, undeletable by an approver, gone when the feature is switched off). What it does NOT cover: the runner
+  reading the copy (`typed-missing`, `typed-schema`; covered by the runner's own Go tests and by `kind-l3.sh` once that gains a typed run) and the
+  write-back of the two keys from a real verdict (proved by the CLI cases of `typed-cases.json`, not live).
 * `blueprint-sandbox/hack/kind-l3.sh`: the REAL runner, live.
   Step 14 is the Helm-repository pin shape: an nginx pod serves three repositories over HTTPS on 443 (a certificate signed by a throwaway CA
   generated in the run), `rpass` (a good chart: `Passed (install-only)`, the archive digest verified), `rtamper` (the served `.tgz` altered after
