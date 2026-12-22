@@ -2,7 +2,7 @@
 # The Keystone image has ONE source: the child-sso-federation chart the profile pins, which names the image it was proven with.
 # The profile's childKrateo.ssoFederation.keystoneImage is empty, and the chart then passes no `keystoneImage:` to the federation release.
 #   1. the profile's default is empty, and so is the generated one in chart/ci;
-#   2. the default render emits no `keystoneImage:` key (nothing overrides the federation chart), in own mode and in external mode;
+#   2. the default render emits no `keystoneImage:` key (nothing overrides the federation chart), in own mode; external mode: chart/tests/openstack_sso_on_test.yaml;
 #   3. a replacement carrying a digest is passed through, and one without a digest is refused, naming the key (planted controls).
 # Chart.yaml therefore declares no image (krateo.io/images): the chart emits none of its own for this key.
 # Run from the repository root. Needs helm, python3 with PyYAML. No cluster.
@@ -25,7 +25,8 @@ render() { # name, values file, extra profile args: the keystoneImage lines the 
   profile_chart "$tmp/$name" --set childKrateo.serviceDesk.platform.baseUrl=https://example.zendesk.com "$@"
   helm template ci "$tmp/$name" -f "$values" | sed -n 's/^ *keystoneImage: *//p' | sort -u
 }
-[ -z "$(render own hack/render-diff/full-child.yaml)" ] || { echo "::error::the default render passes keystoneImage (own mode)"; exit 1; }
+own="$(render own hack/render-diff/full-child.yaml)" # an assignment, so a render that fails stops the script instead of reading as "empty"
+[ -z "$own" ] || { echo "::error::the default render passes keystoneImage (own mode)"; exit 1; }
 echo "own mode: the default render passes no keystoneImage"
 
 dig="ghcr.io/krateo-blueprints/keystone-oidc:planted@sha256:$(printf '0%.0s' $(seq 64))"
