@@ -504,6 +504,25 @@ GONE under vcluster's syncer.
 {{-   $serviceDeskOwned = printf "%s\n  - keycloak" $serviceDeskOwned -}}
 {{-   $serviceDeskValues = printf "%s\n%s" $serviceDeskValues (dict "keycloak" $kcNode | toYaml | indent 2) -}}
 {{- end -}}
+{{/* Readers of the tenant's own portal (platform key parent-sso-readers, docs/child-portal-readers.md). Off (no readers listed for this
+     tenant): $readerValues is empty and the Installer values are byte-for-byte what they were. On: the three grants a portal reader
+     needs besides the read ClusterRole child-parent-sso renders: the portal shell's floor (componentValues.portal.readerGroups) and
+     the readerGroups of exactly the pages below. NOT settings, onboarding, reviews, builders, access requests or the service desk:
+     those are for the tenant's admins. The groups: the child's own `admins` and the tenant's member group (what these pages
+     already admit) plus the reader group. The child installer must declare these keys (it prunes an undeclared one silently):
+     every one is in its schema from 0.3.937. */}}
+{{- $readerValues := "" -}}
+{{- if and $parentSSO $parentSSO.readerClaimGroups -}}
+{{-   $minInstallerReaders := "0.3.937" -}}
+{{-   if semverCompare (printf "<%s" $minInstallerReaders) $ck.installer.version -}}
+{{-     fail (printf "krateo-system/selfservice-platform parent-sso-readers lists a reader for this tenant, which needs childKrateo.installer.version >= %s (the first child installer whose schema declares readerGroups for every page a reader sees). It is %s." $minInstallerReaders $ck.installer.version) -}}
+{{-   end -}}
+{{-   $rdGroups := concat (splitList "," (include "selfservice-krateo.adminGroups" $)) $parentSSO.claimGroups $parentSSO.readerClaimGroups | uniq -}}
+{{-   range $page := list "dashboard-page" "compositions-page" "marketplace-page" "blueprints-page" "observability-page" "incidents-page" "alerts-page" "audit-page" -}}
+{{-     $readerValues = printf "%s\n  %s:\n    readerGroups: %s" $readerValues $page ($rdGroups | toJson) -}}
+{{-   end -}}
+{{-   $readerValues = printf "%s\n  portal:\n    readerGroups: %s" $readerValues ($rdGroups | toJson) -}}
+{{- end -}}
 {{- $installerValues := printf `installDefinitions: true
 bootstrap:
   coreProvider:
@@ -638,7 +657,7 @@ componentValues:
   $telemetryGatewayValues
   $tagPropsKind $tagPropsConfig
   $snowplowCPU
-  $frontendConfig $serviceDeskValues $modelRouteYaml $registryAuthYaml -}}
+  $frontendConfig (printf "%s%s" $serviceDeskValues $readerValues) $modelRouteYaml $registryAuthYaml -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing
      SSO hosts / issuer to derive, so the child stays substrate-only (installer only).
@@ -1124,6 +1143,11 @@ adminTokenSecret:
      the default path are unchanged. */}}
 {{- if $parentSSO -}}
 {{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" $parentSSO.claimGroups "adminGroups" $parentSSO.claimGroups -}}
+{{/* Readers of the tenant's own portal (platform key parent-sso-readers): admitted to sign in, and granted read only. Never an admin. */}}
+{{-   if $parentSSO.readerClaimGroups -}}
+{{-     $_ := set $ssoValues "allowedGroups" (concat $parentSSO.claimGroups $parentSSO.readerClaimGroups) -}}
+{{-     $_ := set $ssoValues "readerGroups" $parentSSO.readerClaimGroups -}}
+{{-   end -}}
 {{-   if eq $parentSSO.stepUp "false" -}}
 {{-     $_ := set $ssoValues "stepUp" (dict "enabled" false) -}}
 {{-   end -}}

@@ -1,0 +1,71 @@
+{{/*
+Read-only rights inside the child for the readers of the tenant's own portal (readerGroups): a ClusterRole of this chart's own,
+and one ClusterRoleBinding to it. Like admin-binding.yaml this runs only INSIDE a child vcluster, whose RBAC is virtual: it
+grants nothing on the platform.
+
+The role is a fixed list, resource by resource, with the verbs get, list and watch and no other:
+  - no "*" anywhere (not in apiGroups, resources, verbs or resourceNames);
+  - no Secrets, no exec, no logs, no proxy, nothing that mints a token or writes RBAC;
+  - no view, edit or admin: the cluster's own aggregated roles grow with every CRD, this one does not;
+  - the compositions themselves (composition.krateo.io) are NOT listed: a composition's spec holds what its tenant typed,
+    which can include a password. Their pages show what the reader's other rights reach.
+Each rule names what a portal page reads as the caller (the RESTActions of dashboard, compositions, marketplace, blueprints,
+observability, incidents, alerts, audit and the portal shell). Adding to it is a reviewed change: hack/check-reader-role.py fails
+CI on a Secret, a "*" or a verb other than get, list and watch, and tests/reader_role_test.yaml pins the whole list.
+
+The page grants themselves (the portal shell floor and each page chart's readerGroups) are the portal charts' own, set by
+selfservice-krateo in the Installer's componentValues; this role is the third part, the reads of the RESTActions.
+Empty readerGroups => nothing rendered.
+*/}}
+{{- $groups := .Values.readerGroups | default list -}}
+{{- if $groups }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: parent-sso-reader
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, pods, events, resourcequotas]
+    verbs: [get, list, watch]
+  # The few ConfigMaps the pages read by name (the trial and credit state, the onboarding guide, the rollout and language
+  # settings). Never a list or a watch of ConfigMaps, and no other ConfigMap.
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [tenant-trial, tenant-trial-info, tenant-credit, cmp-onboarding-guide, blueprint-rollout, portal-language]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [core.krateo.io]
+    resources: [compositiondefinitions, kubernetestargets]
+    verbs: [get, list, watch]
+  - apiGroups: [observability.krateo.io]
+    resources: [alerts, incidents]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: parent-sso-readers
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: parent-sso-reader
+subjects:
+  {{- range $groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- end }}

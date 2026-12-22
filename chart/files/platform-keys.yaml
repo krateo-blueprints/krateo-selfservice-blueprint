@@ -19,6 +19,7 @@ keys:
   agents-enabled: {type: boolean}
   agents-tenants: {type: string}
   openstack-sso-tenants: {type: string}
+  parent-sso-readers: {type: string}
   sso-federation: {type: boolean}
   os-interface: {type: string}
   underlay-mtu: {type: integer}

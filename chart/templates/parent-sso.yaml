@@ -116,6 +116,49 @@ spec:
       name: {{ $sso.hookSecret | quote }}
       namespace: krateo-system
       key: {{ $sso.hookSecretKey | quote }}
+{{- /* Readers of this tenant's own portal (platform key parent-sso-readers, selfservice-krateo.tenantReaders): a second group,
+       child:<owner>.<instance>:reader, and one membership per listed account. The group is admitted by the child's OIDCConfig and
+       granted READ only inside the child (child-parent-sso readerGroups); on the platform's own portal its members are refused
+       (authn GroupNotAllowed, the platform lists the groups it admits). The accounts are made elsewhere (the realm), never here.
+       No key, or no entry for this tenant: nothing is rendered. */}}
+{{- if $sso.readers }}
+---
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakGroup
+metadata:
+  name: {{ printf "%s-reader" $sso.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  configurationRef:
+    name: {{ $sso.groupConfiguration | quote }}
+    namespace: krateo-system
+  realm: {{ $sso.realm | quote }}
+  name: {{ $sso.readerGroup | quote }}
+{{- range $u := $sso.readers }}
+---
+apiVersion: identity.krateo.io/v1alpha1
+kind: GroupMembership
+metadata:
+  name: {{ printf "%s-reader-%s" $sso.objectName (lower $u | replace "." "-" | replace "_" "-" | trunc 24 | trimSuffix "-") }}-{{ sha256sum $u | trunc 8 }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    identity.krateo.io/user: {{ $u | quote }}
+    {{- $labels | nindent 4 }}
+spec:
+  username: {{ $u | quote }}
+  group: {{ $sso.readerGroup | quote }}
+  identityProvider:
+    type: keycloak
+    baseURL: {{ $sso.hookURL | quote }}
+    realm: {{ $sso.hookRealm | quote }}
+    clientID: {{ $sso.hookClientID | quote }}
+    clientSecretRef:
+      name: {{ $sso.hookSecret | quote }}
+      namespace: krateo-system
+      key: {{ $sso.hookSecretKey | quote }}
+{{- end }}
+{{- end }}
 {{- $os := include "selfservice-krateo.openstackSso" . | fromYaml }}
 {{- if $os }}
 ---

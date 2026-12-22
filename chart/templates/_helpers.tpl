@@ -220,6 +220,44 @@ entry or a stray comma is refused. An entry that matches no tenant is not an err
 {{- end -}}
 
 {{/*
+The readers of this tenant's own portal (platform key parent-sso-readers): accounts that may sign in at THIS tenant's child portal
+and only read there. A comma-separated list of <owner>.<instance>=<username> entries, <owner>.<instance> being the name
+selfservice-krateo.tenantName forms (the same two DNS labels as selfservice-krateo.tenantList) and <username> the account's name in the
+platform's Keycloak realm (letters, digits, . _ -, at most 63 characters, starting and ending with a letter or a digit: it becomes a
+label value). Called as (list $ $p); returns the JSON object {"users": [...]} holding this tenant's usernames, sorted, without
+duplicates. Key absent, blank, or no entry for this tenant: an empty list, and nothing else in the chart changes. An entry
+for another tenant is not an error (the list is written ahead of the tenants). A malformed entry is refused, whoever it names.
+The platform owns this: no composition value reaches it.
+*/}}
+{{- define "selfservice-krateo.tenantReaders" -}}
+{{- $root := index . 0 -}}
+{{- $raw := include "selfservice-krateo.platformKey" (list $root (index . 1) "parent-sso-readers") | trim -}}
+{{- $tn := include "selfservice-krateo.tenantName" $root -}}
+{{- $users := list -}}
+{{- if $raw -}}
+{{-   range $e := splitList "," $raw -}}
+{{-     $e = trim $e -}}
+{{-     $kv := splitList "=" $e -}}
+{{-     if ne (len $kv) 2 -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must be <owner>.<instance>=<username>" $e) -}}
+{{-     end -}}
+{{-     $parts := splitList "." (trim (index $kv 0)) -}}
+{{-     $user := trim (index $kv 1) -}}
+{{-     if or (ne (len $parts) 2) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 0))) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 1))) (gt (len (index $parts 0)) 56) (gt (len (index $parts 1)) 40) -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must name the tenant as <owner>.<instance>: two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40" $e) -}}
+{{-     end -}}
+{{-     if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$" $user) -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must end in a username of letters, digits, . _ - (at most 63 characters, starting and ending with a letter or a digit)" $e) -}}
+{{-     end -}}
+{{-     if eq (trim (index $kv 0)) $tn -}}
+{{-       $users = append $users $user -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- dict "users" ($users | uniq | sortAlpha) | toJson -}}
+{{- end -}}
+
+{{/*
 The child-side name of the tenant's raw LLM client key Secret (data key apiKey), synced from the host Secret
 <cluster>-llm-client. Fixed on purpose: agents.keySecretName is ignored (deprecated). Every name the key ever had as
 an init-manifest object (the default llm-gateway-key, or a CR's own choice) is deleted by vcluster once the object
@@ -720,6 +758,22 @@ claimGroup: {{ $claim | quote }}
 claimGroups: {{ list (trimPrefix "/" $claim) (printf "/%s" (trimPrefix "/" $claim)) | toJson }}
 {{- else }}
 claimGroups: {{ list $claim | toJson }}
+{{- end }}
+{{- /* The readers of this tenant's own portal (selfservice-krateo.tenantReaders): emitted ONLY when the platform lists at least one
+       for this tenant, so the output without the key is byte-for-byte what it was. readerGroup is the Keycloak group's name,
+       readerClaimGroups what the token's groups claim carries for it (the same forms as claimGroups). */}}
+{{- $readers := (include "selfservice-krateo.tenantReaders" (list $ $p)) | fromJson }}
+{{- if $readers.users }}
+{{- $rClaim := printf "child:%s:reader" $tn }}
+readerGroup: {{ $rClaim | quote }}
+readers: {{ $readers.users | toJson }}
+{{- $rFull := $rClaim -}}
+{{- if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}{{- $rFull = printf "/%s" $rClaim -}}{{- end }}
+{{- if eq (include "selfservice-krateo.groupsDualForm" .) "true" }}
+readerClaimGroups: {{ list $rClaim (printf "/%s" $rClaim) | toJson }}
+{{- else }}
+readerClaimGroups: {{ list $rFull | toJson }}
+{{- end }}
 {{- end }}
 clientId: {{ printf "child-%s" $tn | quote }}
 objectName: {{ printf "child-%s" $tn | quote }}
