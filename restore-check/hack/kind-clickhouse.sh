@@ -334,6 +334,32 @@ run_check
 check "audit: rpo_exceeded" "$(line audit '.result + "/" + .reason')" "failed/rpo_exceeded"
 nopods "rpo"
 
+step "3c2. a definition in the bucket that holds a second statement"
+# The writer's key could plant text in a definition file. The audit definition of exampledb.evolved (stored in the increment) gets a
+# second statement that would create a table called planted. (a) end to end: the check must fail on it. (b) directly, against the real
+# server in the source pod, with the exact script the check uses for a definition: nothing is created, and a control shows that the same
+# text through a multi-statement client DOES create the table, so the test can see a planted table at all.
+orig=$(printf "SELECT raw FROM s3('%s','@@AK@@','@@SK@@','RawBLOB','raw String') FORMAT TSVRaw;\n" "$U/audit/c1/c2/metadata/exampledb/evolved.sql" | chq)
+[ -n "$orig" ] && pass "the increment holds the changed definition of exampledb.evolved" || fail "no definition of evolved in the increment"
+planted_sql="CREATE TABLE exampledb.planted (x UInt8) ENGINE = Memory"
+tampered="${orig/#ATTACH TABLE/CREATE TABLE}; $planted_sql"
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/c2/metadata/exampledb/evolved.sql'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'${tampered//\'/\\\'}'" | chq >/dev/null || fail "plant the definition"
+run_check
+r=$(line audit .reason)
+case "$r" in restore|definition_unrecognised) pass "audit: the check fails on the planted definition ($r)" ;; *) fail "audit: planted definition gave '$r'" ;; esac
+nopods "planted definition"
+printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/c2/metadata/exampledb/evolved.sql'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'${orig//\'/\\\'}'" | chq >/dev/null || fail "restore the definition"
+ONE_SCRIPT=$(sed -n "/^CH_ONE_SCRIPT='/,/^ch_one()/p" "$S/chart/files/restore-check.sh" | sed '$d' | sed "1s/^CH_ONE_SCRIPT='//" | sed '$s/'"'"'$//')
+exists() { echo "EXISTS TABLE exampledb.$1" | chq; }
+printf '%s; %s' "CREATE TABLE exampledb.one_ok (x UInt8) ENGINE = Memory" "$planted_sql" | k -n store exec -i ch-src -- bash -c "$ONE_SCRIPT" _ 8123 >/dev/null 2>"$S/one.err" && fail "the one-statement call accepted two statements" || pass "the one-statement call refuses two statements: $(head -c 120 "$S/one.err" | tr '\n' ' ')"
+check "nothing of it was created: no planted table" "$(exists planted)" 0
+check "nor the first statement" "$(exists one_ok)" 0
+printf '%s' "CREATE TABLE exampledb.one_ok (x UInt8) ENGINE = Memory" | k -n store exec -i ch-src -- bash -c "$ONE_SCRIPT" _ 8123 >/dev/null 2>&1 && pass "a single statement runs" || fail "a single statement was refused"
+check "and creates its table" "$(exists one_ok)" 1
+printf '%s; %s' "SELECT 1" "$planted_sql" | chq >/dev/null 2>&1
+check "CONTROL: the same two statements through a multi-statement client do create the planted table" "$(exists planted)" 1
+echo "DROP TABLE exampledb.planted; DROP TABLE exampledb.one_ok" | chq >/dev/null 2>&1
+
 step "3d. a failed restore: its log never holds the key"
 # One data object of the billing backup is hidden (a delete marker, written with the root key), so ClickHouse fails to read it during the
 # RESTORE and prints the failed query with its error. The job log is searched for both halves of the read-only key.

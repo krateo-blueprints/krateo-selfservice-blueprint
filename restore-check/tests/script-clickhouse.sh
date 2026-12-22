@@ -265,6 +265,35 @@ run audit META_LINE="$INCR" BASE_LINE="$BASE_FULL" DEF_ERR=1
 check "any other error stays an error" "$(J '.reason')" restore
 check "and the base is not tried" "$(grep -c 'c1/c1/metadata/exampledb' "$work/sql")" 0
 
+# ch_one, the one-statement call, run for real against a stand-in for the server's HTTP interface
+run audit
+check "the definition call has the key variables removed from its environment" "$(grep -c 'env -u S3_AK -u S3_SK timeout -k 5 [0-9]* bash -c' "$work/calls")" 1
+check "and goes to the HTTP interface on 127.0.0.1:8123" "$(grep -c '/dev/tcp/127.0.0.1/${1:-8123}' "$work/calls")" 1
+python3 - "$work/http.port" "$work/http.body" <<'PY' &
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(s):
+        b = s.rfile.read(int(s.headers["Content-Length"]))
+        open(sys.argv[2], "ab").write(b + b"\n---\n")
+        bad = b";" in b
+        out = b"Code: 62. multi-statements are not allowed\n" if bad else b"Ok.\n"
+        s.send_response(400 if bad else 200); s.send_header("Content-Length", str(len(out))); s.end_headers(); s.wfile.write(out)
+    def log_message(*a): pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[1], "w").write(str(srv.server_port))
+srv.serve_forever()
+PY
+HTTP_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$work/http.port" ] && break; sleep 0.5; done
+ONE_SCRIPT=$(sed -n "/^CH_ONE_SCRIPT='/,/^ch_one()/p" "$work/cfg/restore-check.sh" | sed '$d' | sed "1s/^CH_ONE_SCRIPT='//" | sed '$s/'"'"'$//')
+printf 'CREATE TABLE exampledb.t (a Int)\nENGINE = MergeTree ORDER BY a' | S3_AK=AKEYAKEY1 bash -c "$ONE_SCRIPT" _ "$(cat "$work/http.port")" 2>"$work/one.err"
+check "one statement is sent as the body and accepted" "$?" 0
+check "the body is exactly the statement" "$(head -n2 "$work/http.body" | tr '\n' '|')" "CREATE TABLE exampledb.t (a Int)|ENGINE = MergeTree ORDER BY a|"
+printf 'CREATE TABLE exampledb.t (a Int); CREATE TABLE exampledb.planted (b Int)' | bash -c "$ONE_SCRIPT" _ "$(cat "$work/http.port")" 2>"$work/one.err"
+check "a second statement is refused by the server and the call fails" "$?" 1
+contains "with the server's message on stderr" "$(cat "$work/one.err")" "multi-statements"
+kill "$HTTP_PID" 2>/dev/null; wait "$HTTP_PID" 2>/dev/null
+
 # a definition from the bucket cannot carry the key placeholder, nor a second statement
 run audit DEF="CREATE TABLE exampledb.events (ts DateTime, k String DEFAULT '@@AK@@') ENGINE = MergeTree ORDER BY ts"
 check "a definition holding @@ is definition_unrecognised" "$(J '.reason')" definition_unrecognised

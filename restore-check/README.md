@@ -96,8 +96,9 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    backups looked at. The check walks the chain rather than parsing the backup's `.backup` index: that index is ClickHouse's own XML
    format, and the walk needs nothing but the existence of the file at its documented path. The `RESTORE` itself runs from the newest
    backup, which resolves its base on its own.
-   A definition comes from the bucket, so it is never trusted as SQL with the key: each one runs alone (one statement, no `--multiquery`,
-   no key replacement), one containing `@@` is `definition_unrecognised`, and only the chart's own statements (the stops and the restore)
+   A definition comes from the bucket, so it is never trusted as SQL with the key: each one is sent alone to the server's HTTP interface on 127.0.0.1:8123 from inside the pod (one statement
+   per request, no client-side features such as reading a local file, no key replacement, the key variables removed from the call's
+   environment; the pod's bash does the HTTP, nothing is installed), one containing `@@` is `definition_unrecognised`, and only the chart's own statements (the stops and the restore)
    are sent with the key. What clickhouse-client prints on failure (it includes the query) leaves the pod with both key values replaced
    by `[hidden]`.
 5. Counts (`ch_compare`, one function), against the table's entry of `metadata.json`: the plain count must lie between the smaller and the larger of `rows_before` and

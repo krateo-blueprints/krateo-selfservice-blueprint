@@ -333,10 +333,23 @@ ch_sql() {
     [ -z "$err" ] || printf "%s\n" "$err" >&2
     exit $rc' _ "$1"
 }
-# ch_one <seconds> : ONE statement that came from the bucket (a table definition), on stdin. No key replacement and no --multiquery, so
-# a second statement or the placeholder in it can neither run nor carry the key out.
+# ch_one <seconds> : ONE statement that came from the bucket (a table definition), body on stdin. It goes to the server's HTTP interface
+# on 127.0.0.1:8123 from inside the pod, which takes exactly one statement per request and has no client-side features (clickhouse-client
+# runs several statements and can read the client's own files, whose environment holds the key). The pod's bash does the HTTP itself
+# (/dev/tcp), so nothing is installed; the body comes from stdin, nothing of the definition is in an argument, and the key variables
+# are removed from the environment of the call anyway. A status other than 200 is a failure and the server's message goes to stderr.
+CH_ONE_SCRIPT='
+f=$(mktemp) || exit 1; cat >"$f"; n=$(wc -c <"$f" | tr -d " ")
+exec 3<>/dev/tcp/127.0.0.1/${1:-8123} || exit 1
+printf "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: %s\r\nConnection: close\r\n\r\n" "$n" >&3
+cat "$f" >&3; rm -f "$f"
+resp=$(cat <&3); exec 3>&-
+status=$(printf "%s" "$resp" | head -n 1 | cut -d" " -f2)
+[ "$status" = 200 ] && exit 0
+body=$(printf "%s" "$resp" | tr -d "\r" | sed "1,/^$/d")
+printf "HTTP %s: %s\n" "$status" "$body" | head -c 600 >&2; exit 1'
 ch_one() {
-  k exec -i "$CH_POD" -c clickhouse -- bash -c 'timeout -k 5 "$1" clickhouse-client' _ "$1"
+  k exec -i "$CH_POD" -c clickhouse -- env -u S3_AK -u S3_SK timeout -k 5 "$1" bash -c "$CH_ONE_SCRIPT" _ 8123
 }
 
 # The statements that restore one table into the throwaway server, ONE way for every table of every set (measured by the backup chart's own
