@@ -45,6 +45,22 @@ tests:
       childKrateo.ssoFederation.adminGroup: group-one
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  adminGroup: "group-one"\n'}
+  - it: own mode, OpenStack access - the group that gets in from child-sso-federation 0.4.0 is mfa.adminGroup, and selfservice passes no keystone.groups of its own
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      # Fixed on purpose: with the default group the members of "<instanceName>-admins" in the child's Keycloak are let into
+      # OpenStack and nobody else; changing this changes who is refused at the next sign-in of every existing child.
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: true\n  username: "user-one"\n  adminGroup: "dev-admins"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '(^|\n)keystone:'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'groups:'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'readerGroup'}
+  - it: own mode, OpenStack access - the group set by the override is the one let in
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.ssoFederation.adminGroup: group-one
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  adminGroup: "group-one"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '(^|\n)keystone:'}
   - it: the federation off passes no keys
     documentSelector: {path: kind, value: Vcluster}
     set:
