@@ -2,7 +2,7 @@
 WHO MAY DO WHAT.
 
   read, platform namespace   every group in readerGroups (default system:authenticated): get, list, watch Announcements in the
-                             platform namespace only, plus get on the two RESTActions that serve them (snowplow's /call needs it).
+                             platform namespace only, plus get on the three RESTActions that serve them (snowplow's /call needs it).
                              A Role and RoleBinding, so the grant stops at that namespace.
   read, own tenant namespace the ClusterRole krateo-announcements-tenant-read below is NEVER bound by this chart. It joins the
                              tenant reader (the tenant-access convention), and a tenant holds it only through the namespaced
@@ -25,7 +25,7 @@ rules:
     verbs: [get, list, watch]
   - apiGroups: [templates.krateo.io]
     resources: [restactions]
-    resourceNames: [announcements-home, announcements-service]
+    resourceNames: [announcements-home, announcements-service, announcements-blueprint]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

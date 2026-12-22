@@ -4,6 +4,39 @@
 
 ## Unreleased
 
+## 0.2.165
+
+### Added
+
+- **A rehearsal of the child substrate roll on a throw-away cluster.** The new `vcluster-handover-rehearsal-kind` workflow
+  runs the real core-provider, the published vcluster charts and the published `selfservice-krateo`, `child-platform-profile` and
+  `child-platform-profile-crd` charts through the sequence an operator follows to move a live child from vcluster 0.36.0 to 0.37.9:
+  the `vcluster` definition moves with `upgradePolicy: Manual`, the parent composition is paused, the `selfservice-krateo`
+  definition and the profile move together, then the parent is unpaused. It checks that the release is upgraded in place (no
+  uninstall), that the child's disk and the data written in the child survive, that the control plane restarts once, and that the
+  child runs the pinned images. A final step flips the definition to `Automatic` and checks the old version is pruned from the served versions without touching the
+  child; whether the old controller Deployment is also removed is only recorded, because of a known core-provider defect (the clean-up
+  check for a version that changed under `Manual` runs once and is not retried; harmless, the old version is no longer served and has no
+  instances). A second job runs the same sequence with `upgradePolicy: Automatic` as a control and prints what really happens to the child. Both jobs
+  end with an evidence block (timestamps, disk and object identities before and after, helm history, the controllers' delete lines).
+
+### Changed
+
+- **The unit-test run refuses an emptied or missing snapshot.** helm-unittest writes a snapshot that is not there instead of failing, so a snapshot file emptied to `{}` or deleted made its test pass against itself. `hack/unittest-chart.sh` now checks, before the run, that no snapshot file is empty or `{}` and that every `matchSnapshot` assertion has its stored entry, and after the run that nothing in `chart/tests/__snapshot__` changed (`hack/check-snapshots.py`). To change a snapshot on purpose, run `bash hack/unittest-chart.sh -u`: the updated files are copied back for review. The `vcluster_config_determinism_*` suites are exempt, they snapshot at run time by design. The check has its own test with one planted defect per case (`hack/test-check-snapshots.sh`).
+
+### Fixed
+
+- **Notices for one blueprint now show on its blueprint page, and a blueprint that shares a name with another is told apart.** The blueprint page sends the blueprint's own `name` and `namespace`, which `announcements-service` reads as a composition's identity, so only the home list came back. A third RESTAction, `announcements-blueprint`, serves that page: the platform's and the tenant's notices plus those whose `spec.blueprint` equals the name. A notice may set the new optional `spec.blueprintNamespace` to name one namespace (absent means any; refused without `blueprint`); `announcements-service` follows the same rule through the composition's `krateo.io/composition-definition-namespace` label. Set `announcements.apiRef` of the blueprints page to `announcements-blueprint`. The Role that lets readers get the RESTActions includes the new one.
+- **The host API server rule no longer blocks the API server where its address is on every node.** On a Cilium cluster a NetworkPolicy `ipBlock` never selects a node, so every egress rule that named the API server by address blocked it. New explicit choice `apiServerEgress: address | port` (default `address`, nothing changes) in `tenantIsolation`, in `blueprint-sandbox` (`networkPolicy.apiServerEgress`) and in `backup-copy` (`networkPolicy.apiServerEgress`, beside `apiServer`). `port` renders the ports in `apiServerPorts` (`blueprint-sandbox`: `networkPolicy.apiServerPorts`; `backup-copy`: `networkPolicy.apiServer.port`) with no destination. The ports must be set, must not include 443, and the address list must be empty; each of those is refused at render, naming the key. An empty address list alone never switches the behaviour. `tenantIsolation.apiServerPorts` is new (default `[]`) and travels in the platform key `tenant-isolation`.
+- **The tenant isolation API rule moved out of the policy that selects every pod.** It is now its own NetworkPolicy, `<instance>-api-server-egress`, selecting only pods without the label `vcluster.loft.sh/managed-by`. Tenant workloads (every pod the syncer creates carries that label) no longer have a path to the host API server; the vcluster control plane and the etcd snapshot job keep it.
+- **With a tenant edge, visitors are admitted by a policy that selects the edge Gateway's pods.** The `0.0.0.0/0` ingress `ipBlock` rule leaves the every-pod policy when `childKrateo.ingress.domain` is set; `<instance>-edge-ingress` admits TCP 443 with no source to the edge Gateway's proxy pods only (gateway name label, and `vcluster.loft.sh/managed-by` absent). Before you upgrade: a `type: LoadBalancer` Service that a tenant creates in its own child is no longer reachable by visitors on a child with an edge; the edge Gateway is the only public entry. Without an edge the `ipBlock` rule is unchanged.
+- **The sandbox runner passes `tolerations: []` to the per-run collector**, which collector 0.1.56 and later require in deployment mode.
+- **The tenant's LLM client key Secret is one object, with one key, for the life of the composition: switching the agents off and on no longer deletes and re-creates it.**
+  `<instance>-llm-client` is read by pods in the child (kagent agents, the voice UI), so vcluster syncs it both ways, and a delete and re-create under a running
+  consumer can leave a stale child copy. It is now rendered whether or not the agents are on: off, the same object stays with the key it already holds (nothing is
+  generated or changed); on again, it is the same key. The gateway's hash Secrets still go in the same upgrade when the agents go off, so the key is refused at once.
+  Rotation patches the same object in place, as before. See docs/llm-key-rotation.md, "One Secret for the life of the composition".
+
 ## 0.2.164
 
 ### Breaking

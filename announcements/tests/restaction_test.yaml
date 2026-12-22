@@ -2,6 +2,7 @@ suite: the announcements RESTActions
 templates:
   - templates/restaction-home.yaml
   - templates/restaction-service.yaml
+  - templates/restaction-blueprint.yaml
 release:
   name: announcements
   namespace: krateo-system
@@ -19,6 +20,24 @@ tests:
       - isKind: {of: RESTAction}
       - equal: {path: metadata.name, value: announcements-service}
       - equal: {path: metadata.namespace, value: krateo-system}
+
+  - it: renders announcements-blueprint in the platform namespace, with one read and no path built from the request
+    template: templates/restaction-blueprint.yaml
+    asserts:
+      - isKind: {of: RESTAction}
+      - equal: {path: metadata.name, value: announcements-blueprint}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - lengthEqual: {path: spec.api, count: 1}
+      - equal: {path: 'spec.api[0].path', value: /apis/selfservice.krateo.io/v1alpha1/announcements}
+      - equal: {path: 'spec.api[0].userAccessFilter.namespaceFrom', value: .metadata.namespace}
+      - matchRegex: {path: spec.filter, pattern: 'bp == \$bp'}
+      - matchRegex: {path: spec.filter, pattern: 'blueprintNamespace'}
+
+  - it: the service action compares the composition's namespace label too
+    template: templates/restaction-service.yaml
+    asserts:
+      - matchRegex: {path: 'spec.api[2].filter', pattern: 'krateo.io/composition-definition-namespace'}
+      - matchRegex: {path: spec.filter, pattern: 'blueprintNamespace'}
 
   - it: lists Announcements cluster-wide as snowplow and keeps only what the caller may get, in the item's own namespace
     asserts:

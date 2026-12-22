@@ -24,10 +24,18 @@ Output: { count, items: [ { name, namespace, scope, severity, title, text, start
 Active now: startsAt <= now < endsAt. An object whose timestamps cannot be read is dropped, never shown.
 Sorted error, warning, info, then startsAt, namespace, name; cut at maxItems after sorting: the same input gives the same bytes.
 Argument "derive": true on the service action, which takes the blueprint from the explicit extra `blueprint` when present and
-otherwise from the composition it read as the caller (.composition.cd, see restaction-service.yaml).
+otherwise from the composition it read as the caller (.composition.cd and .composition.cdns, see restaction-service.yaml).
+Argument "page": true on the blueprint-page action, whose extras `name` and `namespace` are the blueprint's own (a CompositionDefinition's).
+A notice that sets spec.blueprintNamespace matches only that namespace ($ns); with the explicit `blueprint` override ($anyns) it
+matches the name only. See "announcements.matchBlueprint".
 THE ORDER IS A GUARANTEED CONTRACT: the portal takes the first N items as returned and never sorts client-side.
 titleKey/titleParams and textKey/textParams are emitted only when set; title and text are always present (the fallback).
 */ -}}
+{{- /* The select expression of the two actions that show service notices: no blueprint, or this blueprint (and, when the notice names a namespace, that namespace). */ -}}
+{{- define "announcements.matchBlueprint" -}}
+(bp == "" or (bp == $bp and ((.spec.blueprintNamespace // "") as $w | $w == "" or $anyns or $w == $ns)))
+{{- end -}}
+
 {{- define "announcements.finalFilter" -}}
 def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
 def rank: { "error": 0, "warning": 1, "info": 2 }[.] // 3;
@@ -38,8 +46,15 @@ def active($now): (try ((.spec.startsAt | ts) <= $now and $now < (.spec.endsAt |
 ((.blueprint // "") | if type == "string" then . else "" end) as $override
 | ((try .composition.cd catch "") | if dns1123 then . else "" end) as $derived
 | (if $override != "" then $override else $derived end) as $bp
+| ((try .composition.cdns catch "") | if label1123 then . else "" end) as $ns
+| ($override != "") as $anyns
+{{- else if .page }}
+{{ include "announcements.validate" . }}
+((.name // "") | str | if dns1123 then . else "" end) as $bp
+| ((.namespace // "") | str | if label1123 then . else "" end) as $ns
+| false as $anyns
 {{- else }}
-(.blueprint // "" | if type == "string" then . else "" end) as $bp
+"" as $bp | "" as $ns | false as $anyns
 {{- end }}
 | now as $now
 | ([ (.announcements // [])[]

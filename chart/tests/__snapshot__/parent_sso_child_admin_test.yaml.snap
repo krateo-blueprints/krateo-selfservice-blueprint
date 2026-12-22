@@ -589,6 +589,10 @@ has no password anywhere in the rendered output (every document of every templat
               statefulSet:
                 extraArgs:
                   - --quota-backend-bytes=4294967296
+                image:
+                  registry: registry.k8s.io
+                  repository: etcd
+                  tag: 3.6.18-0@sha256:476376559da943bafe3b507f7066837a7d8e056bac011e81ccea36b1629055e3
                 persistence:
                   volumeClaim:
                     retentionPolicy: Delete
@@ -600,11 +604,18 @@ has no password anywhere in the rendered output (every document of every templat
                   requests:
                     cpu: 100m
                     memory: 256Mi
+        coredns:
+          deployment:
+            image: mirror.gcr.io/coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26
         distro:
           k8s:
             apiServer:
               extraArgs:
                 - --authentication-config=/etc/krateo/auth-config.yaml
+            image:
+              registry: ghcr.io
+              repository: loft-sh/kubernetes
+              tag: v1.36.8@sha256:1be6869612bb3d3a1965b61b29753a4fba8465f739a841743b1854c9f88c6ce7
         statefulSet:
           persistence:
             addVolumeMounts:
@@ -657,7 +668,7 @@ has no password anywhere in the rendered output (every document of every templat
               - chart:
                   name: installer
                   repo: oci://ghcr.io/krateo-platformops/charts
-                  version: 0.3.927
+                  version: 0.3.937
                 release:
                   name: installer
                   namespace: krateo-system
@@ -755,6 +766,10 @@ has no password anywhere in the rendered output (every document of every templat
                         # The chart refuses its default priorityClassName (krateo-node-agent) in deployment mode,
                         # where it creates no PriorityClass (templates/priorityclass.yaml). Blank it with the mode.
                         priorityClassName: ""
+                        # From otel-collector-daemonset 0.1.56 the collector tolerates every taint by default (it is a node agent that must run on
+                        # tainted system nodes). A child's collector is an ordinary Deployment and must not: the chart refuses to render in deployment
+                        # mode without this explicit empty list. The child installer must declare the key (it prunes an undeclared one silently).
+                        tolerations: []
                         presets:
                           logsCollection: {enabled: false}
                           hostMetrics: {enabled: false}
@@ -793,13 +808,201 @@ has no password anywhere in the rendered output (every document of every templat
                         SNOWPLOW_API_BASE_URL: https://snowplow.dev.cmp.example.test
                         EVENTS_API_BASE_URL: https://sse.dev.cmp.example.test
                         EVENTS_PUSH_API_BASE_URL: https://sse.dev.cmp.example.test
+                    gatedActions:
+                      actions:
+                      - acr: gold
+                        capability: compositions.delete
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Deleting a composition
+                        match:
+                          group: composition.krateo.io
+                          resource: '*'
+                          verbs:
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: namespaces.delete
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Deleting a namespace
+                        match:
+                          group: ""
+                          resource: namespaces
+                          verbs:
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: crds.delete
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Deleting a resource definition
+                        match:
+                          group: apiextensions.k8s.io
+                          resource: customresourcedefinitions
+                          verbs:
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: rbac.roles.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing a role
+                        match:
+                          group: rbac.authorization.k8s.io
+                          resource: roles
+                          verbs:
+                          - create
+                          - update
+                          - patch
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: rbac.rolebindings.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing a role assignment
+                        match:
+                          group: rbac.authorization.k8s.io
+                          resource: rolebindings
+                          verbs:
+                          - create
+                          - update
+                          - patch
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: rbac.clusterroles.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing a cluster role
+                        match:
+                          group: rbac.authorization.k8s.io
+                          resource: clusterroles
+                          verbs:
+                          - create
+                          - update
+                          - patch
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: rbac.clusterrolebindings.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing a cluster role assignment
+                        match:
+                          group: rbac.authorization.k8s.io
+                          resource: clusterrolebindings
+                          verbs:
+                          - create
+                          - update
+                          - patch
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: secrets.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing a secret
+                        match:
+                          group: ""
+                          resource: secrets
+                          verbs:
+                          - create
+                          - update
+                          - patch
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: admission.vap.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing an admission policy
+                        match:
+                          group: admissionregistration.k8s.io
+                          resource: validatingadmissionpolicies
+                          verbs:
+                          - create
+                          - update
+                          - patch
+                          - delete
+                          - deletecollection
+                        validationActions:
+                        - Audit
+                        - Warn
+                      - acr: gold
+                        capability: admission.vapbindings.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing an admission policy binding
+                        match:
+                          group: admissionregistration.k8s.io
+                          resource: validatingadmissionpolicybindings
+                          verbs:
+                          - create
+                          - update
+                          - patch
+                          - delete
+                          - deletecollection
+                        validationActions:
+                        - Audit
+                        - Warn
+                      - acr: gold
+                        capability: admission.webhooks.validating.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing a validating webhook
+                        match:
+                          group: admissionregistration.k8s.io
+                          resource: validatingwebhookconfigurations
+                          verbs:
+                          - create
+                          - update
+                          - patch
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: admission.webhooks.mutating.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing a mutating webhook
+                        match:
+                          group: admissionregistration.k8s.io
+                          resource: mutatingwebhookconfigurations
+                          verbs:
+                          - create
+                          - update
+                          - patch
+                          - delete
+                          - deletecollection
+                      - acr: gold
+                        capability: installer.write
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Changing the platform installation
+                        match:
+                          group: composition.krateo.io
+                          resource: installers
+                          verbs:
+                          - update
+                          - patch
+                          - delete
+                      - acr: gold
+                        capability: pods.exec
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Opening a shell in a container
+                        match:
+                          group: ""
+                          resource: pods/exec
+                          verbs:
+                          - connect
+                      - acr: gold
+                        capability: pods.attach
+                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        label: Attaching to a container
+                        match:
+                          group: ""
+                          resource: pods/attach
+                          verbs:
+                          - connect
+                      enabled: true
+                      readerGroup: krateo:principal:human
+                      validationActions:
+                      - Deny
                     # NOTE: the child installer must be >= 0.3.25 for this to take effect — that is the
                     # release where .Values.components began honouring registerOnly and tier for a PINNED
                     # component (before it, only version was read and this block was silently ignored).
               - chart:
                   name: child-sso-federation
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.1.27
+                  version: 0.2.0
                 release:
                   name: sso-federation
                   namespace: krateo-system
@@ -824,6 +1027,8 @@ has no password anywhere in the rendered output (every document of every templat
                   openstack:
                     compositionVersion: "0.3.77"
                     project: "dev"
+                    osInterface: "internal"
+                    underlayMTU: 1460
               - chart:
                   name: child-parent-sso
                   repo: oci://ghcr.io/krateo-blueprints/charts
@@ -856,11 +1061,19 @@ has no password anywhere in the rendered output (every document of every templat
         podSecurityStandard: baseline
       sync:
         fromHost:
+          configMaps:
+            enabled: true
+            mappings:
+              byName:
+                /dev-trial-info: krateo-system/tenant-trial-info
+                /tenant-credit: krateo-system/tenant-credit
           nodes:
             enabled: false
         toHost:
           pods:
             useSecretsForSATokens: true
+      telemetry:
+        enabled: false
   27: |
     apiVersion: v1
     data:
@@ -888,3 +1101,17 @@ has no password anywhere in the rendered output (every document of every templat
     metadata:
       name: auth-config
       namespace: tenant-acme
+  28: |
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      labels:
+        app.kubernetes.io/instance: dev
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: selfservice-krateo
+        helm.sh/chart: selfservice-krateo-9.8.7
+      name: dev-llm-client
+      namespace: tenant-acme
+    stringData:
+      apiKey: ""
+    type: Opaque

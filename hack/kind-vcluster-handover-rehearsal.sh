@@ -38,7 +38,9 @@
 # Needs kind, kubectl, helm, docker, jq on PATH. Env: KIND_NODE_IMAGE.
 set -uo pipefail
 scenario="${1:-handover}"
-case "$scenario" in handover|automatic) ;; *) echo "usage: $0 [handover|automatic]"; exit 2;; esac
+case "$scenario" in handover|automatic|telemetry) ;; *) echo "usage: $0 [handover|automatic|telemetry]"; exit 2;; esac
+# telemetry: the published pair only (no vcluster or selfservice move); the profile then turns the syncer's telemetry off.
+if [ "$scenario" = telemetry ]; then : "${VC_OLD:=0.37.9}" "${SS_OLD:=0.2.164}" "${SS_NEW:=0.2.164}"; fi
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 CORE_PROVIDER_VERSION="${CORE_PROVIDER_VERSION:-2.13.181}"
 VC_OLD="${VC_OLD:-0.36.0}"; VC_NEW="${VC_NEW:-0.37.9}"
@@ -165,6 +167,7 @@ new_pods() { # new_pods <role>: distinct pods of the role first seen after the s
 log "kind cluster $cluster, scenario $scenario"
 kind create cluster --name "$cluster" --kubeconfig "$kc" --image "$node_image" --wait 180s || die "kind"
 K create namespace "$cns" >/dev/null; K create namespace "$ns" >/dev/null
+K label namespace "$ns" rehearsal.krateo.io/no-synced-pods=true >/dev/null
 # The child's own platform workloads are synced into this namespace as pods named `<name>-x-<namespace>-x-<child>`; on a small runner they
 # would starve the control plane's rolling surge and etcd, and they play no part in the path under test, so their creation is refused. The
 # child's API server, its etcd and the objects stored in it (the marker) are untouched.
@@ -187,7 +190,7 @@ spec:
   policyName: no-synced-child-workloads
   validationActions: [Deny]
   matchResources:
-    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $ns}}
+    namespaceSelector: {matchLabels: {rehearsal.krateo.io/no-synced-pods: "true"}}
 YAML
 
 log "core-provider $CORE_PROVIDER_VERSION"
@@ -199,13 +202,20 @@ must H install core-provider "$ocirepo/core-provider" --version "$CORE_PROVIDER_
   --set cdc.pool.default.resources.requests.cpu=50m --set cdc.pool.default.resources.requests.memory=256Mi \
   --set cdc.resyncInterval=30s
 
-profile_install() { # profile_install <version>: the CRD first, then the profile, with the same small-runner overrides for every version
+if [ "$scenario" = telemetry ]; then
+  # selfservice-krateo 0.2.164 generates the child admin password with an External Secrets generator and ExternalSecret, so the real CRDs and
+  # controller are installed (the same pinned chart the child-admin-password test uses).
+  must H repo add external-secrets https://charts.external-secrets.io >/dev/null
+  must H upgrade --install external-secrets external-secrets/external-secrets --version "${ESO_CHART_VERSION:-2.14.0}" -n external-secrets --create-namespace \
+    --set installCRDs=true --wait --timeout 8m >/dev/null
+fi
+profile_install() { # profile_install <version> [extra helm args]: the CRD first, then the profile, with the same small-runner overrides for every version
   must H upgrade --install child-platform-profile-crd "$bpcharts/child-platform-profile-crd" --version "$1" -n "$cns" --wait
   must H upgrade --install child-platform-profile "$bpcharts/child-platform-profile" --version "$1" -n "$cns" --wait \
     --set vcluster.controlPlane.statefulSet.resources.requests.cpu=200m --set vcluster.controlPlane.statefulSet.resources.requests.memory=512Mi \
     --set vcluster.controlPlane.statefulSet.resources.limits.cpu=2 --set vcluster.controlPlane.statefulSet.resources.limits.memory=2Gi \
     --set vcluster.controlPlane.backingStore.etcd.deploy.statefulSet.resources.requests.cpu=50m \
-    --set vcluster.controlPlane.backingStore.etcd.deploy.statefulSet.resources.requests.memory=128Mi
+    --set vcluster.controlPlane.backingStore.etcd.deploy.statefulSet.resources.requests.memory=128Mi "${@:2}"
 }
 
 log "the released state: vcluster $VC_OLD, profile and selfservice-krateo $SS_OLD"
@@ -234,6 +244,8 @@ parent_res="$parent_plural.$(vv "$SS_OLD").composition.krateo.io"
 echo "parent kind $parent_kind ($crd), versions: $(K get crd "$crd" -o jsonpath='{.spec.versions[*].name}')"
 
 log "the live child at the released versions"
+# 0.2.146 still takes the legacy password in the spec; 0.2.164 refuses it on a new composition (the platform generates it)
+childadmin_pw=", password: rehearsal-placeholder-not-a-secret"; [ "$scenario" != telemetry ] || childadmin_pw=""
 K apply -f - >/dev/null <<EOF
 apiVersion: composition.krateo.io/$(vv "$SS_OLD")
 kind: $parent_kind
@@ -241,7 +253,7 @@ metadata: {name: $name, namespace: $ns}
 spec:
   instanceName: $name
   datastore: etcd
-  childAdmin: {username: $name, password: rehearsal-placeholder-not-a-secret}
+  childAdmin: {username: $name$childadmin_pw}
 EOF
 poll "the Vcluster exists" 600 K -n "$ns" get vclusters.composition.krateo.io "$name" || die "no Vcluster rendered"
 child_up || die "child at $VC_OLD not up"
@@ -261,6 +273,49 @@ v_old="$(KC get --raw /version | jq -r .gitVersion)"
 dns_old="$(KC -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.containers[0].image}')"
 echo "marker $marker in namespace uid $ns_uid; etcd PVC $pvc0; control-plane revision $rev0; Vcluster uid $vc_uid0; etcd StatefulSet uid $sts_uid0; child kubernetes $v_old, coredns $dns_old"
 pod_watch & watch_pid=$!
+
+vc_same_uid() { echo "Vcluster uid before $vc_uid0; now $(vc_uid)"; [ "$(vc_uid)" = "$vc_uid0" ]; }
+parent_ready_oss() { echo "Ready $(parent_cond Ready); Synced $(parent_cond Synced)"; [ "$(parent_cond Ready | cut -d/ -f1)" = True ] && [ "$(parent_cond Synced | cut -d/ -f1)" = True ]; }
+if [ "$scenario" = telemetry ]; then
+  # ---- the syncer's telemetry: on by default in the published pair, off once the profile says so ----------------------------------------
+  cp_running_image() { K -n "$ns" get pods -o json | jq -r --arg n "$name" '[.items[] | select(.metadata.name | test("^" + $n + "-[a-z0-9]+-[a-z0-9]{5}$")) | .status.containerStatuses[0] | "\(.image) restarts=\(.restartCount) ready=\(.ready)"] | join("; ")'; }
+  etcd_pod_uid() { K -n "$ns" get pod "$name-etcd-0" -o jsonpath='{.metadata.uid}'; }
+  # the config the syncer reads (a Secret in the host namespace, key config.yaml, rendered by the vcluster chart from the Vcluster spec)
+  syncer_telemetry() { K -n "$ns" get secret "vc-config-$name" -o jsonpath='{.data.config\.yaml}' 2>&1 | base64 -d 2>/dev/null | awk '/^telemetry:/{f=1;next} f&&/^[^ ]/{f=0} f&&/enabled:/{print $2; exit}'; }
+  local_profile_off() { # the profile chart of THIS checkout (the published 0.2.164 profile used above predates the key): vcluster.telemetry.enabled in its values
+    awk '/^vcluster:/{v=1;next} v&&/^[^ #]/{v=0} v&&/^  telemetry:/{t=1;next} t&&/^  [^ ]/{t=0} t&&/enabled:/{print $2; exit}' child-platform-profile/values.yaml
+  }
+  log "telemetry 1. before: the published profile leaves the vcluster default"
+  t0="$(syncer_telemetry)"; echo "syncer config telemetry.enabled before: ${t0:-<not found>}"
+  etcd_uid0="$(etcd_pod_uid)"; rev_s0="$(deploy_rev)"
+  default_on() { echo "telemetry.enabled in the syncer config: ${t0:-<not found>}"; [ "$t0" = true ]; }
+  assert TEL_DEFAULT_ON "the published 0.2.164 profile leaves the syncer's telemetry on (the vcluster default), so the control is real" default_on
+  checkout_off() { local v; v="$(local_profile_off)"; echo "child-platform-profile of this checkout renders telemetry.enabled: ${v:-<missing>}"; [ "$v" = false ]; }
+  assert TEL_PROFILE_RENDERS_OFF "the profile chart of this checkout renders vcluster.telemetry.enabled: false" checkout_off
+  sort -u "$work/pods.log" > "$work/pods.before"
+
+  log "telemetry 2. the profile carries vcluster.telemetry.enabled: false (the published chart plus the one key this change adds)"
+  profile_install "$SS_NEW" --set vcluster.telemetry.enabled=false
+  rolled_tel() { echo "config: $(syncer_telemetry); running: $(cp_running_image)"; [ "$(syncer_telemetry)" = false ] && [ "$(deploy_rev)" != "$rev_s0" ]; }
+  poll "the syncer's config says telemetry.enabled: false and the control plane rolled" 600 rolled_tel || die "the setting did not reach the syncer"
+  child_up || echo "(child not up)"
+  sleep 30
+  tel_off() { echo "telemetry.enabled in the syncer config: $(syncer_telemetry)"; [ "$(syncer_telemetry)" = false ]; }
+  one_cp_restart() { local c; c="$(new_pods cp)"; echo "control-plane pods created since: $c; etcd pod uid before $etcd_uid0, now $(etcd_pod_uid)"; [ "$c" = 1 ] && [ "$(etcd_pod_uid)" = "$etcd_uid0" ]; }
+  same_release() { local h; h="$(hist_json)" || return 1; hist_show; [ "$(jq -r 'map(select(.status == "uninstalled" or .status == "uninstalling")) | length' <<<"$h")" = 0 ] && [ "$(jq -r 'sort_by(.revision) | .[0].updated' <<<"$h")" = "$hist_first0" ] && [ "$(jq -r 'sort_by(.revision) | .[-1].status' <<<"$h")" = deployed ] && [ "$(jq -r 'length' <<<"$h")" -ge 2 ]; }
+  marker_kept() { [ "$(KC get namespace upgrade-marker -o jsonpath='{.metadata.uid}' 2>&1)" = "$ns_uid" ] && [ "$(KC -n upgrade-marker get configmap marker -o jsonpath='{.data.value}')" = "$marker" ]; }
+  pvc_same() { local p; p="$(pvc_id)"; echo "before $pvc0; now $p"; [ "$p" = "$pvc0" ]; }
+  assert TEL_OFF_IN_SYNCER "the syncer's own configuration now says telemetry.enabled: false" tel_off
+  assert TEL_ONE_RESTART "an existing child's control plane restarts exactly once and its etcd pod is untouched" one_cp_restart
+  assert TEL_SAME_RELEASE "the same helm release was upgraded in place (no uninstall)" same_release
+  assert TEL_PVC_SAME "the etcd PVC is the same one" pvc_same
+  assert TEL_MARKER "the data written in the child survives" marker_kept
+  assert TEL_PARENT_READY "the parent is Ready and Synced" parent_ready_oss
+  log "verdict (telemetry)"
+  rc=0; for i in "${ids[@]}"; do echo "  ${R[$i]}  $i"; [ "${R[$i]}" = PASS ] || rc=1; done
+  [ "$rc" = 0 ] && echo "TELEMETRY CHECK PASSED" || echo "TELEMETRY CHECK FAILED: see the evidence above"
+  exit "$rc"
+fi
 
 log "A. the vcluster definition moves $VC_OLD -> $VC_NEW"
 if [ "$scenario" = handover ]; then pol=Manual; else pol=Automatic; fi
