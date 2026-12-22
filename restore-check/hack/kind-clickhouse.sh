@@ -199,6 +199,9 @@ for s in audit billing; do
     # The row TTL is added AFTER the rows exist, and without materializing it: a table with a TTL drops expired rows as it is written, so
     # the way to have rows past their TTL in a backup is a TTL that has not been applied to them (merges are stopped on the source).
     echo "ALTER TABLE exampledb.aged MODIFY TTL ts + INTERVAL 1 DAY SETTINGS materialize_ttl_after_modify = 0" | chq >/dev/null
+    # The guard: the source really holds the expired rows (never a pass on an empty table) and they are past the TTL they now carry.
+    [ "$(echo "SELECT count() FROM exampledb.aged" | chq)" = 50 ] && pass "the source's aged table holds its 50 rows" || { fail "the source's aged table does not hold 50 rows"; exit 1; }
+    [ "$(echo "SELECT countIf(ts + INTERVAL 1 DAY < now()) FROM exampledb.aged" | chq)" = 50 ] && pass "and all 50 are past their TTL" || { fail "the aged rows are not past their TTL"; exit 1; }
     # four parts of the same 20 keys: left unmerged (merges are stopped on the source) they count 80 plain and 20 with FINAL. A merge on the
     # throwaway server before the counts would turn 80 into fewer, which is what stopping merges per table, after its create, prevents.
     for _ in 1 2 3 4; do echo "INSERT INTO exampledb.agg SELECT number, sumState(toUInt64(1)) FROM numbers(20) GROUP BY number" | chq >/dev/null; done
