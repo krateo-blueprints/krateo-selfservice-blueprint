@@ -124,7 +124,7 @@ w, img = sys.argv[1], sys.argv[2]
 def pod(n, ns, lab):
     return {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": n, "namespace": ns, "labels": lab},
             "spec": {"containers": [{"name": "w", "image": img,
-                     "command": ["sh", "-c", f"mkdir -p /www && echo {n} > /www/index.html && exec httpd -f -p 8080 -h /www"],
+                     "command": ["sh", "-c", f"while true; do printf 'HTTP/1.0 200 OK\\r\\n\\r\\n{n}\\n' | nc -l -p 8080; done"],
                      "ports": [{"name": "http", "containerPort": 8080}]}]}}
 items = []
 rows = [l.rstrip("\n").split("\t") for l in open(f"{w}/plan.tsv")]
@@ -141,7 +141,7 @@ for _ in $(seq 1 120); do
   n="$(K -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.name}{"="}{.status.phase}{.status.containerStatuses[0].ready}{"\n"}{end}' | grep -E '^(real|stray|forged)-' | grep -c '=Runningtrue' || true)"
   [ "$n" = "$((svc_count * 2 + 1))" ] && break; sleep 3
 done
-[ "$n" = "$((svc_count * 2 + 1))" ] && ok "STEP 3: all $n host pods run" || die "only $n of $((svc_count * 2 + 1)) host pods run"
+[ "$n" = "$((svc_count * 2 + 1))" ] && ok "STEP 3: all $n host pods run" || { K -n "$ns" logs "$(hn real-1 krateo-system)" 2>&1 | tail -5; die "only $n of $((svc_count * 2 + 1)) host pods run"; }
 
 echo "STEP 4: the premise, on the pinned vcluster"
 hl() { K -n "$ns" get pod "$1" -o "jsonpath=$2" 2>/dev/null; }
