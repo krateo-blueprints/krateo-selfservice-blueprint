@@ -44,7 +44,7 @@ statusDataTemplate:
         then ([ $exp[] as $n | { name: $n, state: (.api.childPods.components[$n] // "Missing") } | select(.state != "Ready") ]) as $bad
              | if ($bad | length) == 0
                then (if ($exp | length) == 0 and $ct != null and $c.state == "notReady" and ($old | not)
-                     then { ready: true, message: ("no child portal is expected; the child installer reports: " + $ct[2:] | .[:1000]) }
+                     then { message: ("no child portal is expected; the child installer reports: " + $ct[2:] | .[:1000]) }
                      else {} end)
                else ("child portal not ready: "
                      + ($bad | map(.name + (if .state == "Missing" then " has no pod yet" else " is not Ready" end)) | join(", "))) as $base

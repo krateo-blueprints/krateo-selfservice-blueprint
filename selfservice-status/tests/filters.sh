@@ -322,9 +322,9 @@ check "vcluster: an EMPTY annotation counts like a missing one (the three defaul
 check "health: an empty annotation expects the three parts, so a child with no pods is held back" \
   "$(hexpr "$(hapi vcluster-expected-empty pods-none)" | jq -c .ready)" 'false'
 check "health: no portal expected, no pods, no cause -> Ready, as before" "$(hexpr "$(hapi vcluster-expected-none pods-none)")" '{}'
-check "health: no portal expected, a FRESH notReady cause -> still Ready, the cause is in the message" \
-  "$(hexpr "$(hapi vcluster-expected-none pods-none "$(cause "$(jq -nc --arg t "$now_iso" '{state:"notReady",source:"CompositionDefinition/installer",reason:"Unavailable",message:"chart pull failed",observedAt:$t}')")")" | jq -c '[.ready,.message]')" \
-  '[true,"no child portal is expected; the child installer reports: Cause: CompositionDefinition/installer is Unavailable: chart pull failed"]'
+check "health: no portal expected, a FRESH notReady cause -> the cause is in the message and NO ready key is projected at all" \
+  "$(hexpr "$(hapi vcluster-expected-none pods-none "$(cause "$(jq -nc --arg t "$now_iso" '{state:"notReady",source:"CompositionDefinition/installer",reason:"Unavailable",message:"chart pull failed",observedAt:$t}')")")" | jq -c '[has("ready"),.message]')" \
+  '[false,"no child portal is expected; the child installer reports: Cause: CompositionDefinition/installer is Unavailable: chart pull failed"]'
 check "health: no portal expected, a STALE notReady cause -> {} (an old report never speaks)" \
   "$(hexpr "$(hapi vcluster-expected-none pods-none "$(cause "$stale")")")" '{}'
 
@@ -362,6 +362,26 @@ mut "the default expected parts removed: an unannotated Vcluster expects nothing
 
 check "childPlatform: the tenant's own 'frontend' does not hide the platform's missing one" \
   "$(pexpr "$(papi vcluster-expected-portal fleet-own-frontend-masks)" | jq -c '[.installing,([.notReadyPods[]|select(.reason=="NoPod")|.name])]')" '[true,["frontend"]]'
+
+# ---- the expression never projects ready: true (core-provider reads it as proof when its own check has no evidence) --------------------
+never_true() { # an expression text -> number of (vcluster fixture x pods fixture x cause) combinations whose output has ready == true
+  local ex="$1" n=0 v p c out
+  for v in vcluster-none vcluster-one vcluster-expected-portal vcluster-expected-none vcluster-expected-two vcluster-expected-empty vcluster-expected-blank; do
+    for p in pods-none pods-all-ready pods-frontend-missing pods-snowplow-notready pods-own-frontend-masks pods-own-frontend-broken pods-no-namespace-label; do
+      for c in null "$(cause "$good")" "$(jq -nc --arg t "$now_iso" '{state:"notReady",source:"s",reason:"r",message:"m",observedAt:$t}')" "$stale" "$(jq -nc --arg t "$now_iso" '{state:"ok",message:"fine",observedAt:$t}')" "$(jq -nc --arg t "$now_iso" '{state:"unknown",message:"u",observedAt:$t}')"; do
+        out=$(jq -nc --argjson a "$(hapi "$v" "$p" "$c")" '{status:{health:null}, api:$a}' | jq -c "$ex" 2>/dev/null || true)
+        printf '%s' "$out" | jq -e 'type == "object" and .ready == true' >/dev/null 2>&1 && n=$((n+1))
+      done
+    done
+  done
+  echo "$n"
+}
+check "health: over every fixture and cause, no output has ready == true" "$(never_true "$expr")" '0'
+planted="${expr/'{ message: ("no child portal is expected'/'{ ready: true, message: ("no child portal is expected'}"
+[ "$planted" != "$expr" ] || { echo "FAIL planted control: text not found"; fail=1; }
+[ "$(never_true "$planted")" != 0 ] && echo "ok   planted control: a projected ready: true is caught" || { echo "FAIL planted control: ready: true was NOT caught"; fail=1; }
+check "vcluster: a blank annotation (a single space) is the three defaults, not a part named ' '" "$(vc vcluster-expected-blank | jq -c .expected)" 'null'
+check "vcluster: names are trimmed, empty names dropped" "$(vc vcluster-expected-spaced | jq -c .expected)" '["authn","snowplow"]'
 
 # mutations of the two stage filters: the namespace requirement removed must be seen
 mutf() { # description, filter name (pods|fleet), text to replace, replacement, fixture, jq query on the filter's output that the ORIGINAL answers and the mutant must not

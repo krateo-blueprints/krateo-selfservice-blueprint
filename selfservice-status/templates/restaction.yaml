@@ -59,7 +59,9 @@ spec:
         | { name: ($x.n // ""),
             createdAt: ($x.v.metadata.creationTimestamp // ""),
             expected: (($x.v.metadata.annotations["selfservice.krateo.io/expected-parts"] // null)
-                       | if . == null or . == "" then null elif . == "-" then [] else split(",") end) }
+                       | if . == null then null else gsub("^\\s+|\\s+$"; "") end
+                       | if . == null or . == "" then null elif . == "-" then []
+                         else (split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) | if length == 0 then null else . end end) }
       continueOnError: true
       errorKey: vclusterError
     - name: childPods
