@@ -172,8 +172,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "audit": {"type": "integer", "minimum": 60},
-        "billing": {"type": "integer", "minimum": 60},
+        "audit": {"type": ["integer", "null"], "minimum": 60},
+        "billing": {"type": ["integer", "null"], "minimum": 60},
         "keycloak": {"type": "integer", "minimum": 60},
         "hyperdx": {"type": "integer", "minimum": 60}
       }
