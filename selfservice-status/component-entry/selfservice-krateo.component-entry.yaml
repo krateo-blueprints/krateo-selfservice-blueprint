@@ -1,6 +1,8 @@
-# Component entry selfservice-krateo: the status block for selfservice-krateo 0.2.166 (statusDataTemplate, apiRef, upgradePolicy).
-# Eight entries are the ones the previous platform ran; assistant and assistantReason are new with 0.2.166.
-# type string: a scalar. schema: required for everything else, without it core-provider types the field as a string.
+# Component entry for selfservice-krateo: what the platform installer registers the SelfserviceKrateo composition with
+# (apiRef, upgradePolicy and the statusDataTemplate that projects the status block shown in the portal).
+# The platform installer carries this file unchanged in its component entry for selfservice-krateo; it is attached to every
+# release as selfservice-krateo.component-entry.yaml. Tested by selfservice-status/tests/component-entry.sh.
+# type: string marks a scalar entry. schema is required for everything else: without it core-provider types the field as a string.
 # upgradeToVersion is left out on purpose: with upgradePolicy Manual an existing tenant moves only when it is set.
 apiRef:
   name: selfservice-status
