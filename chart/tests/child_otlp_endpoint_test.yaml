@@ -64,7 +64,11 @@ tests:
           pattern: '(?m)^  authn:'
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: '(?m)^  (krateo-sse-proxy|oasgen-provider):'
+          pattern: '(?m)^  krateo-sse-proxy:'
+      # audit off now writes OTEL_LOGS_ENABLED "false" for the REST controllers (explicit off), but never an endpoint or the node-local override
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'nodeLocalEndpoint'
 
   - it: gives sse-proxy and the generated REST controllers the same address
     documentSelector: {path: kind, value: Vcluster}

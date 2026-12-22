@@ -346,9 +346,14 @@ GONE under vcluster's syncer.
 {{-   $rdcEnv = append $rdcEnv (printf "        OTEL_EXPORTER_OTLP_ENDPOINT: %s" $q) -}}
 {{-   $rdcEnv = append $rdcEnv "        OTEL_TRACING_ENABLED: \"true\"" -}}
 {{- end -}}
+{{/* Off is written EXPLICITLY, never by leaving the key out: an existing customer's componentValues is applied as a merge patch, and a key that is
+     omitted keeps the value it had ("true"), so an omitted key cannot turn anything off (see the gatedActions block below for the same rule). */}}
 {{- if $audit -}}
 {{-   $snowEnv = append $snowEnv "      OTEL_LOGS_ENABLED: \"true\"" -}}
 {{-   $rdcEnv = append $rdcEnv "        OTEL_LOGS_ENABLED: \"true\"" -}}
+{{- else -}}
+{{-   $snowEnv = append $snowEnv "      OTEL_LOGS_ENABLED: \"false\"" -}}
+{{-   $rdcEnv = append $rdcEnv "        OTEL_LOGS_ENABLED: \"false\"" -}}
 {{- end -}}
 {{- $otelValues := "" -}}
 {{- if $snowEnv -}}
@@ -390,8 +395,11 @@ GONE under vcluster's syncer.
      the installer's own default is the child's collector Service. tracing is written false EXPLICITLY, and leaving it out would mean true: the chart's
      default for tracing is true, and with it every controller writes a trace marker on all of a composition's child objects, which counts as a change,
      so every composition gets one new Helm revision with its hooks. Audit only, no tracing. If the collector cannot be reached the records are dropped
-     without a message, so a check must look at the store, not at the controller's log. Off writes nothing (the chart default: no export). */}}
-{{- $coreAuditValues := "" -}}
+     without a message, so a check must look at the store, not at the controller's log. NOTE: otel.enabled also brings the metrics of core-provider and the
+     composition controllers (every 30 seconds) to the collector, along with the audit records. OFF (childKrateo.auditRecords: false) is written
+     explicitly: enabled, auditLogs and tracing all "false". Writing nothing would leave an existing customer on "true": their componentValues is a merge
+     patch and an omitted key keeps its value. Still exactly one core-provider: block. */}}
+{{- $coreAuditValues := "\n  otel:\n    enabled: false\n    auditLogs: false\n    tracing: false" -}}
 {{- if $audit -}}
 {{-   $coreAuditValues = "\n  otel:\n    enabled: true\n    auditLogs: true\n    # false on purpose: the chart default is true, and tracing marks every composition's objects, one new Helm revision each\n    tracing: false" -}}
 {{- end -}}
