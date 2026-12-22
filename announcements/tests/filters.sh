@@ -177,4 +177,60 @@ check "derived: a composition with no namespace label matches no notice that nam
 check "derived: the plain blueprint override matches on the name only" \
   "$(nsfix | jq -c "$svc_stage" | jq -c '{announcements: ., blueprint: "shop"}' | jq -c "$svc_final" | names)" '["shop-a","shop-any","shop-b","plat-info"]'
 check "home: never shows a notice that has a blueprint, whatever its namespace" "$(nsfix | jq -c "$home_stage" | jq -c '{announcements: .}' | jq -c "$home_final" | names)" '["plat-info"]'
+
+# The create form's schema (announcements-admin-form): the tenant namespace is required and has no preset, the times have no
+# preset, and every field carries its translation keys. Run over a stand-in namespace list; each check has a planted fault
+# (the filter text altered the way a regression would) that it must catch.
+form_final=$(get announcements-admin-form '.spec.filter')
+[ -n "$form_final" ] && [ "$form_final" != null ] || { echo "FAIL: the admin form filter did not render"; exit 1; }
+form() { # <filter> <namespaces json> -> the answer
+  jq -nc --argjson ns "$2" '{namespaces: $ns}' | jq -c "$1"
+}
+schema_of() { jq -c '.stringSchema | fromjson'; }
+two='["tenant-a","tenant-b"]'
+check "form: with tenants the tenant namespace is a required field" \
+  "$(form "$form_final" "$two" | schema_of | jq -c '.required | index("__namespace__") != null')" true
+check "form: the tenant namespace has no preset value (no default)" \
+  "$(form "$form_final" "$two" | schema_of | jq -c '.properties.__namespace__ | has("default")')" false
+check "form: the tenant namespace offers exactly the namespaces it was given" \
+  "$(form "$form_final" "$two" | schema_of | jq -c '.properties.__namespace__.enum')" "$two"
+check "form: with no tenants there is no namespace field and it is not required" \
+  "$(form "$form_final" '[]' | schema_of | jq -c '[(.properties | has("__namespace__")), (.required | index("__namespace__") != null)]')" '[false,false]'
+check "form: scope stays preset to the platform, severity to info" \
+  "$(form "$form_final" "$two" | jq -c '[.initialValues.__scope__, .initialValues.severity]')" '["platform","info"]'
+check "form: the start and the end have no preset time" \
+  "$(form "$form_final" "$two" | jq -c '.initialValues | [has("startsAt"), has("endsAt")]')" '[false,false]'
+check "form: every field carries a title and a description key in the catalog's area, and the keys are unique" \
+  "$(form "$form_final" "$two" | schema_of | jq -c '[.properties[] | .titleKey, .descriptionKey] | [all(test("^app\\.announcements\\.form\\.[a-z-]+-(title|description)$")), (length == (unique | length))]')" '[true,true]'
+check "form: the start and end formats name an example" \
+  "$(form "$form_final" "$two" | schema_of | jq -c '[.properties.startsAt.description, .properties.endsAt.description] | all(test("for example [0-9]{4}-"))')" true
+
+planted() { # <description> <sed expression applied to the filter> <check jq over the answer> <namespaces> : the check must now be false
+  local broken; broken=$(printf '%s' "$form_final" | sed -e "$2")
+  [ "$broken" != "$form_final" ] || { echo "FAIL planted: $1 (the planted edit changed nothing)"; fail=1; return; }
+  check "planted fault is caught: $1" "$(form "$broken" "$4" | jq -c "$3" 2>/dev/null || echo false)" false
+}
+planted "the namespace dropped from required" 's/ + (if (\$ns | length) > 0 then \[ "__namespace__" \] else \[\] end)//' \
+  '.stringSchema | fromjson | .required | index("__namespace__") != null' "$two"
+planted "a preset first tenant" 's/{ type: "string", enum: \$ns }/{ type: "string", enum: $ns, default: $ns[0] }/' \
+  '.stringSchema | fromjson | .properties.__namespace__ | has("default") | not' "$two"
+planted "a preset start time" 's/initialValues: { severity: "info", __scope__: "platform" }/initialValues: { severity: "info", __scope__: "platform", startsAt: (now | floor | strftime("%Y-%m-%dT%H:%M:%SZ")) }/' \
+  '.initialValues | has("startsAt") | not' "$two"
+planted "a field without its description key" 's/, descriptionKey: ("app.announcements.form." + \$k + "-description")//' \
+  '.stringSchema | fromjson | [.properties[] | has("descriptionKey")] | all' "$two"
+
+# The translation keys of the page and both forms: every key the chart renders is in tests/translation-keys.txt, and the other way round.
+# Adding text to the page without a key (or a key without a catalog entry) changes this list and fails here.
+rendered_keys=$({
+  # (a key the jq assembles from a prefix, "app.announcements.form." + name, shows up as the bare prefix: those end in a dot and are taken out)
+  grep -oE 'app\.announcements\.[a-z0-9.-]+' "$work/rendered.yaml" | grep -v '\.$'
+  # the keys the table builds in jq: one per value of severity, scope and active
+  for v in info warning error; do echo "app.announcements.severity.$v"; done
+  for v in platform tenant service; do echo "app.announcements.scope.$v"; done
+  for v in yes no; do echo "app.announcements.active.$v"; done
+  # the form fields' keys, from the schema
+  form "$form_final" "$two" | schema_of | jq -r '.properties[] | .titleKey, .descriptionKey'
+} | sort -u)
+check "the keys the chart renders are exactly tests/translation-keys.txt" "$rendered_keys" "$(sort -u "$here/translation-keys.txt")"
+check "no key ends in a dot or has an empty part" "$(printf '%s\n' "$rendered_keys" | grep -cE '\.$|\.\.|\.-')" 0
 exit $fail
