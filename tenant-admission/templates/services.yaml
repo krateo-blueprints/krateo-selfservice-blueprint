@@ -68,7 +68,7 @@ spec:
         params.data[{{ .Values.platformConfig.edgeKey | quote }}] != ''
   validations:
     - expression: "!variables.edge"
-      message: "a Service of type LoadBalancer is not allowed in a tenant with an edge: the tenant's edge Gateway is the only public entry (use a ClusterIP Service and an HTTPRoute)"
+      message: "a Service of type LoadBalancer is not allowed in this tenant: its only public entry is the tenant's edge Gateway, which serves the platform's own addresses. Use type ClusterIP for access inside the tenant."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

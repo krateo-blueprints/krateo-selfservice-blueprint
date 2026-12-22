@@ -222,8 +222,7 @@ no Service is created in the child. Measured on a real vcluster 0.37.9 (CI job
 `tenant-admission-services-kind`, `CHILD VIEW` lines): `error: failed to create LoadBalancer service:
 services "<name>-x-default-x-<instance>" is forbidden: ValidatingAdmissionPolicy
 'krateo-tenant-no-loadbalancer' with binding 'krateo-tenant-no-loadbalancer' denied request: a Service of
-type LoadBalancer is not allowed in a tenant with an edge: the tenant's edge Gateway is the only public
-entry (use a ClusterIP Service and an HTTPRoute)`. So no rule in the child is needed for a message.
+type LoadBalancer is not allowed in this tenant: its only public entry is the tenant's edge Gateway, which serves the platform's own addresses. Use type ClusterIP for access inside the tenant`. So no rule in the child is needed for a message.
 
 That holds for a **create**, with LoadBalancer and with externalIPs (measured: the second error reads
 `... denied request: spec.externalIPs is not allowed on a tenant's Service ...`). A **later change** is
@@ -237,6 +236,14 @@ including harmless changes (a port change did not reach the host). Other Service
 Service created, and a change made to another Service, after the refused update still reached the host.
 Taking the change back brings the Service into sync again: removing externalIPs in the child, or putting the Service back to ClusterIP, lets the pending changes reach the host (proved, steps E14 and E15 of the script).
 A Service that is already a LoadBalancer or already has externalIPs is not touched.
+
+**Publishing a tenant's own application.** There is no way yet for a tenant to publish an application of
+its own under a public name, so the refusal offers none. The edge Gateway lives in the host namespace and
+takes routes from its own namespace only (`allowedRoutes: from: Same` in `chart/templates/ingress.yaml`);
+nothing syncs an HTTPRoute from the child to the host (the platform profile syncs only host nodes into the
+child); the chart does not enable vcluster's Ingress sync (vcluster's default is off, taken from its
+documentation, not measured here), and the tenant's network rules admit visitors only to the edge
+Gateway's pods. Tracked as a separate issue.
 
 **NodePort.** Not covered: a child's `NodePort` Service reaches the host with a node port. Where the
 cluster enforces NetworkPolicy the default tenant isolation does not admit node-port traffic, so it is

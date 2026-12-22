@@ -97,7 +97,7 @@ fail=0
 ok()  { echo "PASS: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 info() { echo "INFO: $1"; }
-MSG_LB="is not allowed in a tenant with an edge"
+MSG_LB="a Service of type LoadBalancer is not allowed in this tenant"
 MSG_EI="spec.externalIPs is not allowed"
 plain_ns="plain-ns"
 hn() { echo "$1-x-default-x-$name"; }
