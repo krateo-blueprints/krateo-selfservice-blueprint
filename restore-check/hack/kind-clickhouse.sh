@@ -470,42 +470,47 @@ vid=$(jq -r 'select(.isDeleteMarker == true) | .versionId' <<<"$vlist" 2>/dev/nu
 [ -n "$vid" ] && mcr rm --version-id "$vid" "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "the delete marker is removed again" || { fail "could not remove the delete marker of $obj (version id '${vid:-none}')"; exit 1; }
 
 step "3g. a flipped byte in a stored data part: the RESTORE succeeds, CHECK TABLE must fail the run"
-# One byte (the 21st) of one data object in the backup is replaced by its complement, with the root key (a new object version; the set's
-# own key is read-only). XOR 255 is its own inverse, so the same call puts the original back. Written through a second object first, because
-# one statement that reads and writes the same object cannot be trusted. Run once per set: audit, then billing, then neither.
-flip_obj() { # <object path under the bucket prefix>: flips the 21st byte, in place; prints before and after (hex) on one line
-  local o=$1 b a
-  b=$(printf "SELECT hex(substring(c, 21, 1)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String');\n" "$U/$o" | chq) || return 1
-  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT concat(substring(c, 1, 20), char(bitXor(reinterpretAsUInt8(substring(c, 21, 1)), 255)), substring(c, 22)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') WHERE length(c) > 24 SETTINGS s3_truncate_on_insert = 1;\n" "$U/flip-tmp/x" "$U/$o" | chq >/dev/null || return 1
-  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT c FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') SETTINGS s3_truncate_on_insert = 1;\n" "$U/$o" "$U/flip-tmp/x" | chq >/dev/null || return 1
-  a=$(printf "SELECT hex(substring(c, 21, 1)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String');\n" "$U/$o" | chq) || return 1
-  echo "$b $a"
+# The age limit of audit is back to a working value first (3c left it at 60 s, which would make every run red for another reason).
+h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
+# One byte in the MIDDLE of the LARGEST data object of the set's full backup (small files are partly metadata, where the restore itself
+# fails at once, which would not show the silent case) is replaced by its complement, with the root key (a new object version; the set's own
+# key is read-only). XOR 255 is its own inverse, so the same call puts the original back; the sha256 of the object is read before the
+# flip, after it and after putting it back, and the last must equal the first. Written through a second object first, because one statement
+# that reads and writes the same object cannot be trusted. A data_corrupt result can only come after the RESTORE itself succeeded
+# (a failed RESTORE is the reason `restore`), so it is the silent case.
+objsha() { printf "SELECT lower(hex(SHA256(c))), length(c) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String');\n" "$U/$1" | chq | tr '\t' ' '; }
+flip_obj() { # <object path under the bucket prefix>: flips the middle byte in place
+  local o=$1
+  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT concat(substring(c, 1, intDiv(length(c), 2)), char(bitXor(reinterpretAsUInt8(substring(c, intDiv(length(c), 2) + 1, 1)), 255)), substring(c, intDiv(length(c), 2) + 2)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') WHERE length(c) > 24 SETTINGS s3_truncate_on_insert = 1;\n" "$U/flip-tmp/x" "$U/$o" | chq >/dev/null || return 1
+  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT c FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') SETTINGS s3_truncate_on_insert = 1;\n" "$U/$o" "$U/flip-tmp/x" | chq >/dev/null
 }
-pick_obj() { # <set>: a data object of the set's full backup
-  local objs o
-  objs=$(list_objects "a/bkt/pre/$1/c1/c1/") || return 1
-  o=$(grep '^data/' <<<"$objs" | grep 'data\.bin$' | head -1); [ -n "$o" ] || o=$(grep '^data/' <<<"$objs" | head -1)
-  [ -n "$o" ] && echo "$1/c1/c1/$o"
+pick_obj() { # <set>: the largest data.bin of the set's full backup
+  local i out o
+  for i in 1 2 3 4 5 6; do
+    out=$(mcr --json ls --recursive "a/bkt/pre/$1/c1/c1/data/" 2>/dev/null | jq -r 'select(.type == "file" and (.key | endswith("data.bin"))) | "\(.size) \(.key)"' | sort -rn | head -1)
+    [ -n "$out" ] && { o=${out#* }; echo "$1/c1/c1/data/$o"; return 0; }; sleep 3
+  done
+  return 1
 }
-AOBJ=$(pick_obj audit) || { fail "no data object under the audit full backup"; exit 1; }
-BOBJ=$(pick_obj billing) || { fail "no data object under the billing full backup"; exit 1; }
 for target in audit billing; do
-  [ "$target" = audit ] && obj=$AOBJ || obj=$BOBJ
-  ba=$(flip_obj "$obj") || { fail "could not flip a byte of $obj"; exit 1; }
-  [ "${ba% *}" != "${ba#* }" ] && pass "$target: one byte of $obj is flipped (${ba% *} -> ${ba#* })" || { fail "$target: the byte of $obj did not change ($ba)"; exit 1; }
+  obj=$(pick_obj $target) || { fail "no data object under the $target full backup"; exit 1; }
+  sha0=$(objsha "$obj") || { fail "could not read $obj"; exit 1; }
+  flip_obj "$obj" || { fail "could not flip a byte of $obj"; exit 1; }
+  sha1=$(objsha "$obj")
+  [ -n "$sha1" ] && [ "${sha0% *}" != "${sha1% *}" ] && [ "${sha0#* }" = "${sha1#* }" ] && pass "$target: the middle byte of the largest data object ($obj, ${sha0#* } bytes) is flipped: sha256 ${sha0:0:12} -> ${sha1:0:12}" || { fail "$target: the object did not change as planned ($sha0 / $sha1)"; exit 1; }
   run_check
-  check "$target: RESTORE succeeded but the run is red, data_corrupt" "$(line $target '.result + "/" + .reason')" "failed/data_corrupt"
-  other=audit; [ "$target" = audit ] && other=billing
-  [ "$other" = audit ] && oobj=$AOBJ || oobj=$BOBJ
-  check "$other: the unflipped set of the same run is green" "$(line $other '.result')" ok
+  check "$target: the RESTORE succeeded (no restore failure) but the run is red, data_corrupt" "$(line $target '.result + "/" + .reason')" "failed/data_corrupt"
   grep -q "does not pass CHECK TABLE" "$S/run.log" && pass "and the log names the table" || fail "$target: no table named in the log"
+  other=audit; [ "$target" = audit ] && other=billing
+  check "$other: the unflipped set of the same run is green" "$(line $other '.result')" ok
   nopods "data_corrupt ($target)"
-  back=$(flip_obj "$obj") || { fail "could not put the byte of $obj back"; exit 1; }
-  [ "${back% *}" = "${ba#* }" ] && [ "${back#* }" = "${ba% *}" ] && pass "$target: the byte is put back" || fail "$target: the byte was not put back ($back)"
+  flip_obj "$obj" || { fail "could not put the byte of $obj back"; exit 1; }
+  sha2=$(objsha "$obj")
+  check "$target: after putting the byte back the object is the original (sha256)" "$sha2" "$sha0"
 done
 run_check
-check "audit: with both bytes back, the run is green again" "$(line audit '.result')" ok
-check "billing: with both bytes back, the run is green again" "$(line billing '.result')" ok
+check "audit: with both bytes back, the run is green again (nothing of the damaged restore is left over)" "$(line audit '.result + "/" + .reason')" "ok/none"
+check "billing: with both bytes back, the run is green again" "$(line billing '.result + "/" + .reason')" "ok/none"
 grep -E 'check_table tables=' "$S/run.log" | sed 's/^/      | /'
 
 step "3e. the daily light check, then every backup of audit hidden from the key"
