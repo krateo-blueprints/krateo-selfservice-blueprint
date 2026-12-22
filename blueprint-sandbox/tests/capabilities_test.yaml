@@ -1,0 +1,31 @@
+suite: blueprint-sandbox capability marker
+templates:
+  - templates/capabilities.yaml
+tests:
+  - it: renders nothing by default
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the guard on but the stub runner (the stub reads no typed values)
+    set: {valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the guard on and the real runner when this release's runner does not read the values
+    set: {runner: {mode: real, typedValues: false}, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the real runner and the guard off
+    set: {runner: {mode: real}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders the marker, and only it, when everything is on
+    set: {runner: {mode: real}, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: metadata.name, value: blueprint-sandbox-capabilities}
+      - equal: {path: metadata.namespace, value: krateo-sandbox}
+      - equal: {path: data, value: {sandboxValues: v1}}
+  - it: follows the configured sandbox namespace
+    set: {sandboxNamespace: sbx, runner: {mode: real}, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - equal: {path: metadata.namespace, value: sbx}

@@ -192,6 +192,14 @@ the stub never reads typed values, so a stub run never claims any).
 * Old runner image with new charts: the release that builds the runner sets `runner.typedValues`, and the image tag is this chart's version, so they
   move together (`tests/typed_values_test.yaml`).
 
+**The capability marker.** With everything above on (guard, `runner.typedValues`, the real runner) the chart also renders the ConfigMap
+`blueprint-sandbox-capabilities` in the sandbox namespace, key `sandboxValues`, value `v1`; the page offers the typed values only when it reads
+that. A missing ConfigMap, a missing key or another value means "offer nothing" (an old platform). Approver groups can read ConfigMaps in that
+namespace already, and an approver can create ConfigMaps there but never replace or delete one. Helm installs a ConfigMap before the policy kinds
+of the same release, so the marker cannot be made the last thing installed by ordering: it goes with the release that installs the rest, and is
+removed with it when the feature is switched off. It cannot see the `blueprint-rollout` chart's switch (the approvers' `create` and rule 18b):
+`hack/check-values-guard-switch.sh` checks in CI that the two charts' switches render everything together, the marker included.
+
 **Tests.** `tests/values_guard_test.yaml` (off renders nothing, enabled without a group fails the render, operations are CREATE and UPDATE
 only); `tests/kyverno/values-cases.json` and `tests/kyverno/credential-cases.json` (68 cases, every decision of the rule, the false refusals the measurement found, a path 4 levels deep inside lists; the credential-shaped strings are assembled by the harness, so no file holds one) through `hack/kyverno-test.sh` (4800 bytes pass, 4801 and a multi-byte document refused, depth 16 pass and
 17 refused, every code above, clearing, the three stamps and a forged stamp overwritten); `hack/kyverno-values-controls.sh` plants one defect per

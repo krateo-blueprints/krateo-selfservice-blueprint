@@ -1,0 +1,21 @@
+{{- /*
+The capability marker for the portal (docs/blueprint-sandbox.md, "Test values typed in the portal"): ConfigMap blueprint-sandbox-capabilities in
+{{ .Values.sandboxNamespace }}, key sandboxValues, value v1. Rendered ONLY when the typed test values are fully on in this chart (valuesGuard.enabled,
+runner.typedValues and the real runner: the guard, the stamps, the run copy and the write-back keys). A missing ConfigMap, a missing key or any
+other value means the page offers nothing. Approver groups can read ConfigMaps in this namespace already (krateo-sandbox-requester); an approver
+can create ConfigMaps here but never replace or delete one, so the marker is the chart's alone.
+Helm installs a ConfigMap before the policy kinds of the same release, so "last" cannot be made true by ordering; what holds is that the marker
+goes with the release that installs the rest and is removed with it when the feature is switched off. The approvers' create right and the
+approval rule live in the blueprint-rollout chart: hack/check-values-guard-switch.sh refuses a release where its switch and this one differ.
+*/}}
+{{- if include "blueprint-sandbox.typedOn" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blueprint-sandbox-capabilities
+  namespace: {{ .Values.sandboxNamespace }}
+  labels:
+    app.kubernetes.io/part-of: krateo-blueprint-sandbox
+data:
+  sandboxValues: v1
+{{- end }}
