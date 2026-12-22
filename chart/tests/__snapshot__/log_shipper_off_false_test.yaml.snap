@@ -448,7 +448,6 @@ renders the Vcluster as before:
                     horizon: horizon.dev.cmp.example.test
                     portal: dev.cmp.example.test
                     ssoBridge: sso-bridge.dev.cmp.example.test
-                  keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
                   tenantUser:
                     username: a
                   mfa:

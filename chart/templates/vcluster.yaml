@@ -711,8 +711,7 @@ hosts:
   horizon: horizon.%s
   portal: %s
   ssoBridge: sso-bridge.%s
-keystoneImage: %s
-tenantUser:
+%stenantUser:
   username: %s
 mfa:
   enabled: true
@@ -722,7 +721,7 @@ openstack:
   compositionVersion: %s
   project: %s
 `
-  $base $childNs $base $base $base $base $base $base $ck.ssoFederation.keystoneImage $demoUserYaml
+  $base $childNs $base $base $base $base $base $base (include "selfservice-krateo.keystoneImageLine" .) $demoUserYaml
   ($mfaUser | quote) ($mfaGroup | quote) ($ck.openstack.version | toString | quote) ($osProject | quote) -}}
 {{/*  OpenStack features of child-sso-federation 0.1.23, both off by default and passed only when on, so the
       release values of a child that sets neither are byte-identical to before. They extend the `openstack:` map
@@ -1007,8 +1006,7 @@ hosts:
   keystone: %s
   horizon: %s
   portal: %s
-keystoneImage: %s
-identityProvider:
+%sidentityProvider:
   mode: external
   external:
     issuer: %s
@@ -1019,7 +1017,7 @@ openstack:
   project: %s
   osInterface: %s
   underlayMTU: %s
-` $osBase $childNs $osSso.keystoneHost $osSso.horizonHost $osBase $ck.ssoFederation.keystoneImage ($osSso.issuer | quote) ($osSso.clientId | quote) ($osSso.group | quote) ($ck.openstack.version | toString | quote) ($osSso.project | quote) (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
+` $osBase $childNs $osSso.keystoneHost $osSso.horizonHost $osBase (include "selfservice-krateo.keystoneImageLine" .) ($osSso.issuer | quote) ($osSso.clientId | quote) ($osSso.group | quote) ($ck.openstack.version | toString | quote) ($osSso.project | quote) (include "selfservice-krateo.osInterface" . | quote) (include "selfservice-krateo.underlayMTU" .) -}}
 {{-   $osf := $ck.ssoFederation.openstack | default dict -}}
 {{-   with $osf.caBundleRef -}}
 {{-     $osValues = printf "%s  caBundleRef:\n    kind: %s\n    name: %s\n    key: %s\n" $osValues (.kind | default "ConfigMap" | quote) (.name | quote) (.key | quote) -}}
