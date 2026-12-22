@@ -117,7 +117,8 @@ the signed-in person (identityContext), which the table uses to decide which row
       phase: $p,
       approvedBy: (.status.approvedBy // ""),
       expiresAt: (.status.expiresAt // ""),
-      access: (if $p == "Active" then "Through the PAM gateway route only" else "" end) } ]
+      readsSecrets: ((.status.scopeReadsSecrets // false) == true),
+      access: (if (.status.reason // "") != "" then .status.reason elif $p == "Active" then "Through the PAM gateway route only" else "" end) } ]
 | sort_by([.created, .name]) | reverse | .[:{{ .Values.portal.maxRows }}]
 | { count: length, rows: map(del(.created)), username: $u }
 {{- end }}
