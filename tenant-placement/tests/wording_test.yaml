@@ -8,22 +8,30 @@ capabilities:
   majorVersion: 1
   minorVersion: 37
 tests:
-  - it: says tenant by default, in both guard policies
+  - it: says tenant in the message of krateo-trusted-tenant-guard
+    documentIndex: 2
     asserts:
+      - equal: {path: metadata.name, value: krateo-trusted-tenant-guard}
       - equal: {path: 'spec.validations[0].message', value: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused"}
-        documentIndex: 2
+  - it: says tenant in the message of krateo-trusted-tenant-guard-labelled
+    documentIndex: 3
+    asserts:
+      - equal: {path: metadata.name, value: krateo-trusted-tenant-guard-labelled}
       - equal: {path: 'spec.validations[0].message', value: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused"}
-        documentIndex: 3
-
-  - it: says organization with tenancy.word organization, and never tenant
+  - it: says organization in the message of krateo-trusted-tenant-guard
+    documentIndex: 2
     set: {tenancy: {word: organization}}
     asserts:
+      - equal: {path: metadata.name, value: krateo-trusted-tenant-guard}
       - equal: {path: 'spec.validations[0].message', value: "an organization's pods may tolerate only their own node pool; a blanket toleration or another organization's pool taint is refused"}
-        documentIndex: 2
+  - it: says organization in the message of krateo-trusted-tenant-guard-labelled
+    documentIndex: 3
+    set: {tenancy: {word: organization}}
+    asserts:
+      - equal: {path: metadata.name, value: krateo-trusted-tenant-guard-labelled}
       - equal: {path: 'spec.validations[0].message', value: "an organization's pods may tolerate only their own node pool; a blanket toleration or another organization's pool taint is refused"}
-        documentIndex: 3
 
-  - it: refuses an unknown word even without the schema, and names stay
+  - it: refuses an unknown word even without the schema
     set: {tenancy: {word: org}}
     asserts:
       - failedTemplate: {errorPattern: 'tenancy.word must be|/tenancy/word'}
