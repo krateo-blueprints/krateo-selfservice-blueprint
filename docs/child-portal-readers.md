@@ -22,7 +22,7 @@ cannot give itself a reader. Needs parent SSO (`parent-sso-enabled`).
 On the platform, in the tenant's host namespace (`parent-sso.yaml`):
 
 - a Keycloak group `child:<owner>.<instance>:reader`, a top-level group in the same realm as the member group;
-- one `GroupMembership` per listed account (identity-lifecycle, the same hook as the owner's membership), with `spec.expectedUserId` set to the listed id: the controller makes the membership only for that id (another id under the name: no membership, `Ready` False, reason `UserIDMismatch`; no account yet: it waits, `UserNotFound`). The field cannot be changed on an existing object, so the object's name carries a short hash of the id: another id is another object. The account itself is not
+- one `GroupMembership` per listed account (identity-lifecycle, the same hook as the owner's membership), with `spec.expectedUserId` set to the listed id: the controller makes the membership only for that id (another id under the name: nobody is joined and nobody is removed at deletion, phase `WaitingForUser`, condition reason `UserIDMismatch`; no account yet: it waits, phase `WaitingForUser`, reason `UserNotFound`; the field is optional in the CRD, at most 255 characters). The field cannot be changed on an existing object, so the object's name carries a short hash of the id: another id is another object. The account itself is not
   made here: it lives in the realm, and a membership for an account that does not exist yet waits until it does.
 
 Inside the child (`child-parent-sso`, one release with the OIDCConfig):
@@ -124,15 +124,14 @@ A tenant with readers listed keeps its child's agents off until the agent gatewa
 
 ## Rollout order (what goes first, what restarts)
 
-`<AUTHN_INSTALLER_TAG>` is the first installer tag that pins authn AND authn-crds 0.83.0 together; `<PROVIDER_VERSION>` and `<IDENTITY_LIFECYCLE_VERSION>` are the first
-versions that carry `GroupMembership.spec.expectedUserId`. The installer tag is filled into the chart's `selfservice-krateo.minInstallerAuthn` once it exists (the chart refuses a reader for a child installer below it); the
+`<AUTHN_INSTALLER_TAG>` is the first installer tag that pins authn AND authn-crds 0.83.0 together; the provider floor is keycloak-config-kog **0.29.0** (it serves `expectedUserId` on `KeycloakUserGroupMembership`; 0.28.0, the one on the platform today, does not) and `<IDENTITY_LIFECYCLE_VERSION>` is the first identity-lifecycle release with `GroupMembership.spec.expectedUserId` (on its main since 70133ee, no tag yet at the time of writing). The installer tag is filled into the chart's `selfservice-krateo.minInstallerAuthn` once it exists (the chart refuses a reader for a child installer below it); the
 provider versions are checked on the cluster, not by number: the render refuses when the installed GroupMembership CRD has no `spec.expectedUserId`.
 
 Platform side, once, in this order (each step is a roll of its own and is checked before the next):
 
 1. **The child installer.** Raise `childKrateo.installer.version` in the ChildPlatformProfile to `<AUTHN_INSTALLER_TAG>` (the platform's own installer needs nothing: the platform's
    portal never sets `onlyAllowedGroups`). This alone changes no tenant: the version is only read at the next render of a tenant.
-2. **The provider and identity-lifecycle** at `<PROVIDER_VERSION>` / `<IDENTITY_LIFECYCLE_VERSION>` (their CRDs first: an older CRD drops `expectedUserId` without a word; read
+2. **The provider and identity-lifecycle**: keycloak-config-kog >= 0.29.0 FIRST, on the cluster before identity-lifecycle (an identity-lifecycle that sets the field against an older provider leaves its memberships waiting), then identity-lifecycle `<IDENTITY_LIFECYCLE_VERSION>` (their CRDs first: an older CRD drops `expectedUserId` without a word; read
    `kubectl get crd groupmemberships.identity.krateo.io -o json | jq '.spec.versions[].schema.openAPIV3Schema.properties.spec.properties | has("expectedUserId")'` back before going on).
 3. **selfservice 0.2.171** (this change). Rolling it makes every tenant with parent SSO re-render: its `parent-sso` release gets `onlyAllowedGroups: true`, and the tenant's
    control plane restarts once for about a minute (the same restart as any selfservice upgrade of a tenant). A tenant whose child installer is still older than

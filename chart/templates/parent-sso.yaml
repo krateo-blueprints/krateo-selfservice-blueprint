@@ -152,8 +152,9 @@ metadata:
     {{- $labels | nindent 4 }}
 spec:
   username: {{ $r.username | quote }}
-  {{- /* The account's id in the realm. The controller makes the membership only for that id (another id under the name: no membership, Ready False,
-         UserIDMismatch; no account yet: it waits, UserNotFound). An older CRD drops this field silently: see the version guard. */}}
+  {{- /* The account's id in the realm. The controller makes the membership only for that id (another id under the name: nobody is joined, nobody is removed at deletion, phase
+         WaitingForUser with the condition reason UserIDMismatch; no account yet: it waits, phase WaitingForUser, reason UserNotFound; at most 255 characters;
+         neither added, removed nor changed afterwards). An older CRD drops this field silently: see the version guard. */}}
   expectedUserId: {{ $r.id | quote }}
   group: {{ $sso.readerGroup | quote }}
   identityProvider:
