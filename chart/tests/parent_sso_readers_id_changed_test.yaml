@@ -57,7 +57,7 @@ kubernetesProvider:
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
 tests:
-  - it: the same account under another id is a NEW object (expectedUserId cannot change on an existing one): the name differs from the one for the first id
+  - it: "the same account under another id is a NEW object (expectedUserId cannot change on an existing one): the name differs from the one for the first id"
     template: templates/parent-sso.yaml
     documentSelector: {path: spec.username, value: monitor}
     asserts:
