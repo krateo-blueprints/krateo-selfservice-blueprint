@@ -44,6 +44,17 @@ Keys (all strings):
                                          against
   approved.metering                      written with them, equal to chart.metering at approval time (absent means
                                          host on both sides); the mode billing follows
+  chart.gate chart.groups                the critical actions the chart declares and the API groups of the CRDs it ships (rules 30 to 38), written by
+                                         the registrar with the other chart.* keys; absent means none. chart.gate is a compact JSON array, sorted by
+                                         capability, of {"capability","acr","label","operations":[{"group","resource","verbs":[...]}],"covers":[{"groups":[...],"resources":[...],"verbs":[...]}]}: acr is the
+                                         capability's requiresAcr (a key of gatedActions.levels), label at most 160 characters without ";" or a control
+                                         character, one operation per group/resource, verbs from create, update, patch, delete, deletecollection, connect.
+                                         chart.groups is a compact JSON array of "group/plural" of the CRDs the chart ships, sorted, none twice, none in composition.krateo.io. A change to either is a
+                                         new submission (rules 8 to 10), exactly as for chart.usage
+  chart.resource                         the plural of the blueprint's own kind (composition.krateo.io), written by the registrar from the kind core-provider
+                                         derives from Chart.yaml; absent for a chart with no kind of its own. approved.resource is equal to it at approval
+  approved.gate approved.groups          written with an approval, equal to chart.gate and chart.groups at approval time (absent on both sides means
+                                         none); what the platform generates its refusals from. Never written alone
   contract.version                       the blueprint's opt-in to the blueprint contract check: absent (not opted
                                          in) or the string "v2". Written at Register, and changed later by an approver
                                          with a record PATCH (set to "v2", or remove the key). Rule 26 is its only
@@ -83,6 +94,20 @@ Rules, in the order a violation is reported (the first wins):
   25  an approval carries the submission's usage: approved.usage = chart.usage (absent on both sides is equal), as
       approved.digest = chart.digest. A later change to chart.usage is a new submission (rules 8 to 10) that leaves
       approved.usage as it was until a new approval, as for approved.metering
+  30  chart.gate, when present, is a compact JSON array of capabilities with the shape above; 1 to 50 entries, sorted by capability with no
+      capability twice, 1 to 50 operations each, a label of 1 to 160 characters
+  31  chart.groups, when present, is a compact JSON array of 1 to 100 API group names, sorted, none twice
+  32  a gate (chart.gate or approved.gate) never names the core group (the empty name), rbac.authorization.k8s.io, admissionregistration.k8s.io,
+      apiextensions.k8s.io, or a "*" in a group or resource
+  33  a gate names only the verbs create, update, patch, delete, deletecollection and connect (admission cannot gate a read), at least one per operation
+  34  a gate's acr is a key of gatedActions.levels: the platform's map is the only place a level is translated
+  39  a gate restricts only what its capability grants: every verb of every operation is named by one of the capability's covers (its rules'
+      group, resource and verb, a star matching anything and <resource>/* a subresource)
+  35  a gate names only API groups of the same record's groups (chart.gate within chart.groups, approved.gate within approved.groups)
+  36  approved.gate and approved.groups, when present, have the shapes of rules 30 and 31
+  37  approved.gate and approved.groups change only together with an approval
+  38  an approval carries the submission's gate and groups: approved.gate = chart.gate and approved.groups = chart.groups (absent on both sides is
+      equal). A later change to chart.gate or chart.groups is a new submission that leaves approved.* as it was until a new approval
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)
   27  chart.url is oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (never http://)
   28  the pin is not a mix: an https:// url carries chart.archiveDigest and no chart.digest, an oci:// url the reverse
@@ -120,12 +145,21 @@ templates/approver-rbac.yaml, and Kyverno's admission controller needs `get` on 
 unbounded counts, then the bounds on each entry (split at "},{": a comma is not in any allowed unit character) */ -}}
 {{- $usageEntry := `\{"name":"[a-z0-9._-]+","unit":"[A-Za-z0-9._/%{}-]+","kind":"(gauge|capacity|counter)"\}` }}
 {{- $usageRe := printf `^\[%s(,%s)*\]$` $usageEntry $usageEntry }}
+{{- /* The gate (rules 30 to 38). The regular expressions fix the JSON's shape and key order and keep every string free of quotes, backslashes and control
+characters (so json.unmarshal cannot fail on an accepted string); the counts, the order and the meaning are checked on the parsed value. The label may
+hold any character but a quote, a backslash, ";", a control character, DEL, U+2028 and U+2029: it sits behind the byte-exact denial prefix. */ -}}
+{{- $gateOp := `\{"group":"[a-z0-9.*-]*","resource":"[a-z0-9*/-]+","verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
+{{- $gateCover := `\{"groups":\["[a-z0-9.*-]*"(,"[a-z0-9.*-]*")*\],"resources":\["[a-z0-9*/.-]+"(,"[a-z0-9*/.-]+")*\],"verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
+{{- $gateEntry := printf `\{"capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","acr":"[A-Za-z0-9:._-]+","label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\],"covers":\[%s(,%s)*\]\}` $gateOp $gateOp $gateCover $gateCover }}
+{{- $gateRe := printf `^\[%s(,%s)*\]$` $gateEntry $gateEntry }}
+{{- $groupsRe := `^\["[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+"(,"[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+")*\]$` }}
+{{- $resourceRe := `^[a-z0-9]{1,63}$` }}
 {{- /* The two pin shapes (rules 27 to 29). */ -}}
 {{- $ociUrlRe := `^oci://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)+$` }}
 {{- $repoUrlRe := `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$` }}
 {{- $pinDigestRe := `^sha256:[0-9a-f]{64}$` }}
 {{- $usagePiece := `^\{?"name":"[a-z0-9._-]{1,128}","unit":"[A-Za-z0-9._/%{}-]{1,32}","kind":"(gauge|capacity|counter)"\}?$` }}
-{{- $all := concat (list "chart.version" "chart.digest" "chart.archiveDigest" "chart.by" "chart.at" "chart.metering" "chart.usage" "approved.metering" "approved.usage" "contract.version") $regKeys $valKeys $appKeys }}
+{{- $all := concat (list "chart.version" "chart.digest" "chart.archiveDigest" "chart.by" "chart.at" "chart.metering" "chart.usage" "chart.gate" "chart.groups" "chart.resource" "approved.metering" "approved.usage" "approved.gate" "approved.groups" "approved.resource" "contract.version") $regKeys $valKeys $appKeys }}
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
 metadata:
@@ -252,6 +286,88 @@ spec:
         variables.new["approved.usage"] == "" || (size(variables.appUsageParts) > 0 && size(variables.appUsageParts) <= 200
         && variables.appUsageParts.all(p, p.matches(variables.usagePiece))
         && variables.appUsageNames.all(i, n, i == 0 || variables.appUsageNames[i - 1] < n))
+    # The gate (rules 30 to 38): chart.* and approved.* parsed the same way. A string that does not match its shape parses to nothing here and
+    # is refused by its shape rule, so json.unmarshal only ever sees a string the regular expressions accepted.
+    - name: gateReady
+      expression: >-
+        [variables.new["chart.gate"], variables.new["approved.gate"]].map(g, g == "" ? false : g.matches({{ $gateRe | quote }}))
+    - name: groupsReady
+      expression: >-
+        [variables.new["chart.groups"], variables.new["approved.groups"]].map(g, g == "" ? false : g.matches({{ $groupsRe | quote }}))
+    - name: gateLists
+      expression: >-
+        [variables.new["chart.gate"], variables.new["approved.gate"]].map(g, g != "" && g.matches({{ $gateRe | quote }}) ? json.unmarshal(g) : [])
+    - name: groupLists
+      expression: >-
+        [variables.new["chart.groups"], variables.new["approved.groups"]].map(g, g != "" && g.matches({{ $groupsRe | quote }}) ? json.unmarshal(g) : [])
+    - name: levelKeys
+      expression: >-
+        {{ .Values.gatedActions.levels | keys | sortAlpha | toJson }}
+    - name: gateOk
+      expression: >-
+        variables.new["chart.gate"] == "" || (variables.gateReady[0]
+        && size(variables.gateLists[0]) <= 50
+        && variables.gateLists[0].all(e, size(e.operations) <= 50 && size(e.covers) <= 100 && size(e.label) <= 160 && size(e.capability) <= 63
+        && e.operations.all(j, o, (j == 0 || e.operations[j - 1].group + "/" + e.operations[j - 1].resource < o.group + "/" + o.resource)
+        && o.verbs.all(k, v, k == 0 || o.verbs[k - 1] < v)))
+        && variables.gateLists[0].all(i, e, i == 0 || variables.gateLists[0][i - 1].capability < e.capability))
+    - name: appGateOk
+      expression: >-
+        variables.new["approved.gate"] == "" || (variables.gateReady[1]
+        && size(variables.gateLists[1]) <= 50
+        && variables.gateLists[1].all(e, size(e.operations) <= 50 && size(e.covers) <= 100 && size(e.label) <= 160 && size(e.capability) <= 63
+        && e.operations.all(j, o, (j == 0 || e.operations[j - 1].group + "/" + e.operations[j - 1].resource < o.group + "/" + o.resource)
+        && o.verbs.all(k, v, k == 0 || o.verbs[k - 1] < v)))
+        && variables.gateLists[1].all(i, e, i == 0 || variables.gateLists[1][i - 1].capability < e.capability))
+    - name: groupsOk
+      expression: >-
+        variables.new["chart.groups"] == "" || (variables.groupsReady[0] && size(variables.groupLists[0]) <= 100
+        && variables.groupLists[0].all(i, g, !g.startsWith("composition.krateo.io/") && (i == 0 || variables.groupLists[0][i - 1] < g)))
+    - name: appGroupsOk
+      expression: >-
+        variables.new["approved.groups"] == "" || (variables.groupsReady[1] && size(variables.groupLists[1]) <= 100
+        && variables.groupLists[1].all(i, g, !g.startsWith("composition.krateo.io/") && (i == 0 || variables.groupLists[1][i - 1] < g)))
+    - name: resourceOk
+      expression: >-
+        ["chart.resource", "approved.resource"].all(k, variables.new[k] == "" || variables.new[k].matches({{ $resourceRe | quote }}))
+    - name: gateForbidden
+      expression: >-
+        variables.gateLists.exists(l, l.exists(e, e.operations.exists(o,
+        o.group == "" || o.group.contains("*") || o.resource.contains("*")
+        || o.group in ["rbac.authorization.k8s.io", "admissionregistration.k8s.io", "apiextensions.k8s.io"])))
+    - name: gateVerbsBad
+      expression: >-
+        variables.gateLists.exists(l, l.exists(e, e.operations.exists(o,
+        !o.verbs.all(v, v in ["create", "update", "patch", "delete", "deletecollection", "connect"]))))
+    - name: gateLevelBad
+      expression: >-
+        variables.gateLists.exists(l, l.exists(e, !(e.acr in variables.levelKeys)))
+    - name: gateOutside
+      expression: >-
+        [0, 1].exists(i, variables.gateLists[i].exists(e, e.operations.exists(o,
+        !(o.group == "composition.krateo.io"
+        ? (["chart.resource", "approved.resource"][i] != "" && o.resource.split("/")[0] == variables.new[["chart.resource", "approved.resource"][i]])
+        : (o.group + "/" + o.resource.split("/")[0]) in variables.groupLists[i]))))
+    # An operation is covered when, for each of its verbs, some rule of the capability (its `covers`, as RBAC reads a rule) names its group, its
+    # resource (or a star, or <resource>/*) and the verb (or a star): a gate can only restrict what the capability itself grants.
+    - name: gateUncovered
+      expression: >-
+        variables.gateLists.exists(l, l.exists(e, e.operations.exists(o, o.verbs.exists(v, !e.covers.exists(c,
+        c.groups.exists(g, g == "*" || g == o.group)
+        && c.resources.exists(r, r == "*" || r == o.resource || (r.endsWith("/*") && o.resource.startsWith(r.substring(0, size(r) - 1))))
+        && c.verbs.exists(w, w == "*" || w == v))))))
+    - name: gateChanged
+      expression: >-
+        variables.old["chart.gate"] != variables.new["chart.gate"] || variables.old["chart.groups"] != variables.new["chart.groups"]
+        || variables.old["chart.resource"] != variables.new["chart.resource"]
+    - name: appGateChanged
+      expression: >-
+        variables.old["approved.gate"] != variables.new["approved.gate"] || variables.old["approved.groups"] != variables.new["approved.groups"]
+        || variables.old["approved.resource"] != variables.new["approved.resource"]
+    - name: appGateBound
+      expression: >-
+        variables.new["approved.gate"] == variables.new["chart.gate"] && variables.new["approved.groups"] == variables.new["chart.groups"]
+        && variables.new["approved.resource"] == variables.new["chart.resource"]
     # contract.version is read from the data itself, not from the "" default of `new`: a key that is present with an
     # empty value is a third state, and only absent and "v2" are legal.
     - name: contractBad
@@ -269,6 +385,7 @@ spec:
         || (variables.old["chart.metering"] == "" ? "host" : variables.old["chart.metering"])
         != (variables.new["chart.metering"] == "" ? "host" : variables.new["chart.metering"])
         || variables.old["chart.usage"] != variables.new["chart.usage"]
+        || variables.gateChanged
     - name: subChanged
       expression: >-
         ["chart.by","chart.at"].exists(k, variables.old[k] != variables.new[k])
@@ -286,7 +403,7 @@ spec:
         {{ $appKeys | toJson }}.exists(k, variables.new[k] == "")
     - name: appAny
       expression: >-
-        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != "" || variables.new["approved.usage"] != ""
+        {{ $appKeys | toJson }}.exists(k, variables.new[k] != "") || variables.new["approved.metering"] != "" || variables.new["approved.usage"] != "" || variables.new["approved.gate"] != "" || variables.new["approved.groups"] != "" || variables.new["approved.resource"] != ""
     # Absent means host, so absent and host are the same value.
     - name: appMetChanged
       expression: >-
@@ -375,6 +492,28 @@ spec:
         ? ["24\u0001blueprint-rollout: " + variables.name + ": approved.usage changes only together with an approval."] : [])
         + (variables.appChanged && !variables.appMissing && !variables.appUseBound
         ? ["25\u0001blueprint-rollout: " + variables.name + ": approved.usage must be the chart.usage of the version approved (absent means none)."] : [])
+        + (!variables.gateOk
+        ? ["30\u0001blueprint-rollout: " + variables.name + ": chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters)."] : [])
+        + (!variables.groupsOk
+        ? ["31\u0001blueprint-rollout: " + variables.name + ": chart.groups must be a compact JSON array of 1 to 100 group/plural names, sorted, none twice, none in composition.krateo.io."] : [])
+        + (variables.gateForbidden
+        ? ["32\u0001blueprint-rollout: " + variables.name + ": a gate cannot name the core group, rbac.authorization.k8s.io, admissionregistration.k8s.io, apiextensions.k8s.io, or a * in a group or resource."] : [])
+        + (variables.gateVerbsBad
+        ? ["33\u0001blueprint-rollout: " + variables.name + ": a gate can name only the verbs create, update, patch, delete, deletecollection and connect."] : [])
+        + (variables.gateLevelBad
+        ? ["34\u0001blueprint-rollout: " + variables.name + ": a gate's acr is not a level of the platform (gatedActions.levels)."] : [])
+        + (variables.gateOutside
+        ? ["35\u0001blueprint-rollout: " + variables.name + ": a gate can name only the blueprint's own kind (chart.resource) or a CRD the chart ships (chart.groups, group/plural); approved.* for approved.gate."] : [])
+        + (variables.gateUncovered
+        ? ["39\u0001blueprint-rollout: " + variables.name + ": a gate can restrict only what its capability grants: every verb of every operation must be named by one of the capability's covers."] : [])
+        + (!variables.resourceOk
+        ? ["40\u0001blueprint-rollout: " + variables.name + ": chart.resource and approved.resource must be the plural of a kind: lower-case letters and digits, at most 63."] : [])
+        + (!variables.appGateOk || !variables.appGroupsOk
+        ? ["36\u0001blueprint-rollout: " + variables.name + ": approved.gate, approved.groups and approved.resource must have the shapes of chart.gate, chart.groups and chart.resource."] : [])
+        + (!variables.isCreate && variables.appGateChanged && !variables.appChanged
+        ? ["37\u0001blueprint-rollout: " + variables.name + ": approved.gate, approved.groups and approved.resource change only together with an approval."] : [])
+        + (variables.appChanged && !variables.appMissing && !variables.appGateBound
+        ? ["38\u0001blueprint-rollout: " + variables.name + ": approved.gate, approved.groups and approved.resource must be those of the version approved (absent means none)."] : [])
         + (variables.valChanged && variables.valMissing
         ? ["11\u0001blueprint-rollout: " + variables.name + ": validated.version, validated.digest, validated.by and validated.at are written together."] : [])
         + (variables.valChanged && !variables.valMissing && variables.new["validated.by"] != variables.user

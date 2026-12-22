@@ -102,6 +102,13 @@ at core-provider 2.13.135.
 - The cost of "no answer" while a composition is new is the old behaviour: the generic rollup decides, so
   `Ready` can come early. This gate only ever makes `Ready` later, never earlier.
 
+## The cause, and the parts that are expected
+
+Since 0.2.169 the stages also say WHY: a fifth stage, `childCause`, reads the ConfigMap the child's `installer-cause` reporter writes, and the
+`vcluster` stage reads which parts the child is meant to run (`selfservice.krateo.io/expected-parts`). `health` then names a part that has no
+pod as missing whatever the features, appends the cause with a hint, and `childPlatform` counts what is missing as not ready and says
+`installing`. All of it is in [child-cause](./child-cause.md).
+
 ## Live health, not a latch
 
 The verdict is recomputed on every resync from the child's current pods. The point of the report is that the

@@ -9,14 +9,15 @@ Values: trial.defaultPlan and trial.durationHours, both required, no default (va
     values (or a missing key) the render fails and names both. It is never adopted and never overwritten.
 Guard: a render that would START to end tenants stops unless trial.acceptEndingAtHours equals durationHours. That is: no map yet,
 a shorter length, a change from standard to trial, or enforcement switched on (dryRun false, the running reaper being dry),
-while tenant namespaces exist. A dry-run reaper ends nothing, so nothing needs consent there.
+while tenant namespaces exist. A render that cannot see the cluster (no Namespaces listed: helm template, a renderer without the right to list them)
+cannot count tenants and assumes some exist: it asks for the same consent. A dry-run reaper ends nothing, so nothing needs consent there.
 */ -}}
 {{- $t := .Values.trial | default dict -}}
-{{- $plan := required "trial.defaultPlan is required: set it to trial or standard. It has no default because the plan of every tenant that no admin has placed on a plan comes from it." $t.defaultPlan -}}
+{{- $plan := required (include "trial-reaper.say" (list . "trial.defaultPlan is required: set it to trial or standard. It has no default because the plan of every tenant that no admin has placed on a plan comes from it." "trial.defaultPlan is required: set it to trial or standard. It has no default because the plan of every organization that no admin has placed on a plan comes from it.")) $t.defaultPlan -}}
 {{- if not (has $plan (list "trial" "standard")) -}}
 {{-   fail (printf "trial.defaultPlan must be trial or standard, got %q" (toString $plan)) -}}
 {{- end -}}
-{{- $raw := required "trial.durationHours is required: the hours a trial tenant lives, counted from its namespace creation (a number above 0, at most 87600). It has no default because a wrong silent value either ends tenants that should keep running or never ends any." $t.durationHours -}}
+{{- $raw := required (include "trial-reaper.say" (list . "trial.durationHours is required: the hours a trial tenant lives, counted from its namespace creation (a number above 0, at most 87600). It has no default because a wrong silent value either ends tenants that should keep running or never ends any." "trial.durationHours is required: the hours a trial organization lives, counted from its namespace creation (a number above 0, at most 87600). It has no default because a wrong silent value either ends organizations that should keep running or never ends any.")) $t.durationHours -}}
 {{- if not (or (kindIs "float64" $raw) (kindIs "int64" $raw) (kindIs "int" $raw)) -}}
 {{-   fail (printf "trial.durationHours must be a number of hours (above 0, at most 87600), got %s %q" (kindOf $raw) (toString $raw)) -}}
 {{- end -}}
@@ -58,6 +59,8 @@ while tenant namespaces exist. A dry-run reaper ends nothing, so nothing needs c
 {{- $lv := join "=" (rest (splitList "=" .Values.tenantLabel)) -}}
 {{- $count := 0 -}}
 {{- $all := lookup "v1" "Namespace" "" "" -}}
+{{- /* a cluster always has namespaces: an empty list means this render cannot see the cluster (helm template, a GitOps renderer without the right to list Namespaces), so the number of tenants is UNKNOWN, not zero */ -}}
+{{- $blind := not (len ($all.items | default list)) -}}
 {{- range ($all.items | default list) -}}
 {{-   $nl := .metadata.labels | default dict -}}
 {{-   $na := .metadata.annotations | default dict -}}
@@ -83,14 +86,16 @@ while tenant namespaces exist. A dry-run reaper ends nothing, so nothing needs c
 {{- else -}}
 {{- /* ours, or not there yet: does this render start to end tenants? */ -}}
 {{-   $starts := false -}}
-{{-   if and (eq $plan "trial") (gt $count 0) -}}
+{{-   if and (eq $plan "trial") (or $blind (gt $count 0)) -}}
 {{- /* no ConfigMap yet reads as an old plan of "" and an unknown old length: the first setting is a start */ -}}
 {{-     if or (ne $oldPlan "trial") (lt $oldHours 0.0) (lt $hours $oldHours) -}}{{- $starts = true -}}
 {{-     else if and $wasDry (not .Values.dryRun) -}}{{- $starts = true -}}
 {{-     end -}}
 {{-   end -}}
+{{-   $tenantsText := printf "%d tenant namespace(s) exist now" (int $count) -}}
+{{-   if $blind -}}{{-   $tenantsText = "this render cannot see the cluster (it runs with no cluster at all, as helm template does, or with no right to list Namespaces), so it cannot count the tenants and assumes there are some" -}}{{- end -}}
 {{-   if and $starts (not .Values.dryRun) (ne $consent $hours) -}}
-{{-     fail (printf "This release would start to end trial tenants: every one older than %s h would end at the next reaper pass, and %d tenant namespace(s) exist now (the count includes machines and platform admins, which the reaper skips). Nothing was changed. Do it in two steps. 1. Upgrade with dryRun=true: the reaper only reports; read its log lines ending 'DRY_RUN (would tear down)', or ask for a pass with another length: kubectl -n %s exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=%s TRIAL_PREVIEW_PLAN=%s bash /scripts/trial-reaper.sh (it writes nothing; the Deployment of an older chart version does not know it). 2. Upgrade with dryRun=false and trial.acceptEndingAtHours=%s (a decimal needs --set-json or a values file: Helm's --set reads it as text). The consent counts only for that length." $hoursStr (int $count) $.Release.Namespace $hoursStr $plan $hoursStr) -}}
+{{-     fail (printf (include "trial-reaper.say" (list . "This release would start to end trial tenants: every one older than %s h would end at the next reaper pass, and %s (the count includes machines and platform admins, which the reaper skips). Nothing was changed. Do it in two steps. 1. Upgrade with dryRun=true: the reaper only reports; read its log lines ending 'DRY_RUN (would tear down)', or ask for a pass with another length: kubectl -n %s exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=%s TRIAL_PREVIEW_PLAN=%s bash /scripts/trial-reaper.sh (it writes nothing; the Deployment of an older chart version does not know it). 2. Upgrade with dryRun=false and trial.acceptEndingAtHours=%s (a decimal needs --set-json or a values file: Helm's --set reads it as text). The consent counts only for that length." "This release would start to end trial organizations: every one older than %s h would end at the next reaper pass, and %s (the count includes machines and platform admins, which the reaper skips). Nothing was changed. Do it in two steps. 1. Upgrade with dryRun=true: the reaper only reports; read its log lines ending 'DRY_RUN (would tear down)', or ask for a pass with another length: kubectl -n %s exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=%s TRIAL_PREVIEW_PLAN=%s bash /scripts/trial-reaper.sh (it writes nothing; the Deployment of an older chart version does not know it). 2. Upgrade with dryRun=false and trial.acceptEndingAtHours=%s (a decimal needs --set-json or a values file: Helm's --set reads it as text). The consent counts only for that length.")) $hoursStr $tenantsText $.Release.Namespace $hoursStr $plan $hoursStr) -}}
 {{-   end }}
 apiVersion: v1
 kind: ConfigMap

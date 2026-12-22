@@ -3,7 +3,8 @@ name: child-readiness-kind
 # The child-readiness stages of selfservice-status, live (selfservice-status/hack/kind-live.sh): snowplow, authn and
 # core-provider at the versions the installer pin declares, and a real vcluster 0.37.9, on a disposable kind cluster
 # that the script creates, checks and deletes itself. The composition is a fixture chart and the child portal is three
-# stand-in Deployments inside the real vcluster; the script's header says exactly what is real and what is not.
+# stand-in Deployments inside the real vcluster, next to the real installer-cause reporter and a stand-in
+# installer CompositionDefinition whose condition carries a wrong-resolver message; the script's header says exactly what is real and what is not.
 # A separate workflow rather than a lint job: release.yaml needs a green lint run on main, and a live run that needs
 # the network and a dozen images must not be able to hold a release.
 on:
@@ -11,6 +12,8 @@ on:
     paths:
       - "selfservice-status/**"
       - "docs/child-readiness.md"
+      - "docs/child-cause.md"
+      - "chart/templates/_installer-cause.tpl"
       - "selfservice-status/component-entry/**"
       - ".github/workflows/child-readiness-kind.yaml"
   workflow_dispatch:

@@ -19,8 +19,9 @@ organization token.
 - **`krateo.io/deletion-policy: orphan`.** Deleting a `CustomProperty` deletes the definition and the value on every repository of the
   organization, so removing the CR or the chart must leave the definition on GitHub.
 - **A separate token, and the config chart.** Writing definitions needs the organization-level permission, so the parent has a second
-  instance of the `git-provider-token` component, named `definitions`, with `tenantStore.enabled: false`, `permissions.administration: null`
-  and `permissions.organization_custom_properties: admin`. It has no store, so no tenant namespace can read it, and it keeps its token in
+  instance of the `git-provider-token` component, named `definitions`, with `tenantStore.enabled: false` and exactly the permissions
+  `permissions.metadata: read` and `permissions.organization_custom_properties: admin` (a parent-only token has no default permission, and a
+  `null` does not remove one: the API server drops it; no `tokenStoreName` is needed). It has no store, so no tenant namespace can read it, and it keeps its token in
   Secret `github-property-definitions-token` (key `token`) in `krateo-system`. A second release of `github-provider-kog-config` (0.26.0 or
   later) on the parent renders the `CustomPropertyConfiguration` (this chart renders none):
   `kinds: [CustomProperty]`, `secretName: github-property-definitions-token`, `secretKey: token`, and `configurationName` equal to this

@@ -110,7 +110,10 @@ data=lambda cm: (load(cm).get("data") or {})
 now=datetime.datetime.now(datetime.timezone.utc)
 import subprocess
 nonperson={x.strip() for x in os.environ["NON_PERSON_STRATEGIES"].split(",") if x.strip()}
-admin_groups={g for g in os.environ.get("ADMIN_GROUPS","").split("\n") if g}
+# authn stores a group as the identity source states it: "admins" or "/admins". Both sides are compared without one leading slash (the chart's helper
+# trial-reaper.isAdminGroup does the same in the policies; the env value comes already trimmed from the chart).
+norm=lambda g: g[1:] if g.startswith("/") else g
+admin_groups={norm(g) for g in os.environ.get("ADMIN_GROUPS","").split("\n") if g}
 def kubectl(*a):
     cmd=["kubectl"]+(["--kubeconfig",os.environ["KUBECONFIG"]] if os.environ.get("KUBECONFIG") else [])
     return subprocess.run(cmd+list(a),capture_output=True,text=True)
@@ -126,7 +129,7 @@ def read_identity(user):
     return uid,strat,uname,[g for g in groups.split("\n") if g]
 def is_admin(ident,user):
     """True only on proof: authn wrote the platform-admin group onto this user's own Secret."""
-    return bool(ident) and ident[2] in ("",user) and bool(admin_groups & set(ident[3]))
+    return bool(ident) and ident[2] in ("",user) and bool(admin_groups & {norm(g) for g in ident[3]})
 def identity_kind(m,user):
     """(kind, admin): kind '' = a person (or not provably a machine), a strategy name = a machine, None = unreadable."""
     if not user: return "",False

@@ -132,7 +132,7 @@ spec:
     - expression: >-
         variables.tolerations.all(x,
           {{- include "tenant-placement.guardRule" . | nindent 10 }})
-      message: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused"
+      message: "{{ if include "tenant-placement.org" . }}an organization's pods may tolerate only their own node pool; a blanket toleration or another organization's pool taint is refused{{ else }}a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused{{ end }}"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -165,7 +165,7 @@ spec:
     - expression: >-
         variables.tolerations.all(x,
           {{- include "tenant-placement.guardRule" . | nindent 10 }})
-      message: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused"
+      message: "{{ if include "tenant-placement.org" . }}an organization's pods may tolerate only their own node pool; a blanket toleration or another organization's pool taint is refused{{ else }}a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused{{ end }}"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

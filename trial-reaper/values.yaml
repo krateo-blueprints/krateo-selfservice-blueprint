@@ -1,3 +1,8 @@
+# What the texts of this chart call the owner of a namespace: `tenant` (the default, a customer's own platform) or `organization` (the
+# main platform, where each customer is an organization). Any other word is refused at render. Names, labels and keys never change.
+tenancy:
+  word: tenant
+
 # Any image with bash, kubectl and python3 on PATH that runs as non-root on a read-only root
 # filesystem. Pinned, never :latest.
 image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
@@ -82,6 +87,17 @@ creditSync:
   # Aggregate the grants the policy needs (read namespaces, write ConfigMaps, no delete) into Kyverno's background controller.
   rbac:
     aggregateToKyverno: true
+
+# What the reaper may delete in creditNamespace. Its Role grants delete on every Secret there (the names derive from tenant data, RBAC cannot
+# list them), so a ValidatingAdmissionPolicy (templates/delete-policy.yaml, Kubernetes >= 1.30) narrows the reaper's ServiceAccount, and only it, to:
+#   <cluster>-llm-client-key[-b]                       a tenant's gateway client key;
+#   <user>-clientconfig, <user>-clientconfig-stepup    only a person's: the Secret must carry personLabel and no group of authn.krateo.io/groups
+#                                                      may be in adminGroups. A machine's or an administrator's session is never deleted.
+# personLabel is the identity label authn writes (exact naming, authn#144). Empty = the label is not required (only the administrator test
+# remains). Turn the policy off only on a cluster without admission policies.
+deletePolicy:
+  enabled: true
+  personLabel: authn.krateo.io/principal=human
 
 # PLATFORM ADMINS are never trials. A user whose <user>-clientconfig Secret carries one of these groups in the annotation
 # authn.krateo.io/groups (written by authn from the client certificate's O=, one group per line, in a namespace tenants hold

@@ -34,6 +34,23 @@
         }
       }
     },
+    "tenancy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "word": {
+          "type": "string",
+          "enum": ["tenant", "organization"],
+          "description": "The word the page's texts use for the owner of a namespace: tenant (a customer's own platform) or organization (the main platform). Another word is refused."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 317,
+          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?(=[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$",
+          "description": "How the form finds the namespaces of a tenant: a label key (matches key=true) or key=value. Preset krateo.io/tenant."
+        }
+      }
+    },
     "portal": {
       "type": "object",
       "additionalProperties": false,

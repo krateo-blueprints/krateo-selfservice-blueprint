@@ -8,9 +8,26 @@
 {{- $_ = required "github.appID is required: the GitHub App's ID" $gh.appID -}}
 {{- $_ = required "github.installID is required: the App's installation ID on the organization" $gh.installID -}}
 {{- $_ = required "tokenSecretName is required: the Secret the minted token is kept in" $v.tokenSecretName -}}
-{{- $_ = required "tokenStoreName is required: the ClusterSecretStore tenants read the token through" $v.tokenStoreName -}}
+{{- if $v.tenantStore.enabled -}}
+{{- $_ = required "tokenStoreName is required: the ClusterSecretStore tenants read the token through (not needed with tenantStore.enabled=false, which renders no store)" $v.tokenStoreName -}}
+{{- end -}}
 {{- if and $v.tenantStore.enabled (hasKey ($v.permissions | default dict) "organization_custom_properties") -}}
 {{- fail "permissions.organization_custom_properties may only be set with tenantStore.enabled=false: an organization-level permission must never be served to tenants" -}}
+{{- end -}}
+{{- end -}}
+{{/* The permissions the installation token is narrowed to.
+     tenantStore.enabled=true (the token is served to tenants): the defaults administration=write, metadata=read, with anything set under
+     `permissions` laid over them. tenantStore.enabled=false (a parent-only token): NO default at all. Every permission is named, because
+     "unset the default with null" does not survive the API server (a Composition's CRD drops a null, and the default would come back). */}}
+{{- define "git-provider-token.permissions" -}}
+{{- $set := .Values.permissions | default dict -}}
+{{- if .Values.tenantStore.enabled -}}
+{{- toYaml (merge (deepCopy $set) (dict "administration" "write" "metadata" "read")) -}}
+{{- else -}}
+{{- if not $set -}}
+{{- fail "permissions is required with tenantStore.enabled=false: name every permission the parent-only token holds (for example metadata: read and organization_custom_properties: admin). There is no default, and a null does not unset one in a Composition" -}}
+{{- end -}}
+{{- toYaml $set -}}
 {{- end -}}
 {{- end -}}
 {{- define "git-provider-token.keySecret" -}}{{ printf "%s-app-key" .Values.tokenSecretName }}{{- end -}}

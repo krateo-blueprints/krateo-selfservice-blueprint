@@ -34,7 +34,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: 250m\n  chartInspector:\n    resources:\n      requests:\n        cpu: 250m\n  cdc:\n    pool:\n      overrides:\n        pages:\n          workers: 16\n          resources:\n            requests:\n              memory: 832Mi\n            limits:\n              memory: 1344Mi\ncomponentValues:"
+          pattern: "(?m)^core-provider:\n  resources:\n    requests:\n      cpu: 250m\n  chartInspector:\n    resources:\n      requests:\n        cpu: 250m\n  cdc:\n    pool:\n      overrides:\n        pages:\n          workers: 16\n          resources:\n            requests:\n              memory: 832Mi\n            limits:\n              memory: 1344Mi\n(  otel:\n(    .*\n)*)?componentValues:"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
           pattern: "(?s)^core-provider:.*\ncore-provider:"
@@ -59,7 +59,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
-          pattern: "(?m)^      overrides:\n        observability:\n          workers: 4\n          resources:\n            requests:\n              memory: 256Mi\n            limits:\n              memory: 512Mi\n        pages:\n          workers: 16\n          resources:\n            requests:\n              memory: 832Mi\n            limits:\n              memory: 1344Mi\ncomponentValues:"
+          pattern: "(?m)^      overrides:\n        observability:\n          workers: 4\n          resources:\n            requests:\n              memory: 256Mi\n            limits:\n              memory: 512Mi\n        pages:\n          workers: 16\n          resources:\n            requests:\n              memory: 832Mi\n            limits:\n              memory: 1344Mi\n(  otel:\n(    .*\n)*)?componentValues:"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
           pattern: "(?s)^core-provider:.*\ncore-provider:"

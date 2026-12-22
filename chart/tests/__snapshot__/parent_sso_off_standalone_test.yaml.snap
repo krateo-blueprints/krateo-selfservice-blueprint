@@ -3,6 +3,8 @@ renders the Vcluster as before:
     apiVersion: composition.krateo.io/v0-37-9
     kind: Vcluster
     metadata:
+      annotations:
+        selfservice.krateo.io/expected-parts: frontend,authn,snowplow
       labels:
         app.kubernetes.io/instance: dev
         app.kubernetes.io/managed-by: Helm
@@ -68,8 +70,8 @@ renders the Vcluster as before:
               cpu: "6"
               memory: 4Gi
             requests:
-              cpu: "2"
-              memory: 256Mi
+              cpu: 750m
+              memory: 3Gi
       experimental:
         deploy:
           vcluster:
@@ -118,7 +120,8 @@ renders the Vcluster as before:
                     # 0.1.40: a Deployment (not a DaemonSet) with no hostPath, hostPort or hostNetwork, so it is
                     # admitted under the child's baseline pod-security floor and cannot collide with the parent's
                     # node agent on a shared node. Its presets for container logs, host metrics and kubelet
-                    # metrics are off, and its ClusterRole carries no rules. The values are under
+                    # metrics are off; its ClusterRole carries the three read-only rules the kubernetesAttributes preset needs (pods and namespaces,
+                    # replicasets), which stays on so that the child's telemetry keeps its Kubernetes attributes. The values are under
                     # componentValues.otel-collector-daemonset below.
                     #
                     # What it does and does not collect: OTLP sent to it by the child's own components, which is
@@ -192,6 +195,11 @@ renders the Vcluster as before:
                                 memory: 832Mi
                               limits:
                                 memory: 1344Mi
+                    otel:
+                      enabled: true
+                      auditLogs: true
+                      # false on purpose: the chart default is true, and tracing marks every composition's objects, one new Helm revision each
+                      tracing: false
                   componentValues:
                     # Child mode (see the components entry above). The installer's schema prunes an undeclared
                     # key silently, so the keys here must all be declared there.
@@ -234,6 +242,7 @@ renders the Vcluster as before:
                           memory: 8Gi
                       env:
                         OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                        OTEL_LOGS_ENABLED: "true"
                     authn:
                       otel:
                         endpoint: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
@@ -247,6 +256,7 @@ renders the Vcluster as before:
                         env:
                           OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
                           OTEL_TRACING_ENABLED: "true"
+                          OTEL_LOGS_ENABLED: "true"
                     # No componentValues.portal.tenant: the installer's schema closes portal
                     # (additionalProperties: false) and has no tenant key, so passing it fails the
                     # child's helm install outright ("additional properties 'tenant' not allowed").
@@ -512,6 +522,142 @@ renders the Vcluster as before:
                 name: krateo-incident-checks
                 annotations:
                   helm.sh/resource-policy: keep
+              ---
+              apiVersion: v1
+              kind: ServiceAccount
+              metadata:
+                name: installer-cause
+                namespace: krateo-system
+              ---
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: Role
+              metadata:
+                name: installer-cause
+                namespace: krateo-system
+              rules:
+                - apiGroups: ["core.krateo.io"]
+                  resources: ["compositiondefinitions"]
+                  verbs: ["get", "list"]
+                - apiGroups: ["composition.krateo.io"]
+                  resources: ["installers"]
+                  verbs: ["get", "list"]
+                - apiGroups: [""]
+                  resources: ["configmaps"]
+                  resourceNames: ["installer-cause"]
+                  verbs: ["get", "patch", "update"]
+              ---
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: RoleBinding
+              metadata:
+                name: installer-cause
+                namespace: krateo-system
+              roleRef:
+                apiGroup: rbac.authorization.k8s.io
+                kind: Role
+                name: installer-cause
+              subjects:
+                - kind: ServiceAccount
+                  name: installer-cause
+                  namespace: krateo-system
+              ---
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: installer-cause
+                namespace: krateo-system
+                labels:
+                  app.kubernetes.io/name: installer-cause
+                  krateo.io/tier: platform
+                annotations:
+                  vcluster.loft.sh/force-sync: "true"
+              ---
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: installer-cause
+                namespace: krateo-system
+                labels:
+                  app.kubernetes.io/name: installer-cause
+                  krateo.io/tier: platform
+              spec:
+                replicas: 1
+                strategy:
+                  type: Recreate
+                selector:
+                  matchLabels:
+                    app.kubernetes.io/name: installer-cause
+                template:
+                  metadata:
+                    labels:
+                      app.kubernetes.io/name: installer-cause
+                      krateo.io/tier: platform
+                  spec:
+                    serviceAccountName: installer-cause
+                    automountServiceAccountToken: true
+                    terminationGracePeriodSeconds: 5
+                    securityContext:
+                      runAsNonRoot: true
+                      runAsUser: 65532
+                      seccompProfile: { type: RuntimeDefault }
+                    containers:
+                      - name: reporter
+                        image: "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887"
+                        env:
+                          - { name: HOME, value: /tmp }
+                          - { name: NS, value: "krateo-system" }
+                        resources:
+                          requests: { cpu: 5m, memory: 24Mi }
+                          limits: { cpu: 100m, memory: 64Mi }
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          capabilities: { drop: ["ALL"] }
+                        volumeMounts:
+                          - { name: tmp, mountPath: /tmp }
+                        command:
+                          - /bin/bash
+                          - -c
+                          - |
+                            set -uo pipefail
+                            last=""; lastw=0
+                            # The Ready condition of one object as {state, reason, message}; state is notReady when the condition is not True.
+                            cond='([.status.conditions[]? | select(.type == "Ready")] | .[0]) as $c
+                                  | if $c == null then {state: "notReady", reason: "NoReadyCondition", message: "no Ready condition yet"}
+                                    elif $c.status == "True" then {state: "ok", reason: "", message: ""}
+                                    else {state: "notReady", reason: ($c.reason // "NotReady"), message: ($c.message // "")} end'
+                            while true; do
+                              out=""
+                              if cd=$(kubectl -n "$NS" get compositiondefinitions.core.krateo.io installer -o json 2>/tmp/err); then
+                                r=$(printf '%s' "$cd" | jq -c "$cond")
+                                if [ "$(printf '%s' "$r" | jq -r .state)" = ok ]; then
+                                  if inst=$(kubectl -n "$NS" get installers.composition.krateo.io -o json 2>/tmp/err); then
+                                    first=$(printf '%s' "$inst" | jq -c '.items | sort_by(.metadata.name) | .[0] // null')
+                                    if [ "$first" = null ]; then out=$(jq -nc '{state: "unknown", source: "Installer", reason: "NotCreated", message: "the child installer composition does not exist yet"}')
+                                    else out=$(printf '%s' "$first" | jq -c --arg n "$(printf '%s' "$first" | jq -r .metadata.name)" "($cond) + {source: (\"Installer/\" + \$n)}"); fi
+                                  elif grep -qiE 'NotFound|the server doesn.t have a resource type' /tmp/err; then
+                                    out=$(jq -nc '{state: "unknown", source: "Installer", reason: "NotCreated", message: "the child installer composition does not exist yet"}')
+                                  fi
+                                else
+                                  out=$(printf '%s' "$r" | jq -c '. + {source: "CompositionDefinition/installer"}')
+                                fi
+                              elif grep -qiE 'NotFound|the server doesn.t have a resource type' /tmp/err; then
+                                out=$(jq -nc '{state: "unknown", source: "CompositionDefinition/installer", reason: "NotCreated", message: "the child installer CompositionDefinition does not exist yet"}')
+                              fi
+                              # An API error (anything else) leaves the ConfigMap as it is: no news is not a change.
+                              if [ -n "$out" ]; then
+                                out=$(printf '%s' "$out" | jq -c '.message |= ((. // "") | gsub("[\\x00-\\x1f\\x7f]+"; " ") | gsub("://[^/\\s@]+@"; "://***@") | .[:1500])')
+                                key=$(printf '%s' "$out" | cksum)
+                                now=$(date +%s)
+                                if [ "$key" != "$last" ] || [ $((now - lastw)) -ge 120 ]; then
+                                  patch=$(printf '%s' "$out" | jq -c --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{data: {state: .state, source: (.source // ""), reason: (.reason // ""), message: (.message // ""), observedAt: $t}}')
+                                  if kubectl -n "$NS" patch configmap installer-cause --type merge -p "$patch" >/dev/null 2>&1; then last="$key"; lastw=$now; fi
+                                fi
+                              fi
+                              sleep 30
+                            done
+                    volumes:
+                      - name: tmp
+                        emptyDir: { sizeLimit: 8Mi }
       policies:
         podSecurityStandard: baseline
       sync:

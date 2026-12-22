@@ -1,0 +1,128 @@
+# The audit trail of a tenant's platform: one profile switch (childKrateo.auditRecords) for every writer whose own switch is off by default. core-provider and the composition controllers it runs write audit records (otel.enabled + otel.auditLogs). core-provider is a
+# subchart of the installer's release: its values are ROOT keys of the installer values, in the one core-provider: block. Tracing is written false on
+# purpose (the chart default is true; with it every composition gets one new Helm revision), so a test must see the explicit false.
+suite: a tenant's platform writes its audit trail (core-provider, snowplow, the generated REST controllers) and core-provider does not trace
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: turns audit records on and tracing off, explicitly, inside the one core-provider block
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^core-provider:\n(  .*\n)*  otel:\n    enabled: true\n    auditLogs: true\n(    #.*\n)?    tracing: false$'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'tracing: true'
+
+  - it: has exactly one root core-provider block (a second one would drop one of the two)
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?s)\ncore-provider:.*\ncore-provider:'
+      # the sizing keys are still in that same block
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^core-provider:\n  resources:\n(  .*\n)*  cdc:\n    pool:\n      overrides:'
+
+  - it: keeps the pool overrides when audit is on
+    profile:
+      childKrateo.auditRecords: true
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^      overrides:\n        pages:\n'
+
+  # OFF is written explicitly: an existing customer's componentValues is a merge patch, an omitted key keeps "true".
+  - it: audit off writes otel enabled, auditLogs and tracing explicitly false under the one core-provider block
+    profile:
+      childKrateo.auditRecords: false
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^core-provider:\n(  .*\n)*  otel:\n    enabled: false\n    auditLogs: false\n    tracing: false$'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'auditLogs: true|enabled: true\n    auditLogs'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?s)\ncore-provider:.*\ncore-provider:'
+
+  - it: audit off with no endpoint writes the same explicit false
+    profile:
+      childKrateo.auditRecords: false
+      childKrateo.otlpEndpoint: ""
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^core-provider:\n(  .*\n)*  otel:\n    enabled: false\n    auditLogs: false\n    tracing: false$'
+
+  - it: turns on snowplow's and the generated REST controllers' audit trail, each by its own switch
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  snowplow:\n(    .*\n)*    env:\n(      .*\n)*      OTEL_LOGS_ENABLED: "true"$'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  oasgen-provider:\n    rdc:\n(      .*\n|        .*\n)*        OTEL_LOGS_ENABLED: "true"$'
+
+  - it: with no endpoint the audit switches are still written, and the node-local override is not touched
+    profile:
+      childKrateo.otlpEndpoint: ""
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  snowplow:\n(    .*\n)*    env:\n      OTEL_LOGS_ENABLED: "true"\n'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  oasgen-provider:\n    rdc:\n      env:\n        OTEL_LOGS_ENABLED: "true"\n'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'nodeLocalEndpoint|OTEL_EXPORTER_OTLP_ENDPOINT'
+
+  - it: audit off writes OTEL_LOGS_ENABLED "false" for snowplow and the generated REST controllers, with the endpoint still set
+    profile:
+      childKrateo.auditRecords: false
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'OTEL_LOGS_ENABLED: "true"'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  snowplow:\n(    .*\n)*    env:\n(      .*\n)*      OTEL_LOGS_ENABLED: "false"$'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  oasgen-provider:\n    rdc:\n(      .*\n|        .*\n)*        OTEL_LOGS_ENABLED: "false"$'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'OTEL_EXPORTER_OTLP_ENDPOINT'
+
+  - it: audit off with no endpoint still writes the explicit false for both writers, and no endpoint
+    profile:
+      childKrateo.auditRecords: false
+      childKrateo.otlpEndpoint: ""
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  snowplow:\n(    .*\n)*    env:\n      OTEL_LOGS_ENABLED: "false"\n'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  oasgen-provider:\n    rdc:\n      env:\n        OTEL_LOGS_ENABLED: "false"\n'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'OTEL_EXPORTER_OTLP_ENDPOINT'

@@ -32,6 +32,7 @@ git-provider-token/README.md: the git-provider-token platform chart: a GitHub Ap
 docs/tenant-capacity.md: the tenant-capacity platform chart: a Kyverno ValidatingPolicy that denies a SelfserviceKrateo CREATE at max-children (krateo-system/selfservice-platform); fail-closed, concurrency overshoot
 docs/user-layouts.md: the user-layouts platform chart: a Kyverno GeneratingPolicy (synchronize off, never deletes) that gives each human a dashboard-<sha256[:16]> ConfigMap with no data key, a Role scoped to it and a RoleBinding to the exact username; hash vectors
 docs/child-readiness.md: the selfservice-status child-pod stages, the health statusDataTemplate entry (live health, with its exact `schema`), core-provider projected-health semantics, apiRef RBAC scope
+docs/child-cause.md: the installer-cause reporter in the child, the force-synced ConfigMap, the childCause stage, masking/cap/hint, expected parts and childPlatform installing, cost, limits
 docs/github-property-definitions.md: the github-property-definitions chart: CustomProperty per tag key, values_editable_by org_and_repo_actors, orphan deletion policy, parent-only token
 docs/child-tag-properties.md: the parent ConfigMap cmp-tag-properties, its host copy synced into the child, the RepoCustomPropertyValue kind and Configuration (config chart kinds), the per-child installer-tag constant
 docs/composition-images.md: the composition-images RESTAction, the status.runningImages statusDataTemplate entry, the composition-id pod-template label, why the parent does not read the child
