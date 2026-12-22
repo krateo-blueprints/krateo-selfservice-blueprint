@@ -1232,6 +1232,42 @@ adminTokenSecret:
 {{- with $ck.sleep -}}
 {{-   $_ := set $spec "sleep" (deepCopy .) -}}
 {{- end -}}
+{{/* Pro-only keys. The control-plane image is loft-sh/vcluster-oss (child-platform-profile), and the open-source build refuses to start on
+     a key that only the pro image honours ("pro feature" licence error). Refuse them at render, with the key named, instead of letting
+     the child's control plane crash. The list is vcluster v0.37.9 config.(*Config).IsProFeatureEnabled (config/config.go) plus the
+     translate patches (pkg/pro/patches.go, every sync.*.patches list) and the fields tagged product:"pro" (config/config.go).
+     It applies unless the profile names the pro image on purpose (repository ending in vcluster-pro). */}}
+{{- $cpImage := ((($spec.controlPlane | default dict).statefulSet | default dict).image | default dict) -}}
+{{- if not (hasSuffix "vcluster-pro" ($cpImage.repository | default "")) -}}
+{{-   $proKeys := list -}}
+{{-   $cpS := $spec.controlPlane | default dict -}}
+{{-   $syncS := $spec.sync | default dict -}}
+{{-   $toHostS := $syncS.toHost | default dict -}}
+{{-   $fromHostS := $syncS.fromHost | default dict -}}
+{{-   if (($spec.networking | default dict).resolveDNS) -}}{{- $proKeys = append $proKeys "networking.resolveDNS" -}}{{- end -}}
+{{-   if (($cpS.coredns | default dict).embedded) -}}{{- $proKeys = append $proKeys "controlPlane.coredns.embedded" -}}{{- end -}}
+{{-   if ((((($cpS.backingStore | default dict).database | default dict).external) | default dict).enabled) -}}{{- $proKeys = append $proKeys "controlPlane.backingStore.database.external.enabled" -}}{{- end -}}
+{{-   if ((((($cpS.backingStore | default dict).etcd | default dict).embedded) | default dict).enabled) -}}{{- $proKeys = append $proKeys "controlPlane.backingStore.etcd.embedded.enabled" -}}{{- end -}}
+{{-   if ((($cpS.hostPathMapper | default dict)).central) -}}{{- $proKeys = append $proKeys "controlPlane.hostPathMapper.central" -}}{{- end -}}
+{{-   $ca := (($spec.policies | default dict).centralAdmission | default dict) -}}
+{{-   if or $ca.validatingWebhooks $ca.mutatingWebhooks -}}{{- $proKeys = append $proKeys "policies.centralAdmission" -}}{{- end -}}
+{{-   if (($spec.experimental | default dict).denyProxyRequests) -}}{{- $proKeys = append $proKeys "experimental.denyProxyRequests" -}}{{- end -}}
+{{-   if $toHostS.customResources -}}{{- $proKeys = append $proKeys "sync.toHost.customResources" -}}{{- end -}}
+{{-   if $fromHostS.customResources -}}{{- $proKeys = append $proKeys "sync.fromHost.customResources" -}}{{- end -}}
+{{-   if (($toHostS.namespaces | default dict).enabled) -}}{{- $proKeys = append $proKeys "sync.toHost.namespaces.enabled" -}}{{- end -}}
+{{-   if (((($toHostS.pods | default dict).hybridScheduling) | default dict).enabled) -}}{{- $proKeys = append $proKeys "sync.toHost.pods.hybridScheduling.enabled" -}}{{- end -}}
+{{-   if (($spec.privateNodes | default dict).enabled) -}}{{- $proKeys = append $proKeys "privateNodes.enabled" -}}{{- end -}}
+{{-   if (($toHostS.resourceClaimTemplates | default dict).enabled) -}}{{- $proKeys = append $proKeys "sync.toHost.resourceClaimTemplates.enabled" -}}{{- end -}}
+{{-   if (($toHostS.resourceClaims | default dict).enabled) -}}{{- $proKeys = append $proKeys "sync.toHost.resourceClaims.enabled" -}}{{- end -}}
+{{-   if (($fromHostS.deviceClasses | default dict).enabled) -}}{{- $proKeys = append $proKeys "sync.fromHost.deviceClasses.enabled" -}}{{- end -}}
+{{-   range $k := list "sleep" "snapshots" "deletion" "platform" -}}
+{{-     if hasKey $spec $k -}}{{- if index $spec $k -}}{{- $proKeys = append $proKeys $k -}}{{- end -}}{{- end -}}
+{{-   end -}}
+{{-   if regexMatch "\"patches\":\\[[^\\]]" (toJson $syncS) -}}{{- $proKeys = append $proKeys "sync.*.patches" -}}{{- end -}}
+{{-   if $proKeys -}}
+{{-     fail (printf "the child's control plane runs the open-source image (%s), which does not honour: %s. These keys only work in the pro image. Remove them (childKrateo.sleep is one), or set vcluster.controlPlane.statefulSet.image.repository to loft-sh/vcluster-pro in the ChildPlatformProfile." ($cpImage.repository | default "default") (join ", " $proKeys)) -}}
+{{-   end -}}
+{{- end -}}
 {{/* Step-up MFA (0.2.4): merge the apiserver --authentication-config flag + the
      auth-config volume/mount onto the spec (only when SSO federation is active). */}}
 {{- if $ssoEnabled -}}

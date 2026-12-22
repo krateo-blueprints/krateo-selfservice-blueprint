@@ -15,8 +15,10 @@ tests:
     asserts:
       - notExists:
           path: spec.sleep
-  - it: passes the sleep tree through unchanged when set
+  - it: "passes the sleep tree through unchanged when set, on the pro image (the open-source image refuses it, see pro_only_keys_test)"
     documentSelector: {path: kind, value: Vcluster}
+    profile:
+      vcluster.controlPlane.statefulSet.image.repository: loft-sh/vcluster-pro
     set:
       childKrateo.sleep:
         auto:

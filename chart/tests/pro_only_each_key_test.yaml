@@ -1,0 +1,139 @@
+# One refusal per pro-only key: the control plane runs loft-sh/vcluster-oss, which does not honour these, so the render fails and names the key.
+# The list is vcluster v0.37.9 config.(*Config).IsProFeatureEnabled (config/config.go); sync patches are in pro_only_keys_test.yaml.
+suite: every pro-only key is refused by name
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+tests:
+  - it: "refuses networking.resolveDNS"
+    profile:
+      vcluster.networking.resolveDNS:
+        - hostname: a.example.test
+          target: {hostname: b.example.test}
+    asserts:
+      - failedTemplate:
+          errorPattern: 'networking\.resolveDNS'
+  - it: "refuses controlPlane.coredns.embedded"
+    profile:
+      vcluster.controlPlane.coredns.embedded: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'controlPlane\.coredns\.embedded'
+  - it: "refuses controlPlane.backingStore.database.external.enabled"
+    profile:
+      vcluster.controlPlane.backingStore.database.external.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'controlPlane\.backingStore\.database\.external\.enabled'
+  - it: "refuses controlPlane.backingStore.etcd.embedded.enabled"
+    profile:
+      vcluster.controlPlane.backingStore.etcd.embedded.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'controlPlane\.backingStore\.etcd\.embedded\.enabled'
+  - it: "refuses controlPlane.hostPathMapper.central"
+    profile:
+      vcluster.controlPlane.hostPathMapper.central: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'controlPlane\.hostPathMapper\.central'
+  - it: "refuses policies.centralAdmission (validating)"
+    profile:
+      vcluster.policies.centralAdmission.validatingWebhooks:
+        - name: a.example.test
+    asserts:
+      - failedTemplate:
+          errorPattern: 'policies\.centralAdmission'
+  - it: "refuses policies.centralAdmission (mutating)"
+    profile:
+      vcluster.policies.centralAdmission.mutatingWebhooks:
+        - name: a.example.test
+    asserts:
+      - failedTemplate:
+          errorPattern: 'policies\.centralAdmission'
+  - it: "refuses experimental.denyProxyRequests"
+    profile:
+      vcluster.experimental.denyProxyRequests:
+        - name: a
+    asserts:
+      - failedTemplate:
+          errorPattern: 'experimental\.denyProxyRequests'
+  - it: "refuses sync.toHost.customResources"
+    profile:
+      vcluster.sync.toHost.customResources.foos\.example\.com.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'sync\.toHost\.customResources'
+  - it: "refuses sync.fromHost.customResources"
+    profile:
+      vcluster.sync.fromHost.customResources.foos\.example\.com.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'sync\.fromHost\.customResources'
+  - it: "refuses sync.toHost.namespaces.enabled"
+    profile:
+      vcluster.sync.toHost.namespaces.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'sync\.toHost\.namespaces\.enabled'
+  - it: "refuses sync.toHost.pods.hybridScheduling.enabled"
+    profile:
+      vcluster.sync.toHost.pods.hybridScheduling.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'sync\.toHost\.pods\.hybridScheduling\.enabled'
+  - it: "refuses privateNodes.enabled"
+    profile:
+      vcluster.privateNodes.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'privateNodes\.enabled'
+  - it: "refuses sync.toHost.resourceClaimTemplates.enabled"
+    profile:
+      vcluster.sync.toHost.resourceClaimTemplates.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'sync\.toHost\.resourceClaimTemplates\.enabled'
+  - it: "refuses sync.toHost.resourceClaims.enabled"
+    profile:
+      vcluster.sync.toHost.resourceClaims.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'sync\.toHost\.resourceClaims\.enabled'
+  - it: "refuses sync.fromHost.deviceClasses.enabled"
+    profile:
+      vcluster.sync.fromHost.deviceClasses.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'sync\.fromHost\.deviceClasses\.enabled'
+  - it: "refuses sleep (profile)"
+    profile:
+      vcluster.sleep.auto.afterInactivity: 2h
+    asserts:
+      - failedTemplate:
+          errorPattern: 'sleep'
+  - it: "refuses snapshots"
+    profile:
+      vcluster.snapshots.auto.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'snapshots'
+  - it: "refuses deletion"
+    profile:
+      vcluster.deletion.protect: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'deletion'
+  - it: "refuses platform"
+    profile:
+      vcluster.platform.api.accessKey: x
+    asserts:
+      - failedTemplate:
+          errorPattern: 'platform'

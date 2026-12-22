@@ -66,6 +66,14 @@ vcluster:
       deployment:
         image: "mirror.gcr.io/coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26"
     statefulSet:
+      # The control-plane (syncer) image is the open-source build, loft-sh/vcluster-oss (Apache 2.0), not the default loft-sh/vcluster-pro.
+      # Our settings use no feature that only the pro image honours, and the chart refuses a tenant or profile value that does
+      # (templates/vcluster.yaml, "pro-only keys"). Pinned by version AND the multi-arch index digest, like the three images above;
+      # bump it with the chart pin of the `vcluster` CompositionDefinition (same vcluster version), never alone.
+      image:
+        registry: ghcr.io
+        repository: loft-sh/vcluster-oss
+        tag: "0.37.9@sha256:ebcffd354e9ad2ca02f9a089a4dbd20401207c22453397b2350ed68fda4fd8e4"
       # PVC retention: DELETE the control-plane store when the vcluster is deleted.
       #
       # loft/vcluster defaults this to `Retain`, and the chart injects it straight into the

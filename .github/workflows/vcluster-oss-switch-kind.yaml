@@ -1,0 +1,41 @@
+name: vcluster-oss-switch-kind
+
+# Proves, before a release, the child control-plane image the profile ships (hack/kind-vcluster-oss-switch.sh): a live child started with the
+# RELEASED profile is switched to THIS checkout's child-platform-profile (loft-sh/vcluster-oss, pinned by version and digest). It checks one in-place
+# upgrade with one control-plane restart, the data and a Service kept, the host-to-child Secret copy, and that the running pod uses exactly the
+# repository, version and digest the profile names, with planted controls. A separate workflow: it needs the network and a dozen images.
+on:
+  pull_request:
+    paths:
+      - "child-platform-profile/**"
+      - "child-platform-profile-crd/**"
+      - "chart/templates/vcluster.yaml"
+      - "hack/kind-vcluster-oss-switch.sh"
+      - ".github/workflows/vcluster-oss-switch-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  switch:
+    name: oss switch
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Switch a live child to the open-source image
+        run: bash hack/kind-vcluster-oss-switch.sh

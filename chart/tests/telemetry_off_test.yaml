@@ -16,3 +16,11 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - equal: {path: spec.telemetry.enabled, value: false}
+
+  # The profile is platform-owned: a tenant's SelfserviceKrateo that sets vcluster.* is refused by the closed values schema.
+  - it: a tenant cannot switch it back on through its own values
+    set:
+      vcluster.telemetry.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'vcluster'

@@ -16,8 +16,9 @@ A child's control plane is four third-party pieces. Each has one place where it 
 | Kubernetes of the child | `vcluster.controlPlane.distro.k8s.image.tag` in `child-platform-profile/values.yaml` | v1.36.8 |
 | etcd | `vcluster.controlPlane.backingStore.etcd.deploy.statefulSet.image.tag` in the same file | 3.6.18-0 |
 | CoreDNS in the child | `vcluster.controlPlane.coredns.deployment.image` in the same file | 1.15.0 |
+| vCluster control plane (the syncer) | `vcluster.controlPlane.statefulSet.image` in the same file | `loft-sh/vcluster-oss` 0.37.9 |
 
-The three images carry a digest next to the tag, so a moved tag cannot change a child.
+The control-plane image is the open-source build (`vcluster-oss`), not the chart's default `vcluster-pro`; the chart refuses a value that only the pro image honours (`pro_only_keys_test.yaml`). Its tag moves with the `vcluster` chart pin, never alone. The four images carry a digest next to the tag, so a moved tag cannot change a child.
 
 ## What vcluster supports
 
