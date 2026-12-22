@@ -129,9 +129,24 @@ wait_for 60 '! K get ns tenant-trial-y'
 K get ns tenant-machine-z >/dev/null || fail "the machine's tenant was torn down"
 pass "5: refused without consent and with a consent for another length (ConfigMap untouched); applied with its own; tenant-trial-y then ended"
 
-echo "== 6 a ConfigMap Helm did not make"
+echo "== 6a a release upgraded without the two values keeps running as it was"
+rv1="$(rv)"; gen="$(K -n $NS get deploy trial-reaper -o jsonpath='{.metadata.generation}')"
+if H upgrade trial-reaper "$work/reaper" -n "$NS" "${REAPER[@]}" >"$work/novals.out" 2>&1; then fail "an upgrade without the trial values was applied"; fi
+grep -q 'trial.defaultPlan is required' "$work/novals.out" || { cat "$work/novals.out"; fail "the refusal does not name the missing value"; }
+[ "$(H status trial-reaper -n $NS -o json | python3 -I -c 'import sys,json; print(json.load(sys.stdin)["info"]["status"])')" = deployed ] || fail "the release is not deployed after the refused upgrade"
+[ "$(K -n $NS get deploy trial-reaper -o jsonpath='{.metadata.generation}')" = "$gen" ] && [ "$(rv)" = "$rv1" ] || fail "the refused upgrade changed the Deployment or the ConfigMap"
+K -n "$NS" rollout status deploy/trial-reaper --timeout=120s >/dev/null || fail "the reaper does not run after the refused upgrade"
+pass "6a: an upgrade without the values is refused at render, the release stays deployed, the Deployment and the ConfigMap are untouched"
+
+echo "== 6b the ConfigMap stays at uninstall and is ours when the chart comes back; foreign under another release name"
 H uninstall trial-reaper -n "$NS" >/dev/null
 K -n "$NS" get cm tenant-onboarding >/dev/null || fail "the ConfigMap did not survive the uninstall"
+if H install trial-reaper "$work/reaper" -n "$NS" -f "$RV" "${REAPER[@]}" --set dryRun=false --set-json trial.durationHours=0.001 >"$work/back.out" 2>&1; then fail "a shorter length was applied silently on a reinstall"; fi
+grep -q 'would start to end trial tenants' "$work/back.out" || { cat "$work/back.out"; fail "the reinstall was not judged as ours (the guard's message is expected, not the foreign refusal)"; }
+if H install other-reaper "$work/reaper" -n "$NS" -f "$RV" "${REAPER[@]}" --set dryRun=true >"$work/other.out" 2>&1; then fail "another release name took over the kept ConfigMap"; fi
+grep -q 'already exists and was not made by this release' "$work/other.out" || { cat "$work/other.out"; fail "another release name was not refused as foreign"; }
+pass "6b: the kept ConfigMap is ours for the same release (the guard speaks), foreign for another release name"
+echo "== 6 a ConfigMap Helm did not make"
 K -n "$NS" delete cm tenant-onboarding >/dev/null
 K -n "$NS" create cm tenant-onboarding --from-literal=default-llm-plan=standard --from-literal=trial-duration-hours=999 >/dev/null
 rvf="$(rv)"
