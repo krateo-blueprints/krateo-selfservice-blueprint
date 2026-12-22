@@ -78,9 +78,26 @@ RMSG = {
     "pin-url": "blueprint-rollout: {name}: chart.url must be oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (a Helm repository URL and the chart's name); plain http:// is not accepted.",
     "pin-mix": "blueprint-rollout: {name}: an oci:// chart is pinned by chart.digest (the manifest digest) and an https:// chart by chart.archiveDigest (the sha256 of its .tgz); the two are never mixed.",
     "pin-digest": "blueprint-rollout: {name}: the chart's pin digest (chart.digest for oci://, chart.archiveDigest for https://) must be sha256: followed by 64 lowercase hex characters.",
+    "gate-shape": "blueprint-rollout: {name}: chart.gate does not have the format fixed by rule 30 in docs/blueprint-rollout.md (compact JSON, sorted, keys in order, a plain label of 1 to 160 characters).",
+    "groups-shape": "blueprint-rollout: {name}: chart.groups must be a compact JSON array of 1 to 100 group/plural names, sorted, none twice, none in composition.krateo.io.",
+    "gate-forbidden": "blueprint-rollout: {name}: a gate cannot name the core group, rbac.authorization.k8s.io, admissionregistration.k8s.io, apiextensions.k8s.io, or a * in a group or resource.",
+    "gate-verbs": "blueprint-rollout: {name}: a gate can name only the verbs create, update, patch, delete, deletecollection and connect.",
+    "gate-uncovered": "blueprint-rollout: {name}: a gate can restrict only what its capability grants: every verb of every operation must be named by one of the capability's covers.",
+    "resource-shape": "blueprint-rollout: {name}: chart.resource and approved.resource must be the plural of a kind: lower-case letters and digits, at most 63.",
+    "gate-level": "blueprint-rollout: {name}: a gate's acr is not a level of the platform (gatedActions.levels).",
+    "gate-outside": "blueprint-rollout: {name}: a gate can name only the blueprint's own kind (chart.resource) or a CRD the chart ships (chart.groups, group/plural); approved.* for approved.gate.",
+    "app-gate-shape": "blueprint-rollout: {name}: approved.gate, approved.groups and approved.resource must have the shapes of chart.gate, chart.groups and chart.resource.",
+    "app-gate-alone": "blueprint-rollout: {name}: approved.gate, approved.groups and approved.resource change only together with an approval.",
+    "app-gate": "blueprint-rollout: {name}: approved.gate, approved.groups and approved.resource must be those of the version approved (absent means none).",
     "app-test": "blueprint-rollout: {name}: the sandbox test has not passed for this digest (last-test Passed and tested-digest equal to the approved digest are required).",
 }
 defaults = spec["defaults"]
+# The examples file the registrar and the portal test against (tests/gate-examples.json): each must be carried, as written, by an admitted case.
+_exf = os.path.join(os.path.dirname(os.path.abspath(cases_file)), "..", "gate-examples.json")
+if os.path.basename(cases_file) == "cases.json" and os.path.exists(_exf):
+    for _n, _v in json.load(open(_exf))["examples"].items():
+        if _v and not any(c["result"] == "pass" and all((c.get("new") or {}).get(k2) == v2 for k2, v2 in _v.items()) for c in spec["cases"]):
+            print("FAIL  gate-examples.json: %s is not carried by any admitted case" % _n); sys.exit(1)
 
 
 def dump(path, obj):  # JSON is YAML

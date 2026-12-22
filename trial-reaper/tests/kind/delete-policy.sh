@@ -93,12 +93,15 @@ pass "the delete of a person's session Secret is refused, and it is still there"
 echo "== the reaper may not delete an administrator's, a machine's, an unmarked or any other Secret"
 mk root-clientconfig "$HUMAN" "admins"
 mk root-clientconfig-stepup "$HUMAN" $'dev\nadmins'
+mk slash-clientconfig "$HUMAN" "/admins"                   # the full group path, as on a cluster whose identity source sends "/admins"
+mk slash2-clientconfig "$HUMAN" $'dev\n/admins'
+mk slash2-clientconfig-stepup "$HUMAN" $'/admins\ndev'
 mk robot-clientconfig authn.krateo.io/principal=service "dev"
 mk bare-clientconfig "" "dev"
 mk unlabelled-clientconfig
 mk other-secret; mk acme-llm-client-key-c; mk platform-credentials
-for n in root-clientconfig root-clientconfig-stepup robot-clientconfig bare-clientconfig unlabelled-clientconfig other-secret acme-llm-client-key-c platform-credentials; do refused "$n"; done
-pass "an administrator's session (alone or among other groups), a machine's, an unlabelled one and three other names are all refused, and all are still there"
+for n in root-clientconfig root-clientconfig-stepup slash-clientconfig slash2-clientconfig slash2-clientconfig-stepup robot-clientconfig bare-clientconfig unlabelled-clientconfig other-secret acme-llm-client-key-c platform-credentials; do refused "$n"; done
+pass "an administrator's session (alone or among other groups, as \"admins\" and as \"/admins\"), a machine's, an unlabelled one and three other names are all refused, and all are still there"
 
 echo "== the strip: the one change the reaper may make to a session Secret"
 # the patch is built by the reaper's own code: the python between the strip-patch markers of files/trial-teardown.sh

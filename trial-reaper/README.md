@@ -97,6 +97,16 @@ than those fields, and a planted Secret with that annotation is shown to hold th
 `authn.krateo.io/username` and `authn.krateo.io/claim` set to the person's identity as the identity provider states it (strategy, issuer, subject), compared by program
 against the provider's answer. Then remove the ledger entry. Without the reservation the return stays refused.
 
+**Deletion is narrowed, reading is not.** The policy limits what the reaper may DELETE. The reaper's Role still holds `get` on every Secret of
+`creditNamespace`, and an admission policy cannot prevent a read: a taken-over reaper could read every Secret there, administrators' sessions included. The scripts read
+only the uid and the username annotation of a session Secret and print nothing they read, but that is the script's discipline, not a barrier. Planned for the next
+release: the reaper stops needing a general `get`. It reads a data-less index of the sessions (uid, username, principal, groups, no credential) instead of the Secrets,
+and the gateway's client keys move to a namespace of their own with its own Role.
+
+**Both spellings of an administrator group.** authn stores a group as the identity source states it: `admins`, or with the full path `/admins`. The policy compares
+each configured group of `adminGroups` and each group of the annotation without one leading slash, so both spellings count as the administrators' group.
+(The re-login policy and the reaper's own administrator exemption compare the annotation with `adminGroups` as written; keep the spelling your identity source sends.)
+
 **Where the person label comes from.** authn writes `authn.krateo.io/principal`, `authn.krateo.io/username-label` and the username annotation only with exact
 usernames on (`exactUsernames.enabled: true`, `AUTHN_EXACT_USERNAMES`). The session Secret and the step-up Secret are written by the same code with the same labels and
 annotations: `storage.go` (`Put`) calls `ExactIdentity` (`naming.go`) for every credential Secret it writes, and the step-up flag only changes the name

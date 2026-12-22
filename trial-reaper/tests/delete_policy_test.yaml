@@ -21,7 +21,7 @@ tests:
       - matchRegex: {path: "spec.validations[0].expression", pattern: "endsWith\\('-llm-client-key'\\) \\|\\| variables.name.endsWith\\('-llm-client-key-b'\\) \\|\\|\\s+\\(variables.isPerson && variables.name.endsWith\\('-clientconfig-stepup'\\)\\)$"}
       - notMatchRegex: {path: "spec.validations[0].expression", pattern: "endsWith\\('-clientconfig'\\)"}
       - matchRegex: {path: "spec.variables[2].expression", pattern: "\"authn.krateo.io/principal\"\\]\\.orValue\\(''\\) == \"human\" && !variables.isAdmin"}
-      - matchRegex: {path: "spec.variables[1].expression", pattern: "split\\('\\\\n'\\)\\.exists\\(g, g in \\[\"admins\"\\]\\)"}
+      - matchRegex: {path: "spec.variables[1].expression", pattern: "split\\('\\\\n'\\)\\.exists\\(g, \\(g\\.startsWith\\('/'\\) \\? g\\.substring\\(1\\) : g\\) in \\[\"admins\"\\]\\)"}
 
   - it: "UPDATE: only the strip of a person's session Secret (certificate and key gone, the rest unchanged, the marker added)"
     documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
@@ -41,7 +41,7 @@ tests:
     documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
     set: {adminGroups: [admins, ops]}
     asserts:
-      - matchRegex: {path: "spec.variables[1].expression", pattern: "g in \\[\"admins\",\"ops\"\\]"}
+      - matchRegex: {path: "spec.variables[1].expression", pattern: "\\? g\\.substring\\(1\\) : g\\) in \\[\"admins\",\"ops\"\\]"}
 
   - it: "an empty personLabel keeps only the administrator test"
     documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
@@ -74,3 +74,9 @@ tests:
     set: {deletePolicy.enabled: false}
     asserts:
       - hasDocuments: {count: 0}
+
+  - it: "a configured group with a leading slash is compared without it, so '/admins' and 'admins' are one group"
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+    set: {adminGroups: ["/admins", "ops"]}
+    asserts:
+      - matchRegex: {path: "spec.variables[1].expression", pattern: "\\? g\\.substring\\(1\\) : g\\) in \\[\"admins\",\"ops\"\\]"}
