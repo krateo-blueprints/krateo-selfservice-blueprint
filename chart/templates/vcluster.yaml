@@ -324,6 +324,19 @@ GONE under vcluster's syncer.
 {{/* features.agentGateway: the agent gateway fronts the agent fleet in the child, as on the parent. It validates the
      tenant's token and forwards the Autopilot rail's calls to agentiko. On exactly when the fleet is
      ($coreAgents, docs/child-agent-gateway.md). Mutually exclusive with features.ingress, which this chart never sets. */}}
+{{/* Where the child's snowplow and authn send OTLP (childKrateo.otlpEndpoint, platform-owned): the Service of the child's own collector. Their chart
+     default is http://$(HOST_IP):4318, the node agent of the HOST cluster; a child's collector is an ordinary Deployment, nothing listens on the node
+     and the tenant isolation blocks the way, so every request lost its telemetry. Empty => no key, the chart default applies. snowplow's endpoint is
+     env.OTEL_EXPORTER_OTLP_ENDPOINT, authn's otel.endpoint (both declared by the child installer from 0.3.937), sse-proxy's otel.endpoint likewise. The generated REST controllers come from oasgen-provider's rdc: without
+     rdc.otel.nodeLocalEndpoint=false the node address silently overrides rdc.env, and rdc.env is free-form (a typo raises no error, the value "true" must be a string).
+     The address is written from this one variable. krateo-clickstack is NOT set: its telemetry is HyperDX's own env LIST, a value here would replace it whole. The value comes through a
+     quoted scalar: it is a URL the profile schema restricts to http(s) with no $ or whitespace. */}}
+{{- $otlp := ($ck.otlpEndpoint | default "") -}}
+{{- $otelValues := "" -}}
+{{- if $otlp -}}
+{{-   $q := ($otlp | quote) -}}
+{{-   $otelValues = printf "\n    env:\n      OTEL_EXPORTER_OTLP_ENDPOINT: %s\n  authn:\n    otel:\n      endpoint: %s\n  krateo-sse-proxy:\n    otel:\n      endpoint: %s\n  oasgen-provider:\n    rdc:\n      otel:\n        nodeLocalEndpoint: false\n      env:\n        OTEL_EXPORTER_OTLP_ENDPOINT: %s\n        OTEL_TRACING_ENABLED: \"true\"" $q $q $q $q -}}
+{{- end -}}
 {{/* The child snowplow's CPU request (childKrateo.snowplow.requests.cpu, platform-owned). Memory and limits stay fixed below. */}}
 {{- $snowplowCPU := ((($ck.snowplow | default dict).requests | default dict).cpu | default "250m") -}}
 {{/* The child core-provider's CPU requests (childKrateo.coreProvider.*, platform-owned): the controller and the chart inspector.
@@ -638,7 +651,7 @@ componentValues:
         memory: 1Gi
       limits:
         cpu: "4"
-        memory: 8Gi
+        memory: 8Gi%s
   # No componentValues.portal.tenant: the installer's schema closes portal
   # (additionalProperties: false) and has no tenant key, so passing it fails the
   # child's helm install outright ("additional properties 'tenant' not allowed").
@@ -656,7 +669,7 @@ componentValues:
   $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides
   $telemetryGatewayValues
   $tagPropsKind $tagPropsConfig
-  $snowplowCPU
+  $snowplowCPU $otelValues
   $frontendConfig (printf "%s%s" $serviceDeskValues $readerValues) $modelRouteYaml $registryAuthYaml -}}
 {{/* SSO federation (DESIGN-A). GUARDED on childKrateo.ssoFederation.enabled AND a
      non-empty ingress.domain: with no external domain there are no browser-facing

@@ -1,6 +1,8 @@
 {{- if .Values.portal.enabled }}
 {{- $ns := include "announcements.portalNs" . }}
 {{- $nav := .Values.portal.nav }}
+{{- /* The catalog text of the label is the default one: a label an installation changed is its own text, so it carries no key. */}}
+{{- $defaultLabel := eq $nav.label "Announcements" }}
 {{- /*
 The admin page "Announcements". Widget kinds and action shapes are mirrored from krateo-platformops/portal:
   - the page Flex and its nav-* annotations: showback's page-showback (and every portal page chart); the menu entry IS those
@@ -19,6 +21,9 @@ metadata:
   annotations:
     krateo.io/nav-path: {{ $nav.path | quote }}
     krateo.io/nav-label: {{ $nav.label | quote }}
+    {{- if $defaultLabel }}
+    krateo.io/nav-label-key: app.announcements.header.title
+    {{- end }}
     krateo.io/nav-group: {{ $nav.group | quote }}
     krateo.io/nav-group-key: app.portal.nav-group.administration
     krateo.io/nav-icon: {{ $nav.icon | quote }}
@@ -47,7 +52,11 @@ metadata:
 spec:
   widgetData:
     title: {{ $nav.label | quote }}
+    {{- if $defaultLabel }}
+    titleKey: app.announcements.header.title
+    {{- end }}
     subtitle: Notices shown on the portal home page and on service pages. Publish, edit or withdraw them here.
+    subtitleKey: app.announcements.header.subtitle
   resourcesRefs:
     items: []
 ---
@@ -59,6 +68,7 @@ metadata:
 spec:
   widgetData:
     label: New announcement
+    labelKey: app.announcements.new.label
     icon: fa-plus
     type: primary
     size: middle
@@ -69,6 +79,7 @@ spec:
           type: openDrawer
           resourceRefId: create-form
           title: New announcement
+          titleKey: app.announcements.new.label
           size: large
   resourcesRefs:
     items:
@@ -94,20 +105,22 @@ spec:
       defaultPageSize: 20
       hideOnSinglePage: true
     columns:
-      - {valueKey: severity, title: Severity, minWidth: 90}
-      - {valueKey: title, title: Title, minWidth: 220}
-      - {valueKey: scope, title: Scope, minWidth: 90}
-      - {valueKey: namespace, title: Namespace, minWidth: 140}
-      - {valueKey: blueprint, title: Blueprint, minWidth: 120}
-      - {valueKey: startsAt, title: Starts at, minWidth: 170}
-      - {valueKey: endsAt, title: Ends at, minWidth: 170}
-      - {valueKey: active, title: Active now, minWidth: 100}
+      - {valueKey: severity, title: Severity, titleKey: app.announcements.table.col-severity, minWidth: 90}
+      - {valueKey: title, title: Title, titleKey: app.announcements.table.col-title, minWidth: 220}
+      - {valueKey: scope, title: Scope, titleKey: app.announcements.table.col-scope, minWidth: 90}
+      - {valueKey: namespace, title: Namespace, titleKey: app.announcements.table.col-namespace, minWidth: 140}
+      - {valueKey: blueprint, title: Blueprint, titleKey: app.announcements.table.col-blueprint, minWidth: 120}
+      - {valueKey: startsAt, title: Starts at, titleKey: app.announcements.table.col-starts-at, minWidth: 170}
+      - {valueKey: endsAt, title: Ends at, titleKey: app.announcements.table.col-ends-at, minWidth: 170}
+      - {valueKey: active, title: Active now, titleKey: app.announcements.table.col-active, minWidth: 100}
     rowActions:
       - actionId: edit
         label: Edit
+        labelKey: app.announcements.table.row-edit
         icon: fa-pen
       - actionId: withdraw
         label: Withdraw
+        labelKey: app.announcements.table.row-withdraw
         icon: fa-trash
         danger: true
     actions:
@@ -116,6 +129,7 @@ spec:
           type: openDrawer
           resourceRefId: edit-form
           title: Edit announcement
+          titleKey: app.announcements.table.edit-title
           size: large
           extras:
             name: name
@@ -134,9 +148,14 @@ spec:
           requireConfirmation: true
           confirmation:
             title: Withdraw ${name}?
+            titleKey: app.announcements.table.withdraw-title
+            titleParams: {name: '${name}'}
             message: The announcement is deleted and is no longer shown to anyone.
+            messageKey: app.announcements.table.withdraw-message
             okLabel: Withdraw
+            okLabelKey: app.announcements.table.row-withdraw
           successMessage: Announcement withdrawn
+          successMessageKey: app.announcements.table.withdrawn
           loading:
             display: true
     dataSource: []
@@ -145,14 +164,14 @@ spec:
       expression: >-
         ${ [ (.rows // [])[] | [
           {valueKey:"name",kind:"jsonSchemaType",type:"string",stringValue:.name},
-          {valueKey:"severity",kind:"tag",stringValue:.severity,color:({error:"red",warning:"orange",info:"blue"}[.severity] // "gray")},
+          {valueKey:"severity",kind:"tag",stringValue:.severity,stringValueKey:("app.announcements.severity."+.severity),color:({error:"red",warning:"orange",info:"blue"}[.severity] // "gray")},
           {valueKey:"title",kind:"jsonSchemaType",type:"string",stringValue:.title,tooltip:.title},
-          {valueKey:"scope",kind:"jsonSchemaType",type:"string",stringValue:.scope},
+          {valueKey:"scope",kind:"jsonSchemaType",type:"string",stringValue:.scope,stringValueKey:("app.announcements.scope."+.scope)},
           {valueKey:"namespace",kind:"jsonSchemaType",type:"string",stringValue:.namespace},
           {valueKey:"blueprint",kind:"jsonSchemaType",type:"string",stringValue:(if .blueprint == "" then "-" else .blueprint end)},
           {valueKey:"startsAt",kind:"jsonSchemaType",type:"string",stringValue:.startsAt},
           {valueKey:"endsAt",kind:"jsonSchemaType",type:"string",stringValue:.endsAt},
-          {valueKey:"active",kind:"tag",stringValue:.active,color:(if .active == "yes" then "green" else "gray" end)} ] ] }
+          {valueKey:"active",kind:"tag",stringValue:.active,stringValueKey:("app.announcements.active."+.active),color:(if .active == "yes" then "green" else "gray" end)} ] ] }
   resourcesRefs:
     items:
       - {id: edit-form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: announcements-edit-form, namespace: {{ $ns }}}
@@ -189,11 +208,17 @@ spec:
     optionLabels:
       - name: __scope__
         options:
-          - { value: platform, label: The whole platform }
-          - { value: tenant, label: One tenant }
+          - { value: platform, label: The whole platform, labelKey: app.announcements.form.scope-platform }
+          - { value: tenant, label: One tenant, labelKey: app.announcements.form.scope-tenant }
+      - name: severity
+        options:
+          - { value: info, label: Info, labelKey: app.announcements.severity.info }
+          - { value: warning, label: Warning, labelKey: app.announcements.severity.warning }
+          - { value: error, label: Error, labelKey: app.announcements.severity.error }
     buttonConfig:
       primary:
         label: Publish
+        labelKey: app.announcements.form.publish
     actions:
       rest:
         - id: submit
@@ -202,6 +227,7 @@ spec:
           headers:
             - 'Content-Type: application/json'
           successMessage: Announcement published
+          successMessageKey: app.announcements.form.published
           payload:
             apiVersion: selfservice.krateo.io/v1alpha1
             kind: Announcement
@@ -241,39 +267,57 @@ spec:
         severity:
           type: string
           title: Severity
+          titleKey: app.announcements.form.severity-title
           enum: [info, warning, error]
         title:
           type: string
           title: Title
+          titleKey: app.announcements.form.title-title
           minLength: 1
           maxLength: 200
         text:
           type: string
           title: Text
+          titleKey: app.announcements.form.text-title
           maxLength: 4000
         startsAt:
           type: string
           title: Starts at (UTC)
-          description: RFC 3339 with a trailing Z.
+          titleKey: app.announcements.form.starts-at-title
+          description: RFC 3339 with a trailing Z, for example 2027-01-15T09:00:00Z.
+          descriptionKey: app.announcements.form.starts-at-description
           pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
         endsAt:
           type: string
           title: Ends at (UTC)
-          description: Must be after the start.
+          titleKey: app.announcements.form.ends-at-title
+          description: Same format. It must be after the start, for example 2027-01-15T10:00:00Z.
+          descriptionKey: app.announcements.form.ends-at-description
           pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
         blueprint:
           type: string
           title: Blueprint (optional)
+          titleKey: app.announcements.form.blueprint-title
           description: Empty means the notice is not tied to one service.
+          descriptionKey: app.announcements.form.blueprint-edit-description
           maxLength: 253
         blueprintNamespace:
           type: string
           title: Blueprint namespace (optional)
+          titleKey: app.announcements.form.blueprint-namespace-title
           description: Needs a blueprint (refused without one). Empty means any namespace.
+          descriptionKey: app.announcements.form.blueprint-namespace-edit-description
           maxLength: 63
+    optionLabels:
+      - name: severity
+        options:
+          - { value: info, label: Info, labelKey: app.announcements.severity.info }
+          - { value: warning, label: Warning, labelKey: app.announcements.severity.warning }
+          - { value: error, label: Error, labelKey: app.announcements.severity.error }
     buttonConfig:
       primary:
         label: Save changes
+        labelKey: app.announcements.form.save
     actions:
       rest:
         - id: submit
@@ -282,6 +326,7 @@ spec:
           headers:
             - 'Content-Type: application/merge-patch+json'
           successMessage: Announcement updated
+          successMessageKey: app.announcements.form.updated
           {{- /* A merge-patch: an emptied blueprint is sent as null, which removes the field. */}}
           payloadToOverride:
             - { name: spec, value: '${ .json | { severity, title, text, startsAt, endsAt, blueprint: (if (.blueprint // "") == "" then null else .blueprint end), blueprintNamespace: (if (.blueprintNamespace // "") == "" then null else .blueprintNamespace end) } }' }
