@@ -543,10 +543,17 @@ NetworkPolicies that select the same pods are the union of their rules.
 
 A cluster whose DNS is answered by a node-local cache (GKE with NodeLocal DNSCache, for one) must set `networkPolicy.dnsCIDRs` to the DNS service address and the cache's link-local address, or no pod of a run resolves a name.
 
-Every address is a value and none has a default, because the right ranges are the cluster's. `apiServerCIDRs` and
-`egressDenyCIDRs` are required: in real mode the chart refuses to render without them (the egress deny list must name the
+Every address is a value and none has a default, because the right ranges are the cluster's. `egressDenyCIDRs`
+is required, and so is `apiServerCIDRs` unless `apiServerEgress` is `port`: in real mode the chart refuses to render without them (the egress deny list must name the
 private ranges, the link-local range that holds the metadata server, and the cluster's pod, service and node ranges).
 `dnsCIDRs` is for clusters where a node-local DNS cache answers on the node and the pod selector alone breaks DNS.
+
+`networkPolicy.apiServerEgress` chooses how the API server is named, and the choice is explicit. `address` (default): `apiServerCIDRs` on
+`apiServerPorts`, and the chart refuses to render with an empty list. `port`: where the API server address is on every node (a Cilium
+cluster) a NetworkPolicy `ipBlock` never selects it and any rule that names the address blocks the API server, so the runner's and the
+verdict Job's rule is `apiServerPorts` alone with no destination. `apiServerPorts` must then be set to the API server's own port without
+443 (the default ports list 443, so they must be set explicitly), `apiServerCIDRs` must be empty (both at once is refused), and 443 is
+refused because a port without an address would open every HTTPS destination.
 
 A blueprint that ships its own NetworkPolicy is refused up front (`preflight:networkpolicy:<name>`) and the runner could not
 create one anyway.

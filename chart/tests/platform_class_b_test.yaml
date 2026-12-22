@@ -127,6 +127,7 @@ tests:
 
   - it: opens edge egress for the platform's domain
     template: templates/networkpolicy.yaml
+    documentIndex: 0
     asserts:
       - contains:
           path: spec.egress

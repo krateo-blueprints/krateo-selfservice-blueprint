@@ -1,0 +1,117 @@
+# The API server rule where no address can name the API server (it is on every node, a NetworkPolicy ipBlock never selects it):
+# apiServerCIDRs empty, apiServerPorts the API server's own port, rendered with NO `to`. 443 without an address is refused.
+suite: blueprint-sandbox API server rule, by address and by port only
+templates:
+  - templates/runner-networkpolicy.yaml
+  - templates/verdict-networkpolicy.yaml
+set:
+  runner.mode: real
+  networkPolicy.dnsCIDRs: [192.0.2.53/32]
+  networkPolicy.egressDenyCIDRs: [10.0.0.0/8, 169.254.0.0/16]
+  networkPolicy.denyLoadBalancerAddresses: false
+  verdict.clickhouse:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+    podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}
+    port: 8123
+tests:
+  - it: with addresses, the runner rule is the addresses on the ports, as before
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerCIDRs: [192.0.2.1/32]
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock: {cidr: 192.0.2.1/32}
+            ports:
+              - {protocol: TCP, port: 443}
+              - {protocol: TCP, port: 6443}
+
+  - it: with no address and the port set, the runner rule is that one port and no `to`
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+      networkPolicy.apiServerCIDRs: []
+      networkPolicy.apiServerPorts: [6443]
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            ports:
+              - {protocol: TCP, port: 6443}
+      - notExists: {path: 'spec.egress[1].to'}
+      - lengthEqual: {path: spec.egress, count: 3}
+
+  - it: with no address and the port set, the verdict rule is that one port and no `to`
+    template: templates/verdict-networkpolicy.yaml
+    documentIndex: 2
+    set:
+      networkPolicy.apiServerEgress: port
+      networkPolicy.apiServerCIDRs: []
+      networkPolicy.apiServerPorts: [6443]
+    asserts:
+      - equal: {path: metadata.name, value: sandbox-verdict-apiserver}
+      - equal:
+          path: spec.egress
+          value:
+            - ports:
+                - {protocol: TCP, port: 6443}
+
+  - it: with addresses, the verdict rule is unchanged
+    template: templates/verdict-networkpolicy.yaml
+    documentIndex: 2
+    set:
+      networkPolicy.apiServerCIDRs: [192.0.2.1/32]
+    asserts:
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - ipBlock: {cidr: 192.0.2.1/32}
+              ports:
+                - {protocol: TCP, port: 443}
+                - {protocol: TCP, port: 6443}
+
+  - it: no address with the default ports is refused for the verdict Job, with the reason
+    template: templates/verdict-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerCIDRs: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs networkPolicy.apiServerCIDRs"
+
+
+  - it: port mode with the default ports (which list 443) is refused for the verdict Job
+    template: templates/verdict-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+    asserts:
+      - failedTemplate:
+          errorPattern: "lists 443 with networkPolicy.apiServerEgress port"
+
+  - it: port mode with addresses is refused, naming both keys
+    template: templates/verdict-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+      networkPolicy.apiServerCIDRs: [192.0.2.1/32]
+      networkPolicy.apiServerPorts: [6443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerEgress is port and networkPolicy.apiServerCIDRs is not empty"
+
+  - it: a value other than address or port is refused by the schema
+    template: templates/verdict-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: both
+    asserts:
+      - failedTemplate: {}
+
+  - it: address mode (the default) with an empty list is refused even when ports are set explicitly (a lost list never opens the rule)
+    template: templates/verdict-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerCIDRs: []
+      networkPolicy.apiServerPorts: [6443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs networkPolicy.apiServerCIDRs"
