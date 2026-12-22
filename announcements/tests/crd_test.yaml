@@ -37,7 +37,22 @@ tests:
           path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].rule'
           value: timestamp(self.endsAt) > timestamp(self.startsAt)
 
-  - it: has no schema default on any spec field, and its one CEL rule does not use has()
+  - it: blueprintNamespace is an optional DNS label, with no default (absent means any namespace)
+    asserts:
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.blueprintNamespace.maxLength', value: 63}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.blueprintNamespace.pattern', value: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.blueprintNamespace.default'}
+      - equal:
+          path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.required'
+          value: [severity, title, text, startsAt, endsAt]
+
+  - it: refuses blueprintNamespace without blueprint, by a second CEL rule that uses has() only on fields with no default
+    asserts:
+      - equal:
+          path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[1].rule'
+          value: '!has(self.blueprintNamespace) || has(self.blueprint)'
+
+  - it: has no schema default on any spec field, and its first CEL rule does not use has()
     asserts:
       - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.default'}
       - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.severity.default'}
@@ -46,7 +61,8 @@ tests:
       - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.titleParams.default'}
       - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textKey.default'}
       - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.textParams.default'}
-      - lengthEqual: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations', count: 1}
+      - lengthEqual: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations', count: 2}
+      - notExists: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.blueprintNamespace.default'}
       - notMatchRegex: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.x-kubernetes-validations[0].rule', pattern: 'has\('}
 
   - it: is structural, with typed additionalProperties for the params and no patternProperties

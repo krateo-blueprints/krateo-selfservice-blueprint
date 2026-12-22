@@ -585,7 +585,21 @@
             "type": "string",
             "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"
           },
-          "description": "Control-plane endpoint(s), allowed on 443."
+          "description": "Control-plane endpoint(s) named by address, allowed on apiServerPorts (443 when that is empty). Leave empty, with apiServerEgress port, where the API server address is on every node (an ipBlock never selects a node)."
+        },
+        "apiServerEgress": {
+          "type": "string",
+          "enum": ["address", "port"],
+          "description": "How the host API rule names the API server: address (apiServerCIDRs on apiServerPorts; an empty list renders no rule) or port (apiServerPorts alone, which must be set and not list 443, with apiServerCIDRs empty)."
+        },
+        "apiServerPorts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "description": "TCP ports of the host API rule. With apiServerEgress address: those ports to those addresses. With port: those ports to any destination (the API server's own port, 6443 on a Cilium cluster whose API server sits on the nodes); 443 is refused at render."
         },
         "parentGateway": {
           "type": "object",

@@ -32,6 +32,7 @@ A service-scoped notice is not shown on the home page.
 | `spec.startsAt` | yes | RFC 3339 in UTC with a trailing `Z` (`2026-12-20T22:00:00Z`; fractional seconds allowed) |
 | `spec.endsAt` | yes | same format; CEL rule `timestamp(self.endsAt) > timestamp(self.startsAt)` ("endsAt must be after startsAt") |
 | `spec.blueprint` | no | a blueprint name (lower-case DNS-style, at most 253) |
+| `spec.blueprintNamespace` | no | with `blueprint` only: the namespace of that blueprint's CompositionDefinition (a DNS label). Two CompositionDefinitions in different namespaces can share a name; absent means any namespace, so a notice that does not set it shows for every blueprint of that name. **Refused without `blueprint`** (a notice with no blueprint is a home-page notice, so a namespace would silently do nothing); the API server refuses it, the admin form included |
 | `spec.titleKey` | no | a translation key for the title, at most 128 characters |
 | `spec.titleParams` | no | at most 16 string values (each at most 256), the values for `titleKey` |
 | `spec.textKey` | no | a translation key for the text, at most 128 characters |
@@ -80,7 +81,24 @@ sorted `error`, `warning`, `info`, then by `startsAt`, namespace and name, cut a
 | RESTAction | Returns | Request extra |
 |---|---|---|
 | `announcements-home` | items with no `blueprint`: platform plus the caller's tenant's | none |
+| `announcements-blueprint` | the same, plus the items of the blueprint whose page it is: `spec.blueprint` equals the extra `name`, and, when the notice sets `blueprintNamespace`, it equals the extra `namespace` | `name`, `namespace` of the blueprint (its CompositionDefinition), as the portal's blueprint page sends them |
 | `announcements-service` | the same, plus the items of one blueprint: the extra `blueprint` when given, otherwise the blueprint derived from the composition identified by the extras | `blueprint` (override), or `name`, `namespace`, `apiVersion`, `kind` of the composition |
+
+Which RESTAction belongs to which portal page, set on the page chart's value `announcements.apiRef` (`name`, `namespace`):
+
+| Portal page chart | `announcements.apiRef.name` |
+|---|---|
+| `dashboard-page` | `announcements-home` |
+| `compositions-page` | `announcements-service` |
+| `blueprints-page` | `announcements-blueprint` |
+
+The three are readable by name through the Role `krateo-announcements-read`.
+
+**Blueprints that share a name.** A CompositionDefinition is namespaced, so two can share a name. `announcements-blueprint` and
+`announcements-service` apply the same rule: a notice with `spec.blueprintNamespace` shows only for that namespace (the page's
+`namespace` extra, or the composition's label `krateo.io/composition-definition-namespace`); a notice without it shows for the name in any
+namespace. With the plain `blueprint` extra on `announcements-service` the match is on the name only. A composition without the namespace
+label, or a call whose `namespace` is missing or invalid, does not match a notice that names a namespace.
 
 Call shape (the extra is matched by string equality in the filter and never put in a path):
 
@@ -144,7 +162,7 @@ at `startsAt` and goes at `endsAt`), so the portal should re-read it, not cache 
 ## What the portal does
 
 The portal references the two RESTActions through its own values key `announcements.apiRef: {name, namespace}` (name
-`announcements-home` or `announcements-service`, namespace `krateo-system` unless `platformNamespace` is changed). The portal
+`announcements-home`, `announcements-service` or `announcements-blueprint`, see the table above; namespace `krateo-system` unless `platformNamespace` is changed). The portal
 renders the items (severity as the alert style, `title`, `text`, or its own translation for `titleKey`/`titleParams` and `textKey`/`textParams`, falling back to `title` and `text`) and passes the
 `blueprint` extra on a service page.
 

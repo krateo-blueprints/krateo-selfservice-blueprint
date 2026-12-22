@@ -14,7 +14,7 @@ tests:
           value: {apiGroups: [selfservice.krateo.io], resources: [announcements], verbs: [get, list, watch]}
       - equal:
           path: 'rules[1]'
-          value: {apiGroups: [templates.krateo.io], resources: [restactions], resourceNames: [announcements-home, announcements-service], verbs: [get]}
+          value: {apiGroups: [templates.krateo.io], resources: [restactions], resourceNames: [announcements-home, announcements-service, announcements-blueprint], verbs: [get]}
 
   - it: binds that Role to the reader groups from values, in the platform namespace
     documentSelector: {path: kind, value: RoleBinding}

@@ -15,18 +15,21 @@ set:
 documentSelector: {path: kind, value: Vcluster}
 tests:
   - it: on by default, so the child has the installer entry then platform-status
+    documentSelector: {path: kind, value: Vcluster}
     asserts:
       - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 2}
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.name', value: installer}
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[1].release.name', value: platform-status}
 
   - it: enabled false renders the installer entry alone, as before the feature
+    documentSelector: {path: kind, value: Vcluster}
     profile: {childKrateo.platformStatus.enabled: false}
     asserts:
       - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 1}
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[0].chart.name', value: installer}
 
   - it: on, adds one entry, last, from this chart's repository at this chart's version, in the child namespace
+    documentSelector: {path: kind, value: Vcluster}
     set: {childKrateo.ssoFederation.enabled: false}
     profile: {childKrateo.platformStatus.enabled: true}
     asserts:
@@ -42,6 +45,7 @@ tests:
   # The schema carries no default for platformStatus (a default would materialise the platform-owned node and
   # trip its own admission rule on every write); the ON default comes from values.yaml, merged by Helm.
   - it: a CR shaped like a live tenant, with childKrateo set and platformStatus absent, still gets the entry
+    documentSelector: {path: kind, value: Vcluster}
     set:
       childKrateo.agents.enabled: false
       childKrateo.serviceDesk.enabled: false

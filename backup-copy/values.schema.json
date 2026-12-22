@@ -135,6 +135,7 @@
         "dnsNamespace": {"type": "string", "minLength": 1},
         "dnsPodLabels": {"type": "object", "additionalProperties": {"type": "string"}},
         "dnsCIDRs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}},
+        "apiServerEgress": {"type": "string", "enum": ["address", "port"]},
         "apiServer": {
           "type": "object",
           "additionalProperties": false,

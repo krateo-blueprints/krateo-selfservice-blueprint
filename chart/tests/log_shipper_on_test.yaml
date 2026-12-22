@@ -238,4 +238,4 @@ tests:
     documentIndex: 0
     asserts:
       - equal: {path: metadata.name, value: dev-tenant-isolation}
-      - lengthEqual: {path: spec.ingress, count: 3}
+      - lengthEqual: {path: spec.ingress, count: 2}

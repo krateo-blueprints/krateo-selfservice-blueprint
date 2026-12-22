@@ -482,6 +482,10 @@
         "denyLoadBalancerAddresses": {
           "type": "boolean"
         },
+        "apiServerEgress": {
+          "type": "string",
+          "enum": ["address", "port"]
+        },
         "apiServerPorts": {
           "type": "array",
           "minItems": 1,
