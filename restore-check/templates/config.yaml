@@ -14,6 +14,10 @@ path. The script refuses to create one that has either.
 {{-     $_ := set $sets "keycloak" (dict "serverName" .serverName "source" (dict "namespace" .source.namespace "cluster" .source.clusterName) "database" .database "readyTimeoutSeconds" .readyTimeoutSeconds "counts" .counts "live" (dict "enabled" .live.enabled "toleranceRows" .live.toleranceRows)) }}
 {{-   end }}
 {{- end }}
+{{- range $n := (include "restore-check.chsets" . | fromJsonArray) }}
+{{-   $v := index $.Values.sets $n }}
+{{-   $_ := set $sets $n (dict "kind" "clickhouse" "url" (trimSuffix "/" $v.store.url) "backupSet" ($v.store.set | default $n) "tables" $v.tables "newest" $v.newest "imageRepository" $v.clickhouse.repository "images" $v.clickhouse.images "readyTimeoutSeconds" $v.readyTimeoutSeconds "readTimeoutSeconds" $v.readTimeoutSeconds "restoreTimeoutSeconds" $v.restoreTimeoutSeconds) }}
+{{- end }}
 {{- $_ := set $cfg "sets" $sets }}
 apiVersion: v1
 kind: ConfigMap
@@ -43,5 +47,18 @@ data:
   keycloak-objectstore.json: {{ $store | toJson | quote }}
   keycloak-cluster.json: {{ $cluster | toJson | quote }}
 {{-   end }}
+{{- end }}
+{{- /* The throwaway ClickHouse pod of each ClickHouse set: a template, so the render tests can assert what it holds. The script sets the name and the run label.
+       The key reaches the pod only as environment from the Secret; the script never reads it. Listens on localhost, no Service, no volume but emptyDirs. */}}
+{{- range $n := (include "restore-check.chsets" . | fromJsonArray) }}
+{{-   $v := index $.Values.sets $n }}
+{{-   $cred := include "restore-check.chCreds" (dict "root" $ "set" $n) | fromJson }}
+{{-   $mounts := list (dict "name" "data" "mountPath" "/var/lib/clickhouse") (dict "name" "logs" "mountPath" "/var/log/clickhouse-server") (dict "name" "tmp" "mountPath" "/tmp") (dict "name" "config" "mountPath" "/etc/clickhouse-server/config.d/restore-check.xml" "subPath" "restore-check.xml" "readOnly" true) }}
+{{-   $env := list (dict "name" "S3_AK" "valueFrom" (dict "secretKeyRef" (dict "name" $cred.name "key" $cred.idKey))) (dict "name" "S3_SK" "valueFrom" (dict "secretKeyRef" (dict "name" $cred.name "key" $cred.secretKey))) }}
+{{-   $deadline := add (add $v.readyTimeoutSeconds $v.readTimeoutSeconds) (add $v.restoreTimeoutSeconds 600) }}
+{{-   $container := dict "name" "clickhouse" "image" "RC_IMAGE" "env" $env "resources" $v.clickhouse.resources "volumeMounts" $mounts "readinessProbe" (dict "exec" (dict "command" (list "clickhouse-client" "-q" "select 1")) "periodSeconds" 3 "failureThreshold" 3) "securityContext" (dict "allowPrivilegeEscalation" false "capabilities" (dict "drop" (list "ALL"))) }}
+{{-   $volumes := list (dict "name" "data" "emptyDir" (dict "sizeLimit" $v.clickhouse.storage.sizeLimit)) (dict "name" "logs" "emptyDir" (dict "sizeLimit" "1Gi")) (dict "name" "tmp" "emptyDir" (dict "sizeLimit" "1Gi")) (dict "name" "config" "configMap" (dict "name" "restore-check-clickhouse")) }}
+{{-   $pod := dict "apiVersion" "v1" "kind" "Pod" "metadata" (dict "name" "RC_NAME" "namespace" $.Values.scratchNamespace "labels" (dict "app.kubernetes.io/managed-by" "restore-check")) "spec" (dict "restartPolicy" "Never" "automountServiceAccountToken" false "enableServiceLinks" false "activeDeadlineSeconds" $deadline "securityContext" (dict "runAsNonRoot" true "runAsUser" 101 "runAsGroup" 101 "fsGroup" 101 "seccompProfile" (dict "type" "RuntimeDefault")) "containers" (list $container) "volumes" $volumes) }}
+  {{ $n }}-pod.json: {{ $pod | toJson | quote }}
 {{- end }}
 {{- end }}

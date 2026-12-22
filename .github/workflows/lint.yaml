@@ -441,6 +441,10 @@ jobs:
       # failure lines, and the live comparison's password kept out of every argument. Each refusal has its passing twin.
       - name: restore-check script tests
         run: bash restore-check/tests/script.sh
+      # Authoritative. The same script's ClickHouse sets (audit, billing) against a fake kubectl that answers the statements sent into the
+      # throwaway pod: the passing line, each count rule, the age limit, a newer backup, no complete backup, each limit, and the pod's removal.
+      - name: restore-check ClickHouse script tests
+        run: bash restore-check/tests/script-clickhouse.sh
       # Authoritative. child-platform-status' two jq filters, rendered, against fixture composition lists: the installer's
       # version and Ready, the counts and the not-Ready list, sorted, bounded, the same for the same input in any order.
       - name: child-platform-status filter tests
@@ -701,6 +705,7 @@ jobs:
         run: |
           set -euo pipefail
           helm lint --strict restore-check -f restore-check/ci/render-values.yaml
+          helm lint --strict restore-check -f restore-check/ci/render-values.yaml -f restore-check/ci/render-values-clickhouse.yaml
           helm template restore-check restore-check --namespace restore-check-system > "$RUNNER_TEMP/rc-default.yaml"
           if grep -q '[^[:space:]]' "$RUNNER_TEMP/rc-default.yaml"; then
             echo "::error::restore-check renders objects with enabled at its default"; exit 1

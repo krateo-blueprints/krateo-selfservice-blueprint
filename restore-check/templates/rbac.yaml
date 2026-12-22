@@ -51,6 +51,12 @@ rules:
   - apiGroups: [""]
     resources: [persistentvolumeclaims]
     verbs: [get, list]
+  {{- if (include "restore-check.chsets" . | fromJsonArray) }}
+  # A ClickHouse set's throwaway server is a Pod of the scratch namespace: the job creates and deletes it (exec and logs are above).
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, delete]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -82,6 +88,11 @@ rules:
   - apiGroups: [barmancloud.cnpg.io]
     resources: [objectstores]
     verbs: [get, list, delete]
+  {{- if (include "restore-check.chsets" . | fromJsonArray) }}
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, delete]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
