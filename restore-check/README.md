@@ -16,6 +16,17 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    (`serverName` from `sets.keycloak.serverName`). The Cluster has no `plugins` and no `backup` stanza, so it can never archive into the
    live `serverName` path; the script refuses to create one that has either.
 3. Waits for the Cluster to be Ready, up to `readyTimeoutSeconds`. The wait is the **RTO** (the time from creating the Cluster).
+3b. **A recovery that succeeds does not prove intact data.** A changed byte in a base backup restores without an error; it is noticed only when the
+   page is read, and only if data checksums are on. So, on the Ready copy: (1) `SHOW data_checksums` is read and printed as `data_checksums`
+   (`on` or `off`) in the result line; (2) a **complete read**, `pg_dump` of EVERY database to `/dev/null` (all rows, TOAST included; `select count(*)`
+   can skip columns and TOAST), which the dump itself never leaves: it is sign-in data and reaches no log and no file; (3) `pg_amcheck --all
+   --heapallindexed`, because `pg_dump` does not read indexes. A failure is `data_corrupt`, and the line and stderr name the database and the table
+   (identifiers only). One time budget (`sets.keycloak.integrityTimeoutSeconds`, 1800) covers all of it; running out is `check_timeout`; a tool that
+   is missing from the image is `verify_failed`. **With data checksums OFF, what is not found:** a changed byte inside row data that leaves the page
+   structure intact (a different value in a text column, a changed number) reads back as a valid row, so neither `pg_dump` nor `pg_amcheck`
+   notices it. Structural damage (line pointers, tuple headers, index entries that disagree with the table, TOAST pointers) is found by `pg_amcheck`.
+   Whether checksums are on is decided when the source cluster is created (CloudNativePG: `spec.bootstrap.initdb.dataChecksums`; PostgreSQL 18 turns
+   them on by default); the run says which case it found and does not assume.
 4. Reads what the copy holds, as evidence: the commit time of its last replayed transaction (`pg_last_xact_replay_timestamp()`, found
    **NULL** on the promoted copy in the kind test, so the `last completed transaction was at log time` line of the recovery Job's pod
    is the working source) and the LSN the recovery replayed to (`redo done at <lsn>` in the same pod log; CloudNativePG deletes that pod
@@ -130,7 +141,7 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
 
 The result line is the same as for `keycloak` (`set` is `audit` or `billing`); `rpo_seconds` is the backup's age and `newest` the newest
 record. New fields: `comparison` and, when it applies, `mixed_versions`. New reasons: `download`, `chain_mismatch` (a metadata.json read from
-another directory than it names), `data_corrupt` (a restored table fails CHECK TABLE: the backup holds damaged data), `check_timeout` (all the checks together took longer than `restoreTimeoutSeconds`), `chain_broken` (the seal chain or a row hash of the restored tables does not verify), `version_unlisted`. New fields: `oldest`, `chain_seals`. Alerts: the same `missing` and `failed` pair per enabled set.
+another directory than it names), `data_corrupt` (a restored table fails CHECK TABLE, or the restored PostgreSQL copy fails its complete read or pg_amcheck: the backup holds damaged data), `check_timeout` (all the checks together took longer than `restoreTimeoutSeconds`), `chain_broken` (the seal chain or a row hash of the restored tables does not verify), `version_unlisted`. New fields: `oldest`, `chain_seals`. Alerts: the same `missing` and `failed` pair per enabled set.
 
 **The daily light check (`probe`).** A CronJob `restore-check-probe` (`probe.schedule`, default 04:40 UTC; `probe.enabled`, rendered only when a
 ClickHouse set is on) runs `restore-check.sh probe`: with the same read-only key it only finds the newest complete backup of each set (the

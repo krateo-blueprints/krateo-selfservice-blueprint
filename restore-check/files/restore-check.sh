@@ -45,12 +45,12 @@ CH_POD=""        # the throwaway ClickHouse pod of the set being run, "" when th
 RUN_ID=""        # the run being made, for the label and the lines
 CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
 # What is known of the run so far; "" means unknown and the field is left out of the line.
-RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""
+RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""; DATA_CHECKSUMS=""
 EVENT=krateo.backup.restore_check   # the daily light check prints krateo.backup.backup_probe
 
 emit() { # <set> <result> <reason>
   jq -nc --arg set "$1" --arg result "$2" --arg reason "$3" --arg run "$RUN_ID" --arg bid "$BACKUP_ID" --arg newest "$NEWEST" \
-    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" --arg oldest "$OLDEST" --arg seals "$SEALS" \
+    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" --arg oldest "$OLDEST" --arg seals "$SEALS" --arg dcs "$DATA_CHECKSUMS" \
     '{event: $ev, set: $set, result: $result, reason: $reason}
      + (if $bid != "" then {backup_id: $bid} else {} end)
      + (if $newest != "" then {newest: $newest} else {} end)
@@ -60,6 +60,7 @@ emit() { # <set> <result> <reason>
      + (if $mixed != "" then {mixed_versions: true} else {} end)
      + (if $oldest != "" then {oldest: $oldest} else {} end)
      + (if $seals != "" then {chain_seals: ($seals | tonumber)} else {} end)
+     + (if $dcs != "" then {data_checksums: $dcs} else {} end)
      + {run_id: $run}' >&3
 }
 fail_set() { # <set> <reason> [detail for people, on stderr]
@@ -191,9 +192,58 @@ kc_read_source() { # <source cluster>
   return 0
 }
 
+# Integrity of the restored copy. A successful recovery does not prove intact data: a changed byte in a base backup restores without an
+# error and is noticed only when the page is read, and only with data checksums on. So, on the copy, in this order:
+#   1. SHOW data_checksums, on or off, goes into the result line (data_checksums). Off is said plainly (below), never hidden.
+#   2. A complete read: pg_dump of EVERY database to /dev/null (all rows, TOAST included; `select count(*)` can skip columns and TOAST).
+#      With checksums on, a damaged page fails here. The dump goes nowhere: it is sign-in data, and it never reaches a log or a file.
+#   3. pg_amcheck --all --heapallindexed: pg_dump does not read indexes, and with checksums off this is the only check of structure.
+# Any failure is data_corrupt, naming the database and the table (identifiers only). ONE time budget (integrityTimeoutSeconds) for all
+# of it; running out is check_timeout. A missing tool (exit 127) is verify_failed, not corruption.
+KC_AM_FILTER='sed -nE "s/^(heap table|btree index) \"([^\"]*)\"\.\"([^\"]*)\"\.\"([^\"]*)\".*/\1 \2.\3.\4/p"'
+kc_integrity() { # <set>: sets DATA_CHECKSUMS; 0 = intact, 1 = failed (fail_set already printed)
+  local set=$1 budget c0 left s dbs d t tabs bad names
+  budget=$(jq -r '.sets.keycloak.integrityTimeoutSeconds // 1800' "$CONFIG"); c0=$(now)
+  DATA_CHECKSUMS=$(kc_pg postgres "show data_checksums" 2>/dev/null) || DATA_CHECKSUMS=""
+  case "$DATA_CHECKSUMS" in on|off) ;; *) DATA_CHECKSUMS=""; fail_set "$set" verify_failed "SHOW data_checksums of the copy is unreadable"; return 1 ;; esac
+  if [ "$DATA_CHECKSUMS" = off ]; then
+    log "restore-check: $set data_checksums=off: pages carry no checksum, so a changed byte inside ROW DATA (not in the page structure) is NOT noticed by this check; structural damage is, by pg_amcheck"
+  else
+    log "restore-check: $set data_checksums=on"
+  fi
+  dbs=$(kc_pg postgres "select datname from pg_database where datallowconn and datname <> 'template0' order by 1" 2>/dev/null) || dbs=""
+  [ -n "$dbs" ] || { fail_set "$set" verify_failed "the databases of the copy could not be listed"; return 1; }
+  while IFS= read -r d; do
+    [[ "$d" =~ ^[A-Za-z0-9_.-]+$ ]] || { fail_set "$set" verify_failed "a database of the copy has a name this check does not read"; return 1; }
+    left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "the integrity check took more than ${budget}s (at database $d)"; return 1; }
+    k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_dump -U postgres -d "$1" >/dev/null 2>&1' _ "$d" >/dev/null 2>&1; s=$?
+    if [ "$s" = 124 ]; then fail_set "$set" check_timeout "the complete read of database $d took more than ${budget}s"; return 1; fi
+    if [ "$s" = 127 ]; then fail_set "$set" verify_failed "pg_dump is not in the copy's image"; return 1; fi
+    if [ "$s" != 0 ]; then
+      # which table: the same read, one table at a time, for the failure only; names only
+      bad=""
+      tabs=$(kc_pg "$d" "select format('%I.%I', schemaname, tablename) from pg_tables where schemaname not in ('pg_catalog','information_schema') order by 1" 2>/dev/null) || tabs=""
+      while IFS= read -r t; do
+        [ -n "$t" ] || continue
+        [[ "$t" =~ ^[A-Za-z0-9_.\"-]+$ ]] || continue
+        left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || break
+        k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_dump -U postgres -d "$1" -t "$2" >/dev/null 2>&1' _ "$d" "$t" >/dev/null 2>&1 || { bad=$t; break; }
+      done <<<"$tabs"
+      fail_set "$set" data_corrupt "the complete read (pg_dump) of database $d fails${bad:+ at table $bad}: the backup holds damaged data"; return 1
+    fi
+  done <<<"$dbs"
+  left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "the integrity check took more than ${budget}s (before pg_amcheck)"; return 1; }
+  names=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_amcheck -U postgres --all --heapallindexed --install-missing >/tmp/amcheck.out 2>/dev/null; rc=$?; '"$KC_AM_FILTER"' /tmp/amcheck.out | head -5; rm -f /tmp/amcheck.out; exit $rc' 2>/dev/null); s=$?
+  if [ "$s" = 124 ]; then fail_set "$set" check_timeout "pg_amcheck took more than the ${budget}s budget"; return 1; fi
+  if [ "$s" = 127 ]; then fail_set "$set" verify_failed "pg_amcheck is not in the copy's image"; return 1; fi
+  if [ "$s" != 0 ]; then fail_set "$set" data_corrupt "pg_amcheck finds damage in the restored copy${names:+: $(tr '\n' ';' <<<"$names")}"; return 1; fi
+  log "restore-check: $set integrity ok: complete read of $(grep -c . <<<"$dbs") database(s), pg_amcheck clean, data_checksums=$DATA_CHECKSUMS"
+  return 0
+}
+
 run_set_keycloak() {
   local set=keycloak cfg name suffix store cluster timeout target db t0 out pod src epoch age live_on tol
-  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""
+  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; DATA_CHECKSUMS=""
   cfg=$(jq -c .sets.keycloak "$CONFIG")
   timeout=$(jq -r .readyTimeoutSeconds <<<"$cfg"); target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
   db=$(jq -r .database <<<"$cfg"); live_on=$(jq -r .live.enabled <<<"$cfg"); tol=$(jq -r .live.toleranceRows <<<"$cfg")
@@ -249,6 +299,9 @@ run_set_keycloak() {
       fail_set $set restore "PostgreSQL major mismatch: the source is major $want_major, the copy reports server_version_num=$got_ver"; return 1
     fi
   fi
+
+  # The copy's data is read back completely before anything else is said about it (see kc_integrity).
+  kc_integrity "$set" || return 1
 
   # What the copy holds, read from the restored data and the recovery job's own log, never from backup metadata:
   #  - the commit time of the last transaction replayed (pg_last_xact_replay_timestamp(), else the "last completed transaction" log

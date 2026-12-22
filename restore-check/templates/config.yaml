@@ -11,7 +11,7 @@ path. The script refuses to create one that has either.
 {{- $sets := dict -}}
 {{- with .Values.sets.keycloak }}
 {{-   if .enabled }}
-{{-     $_ := set $sets "keycloak" (dict "serverName" .serverName "source" (dict "namespace" .source.namespace "cluster" .source.clusterName) "database" .database "readyTimeoutSeconds" .readyTimeoutSeconds "counts" .counts "live" (dict "enabled" .live.enabled "toleranceRows" .live.toleranceRows)) }}
+{{-     $_ := set $sets "keycloak" (dict "serverName" .serverName "source" (dict "namespace" .source.namespace "cluster" .source.clusterName) "database" .database "readyTimeoutSeconds" .readyTimeoutSeconds "integrityTimeoutSeconds" .integrityTimeoutSeconds "counts" .counts "live" (dict "enabled" .live.enabled "toleranceRows" .live.toleranceRows)) }}
 {{-   end }}
 {{- end }}
 {{- range $n := (include "restore-check.chsets" . | fromJsonArray) }}

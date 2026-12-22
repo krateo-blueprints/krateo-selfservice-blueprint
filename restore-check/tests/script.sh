@@ -81,6 +81,24 @@ case "$cmd" in
       *) : ;;
     esac ;;
   exec)
+    all="$*"
+    case "$all" in
+      *"pg_amcheck"*)
+        [ -z "${AM_HANG:-}" ] || exit 124; [ -z "${NO_AMCHECK:-}" ] || exit 127
+        if [ -n "${AM_FAIL:-}" ]; then echo 'heap table keycloak.public.user_entity'; echo 'SECRETROWTEXT-never-printed' >/dev/null; exit 2; fi
+        exit 0 ;;
+      *'-t "$2"'*)
+        [ -z "${DUMP_TABLE_FAIL:-}" ] || [[ "$all" != *"${DUMP_TABLE_FAIL}"* ]] || exit 1
+        exit 0 ;;
+      *"pg_dump"*)
+        [ -z "${DUMP_HANG:-}" ] || exit 124; [ -z "${NO_DUMP:-}" ] || exit 127
+        [ -z "${DUMP_FAIL:-}" ] || exit 1
+        exit 0 ;;
+      *"show data_checksums"*) echo "${CHECKSUMS:-on}"; exit 0 ;;
+      *"select datname from pg_database"*) printf '%s\n' "${DBS:-keycloak}"; exit 0 ;;
+      *"from pg_tables"*) printf '%s\n' "${TABLES:-public.realm
+public.user_entity}"; exit 0 ;;
+    esac
     sql=${@: -1}
     case "$sql" in
       *pg_last_xact_replay_timestamp*) printf '%s\n' "${REPLAY:-}" ;;
@@ -295,5 +313,33 @@ check "a run does not start while another run's copy is young" "$RC" 0
 check "it prints nothing on stdout (nothing was tested)" "$(cat "$work/out")" ""
 contains "it says why on stderr" "$(cat "$work/stderr")" "other_run_in_progress"
 lacks "and creates nothing" "$(cat "$work/calls")" "apply"
+
+# --- 11. integrity of the restored copy: a complete read and pg_amcheck, and the data_checksums state ----------------------------
+run run REPLAY="$GOOD_REPLAY"
+check "the integrity check passes on an intact copy" "$(J '.result + "/" + .reason')" "ok/none"
+check "and data_checksums=on is in the result line" "$(J '.data_checksums')" '"on"'
+run run REPLAY="$GOOD_REPLAY" CHECKSUMS=off
+check "checksums off: the run can still pass" "$(J '.result')" '"ok"'
+check "but the result line says off" "$(J '.data_checksums')" '"off"'
+contains "and stderr says plainly what is not covered" "$(cat "$work/stderr")" "NOT noticed by this check"
+run run REPLAY="$GOOD_REPLAY" CHECKSUMS=maybe
+check "an unreadable data_checksums is verify_failed" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" DUMP_FAIL=1 DUMP_TABLE_FAIL=user_entity
+check "CONTROL: a complete read that fails is data_corrupt" "$(J '.result + "/" + .reason')" "failed/data_corrupt"
+contains "and stderr names the database and the table" "$(cat "$work/stderr")" "database keycloak fails at table public.user_entity"
+run run REPLAY="$GOOD_REPLAY" DBS="$(printf 'keycloak\nother')" DUMP_FAIL=1
+check "a failing read in any database counts" "$(J .reason)" '"data_corrupt"'
+run run REPLAY="$GOOD_REPLAY" AM_FAIL=1
+check "CONTROL: pg_amcheck that finds damage is data_corrupt" "$(J '.result + "/" + .reason')" "failed/data_corrupt"
+contains "and names the relation, nothing else" "$(cat "$work/stderr")" "heap table keycloak.public.user_entity"
+lacks "no row text in the output" "$(cat "$work/stderr")$(cat "$work/out")" "SECRETROWTEXT"
+run run REPLAY="$GOOD_REPLAY" DUMP_HANG=1
+check "a complete read that hits the budget is check_timeout" "$(J .reason)" '"check_timeout"'
+run run REPLAY="$GOOD_REPLAY" AM_HANG=1
+check "pg_amcheck that hits the budget is check_timeout" "$(J .reason)" '"check_timeout"'
+run run REPLAY="$GOOD_REPLAY" NO_DUMP=1
+check "a missing pg_dump is verify_failed, not corruption" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" NO_AMCHECK=1
+check "a missing pg_amcheck is verify_failed" "$(J .reason)" '"verify_failed"'
 
 exit $fail

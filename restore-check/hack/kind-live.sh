@@ -18,6 +18,9 @@
 #      Backup id), the scratch objects are gone afterwards, and the bucket holds nothing the job wrote.
 #   3b. The success criterion from the source's catalog: with the newest completed Backup's stop planted in the future, the copy's
 #      newest transaction is older than it and the run fails (reason verify_failed).
+#   3i-3k. Integrity of the copy: data_checksums in the result line; a flipped byte in the base backup (structure damage with checksums
+#      off, a changed row value with checksums on) is data_corrupt although the recovery succeeded; a changed row value with checksums
+#      off is NOT found, and the run says so.
 #   4. A wrong serverName (the planted control): no success line, a failure line, and the scratch objects are still gone.
 #   5. The optional live comparison: a copy within the tolerance passes, a database with far more rows than the copy fails.
 #   6. The sweeper deletes an expired labelled scratch object and leaves an unlabelled one and a labelled one elsewhere.
@@ -336,6 +339,143 @@ check "no Cluster, ObjectStore, pod or PVC of the copy is left" "$(scratch_left)
 hasnt "the log carries no S3 secret" "$L1" "$RO_SECRET"
 AWSLS=$(AWS s3 ls s3://backups/keycloak/ 2>&1)
 check "the bucket holds only the source's serverName: the copy wrote nothing" "$(grep -c PRE <<<"$AWSLS")/$(grep -c 'PRE src/' <<<"$AWSLS")" "1/1"
+
+step "3i. integrity: data_checksums is read from the copy, and a flipped byte in a base backup is found (checksums off, then on)"
+# The result line says which case it is: it must agree with the source (PostgreSQL 17 here: off unless the cluster asked for them).
+SRC_DCS=$(psqlx src src-1 postgres "show data_checksums")
+check "the result line's data_checksums is what the source has ($SRC_DCS)" "$(jq1 "$S/rc1.log" .data_checksums)" "\"$SRC_DCS\""
+has "stderr states the integrity result" "$L1" "integrity ok"
+PY_IMAGE=docker.io/library/python:3.13-slim
+k apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: flip, namespace: s3}
+spec:
+  containers:
+    - name: py
+      image: $PY_IMAGE
+      command: ["sleep", "7200"]
+      env:
+        - {name: AK, valueFrom: {secretKeyRef: {name: s3-rw, key: ACCESS_KEY_ID}}}
+        - {name: SK, valueFrom: {secretKeyRef: {name: s3-rw, key: ACCESS_SECRET_KEY}}}
+EOF
+k -n s3 wait --for=condition=Ready pod/flip --timeout=180s >/dev/null && k -n s3 exec flip -- pip install -q boto3 >/dev/null 2>&1 && pass "a pod to damage a backup object (boto3, the writer's key; the set's own key stays read-only)" || { fail "the flip pod"; exit 1; }
+# flip <server> <relpath-suffix in the data tar> <tuple|lp>: XOR one byte of the page-0 of that relation inside the base backup's data.tar.
+#   tuple: the first character of the first row's text column (page structure stays valid; only a page checksum can notice it)
+#   lp:    a byte of the first line pointer (structure damage; pg_amcheck notices it with or without checksums)
+# The same call undoes itself (XOR). Prints the object key and sha256 before and after.
+flip() { k -n s3 exec -i flip -- python3 - "$1" "$2" "$3" "$S3URL" <<'PY'
+import sys, io, os, struct, tarfile, hashlib, boto3
+from botocore.config import Config
+server, rel, mode, url = sys.argv[1:5]
+s3 = boto3.client('s3', endpoint_url=url, region_name='us-east-1', aws_access_key_id=os.environ['AK'], aws_secret_access_key=os.environ['SK'], config=Config(s3={'addressing_style': 'path'}))
+objs = s3.list_objects_v2(Bucket='backups', Prefix='keycloak/%s/base/' % server).get('Contents', [])
+keys = sorted(o['Key'] for o in objs if o['Key'].rsplit('/', 1)[-1].startswith('data.tar'))
+if not keys: sys.exit('no data.tar under the server')
+key = keys[-1]
+if key.endswith(('.gz', '.bz2', '.xz', '.snappy', '.lz4', '.zst')): sys.exit('data.tar is compressed: a flip would not be silent')
+buf = bytearray(s3.get_object(Bucket='backups', Key=key)['Body'].read())
+before = hashlib.sha256(buf).hexdigest()
+off = None
+for m in tarfile.open(fileobj=io.BytesIO(bytes(buf))):
+    if m.isfile() and m.name.endswith(rel): off = m.offset_data; size = m.size; break
+if off is None or size < 8192: sys.exit('relation file %s not in the tar' % rel)
+if mode == 'tuple':
+    upper = struct.unpack_from('<H', buf, off + 14)[0]
+    hoff = buf[off + upper + 22]
+    pos = off + upper + hoff + 5
+    buf[pos] ^= 1
+elif mode == 'lp':
+    pos = off + 24 + 3
+    buf[pos] ^= 0xFF
+else: sys.exit('mode')
+after = hashlib.sha256(buf).hexdigest()
+s3.put_object(Bucket='backups', Key=key, Body=bytes(buf))
+print(key, before[:12], after[:12], 'byte at', pos - off)
+PY
+}
+REALM_PATH=$(psqlx src src-1 app "select pg_relation_filepath('realm')")
+ev "realm lives in $REALM_PATH of the source's data directory"
+
+step "3j. checksums OFF: structural damage is found (pg_amcheck), a changed row value is not (said plainly)"
+# The page of 'realm' is never touched after the base backup (only user_entity and client get rows after it), so no full-page image in
+# the replayed WAL repairs the flipped byte.
+out=$(flip src "$REALM_PATH" lp) && pass "a byte of the first line pointer of realm is flipped in the base backup ($out)" || { fail "flip lp: $out"; exit 1; }
+run_job rcA restore-check 360
+check "the recovery itself succeeded (the copy was created and came up): the reason is not restore/timeout" "$(jq1 "$S/rcA.log" '.reason | IN("restore","timeout","verify_failed") | not')" true
+check "the run is red with data_corrupt, data_checksums off" "$(jq1 "$S/rcA.log" '[.result,.reason,.data_checksums]')" '["failed","data_corrupt","off"]'
+has "the log names the database" "$(cat "$S/rcA.log")" "database app"
+hasnt "the log holds no row text" "$(cat "$S/rcA.log")" "master"
+check "nothing of the copy is left" "$(scratch_left)" ""
+out=$(flip src "$REALM_PATH" lp) && pass "the byte is put back ($out)" || fail "flip back: $out"
+out=$(flip src "$REALM_PATH" tuple) && pass "now one character of the first realm's name is changed in the base backup ($out)" || { fail "flip tuple: $out"; exit 1; }
+run_job rcB restore-check 360
+check "checksums off: a changed value inside a row is NOT found: the run passes, and says data_checksums off" "$(jq1 "$S/rcB.log" '[.result,.reason,.data_checksums]')" '["ok","none","off"]'
+has "and it says what is not covered" "$(cat "$S/rcB.log")" "NOT noticed by this check"
+out=$(flip src "$REALM_PATH" tuple) && pass "the byte is put back ($out)" || fail "flip back: $out"
+run_job rcC restore-check 360
+check "with the bytes back the run is green again" "$(jq1 "$S/rcC.log" '[.result,.reason]')" '["ok","none"]'
+
+step "3k. checksums ON (a second source cluster made with data checksums): a changed row value is found by the complete read"
+k apply -f - >/dev/null <<EOF
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata: {name: src2-store, namespace: src}
+spec:
+  configuration:
+    destinationPath: s3://backups/keycloak
+    endpointURL: $S3URL
+    s3AddressingStyle: path
+    s3Credentials:
+      accessKeyId: {name: s3-rw, key: ACCESS_KEY_ID}
+      secretAccessKey: {name: s3-rw, key: ACCESS_SECRET_KEY}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: src2, namespace: src}
+spec:
+  instances: 1
+  imageName: $PG_IMAGE
+  storage: {size: 1Gi}
+  bootstrap:
+    initdb: {database: app, owner: app, secret: {name: app-creds}, dataChecksums: true}
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters: {barmanObjectName: src2-store}
+EOF
+waitFor 150 ready src cluster/src2 || { fail "second source Cluster not Ready"; exit 1; }
+check "the second source has data checksums on" "$(psqlx src src2-1 postgres "show data_checksums")" on
+psqlx src src2-1 app "$SQL" >/dev/null && pass "schema and rows written to the second source" || { fail "second source rows"; exit 1; }
+k apply -f - >/dev/null <<EOF
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata: {name: base2, namespace: src}
+spec:
+  method: plugin
+  cluster: {name: src2}
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
+EOF
+bk3_done() { [ "$(k -n src get backup base2 -o jsonpath='{.status.phase}' 2>/dev/null)" = completed ]; }
+waitFor 150 bk3_done || { fail "base backup of the second source did not complete"; exit 1; }
+WAL2=$(psqlx src src2-1 app "select pg_walfile_name(pg_switch_wal())")
+archived2() { local last; last=$(psqlx src src2-1 postgres "select last_archived_wal from pg_stat_archiver" 2>/dev/null); [[ "$last" > "$WAL2" || "$last" == "$WAL2" ]]; }
+waitFor 90 archived2 || { fail "WAL of the second source was not archived"; exit 1; }
+pass "a base backup of the second source completed and its WAL is archived"
+REALM2_PATH=$(psqlx src src2-1 app "select pg_relation_filepath('realm')")
+h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=src2 --set sets.keycloak.source.clusterName=src2 --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade to the second source"; exit 1; }
+run_job rcD restore-check 360
+check "the second source restores and passes, data_checksums on" "$(jq1 "$S/rcD.log" '[.result,.reason,.data_checksums]')" '["ok","none","on"]'
+out=$(flip src2 "$REALM2_PATH" tuple) && pass "one character of the first realm's name is changed in the base backup ($out)" || { fail "flip tuple on: $out"; exit 1; }
+run_job rcE restore-check 360
+check "the recovery succeeded, and the run is red with data_corrupt (the complete read finds the bad page checksum)" "$(jq1 "$S/rcE.log" '[.result,.reason,.data_checksums]')" '["failed","data_corrupt","on"]'
+has "the log names the database" "$(cat "$S/rcE.log")" "database app"
+hasnt "the log holds no row text" "$(cat "$S/rcE.log")" "master"
+check "nothing of the copy is left" "$(scratch_left)" ""
+out=$(flip src2 "$REALM2_PATH" tuple) && pass "the byte is put back ($out)" || fail "flip back: $out"
+run_job rcF restore-check 360
+check "with the byte back the run is green again (nothing of the damaged copy is left over)" "$(jq1 "$S/rcF.log" '[.result,.reason]')" '["ok","none"]'
+h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=src --set sets.keycloak.source.clusterName=src --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade back to the first source"; exit 1; }
 
 step "4. planted control: a wrong serverName has no backup to restore from: failed before anything is created, no ok line, nothing left"
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=no-such-server --set sets.keycloak.readyTimeoutSeconds=150 --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade (wrong serverName)"; }

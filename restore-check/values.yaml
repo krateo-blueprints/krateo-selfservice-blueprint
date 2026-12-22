@@ -128,6 +128,10 @@ sets:
         limits: {memory: 1Gi}
     # How long the copy may take to become Ready, restore and WAL replay included. The run fails (reason=timeout) after it.
     readyTimeoutSeconds: 2700
+    # One time budget for the whole integrity check of the restored copy (a complete read with pg_dump of every database, then
+    # pg_amcheck), after the copy is Ready. Running out of it is reason `check_timeout`. The throwaway Cluster has no deadline of its own;
+    # the job's activeDeadlineSeconds must hold readyTimeoutSeconds + this + the rest.
+    integrityTimeoutSeconds: 1800
     # The success-line Alert fires after this many consecutive daily windows without one (at most 60). 8 days for a weekly test.
     alertAfterDays: 8
     # Read-only checks on the copy: each is a single SELECT returning one number. A result below `min` fails the run (a copy that
