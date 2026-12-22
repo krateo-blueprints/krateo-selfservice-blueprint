@@ -123,3 +123,20 @@ tests:
       childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy"
     asserts:
       - failedTemplate: {errorPattern: 'childKrateo\.ssoFederation\.keystoneImage .* must carry a digest'}
+  - it: audit records are not passed by default (the release values stay as they were)
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'auditNotifications'}
+  - it: audit records on in the profile, with federation 0.4.0, are passed under openstack
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.chart.version: 0.4.0
+      childKrateo.ssoFederation.openstack.auditNotifications: true
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'openstack:\n(  .*\n)*  auditNotifications:\n    enabled: true\n'}
+  - it: audit records on with a federation chart below 0.4.0 are refused, naming the key and the version
+    template: templates/vcluster.yaml
+    profile:
+      childKrateo.ssoFederation.openstack.auditNotifications: true
+    asserts:
+      - failedTemplate: {errorPattern: 'ssoFederation\.openstack\.auditNotifications is set but childKrateo\.ssoFederation\.chart\.version 0\.3\.0 is below 0\.4\.0'}

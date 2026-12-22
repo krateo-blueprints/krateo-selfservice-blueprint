@@ -694,6 +694,10 @@
                   "type": "boolean",
                   "description": "Migration only, off by default. Set for the upgrade that moves existing federated children whose Openstack object an older federation job created (no krateo.io/created-by label), then remove it: the job labels that object and changes nothing else. An assertion by the operator that the object came from the federation chart; an object carrying another creator's label is never adopted. Operator-only: a tenant cannot set it, because it switches off the ownership check."
                 },
+                "auditNotifications": {
+                  "type": "boolean",
+                  "description": "Off by default. True makes Keystone write its audit records (sign-in with outcome, role grants) to its log: passed to child-sso-federation's openstack.auditNotifications.enabled in both identity provider modes, only when true, and refused below child-sso-federation 0.4.0. The records carry the browser's address, which is personal data. The Openstack object is created once and never re-patched: true applies to children created from now on; an existing child's object is edited or created anew."
+                },
                 "caBundleRef": {
                   "type": "object",
                   "additionalProperties": false,

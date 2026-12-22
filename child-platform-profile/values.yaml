@@ -707,7 +707,7 @@ childKrateo:
       # childKrateo.openstackSso; the render refuses an older chart for a tenant that uses it). It also pins the keystone operator
       # KOG 0.5.0 and the neutron operator KOG 0.4.1 (both need authBridge.osInterface, which the federation chart already passes),
       # so a tenant with its own Keycloak gets those two operator versions with it.
-      version: "0.3.0"
+      version: "0.4.0"
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     # Empty: the image the pinned child-sso-federation chart names is used (one source; it is the image that chart was proven with).
@@ -722,8 +722,14 @@ childKrateo:
     # ConfigMap), name, key} of a ConfigMap or Secret in the Openstack object's namespace in the child that holds the CA certificate (PEM)
     # under `key`. Passed to the federation release's openstack.caBundleRef only when set (name and key both required); the bundle is
     # never read or copied here, and it must exist in the child. Empty: the system trust store. Operator-only.
+    # Keystone's audit records in its log (child-sso-federation >= 0.4.0; a lower pin is refused): passed to the federation release as
+    # openstack.auditNotifications.enabled, in both identity provider modes, only when true. Operator-only. The records carry the browser's
+    # address (personal data): decide who may read and keep Keystone's log first. The Openstack object is created once and never
+    # re-patched, so true applies to children created from now on; for a child that exists, edit its Openstack object (add the
+    # audit block of the federation chart's README, "Audit records", under componentValues.keystone.conf) or create the object anew.
     openstack:
       adoptExisting: false
+      auditNotifications: false
       caBundleRef: {}
     # The identity chart, installed as its OWN init-helm entry AFTER child-sso-federation.
     # It cannot ship inside that release: its KeycloakUser CRD is produced by

@@ -799,6 +799,19 @@ openstack:
 {{-   if $osf.adoptExisting -}}
 {{-     $ssoValues = printf "%s  adoptExisting: true\n" $ssoValues -}}
 {{-   end -}}
+{{/*  auditNotifications (child-sso-federation >= 0.4.0), platform-owned: Keystone's audit records in its log (openstack.auditNotifications.enabled
+      of the federation chart). Passed only when true, so a platform that leaves it off keeps byte-identical release values. An older federation
+      chart ignores the key, and the records would silently not appear, so it is refused. The Openstack object is created once and never re-patched:
+      this applies to children created from now on. */}}
+{{-   if not (kindIs "bool" ($osf.auditNotifications | default false)) -}}
+{{-     fail "childKrateo.ssoFederation.openstack.auditNotifications must be a boolean" -}}
+{{-   end -}}
+{{-   if $osf.auditNotifications -}}
+{{-     if semverCompare "<0.4.0" $ck.ssoFederation.chart.version -}}
+{{-       fail (printf "childKrateo.ssoFederation.openstack.auditNotifications is set but childKrateo.ssoFederation.chart.version %s is below 0.4.0, the first child-sso-federation that takes it (openstack.auditNotifications.enabled); an older release would ignore it and no audit record would appear" $ck.ssoFederation.chart.version) -}}
+{{-     end -}}
+{{-     $ssoValues = printf "%s  auditNotifications:\n    enabled: true\n" $ssoValues -}}
+{{-   end -}}
 {{/*  caBundleRef (child-sso-federation >= 0.1.27): a private CA for the identity provider, by name; the profile sets it, passed only when set.
       The federation chart puts it at keystone's oidc.caBundleRef and, with back-channel logout on, Horizon's ca_bundle_ref. An older
       federation chart ignores the key and the CA would silently not apply, so it is refused here. */}}
@@ -1080,6 +1093,16 @@ openstack:
 {{-   $osf := $ck.ssoFederation.openstack | default dict -}}
 {{-   with $osf.caBundleRef -}}
 {{-     $osValues = printf "%s  caBundleRef:\n    kind: %s\n    name: %s\n    key: %s\n" $osValues (.kind | default "ConfigMap" | quote) (.name | quote) (.key | quote) -}}
+{{-   end -}}
+{{/*  auditNotifications: as above (platform-owned, child-sso-federation >= 0.4.0, passed only when true). */}}
+{{-   if not (kindIs "bool" ($osf.auditNotifications | default false)) -}}
+{{-     fail "childKrateo.ssoFederation.openstack.auditNotifications must be a boolean" -}}
+{{-   end -}}
+{{-   if $osf.auditNotifications -}}
+{{-     if semverCompare "<0.4.0" $ck.ssoFederation.chart.version -}}
+{{-       fail (printf "childKrateo.ssoFederation.openstack.auditNotifications is set but childKrateo.ssoFederation.chart.version %s is below 0.4.0, the first child-sso-federation that takes it (openstack.auditNotifications.enabled); an older release would ignore it and no audit record would appear" $ck.ssoFederation.chart.version) -}}
+{{-     end -}}
+{{-     $osValues = printf "%s  auditNotifications:\n    enabled: true\n" $osValues -}}
 {{-   end -}}
 {{-   $osEso := $ck.operators.eso -}}
 {{-   $osEntries = list
