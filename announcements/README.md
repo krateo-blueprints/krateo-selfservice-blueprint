@@ -207,7 +207,7 @@ action whose `target` is built from the row, here `DELETE` on `announcements/${n
   the page's widgets and RESTActions **by name**. Nobody else holds it: no tenant, not `system:authenticated`, and `system:*` and `*`
   are refused at render. The sidebar lists only the page roots a person may `list`, so a tenant has no menu entry and a deep link meets
   the portal's denied state. The writes are the admin ClusterRole's, unchanged.
-- **Needs** frontend and frontend-crds 1.8.214 or later (the rest-action `target`), recorded in `Chart.yaml`.
+- **Needs** frontend and frontend-crds 1.8.218 or later (the rest-action `target` needs 1.8.214; the Form `optionLabels` is in the published CRDs from 1.8.218), recorded in `Chart.yaml`.
 
 Not proven on a cluster with the real portal by this repository's tests: how the widgets render and that snowplow takes the POST
 namespace from `metadata.namespace` (the same assumption `form.alert-create` already relies on). The kind test proves the RBAC; the
