@@ -104,6 +104,7 @@ tests:
           value:
             clickhouse.com/role: clickhouse-server
             vcluster.loft.sh/managed-by: dev
+            vcluster.loft.sh/namespace: krateo-system
       - equal:
           path: spec.ports
           value:
@@ -219,6 +220,7 @@ tests:
             matchLabels:
               clickhouse.com/role: clickhouse-server
               vcluster.loft.sh/managed-by: dev
+              vcluster.loft.sh/namespace: krateo-system
       - equal: {path: spec.policyTypes, value: [Ingress]}
       - equal:
           path: spec.ingress

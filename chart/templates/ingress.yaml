@@ -48,6 +48,8 @@ Original note: under vcluster the host-side pod
 {{- $issuer := required "childKrateo.ingress.clusterIssuer is required when ingress.domain is set" $.Values.childKrateo.ingress.clusterIssuer -}}
 {{- $gwClass := $.Values.childKrateo.ingress.gatewayClassName -}}
 {{- $ns := $.Release.Namespace -}}
+{{- /* The namespace the platform runs in inside the child: the installer's components and the OpenStack sign-in stack all land in it. */ -}}
+{{- $childNs := required "childKrateo.namespace is required when childKrateo.ingress.domain is set" $.Values.childKrateo.namespace -}}
 {{- $base := include "selfservice-krateo.portalHost" $ -}}
 {{- $wild := printf "*.%s" $base -}}
 {{- $certSecret := printf "%s-ingress-tls" $tenant -}}
@@ -116,26 +118,30 @@ spec:
 {{- /* The SSO hosts exist only when the child runs the federation (ssoFederation.enabled);
        otherwise they would be routes to nothing. */}}
 {{- $sso := list
-      (dict "name" "keycloak" "host" (printf "keycloak.%s" $base) "selKey" "app.kubernetes.io/instance" "appName" "keycloak" "port" 8080 "target" 8080)
-      (dict "name" "keystone" "host" (printf "keystone.%s" $base) "appName" "keystone" "selComponent" "api" "port" 5000 "target" 5000 "xfp" true)
-      (dict "name" "horizon"  "host" (printf "horizon.%s" $base)  "appName" "horizon" "selComponent" "server" "port" 80   "target" 80 "xfp" true)
-      (dict "name" "sso-bridge" "host" (printf "sso-bridge.%s" $base) "appName" "openstack-sso-bridge" "port" 80 "target" 8080 "xfp" true)
-      (dict "name" "skyline"  "host" (printf "skyline.%s" $base)  "appName" "skyline"  "port" 9999 "target" 9999 "xfp" true) }}
+      (dict "name" "keycloak" "host" (printf "keycloak.%s" $base) "selKey" "app.kubernetes.io/instance" "appName" "keycloak" "port" 8080 "target" 8080 "ns" $childNs)
+      (dict "name" "keystone" "host" (printf "keystone.%s" $base) "appName" "keystone" "selComponent" "api" "port" 5000 "target" 5000 "xfp" true "ns" $childNs)
+      (dict "name" "horizon"  "host" (printf "horizon.%s" $base)  "appName" "horizon" "selComponent" "server" "port" 80   "target" 80 "xfp" true "ns" $childNs)
+      (dict "name" "sso-bridge" "host" (printf "sso-bridge.%s" $base) "appName" "openstack-sso-bridge" "port" 80 "target" 8080 "xfp" true "ns" $childNs)
+      (dict "name" "skyline"  "host" (printf "skyline.%s" $base)  "appName" "skyline"  "port" 9999 "target" 9999 "xfp" true "ns" $childNs) }}
 {{- $authn := include "selfservice-krateo.childAuthn" $ | fromJson -}}
 {{- $components := list
-      (dict "name" "frontend" "host" $base                     "appName" "frontend"        "port" 80   "target" "http")
-      (dict "name" "authn"    "host" (printf "authn.%s" $base)  "appName" $authn.name "port" (int $authn.port) "target" "http")
-      (dict "name" "snowplow" "host" (printf "snowplow.%s" $base) "appName" "snowplow"      "port" 8081 "target" "http")
-      (dict "name" "sse"      "host" (printf "sse.%s" $base)    "appName" "krateo-sse-proxy" "port" 8080 "target" 8080) }}
+      (dict "name" "frontend" "host" $base                     "appName" "frontend"        "port" 80   "target" "http" "ns" $childNs)
+      (dict "name" "authn"    "host" (printf "authn.%s" $base)  "appName" $authn.name "port" (int $authn.port) "target" "http" "ns" $childNs)
+      (dict "name" "snowplow" "host" (printf "snowplow.%s" $base) "appName" "snowplow"      "port" 8081 "target" "http" "ns" $childNs)
+      (dict "name" "sse"      "host" (printf "sse.%s" $base)    "appName" "krateo-sse-proxy" "port" 8080 "target" 8080 "ns" $childNs) }}
 {{- /* The child's own agent gateway (features.agentGateway, on with the agent fleet): its proxy pods carry the
        standard Gateway API label gateway.networking.k8s.io/gateway-name=<gateway name> (krateo-agent-gateway),
        and the A2A listener is on 8080. The Autopilot rail posts here (frontend AUTOPILOT_API_BASE_URL). */}}
-{{- if (($.Values.childKrateo.agents | default dict).enabled) }}{{ $components = append $components (dict "name" "agent" "host" (printf "agent.%s" $base) "selKey" "gateway.networking.k8s.io/gateway-name" "appName" "krateo-agent-gateway" "port" 8080 "target" 8080) }}{{ end }}
+{{- if (($.Values.childKrateo.agents | default dict).enabled) }}{{ $components = append $components (dict "name" "agent" "host" (printf "agent.%s" $base) "selKey" "gateway.networking.k8s.io/gateway-name" "appName" "krateo-agent-gateway" "port" 8080 "target" 8080 "ns" $childNs) }}{{ end }}
 {{- /* OpenStack sign-in through the platform's Keycloak (childKrateo.openstackSso): only Keystone and Horizon are routed. The child runs no
        Keycloak, SSO bridge or Skyline for it, whatever ssoFederation.enabled says. */}}
 {{- if include "selfservice-krateo.openstackSso" $ }}{{ $components = concat $components (list (index $sso 1) (index $sso 2)) }}
 {{- else if $.Values.childKrateo.ssoFederation.enabled }}{{ $components = concat $components $sso }}{{ end }}
+{{- /* Every alias Service also selects on vcluster.loft.sh/namespace, the namespace the pod has in the child. The syncer writes it on
+       every host pod after the tenant's own labels, so a pod in any other namespace of the child cannot carry the component's labels
+       and become one of its endpoints. A component without a namespace stops the render. */}}
 {{- range $c := $components }}
+{{- if not $c.ns }}{{ fail (printf "ingress component %q has no namespace: every alias Service must select the pods of the platform's own namespace in the child" $c.name) }}{{ end }}
 ---
 apiVersion: v1
 kind: Service
@@ -151,6 +157,7 @@ spec:
     app.kubernetes.io/component: {{ . }}
 {{- end }}
     vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" $ }}
+    vcluster.loft.sh/namespace: {{ $c.ns | quote }}
   ports:
     - name: http
       port: {{ $c.port }}
@@ -211,6 +218,7 @@ spec:
   selector:
     app.kubernetes.io/name: krateo-voice-ui
     vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" $ }}
+    vcluster.loft.sh/namespace: {{ $childNs | quote }}
   ports:
     - name: http
       port: 8080

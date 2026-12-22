@@ -327,7 +327,7 @@ tests:
         documentIndex: 12
       - equal: {path: metadata.name, value: acme-voice}
         documentIndex: 12
-      - equal: {path: spec.selector, value: {app.kubernetes.io/name: krateo-voice-ui, vcluster.loft.sh/managed-by: acme}}
+      - equal: {path: spec.selector, value: {app.kubernetes.io/name: krateo-voice-ui, vcluster.loft.sh/managed-by: acme, vcluster.loft.sh/namespace: krateo-system}}
         documentIndex: 12
       - equal: {path: spec.ports, value: [{name: http, port: 8080, targetPort: 8080}]}
         documentIndex: 12
