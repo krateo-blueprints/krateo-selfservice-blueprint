@@ -92,3 +92,17 @@ tests:
     asserts:
       - failedTemplate: {}
 
+
+  - it: rejects a level without a group
+    set:
+      gatedActions:
+        levels:
+          "urn:example:x": {acr: x}
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown field under gatedActions
+    set:
+      gatedActions.mode: Audit
+    asserts:
+      - failedTemplate: {}
