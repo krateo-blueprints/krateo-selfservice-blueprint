@@ -206,13 +206,17 @@ GONE under vcluster's syncer.
 {{-       fail (printf "childKrateo.installer.version %s is below 0.3.800: with agents and parent SSO on, the child installer must declare agentgateway-policies.toolWriters.groups, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." $ck.installer.version) -}}
 {{-     end -}}
 {{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
-{{/* With readers listed (platform key parent-sso-readers) the child's gateway admits only the tenant's members to the agents, the
-     session trace and the proxied MCP hop. The chart's default for each is "any request with a token this gateway validated", and a
-     reader holds such a token. Replaces the chart's endpointRules (agents ["*"], every agent under the prefix); sessionTrace and
-     mcpTraffic subjects are narrowed to the member group. Without readers nothing is added, so the values are what they were. The
-     speech routes (stt, tts) and the realtime relay carry no subject rule of their own and are off by default. */}}
+{{/* Readers (platform key parent-sso-readers) and agents on: REFUSED. The child's agent gateway admits "any request with a token this gateway
+     validated" to its agents, session trace, MCP servers and A2A endpoints by default, and a reader holds such a token. The gateway's
+     value that closes all of them to the member group in one place, authorization.defaultSubjects, is not in a published
+     agentgateway-policies yet, so the render says so instead of leaving the gap: with readers listed for this tenant, turn the
+     child's agents off (childKrateo.agents.enabled), or wait for the gateway version named in selfservice-krateo.floors. Once that
+     version is named here and the child installer pins it, this block sets defaultSubjects to the member group, always. */}}
 {{-     if $parentSSO.readerClaimGroups -}}
-{{-       $modelRouteYaml = printf "%s\n    endpointRules:\n    - agents: [\"*\"]\n      subjects:\n        groups: %s\n    sessionTrace:\n      subjects:\n        groups: %s\n    mcpTraffic:\n      subjects:\n        groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) ($parentSSO.claimGroups | toJson) ($parentSSO.claimGroups | toJson) -}}
+{{-       $floors := include "selfservice-krateo.floors" . | fromYaml -}}
+{{-       if or (not $floors.gatewayInstaller) (semverCompare (printf "<%s" $floors.gatewayInstaller) $ck.installer.version) -}}
+{{-         fail (printf "krateo-system/selfservice-platform parent-sso-readers lists a reader for this tenant, and childKrateo.agents.enabled is true: a reader's token would be admitted to the child's agents, MCP servers and sessions, because agentgateway-policies has no authorization.defaultSubjects in any published version yet (it is not in 0.8.30). Turn the child's agents off for this tenant, or wait for the gateway version that carries authorization.defaultSubjects and an installer tag that pins it (floors.gatewayInstaller, now %q).") $floors.gatewayInstaller -}}
+{{-       end -}}
 {{-     end -}}
 {{-   end -}}
 {{-   with $ck.ingress.domain -}}
@@ -1210,6 +1214,16 @@ adminTokenSecret:
      the default path are unchanged. */}}
 {{- if $parentSSO -}}
 {{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" $parentSSO.claimGroups "adminGroups" $parentSSO.claimGroups -}}
+{{/* onlyAllowedGroups, ALWAYS (authn 0.83.0 and authn-crds 0.83.0, both pinned by the child installer from selfservice-krateo.floors.authnInstaller): the child's
+     sign-in issues only the groups it admits. Without it a person who is in the parent Keycloak's platform group `admins` carries that
+     group into the child, where it is cluster-admin: a reader, a member, anyone. An older child installer would drop the field
+     silently (its CRD does not declare it), so an older pin refuses the render. The first guard is for a floor that has not been
+     named yet: the chart test fails while it is empty. */}}
+{{-   $floors := include "selfservice-krateo.floors" . | fromYaml -}}
+{{-   if and $floors.authnInstaller (semverCompare (printf "<%s" $floors.authnInstaller) $ck.installer.version) -}}
+{{-     fail (printf "childKrateo.installer.version %s is below %s, the first child installer that pins authn and authn-crds 0.83.0: with parent SSO on, the child's OIDCConfig must set onlyAllowedGroups, or the child's authn issues every group the parent Keycloak sends (the platform group `admins` among them, which is cluster-admin in the child) and an older CRD drops the field without a word. Raise childKrateo.installer.version to %s or later." $ck.installer.version $floors.authnInstaller $floors.authnInstaller) -}}
+{{-   end -}}
+{{-   $_ := set $ssoValues "onlyAllowedGroups" true -}}
 {{/* Readers of the tenant's own portal (platform key parent-sso-readers): admitted to sign in, and granted read only. Never an admin. */}}
 {{-   if $parentSSO.readerClaimGroups -}}
 {{-     $_ := set $ssoValues "allowedGroups" (concat $parentSSO.claimGroups $parentSSO.readerClaimGroups) -}}

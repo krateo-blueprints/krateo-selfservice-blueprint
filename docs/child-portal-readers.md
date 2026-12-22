@@ -118,3 +118,27 @@ With the OIDCConfig's `onlyAllowedGroups` on (authn 0.83.0 and later, always set
 - The member group and the reader group are in `allowedGroups`; every grant above that names them keeps working, and the customer's own administrator can do exactly what they could before.
 - The platform's admin groups are **not** in `allowedGroups`: a platform administrator who signs in at a customer's portal no longer arrives with `admins`, so the entries that name `admins` do nothing for an OIDC sign-in. That is the intent: a person of the platform does not get into a customer's platform by their platform group. The way in for a platform administrator who supports a customer is the break-glass account (a basic-auth user, not an OIDC sign-in, so unaffected).
 - A group that is not in `allowedGroups` can be written into a share or a binding and will never match anyone: `krateo-access-groups` lists the groups that can.
+
+## Rollout order (what goes first, what restarts)
+
+`<AUTHN_INSTALLER_TAG>` is the first installer tag that pins authn AND authn-crds 0.83.0 together; `<PROVIDER_VERSION>` and `<IDENTITY_LIFECYCLE_VERSION>` are the first
+versions that carry `GroupMembership.spec.expectedUserId`. Both are filled in when they exist; the chart names them in `selfservice-krateo.floors`
+(`authnInstaller`; the provider floors join it with the id check) and refuses a render below them.
+
+Platform side, once, in this order (each step is a roll of its own and is checked before the next):
+
+1. **The child installer.** Raise `childKrateo.installer.version` in the ChildPlatformProfile to `<AUTHN_INSTALLER_TAG>` (the platform's own installer needs nothing: the platform's
+   portal never sets `onlyAllowedGroups`). This alone changes no tenant: the version is only read at the next render of a tenant.
+2. **The provider and identity-lifecycle** at `<PROVIDER_VERSION>` / `<IDENTITY_LIFECYCLE_VERSION>` (their CRDs first: an older CRD drops `expectedUserId` without a word; read
+   `kubectl get crd groupmemberships.identity.krateo.io -o json | jq '.spec.versions[].schema.openAPIV3Schema.properties.spec.properties | has("expectedUserId")'` back before going on).
+3. **selfservice 0.2.171** (this change). Rolling it makes every tenant with parent SSO re-render: its `parent-sso` release gets `onlyAllowedGroups: true`, and the tenant's
+   control plane restarts once for about a minute (the same restart as any selfservice upgrade of a tenant). A tenant whose child installer is still older than
+   `<AUTHN_INSTALLER_TAG>` is NOT changed: its render is refused and the SelfserviceKrateo says why. Do one tenant first and watch it come back.
+4. **A tenant's readers, one tenant at a time** (acme first): the account exists in the realm; its id is read as described above; the entry
+   `<owner>.<instance>=<username>:<id>` is added to `parent-sso-readers` in `krateo-system/selfservice-platform`; the tenant's control plane restarts once more. The tenant must not have
+   agents on (see above).
+5. **Check as the account**, in the tenant's own portal: it signs in; `whoami` names the reader group and not `admins`; the pages of the reader list load; a page that is not on
+   the list answers 403.
+
+In the tenant (acme): nothing to do on its side. Its Installer values change in step 3 (the child's authn is the pin of `<AUTHN_INSTALLER_TAG>`: it restarts once, which signs
+everybody out) and in step 4 (the reader group is admitted).

@@ -10,6 +10,12 @@ clientID: ""
 redirectURI: ""
 # Only members of these groups may sign in (authn 403 GroupNotAllowed otherwise).
 allowedGroups: []
+# OIDCConfig spec.onlyAllowedGroups (authn 0.83.0 and later): the sign-in issues ONLY the person's groups that are in allowedGroups
+# (compared exactly), and no others. Without it the identity carries every group the parent Keycloak sent, and a person who is
+# also in a platform group such as `admins` would be cluster-admin in this child, because the child's own `admins` group is. true
+# is the default and selfservice-krateo always sets it. With it on, every adminGroups and readerGroups entry must be in
+# allowedGroups, or that group is never issued and its rights would silently vanish: the render refuses it.
+onlyAllowedGroups: true
 # Members of these groups are admins of this child (ClusterRoleBinding to cluster-admin, inside the
 # child vcluster only). The exact group strings the parent ID token carries. Empty => no binding.
 adminGroups: []

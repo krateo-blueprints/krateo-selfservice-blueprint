@@ -1,0 +1,39 @@
+name: reader-no-admin-kind
+
+# A reader of a tenant's own portal who is also in the platform group admins is not an administrator of the child (hack/kind-reader-no-admin.sh): with the chart's OIDCConfig (spec.onlyAllowedGroups) the certificate authn issues carries no admins group; the planted control, the OIDCConfig as it was, IS cluster-admin.
+on:
+  pull_request:
+    paths:
+      - "child-parent-sso/**"
+      - "hack/kind-reader-no-admin.sh"
+      - ".github/workflows/reader-no-admin-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reader:
+    name: reader is not admin
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Stamp the CHART_VERSION placeholder
+        run: find . -name Chart.yaml -not -path './.git/*' -exec sed -i "s/CHART_VERSION/0.0.0-ci/g" {} +
+
+      - name: A reader who is also in admins is not an administrator of the child
+        run: bash hack/kind-reader-no-admin.sh

@@ -110,6 +110,7 @@ tests:
             - child:acme.dev:reader
             clientID: child-acme.dev
             issuer: https://keycloak.cmp.example.test/realms/krateo
+            onlyAllowedGroups: true
             readerGroups:
             - child:acme.dev:reader
             redirectURI: https://dev.cmp.example.test/auth?kind=oidc

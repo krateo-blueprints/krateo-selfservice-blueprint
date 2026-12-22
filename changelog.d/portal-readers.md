@@ -13,8 +13,24 @@
   plane once, for about a minute** (its Installer values and its `parent-sso` release change; etcd and data are untouched); do it for one tenant first and
   check that it comes back before listing more.
 
-  With readers listed, the child's agent gateway admits only the tenant's member group to the agents (`endpointRules`), the session trace and the
-  proxied MCP hop, instead of any request carrying a valid token. Without readers nothing is added.
+  **Readers and agents do not go together yet.** A tenant that has readers listed AND the child's agents on is refused at render, with a message
+  naming the missing gateway value: the child's agent gateway admits "any request with a token it validated" to its agents, MCP servers and sessions, and
+  a reader holds such a token. The gateway's `authorization.defaultSubjects` closes all of them to the member group in one place, but no published
+  agentgateway-policies has it yet. Until the chart names the first installer tag that pins it (`selfservice-krateo.floors.gatewayInstaller`), a tenant with
+  readers keeps its child's agents off.
 
   The child also gets a ConfigMap `krateo-access-groups` naming the groups a person can be given there (ids `member` and `reader`, fixed for ever), built from
   the same values as the OIDCConfig's `allowedGroups`.
+
+### Security
+- **A person's platform group no longer travels into a customer's child.** The child's OIDCConfig now always sets `spec.onlyAllowedGroups` (authn and authn-crds 0.83.0 and
+  later): the certificate authn issues carries only the groups the OIDCConfig admits (the tenant's member group and, when readers are listed, the reader group), and no
+  others. Until now it carried EVERY group of the parent token, so a person who is also in the platform group `admins` was cluster-admin of the child they signed in to,
+  because the child's own `admins` group is bound to cluster-admin; for a reader this was an escalation from read to administrator. `child-parent-sso` refuses a render in
+  which an `adminGroups` or `readerGroups` entry is not in `allowedGroups` (it would never be issued). The chart refuses a child installer older than the first
+  one that pins authn 0.83.0 (`selfservice-krateo.floors.authnInstaller`), because an older CRD drops the field without a word.
+  `hack/kind-reader-no-admin.sh` (CI job `reader-no-admin-kind`) proves it with real sign-ins of made-up people through authn 0.83.0: the reader's certificate has no `admins`
+  and no cluster-admin, and the same reader under the OIDCConfig as it was IS cluster-admin (the planted control).
+
+  **Who loses what.** A platform administrator who signs in to a customer's portal with their platform group no longer arrives with it (see docs/child-portal-readers.md,
+  "Which groups carry rights in a child"). The way in for supporting a customer is the break-glass account, which is not an OIDC sign-in.

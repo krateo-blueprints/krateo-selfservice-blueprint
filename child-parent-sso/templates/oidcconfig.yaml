@@ -11,6 +11,16 @@ one. allowedGroups is required: without it every user of the parent realm could 
 {{- if not $groups -}}
 {{-   fail "allowedGroups is required: without it every user of the parent realm could sign in" -}}
 {{- end -}}
+{{- /* onlyAllowedGroups: the token's other groups are not issued, so a group that carries a right here (admin, reader) must be one that
+       is admitted, or its members would sign in without it. Compared exactly, as authn does: list both spellings of a group
+       (bare and with the leading slash) when the realm may send either. */ -}}
+{{- if .Values.onlyAllowedGroups -}}
+{{-   range (concat (.Values.adminGroups | default list) (.Values.readerGroups | default list)) -}}
+{{-     if not (has . $groups) -}}
+{{-       fail (printf "group %q carries a right in this child (adminGroups or readerGroups) but is not in allowedGroups: with onlyAllowedGroups on, authn would not issue it, and its members would sign in without that right" .) -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
 apiVersion: oidc.authn.krateo.io/v1alpha1
 kind: OIDCConfig
 metadata:
@@ -29,6 +39,8 @@ spec:
     {{- range $groups }}
     - {{ . | quote }}
     {{- end }}
+  {{- /* Always written, true or false, never omitted: an omitted key keeps the old value when this is applied over an existing object. */}}
+  onlyAllowedGroups: {{ .Values.onlyAllowedGroups | default false }}
   {{- /* The sign-in button's text. authn's CRD requires all four graphics fields once graphics is
          set, so icon and the colours are present and empty: the frontend keeps its own look. */}}
   graphics:

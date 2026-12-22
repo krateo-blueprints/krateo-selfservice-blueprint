@@ -182,6 +182,7 @@ tests:
             - child:acme.dev:member
             clientID: child-acme.dev
             issuer: https://keycloak.cmp.example.test/realms/krateo
+            onlyAllowedGroups: true
             redirectURI: https://dev.cmp.example.test/auth?kind=oidc
       - notMatchRegex: {path: "spec.experimental.deploy.vcluster.helm[6].values", pattern: '(?i)secret'}
 

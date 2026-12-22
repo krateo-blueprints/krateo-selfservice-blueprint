@@ -28,6 +28,10 @@
       "description": "Members of these groups are admins of this child: a ClusterRoleBinding to cluster-admin inside the child vcluster. The exact group strings the parent ID token carries.",
       "items": {"type": "string", "minLength": 1}
     },
+    "onlyAllowedGroups": {
+      "type": "boolean",
+      "description": "OIDCConfig spec.onlyAllowedGroups (authn 0.83.0 and later): the sign-in issues only the person's groups that are in allowedGroups, compared exactly. With it on, every adminGroups and readerGroups entry must be in allowedGroups."
+    },
     "readerGroups": {
       "type": "array",
       "description": "Members of these groups may sign in and read, nothing else: a ClusterRoleBinding to the chart's own read-only ClusterRole parent-sso-reader inside the child vcluster. They must also be in allowedGroups. The exact group strings the parent ID token carries.",

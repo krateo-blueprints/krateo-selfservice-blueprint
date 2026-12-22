@@ -1197,3 +1197,13 @@ is refused, naming the key. Returns the line "keystoneImage: <ref>\n" for the re
 {{ printf "keystoneImage: %s\n" $v }}
 {{- end -}}
 {{- end -}}
+
+{{/* The first versions of what #319's guards need. ONE place; "" means the version does not exist yet.
+       authnInstaller   the first child installer tag that pins authn AND authn-crds 0.83.0 (spec.onlyAllowedGroups). Tests fail while it is empty:
+                        the chart must not merge without it, and no render refuses by it until it is named.
+       gatewayInstaller the first child installer tag that pins an agentgateway-policies with authorization.defaultSubjects. Empty on purpose
+                        for now: readers together with agents are refused until it is named. */}}
+{{- define "selfservice-krateo.floors" -}}
+authnInstaller: ""
+gatewayInstaller: ""
+{{- end -}}

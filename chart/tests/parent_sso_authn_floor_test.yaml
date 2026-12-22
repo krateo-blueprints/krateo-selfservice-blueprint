@@ -1,4 +1,4 @@
-suite: "readers of a tenant's own portal: the agent gateway admits members only"
+suite: "readers of a tenant's own portal: the child installer must pin authn with onlyAllowedGroups"
 templates:
   - templates/parent-sso.yaml
   - templates/vcluster.yaml
@@ -13,9 +13,7 @@ set:
   childAdmin.password: not-a-credential
   childKrateo.ingress.clusterIssuer: issuer
   childKrateo.ssoFederation.enabled: false
-  childKrateo.agents.enabled: true
-  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
-  childKrateo.agents.clientKey: not-a-key
+  childKrateo.installer.version: "0.0.1"
 profile:
   childKrateo.platformStatus.enabled: false
 kubernetesProvider:
@@ -49,16 +47,9 @@ kubernetesProvider:
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
 tests:
-  - it: endpointRules, sessionTrace and mcpTraffic name the member group, not any signed-in caller
+  - it: parent SSO on at a child installer below the first one that pins authn 0.83.0 - refused (RED while selfservice-krateo.floors.authnInstaller is empty)
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: '\n    endpointRules:\n    - agents: \["\*"\]\n      subjects:\n        groups: \["child:acme\.dev:member"\]\n    sessionTrace:\n      subjects:\n        groups: \["child:acme\.dev:member"\]\n    mcpTraffic:\n      subjects:\n        groups: \["child:acme\.dev:member"\]'
-      - notMatchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: 'anyAuthenticated'
-      - notMatchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: 'endpointRules:[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*reader'
+      - failedTemplate:
+          errorPattern: 'is below .*, the first child installer that pins authn and authn-crds 0\.83\.0'
