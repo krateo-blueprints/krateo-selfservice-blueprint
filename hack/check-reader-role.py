@@ -2,7 +2,7 @@
 """Structural guard for the read-only role of the readers of a tenant's own portal (child-parent-sso, templates/reader-role.yaml).
 
 Reads the rendered ClusterRole(s) as YAML from stdin (helm template child-parent-sso --set readerGroups=... ) and fails when any rule
-reaches a Secret, uses a "*" (apiGroups, resources, resourceNames or verbs), carries a verb other than get, list or watch, or
+reaches a Secret or a workload object (pods, deployments, statefulsets, daemonsets, replicasets, replicationcontrollers, jobs, cronjobs: a clear-text environment value is readable in them), uses a "*" (apiGroups, resources, resourceNames or verbs), carries a verb other than get, list or watch, or
 reaches a resource that exposes secrets or a way around the list (pods/exec, pods/log, pods/proxy, serviceaccounts/token, anything
 under rbac.authorization.k8s.io, and the cluster's own view, edit and admin by reference). Also fails when no ClusterRole was rendered, so an
 empty input cannot pass. `--self-test` plants a violation of each kind and requires the guard to see all of them.
@@ -12,7 +12,7 @@ import sys
 import yaml
 
 ALLOWED_VERBS = {"get", "list", "watch"}
-FORBIDDEN_RESOURCES = {"secrets", "serviceaccounts/token", "pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "pods/log",
+FORBIDDEN_RESOURCES = {"secrets", "pods", "deployments", "statefulsets", "daemonsets", "replicasets", "replicationcontrollers", "jobs", "cronjobs", "serviceaccounts/token", "pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "pods/log",
                        "nodes/proxy", "services/proxy", "tokenreviews", "certificatesigningrequests"}
 FORBIDDEN_GROUPS = {"rbac.authorization.k8s.io"}
 
@@ -38,7 +38,7 @@ def problems(docs):
                 if v not in ALLOWED_VERBS:
                     out.append("%s: verb %s (only get, list and watch)" % (where, v))
             for res in r.get("resources") or []:
-                if res in FORBIDDEN_RESOURCES or res.split("/")[0] == "secrets":
+                if res in FORBIDDEN_RESOURCES or res.split("/")[0] in FORBIDDEN_RESOURCES:
                     out.append("%s: resource %s" % (where, res))
             for g in r.get("apiGroups") or []:
                 if g in FORBIDDEN_GROUPS:
@@ -51,14 +51,14 @@ def problems(docs):
 
 
 def self_test():
-    base = {"kind": "ClusterRole", "metadata": {"name": "t"}, "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}]}
+    base = {"kind": "ClusterRole", "metadata": {"name": "t"}, "rules": [{"apiGroups": [""], "resources": ["namespaces"], "verbs": ["get"]}]}
     assert problems([base]) == [], problems([base])
     import copy
     cases = {
         "secret": ("resources", ["secrets"]), "wildcard resource": ("resources", ["*"]), "wildcard group": ("apiGroups", ["*"]),
         "write verb": ("verbs", ["get", "patch"]), "wildcard verb": ("verbs", ["*"]), "exec": ("resources", ["pods/exec"]),
         "log": ("resources", ["pods/log"]), "rbac": ("apiGroups", ["rbac.authorization.k8s.io"]),
-        "secrets subresource": ("resources", ["secrets/status"]), "wildcard name": ("resourceNames", ["a*"]),
+        "secrets subresource": ("resources", ["secrets/status"]), "pods": ("resources", ["pods"]), "deployments": ("resources", ["deployments"]), "statefulsets": ("resources", ["statefulsets"]), "daemonsets": ("resources", ["daemonsets"]), "replicasets": ("resources", ["replicasets"]), "jobs": ("resources", ["jobs"]), "cronjobs": ("resources", ["cronjobs"]), "deployments status": ("resources", ["deployments/status"]), "wildcard name": ("resourceNames", ["a*"]),
     }
     for name, (field, val) in cases.items():
         d = copy.deepcopy(base); d["rules"][0][field] = val

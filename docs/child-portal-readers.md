@@ -29,7 +29,7 @@ Inside the child (`child-parent-sso`, one release with the OIDCConfig):
 
 - the OIDCConfig admits the reader group (`allowedGroups`: member and reader); `adminGroups` is unchanged, so a reader is never an admin;
 - a ClusterRole `parent-sso-reader` of the chart's own and a ClusterRoleBinding `parent-sso-readers` to it. The role lists its
-  resources one by one with the verbs `get`, `list`, `watch`. There is no `*`, no Secret, no exec, no logs, no proxy, nothing that
+  resources one by one with the verbs `get`, `list`, `watch`. There is no `*`, no Secret, no workload object (pods, deployments and the like: an environment value can hold a password), no exec, no logs, no proxy, nothing that
   writes, and none of the cluster's `view`, `edit` or `admin` (those grow with every CRD; this list does not). The compositions
   themselves (`composition.krateo.io`) are not in it: a composition's spec holds what its tenant typed, which can include a
   password. `hack/check-reader-role.py` fails CI on a Secret, a `*` or any other verb, and `child-parent-sso/tests/reader_role_test.yaml` pins the whole list;
@@ -57,10 +57,10 @@ reader and as an admin, widget by widget, and the RESTActions behind them were c
 
 - **The sidebar** shows exactly eight entries: Dashboard, Compositions, Blueprints, Marketplace, Observability, Incidents, Alerts,
   Audit. An admin sees fifteen.
-- **The same widgets, the same data as an admin:** marketplace, blueprints (the catalog), incidents, alerts, audit page structure, the
-  observability components, resource usage and service-level views, and the detail pages of those. The only widgets the reader is refused
+- **The same widgets, the same data as an admin:** marketplace, blueprints (the catalog), incidents, alerts, the audit page structure, the
+  observability resource-usage and service-level views, and the detail pages of those. The only widgets the reader is refused
   are the write actions (delete, edit, pause, restart, scale, create, the layout save), which render disabled or absent.
-- **Less data than an admin, by design:** everything built from the compositions themselves, as they are not readable:
+- **Less data than an admin, by design:** the observability Components tab and a component's detail page (they read deployments and pods, whose environment values can hold a password) show nothing, and the blueprint detail page loses its controller replica count; and also everything built from the compositions themselves, as they are not readable:
   the compositions list and its counts, the dashboard tiles that summarise compositions, the observability reconciliation view, and the
   "create from blueprint" lists (they need the right to create). The audit records are what the reader's own scope reaches.
 - **Refused (403 at the page):** settings, reviews, builders, agents, clusters, resources, search, blueprint onboarding, the
@@ -69,6 +69,8 @@ reader and as an admin, widget by widget, and the RESTActions behind them were c
   and `sign`, over 36 resources, at cluster scope and in `krateo-system`): none allowed. Secrets: get, list and watch denied cluster-wide and
   in `krateo-system`. Pod exec, logs and port-forward denied. The reads allowed at cluster scope are exactly the role's list, every one
   of them granted by `parent-sso-readers` and nothing else; the reader's own certificate gives the same answers.
+
+A reader's page loads therefore measure faster than a person's would (the compositions list, the composition tiles and the observability components are empty), which matters for a monitoring account that measures page speed.
 
 Making the compositions readable is a separate decision: their kinds are created per blueprint, so a fixed list cannot name them,
 and a composition's spec holds what the tenant typed.
