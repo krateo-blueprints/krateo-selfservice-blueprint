@@ -1,0 +1,75 @@
+# The Keystone image has ONE source: the child-sso-federation chart the profile pins. The profile's keystoneImage is empty and nothing is
+# passed to the federation release; a replacement is passed only with a digest, and refused without one, naming the key. Own mode
+# here; the external mode is in openstack_sso_on_test.yaml. Fixtures use neutral names.
+suite: child SSO federation keystone image
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The tenant owner, as tenant-onboarding annotates the composition's namespace.
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: by default no keystoneImage is passed, so the federation chart's own image is used
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'keystoneImage'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'hosts:\n(  .*\n)+tenantUser:'}
+  - it: a replacement with a digest is passed, as the line before tenantUser
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'keystoneImage: ghcr\.io/krateo-blueprints/keystone-oidc:2025\.1-ubuntu_jammy@sha256:0{64}\ntenantUser:'}
+  - it: a replacement without a digest is refused, naming the key
+    profile:
+      childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy"
+    asserts:
+      - failedTemplate: {errorPattern: 'childKrateo\.ssoFederation\.keystoneImage .* must carry a digest'}
+  - it: with federation off a bad replacement is not looked at
+    set:
+      childKrateo.ssoFederation.enabled: false
+    profile:
+      childKrateo.ssoFederation.keystoneImage: "no-digest"
+    asserts:
+      - notFailedTemplate: {}

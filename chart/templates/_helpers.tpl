@@ -1097,3 +1097,19 @@ It lists every CRD of the cluster (each with its whole schema): call it once per
 {{- end -}}
 {{- if $declares -}}true{{- end -}}
 {{- end -}}
+
+{{/*
+The Keystone image of the federation release: ONE source, the child-sso-federation chart the profile pins, which names the image
+(mod_auth_openidc included) it was proven with. childKrateo.ssoFederation.keystoneImage is empty by default and then nothing is
+passed (this helper returns ""). Set it only to replace that image on purpose, and then with a digest: a value without @sha256:<64 hex>
+is refused, naming the key. Returns the line "keystoneImage: <ref>\n" for the release values, or nothing. Both modes.
+*/}}
+{{- define "selfservice-krateo.keystoneImageLine" -}}
+{{- $v := (.Values.childKrateo.ssoFederation.keystoneImage | default "") | toString | trim -}}
+{{- if $v -}}
+{{-   if not (regexMatch "^[A-Za-z0-9./_:-]+@sha256:[0-9a-f]{64}$" $v) -}}
+{{-     fail (printf "childKrateo.ssoFederation.keystoneImage %q must carry a digest (name@sha256:<64 hex>): empty means the image the pinned child-sso-federation chart names, and a replacement must be pinned exactly" $v) -}}
+{{-   end -}}
+{{ printf "keystoneImage: %s\n" $v }}
+{{- end -}}
+{{- end -}}
