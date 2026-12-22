@@ -192,6 +192,11 @@ renders the Vcluster as before:
                                 memory: 832Mi
                               limits:
                                 memory: 1344Mi
+                    otel:
+                      enabled: true
+                      auditLogs: true
+                      # false on purpose: the chart default is true, and tracing marks every composition's objects, one new Helm revision each
+                      tracing: false
                   componentValues:
                     # Child mode (see the components entry above). The installer's schema prunes an undeclared
                     # key silently, so the keys here must all be declared there.
@@ -234,6 +239,7 @@ renders the Vcluster as before:
                           memory: 8Gi
                       env:
                         OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                        OTEL_LOGS_ENABLED: "true"
                     authn:
                       otel:
                         endpoint: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
@@ -247,6 +253,7 @@ renders the Vcluster as before:
                         env:
                           OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
                           OTEL_TRACING_ENABLED: "true"
+                          OTEL_LOGS_ENABLED: "true"
                     # No componentValues.portal.tenant: the installer's schema closes portal
                     # (additionalProperties: false) and has no tenant key, so passing it fails the
                     # child's helm install outright ("additional properties 'tenant' not allowed").

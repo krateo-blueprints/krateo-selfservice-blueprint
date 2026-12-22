@@ -53,6 +53,7 @@ tests:
   - it: (planted control) an empty endpoint writes neither key
     profile:
       childKrateo.otlpEndpoint: ""
+      childKrateo.auditRecords: false
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - notMatchRegex:

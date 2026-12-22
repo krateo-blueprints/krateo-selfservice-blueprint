@@ -70,6 +70,7 @@ spec:
       registryPull:
         repo: oci://ghcr.io/krateo-agentiko/charts
         username: krateo
+    auditRecords: true
     authBasic:
       chart: krateo-auth-basic
       kind: KrateoAuthBasic
