@@ -27,6 +27,11 @@
 #      carries krateo.io/composition-id = the composition's uid, and a real Ready condition.
 #   4. Transitions through snowplow /call and through the composition's status.health: no pods, then all Ready,
 #      then one NotReady, then Ready again, with ready:true only when all three are Ready.
+#   5. The CRD core-provider generates for the fixture lists all ten status fields of the component entry file
+#      (selfservice-status/component-entry), each with the type or schema type the file gives; a copy of the file with a
+#      schema or a type removed must be reported.
+#   6. In the ready phase the composition's status carries every one of the ten fields with the value the fixture implies
+#      (the route's hostname and annotations, the labelled pods, a child-access state ConfigMap); none goes unchecked.
 #
 # Needs kind, kubectl, helm, docker, jq, yq (mikefarah v4), curl and openssl on PATH.
 # Env: KIND_NODE_IMAGE (default mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5, pinned by digest).
@@ -127,7 +132,7 @@ K get crd vclusters.composition.krateo.io -o jsonpath='{.spec.versions[*].name}{
 log "selfservice-status (the chart under test)"
 cp -R "$here" "$work/selfservice-status"; rm -rf "$work/selfservice-status/hack"
 sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/selfservice-status/Chart.yaml"
-H install selfservice-status "$work/selfservice-status" -n "$ns"
+H install selfservice-status "$work/selfservice-status" -n "$ns" --set childAccess.enabled=true
 
 # ---------------------------------------------------------------------------------------------------------------
 log "fixture composition chart and its in-cluster chart repository"
@@ -183,7 +188,12 @@ spec:
             selector: {matchLabels: {app.kubernetes.io/name: {{ \$n }}}}
             template:
               metadata:
-                labels: {app.kubernetes.io/name: {{ \$n }}}
+                # krateo.io/composition-*: what a blueprint's pods carry in the child, so status.runningImagesByComposition has a row
+                labels:
+                  app.kubernetes.io/name: {{ \$n }}
+                  krateo.io/composition-id: "00000000-0000-0000-0000-0000000000aa"
+                  krateo.io/composition-kind: Web
+                  krateo.io/composition-group: composition.krateo.io
               spec:
                 containers:
                   - name: c
@@ -205,6 +215,11 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     krateo.io/portal-route: "true"
+  annotations:
+    krateo.io/plan: trial
+    krateo.io/trial-expires-at: "2099-01-01T00:00:00Z"
+    krateo.io/assistant: "Off"
+    krateo.io/assistant-reason: "switched off in the tenant's own settings"
 spec:
   hostnames: ["{{ .Values.instanceName }}.example.test"]
   rules:
@@ -262,6 +277,36 @@ crd_kind="$(K get crd -o json | jq -r '.items[] | select(.spec.group == "composi
 [ -n "$crd_kind" ] || fail "no ChildReadinessFixture CRD generated"
 
 # ---------------------------------------------------------------------------------------------------------------
+log "5. the generated CRD lists the ten status fields of the component entry file with the file's types"
+# For each entry: the type is the entry's `type`, else its schema's type; an object schema's property names and an array schema's item
+# type must match too. Printed one line per mismatch; nothing printed means the CRD is what the file says.
+entry_vs_crd() { # <entry.json> <status.properties of the CRD, json>
+  jq -nr --slurpfile e "$1" --argjson c "$2" '
+    $e[0].statusDataTemplate[] as $f
+    | ($f.type // $f.schema.type // "none") as $want
+    | ($c[$f.forPath].type // "absent") as $got
+    | (if $want != $got then "\($f.forPath): the entry says \($want), the CRD has \($got)" else empty end),
+      (if ($f.schema.properties // null) != null and (($f.schema.properties | keys) != (($c[$f.forPath].properties // {}) | keys))
+       then "\($f.forPath): the schema properties differ from the CRD" else empty end),
+      (if ($f.schema.type // "") == "array" and ($f.schema.items.type // "x") != ($c[$f.forPath].items.type // "x")
+       then "\($f.forPath): the array item type differs from the CRD" else empty end)'
+}
+crd_props="$(K get crd "$crd_kind.composition.krateo.io" -o json | jq -c '[.spec.versions[] | select(.served)] | first | .schema.openAPIV3Schema.properties.status.properties')"
+echo "$crd_props" | jq -c 'to_entries | map({(.key): .value.type}) | add'
+check "5. the CRD has every one of the ten fields, typed as the entry file says" "$(entry_vs_crd "$work/entry.json" "$crd_props")" ""
+check "5. the ten forPaths of the file are all in the CRD's status" \
+  "$(jq -nr --slurpfile e "$work/entry.json" --argjson c "$crd_props" '[$e[0].statusDataTemplate[].forPath | select($c[.] == null)] | length')" 0
+jq '(.statusDataTemplate[] | select(.forPath == "health")) |= del(.schema)' "$work/entry.json" > "$work/entry-planted-schema.json"
+check "5. planted control: the entry file with the schema of health removed is reported" \
+  "$(entry_vs_crd "$work/entry-planted-schema.json" "$crd_props" | grep -c '^health: ')" 1
+jq '(.statusDataTemplate[] | select(.forPath == "runningImagesByComposition")) |= del(.schema)' "$work/entry.json" > "$work/entry-planted-schema2.json"
+check "5. planted control: ... and the one of runningImagesByComposition" \
+  "$(entry_vs_crd "$work/entry-planted-schema2.json" "$crd_props" | grep -c '^runningImagesByComposition: ')" 1
+jq '(.statusDataTemplate[] | select(.forPath == "plan")) |= del(.type)' "$work/entry.json" > "$work/entry-planted-type.json"
+check "5. planted control: ... and a scalar entry without its type" \
+  "$(entry_vs_crd "$work/entry-planted-type.json" "$crd_props" | grep -c '^plan: ')" 1
+
+# ---------------------------------------------------------------------------------------------------------------
 log "a caller for snowplow: an authn ServiceAccount mapping in the composition's own group (no hand-written RBAC)"
 group="$(K -n "$ns" get serviceaccounts.serviceaccount.authn.krateo.io -o json \
   | jq -r '[.items[] | .spec.groups[]? | select(test("krateo:cdc:.*childreadinessfixture"))] | first // empty')"
@@ -293,7 +338,7 @@ sp() { if [ -n "$(find "$jwtfile" -mmin +15)" ]; then login; fi; curl -sS -H "Au
 
 # ---------------------------------------------------------------------------------------------------------------
 log "1. snowplow gojq == jq 1.7 on the unit-test fixtures"
-helm template selfservice-status "$work/selfservice-status" -n "$ns" > "$work/rendered.yaml"
+helm template selfservice-status "$work/selfservice-status" -n "$ns" --set childAccess.enabled=true > "$work/rendered.yaml"
 stage_filter() { yq ".spec.api[] | select(.name == \"$1\") | .filter" "$work/rendered.yaml"; }
 vcluster_filter="$(stage_filter vcluster)"; pods_filter="$(stage_filter childPods)"
 [ -n "$vcluster_filter" ] && [ -n "$pods_filter" ] || fail "stage filters did not render"
@@ -357,6 +402,17 @@ spec: {instanceName: ci-child}
 EOF
 vc=ci-child
 uid="$(K -n "$tenant" get "$crd_kind.composition.krateo.io" ci -o jsonpath='{.metadata.uid}')"
+# The child-access state the selfservice-krateo chart would render next to the Vcluster: no secret, only the Secret's name and when the
+# credential was installed. The childAccess stage reads it by label and the composition id.
+K apply -f - <<EOF >/dev/null
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ci-child-access-state
+  namespace: $tenant
+  labels: {krateo.io/child-access: "true", krateo.io/composition-id: "$uid"}
+data: {version: v1, identity: showback-reader, secretName: ci-child-access, secretKey: kubeconfig, observedAt: "2026-12-22T00:00:00Z"}
+EOF
 extras="$(jq -nc --arg ns "$tenant" --arg id "$uid" '{compositionNamespace: $ns, compositionId: $id}')"
 api_call() { sp -fsG --data-urlencode 'apiVersion=templates.krateo.io/v1' --data-urlencode 'resource=restactions' \
   --data-urlencode 'name=selfservice-status' --data-urlencode "namespace=$ns" --data-urlencode "extras=$extras" http://127.0.0.1:18081/call; }
@@ -421,6 +477,32 @@ child | jq -c .
 health_clear() { [ "$(comp | jq -c '.status.health // {}')" = '{}' ] && ready_cond | grep -q '^True/'; }
 poll "4c. composition status.health is {} and the composition is Ready=True" 600 health_clear
 ready_cond
+
+# ---------------------------------------------------------------------------------------------------------------
+log "6. all ten status fields of the component entry file, in the ready phase"
+ten_filled() { comp | jq -e '.status | (.url // "") != "" and (.plan // "") != "" and (.expiresAt // "") != "" and (.assistant // "") != "" and (.assistantReason // "") != ""
+  and ((.runningImages // []) | length) > 0 and ((.runningImagesByComposition // []) | length) > 0 and (.childPlatform | type) == "object" and (.childAccess | type) == "object"' >/dev/null; }
+poll "6. the composition's status carries url, plan, expiresAt, assistant, assistantReason, runningImages, runningImagesByComposition, childPlatform and childAccess" 600 ten_filled
+# keys sorted: the API server does not keep the order a controller wrote
+st() { comp | jq -cS ".status | $1"; }
+echo "status of the ten fields:"
+for f in url plan expiresAt assistant assistantReason health runningImages runningImagesByComposition childPlatform childAccess; do echo "  status.$f = $(st ".$f")"; done
+check "6. status.url is the route's hostname"                 "$(st .url)" '"https://ci-child.example.test"'
+check "6. status.plan is the route's krateo.io/plan"          "$(st .plan)" '"trial"'
+check "6. status.expiresAt is the route's trial-expires-at"   "$(st .expiresAt)" '"2099-01-01T00:00:00Z"'
+check "6. status.assistant is the route's krateo.io/assistant" "$(st .assistant)" '"Off"'
+check "6. status.assistantReason is the route's reason"       "$(st .assistantReason)" "\"switched off in the tenant's own settings\""
+check "6. status.health is {} (or absent) while ready"        "$(st '(.health // {}) | . == {}')" true
+check "6. status.runningImages are image digests of the live pods" \
+  "$(st '(.runningImages | length > 0) and (.runningImages | all(test("sha256:[a-f0-9]{64}$")))')" true
+check "6. status.runningImagesByComposition is the labelled pods' composition, with its kind, group, namespace and an image" \
+  "$(st '.runningImagesByComposition | map({compositionId, group, kind, namespace, images: (.images | length)})')" \
+  '[{"compositionId":"00000000-0000-0000-0000-0000000000aa","group":"composition.krateo.io","images":1,"kind":"Web","namespace":"default"}]'
+check "6. status.childPlatform counts the live pods: at least the three, all Ready, none not Ready" \
+  "$(st '.childPlatform | (.total >= 3) and (.ready == .total) and (.notReady == 0) and ((.notReadyPods // []) | length == 0)')" true
+check "6. status.childAccess is the state ConfigMap, without a secret" \
+  "$(st .childAccess)" '{"identity":"showback-reader","observedAt":"2026-12-22T00:00:00Z","secretRef":{"key":"kubeconfig","name":"ci-child-access"},"version":"v1"}'
+check "6. planted control: a wrong expectation is refused (status.plan is not standard)" "$(st '.plan == "standard"')" false
 
 mk_unready "$(pod_of snowplow)"
 one_down() { live_equal && child_is '.ready == false and .components.snowplow == "NotReady" and .components.frontend == "Ready" and .components.authn == "Ready" and .message == "child portal not ready: snowplow is not Ready"'; }
