@@ -3,8 +3,8 @@
   that may sign in at ONE tenant's own portal and only read there; the tenant cannot give itself one, as there is no composition value. For a listed tenant the chart renders
   a Keycloak group `child:<owner>.<instance>:reader` with one membership per account, admits the group in the child's OIDCConfig, grants it
   the read of the portal shell and of exactly the dashboard, compositions, marketplace, blueprints, observability, incidents, alerts and audit pages, and binds it
-  to a ClusterRole of the chart's own inside the child: get, list and watch on a fixed list of resources, no `*`, no Secret, no exec or logs, no writing verb, no
-  `view`, `edit` or `admin`, and not the compositions themselves. `hack/check-reader-role.py` fails CI on a Secret, a `*` or any other verb.
+  to a ClusterRole of the chart's own inside the child: get, list and watch on a fixed list of resources, no `*`, no Secret, no pods or other workload objects (so the observability Components tab is empty for a reader), no exec or logs, no writing verb, no
+  `view`, `edit` or `admin`, and not the compositions themselves. `hack/check-reader-role.py` fails CI on a Secret, a workload object, a `*` or any other verb.
   An account only in the reader group is refused by the platform's own portal (`GroupNotAllowed`), as intended. The account is created in the realm, not here
   (docs/child-portal-readers.md).
 
