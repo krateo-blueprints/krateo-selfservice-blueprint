@@ -68,9 +68,19 @@ spec:
     - name: oldPhaseAt
       expression: >-
         oldObject != null && has(oldObject.metadata) ? oldObject.metadata.?annotations[?"krateo.io/sandbox-phase-at"].orValue("") : ""
+{{- if include "blueprint-sandbox.typedOn" . }}
+    # The hash of the chart's own sandbox-values.yaml, reported by the runner on its own pod (the only party that opened the chart). A
+    # lowercase sha256 or the word absent; never read by the verdict, only recorded next to it.
+    - name: newChartHash
+      expression: >-
+        object.metadata.?annotations[?"krateo.io/sandbox-values-chart-sha256"].orValue("")
+    - name: oldChartHash
+      expression: >-
+        oldObject != null && has(oldObject.metadata) ? oldObject.metadata.?annotations[?"krateo.io/sandbox-values-chart-sha256"].orValue("") : ""
+{{- end }}
     - name: runnerAnnotations
       expression: >-
-        ["krateo.io/sandbox-reason", "krateo.io/sandbox-phase", "krateo.io/sandbox-phase-at"]
+        ["krateo.io/sandbox-reason", "krateo.io/sandbox-phase", "krateo.io/sandbox-phase-at"{{ if include "blueprint-sandbox.typedOn" . }}, "krateo.io/sandbox-values-chart-sha256"{{ end }}]
 {{- if eq .Values.runner.mode "real" }}
     # The real runner's service account is per run: sandbox-runner-<runId>, the run id being the one the pod is labelled with.
     - name: runId
@@ -98,7 +108,7 @@ spec:
         && request.userInfo.?extra[?"authentication.kubernetes.io/pod-name"].orValue([]) == [object.metadata.name]
 {{- end }}
   validations:
-    - expression: "(variables.newReason == variables.oldReason && variables.newPhase == variables.oldPhase && variables.newPhaseAt == variables.oldPhaseAt) || variables.ownPod"
+    - expression: "(variables.newReason == variables.oldReason && variables.newPhase == variables.oldPhase && variables.newPhaseAt == variables.oldPhaseAt{{ if include "blueprint-sandbox.typedOn" . }} && variables.newChartHash == variables.oldChartHash{{ end }}) || variables.ownPod"
       message: "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
 {{- if eq .Values.runner.mode "real" }}
     # Real mode: the run's account holds pods get and patch on every pod of this namespace (a Role cannot name a pod whose
@@ -121,3 +131,8 @@ spec:
         variables.newPhase in ["", "installing", "testing"]
         && (variables.newPhaseAt == "" || variables.newPhaseAt.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
       message: "blueprint-sandbox: the phase is installing or testing, and its time is UTC (RFC 3339)."
+{{- if include "blueprint-sandbox.typedOn" . }}
+    - expression: >-
+        variables.newChartHash == "" || variables.newChartHash == "absent" || variables.newChartHash.matches("^[0-9a-f]{64}$")
+      message: "blueprint-sandbox: the hash of the chart's values file is a sha256 or absent."
+{{- end }}

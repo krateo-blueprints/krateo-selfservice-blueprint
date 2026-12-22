@@ -55,3 +55,9 @@ backgroundController:
 # Turn off when the platform grants these itself.
 approverRbac:
   enabled: true
+
+# The test values typed in the portal (blueprint-sandbox chart, valuesGuard): with it ON the record policy also holds the approval rule that
+# counts a pass only for the values it was tested with, and the rollout ConfigMap keys the platform alone writes. OFF by default. The approvers'
+# `create` right for the typed values is NOT here: the blueprint-sandbox chart renders it next to its guard, only while that guard is installed.
+valuesGuard:
+  enabled: false

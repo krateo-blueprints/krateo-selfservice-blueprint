@@ -178,3 +178,19 @@ func TestPinShapes(t *testing.T) {
 		t.Errorf("collector over https: %v", err)
 	}
 }
+
+// The typed values arrive byte for byte in TYPED_VALUES_DOC (a downward-API fieldRef: Kubernetes expands nothing in it), and only when the
+// run is stamped TYPED_VALUES=v1; without the stamp the runner reads nothing, whatever the environment holds.
+func TestTypedValuesDocIsTakenAsItIsAndOnlyWhenStamped(t *testing.T) {
+	nasty := "a: \"q\\\"uote\" # c\nb: '{{ .Values.x }} $(HOME) ${HOME} $$(x) %s \\n'\nc: |\n  multi\n  line\n\nd: \u00e9\u4e2d\n"
+	env := goodEnv()
+	env["TYPED_VALUES"], env["TYPED_VALUES_DOC"] = "v1", nasty
+	c, err := load(env)
+	if err != nil || !c.TypedValues || c.TypedValuesDoc != nasty {
+		t.Fatalf("err %v typed %v doc %q", err, c.TypedValues, c.TypedValuesDoc)
+	}
+	env["TYPED_VALUES"] = ""
+	if c, err = load(env); err != nil || c.TypedValues || c.TypedValuesDoc != "" {
+		t.Fatalf("an unstamped run reads nothing: err %v typed %v doc %q", err, c.TypedValues, c.TypedValuesDoc)
+	}
+}

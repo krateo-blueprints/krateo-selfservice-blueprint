@@ -32,6 +32,7 @@ spec:
         - {name: Phase, type: string, jsonPath: .status.phase}
         - {name: ApprovedBy, type: string, jsonPath: .status.approvedBy}
         - {name: Expires, type: string, jsonPath: .status.expiresAt}
+        - {name: ReadsSecrets, type: boolean, jsonPath: .status.scopeReadsSecrets}
       schema:
         openAPIV3Schema:
           type: object
@@ -92,6 +93,12 @@ spec:
                   description: When the binding is removed. Set by the controller on activation.
                 revokedBy:
                   type: string
+                reason:
+                  type: string
+                  description: Why the grant did not start or ended at once, written by the controller (ScopeReadsSecrets, ScopeChanged); empty otherwise.
+                scopeReadsSecrets:
+                  type: boolean
+                  description: The grant's scope declares readsSecrets, that is it can read Secrets directly or indirectly.
                 deniedBy:
                   type: string
 {{- include "break-glass.validate" . -}}

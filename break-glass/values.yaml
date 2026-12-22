@@ -27,8 +27,9 @@ defaultDuration: 1h
 scopes:
   - name: cluster-admin
     clusterRole: cluster-admin
+    readsSecrets: true   # this scope can read Secrets, directly or indirectly: cluster-admin can do everything
   - name: view
-    clusterRole: view
+    clusterRole: krateo-break-glass-view   # the chart's own fixed read-only role (templates/view-clusterrole.yaml), NOT the cluster's aggregated `view`
 
 # The namespace the gateway's credential Secrets (pam-<grant>, type kubernetes.io/tls) live in. Only the two ServiceAccounts below
 # hold anything on Secrets there, and the controller may delete.

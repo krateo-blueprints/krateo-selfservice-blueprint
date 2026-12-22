@@ -116,6 +116,107 @@ The portal creates the request under the admin's own identity, so the chart gran
   Only names `run-*` are policed, and nothing reads another name; the platform's own ConfigMaps there
   (`sandbox-runner-stub`, `sandbox-stub-verdict`) cannot be replaced, because replacing needs `update`.
 
+## Test values typed in the portal (`valuesGuard`)
+
+OFF by default (`valuesGuard.enabled: false`): nothing below renders, no policy, no create right, no marker. When on, a rollout approver
+can type the values a blueprint is tested with in the portal, instead of only the chart's own `sandbox-values.yaml`.
+
+**The object.** One ConfigMap per blueprint, `blueprint-sandbox-values-<blueprint>` in `recordNamespace`, with ONE data key `values.yaml`
+of at most 4800 bytes (under the 4882-byte limit of CEL's `yaml.parse`). Approvers already hold `get` and `patch` on every ConfigMap of
+that namespace; the guard is what limits what they write there.
+
+**Two policies** (`templates/values-guard.yaml`), both on CREATE and UPDATE only. They never match DELETE: a refused delete would hang the
+namespace controller and the garbage collector, and an object an administrator deletes simply counts as no typed values.
+
+* `krateo-sandbox-values-stamp` (MutatingPolicy) sets, from the platform and never from the writer: `krateo.io/values-set-by` (the
+  authenticated username), `krateo.io/values-set-at` (RFC 3339) and `krateo.io/values-sha256` (the sha256, lowercase hex, of the exact bytes
+  of `data["values.yaml"]`; of the empty bytes when cleared). Clearing is a PATCH with an empty document: accepted, stamped, no typed values.
+* `krateo-sandbox-values` (ValidatingPolicy, `failurePolicy: Fail`) refuses, the first that applies winning. The message is
+  `blueprint-sandbox-values[<code>]: <blueprint>: <sentence>`; a value never appears in it, a credential is named by its key path.
+
+| code | refused when |
+|---|---|
+| `step-up` | the writer is not in `valuesGuard.stepUpGroup` (the installer maps acr gold to it). The message is the installer's marker: `krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write; Changing the values a blueprint is tested with` |
+| `not-approver` | the writer is not in `approverGroups` |
+| `name` | the name is not `blueprint-sandbox-values-<blueprint>`, `<blueprint>` a DNS-1123 name of at most 50 characters |
+| `no-record` | the record `blueprint-record-<blueprint>` does not exist |
+| `shape` | data is not exactly the key `values.yaml`, or there is `binaryData`, or a `krateo.io/` label, or a `krateo.io/` annotation other than the three stamps |
+| `oversize` | more than 4800 BYTES (counted in bytes, before anything is parsed; a document of multi-byte characters can be under 4800 characters and over 4800 bytes) |
+| `not-plain-yaml` | outside quotes, the document has a YAML anchor, alias, tag or complex key (a `&`, `*`, `!` or `?` that starts a token), a `#` that is not after white space, a string that starts inside a word (`x' : *a '`), or a quote that never closes. Refused BEFORE the parse, because the parser's error text for them quotes the document (an unknown anchor's name, an invalid map key), and no message may carry a typed value. Only what is outside quotes is tested: inside `"..."` or `'...'` those characters mean nothing, so a cron schedule `"*/5 * * * *"`, `"R & D"`, `"*.example.com"` and `"!important"` are accepted, and so is the JSON the portal writes (any JSON document passes unless it is not valid JSON) |
+| `not-a-map` | the document parses and is not a map. Empty or comments only is allowed (no typed values) |
+| `too-deep` | nested more than 16 levels (refused, never skipped) |
+| `stamp-forged` | a stamp is not what the platform sets |
+| `create-name` | an approver CREATES any ConfigMap in the namespace other than `blueprint-sandbox-values-<blueprint>`, except a record `blueprint-record-<name>`, which the record guard alone judges. An administrator who is an approver is held to the same rule. Needs no step-up |
+
+**No message carries a typed value.** The guard's own messages name the blueprint and a key path, never a value; the one text that is not ours, the evaluator's, is measured to quote the document only for the constructs `not-plain-yaml` refuses (every other parse error carries a line number and no content), and `hack/kyverno_cases.py` fails any case whose document holds the marker `UNIQMARK` if it comes back in the output. The runner redacts every typed value (raw lines and parsed strings of four characters or more) from its log and from the error it logs: a schema `pattern` error and a YAML error do quote them, and a test (`typed_redact_test.go`) holds a control that proves it.
+
+A document that does not parse has no code: CEL cannot catch a parse error, so `yaml.parse` fails the evaluation and, with
+`failurePolicy: Fail`, the write is refused with the evaluator's error text (`error converting YAML to JSON: ...`). Everything before it in
+the table is evaluated first, so a writer who is not allowed gets the right code whatever the document.
+
+**The credential check (`credential`).** It walks the parsed document's string leaves (list items are `[n]`, shallow levels first, keys in
+sorted order) and refuses the first one for which, in this order: (1) the value has the SHAPE of a credential, under any key: PEM armor
+(`-----BEGIN `), a JWT, an AWS access key id (`AKIA` or `ASIA` + 16), a Google API key (`AIza` + 35), `sk-` + 20 or more, `npm_`, `xox[abprs]-`, a `ghp_`, `gho_`, `ghs_`,
+`github_pat_` or `glpat-` token, `Bearer` or `Basic` followed by 8 or more characters, a Slack webhook (`hooks.slack.com/services/`), a URL with a password
+(`://user:pass@`, the user may be empty: `redis://:pass@host`), or a value holding `password=` or `pwd=` followed by something, in any case (a connection string); (2) it is skipped, never refused: empty, `true`/`false`, an integer, a duration, an `http(s)://` URL
+without userinfo, a value that is entirely `${...}` or entirely `{{ ... }}` (the sandbox templates nothing, so this is inert text; rule 1 still
+applies to it); (3) by the leaf key (for a leaf named `value`, `data`, `content`, `string`, `plaintext`, `text` or `stringData`, its parent key):
+(a) ending in `apiKey`, `privateKey` or `accessKey` (any case, `_` or `-` allowed): refused unless the value is NAME-SHAPED; (b) ending in a
+reference part (`name`, `ref`, `key`, `keyRef`, `file`, `path`, `namespace`, `url`, `uri`, `endpoint`, `audience`, `interval`, `ttl`, `claim`, `id`,
+`profile`, `scope`, `algorithm`, `kind`, `type`, `class`, `enabled`, `lifetime`, `expiry`, ...): refused only when the key also holds a strong or weak
+word below and the value is not NAME-SHAPED; so `passwordSecret.name`, `secretKey`, `credentialsSecretName`, `passwordKey: password` and `tokenId: my-token` pass,
+while `passwordKey: <a mixed-case run>` and `passwordKey: /etc/x` are refused. One exception: a key whose LAST part is `file` or `path` may hold an absolute path of ordinary characters (`^/[A-Za-z0-9._/-]+$`), so `passwordFile: /etc/x` and `tokenPath: /var/run/secrets/db.token` pass and `passwordFile: ../x` does not; (c) a STRONG word, containing `password`, `passwd`, `passphrase` or `pwd`, or `pass` as a
+whole key or as its last part (`pass`, `smtpPass`, `smtp_pass`; not `bypass` or `compass`): refused whatever the value; (d) containing `secret`, `token` or `credential`: refused unless the value is NAME-SHAPED (so `existingSecret: db-creds` passes and
+a mixed-case run of 16 letters and digits under `clientSecret` is refused). NAME-SHAPED is lowercase letters and digits separated by `-` or `.`, starting with a letter, at
+most 63 characters, not 16 or more hex digits, not 32 or more characters without a separator. The message names the dotted key path only:
+`blueprint-sandbox-values[credential]: <blueprint>: <path> looks like a credential; use the name of a Secret or a stand-in value.`
+
+Known misses, by design (this is a guard against pasting, not a guarantee): a short low-entropy value under a weak word (`token: example`,
+`clientSecret: hunter2`) is name-shaped and passes; a credential under a key with none of these words passes; a secret split over keys passes.
+YAML 1.1 scalars such as `y`, `n`, `yes`, `on` are booleans here, as in Helm, and a boolean is never a credential.
+
+**A run with typed values** (needs `valuesGuard.enabled`, `runner.typedValues` and `runner.mode: real`; with any of them off nothing below renders, and
+the stub never reads typed values, so a stub run never claims any).
+
+* The run policy reads `blueprint-sandbox-values-<blueprint>` ONCE (`resource.Get`, which answers null for a missing object) and computes `sha256`
+  of the exact bytes of `values.yaml`, or the literal `none` when there is no object or its document is EMPTY (a document of comments only is not
+  empty: it is hashed, which at worst costs one more test). The hash comes from the bytes the Job carries: not from the object's own stamp and not
+  from the runner. It is stamped on the run namespace as `krateo.io/typed-values-sha256`, protected like the digest and fixed once set
+  (`krateo-sandbox-namespace`: not even the platform changes or removes it), and the namespace guard already refuses everyone else.
+* Unless it is `none`, the policy puts the same bytes in the annotation `krateo.io/sandbox-typed-values` of the runner Job's POD TEMPLATE, and the
+  container gets them as `TYPED_VALUES_DOC` through the downward API (a `fieldRef` on that annotation, never a literal `value`: Kubernetes expands
+  `$(NAME)` in a literal env value and in args, and expands nothing in a `fieldRef`, so the bytes reach the runner as they are). The Job gets
+  `TYPED_VALUES=v1` only when there are bytes. The copy is therefore FIXED WITH THE JOB (a runner cannot change the annotation: the reason guard
+  lets it change only its own reason, phase and chart-hash annotations), nothing is written to a ConfigMap, and typed values written while a test
+  runs do not reach it. The runner reads them once, at the start; a stamped run with no bytes is `typed-missing` (a failure, never a silent pass).
+  The bytes are at most 4800 and are no secret (the credential check refuses what looks like one), so an annotation is the right size and place.
+* The background controller reads the values object with a Role in the record namespace that allows `get` on ConfigMaps there and nothing else
+  (`krateo-sandbox-read-typed-values`); no ConfigMap right is added cluster-wide and none is a write right. The namespace belongs to
+  `blueprint-rollout`: the Role is rendered when it exists (a `lookup`) or `valuesGuard.rolloutRules` is `assumed`, so a sandbox chart installed
+  first renders no Role, a run then cannot read the values and fails, and the next upgrade adds the Role.
+* The write-back adds two keys to the rollout ConfigMap, on every result, a failure included, so the latest run decides:
+  `<blueprint>.tested-values-typed` (the namespace stamp, or `none`) and `<blueprint>.tested-values-chart` (the hash of the chart's own
+  `sandbox-values.yaml`, which only the runner can know because it opened the chart: the runner reports it on its own pod as
+  `krateo.io/sandbox-values-chart-sha256`, a sha256 or `absent`; anything else is `absent`). The chart hash is recorded, never a gate: it is
+  derivable from the digest. The reason guard lets the run's own account set that annotation on its own pod, in the same way as the reason, and
+  checks its shape. `blueprint-rollout` lets only the platform write both keys (its rule 4).
+* Old runner image with new charts: the release that builds the runner sets `runner.typedValues`, and the image tag is this chart's version, so they
+  move together (`tests/typed_values_test.yaml`).
+
+**The approvers' create right.** RBAC cannot restrict a name on `create`, so the guard is the only limit on which ConfigMap an approver may create in `recordNamespace`. The Role `blueprint-sandbox-approver-create` (`create` on `configmaps`, one RoleBinding per group in `approverGroups`) is therefore rendered by THIS chart, only with `valuesGuard.enabled` and only while the guard policy `krateo-sandbox-values` and the record namespace are in the cluster (a `lookup` at install or upgrade time; `valuesGuard.rolloutRules: assumed` skips the lookups for a rendering applied by another tool). On a first install the guard is not yet in the cluster, so the right appears with the next upgrade. `blueprint-rollout` renders no create right, so installing the two charts in either order never opens a create right without the guard. Switching off removes the right with the guard, in the same upgrade.
+
+**The capability marker.** With everything above on (guard, `runner.typedValues`, the real runner, the create right rendered) AND the cluster showing that `blueprint-rollout` is in force (a `lookup` at install or upgrade time finds its `krateo-blueprint-record` policy with rule 18b and its `krateo-blueprint-rollout` policy with the platform-only keys; `valuesGuard.rolloutRules: assumed` skips the lookup) the chart also renders the ConfigMap
+`blueprint-sandbox-capabilities` in the sandbox namespace, key `sandboxValues`, value `v1`; the page offers the typed values only when it reads
+that. A missing ConfigMap, a missing key or another value means "offer nothing" (an old platform). Approver groups can read ConfigMaps in that
+namespace already, and an approver can create ConfigMaps there but never replace or delete one. A sandbox chart installed before the rollout chart has no marker, and the next upgrade adds it, so the unsafe order is
+harmless; so is switching off in either order. `hack/check-values-guard-switch.sh` checks in CI that the create right, the guard and the marker switch together
+(with `rolloutRules: assumed`); the lookups themselves are proven by `hack/kind-typed.sh` step 6.
+
+**Tests.** `tests/values_guard_test.yaml` (off renders nothing, enabled without a group fails the render, operations are CREATE and UPDATE
+only); `tests/kyverno/values-cases.json` and `tests/kyverno/credential-cases.json` (68 cases, every decision of the rule, the false refusals the measurement found, a path 4 levels deep inside lists; the credential-shaped strings are assembled by the harness, so no file holds one) through `hack/kyverno-test.sh` (4800 bytes pass, 4801 and a multi-byte document refused, depth 16 pass and
+17 refused, every code above, clearing, the three stamps and a forged stamp overwritten); `hack/kyverno-values-controls.sh` plants one defect per
+line of the policy in the rendered file and requires the cases to fail on it.
+
 ## The request: refusals
 
 Everything but `blueprint` is derived from the record by policy, never supplied by the requester. A refusal carries
@@ -788,6 +889,16 @@ sets it, see [Runner](#runner).
   subresource, a second address, a hostname-only ingress, a type change, a delete, a deletion of the
   NetworkPolicy, a change of values, the run gate, and a planted control (policy deleted, address absent). It proves the object,
   not the traffic: kind's default CNI enforces no NetworkPolicy. CI job `blueprint-sandbox-egress-kind`.
+* `blueprint-sandbox/hack/kind-typed.sh`: the typed test values, live (written, NOT YET RUN: it is not part of CI until it has been run once).
+  Kyverno 3.9.2, `blueprint-rollout` and this chart from the tree, both with `valuesGuard.enabled`, this chart in real mode with no runner image
+  pulled (nothing in it needs a verdict). It proves what the Kyverno CLI cannot, with the real `hash.sha256` and `yaml.parse` of the admission
+  controller: the 4800-byte boundary, a document that does not parse (the evaluator's own text, no code of ours), the step-up refusal, the names an
+  approver may create under the real RBAC, the overwrite of a forged stamp, the generated copy and the run namespace's stamp and that it cannot be
+  changed, the reason guard letting the run's own account report the chart hash on its own pod and nothing else, the platform-only keys, rule 18b
+  (the platform's identity writes the tested key a verdict would write; an approval after a values change is refused, after the matching pass
+  accepted) and the marker (present, undeletable by an approver, gone when the feature is switched off). What it does NOT cover: the runner
+  reading the copy (`typed-missing`, `typed-schema`; covered by the runner's own Go tests and by `kind-l3.sh` once that gains a typed run) and the
+  write-back of the two keys from a real verdict (proved by the CLI cases of `typed-cases.json`, not live).
 * `blueprint-sandbox/hack/kind-l3.sh`: the REAL runner, live.
   Step 14 is the Helm-repository pin shape: an nginx pod serves three repositories over HTTPS on 443 (a certificate signed by a throwaway CA
   generated in the run), `rpass` (a good chart: `Passed (install-only)`, the archive digest verified), `rtamper` (the served `.tgz` altered after

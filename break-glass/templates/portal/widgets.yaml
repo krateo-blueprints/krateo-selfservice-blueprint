@@ -118,6 +118,7 @@ spec:
       - {valueKey: phase, title: Phase, minWidth: 110}
       - {valueKey: approvedBy, title: Approved by, minWidth: 140}
       - {valueKey: expiresAt, title: Expires at, minWidth: 170}
+      - {valueKey: readsSecrets, title: Reads Secrets, minWidth: 130}
       - {valueKey: access, title: Access, minWidth: 220}
     rowActionsDisplay: buttons
     {{- /* canDecide / canRevoke are cells with no column: the row draws the action only where the cell is "true". */}}
@@ -186,6 +187,7 @@ spec:
           {valueKey:"phase",kind:"tag",stringValue:.phase,color:({Requested:"orange",Approved:"blue",Active:"green",Expired:"gray",Revoked:"red",Denied:"red"}[.phase] // "gray")},
           {valueKey:"approvedBy",kind:"jsonSchemaType",type:"string",stringValue:(if .approvedBy == "" then "-" else .approvedBy end)},
           {valueKey:"expiresAt",kind:"jsonSchemaType",type:"string",stringValue:(if .expiresAt == "" then "-" else .expiresAt end)},
+          {valueKey:"readsSecrets",kind:"tag",stringValue:(if .readsSecrets then "Can read Secrets" else "No" end),color:(if .readsSecrets then "red" else "gray" end)},
           {valueKey:"access",kind:"jsonSchemaType",type:"string",stringValue:(if .access == "" then "-" else .access end)},
           {valueKey:"canDecide",kind:"jsonSchemaType",type:"string",stringValue:(if $u != "" and .phase == "Requested" and .requester != $u then "true" else "false" end)},
           {valueKey:"canRevoke",kind:"jsonSchemaType",type:"string",stringValue:(if $u != "" and (.phase == "Approved" or .phase == "Active") then "true" else "false" end)} ] ] }

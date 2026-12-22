@@ -131,6 +131,9 @@ jobs:
       - name: Every chart renders from its default values
         run: bash hack/check-default-render.sh
 
+      - name: The approvers' create right and the typed-values guard are switched together (hack/check-values-guard-switch.sh)
+        run: bash hack/check-values-guard-switch.sh
+
   # A credential must never sit in a CR spec, a values file or a ConfigMap: every published chart is rendered and every object that is not a
   # Secret is scanned for credential-shaped values, including inside the YAML text a Vcluster CR carries (hack/check-rendered-credentials.sh).
   # The planted control proves the scanner finds a literal in a ConfigMap, a CR spec, an init manifest and an installer values string.
@@ -442,6 +445,15 @@ jobs:
       - name: break-glass reconcile tests
         run: bash break-glass/tests/reconcile.sh
 
+      # Authoritative. break-glass's role predicate (which rights of a role reach Secrets, directly or indirectly) has two implementations,
+      # the controller's jq and the render guard's template. One table of roles (tests/roles-table.json) runs against the jq here, with
+      # planted mutations that must fail it, and against the template in `helm unittest break-glass` through the generated
+      # predicate_table_test.yaml, which must be current.
+      - name: break-glass role predicate (jq side) and the generated table test
+        run: |
+          bash break-glass/tests/predicate.sh
+          python3 break-glass/hack/gen-predicate-tests.py --check
+
       # Authoritative. restore-check's orchestrator script, as rendered into its ConfigMap, against a fake kubectl: one kubectl call site
       # pinned to the scratch namespace, the sweeper's selection, the refusal of a scratch Cluster that would archive, the success, RPO and
       # failure lines, and the live comparison's password kept out of every argument. Each refusal has its passing twin.
@@ -622,7 +634,11 @@ jobs:
           # run), the runner's own NetworkPolicy is there, and the verdict Job's account is: 19 - 1 - 1 + 1, then + Namespace
           # (the verdict namespace), ServiceAccount, 2 Roles and 2 RoleBindings for its account, 2 Roles and 2 RoleBindings that give Kyverno
           # Jobs in exactly two namespaces, and 4 NetworkPolicies: 24 + 8.
-          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 38 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 38"; exit 1; }
+          # ci/render-values.yaml also switches the typed test values on (valuesGuard), which adds exactly two kinds: the MutatingPolicy
+          # krateo-sandbox-values-stamp and the ValidatingPolicy krateo-sandbox-values (the approvers' create right, the marker and the
+          # read Role need a lookup, so they are not in a template render): 38 + 2.
+          [ "$(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = 40 ] || { echo "::error::real mode renders $(grep -c '^kind: ' "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") kinds, expected 40 (38 + the typed values' stamp MutatingPolicy and guard ValidatingPolicy)"; exit 1; }
+          for n in krateo-sandbox-values-stamp krateo-sandbox-values; do grep -qx "  name: $n" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml" || { echo "::error::real mode does not render the typed values' policy $n"; exit 1; }; done
           for kind in NetworkPolicy:5 ServiceAccount:1 RoleBinding:6 Role:7 ClusterRole:4 GeneratingPolicy:2 Namespace:2; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml")" = "${kind##*:}" ] || { echo "::error::blueprint-sandbox in real mode renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/blueprint-sandbox-ci.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
@@ -694,7 +710,7 @@ jobs:
             echo "::error::break-glass with the page binds a privileged role"; exit 1
           fi
           helm template break-glass break-glass --set pamHop.serviceAccount.name=ci-pam-hop > "$RUNNER_TEMP/break-glass.yaml"
-          for kind in CustomResourceDefinition:1 ValidatingAdmissionPolicy:3 ValidatingAdmissionPolicyBinding:3 Deployment:1 ClusterRole:3 ClusterRoleBinding:3 Role:3 RoleBinding:3 Namespace:1; do
+          for kind in CustomResourceDefinition:1 ValidatingAdmissionPolicy:3 ValidatingAdmissionPolicyBinding:3 Deployment:1 ClusterRole:4 ClusterRoleBinding:3 Role:3 RoleBinding:3 Namespace:1; do
             [ "$(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml")" = "${kind##*:}" ] || { echo "::error::break-glass renders $(grep -cx "kind: ${kind%%:*}" "$RUNNER_TEMP/break-glass.yaml") ${kind%%:*}, expected ${kind##*:}"; exit 1; }
           done
           if grep -A3 'roleRef:' "$RUNNER_TEMP/break-glass.yaml" | grep -qE 'name: (cluster-admin|admin|edit)$'; then

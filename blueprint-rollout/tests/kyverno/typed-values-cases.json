@@ -1,0 +1,631 @@
+{
+ "defaults": {
+  "recordPrefix": "blueprint-record-",
+  "recordNamespace": "krateo-blueprint-records",
+  "records": {
+   "web": "sha256:web-approved",
+   "api": "sha256:api-approved",
+   "web-ui": "sha256:web-ui-approved"
+  },
+  "tenants": [
+   "alice",
+   "bob",
+   "carol"
+  ]
+ },
+ "cases": [
+  {
+   "name": "typed-pass-no-values-at-all-and-no-key",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "pass",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   }
+  },
+  {
+   "name": "typed-pass-values-and-the-pass-saw-them",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "pass",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae"
+   },
+   "typed": "a: 1\n"
+  },
+  {
+   "name": "typed-pass-values-none-and-the-pass-says-none",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "pass",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "none"
+   }
+  },
+  {
+   "name": "typed-pass-cleared-before-and-after",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "pass",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "none"
+   },
+   "typed": ""
+  },
+  {
+   "name": "typed-fail-values-exist-and-the-pass-has-no-key",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "fail",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   },
+   "typed": "a: 1\n",
+   "msg": {
+    "kind": "app-typed",
+    "args": {
+     "name": "web"
+    }
+   }
+  },
+  {
+   "name": "typed-fail-values-exist-and-the-pass-says-none",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "fail",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "none"
+   },
+   "typed": "a: 1\n",
+   "msg": {
+    "kind": "app-typed",
+    "args": {
+     "name": "web"
+    }
+   }
+  },
+  {
+   "name": "typed-fail-values-changed-after-the-pass",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "fail",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae"
+   },
+   "typed": "a: 2\n",
+   "msg": {
+    "kind": "app-typed",
+    "args": {
+     "name": "web"
+    }
+   }
+  },
+  {
+   "name": "typed-fail-values-cleared-after-the-pass",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "fail",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae"
+   },
+   "typed": "",
+   "msg": {
+    "kind": "app-typed",
+    "args": {
+     "name": "web"
+    }
+   }
+  },
+  {
+   "name": "typed-fail-values-deleted-after-the-pass",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "fail",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae"
+   },
+   "msg": {
+    "kind": "app-typed",
+    "args": {
+     "name": "web"
+    }
+   }
+  },
+  {
+   "name": "typed-fail-whitespace-only-change-is-a-change",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "fail",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae"
+   },
+   "typed": "a: 1\n\n",
+   "msg": {
+    "kind": "app-typed",
+    "args": {
+     "name": "web"
+    }
+   }
+  },
+  {
+   "name": "typed-pass-multibyte-values-hash-the-bytes",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "pass",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "c9f345803c19410853cc7f1e8e8e7b98b6d2a6246d2cb99eb7c64671623667ba"
+   },
+   "typed": "k: é\n"
+  },
+  {
+   "name": "typed-the-old-rule-18-still-speaks-first",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "fail",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Failed;run-1;2026-12-01T12:00:00Z;verdict:fail",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   },
+   "typed": "a: 1\n",
+   "msg": {
+    "kind": "app-test",
+    "args": {
+     "name": "web"
+    }
+   }
+  },
+  {
+   "name": "typed-pass-a-record-write-that-is-no-approval-ignores-the-values",
+   "policy": "record",
+   "user": "admin-b",
+   "op": "UPDATE",
+   "result": "pass",
+   "old": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "new": {
+    "chart.url": "oci://ghcr.io/example/charts/web",
+    "chart.version": "1.2.0",
+    "chart.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "registered.by": "admin-a",
+    "registered.at": "2026-12-01T10:00:00Z",
+    "validated.version": "1.2.0",
+    "validated.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "validated.by": "admin-a",
+    "validated.at": "2026-12-01T11:00:00Z",
+    "approved.by": "admin-b",
+    "approved.at": "2026-12-02T10:00:00Z",
+    "approved.version": "1.2.0",
+    "approved.digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chart.by": "admin-a",
+    "chart.at": "2026-12-01T10:00:00Z"
+   },
+   "native": true,
+   "rollout": {
+    "web.stage": "platform",
+    "web.last-test": "Passed;run-1;2026-12-01T12:00:00Z",
+    "web.tested-digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "web.tested-values-typed": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae"
+   },
+   "typed": "a: 2\n"
+  }
+ ]
+}

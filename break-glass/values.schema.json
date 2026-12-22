@@ -20,6 +20,7 @@
         "properties": {
           "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
           "clusterRole": {"type": "string", "minLength": 1},
+          "readsSecrets": {"type": "boolean", "description": "Declares that this scope can read Secrets, directly or indirectly (the role holds a right that reaches them). Without it the chart refuses a role that does, at render and in the controller at run time."},
           "role": {
             "type": "object",
             "additionalProperties": false,

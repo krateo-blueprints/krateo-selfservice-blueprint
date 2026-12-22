@@ -46,7 +46,7 @@ tests:
       - equal: {path: 'metadata.annotations["krateo.io/nav-group"]', value: Administration}
       - equal: {path: 'metadata.annotations["krateo.io/nav-label"]', value: Break-glass access}
 
-  - it: lists the grants with the eight asked columns and the phase as a tag
+  - it: lists the grants with the nine asked columns and the phase as a tag
     template: templates/portal/widgets.yaml
     documentSelector: {path: metadata.name, value: breakglass-table}
     asserts:
@@ -59,7 +59,8 @@ tests:
       - equal: {path: 'spec.widgetData.columns[5].valueKey', value: phase}
       - equal: {path: 'spec.widgetData.columns[6].valueKey', value: approvedBy}
       - equal: {path: 'spec.widgetData.columns[7].valueKey', value: expiresAt}
-      - equal: {path: 'spec.widgetData.columns[8].valueKey', value: access}
+      - equal: {path: 'spec.widgetData.columns[8].valueKey', value: readsSecrets}
+      - equal: {path: 'spec.widgetData.columns[9].valueKey', value: access}
       - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'valueKey:"phase",kind:"tag"'}
       - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'Active:"green"'}
 

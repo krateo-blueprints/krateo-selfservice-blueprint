@@ -44,11 +44,15 @@ check "newest first, one row per grant" "$(jq -c '[.rows[].name]' <<<"$out")" '[
 check "count" "$(jq -c .count <<<"$out")" 4
 check "a grant with no phase yet is Requested" "$(jq -r '.rows[] | select(.name == "fresh") | .phase' <<<"$out")" Requested
 check "the asked fields on a row" "$(jq -c '.rows[] | select(.name == "live") | del(.access)' <<<"$out")" \
-  '{"name":"live","requester":"alice","scope":"cluster-admin","reason":"why live","duration":"1h","phase":"Active","approvedBy":"bob","expiresAt":"2026-12-02T12:00:00Z"}'
+  '{"name":"live","requester":"alice","scope":"cluster-admin","reason":"why live","duration":"1h","phase":"Active","approvedBy":"bob","expiresAt":"2026-12-02T12:00:00Z","readsSecrets":false}'
 check "only an Active grant carries the gateway-route line" "$(jq -c '[.rows[] | {name, access}]' <<<"$out")" \
   '[{"name":"fresh","access":""},{"name":"live","access":"Through the PAM gateway route only"},{"name":"nope","access":""},{"name":"old","access":""}]'
 check "no object internals survive (managedFields, created)" "$(jq -c '[.rows[] | keys] | add | unique' <<<"$out")" \
-  '["access","approvedBy","duration","expiresAt","name","phase","reason","requester","scope"]'
+  '["access","approvedBy","duration","expiresAt","name","phase","readsSecrets","reason","requester","scope"]'
+# a scope that can read Secrets is shown, and the reason a grant ended or did not start replaces the route line
+reads=$(jq -nc '{grants:{items:[{metadata:{name:"x",creationTimestamp:"2026-12-04T10:00:00Z"},spec:{requester:"a",reason:"r",scope:"cluster-admin",duration:"1h"},status:{phase:"Active",scopeReadsSecrets:true}},{metadata:{name:"y",creationTimestamp:"2026-12-04T09:00:00Z"},spec:{requester:"a",reason:"r",scope:"view",duration:"1h"},status:{phase:"Expired",reason:"ScopeReadsSecrets: the role X reaches Secrets"}}]}}' | run)
+check "a scope that declares readsSecrets is flagged on the row" "$(jq -c '[.rows[] | {name, readsSecrets}]' <<<"$reads")" '[{"name":"x","readsSecrets":true},{"name":"y","readsSecrets":false}]'
+check "the reason a grant ended is shown in the Access column" "$(jq -r '.rows[] | select(.name == "y") | .access' <<<"$reads")" "ScopeReadsSecrets: the role X reaches Secrets"
 check "the signed-in username is handed on, and is empty (never null) when unknown" "$(fixture | run | jq -c .username)" '""'
 check "a username that is not a string becomes empty" "$(fixture | jq -c "$stage" | jq -c '{grants: ., username: {a: 1}}' | jq -c "$final" | jq -c .username)" '""'
 withuser() { jq -c "$stage" | jq -c --arg u "$1" '{grants: ., username: $u}' | jq -c "$final"; }

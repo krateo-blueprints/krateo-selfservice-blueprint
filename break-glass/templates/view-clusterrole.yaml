@@ -1,0 +1,76 @@
+{{- /*
+The chart's OWN read-only role, krateo-break-glass-view: the default for the scope `view`.
+
+Why not the cluster's `view`: `view` (like `edit` and `admin`) is an AGGREGATED ClusterRole. Whatever carries the label
+rbac.authorization.k8s.io/aggregate-to-view flows into it, and some managed Kubernetes services ship a ClusterRole with that label that
+allows get, list and watch on every resource. There a break-glass "view" would read every Secret. This role has FIXED rules: no
+aggregationRule, and no aggregate-to label, so nothing can be added to it from outside. Helm owns its rules; a manual edit is undone at
+the next upgrade.
+
+What it reads: workloads, their pods and logs, services and ingresses, network policies, volumes and storage, jobs, autoscaling,
+disruption budgets, events, namespaces, nodes, CRD definitions, metrics, and the platform's own API groups that hold no credentials.
+What it never reads: secrets, serviceaccounts (and their tokens), pods/exec, attach, portforward, proxy, RBAC objects, and the platform
+kinds whose spec can hold a password or a key (SelfserviceKrateo, Vcluster and the other compositions, Installers).
+*/ -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-break-glass-view
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - pods/log
+      - pods/status
+      - services
+      - endpoints
+      - configmaps
+      - events
+      - namespaces
+      - nodes
+      - persistentvolumeclaims
+      - persistentvolumes
+      - resourcequotas
+      - limitranges
+      - replicationcontrollers
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, ingressclasses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gatewayclasses, gateways, httproutes, grpcroutes, referencegrants]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses, volumeattachments, csidrivers, csinodes]
+    verbs: [get, list, watch]
+  - apiGroups: [scheduling.k8s.io]
+    resources: [priorityclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods, nodes]
+    verbs: [get, list, watch]
+  # The platform's own groups that hold no credential: the composition definitions, the grants themselves.
+  - apiGroups: [core.krateo.io, breakglass.krateo.io]
+    resources: [compositiondefinitions, grants]
+    verbs: [get, list, watch]

@@ -1,0 +1,14 @@
+# krateo-break-glass-view: the chart's own read-only role. Fixed rules; it can never read a Secret, however the cluster aggregates roles.
+suite: the break-glass view role
+templates:
+  - templates/view-clusterrole.yaml
+set:
+  pamHop.serviceAccount.name: hop
+tests:
+  - it: is a plain ClusterRole with fixed rules, no aggregation and no aggregate label
+    asserts:
+      - isKind: {of: ClusterRole}
+      - equal: {path: metadata.name, value: krateo-break-glass-view}
+      - notExists: {path: aggregationRule}
+      - notExists: {path: metadata.labels}
+

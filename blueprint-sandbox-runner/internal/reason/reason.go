@@ -49,6 +49,9 @@ var (
 	ValuesNotAMap  = contract.SandboxValuesRule.Reasons["notAMap"].Code
 	ValuesOversize = contract.SandboxValuesRule.Reasons["oversize"].Code
 	ValuesSchema   = contract.SandboxValuesRule.Reasons["schema"].Code
+	// The run was stamped as having typed values and the copy is absent or empty / the merged values fail the schema while typed values were present.
+	ValuesTypedMissing = contract.SandboxValuesRule.Reasons["typedMissing"].Code
+	ValuesTypedSchema  = contract.SandboxValuesRule.Reasons["typedSchema"].Code
 )
 
 // Error is a failure the runner reports as a reason: the process exits 1 after annotating its pod with Token. Any

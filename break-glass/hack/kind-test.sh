@@ -347,7 +347,7 @@ until_refused "the binding policy" "the break-glass controller may bind only the
 # Create and delete straight away: the controller's own orphan sweep would remove a binding whose grant does not exist within one pass.
 create_then_delete() { local out
   for _ in 1 2 3; do
-    out=$(CTRL create -f <(bind_yaml pam-probe-u1 ClusterRole view "$GOODSUBJ") 2>&1) || { echo "create: $out"; return 1; }
+    out=$(CTRL create -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view "$GOODSUBJ") 2>&1) || { echo "create: $out"; return 1; }
     out="$out; $(CTRL delete clusterrolebinding pam-probe-u1 2>&1)" && { echo "$out"; return 0; }
   done; echo "$out"; return 1; }
 expect_ok "(a) the controller creates a correctly shaped binding (named pam-<grant>-<uid>, both labels, a declared role, the one matching group) and deletes it" create_then_delete
@@ -368,15 +368,23 @@ ROOT create clusterrolebinding pam-probe-u9 --clusterrole=empty-probe --group=pr
 expect_refused "(b) a pam-* binding whose name differs from pam-<grant>-<uid> of its labels is refused" "may delete only a binding it made" CTRL delete clusterrolebinding pam-probe-u9
 for b in pam-probe-nouid pam-probe-u9; do k get clusterrolebinding $b >/dev/null 2>&1 && pass "(b) $b is still there" || fail "(b) $b is gone"; done
 expect_refused "(b) a roleRef outside the declared scopes is refused" "may bind only the roles" CTRL create --dry-run=server -f "$S/bind-outside.yaml"
-expect_refused "(b) a second subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:u1"},{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"extra"}]')
-expect_refused "(b) a group that does not match the labels is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:other"}]')
-expect_refused "(b) a User subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"krateo:pam:probe:u1"}]')
-expect_refused "(b) a binding whose name is not pam-<grant>-<uid> is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml other-name ClusterRole view "$GOODSUBJ")
-expect_refused "(b) a binding without the labels is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view "$GOODSUBJ" '{}')
+expect_refused "(b) a second subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:u1"},{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"extra"}]')
+expect_refused "(b) a group that does not match the labels is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:other"}]')
+expect_refused "(b) a User subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"krateo:pam:probe:u1"}]')
+expect_refused "(b) a binding whose name is not pam-<grant>-<uid> is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml other-name ClusterRole krateo-break-glass-view "$GOODSUBJ")
+expect_refused "(b) a binding without the labels is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view "$GOODSUBJ" '{}')
+# The controller also holds delete on RoleBindings in every namespace (so a moved or removed scope cannot leave an access with no end): only this
+# policy limits it there, so a foreign RoleBinding in ANOTHER namespace must be refused too, with no scope naming a Role (the default values).
+ROOT create rolebinding foreign-rb -n kube-public --clusterrole=empty-probe --group=probe-nobody >/dev/null 2>&1 && pass "(setup) a foreign RoleBinding in kube-public" || fail "could not create the foreign RoleBinding"
+expect_refused "(b) the controller cannot delete a RoleBinding in another namespace (no scope names a Role)" "may delete only a binding it made" CTRL delete rolebinding foreign-rb -n kube-public
+k -n kube-public get rolebinding foreign-rb >/dev/null 2>&1 && pass "(b) the foreign RoleBinding is still there" || fail "(b) the foreign RoleBinding is gone"
+expect_refused "(b) the controller cannot create a RoleBinding to the cluster's view either" "" CTRL create -n kube-public -f <(printf '%s\n' '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"RoleBinding","metadata":{"name":"pam-probe-u1","namespace":"kube-public","labels":{"breakglass.krateo.io/grant":"probe","breakglass.krateo.io/grant-uid":"u1"}},"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"krateo-break-glass-view"},"subjects":[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:u1"}]}')
+expect_refused "(b) a binding to the cluster's own ClusterRole view is refused (RBAC or the policy)" "" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view "$GOODSUBJ")
 # (c) nobody else is touched by the policy.
 expect_ok "(c) a non-controller identity (system:masters) creates a binding of the same unshaped kind" ROOT create clusterrolebinding unshaped-probe --clusterrole=empty-probe --user=probe-nobody
 expect_ok "(c) the same identity deletes a ClusterRoleBinding that is not pam-* and has no label" ROOT delete clusterrolebinding unshaped-probe
 expect_ok "(c) and deletes the throwaway the controller was refused" ROOT delete clusterrolebinding throwaway-probe
+expect_ok "(c) the same identity deletes the foreign RoleBinding the controller was refused" ROOT delete rolebinding foreign-rb -n kube-public
 k delete clusterrole empty-probe >/dev/null 2>&1
 
 step "9c. Admin groups are a list: both spellings of a group are accepted"
@@ -523,5 +531,157 @@ k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$PROBE" && pass "the
 k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c 'touch -d "@$(( $(date +%s) - 3600 ))" /tmp/heartbeat; '"$PROBE" >/dev/null 2>&1 && fail "(control) a stale heartbeat passed the probe" || pass "(control) a stale heartbeat fails the probe command"
 waitFor 15 k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$PROBE" && pass "the next pass refreshes the heartbeat" || fail "the heartbeat was not refreshed"
 A patch grants $G12 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
+
+step "13. The view scope never reaches Secrets, even where the cluster's own view does"
+# Some managed Kubernetes services label a wide ClusterRole aggregate-to-view; the cluster's `view` then reads everything. Plant exactly that.
+ROOT apply -f - >/dev/null 2>&1 <<'Y'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: provider-wide-view, labels: {rbac.authorization.k8s.io/aggregate-to-view: "true"}}
+rules: [{apiGroups: ["*"], resources: ["*"], verbs: [get, list, watch]}]
+Y
+waitFor 60 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrole view -o json | jq -e '[.rules[] | select(.resources == [\"*\"])] | length > 0' >/dev/null" \
+  && pass "the cluster's own view now carries the planted wide rule (aggregated)" || fail "the aggregation did not reach the cluster's view"
+ROOT -n default create secret generic probe-secret --from-literal=planted=dummy >/dev/null 2>&1
+ROOT -n default create deployment probe-dep --image=registry.k8s.io/pause:3.10 >/dev/null 2>&1
+ROOT create clusterrolebinding control-view --clusterrole=view --user=ctl-user >/dev/null 2>&1
+waitFor 30 k --as=ctl-user -n default get secret probe-secret -o name \
+  && pass "(control) binding the cluster's own view WOULD read a Secret (its name is listed)" || fail "(control) the cluster's view did not read the planted Secret: the test has no teeth"
+G13=g13; A create -f <(grant_yaml $G13 admin-a view 3m) >/dev/null 2>&1 || fail "could not file $G13"
+B patch grants $G13 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G13"
+waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G13 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G13 (scope view) is Active" || fail "$G13 did not become Active: $(logs)"
+[ "$(k get clusterrolebinding "pam-$G13-$(gid $G13)" -o jsonpath='{.roleRef.name}' 2>/dev/null)" = krateo-break-glass-view ] && pass "the binding of the scope view names krateo-break-glass-view, not the cluster's view" || fail "the binding names another role"
+expect_refused "a grant for view can NOT read a Secret on this cluster" "forbidden" PAM $G13 -n default get secret probe-secret -o name
+expect_ok "a grant for view can read a Deployment" PAM $G13 -n default get deployment probe-dep -o name
+[ "$(PAM $G13 auth can-i get secrets -n default 2>/dev/null)" = no ] && pass "can-i get secrets (scope view): no" || fail "can-i get secrets (scope view) is not no"
+[ "$(PAM $G13 auth can-i create pods/exec -n default 2>/dev/null)" = no ] && pass "can-i create pods/exec (scope view): no" || fail "can-i create pods/exec (scope view) is not no"
+A patch grants $G13 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
+
+step "13b. The render guard on a live cluster, and the run-time check"
+cat > "$S/wide-scope.yaml" <<'Y'
+scopes:
+  - {name: wide, clusterRole: provider-wide-view}
+Y
+expect_refused "the render refuses a scope whose live role reads Secrets (a lookup against this cluster)" "reaches Secrets" h upgrade --install break-glass "$S/chart" -n "$REL_NS" --dry-run=server "${HSET[@]}" -f "$S/wide-scope.yaml"
+cat > "$S/agg-scope.yaml" <<'Y'
+scopes:
+  - {name: view, clusterRole: view}
+Y
+expect_refused "the render refuses the cluster's aggregated view (static, naming the way out)" "krateo-break-glass-view" h upgrade --install break-glass "$S/chart" -n "$REL_NS" --dry-run=server "${HSET[@]}" -f "$S/agg-scope.yaml"
+cat > "$S/ok-scope.yaml" <<'Y'
+scopes:
+  - {name: view, clusterRole: view, readsSecrets: true}
+Y
+expect_ok "(control) the same scope renders once it declares readsSecrets: true" h upgrade --install break-glass "$S/chart" -n "$REL_NS" --dry-run=server "${HSET[@]}" -f "$S/ok-scope.yaml"
+ROOT apply -f - >/dev/null 2>&1 <<'Y'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: bg-narrow}
+rules: [{apiGroups: [""], resources: [pods], verbs: [get, list, watch]}]
+Y
+cat > "$S/narrow-scope.yaml" <<'Y'
+scopes:
+  - {name: cluster-admin, clusterRole: cluster-admin, readsSecrets: true}
+  - {name: view, clusterRole: krateo-break-glass-view}
+  - {name: narrow, clusterRole: bg-narrow}
+Y
+install -f "$S/narrow-scope.yaml" && pass "a scope whose role reads no Secret installs" || fail "the narrow scope did not install"
+k -n "$REL_NS" rollout status deploy/break-glass-controller --timeout=240s >/dev/null 2>&1 || fail "the controller did not roll out with the new scopes"
+G14=g14; A create -f <(grant_yaml $G14 admin-a narrow 4m) >/dev/null 2>&1 || fail "could not file $G14"
+B patch grants $G14 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G14"
+waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G14 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G14 (scope narrow) is Active" || fail "$G14 did not become Active: $(logs)"
+UID14=$(gid $G14); has_crb $G14 && pass "$G14 has its binding" || fail "$G14 has no binding"
+# The role widens after the grant started, as an aggregated role does when a provider adds a rule.
+ROOT patch clusterrole bg-narrow --type=json -p '[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["secrets"],"verbs":["get"]}}]' >/dev/null 2>&1 || fail "could not widen bg-narrow"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G14 -o jsonpath='{.status.phase}')\" = Expired ]" && pass "$G14 ended at once when its role began to reach Secrets (phase Expired)" || { fail "$G14 did not end: $(logs)"; }
+has_crb $G14 && fail "$G14 still has its binding" || pass "$G14's binding is gone"
+r14=$(k get grants $G14 -o jsonpath='{.status.reason}' 2>/dev/null); grep -q "ScopeReadsSecrets" <<<"$r14" && grep -q "reads Secrets" <<<"$r14" && pass "the reason is in the grant's status" || fail "no reason in the status: $r14"
+ev "$r14"
+G15=g15; A create -f <(grant_yaml $G15 admin-a narrow 4m) >/dev/null 2>&1 || fail "could not file $G15"
+B patch grants $G15 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G15"
+sleep 12
+[ "$(phase $G15)" = Approved ] && pass "$G15 (role now reaches Secrets) stays Approved" || fail "$G15 is $(phase $G15)"
+has_crb $G15 && fail "$G15 got a binding to a role that reaches Secrets" || pass "$G15 has no binding"
+r15=$(k get grants $G15 -o jsonpath='{.status.reason}' 2>/dev/null); grep -q "reaches Secrets" <<<"$r15" && pass "the status says why it did not start" || fail "no reason on $G15: $r15"
+# restoring the narrow role lets the pending grant start: the check is on every pass, the grant retries
+ROOT apply -f - >/dev/null 2>&1 <<'Y'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: bg-narrow}
+rules: [{apiGroups: [""], resources: [pods], verbs: [get, list, watch]}]
+Y
+waitFor 40 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G15 -o jsonpath='{.status.phase}')\" = Active ]" && pass "(control) with the role narrow again $G15 starts" || fail "$G15 did not start once the role was narrow: $(logs)"
+A patch grants $G15 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
+
+step "13c. status.reason and status.scopeReadsSecrets are the controller's: nobody else writes them, alone or with an allowed change"
+G16=g16; A create -f <(grant_yaml $G16 admin-a cluster-admin 3m) >/dev/null 2>&1 || fail "could not file $G16"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G16 -o jsonpath='{.status.scopeReadsSecrets}')\" = true ]" \
+  && pass "$G16 (scope cluster-admin) carries status.scopeReadsSecrets=true, written by the controller" || fail "$G16 has no scopeReadsSecrets: $(k get grants $G16 -o jsonpath='{.status}')"
+NEEDLE="written by the break-glass controller only"
+expect_refused "an admin cannot set status.scopeReadsSecrets to false (alone)" "$NEEDLE" status_patch A $G16 '{"status":{"scopeReadsSecrets":false}}'
+expect_refused "an admin cannot write status.reason (alone)" "$NEEDLE" status_patch A $G16 '{"status":{"reason":"nothing to see"}}'
+expect_refused "an admin cannot write both fields (alone)" "$NEEDLE" status_patch A $G16 '{"status":{"reason":"x","scopeReadsSecrets":false}}'
+expect_refused "approving with scopeReadsSecrets=false in the same write is refused" "$NEEDLE" status_patch B $G16 '{"status":{"phase":"Approved","approvedBy":"admin-b","scopeReadsSecrets":false}}'
+expect_refused "approving with a reason in the same write is refused" "$NEEDLE" status_patch B $G16 '{"status":{"phase":"Approved","approvedBy":"admin-b","reason":"fine"}}'
+[ "$(phase $G16)" = Requested ] && pass "$G16 is still Requested after the refused writes" || fail "$G16 moved to $(phase $G16)"
+[ "$(k get grants $G16 -o jsonpath='{.status.scopeReadsSecrets}')" = true ] && pass "status.scopeReadsSecrets is still true" || fail "scopeReadsSecrets changed"
+expect_ok "(control) a plain approval by admin-b is allowed" status_patch B $G16 "$(approve_patch admin-b)"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G16 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G16 became Active (the controller wrote its own fields)" || fail "$G16 did not become Active"
+expect_refused "revoking with a reason in the same write is refused" "$NEEDLE" status_patch A $G16 '{"status":{"phase":"Revoked","revokedBy":"admin-a","reason":"x"}}'
+expect_ok "(control) a plain revoke is allowed" status_patch A $G16 '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}'
+
+step "13d. A scope that changes kind, or vanishes, while a grant is Active: the access still ends"
+ROOT apply -f - >/dev/null 2>&1 <<'Y'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: bg-role, namespace: default}
+rules: [{apiGroups: [""], resources: [pods], verbs: [get, list, watch]}]
+Y
+scopes_with() { # <mv scope as a flow map, or empty>
+  { echo "scopes:"; echo "  - {name: cluster-admin, clusterRole: cluster-admin, readsSecrets: true}"; echo "  - {name: view, clusterRole: krateo-break-glass-view}"
+    [ -z "$1" ] || echo "  - $1"; } > "$S/mv-scope.yaml"
+  install -f "$S/mv-scope.yaml" && k -n "$REL_NS" rollout status deploy/break-glass-controller --timeout=240s >/dev/null 2>&1; }
+active_grant() { # <name> <scope>
+  A create -f <(grant_yaml "$1" admin-a "$2" 10m) >/dev/null 2>&1 || { fail "could not file $1"; return 1; }
+  waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $1 -o jsonpath='{.status.phase}')\" = Requested ]"
+  B patch grants "$1" --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || { fail "could not approve $1"; return 1; }
+  waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $1 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$1 (scope $2) is Active" || { fail "$1 did not become Active"; return 1; }; }
+has_rb() { [ -n "$(k get rolebinding -A -l "breakglass.krateo.io/grant=$1" -o name 2>/dev/null)" ]; }
+ended() { # <grant> <reason word>
+  waitFor 40 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $1 -o jsonpath='{.status.phase}')\" = Expired ]" && pass "$1 ended at once (Expired)" || fail "$1 did not end: $(phase $1) $(logs)"
+  grep -q "$2" <<<"$(k get grants "$1" -o jsonpath='{.status.reason}' 2>/dev/null)" && pass "$1: the reason says $2" || fail "$1: reason is '$(k get grants "$1" -o jsonpath='{.status.reason}' 2>/dev/null)'"
+  { has_crb "$1" || has_rb "$1"; } && fail "$1 still has a binding" || pass "$1 has no binding of either kind"; }
+# 1. cluster -> namespace
+scopes_with '{name: mv, clusterRole: bg-narrow}' && pass "scope mv binds the ClusterRole bg-narrow" || fail "install with mv as a cluster scope"
+active_grant gx1 mv && has_crb gx1 && pass "gx1 holds a ClusterRoleBinding"
+scopes_with '{name: mv, role: {namespace: default, name: bg-role}}' && pass "scope mv now binds the Role default/bg-role" || fail "install with mv as a namespace scope"
+ended gx1 ScopeChanged
+# 2. namespace -> cluster
+active_grant gx2 mv && has_rb gx2 && pass "gx2 holds a RoleBinding"
+scopes_with '{name: mv, clusterRole: bg-narrow}' && pass "scope mv is a cluster scope again" || fail "install with mv as a cluster scope again"
+ended gx2 ScopeChanged
+# 3. removed (a cluster scope, then a namespace scope), with no cluster scope left in use by it
+active_grant gx3 mv && has_crb gx3 && pass "gx3 holds a ClusterRoleBinding"
+scopes_with '' && pass "scope mv is gone from the values" || fail "install without mv"
+ended gx3 ScopeRemoved
+scopes_with '{name: mv, role: {namespace: default, name: bg-role}}' || fail "install with mv as a namespace scope"
+active_grant gx4 mv && has_rb gx4 && pass "gx4 holds a RoleBinding"
+scopes_with '' && pass "scope mv is gone again" || fail "install without mv"
+ended gx4 ScopeRemoved
+# the same proof with a scope that names a Role: the controller still cannot delete a foreign RoleBinding in another namespace
+scopes_with '{name: mv, role: {namespace: default, name: bg-role}}' || fail "install with mv as a namespace scope (policy proof)"
+ROOT create rolebinding foreign-rb2 -n kube-public --clusterrole=bg-narrow --group=probe-nobody >/dev/null 2>&1 || fail "could not create foreign-rb2"
+expect_refused "the controller cannot delete a foreign RoleBinding in another namespace (a scope names a Role)" "may delete only a binding it made" k --as="$(sa $REL_NS break-glass-controller)" -n kube-public delete rolebinding foreign-rb2
+ROOT delete rolebinding foreign-rb2 -n kube-public >/dev/null 2>&1
+# the policy's binding is deleted: the controller makes no binding (and logs it); ending access still works
+ROOT delete validatingadmissionpolicybinding krateo-break-glass-bindings >/dev/null 2>&1 && pass "(setup) the policy's binding is deleted" || fail "could not delete the policy binding"
+A create -f <(grant_yaml gx5 admin-a view 10m) >/dev/null 2>&1; waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants gx5 -o jsonpath='{.status.phase}')\" = Requested ]"
+B patch grants gx5 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1
+sleep 15
+[ "$(phase gx5)" = Approved ] && ! has_crb gx5 && pass "without the policy's binding gx5 stays Approved and gets no binding" || fail "gx5 is $(phase gx5) / binding $(has_crb gx5 && echo yes || echo no)"
+logs | grep -q "admission policy krateo-break-glass-bindings or its binding is missing" && pass "the controller says why" || fail "no log about the missing policy"
+h template break-glass "$S/chart" -n "$REL_NS" "${HSET[@]}" -f "$S/mv-scope.yaml" -s templates/binding-policy.yaml | k apply -f - >/dev/null 2>&1 && pass "(restore) the policy and its binding are applied again from the chart's render" || fail "restore the policy binding"
+waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants gx5 -o jsonpath='{.status.phase}')\" = Active ]" && pass "gx5 starts once the policy is back" || fail "gx5 did not start"
+A patch grants gx5 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
 
 echo; k get grants
