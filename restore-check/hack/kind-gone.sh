@@ -67,7 +67,7 @@ kind create cluster --name "$NAME_A" --kubeconfig "$SCRATCH/kubeconfig-a" --imag
 pass "cluster A is up"
 
 step "the store: MinIO as a docker container on the kind network, outside both clusters"
-docker run -d --name "$MINIO" --network "$NET" -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD "$MINIO_IMAGE" server /data --address :9000 >/dev/null || { fail "MinIO container"; exit 1; }
+docker run -d --name "$MINIO" --network "$NET" --tmpfs /data:rw,mode=1777 -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD "$MINIO_IMAGE" server /data --address :9000 >/dev/null || { fail "MinIO container"; exit 1; }
 MIP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" "$MINIO")
 [ -n "$MIP" ] || { fail "MinIO has no address on the $NET network"; exit 1; }
 EP=http://$MIP:9000
@@ -79,7 +79,7 @@ mcx() { # <user> <password> <mc args...>: mc in a plain container on the same ne
   MC_HOST_a="http://$u:$p@$MIP:9000" docker run --rm --network "$NET" -e MC_HOST_a -v "$S:/pol:ro" "$MC_IMAGE" "$@"
 }
 mcr() { mcx "$ROOT_USER" "$ROOT_PASS" "$@"; }
-waitFor 60 mcr ls a || { fail "mc cannot reach the store"; exit 1; }
+waitFor 60 mcr ls a || { fail "mc cannot reach the store"; docker logs --tail 15 "$MINIO" 2>&1 | sed 's/^/      | /'; mcr ls a 2>&1 | head -5 | sed 's/^/      | /'; exit 1; }
 mcr mb a/bkt >/dev/null && pass "bucket created" || fail "mb"
 mcr admin policy create a listread /pol/policy.json >/dev/null && pass "the list-and-read policy exists" || fail "policy create"
 mcr admin user add a "$AK1" "$SK1" >/dev/null && mcr admin policy attach a listread --user "$AK1" >/dev/null && pass "the old read-only user exists (it is the one A knew)" || fail "old reader"
