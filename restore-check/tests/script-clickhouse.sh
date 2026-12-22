@@ -66,7 +66,10 @@ case "$cmd" in
         [ -z "${READ_HANG:-}" ] || exit 124
         [ -z "${NO_BACKUP:-}" ] || exit 0
         printf '%s\n' "$META_LINE" ;;
-      *"/metadata/"*".sql"*) printf '%s\n' "$DEF" ;;
+      *"/metadata/"*".sql"*)
+        if [ -n "${DEF_MISSING_IN:-}" ] && [[ "$sql" == *"$DEF_MISSING_IN"* ]]; then echo "Code: 499. DB::Exception: Failed to get object info: No response body.. HTTP response code: 404" >&2; exit 1; fi
+        [ -z "${DEF_ERR:-}" ] || { echo "Code: 243. DB::Exception: Access denied" >&2; exit 1; }
+        printf '%s\n' "$DEF" ;;
       *"SYSTEM STOP MERGES"*) [ -z "${RESTORE_HANG:-}" ] || exit 124 ;;
       *"FINAL"*) echo "${FINAL_COUNT:-100}" ;;
       *"toUnixTimestamp"*) echo "${NEWEST_EPOCH:-1797600000}" ;;
@@ -244,6 +247,23 @@ check "a definition that cannot be read from the backup is reason restore, not a
 run audit DEF="$DEF_REPL"
 check "a definition holding a Replicated engine the metadata does not name is definition_unrecognised" "$(J '.reason')" definition_unrecognised
 lacks "and no RESTORE was sent" "$(sqlall)" "RESTORE TABLE"
+
+# an incremental holds only the definitions that changed: an unchanged one is read from its base, and only "not found" goes on
+BASE_FULL="$(meta 26.1.2.3 "$ENTRY_PLAIN" exampledb.events full c1 | jq -c '.path = "bkt/pre/audit/c1/c1/metadata.json"')"
+INCR="$(meta 26.1.2.3 "$ENTRY_PLAIN" exampledb.events incremental c1)"
+run audit META_LINE="$INCR" BASE_LINE="$BASE_FULL" DEF_MISSING_IN="/c1/b2/metadata/"
+check "a definition missing from the incremental is read from its base" "$(J '.result')" ok
+contains "the incremental was tried first" "$(sqlall)" "/audit/c1/b2/metadata/exampledb/events.sql"
+contains "then the base" "$(sqlall)" "/audit/c1/c1/metadata/exampledb/events.sql"
+contains "the restore itself still runs from the incremental" "$(sqlall)" "/audit/c1/b2/','@@AK@@','@@SK@@') SETTINGS create_table"
+run audit META_LINE="$INCR" BASE_LINE="$BASE_FULL"
+check "a definition found in the incremental is not looked for further" "$(grep -c 'c1/c1/metadata/exampledb' "$work/sql")" 0
+run audit META_LINE="$INCR" BASE_LINE="$BASE_FULL" DEF_MISSING_IN="/metadata/exampledb"
+check "a definition found nowhere is reason restore" "$(J '.reason')" restore
+contains "and the message names the backups looked at" "$(cat "$work/stderr")" "b2 c1"
+run audit META_LINE="$INCR" BASE_LINE="$BASE_FULL" DEF_ERR=1
+check "any other error stays an error" "$(J '.reason')" restore
+check "and the base is not tried" "$(grep -c 'c1/c1/metadata/exampledb' "$work/sql")" 0
 
 # a definition from the bucket cannot carry the key placeholder, nor a second statement
 run audit DEF="CREATE TABLE exampledb.events (ts DateTime, k String DEFAULT '@@AK@@') ENGINE = MergeTree ORDER BY ts"

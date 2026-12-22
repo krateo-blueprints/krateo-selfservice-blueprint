@@ -90,6 +90,12 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    the backup itself (`<backup>/metadata/<db>/<table>.sql`) and created as it is, except that a **Replicated** table (it cannot be created on
    a server without Keeper) has only its engine changed (the `Replicated` prefix and its two path arguments removed, so
    `ReplicatedMergeTree(...)` becomes `MergeTree()`); the restore into such a table adds `allow_different_table_def = 1`. No column is written in this chart. A definition that cannot be read is `reason: restore`. The engine is edited by text, so the edit must match exactly once and leave no Replicated engine behind; otherwise the run fails with `reason: definition_unrecognised` and the unedited statement is never run.
+   An incremental backup stores only the files that differ from its base, so an unchanged definition is not in it. The definition is looked
+   for in the newest backup first and, only when the answer is "not found" (HTTP 404 / NoSuchKey), in its base from `metadata.json`, on
+   through the chain to the full backup; any other error is an error, and a definition found nowhere is `reason: restore` naming the
+   backups looked at. The check walks the chain rather than parsing the backup's `.backup` index: that index is ClickHouse's own XML
+   format, and the walk needs nothing but the existence of the file at its documented path. The `RESTORE` itself runs from the newest
+   backup, which resolves its base on its own.
    A definition comes from the bucket, so it is never trusted as SQL with the key: each one runs alone (one statement, no `--multiquery`,
    no key replacement), one containing `@@` is `definition_unrecognised`, and only the chart's own statements (the stops and the restore)
    are sent with the key. What clickhouse-client prints on failure (it includes the query) leaves the pod with both key values replaced

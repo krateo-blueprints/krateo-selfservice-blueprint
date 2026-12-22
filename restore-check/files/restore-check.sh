@@ -415,6 +415,35 @@ ch_meta_at() { # <read url glob or file> -> the first metadata line (path and JS
   printf "SELECT _path AS path, line FROM s3('%s','@@AK@@','@@SK@@','JSONAsString','line String') ORDER BY path DESC LIMIT 1 FORMAT JSONEachRow;\n" "$1" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err"
 }
 
+# The backups to look in for a table definition: the newest one and, while it is an incremental, its base, on to the full backup. An
+# incremental stores only the files that differ from its base, so an unchanged definition lies in a backup further down the chain. Ids
+# are checked by pattern before they reach a path; a base that is not readable ends the list (the definition is then "not found").
+# Sets CHAIN_IDS (space separated, newest first).
+ch_chain_ids() { # <url> <set> <chain> <id> <the newest backup's metadata JSON>
+  local url=$1 bset=$2 chain=$3 id=$4 m=$5 base out depth=0
+  CHAIN_IDS=$id
+  while [ "$(jq -r '.kind // empty' <<<"$m")" = incremental ] && [ "$depth" -lt 100 ]; do
+    base=$(jq -r '.base // empty' <<<"$m")
+    [[ "$base" =~ ^[A-Za-z0-9._-]+$ ]] || return 0
+    case " $CHAIN_IDS " in *" $base "*) return 0 ;; esac
+    out=$(ch_meta_at "$url/$bset/$chain/$base/metadata.json") && [ -n "$out" ] || return 0
+    m=$(jq -c '.line | fromjson' <<<"$(head -n 1 <<<"$out")" 2>/dev/null) || return 0
+    CHAIN_IDS="$CHAIN_IDS $base"; depth=$((depth + 1))
+  done
+}
+# One table's definition, from the newest backup of CHAIN_IDS that holds it. Only "not found" (HTTP 404 / NoSuchKey) goes on to the next
+# backup; any other error stays an error. Sets RAW; returns 0 found, 1 not found anywhere, 2 another error, 3 the limit was reached.
+ch_read_definition() { # <url>/<set>/<chain> <db> <table>
+  local base=$1 id s; RAW=""; DEF_WHY=""; DEF_FROM=""
+  for id in $CHAIN_IDS; do
+    RAW=$(printf "SELECT raw FROM s3('%s/%s/metadata/%s/%s.sql','@@AK@@','@@SK@@','RawBLOB','raw String') FORMAT TSVRaw;\n" "$base" "$id" "$2" "$3" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err"); s=$?
+    [ "$s" != 124 ] || return 3
+    [ "$s" != 0 ] || { DEF_FROM=$id; return 0; }
+    grep -qE 'HTTP response code: 404|NoSuchKey|does not exist' "${TMPDIR:-/tmp}/ch-err" || { DEF_WHY=$(head -c 200 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n'); return 2; }
+  done
+  return 1
+}
+
 run_set_clickhouse() { # <set>
   local set=$1 name suffix url bset t0 out meta path_ line mver bver chain bid table rows eng e n s ready rd rs target col
   local img rimg rver def raw tdb tbl worst=exact f final
@@ -479,13 +508,22 @@ run_set_clickhouse() { # <set>
   #    RESTORE per table (tables, never views; an incremental restores its whole state in one RESTORE), in a database named as in the source.
   #    The definition comes from the bucket, so it runs alone (ch_one: one statement, no key); only our own statements carry the key.
   local tables=() burl="$url/$bset/$chain/$bid" edited
+  ch_chain_ids "$url" "$bset" "$chain" "$bid" "$meta"
 
   while IFS= read -r table; do
     jq -e --arg t "$table" '.tables[$t]' <<<"$meta" >/dev/null 2>&1 || { fail_set "$set" verify_failed "table $table is not in the backup's metadata.json"; return 1; }
     tables+=("$table"); tdb=${table%%.*}; tbl=${table#*.}
     eng=$(jq -r --arg t "$table" '.tables[$t].engine // empty' <<<"$meta")
     edited=0
-    raw=$(printf "SELECT raw FROM s3('%s/metadata/%s/%s.sql','@@AK@@','@@SK@@','RawBLOB','raw String') FORMAT TSVRaw;\n" "$burl" "$tdb" "$tbl" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err") || raw=""
+    ch_read_definition "$url/$bset/$chain" "$tdb" "$tbl"; s=$?
+    case "$s" in
+      0) ;;
+      1) fail_set "$set" restore "the definition of $table was not found in the backups looked at: $CHAIN_IDS"; return 1 ;;
+      3) fail_set "$set" timeout "reading the definition of $table took more than ${rd}s"; return 1 ;;
+      *) fail_set "$set" restore "the definition of $table could not be read from the backup: $DEF_WHY"; return 1 ;;
+    esac
+    raw=$RAW
+    log "restore-check: $set definition of $table read from backup $DEF_FROM"
     case "$raw" in *"@@"*) fail_set "$set" definition_unrecognised "the definition of $table holds a key placeholder"; return 1 ;; esac
     case "$raw" in "ATTACH TABLE"*|"CREATE TABLE"*) ;; *) fail_set "$set" restore "the definition of $table could not be read from the backup: $(head -c 200 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1 ;; esac
     # A Replicated engine is edited by text, so the edit must be exactly the one expected: one Replicated engine in the definition and none
