@@ -1,0 +1,43 @@
+name: tenant-onboarding-prepared-kind
+
+# Proof that tenant-onboarding works for a tenant an administrator PREPARED: the namespace tenant-<user> made by hand before the
+# user's first sign-in (docs/tenant-onboarding.md, "An administrator prepares a tenant"). Throw-away kind cluster, Kyverno chart
+# 3.9.2 (app v1.19.2, what the platform runs), the chart with tenantGroups ["/tenants"]. tenant-onboarding/hack/prepared-tenant-e2e.sh
+# checks: an annotations-only Secret generates nothing; the sign-in update generates the four objects and leaves the namespace
+# untouched; a namespace that names somebody else gets nothing; a second sign-in and a background scan change nothing and restore
+# what was deleted; with no namespace beforehand the policy creates it.
+on:
+  pull_request:
+    paths:
+      - "tenant-onboarding/**"
+      - "docs/tenant-onboarding.md"
+      - ".github/workflows/tenant-onboarding-prepared-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    name: kind (prepared tenant)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: onb-prepared
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: A prepared tenant (tenant-onboarding/hack/prepared-tenant-e2e.sh)
+        run: |
+          kind export kubeconfig --name onb-prepared --kubeconfig "$RUNNER_TEMP/kc"
+          KC="$RUNNER_TEMP/kc" bash tenant-onboarding/hack/prepared-tenant-e2e.sh
