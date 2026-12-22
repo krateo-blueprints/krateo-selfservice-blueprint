@@ -179,6 +179,7 @@ CREATE DATABASE exampledb;
 CREATE TABLE exampledb.events (event_time DateTime, n UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/events', '{replica}') ORDER BY event_time;
 CREATE TABLE exampledb.records (rated_at DateTime, id UInt64, v UInt64) ENGINE = ReplacingMergeTree(v) ORDER BY id;
 CREATE TABLE exampledb.aged (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts TTL ts + INTERVAL 1 DAY;
+CREATE TABLE exampledb.agg (k UInt64, s AggregateFunction(sum, UInt64)) ENGINE = AggregatingMergeTree ORDER BY k;
 SQL
 check "the audit source table really is a ReplicatedMergeTree" "$(echo "SELECT engine FROM system.tables WHERE database = 'exampledb' AND name = 'events'" | chq)" ReplicatedMergeTree
 table_meta() { # <set> <table> -> the backup chart's per-table entry, from the source's own counts and engine
@@ -194,7 +195,10 @@ for s in audit billing; do
   t=events; [ "$s" = billing ] && t=records
   if [ "$s" = audit ]; then
     printf 'INSERT INTO exampledb.events SELECT now() - number, number FROM numbers(100);\nINSERT INTO exampledb.aged SELECT now() - INTERVAL 10 DAY - number, number FROM numbers(50);\n' | chq >/dev/null
-    tl="TABLE exampledb.events, TABLE exampledb.aged"
+    # four parts of the same 20 keys: left unmerged (merges are stopped on the source) they count 80 plain and 20 with FINAL. A merge on the
+    # throwaway server before the counts would turn 80 into fewer, which is what stopping merges per table, after its create, prevents.
+    for _ in 1 2 3 4; do echo "INSERT INTO exampledb.agg SELECT number, sumState(toUInt64(1)) FROM numbers(20) GROUP BY number" | chq >/dev/null; done
+    tl="TABLE exampledb.events, TABLE exampledb.aged, TABLE exampledb.agg"
   else
     printf 'INSERT INTO exampledb.records SELECT now() - number, number, 1 FROM numbers(100);\nINSERT INTO exampledb.records SELECT now() - number, number, 2 FROM numbers(40);\n' | chq >/dev/null
   fi
@@ -214,6 +218,8 @@ SQL
   tables_json=$(jq -nc --arg t "exampledb.$t" --argjson e "$entry" '{($t):$e}')
   if [ "$s" = audit ]; then
     tables_json=$(jq -c --argjson e "$(table_meta audit exampledb.aged)" '. + {"exampledb.aged": $e}' <<<"$tables_json")
+    tables_json=$(jq -c --argjson e "$(table_meta audit exampledb.agg)" '. + {"exampledb.agg": $e}' <<<"$tables_json")
+    [ "$(jq -r '.["exampledb.agg"].rows_before' <<<"$tables_json")" = 80 ] && pass "the aggregating table has four unmerged parts (80 rows, 20 with FINAL)" || fail "agg source rows"
     [ "$(jq -r '.["exampledb.aged"].row_ttl' <<<"$tables_json")" = true ] && pass "the aged table's metadata says it has a row TTL" || fail "ttl flag"
   fi
   # The full backup's metadata (its own counts at its own time) and the incremental's, as the backup chart writes them.
@@ -238,7 +244,7 @@ h upgrade --install restore-check "$S/chart" --namespace restore-check-system --
   --set "sets.audit.store.url=$U" --set "sets.billing.store.url=$U" \
   --set "sets.audit.clickhouse.repository=$CH_REPO" --set "sets.billing.clickhouse.repository=$CH_REPO" \
   --set-json "sets.audit.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" --set-json "sets.billing.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" \
-  --set "sets.audit.tables[0]=exampledb.events" --set "sets.audit.tables[1]=exampledb.aged" --set "sets.billing.tables[0]=exampledb.records" \
+  --set "sets.audit.tables[0]=exampledb.events" --set "sets.audit.tables[1]=exampledb.aged" --set "sets.audit.tables[2]=exampledb.agg" --set "sets.billing.tables[0]=exampledb.records" \
   --set sets.audit.newest.table=exampledb.events --set sets.audit.newest.column=event_time \
   --set sets.billing.newest.table=exampledb.records --set sets.billing.newest.column=rated_at \
   --set sets.audit.credentials.existingSecret.name=reader --set sets.billing.credentials.existingSecret.name=reader \
@@ -274,6 +280,7 @@ check "billing: ok" "$(line billing '.result + "/" + .reason')" "ok/none"
 check "audit: the counts were compared exactly" "$(line audit .comparison)" exact
 check "billing: plain and FINAL counts were both compared exactly" "$(line billing .comparison)" exact
 has_in_log() { grep -qF -- "$1" "$S/run.log"; }
+has_in_log "exampledb.agg=80" && pass "audit: the aggregating table kept its 80 unmerged rows (merges were stopped for it after it was created)" || fail "agg rows in the log"
 has_in_log "exampledb.aged=50" && pass "audit: 50 rows past their TTL survived the restore (merges and TTL clean-up were stopped)" || fail "aged rows in the log"
 has_in_log "audit counts exampledb.events=120" && pass "audit: the Replicated table restored 120 rows" || fail "audit row count in the log"
 has_in_log "billing counts exampledb.records=160" && pass "billing: the plain count includes the duplicates (160), FINAL is compared separately" || fail "billing plain count in the log"

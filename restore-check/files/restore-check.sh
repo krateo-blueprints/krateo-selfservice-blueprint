@@ -328,21 +328,18 @@ ch_sql() {
     printf "%s" "$sql" | timeout -k 5 "$1" clickhouse-client --multiquery' _ "$1"
 }
 
-# The statements that restore one table into the throwaway server, in database <db> as in the source. Two cases, both measured by the backup
-# chart's own tests on a server WITHOUT Keeper:
-#   * a plain table: RESTORE TABLE <db>.<t> FROM S3(...) into the empty server.
-#   * a Replicated table cannot be created there, so it is created first as the same table with the Replicated prefix and its two path
-#     arguments taken off (the definition is READ FROM THE BACKUP, never written in this chart) and restored into with
-#     create_table = 'must-exist' and allow_different_table_def = 1.
-# One function each, so a change of either is one place.
-ch_restore_stmt() { # <db.table> <backup url> [<its definition, as read from the backup>]
-  local t=$1 u=$2 def=${3:-}
-  if [ -n "$def" ]; then
-    printf '%s;\n' "$def"
-    printf "RESTORE TABLE %s FROM S3('%s','@@AK@@','@@SK@@') SETTINGS create_table = 'must-exist', allow_different_table_def = 1;\n" "$t" "$u"
-  else
-    printf "RESTORE TABLE %s FROM S3('%s','@@AK@@','@@SK@@');\n" "$t" "$u"
-  fi
+# The statements that restore one table into the throwaway server, ONE way for every table of every set (measured by the backup chart's own
+# tests on a server WITHOUT Keeper): 1. the table is created first, from its definition READ FROM THE BACKUP (never written in this chart;
+# a Replicated engine is edited to the plain engine of the same family, every other definition is created exactly as it is); 2. merges and
+# row-TTL clean-up are stopped for THAT table (a server-wide stop before the restore reaches only tables that already exist, so a table
+# created by the RESTORE could merge before the counts); 3. RESTORE TABLE into it with create_table = 'must-exist' (and
+# allow_different_table_def = 1 only where the engine was edited). One function, so a change of the order is one place.
+ch_restore_stmt() { # <db.table> <backup url> <its definition as created> <edited: 1|0>
+  local t=$1 u=$2 def=$3 edited=${4:-0} extra=""
+  [ "$edited" = 1 ] && extra=", allow_different_table_def = 1"
+  printf '%s;\n' "$def"
+  printf 'SYSTEM STOP MERGES %s;\nSYSTEM STOP TTL MERGES %s;\n' "$t" "$t"
+  printf "RESTORE TABLE %s FROM S3('%s','@@AK@@','@@SK@@') SETTINGS create_table = 'must-exist'%s;\n" "$t" "$u" "$extra"
 }
 # A definition file of the backup (ATTACH TABLE _ UUID '..' (columns) ENGINE = ReplicatedMergeTree('path', 'replica'[, args]) ...) as a CREATE
 # of <db.table> with a plain engine of the same family; nothing else in it changes.
@@ -467,29 +464,33 @@ run_set_clickhouse() { # <set>
     if ! ch_start_pod "$name" "$img"; then fail_set "$set" timeout "the throwaway ClickHouse $rver was not Ready after ${ready}s"; return 1; fi
   fi
 
-  # 4. Merges (and so row-TTL clean-up) are stopped BEFORE the restore, so nothing changes between the restore and the counts. Then one
+  # 4. Per table: create it from the backup's definition, stop its merges and row-TTL clean-up, then restore into it, so nothing changes
+  #    between the restore and the counts. One
   #    RESTORE per table (tables, never views; an incremental restores its whole state in one RESTORE), in a database named as in the source.
-  local stmts="SYSTEM STOP MERGES;"$'\n'"SYSTEM STOP TTL MERGES;"$'\n' tables=() burl="$url/$bset/$chain/$bid"
+  local stmts="" tables=() burl="$url/$bset/$chain/$bid" edited
+
   while IFS= read -r table; do
     jq -e --arg t "$table" '.tables[$t]' <<<"$meta" >/dev/null 2>&1 || { fail_set "$set" verify_failed "table $table is not in the backup's metadata.json"; return 1; }
     tables+=("$table"); tdb=${table%%.*}; tbl=${table#*.}
     eng=$(jq -r --arg t "$table" '.tables[$t].engine // empty' <<<"$meta")
-    def=""
+    edited=0
+    raw=$(printf "SELECT raw FROM s3('%s/metadata/%s/%s.sql','@@AK@@','@@SK@@','RawBLOB','raw String') FORMAT TSVRaw;\n" "$burl" "$tdb" "$tbl" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err") || raw=""
+    case "$raw" in "ATTACH TABLE"*|"CREATE TABLE"*) ;; *) fail_set "$set" restore "the definition of $table could not be read from the backup: $(head -c 200 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1 ;; esac
+    # A Replicated engine is edited by text, so the edit must be exactly the one expected: one Replicated engine in the definition and none
+    # left after it. Anything else (an engine this does not know, two matches, another quoting) is its own failure, and the unedited
+    # statement is never run. Any other table is created as it is and must hold no Replicated engine.
+    nrep=$(grep -oE 'Replicated[A-Za-z]*MergeTree' <<<"$raw" | wc -l | tr -d ' ')
     if [[ "$eng" == Replicated* ]]; then
-      raw=$(printf "SELECT raw FROM s3('%s/metadata/%s/%s.sql','@@AK@@','@@SK@@','RawBLOB','raw String') FORMAT TSVRaw;\n" "$burl" "$tdb" "$tbl" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err") || raw=""
-      case "$raw" in "ATTACH TABLE"*|"CREATE TABLE"*) ;; *) fail_set "$set" restore "the definition of $table could not be read from the backup: $(head -c 200 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1 ;; esac
-      # The engine is edited by text, so the edit must be exactly the one expected: one Replicated engine in the definition and none left
-      # after it. Anything else (an engine this does not know, two matches, another quoting) is its own failure, and the unedited statement is
-      # never run.
-      if [ "$(grep -oE 'Replicated[A-Za-z]*MergeTree' <<<"$raw" | wc -l | tr -d ' ')" != 1 ]; then
-        fail_set "$set" definition_unrecognised "the definition of $table does not hold exactly one Replicated MergeTree-family engine"; return 1
-      fi
-      def=$(ch_plain_definition "$table" <<<"$raw")
-      case "$def" in "CREATE TABLE $table"*) ;; *) fail_set "$set" definition_unrecognised "the definition of $table does not start as a table definition"; return 1 ;; esac
-      if grep -q 'Replicated' <<<"$def"; then fail_set "$set" definition_unrecognised "the engine of $table was not edited as expected (still Replicated)"; return 1; fi
+      [ "$nrep" = 1 ] || { fail_set "$set" definition_unrecognised "the definition of $table does not hold exactly one Replicated MergeTree-family engine"; return 1; }
+      edited=1
+    elif [ "$nrep" != 0 ]; then
+      fail_set "$set" definition_unrecognised "the definition of $table holds a Replicated engine the metadata does not name"; return 1
     fi
+    def=$(ch_plain_definition "$table" <<<"$raw")
+    case "$def" in "CREATE TABLE $table"*) ;; *) fail_set "$set" definition_unrecognised "the definition of $table does not start as a table definition"; return 1 ;; esac
+    if grep -q 'Replicated' <<<"$def"; then fail_set "$set" definition_unrecognised "the engine of $table was not edited as expected (still Replicated)"; return 1; fi
     stmts+="CREATE DATABASE IF NOT EXISTS $tdb;"$'\n'
-    stmts+=$(ch_restore_stmt "$table" "$burl/" "$def")$'\n'
+    stmts+=$(ch_restore_stmt "$table" "$burl/" "$def" "$edited")$'\n'
   done < <(jq -r '.tables[]' <<<"$cfg")
   printf '%s' "$stmts" | ch_sql "$rs" >/dev/null 2>"${TMPDIR:-/tmp}/ch-err"; s=$?
   if [ "$s" = 124 ]; then fail_set "$set" timeout "the restore took more than ${rs}s"; return 1; fi

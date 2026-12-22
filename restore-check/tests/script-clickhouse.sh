@@ -56,7 +56,7 @@ case "$cmd" in
         [ -z "${NO_BACKUP:-}" ] || exit 0
         printf '%s\n' "$META_LINE" ;;
       *"/metadata/"*".sql"*) printf '%s\n' "$DEF" ;;
-      "SYSTEM STOP MERGES"*) [ -z "${RESTORE_HANG:-}" ] || exit 124 ;;
+      *"SYSTEM STOP MERGES"*) [ -z "${RESTORE_HANG:-}" ] || exit 124 ;;
       *"FINAL"*) echo "${FINAL_COUNT:-100}" ;;
       *"toUnixTimestamp"*) echo "${NEWEST_EPOCH:-1797600000}" ;;
       *"SELECT count()"*) echo "${COUNT:-100}" ;;
@@ -85,11 +85,22 @@ DEF_REPL="ATTACH TABLE _ UUID 'abc'
 )
 ENGINE = ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')
 ORDER BY ts"
+DEF_PLAIN="ATTACH TABLE _ UUID 'abc'
+(
+    \`ts\` DateTime,
+    \`k\` UInt32
+)
+ENGINE = MergeTree
+ORDER BY ts"
+# the line numbers, in the statements sent, of: create, stop merges, stop ttl merges, restore for one table; "yes" when they are in that order
+order_ok() { # <db.table>
+  awk -v t="$1" 'index($0,"CREATE TABLE " t)==1{c=NR} index($0,"SYSTEM STOP MERGES " t ";")==1{m=NR} index($0,"SYSTEM STOP TTL MERGES " t ";")==1{l=NR} index($0,"RESTORE TABLE " t " ")==1{r=NR} END{print (c&&m&&l&&r&&c<m&&m<l&&l<r)?"yes":"no"}' "$work/sql"
+}
 run() { # <set> [env...]
   local set=$1; shift
   : > "$work/calls"; : > "$work/sql"; : > "$work/applied-all.json"; rm -f "$work"/violations "$work"/applied.json "$work/pod-gone"
   env PATH="$work/bin:$PATH" FAKE="$work" FAKE_NOW="$NOW" CONFIG="$work/${CFGDIR:-cfg}/config.json" TEMPLATES="$work/${CFGDIR:-cfg}" SETS="$set" \
-    META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN")" DEF="$DEF_REPL" "$@" \
+    META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN")" DEF="$DEF_PLAIN" "$@" \
     bash "$work/cfg/restore-check.sh" run >"$work/out" 2>"$work/stderr"
   RC=$?
 }
@@ -108,10 +119,13 @@ contains "the pod was deleted after" "$(cat "$work/calls")" "delete pods -l rest
 contains "the metadata is listed with the s3 function over <url>/<set>/*/*/metadata.json" "$(sqlall)" "/audit/*/*/metadata.json"
 contains "the restore reads the chosen backup's own directory" "$(sqlall)" "/audit/c1/b2/','@@AK@@'"
 check "the image is the one listed for the backup's version, repository:version@digest" "$(jq -r '.spec.containers[0].image' "$work/applied.json")" "clickhouse/clickhouse-server:26.1.2.3@$D1"
-contains "merges are stopped before the restore" "$(sqlall)" "SYSTEM STOP MERGES;"
-contains "and so is the TTL clean-up" "$(sqlall)" "SYSTEM STOP TTL MERGES;"
-check "STOP MERGES comes before RESTORE" "$([ "$(grep -n 'SYSTEM STOP MERGES' "$work/sql" | head -1 | cut -d: -f1)" -lt "$(grep -n 'RESTORE TABLE' "$work/sql" | head -1 | cut -d: -f1)" ] && echo yes)" yes
-lacks "a plain table needs no create_table setting" "$(sqlall)" "must-exist"
+contains "merges are stopped for the table" "$(sqlall)" "SYSTEM STOP MERGES exampledb.events;"
+contains "and so is the TTL clean-up" "$(sqlall)" "SYSTEM STOP TTL MERGES exampledb.events;"
+check "per table: create, stop merges, stop TTL merges, restore, in that order" "$(order_ok exampledb.events)" yes
+lacks "no server-wide stop (it would miss tables the restore creates)" "$(sqlall)" "SYSTEM STOP MERGES;"
+contains "a plain table is created from its own definition, as it is" "$(sqlall)" "ENGINE = MergeTree"
+contains "and restored into the existing table" "$(sqlall)" "SETTINGS create_table = 'must-exist';"
+lacks "without the different-definition setting, which only an edited engine needs" "$(sqlall)" "allow_different_table_def"
 run billing FINAL_COUNT=80 META_LINE="$(meta 26.1.2.3 "$ENTRY_REPL" exampledb.records)"
 check "billing runs the same way (set name in the line)" "$(J '.set + "/" + .result')" "billing/ok"
 contains "a merging table is also counted with FINAL" "$(sqlall)" "FINAL"
@@ -173,13 +187,14 @@ check "an incremental whose base was made by another version runs the newer and 
 check "the newer image is the one started" "$(jq -r '.spec.containers[0].image' "$work/applied.json")" "clickhouse/clickhouse-server:26.1.2.3@$D1"
 
 # a Replicated table
-run audit META_LINE="$(meta 26.1.2.3 "$(jq -c '.engine = "ReplicatedMergeTree"' <<<"$ENTRY_PLAIN")")"
+run audit DEF="$DEF_REPL" META_LINE="$(meta 26.1.2.3 "$(jq -c '.engine = "ReplicatedMergeTree"' <<<"$ENTRY_PLAIN")")"
 check "a Replicated table passes" "$(J '.result')" ok
 contains "its definition is read from the backup's metadata directory" "$(sqlall)" "/audit/c1/b2/metadata/exampledb/events.sql"
 contains "it is created with the same columns and a plain engine" "$(sqlall)" "CREATE TABLE exampledb.events"
 contains "the engine lost its Replicated prefix and path arguments" "$(grep -A8 'CREATE TABLE exampledb.events' "$work/sql" | tr '\n' ' ')" "ENGINE = MergeTree()"
 lacks "no ATTACH and no UUID is left in the CREATE" "$(grep -A8 'CREATE TABLE exampledb.events' "$work/sql")" "ATTACH"
 lacks "no Replicated engine is created" "$(grep -A8 'CREATE TABLE exampledb.events' "$work/sql")" "ReplicatedMergeTree"
+check "the same order for it" "$(order_ok exampledb.events)" yes
 contains "the restore goes into the existing table" "$(sqlall)" "SETTINGS create_table = 'must-exist', allow_different_table_def = 1"
 REPL_META="$(meta 26.1.2.3 "$(jq -c '.engine = "ReplicatedMergeTree"' <<<"$ENTRY_PLAIN")")"
 run audit DEF="ATTACH TABLE _ UUID 'a'
@@ -200,6 +215,11 @@ ORDER BY ts" META_LINE="$REPL_META"
 check "no Replicated engine in the definition of a Replicated table is definition_unrecognised" "$(J '.reason')" definition_unrecognised
 run audit DEF="" META_LINE="$(meta 26.1.2.3 "$(jq -c '.engine = "ReplicatedMergeTree"' <<<"$ENTRY_PLAIN")")"
 check "a definition that cannot be read from the backup is reason restore, not a guess" "$(J '.reason')" restore
+
+# a plain table whose definition holds a Replicated engine the metadata does not name
+run audit DEF="$DEF_REPL"
+check "a definition holding a Replicated engine the metadata does not name is definition_unrecognised" "$(J '.reason')" definition_unrecognised
+lacks "and no RESTORE was sent" "$(sqlall)" "RESTORE TABLE"
 
 # the rest
 run audit NO_BACKUP=1

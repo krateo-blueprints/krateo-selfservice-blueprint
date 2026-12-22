@@ -79,15 +79,17 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    alert fires; there is no fallback. Keep the entry of an old version until the last backup made by it has expired. An incremental
    restores through its base, which has its own `metadata.json`: when the two versions differ the newer one is started and the line
    carries `"mixed_versions": true` (untested territory). When the first pod's version is not the backup's, it is replaced.
-3. `SYSTEM STOP MERGES` and `SYSTEM STOP TTL MERGES` run BEFORE the restore (one statement stops both merges and the row-TTL clean-up), so
-   nothing changes between the restore and the counts.
-4. One `RESTORE TABLE` per table in `tables`, in a database named as in the source, under `restoreTimeoutSeconds` (tables, never views;
+3. For EVERY table, one way: the table is created first from its definition read out of the backup, then `SYSTEM STOP MERGES <db>.<table>`
+   and `SYSTEM STOP TTL MERGES <db>.<table>` run for it, then the `RESTORE`. A server-wide stop before the restore would reach only tables
+   that already exist, and a table created by the `RESTORE` could merge before the counts (an aggregating table came back with half its
+   rows that way), so nothing changes between the restore and the counts only when the stop follows the create.
+4. Then one `RESTORE TABLE ... SETTINGS create_table = 'must-exist'` per table in `tables`, in a database named as in the source, under `restoreTimeoutSeconds` (tables, never views;
    an incremental restores its whole state in ONE RESTORE). Reading the metadata has its own `readTimeoutSeconds`. These limits make an
    untrusted storage certificate fail (`reason: timeout`) instead of ClickHouse retrying for minutes.
-   **A Replicated table** cannot be created on a server without Keeper, so the check creates it first: the table's definition is read from
-   the backup itself (`<backup>/metadata/<db>/<table>.sql`), with only the engine changed (the `Replicated` prefix and its two path arguments
-   removed, so `ReplicatedMergeTree(...)` becomes `MergeTree()`), then restores into it with `create_table = 'must-exist'` and
-   `allow_different_table_def = 1`. No column is written in this chart. A definition that cannot be read is `reason: restore`. The engine is edited by text, so the edit must match exactly once and leave no Replicated engine behind; otherwise the run fails with `reason: definition_unrecognised` and the unedited statement is never run.
+   Every definition is read from
+   the backup itself (`<backup>/metadata/<db>/<table>.sql`) and created as it is, except that a **Replicated** table (it cannot be created on
+   a server without Keeper) has only its engine changed (the `Replicated` prefix and its two path arguments removed, so
+   `ReplicatedMergeTree(...)` becomes `MergeTree()`); the restore into such a table adds `allow_different_table_def = 1`. No column is written in this chart. A definition that cannot be read is `reason: restore`. The engine is edited by text, so the edit must match exactly once and leave no Replicated engine behind; otherwise the run fails with `reason: definition_unrecognised` and the unedited statement is never run.
 5. Counts (`ch_compare`, one function), against the table's entry of `metadata.json`: the plain count must lie between the smaller and the larger of `rows_before` and
    `rows_after` (rows can fall during a backup) (equal bounds: exact); for a table with `merges_rows` the `count() FINAL` of the restore must lie between `rows_final_before`
    and `rows_final_after`. A count the backup could not take (null, or FINAL skipped above its size limit) is **not compared**: never a pass
