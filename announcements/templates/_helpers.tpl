@@ -91,3 +91,26 @@ def active($now): (try ((.spec.startsAt | ts) <= $now and $now < (.spec.endsAt |
 {{- end -}}
 {{- toJson $g -}}
 {{- end -}}
+
+{{- /*
+The word the page's texts use for the owner of a namespace: "tenant" (the default) or "organization". Anything else is refused here
+as well as by the schema, so a render with --skip-schema-validation refuses it too.
+*/ -}}
+{{- define "announcements.word" -}}
+{{- $w := ((.Values.tenancy | default dict).word | default "tenant") -}}
+{{- if not (has $w (list "tenant" "organization")) -}}
+{{- fail (printf "tenancy.word must be \"tenant\" or \"organization\", got %q" $w) -}}
+{{- end -}}
+{{- $w -}}
+{{- end -}}
+
+{{- /* The ending of the second catalog key a sentence has when the word is "organization": the first key stays as it is. */ -}}
+{{- define "announcements.keyEnd" -}}
+{{- if eq (include "announcements.word" .) "organization" }}-organization{{ end -}}
+{{- end -}}
+
+{{- /* The query string of the namespace list: tenancy.label as a label selector, URL-encoded. A bare key means key=true. */ -}}
+{{- define "announcements.tenantSelector" -}}
+{{- $l := ((.Values.tenancy | default dict).label | default "krateo.io/tenant") -}}
+{{- (ternary $l (printf "%s=true" $l) (contains "=" $l)) | urlquery -}}
+{{- end -}}

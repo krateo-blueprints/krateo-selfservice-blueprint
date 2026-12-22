@@ -234,3 +234,39 @@ tests:
         template: templates/portal/restactions.yaml
       - hasDocuments: {count: 0}
         template: templates/portal/rbac.yaml
+
+  - it: with tenancy.word organization the scope choice and the table cell carry their second keys and say organization
+    template: templates/portal/widgets.yaml
+    set: {tenancy: {word: organization}}
+    documentSelector: {path: metadata.name, value: announcements-create-form}
+    asserts:
+      - equal: {path: 'spec.widgetData.optionLabels[0].options[1].label', value: One organization}
+      - equal: {path: 'spec.widgetData.optionLabels[0].options[1].labelKey', value: app.announcements.form.scope-tenant-organization}
+      - equal: {path: 'spec.widgetData.optionLabels[0].options[1].value', value: tenant}
+
+  - it: with tenancy.word organization the table's scope cell asks for the second key of the tenant value only
+    template: templates/portal/widgets.yaml
+    set: {tenancy: {word: organization}}
+    documentSelector: {path: metadata.name, value: announcements-table}
+    asserts:
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'scope\."\+\.scope\+\(if \.scope == "tenant" then "-organization" else "" end\)'}
+
+  - it: the default word keeps the first keys and the tenant sentence
+    template: templates/portal/widgets.yaml
+    documentSelector: {path: metadata.name, value: announcements-create-form}
+    asserts:
+      - equal: {path: 'spec.widgetData.optionLabels[0].options[1].label', value: One tenant}
+      - equal: {path: 'spec.widgetData.optionLabels[0].options[1].labelKey', value: app.announcements.form.scope-tenant}
+
+  - it: an unknown tenancy.word is refused even when the schema is not applied
+    template: templates/portal/widgets.yaml
+    set: {tenancy: {word: org}}
+    asserts:
+      - failedTemplate: {errorPattern: 'tenancy.word must be|/tenancy/word'}
+
+  - it: the namespace list uses tenancy.label as a selector, a bare key meaning key=true
+    template: templates/portal/restactions.yaml
+    set: {tenancy: {label: example.test/team}}
+    documentSelector: {path: metadata.name, value: announcements-admin-form}
+    asserts:
+      - equal: {path: 'spec.api[0].path', value: '/api/v1/namespaces?labelSelector=example.test%2Fteam%3Dtrue'}

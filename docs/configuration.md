@@ -71,7 +71,7 @@ loft/vcluster 0.36 chart values. **Platform-wide:** `vcluster` is part of the `C
 
 | key | default | effect |
 |---|---|---|
-| `vcluster.controlPlane.statefulSet.resources` | 200m/256Mi → 4/4Gi | bounds the control-plane pod so tenants are quota-bounded (the quota counts requests). The limits leave room for an installer upgrade: at 1 CPU an upgrade stalls for an hour, and the control plane still uses all 4 CPU at rest, because its datastore is kine on SQLite. |
+| `vcluster.controlPlane.statefulSet.resources` | 750m/3Gi → 6/4Gi | bounds the control-plane pod so tenants are quota-bounded (the quota counts requests). The limits leave room for an installer upgrade: at 1 CPU an upgrade stalls for an hour, and the control plane still uses all 4 CPU at rest, because its datastore is kine on SQLite. The requests are what the control plane really uses (measured over a day on a live tenant: 646m CPU at the 95th percentile, 1.9 GiB of memory at the median and 2.1 GiB at most), so the node reserves it and does not evict it first under memory pressure. |
 | `vcluster.sync.fromHost.nodes.enabled` | `true` | pull real host node objects into the virtual cluster so the child scheduler sees real capacity (a full nested Krateo needs ~35–40 pods). |
 | `vcluster.sync.fromHost.nodes.selector.all` | `true` | sync all host nodes. |
 
