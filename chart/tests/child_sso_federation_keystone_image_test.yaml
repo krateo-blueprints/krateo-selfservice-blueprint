@@ -58,9 +58,9 @@ tests:
   - it: a replacement with a digest is passed, as the line before tenantUser
     documentSelector: {path: kind, value: Vcluster}
     profile:
-      childKrateo.ssoFederation.keystoneImage: "registry.example.test/keystone:1@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'keystoneImage: registry\.example\.test/keystone:1@sha256:0{64}\ntenantUser:'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'keystoneImage: ghcr\.io/krateo-blueprints/keystone-oidc:2025\.1-ubuntu_jammy@sha256:0{64}\ntenantUser:'}
   - it: a replacement without a digest is refused, naming the key
     profile:
       childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy"
