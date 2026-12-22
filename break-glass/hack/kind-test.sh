@@ -524,4 +524,85 @@ k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c 'touch -d "@$(( $(dat
 waitFor 15 k -n "$REL_NS" exec deploy/break-glass-controller -- sh -c "$PROBE" && pass "the next pass refreshes the heartbeat" || fail "the heartbeat was not refreshed"
 A patch grants $G12 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
 
+step "13. The view scope never reaches Secrets, even where the cluster's own view does"
+# Some managed Kubernetes services label a wide ClusterRole aggregate-to-view; the cluster's `view` then reads everything. Plant exactly that.
+ROOT apply -f - >/dev/null 2>&1 <<'Y'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: provider-wide-view, labels: {rbac.authorization.k8s.io/aggregate-to-view: "true"}}
+rules: [{apiGroups: ["*"], resources: ["*"], verbs: [get, list, watch]}]
+Y
+waitFor 60 bash -c "kubectl --kubeconfig $KC --context $CTX get clusterrole view -o json | jq -e '[.rules[] | select(.resources == [\"*\"])] | length > 0' >/dev/null" \
+  && pass "the cluster's own view now carries the planted wide rule (aggregated)" || fail "the aggregation did not reach the cluster's view"
+ROOT -n default create secret generic probe-secret --from-literal=planted=dummy >/dev/null 2>&1
+ROOT -n default create deployment probe-dep --image=registry.k8s.io/pause:3.10 >/dev/null 2>&1
+ROOT create clusterrolebinding control-view --clusterrole=view --user=ctl-user >/dev/null 2>&1
+waitFor 30 k --as=ctl-user -n default get secret probe-secret -o name \
+  && pass "(control) binding the cluster's own view WOULD read a Secret (its name is listed)" || fail "(control) the cluster's view did not read the planted Secret: the test has no teeth"
+G13=g13; A create -f <(grant_yaml $G13 admin-a view 3m) >/dev/null 2>&1 || fail "could not file $G13"
+B patch grants $G13 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G13"
+waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G13 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G13 (scope view) is Active" || fail "$G13 did not become Active: $(logs)"
+[ "$(k get clusterrolebinding "pam-$G13-$(gid $G13)" -o jsonpath='{.roleRef.name}' 2>/dev/null)" = krateo-break-glass-view ] && pass "the binding of the scope view names krateo-break-glass-view, not the cluster's view" || fail "the binding names another role"
+expect_refused "a grant for view can NOT read a Secret on this cluster" "forbidden" PAM $G13 -n default get secret probe-secret -o name
+expect_ok "a grant for view can read a Deployment" PAM $G13 -n default get deployment probe-dep -o name
+[ "$(PAM $G13 auth can-i get secrets -n default 2>/dev/null)" = no ] && pass "can-i get secrets (scope view): no" || fail "can-i get secrets (scope view) is not no"
+[ "$(PAM $G13 auth can-i create pods/exec -n default 2>/dev/null)" = no ] && pass "can-i create pods/exec (scope view): no" || fail "can-i create pods/exec (scope view) is not no"
+A patch grants $G13 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
+
+step "13b. The render guard on a live cluster, and the run-time check"
+cat > "$S/wide-scope.yaml" <<'Y'
+scopes:
+  - {name: wide, clusterRole: provider-wide-view}
+Y
+expect_refused "the render refuses a scope whose live role reads Secrets (a lookup against this cluster)" "reaches Secrets" h upgrade --install break-glass "$S/chart" -n "$REL_NS" --dry-run=server "${HSET[@]}" -f "$S/wide-scope.yaml"
+cat > "$S/agg-scope.yaml" <<'Y'
+scopes:
+  - {name: view, clusterRole: view}
+Y
+expect_refused "the render refuses the cluster's aggregated view (static, naming the way out)" "krateo-break-glass-view" h upgrade --install break-glass "$S/chart" -n "$REL_NS" --dry-run=server "${HSET[@]}" -f "$S/agg-scope.yaml"
+cat > "$S/ok-scope.yaml" <<'Y'
+scopes:
+  - {name: view, clusterRole: view, readsSecrets: true}
+Y
+expect_ok "(control) the same scope renders once it declares readsSecrets: true" h upgrade --install break-glass "$S/chart" -n "$REL_NS" --dry-run=server "${HSET[@]}" -f "$S/ok-scope.yaml"
+ROOT apply -f - >/dev/null 2>&1 <<'Y'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: bg-narrow}
+rules: [{apiGroups: [""], resources: [pods], verbs: [get, list, watch]}]
+Y
+cat > "$S/narrow-scope.yaml" <<'Y'
+scopes:
+  - {name: cluster-admin, clusterRole: cluster-admin, readsSecrets: true}
+  - {name: view, clusterRole: krateo-break-glass-view}
+  - {name: narrow, clusterRole: bg-narrow}
+Y
+install -f "$S/narrow-scope.yaml" && pass "a scope whose role reads no Secret installs" || fail "the narrow scope did not install"
+k -n "$REL_NS" rollout status deploy/break-glass-controller --timeout=240s >/dev/null 2>&1 || fail "the controller did not roll out with the new scopes"
+G14=g14; A create -f <(grant_yaml $G14 admin-a narrow 4m) >/dev/null 2>&1 || fail "could not file $G14"
+B patch grants $G14 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G14"
+waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G14 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G14 (scope narrow) is Active" || fail "$G14 did not become Active: $(logs)"
+UID14=$(gid $G14); has_crb $G14 && pass "$G14 has its binding" || fail "$G14 has no binding"
+# The role widens after the grant started, as an aggregated role does when a provider adds a rule.
+ROOT patch clusterrole bg-narrow --type=json -p '[{"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["secrets"],"verbs":["get"]}}]' >/dev/null 2>&1 || fail "could not widen bg-narrow"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G14 -o jsonpath='{.status.phase}')\" = Expired ]" && pass "$G14 ended at once when its role began to reach Secrets (phase Expired)" || { fail "$G14 did not end: $(logs)"; }
+has_crb $G14 && fail "$G14 still has its binding" || pass "$G14's binding is gone"
+r14=$(k get grants $G14 -o jsonpath='{.status.reason}' 2>/dev/null); grep -q "ScopeReadsSecrets" <<<"$r14" && grep -q "reads Secrets" <<<"$r14" && pass "the reason is in the grant's status" || fail "no reason in the status: $r14"
+ev "$r14"
+G15=g15; A create -f <(grant_yaml $G15 admin-a narrow 4m) >/dev/null 2>&1 || fail "could not file $G15"
+B patch grants $G15 --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || fail "could not approve $G15"
+sleep 12
+[ "$(phase $G15)" = Approved ] && pass "$G15 (role now reaches Secrets) stays Approved" || fail "$G15 is $(phase $G15)"
+has_crb $G15 && fail "$G15 got a binding to a role that reaches Secrets" || pass "$G15 has no binding"
+r15=$(k get grants $G15 -o jsonpath='{.status.reason}' 2>/dev/null); grep -q "reaches Secrets" <<<"$r15" && pass "the status says why it did not start" || fail "no reason on $G15: $r15"
+# restoring the narrow role lets the pending grant start: the check is on every pass, the grant retries
+ROOT apply -f - >/dev/null 2>&1 <<'Y'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: bg-narrow}
+rules: [{apiGroups: [""], resources: [pods], verbs: [get, list, watch]}]
+Y
+waitFor 40 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G15 -o jsonpath='{.status.phase}')\" = Active ]" && pass "(control) with the role narrow again $G15 starts" || fail "$G15 did not start once the role was narrow: $(logs)"
+A patch grants $G15 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
+
 echo; k get grants

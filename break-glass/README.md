@@ -80,6 +80,25 @@ key in its spec), and the installer's objects.
 Config maps are in the list because an incident needs them; they are not meant to hold credentials, and a cluster that keeps one there
 should not let an operator view them: change the role in the chart, not on the cluster (Helm undoes a manual edit at the next upgrade).
 
+### The scope check: at render, and on every pass
+
+Every declared scope's role is judged by ONE table of rights (`files/reads-secrets.jq`, mirrored for Helm in `templates/_roleRisks.tpl`, both
+run against the same 43 test roles in `tests/roles-table.json`). A role is refused when it can read or write Secrets, impersonate, mint
+service account tokens, bind or escalate, write RBAC objects, create or change pods and workloads, open `exec`, `attach`, `portforward` or
+any `proxy`, write admission policies or CRDs, or touch compositions; `*` and `*/exec`-style wildcards count, and so does a rule limited by
+`resourceNames` (the message names them). A scope that declares `readsSecrets: true` (this scope can read Secrets, directly or indirectly)
+is accepted; the default `cluster-admin` does.
+
+- At render: the live role is read with a COLLECTION lookup filtered in the template (never a named one, which would give the chart's
+  inspector a wider right). Offline, and for a role that does not exist yet, the render passes. A scope of `view`, `edit` or `admin` without
+  the declaration is refused at once, naming `krateo-break-glass-view`.
+- At run time: before it binds, and on EVERY pass for an Active grant too, the controller reads the role (it holds `get` on the declared
+  role names only, besides `bind`). A role that now reaches Secrets, is gone, or is not the role the grant was bound to ends the grant at
+  once: bindings and credential removed, phase Expired, `status.reason` says why (`ScopeReadsSecrets`, `ScopeChanged`). An Approved grant
+  whose role is not acceptable stays Approved with the reason and starts when the role is acceptable. A role that cannot be READ (a
+  refused read is not "missing") makes no binding and leaves an existing one until the grant expires; an error is logged each pass.
+- The grant status carries `scopeReadsSecrets`, and the admin page shows it in the column "Reads Secrets".
+
 ## Four eyes, and how approval is recorded
 
 `ValidatingAdmissionPolicy krateo-break-glass-grants` (rendered from `templates/grant-policy.yaml`; every rule has its own message):
