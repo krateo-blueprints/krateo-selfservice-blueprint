@@ -23,6 +23,17 @@ For a listed tenant:
 - the child runs no Keycloak, database operator, step-up bootstrap or basic-auth bridge for OpenStack, and the tenant's edge routes only
   `keystone.<host>` and `horizon.<host>`.
 
+## The mode is set at creation
+
+A tenant keeps the sign-in mode it was created with. `childKrateo.openstackSso.enabled` can't be switched on an existing tenant, in either direction: the API server refuses the change (a transition rule on the instance's schema, the same kind as the one for `datastore`) with a message that names the key. The reason is that the tenant's OpenStack object is applied once, when it is created, and is never patched afterwards, and the mode (the platform's Keycloak, or a Keycloak of its own) is part of it. Switching `enabled` off would also start the own-Keycloak federation beside an object that still trusts the platform's issuer, whose client for it would be gone, so OpenStack sign-in would stop.
+
+- An instance that predates the feature has no key. An absent key counts as `false`, so writing `false` is accepted and `true` is refused.
+- Writing the same value again, and an ordinary update that does not touch the key, are accepted.
+- The rule cannot see whether a federation exists, so it also refuses switching on for a tenant that has no federation. The way to change the mode is a new instance, in either direction.
+- Deleting an instance is not an update and stays possible.
+- Taking the tenant off the platform's list (`openstack-sso-tenants`) while `enabled` is still `true` is refused by the render, naming the key. Delete the instance first, then edit the list.
+- `childKrateo.openstackSso.project` is not covered by the rule. The federation release writes it into the Keystone project object and the sign-in mapping on every reconcile, not only at creation. What a later change does to a tenant that already has users has not been tried. Treat it as fixed too until it has been.
+
 ## Who gets in, and for how long
 
 Everyone in the tenant's own group at the platform's Keycloak (`child:<owner>.<instance>:member`) gets an OpenStack account at their first sign-in, with the role `member` in the tenant's project and nothing more: nobody gets an administrator role in OpenStack this way. After someone is removed from the group their access ends within one hour plus one minute at most (the Keystone token's life, 3600 s, plus the Apache module's own session, 60 s), and at once when their session at Keycloak is ended and Keycloak's logout reaches Horizon (details in child-sso-federation's README, "Signing out everywhere").

@@ -21,6 +21,10 @@
     {
       "rule": "!has(oldSelf.instanceName) || (has(self.instanceName) && self.instanceName == oldSelf.instanceName)",
       "message": "instanceName can't be changed after creation: the instance's gateway key, budget alert and hostname are named from it. Create a new instance instead."
+    },
+    {
+      "rule": "(has(self.childKrateo) && has(self.childKrateo.openstackSso) && has(self.childKrateo.openstackSso.enabled) && self.childKrateo.openstackSso.enabled) == (has(oldSelf.childKrateo) && has(oldSelf.childKrateo.openstackSso) && has(oldSelf.childKrateo.openstackSso.enabled) && oldSelf.childKrateo.openstackSso.enabled)",
+      "message": "childKrateo.openstackSso.enabled can't be changed after creation: the tenant's OpenStack object is set when it is created and never patched, and the sign-in mode (the platform's Keycloak, or a Keycloak of its own) is part of it. This also refuses switching it on for a tenant that has no federation. Create a new instance instead."
     }
   ],
   "properties": {
