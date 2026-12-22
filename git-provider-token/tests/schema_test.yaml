@@ -44,10 +44,10 @@ tests:
     template: templates/token.yaml
     asserts:
       - failedTemplate: {errorPattern: "never be served to tenants"}
-  - it: renders a parent-only token with the organization permission, no repo-admin, and no door
+  - it: renders a parent-only token with exactly the permissions named, no repo-admin, and no door
     set:
       tenantStore.enabled: false
-      permissions.administration: null
+      permissions.metadata: read
       permissions.organization_custom_properties: admin
     asserts:
       - equal: {path: spec.permissions, value: {metadata: read, organization_custom_properties: admin}}
@@ -55,3 +55,22 @@ tests:
         documentSelector: {path: kind, value: GithubAccessToken}
       - hasDocuments: {count: 0}
         template: templates/store.yaml
+  - it: a parent-only token with permissions left out is refused, not given the defaults
+    set: {tenantStore.enabled: false}
+    template: templates/token.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "There is no default"}
+  - it: a parent-only token may hold administration when it is named
+    set:
+      tenantStore.enabled: false
+      permissions.administration: write
+      permissions.metadata: read
+    template: templates/token.yaml
+    documentSelector: {path: kind, value: GithubAccessToken}
+    asserts:
+      - equal: {path: spec.permissions, value: {administration: write, metadata: read}}
+  - it: with the tenant store on, the defaults are unchanged and anything set is laid over them
+    template: templates/token.yaml
+    documentSelector: {path: kind, value: GithubAccessToken}
+    asserts:
+      - equal: {path: spec.permissions, value: {administration: write, metadata: read}}
