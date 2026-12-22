@@ -49,6 +49,21 @@ Tests: `helm unittest trial-reaper` (the guard, with the cluster mocked), `bash 
 `bash trial-reaper/tests/kind/onboarding.sh` (kind: a fresh install, a tenant namespace, expiry, a standard tenant, a foreign
 ConfigMap, and the selfservice-krateo chart reading the same values).
 
+## What the reaper may delete (`deletePolicy`, default on)
+
+The reaper's Role holds `get` and `delete` on every Secret of `creditNamespace`: RBAC cannot name the Secrets it removes, their names derive
+from tenant data. A taken-over reaper could therefore sign every administrator out. A `ValidatingAdmissionPolicy` (`trial-reaper-delete`, with a
+binding that denies) narrows the reaper's ServiceAccount, and only it (other callers are outside the policy), to four name forms:
+`<cluster>-llm-client-key`, `<cluster>-llm-client-key-b`, `<user>-clientconfig`, `<user>-clientconfig-stepup`. A session Secret counts only when
+`oldObject` proves it is a person's: it carries `deletePolicy.personLabel` (default `authn.krateo.io/principal=human`, written by authn) and no
+group of its `authn.krateo.io/groups` annotation is in `adminGroups`. A machine's, an administrator's, an unlabelled and any other Secret is refused
+with a message that names none. `failurePolicy: Fail`. Needs Kubernetes 1.30 or later; with an empty `personLabel` only the administrator test remains.
+Tests: `helm unittest trial-reaper` and `bash trial-reaper/tests/kind/delete-policy.sh` (the deletes are made as the reaper's ServiceAccount; with the
+binding removed the same delete goes through).
+
+**A session Secret written before authn labelled it** (no `principal` label) is not deleted by the reaper and its teardown reports the refusal; relabel it
+or set `deletePolicy.personLabel` empty.
+
 ## Trial length, per tenant
 
 A trial's deadline is the tenant namespace's creation time plus its length in hours. The length comes from, first match wins:

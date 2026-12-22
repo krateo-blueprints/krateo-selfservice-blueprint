@@ -161,6 +161,21 @@
           "description": "Consent for ONE value: counts only when it equals durationHours. Needed when this release would start to end tenants (first setting, a shorter length, standard to trial, or dryRun turned off) while tenant namespaces exist."
         }
       }
+    },
+    "deletePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Admission policy that narrows what the reaper may delete in creditNamespace (see values.yaml).",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "personLabel": {
+          "type": "string",
+          "pattern": "^([^=]+=[^=]+)?$",
+          "description": "key=value label that proves a session Secret is a person's; empty = not required."
+        }
+      }
     }
   },
   "required": [
