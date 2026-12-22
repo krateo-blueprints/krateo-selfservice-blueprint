@@ -21,6 +21,14 @@
     {
       "rule": "!has(oldSelf.instanceName) || (has(self.instanceName) && self.instanceName == oldSelf.instanceName)",
       "message": "instanceName can't be changed after creation: the instance's gateway key, budget alert and hostname are named from it. Create a new instance instead."
+    },
+    {
+      "rule": "(has(self.childKrateo) && has(self.childKrateo.openstackSso) && has(self.childKrateo.openstackSso.enabled) && self.childKrateo.openstackSso.enabled) == (has(oldSelf.childKrateo) && has(oldSelf.childKrateo.openstackSso) && has(oldSelf.childKrateo.openstackSso.enabled) && oldSelf.childKrateo.openstackSso.enabled)",
+      "message": "childKrateo.openstackSso.enabled can't be changed after creation: the tenant's OpenStack object is set when it is created and never patched, and the sign-in mode (the platform's Keycloak, or a Keycloak of its own) is part of it. This also refuses switching it on for a tenant that has no federation. Create a new instance instead."
+    },
+    {
+      "rule": "!(has(self.childKrateo) && has(self.childKrateo.openstackSso) && has(self.childKrateo.openstackSso.enabled) && self.childKrateo.openstackSso.enabled) || ((has(self.childKrateo) && has(self.childKrateo.openstackSso) && has(self.childKrateo.openstackSso.project) && self.childKrateo.openstackSso.project != '') ? self.childKrateo.openstackSso.project : (has(self.instanceName) ? self.instanceName : '')) == ((has(oldSelf.childKrateo) && has(oldSelf.childKrateo.openstackSso) && has(oldSelf.childKrateo.openstackSso.project) && oldSelf.childKrateo.openstackSso.project != '') ? oldSelf.childKrateo.openstackSso.project : (has(oldSelf.instanceName) ? oldSelf.instanceName : ''))",
+      "message": "childKrateo.openstackSso.project can't be changed after creation while OpenStack sign-in is on: it is written into the tenant's Keystone project and sign-in mapping, and a change has not been proven on a tenant that already has users (the likely result is a second project, with the users mapped to it and the first one's resources left behind). Leaving it out is the same as setting it to the instance name. Create a new instance instead."
     }
   ],
   "properties": {

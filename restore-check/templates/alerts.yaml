@@ -46,4 +46,45 @@ spec:
   thresholdType: above
   severity: {{ $a.severity }}
 {{- end }}
+{{- /* The daily light check of a ClickHouse set (restore-check.sh probe): a failed line, or no ok line for two days. */}}
+{{- range $set := (include "restore-check.chsets" . | fromJsonArray) }}
+{{- if $.Values.probe.enabled }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ printf "restore-check-%s-probe-failed" $set }}
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+spec:
+  displayName: {{ printf "The %s backups cannot be found or are too old" $set | quote }}
+  description: {{ printf "The daily check of set %s printed a result \"failed\" line: no complete backup could be listed or read, or the newest one is older than its limit (reason download, timeout, rpo_exceeded, verify_failed, chain_mismatch). Someone with the backup writer's key can hide backups while the backup job still reports success. See the restore-check chart README." $set | quote }}
+  where: >-
+    {{ printf "Body LIKE '%%{\"event\":\"krateo.backup.backup_probe\",\"set\":\"%s\",\"result\":\"failed\"%%'" $set }}
+  interval: 1d
+  consecutiveWindows: 1
+  threshold: 1
+  thresholdType: above
+  severity: {{ $a.severity }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ printf "restore-check-%s-probe-missing" $set }}
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+spec:
+  displayName: {{ printf "No successful daily check of the %s backups" $set | quote }}
+  description: {{ printf "The daily check of set %s printed no result ok line for 3 days: it did not run, or its log lines are not shipped." $set | quote }}
+  where: >-
+    {{ printf "Body LIKE '%%{\"event\":\"krateo.backup.backup_probe\",\"set\":\"%s\",\"result\":\"ok\"%%'" $set }}
+  interval: 1d
+  consecutiveWindows: 3
+  threshold: 1
+  thresholdType: below
+  severity: {{ $a.severity }}
+{{- end }}
+{{- end }}
 {{- end }}

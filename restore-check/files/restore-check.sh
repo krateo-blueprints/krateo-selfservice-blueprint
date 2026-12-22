@@ -2,6 +2,7 @@
 # restore-check: restore each enabled backup set into a throwaway copy, check it, print one structured line, delete the copy.
 #
 #   restore-check.sh run     the weekly test (CronJob restore-check)
+#   restore-check.sh probe   the daily light check of the ClickHouse sets: newest complete backup, its age, no restore (CronJob restore-check-probe)
 #   restore-check.sh sweep   delete scratch objects older than the TTL (CronJob restore-check-sweeper)
 #
 # What it prints: on STDOUT, ONE JSON object per set per run, closed-set values only, no free text (the Alerts read it):
@@ -43,11 +44,12 @@ RUN_ID=""        # the run being made, for the label and the lines
 CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
 # What is known of the run so far; "" means unknown and the field is left out of the line.
 RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; CMP=""; MIXED=""
+EVENT=krateo.backup.restore_check   # the daily light check prints krateo.backup.backup_probe
 
 emit() { # <set> <result> <reason>
   jq -nc --arg set "$1" --arg result "$2" --arg reason "$3" --arg run "$RUN_ID" --arg bid "$BACKUP_ID" --arg newest "$NEWEST" \
-    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" \
-    '{event: "krateo.backup.restore_check", set: $set, result: $result, reason: $reason}
+    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" \
+    '{event: $ev, set: $set, result: $result, reason: $reason}
      + (if $bid != "" then {backup_id: $bid} else {} end)
      + (if $newest != "" then {newest: $newest} else {} end)
      + (if $rto != "" then {rto_seconds: ($rto | tonumber)} else {} end)
@@ -457,6 +459,29 @@ ch_read_definition() { # <url>/<set>/<chain> <db> <table>
   return 1
 }
 
+# The ONE rule for "the newest complete backup of a set", used by the weekly restore and by the daily light check: ClickHouse lists
+# <url>/<set>/*/*/metadata.json (list and read only). A backup without it is not in the answer, the .lock objects and their delete markers
+# are not matched, and the greatest path is the newest chain's newest backup. Needs a running throwaway server ($CH_POD), $cfg, $rd, $set.
+# Sets meta, chain, bid, mver, BACKUP_ID and RPO (the backup's age in seconds); on a failure it prints the result line and returns 1.
+ch_newest_backup() {
+  local out s line path_ e
+  out=$(ch_meta_at "$url/$bset/*/*/metadata.json"); s=$?
+  if [ "$s" = 124 ]; then fail_set "$set" timeout "reading the backup's metadata.json took more than ${rd}s"; return 1; fi
+  if [ "$s" != 0 ]; then fail_set "$set" download "the backup could not be listed or read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
+  line=$(head -n 1 <<<"$out")
+  if [ -z "$line" ]; then fail_set "$set" download "no complete backup (no metadata.json) under $bset"; return 1; fi
+  path_=$(jq -r '.path' <<<"$line"); meta=$(jq -c '.line | fromjson' <<<"$line" 2>/dev/null) || meta=""
+  [ -n "$meta" ] || { fail_set "$set" verify_failed "metadata.json is not JSON"; return 1; }
+  chain=$(jq -r '.chain // empty' <<<"$meta"); bid=$(jq -r '.id // empty' <<<"$meta"); mver=$(jq -r '.clickhouse_version // empty' <<<"$meta")
+  [[ "$chain" =~ ^[A-Za-z0-9._-]+$ && "$bid" =~ ^[A-Za-z0-9._-]+$ ]] || { fail_set "$set" verify_failed "metadata.json has no usable chain and id"; return 1; }
+  BACKUP_ID=$bid
+  case "$path_" in */"$chain/$bid/metadata.json") ;; *) fail_set "$set" chain_mismatch "metadata.json says $chain/$bid but it was read from $path_"; return 1 ;; esac
+  e=$(jq -r '(.end_time // empty) | fromdateiso8601? // empty' <<<"$meta")
+  [[ "$e" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "metadata.json has no readable end_time"; return 1; }
+  RPO=$(( $(now) - e )); [ "$RPO" -ge 0 ] || RPO=0
+  return 0
+}
+
 run_set_clickhouse() { # <set>
   local set=$1 name suffix url bset t0 out meta path_ line mver bver chain bid table rows eng e n s ready rd rs target col
   local img rimg rver def raw tdb tbl worst=exact f final
@@ -477,22 +502,8 @@ run_set_clickhouse() { # <set>
     return 1
   fi
 
-  # 2. The newest COMPLETE backup: ClickHouse lists <url>/<set>/*/*/metadata.json (list and read only). A backup without it is not in
-  #    the answer, the .lock objects and their delete markers are not matched, and the greatest path is the newest chain's newest backup.
-  out=$(ch_meta_at "$url/$bset/*/*/metadata.json"); s=$?
-  if [ "$s" = 124 ]; then fail_set "$set" timeout "reading the backup's metadata.json took more than ${rd}s"; return 1; fi
-  if [ "$s" != 0 ]; then fail_set "$set" download "the backup could not be listed or read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
-  line=$(head -n 1 <<<"$out")
-  if [ -z "$line" ]; then fail_set "$set" download "no complete backup (no metadata.json) under $bset"; return 1; fi
-  path_=$(jq -r '.path' <<<"$line"); meta=$(jq -c '.line | fromjson' <<<"$line" 2>/dev/null) || meta=""
-  [ -n "$meta" ] || { fail_set "$set" verify_failed "metadata.json is not JSON"; return 1; }
-  chain=$(jq -r '.chain // empty' <<<"$meta"); bid=$(jq -r '.id // empty' <<<"$meta"); mver=$(jq -r '.clickhouse_version // empty' <<<"$meta")
-  [[ "$chain" =~ ^[A-Za-z0-9._-]+$ && "$bid" =~ ^[A-Za-z0-9._-]+$ ]] || { fail_set "$set" verify_failed "metadata.json has no usable chain and id"; return 1; }
-  BACKUP_ID=$bid
-  case "$path_" in */"$chain/$bid/metadata.json") ;; *) fail_set "$set" chain_mismatch "metadata.json says $chain/$bid but it was read from $path_"; return 1 ;; esac
-  e=$(jq -r '(.end_time // empty) | fromdateiso8601? // empty' <<<"$meta")
-  [[ "$e" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "metadata.json has no readable end_time"; return 1; }
-  RPO=$(( $(now) - e )); [ "$RPO" -ge 0 ] || RPO=0
+  # 2. The newest COMPLETE backup (ch_newest_backup, the one rule of the weekly restore and the daily light check).
+  ch_newest_backup || return 1
 
   # 3. The version to start is the one the backup names, from the set's list, never another: an incremental restores through its base, so
   #    the base's version counts too, and when they differ the newer one is started and the run says so (untested territory).
@@ -592,6 +603,27 @@ run_set_clickhouse() { # <set>
   emit "$set" ok none
   return 0
 }
+
+# The daily light check: no restore, no version list, no counts. It only finds the newest complete backup of the set (the same rule as the
+# weekly restore), reads its metadata.json and checks its age against the set's limit. Reason: a holder of the backup writer's key could
+# hide every backup while the backup job still reports success, and a week is too long to notice. Any ClickHouse image listed will do
+# (the newest listed one), because only the s3 function is used.
+probe_set_clickhouse() { # <set>
+  local set=$1 name suffix url bset out meta chain bid mver rd ready rimg target rver
+  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; CMP=""; MIXED=""; EVENT=krateo.backup.backup_probe
+  cfg=$(jq -c --arg s "$set" '.sets[$s]' "$CONFIG")
+  url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg")
+  ready=$(jq -r .readyTimeoutSeconds <<<"$cfg"); rd=$(jq -r .readTimeoutSeconds <<<"$cfg")
+  suffix=${RUN_ID##*-}; name="rc-$set-$suffix"; CURRENT_NAME=$name; CH_POD=$name
+  rver=$(jq -r '.images | keys[]' <<<"$cfg" | sort -V | tail -1); rimg=$(ch_image "$rver")
+  [ -n "$rimg" ] || { fail_set "$set" restore "no ClickHouse image is listed for the set"; return 1; }
+  if ! ch_start_pod "$name" "$rimg"; then fail_set "$set" timeout "the throwaway ClickHouse was not Ready after ${ready}s"; return 1; fi
+  ch_newest_backup || return 1
+  target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
+  if [ "$RPO" -gt "$target" ]; then fail_set "$set" rpo_exceeded "the newest complete backup is $RPO s old, the limit is $target s"; return 3; fi
+  emit "$set" ok none
+  return 0
+}
 run_set_audit() { run_set_clickhouse audit; }
 run_set_billing() { run_set_clickhouse billing; }
 
@@ -626,6 +658,20 @@ mode_run() {
   return "$rc"
 }
 
+mode_probe() {
+  local rc=0 set r busy
+  busy=$(young_runs)
+  if [ "${busy:-0}" != 0 ]; then log "restore-check-skipped reason=other_run_in_progress"; return 0; fi
+  for set in ${SETS:?SETS is required}; do
+    RUN_ID=$(make_run_id); CURRENT_SET=$set
+    if ! declare -F "probe_set_clickhouse" >/dev/null || [ "$(jq -r --arg s "$set" '.sets[$s].kind // empty' "$CONFIG")" != clickhouse ]; then continue; fi
+    probe_set_clickhouse "$set"; r=$?
+    [ "$r" = 0 ] || rc=1
+    cleanup_run "$set" || rc=1
+  done
+  return "$rc"
+}
+
 mode_sweep() {
   local ttl kind n found=0
   ttl=$(jq -r .ttlSeconds "$CONFIG")
@@ -642,5 +688,6 @@ mode_sweep() {
 case "${1:-}" in
   run) mode_run ;;
   sweep) mode_sweep ;;
-  *) echo "usage: restore-check.sh run|sweep" >&2; exit 2 ;;
+  probe) mode_probe ;;
+  *) echo "usage: restore-check.sh run|probe|sweep" >&2; exit 2 ;;
 esac

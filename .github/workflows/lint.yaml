@@ -450,6 +450,8 @@ jobs:
       # throwaway pod: the passing line, each count rule, the age limit, a newer backup, no complete backup, each limit, and the pod's removal.
       - name: restore-check ClickHouse script tests
         run: bash restore-check/tests/script-clickhouse.sh
+      - name: restore-check denied_by (the kind test's refusal check) against real mc answers
+        run: bash restore-check/tests/denied-by.sh
       # Authoritative. child-platform-status' two jq filters, rendered, against fixture composition lists: the installer's
       # version and Ready, the counts and the not-Ready list, sorted, bounded, the same for the same input in any order.
       - name: child-platform-status filter tests
