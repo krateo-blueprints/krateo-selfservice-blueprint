@@ -1,0 +1,859 @@
+[
+ {
+  "name": "empty role",
+  "rules": [],
+  "risky": false,
+  "mention": ""
+ },
+ {
+  "name": "the chart's own view role (read-only)",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods",
+     "pods/log",
+     "services",
+     "configmaps",
+     "events",
+     "namespaces",
+     "nodes"
+    ],
+    "verbs": [
+     "get",
+     "list",
+     "watch"
+    ]
+   },
+   {
+    "apiGroups": [
+     "apps"
+    ],
+    "resources": [
+     "deployments",
+     "statefulsets"
+    ],
+    "verbs": [
+     "get",
+     "list",
+     "watch"
+    ]
+   },
+   {
+    "apiGroups": [
+     "batch"
+    ],
+    "resources": [
+     "jobs",
+     "cronjobs"
+    ],
+    "verbs": [
+     "get",
+     "list",
+     "watch"
+    ]
+   },
+   {
+    "apiGroups": [
+     "apiextensions.k8s.io"
+    ],
+    "resources": [
+     "customresourcedefinitions"
+    ],
+    "verbs": [
+     "get",
+     "list",
+     "watch"
+    ]
+   },
+   {
+    "apiGroups": [
+     "core.krateo.io",
+     "breakglass.krateo.io"
+    ],
+    "resources": [
+     "compositiondefinitions",
+     "grants"
+    ],
+    "verbs": [
+     "get",
+     "list",
+     "watch"
+    ]
+   }
+  ],
+  "risky": false,
+  "mention": ""
+ },
+ {
+  "name": "pods and logs read",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods",
+     "pods/log"
+    ],
+    "verbs": [
+     "get",
+     "list",
+     "watch"
+    ]
+   }
+  ],
+  "risky": false,
+  "mention": ""
+ },
+ {
+  "name": "deployments read",
+  "rules": [
+   {
+    "apiGroups": [
+     "apps"
+    ],
+    "resources": [
+     "deployments"
+    ],
+    "verbs": [
+     "get",
+     "list",
+     "watch"
+    ]
+   }
+  ],
+  "risky": false,
+  "mention": ""
+ },
+ {
+  "name": "a custom group named secrets",
+  "rules": [
+   {
+    "apiGroups": [
+     "example.io"
+    ],
+    "resources": [
+     "secrets"
+    ],
+    "verbs": [
+     "get",
+     "list",
+     "watch"
+    ]
+   }
+  ],
+  "risky": false,
+  "mention": ""
+ },
+ {
+  "name": "non-resource URLs only",
+  "rules": [
+   {
+    "nonResourceURLs": [
+     "/healthz"
+    ],
+    "verbs": [
+     "get"
+    ]
+   }
+  ],
+  "risky": false,
+  "mention": ""
+ },
+ {
+  "name": "a provider's aggregate-to-view rule: everything, read",
+  "rules": [
+   {
+    "apiGroups": [
+     "*"
+    ],
+    "resources": [
+     "*"
+    ],
+    "verbs": [
+     "get",
+     "list",
+     "watch"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "reads Secrets"
+ },
+ {
+  "name": "secrets get",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "secrets"
+    ],
+    "verbs": [
+     "get"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "reads Secrets"
+ },
+ {
+  "name": "secrets list",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "secrets"
+    ],
+    "verbs": [
+     "list"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "reads Secrets"
+ },
+ {
+  "name": "secrets watch",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "secrets"
+    ],
+    "verbs": [
+     "watch"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "reads Secrets"
+ },
+ {
+  "name": "one named secret",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "secrets"
+    ],
+    "verbs": [
+     "get"
+    ],
+    "resourceNames": [
+     "db-password"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "only db-password"
+ },
+ {
+  "name": "secrets through a resource wildcard",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "*"
+    ],
+    "verbs": [
+     "get"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "reads Secrets"
+ },
+ {
+  "name": "secrets through a verb wildcard",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "secrets"
+    ],
+    "verbs": [
+     "*"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "reads Secrets"
+ },
+ {
+  "name": "secrets through a group wildcard",
+  "rules": [
+   {
+    "apiGroups": [
+     "*"
+    ],
+    "resources": [
+     "secrets"
+    ],
+    "verbs": [
+     "get"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "reads Secrets"
+ },
+ {
+  "name": "secrets written",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "secrets"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes Secrets"
+ },
+ {
+  "name": "impersonate users",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "users"
+    ],
+    "verbs": [
+     "impersonate"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "impersonates"
+ },
+ {
+  "name": "impersonate through a verb wildcard",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "groups"
+    ],
+    "verbs": [
+     "*"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "impersonates"
+ },
+ {
+  "name": "mint service account tokens",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "serviceaccounts/token"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "mints service account tokens"
+ },
+ {
+  "name": "bind roles",
+  "rules": [
+   {
+    "apiGroups": [
+     "rbac.authorization.k8s.io"
+    ],
+    "resources": [
+     "clusterroles"
+    ],
+    "verbs": [
+     "bind"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "binds or escalates"
+ },
+ {
+  "name": "escalate roles",
+  "rules": [
+   {
+    "apiGroups": [
+     "rbac.authorization.k8s.io"
+    ],
+    "resources": [
+     "roles"
+    ],
+    "verbs": [
+     "escalate"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "binds or escalates"
+ },
+ {
+  "name": "write cluster roles",
+  "rules": [
+   {
+    "apiGroups": [
+     "rbac.authorization.k8s.io"
+    ],
+    "resources": [
+     "clusterroles"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes RBAC"
+ },
+ {
+  "name": "write role bindings",
+  "rules": [
+   {
+    "apiGroups": [
+     "rbac.authorization.k8s.io"
+    ],
+    "resources": [
+     "rolebindings"
+    ],
+    "verbs": [
+     "patch"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes RBAC"
+ },
+ {
+  "name": "create pods",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "pods"
+ },
+ {
+  "name": "patch pods",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods"
+    ],
+    "verbs": [
+     "patch"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "pods"
+ },
+ {
+  "name": "exec by get",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods/exec"
+    ],
+    "verbs": [
+     "get"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "exec"
+ },
+ {
+  "name": "exec by create",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods/exec"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "exec"
+ },
+ {
+  "name": "exec by a subresource wildcard",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "*/exec"
+    ],
+    "verbs": [
+     "get"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "exec"
+ },
+ {
+  "name": "attach",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods/attach"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "attach"
+ },
+ {
+  "name": "port-forward by get",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods/portforward"
+    ],
+    "verbs": [
+     "get"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "portforward"
+ },
+ {
+  "name": "pod proxy",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods/proxy"
+    ],
+    "verbs": [
+     "get"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "proxy"
+ },
+ {
+  "name": "service proxy",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "services/proxy"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "proxy"
+ },
+ {
+  "name": "node proxy by get",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "nodes/proxy"
+    ],
+    "verbs": [
+     "get"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "proxy"
+ },
+ {
+  "name": "ephemeral containers",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods/ephemeralcontainers"
+    ],
+    "verbs": [
+     "update"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "pods"
+ },
+ {
+  "name": "write deployments",
+  "rules": [
+   {
+    "apiGroups": [
+     "apps"
+    ],
+    "resources": [
+     "deployments"
+    ],
+    "verbs": [
+     "patch"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes workloads"
+ },
+ {
+  "name": "write stateful sets by wildcard verb",
+  "rules": [
+   {
+    "apiGroups": [
+     "apps"
+    ],
+    "resources": [
+     "statefulsets"
+    ],
+    "verbs": [
+     "*"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes workloads"
+ },
+ {
+  "name": "create cron jobs",
+  "rules": [
+   {
+    "apiGroups": [
+     "batch"
+    ],
+    "resources": [
+     "cronjobs"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes workloads"
+ },
+ {
+  "name": "update replication controllers",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "replicationcontrollers"
+    ],
+    "verbs": [
+     "update"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes workloads"
+ },
+ {
+  "name": "write admission webhooks",
+  "rules": [
+   {
+    "apiGroups": [
+     "admissionregistration.k8s.io"
+    ],
+    "resources": [
+     "validatingwebhookconfigurations"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes policies"
+ },
+ {
+  "name": "write CRDs",
+  "rules": [
+   {
+    "apiGroups": [
+     "apiextensions.k8s.io"
+    ],
+    "resources": [
+     "customresourcedefinitions"
+    ],
+    "verbs": [
+     "delete"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes policies"
+ },
+ {
+  "name": "write certificate requests",
+  "rules": [
+   {
+    "apiGroups": [
+     "certificates.k8s.io"
+    ],
+    "resources": [
+     "certificatesigningrequests/approval"
+    ],
+    "verbs": [
+     "update"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "certificate"
+ },
+ {
+  "name": "write compositions",
+  "rules": [
+   {
+    "apiGroups": [
+     "composition.krateo.io"
+    ],
+    "resources": [
+     "*"
+    ],
+    "verbs": [
+     "create"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "writes compositions"
+ },
+ {
+  "name": "cluster-admin's rule",
+  "rules": [
+   {
+    "apiGroups": [
+     "*"
+    ],
+    "resources": [
+     "*"
+    ],
+    "verbs": [
+     "*"
+    ]
+   },
+   {
+    "nonResourceURLs": [
+     "*"
+    ],
+    "verbs": [
+     "*"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "reads Secrets"
+ },
+ {
+  "name": "a risky rule among harmless ones",
+  "rules": [
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "pods"
+    ],
+    "verbs": [
+     "get"
+    ]
+   },
+   {
+    "apiGroups": [
+     ""
+    ],
+    "resources": [
+     "secrets"
+    ],
+    "verbs": [
+     "get"
+    ],
+    "resourceNames": [
+     "only-this"
+    ]
+   }
+  ],
+  "risky": true,
+  "mention": "only only-this"
+ }
+]

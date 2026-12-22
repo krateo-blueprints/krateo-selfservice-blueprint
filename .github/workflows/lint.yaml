@@ -441,6 +441,15 @@ jobs:
       - name: break-glass reconcile tests
         run: bash break-glass/tests/reconcile.sh
 
+      # Authoritative. break-glass's role predicate (which rights of a role reach Secrets, directly or indirectly) has two implementations,
+      # the controller's jq and the render guard's template. One table of roles (tests/roles-table.json) runs against the jq here, with
+      # planted mutations that must fail it, and against the template in `helm unittest break-glass` through the generated
+      # predicate_table_test.yaml, which must be current.
+      - name: break-glass role predicate (jq side) and the generated table test
+        run: |
+          bash break-glass/tests/predicate.sh
+          python3 break-glass/hack/gen-predicate-tests.py --check
+
       # Authoritative. restore-check's orchestrator script, as rendered into its ConfigMap, against a fake kubectl: one kubectl call site
       # pinned to the scratch namespace, the sweeper's selection, the refusal of a scratch Cluster that would archive, the success, RPO and
       # failure lines, and the live comparison's password kept out of every argument. Each refusal has its passing twin.

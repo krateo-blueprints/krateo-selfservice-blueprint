@@ -1,0 +1,34 @@
+{{- /*
+Guard: a scope must not reach the platform's Secrets unless it says so (readsSecrets: true).
+
+1. Static, with or without a cluster. A scope whose clusterRole is view, edit or admin is refused: those are the cluster's AGGREGATED
+   roles, and some managed Kubernetes services extend them (the label rbac.authorization.k8s.io/aggregate-to-view, -edit, -admin) with a rule
+   that reads every Secret. The chart's own read-only role is krateo-break-glass-view.
+2. Live, when a cluster answers: the role named by every scope is read (a COLLECTION lookup filtered here, never a named one: chart-inspector
+   derives the controller's RBAC from the calls a render makes, and a named lookup would grant the full verb set on clusterroles; a collection
+   lookup grants get, list and watch only), and refused when its live rules reach Secrets, directly or indirectly (templates/_roleRisks.tpl,
+   the same table as the controller's run-time check). A role the cluster does not have yet is accepted here (on a first install the chart's
+   own role is not there yet); the controller refuses to bind it until it exists and passes. Offline (helm template) renders.
+This template renders no object; it only fails.
+*/ -}}
+{{- $aggregated := list "view" "edit" "admin" -}}
+{{- range .Values.scopes }}
+{{- $scope := . }}
+{{- $ok := .readsSecrets | default false }}
+{{- if and .clusterRole (has .clusterRole $aggregated) (not $ok) }}
+{{- fail (printf "scope %q binds the cluster role %q, an aggregated role: some managed Kubernetes services extend it with a rule that reads every Secret. Use clusterRole: krateo-break-glass-view (the chart's own read-only role), or set readsSecrets: true on the scope to accept that it can read Secrets, directly or indirectly." .name .clusterRole) }}
+{{- end }}
+{{- $live := dict }}
+{{- if .clusterRole }}
+{{- range (lookup "rbac.authorization.k8s.io/v1" "ClusterRole" "" "").items }}{{- if eq .metadata.name $scope.clusterRole }}{{- $_ := set $live "rules" (.rules | default list) }}{{- end }}{{- end }}
+{{- else if .role }}
+{{- range (lookup "rbac.authorization.k8s.io/v1" "Role" .role.namespace "").items }}{{- if eq .metadata.name $scope.role.name }}{{- $_ := set $live "rules" (.rules | default list) }}{{- end }}{{- end }}
+{{- end }}
+{{- if and $live.rules (not $ok) }}
+{{- $risks := include "break-glass.roleRisks" $live.rules | fromJsonArray }}
+{{- $roleLabel := "" }}{{- if $scope.clusterRole }}{{- $roleLabel = $scope.clusterRole }}{{- else }}{{- $roleLabel = printf "%s/%s" $scope.role.namespace $scope.role.name }}{{- end }}
+{{- if $risks }}
+{{- fail (printf "scope %q: the role %q reaches Secrets, directly or indirectly: %s. Remove the right from the role, use a role that does not have it, or set readsSecrets: true on the scope to accept it." $scope.name $roleLabel (join "; " $risks)) }}
+{{- end }}
+{{- end }}
+{{- end }}

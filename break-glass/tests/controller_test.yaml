@@ -23,7 +23,7 @@ tests:
   - it: carries the declared scopes and the script
     documentSelector: {path: kind, value: ConfigMap}
     asserts:
-      - equal: {path: "data[\"scopes.json\"]", value: '[{"clusterRole":"cluster-admin","name":"cluster-admin"},{"clusterRole":"krateo-break-glass-view","name":"view"}]'}
+      - equal: {path: "data[\"scopes.json\"]", value: '[{"clusterRole":"cluster-admin","name":"cluster-admin","readsSecrets":true},{"clusterRole":"krateo-break-glass-view","name":"view"}]'}
       - matchRegex: {path: "data[\"controller.sh\"]", pattern: "GROUP_PREFIX=\"\\$\\{GROUP_PREFIX:\\?"}
       - notMatchRegex: {path: "data[\"controller.sh\"]", pattern: "GROUP_PREFIX=\"krateo"}
 
