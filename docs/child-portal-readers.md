@@ -102,3 +102,19 @@ The child carries a ConfigMap `krateo-system/krateo-access-groups` (label `krate
   `label` is the English name. `reader` is present only when readers are listed.
 - **Always rendered**, with `[]` when there is nothing to offer, never left out.
 - **Readable** by the child's administrators (cluster-admin) and by the readers (the reader role reads it by name, nothing else in `krateo-system`).
+
+## Which groups carry rights in a child, and `onlyAllowedGroups`
+
+Everything a person can do in a child comes from the groups in their token. These are the groups the chart hands the child, and where each ends up:
+
+| Group | Where it carries rights |
+|---|---|
+| the tenant's member group (`child:<owner>.<instance>:member`, both spellings in the dual form) | cluster-admin (`parent-sso-admins`); the agent gateway's write tools (`toolWriters`) and, with agents, its gates; the service desk requesters; the platform status page; the step-up admin group; the OpenStack platform-neutron readers |
+| the tenant's reader group (`...:reader`), only when readers are listed | the read role `parent-sso-reader`; the reader grants of the portal shell and of eight pages; the platform status page is NOT among them |
+| the platform's admin groups (`admin-groups`, default `admins`) | the portal's own cluster-admin binding for `admins`, the service desk and status page defaults, the reader pages' default list |
+
+With the OIDCConfig's `onlyAllowedGroups` on (authn 0.83.0 and later, always set for a child), a token carries only the groups listed in `allowedGroups`: the member group and the reader group. So:
+
+- The member group and the reader group are in `allowedGroups`; every grant above that names them keeps working, and the customer's own administrator can do exactly what they could before.
+- The platform's admin groups are **not** in `allowedGroups`: a platform administrator who signs in at a customer's portal no longer arrives with `admins`, so the entries that name `admins` do nothing for an OIDC sign-in. That is the intent: a person of the platform does not get into a customer's platform by their platform group. The way in for a platform administrator who supports a customer is the break-glass account (a basic-auth user, not an OIDC sign-in, so unaffected).
+- A group that is not in `allowedGroups` can be written into a share or a binding and will never match anyone: `krateo-access-groups` lists the groups that can.
