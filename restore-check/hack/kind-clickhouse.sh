@@ -183,12 +183,30 @@ CREATE TABLE exampledb.records (rated_at DateTime, id UInt64, v UInt64) ENGINE =
 CREATE TABLE exampledb.aged (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts;
 CREATE TABLE exampledb.evolved (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts;
 CREATE TABLE exampledb.agg (k UInt64, s AggregateFunction(sum, UInt64)) ENGINE = AggregatingMergeTree ORDER BY k;
+-- the audit trail's tamper-evident pair, with the columns and engines of the audit-worm chart's schema
+CREATE TABLE default.krateo_audit_worm (ingested_at DateTime64(9), Timestamp DateTime64(9), TraceId String, SpanId String, SeverityText LowCardinality(String), ServiceName LowCardinality(String), Body String, ResourceAttributes Map(LowCardinality(String), String), LogAttributes Map(LowCardinality(String), String), row_hash String) ENGINE = MergeTree ORDER BY (ingested_at, row_hash);
+CREATE TABLE default.krateo_audit_seal (seal_seq UInt64, window_start DateTime64(9), window_end DateTime64(9), row_count UInt64, segment_hash String, prev_seal_hash String, seal_hash String, sealed_at DateTime64(9)) ENGINE = MergeTree ORDER BY seal_seq;
 SQL
+ROWHASH="lower(hex(SHA256(concat(toString(Timestamp), '|', TraceId, '|', SpanId, '|', toString(SeverityText), '|', toString(ServiceName), '|', Body, '|', toString(mapSort(ResourceAttributes)), '|', toString(mapSort(LogAttributes))))))"
+worm_rows() { # <n> <label>: n audit rows, stamped like the chart's materialized view, with their row_hash
+  echo "INSERT INTO default.krateo_audit_worm SELECT ingested_at, Timestamp, TraceId, SpanId, SeverityText, ServiceName, Body, ResourceAttributes, LogAttributes, $ROWHASH FROM (SELECT now64(9) AS ingested_at, now64(9) - number AS Timestamp, '' AS TraceId, '' AS SpanId, 'INFO' AS SeverityText, 'svc' AS ServiceName, concat('$2 ', toString(number)) AS Body, map('k', 'v') AS ResourceAttributes, map('n', toString(number)) AS LogAttributes FROM numbers($1))" | chq
+}
+seal_now() { # seals the window since the last seal, by the audit-worm chart's rule: segment = SHA256 of the sorted row hashes, seal = SHA256(segment || previous seal)
+  local seq pe ph end seg hash n
+  seq=$(echo "SELECT ifNull(max(seal_seq), 0) FROM default.krateo_audit_seal" | chq)
+  if [ "$seq" = 0 ]; then pe='1970-01-01 00:00:00.000000000'; ph=$(echo "SELECT lower(hex(SHA256('krateo-audit-genesis')))" | chq)
+  else IFS=$'\t' read -r pe ph <<<"$(echo "SELECT toString(window_end), seal_hash FROM default.krateo_audit_seal WHERE seal_seq = $seq FORMAT TSV" | chq)"; fi
+  end=$(echo "SELECT toString(now64(9))" | chq)
+  seg=$(echo "SELECT lower(hex(SHA256(arrayStringConcat(arraySort(groupArray(row_hash)), '')))) FROM default.krateo_audit_worm WHERE ingested_at > toDateTime64('$pe', 9) AND ingested_at <= toDateTime64('$end', 9)" | chq)
+  n=$(echo "SELECT count() FROM default.krateo_audit_worm WHERE ingested_at > toDateTime64('$pe', 9) AND ingested_at <= toDateTime64('$end', 9)" | chq)
+  hash=$(echo "SELECT lower(hex(SHA256(concat('$seg', '$ph'))))" | chq)
+  echo "INSERT INTO default.krateo_audit_seal VALUES ($((seq+1)), '$pe', '$end', $n, '$seg', '$ph', '$hash', now64(9))" | chq >/dev/null
+}
 check "the audit source table really is a ReplicatedMergeTree" "$(echo "SELECT engine FROM system.tables WHERE database = 'exampledb' AND name = 'events'" | chq)" ReplicatedMergeTree
 table_meta() { # <set> <table> -> the backup chart's per-table entry, from the source's own counts and engine
   local t=$2 eng n f merges=false ttl=false
-  eng=$(echo "SELECT engine FROM system.tables WHERE database = 'exampledb' AND name = '${t#*.}'" | chq)
-  [ "$(echo "SELECT engine_full LIKE '%TTL%' FROM system.tables WHERE database = 'exampledb' AND name = '${t#*.}'" | chq)" = 1 ] && ttl=true
+  eng=$(echo "SELECT engine FROM system.tables WHERE database = '${t%%.*}' AND name = '${t#*.}'" | chq)
+  [ "$(echo "SELECT engine_full LIKE '%TTL%' FROM system.tables WHERE database = '${t%%.*}' AND name = '${t#*.}'" | chq)" = 1 ] && ttl=true
   n=$(echo "SELECT count() FROM $t" | chq)
   case "$eng" in *Replacing*|*Summing*|*Aggregating*|*Collapsing*) merges=true; f=$(echo "SELECT count() FROM $t FINAL" | chq) ;; *) f=null ;; esac
   jq -nc --arg e "$eng" --argjson m "$merges" --argjson ttl "$ttl" --argjson n "$n" --argjson f "$f" \
@@ -208,7 +226,8 @@ for s in audit billing; do
     # throwaway server before the counts would turn 80 into fewer, which is what stopping merges per table, after its create, prevents.
     for _ in 1 2 3 4; do echo "INSERT INTO exampledb.agg SELECT number, sumState(toUInt64(1)) FROM numbers(20) GROUP BY number" | chq >/dev/null; done
     echo "INSERT INTO exampledb.evolved SELECT now() - number, number FROM numbers(10)" | chq >/dev/null
-    tl="TABLE exampledb.events, TABLE exampledb.aged, TABLE exampledb.agg, TABLE exampledb.evolved"
+    worm_rows 6 first >/dev/null; sleep 1; seal_now
+    tl="TABLE exampledb.events, TABLE exampledb.aged, TABLE exampledb.agg, TABLE exampledb.evolved, TABLE default.krateo_audit_seal, TABLE default.krateo_audit_worm"
   else
     printf 'INSERT INTO exampledb.records SELECT now() - number, number, 1 FROM numbers(100);\nINSERT INTO exampledb.records SELECT now() - number, number, 2 FROM numbers(40);\n' | chq >/dev/null
   fi
@@ -225,6 +244,9 @@ SQL
     echo "ALTER TABLE exampledb.evolved ADD COLUMN extra String DEFAULT 'x'" | chq >/dev/null
     echo "CREATE TABLE exampledb.late (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts" | chq >/dev/null
     echo "INSERT INTO exampledb.late SELECT now() - number, number FROM numbers(7)" | chq >/dev/null
+    worm_rows 4 second >/dev/null; sleep 1; seal_now
+    worm_rows 3 third >/dev/null; sleep 1; seal_now
+    [ "$(echo "SELECT count() FROM default.krateo_audit_seal" | chq)" = 3 ] && pass "the source holds a chain of three seals over thirteen audit rows" || fail "source seals"
     tl_incr="$tl, TABLE exampledb.late"
   else
     echo "INSERT INTO exampledb.records SELECT now() + number, number + 1000, 1 FROM numbers(20)" | chq >/dev/null
@@ -238,6 +260,7 @@ SQL
     tables_json=$(jq -c --argjson e "$(table_meta audit exampledb.aged)" '. + {"exampledb.aged": $e}' <<<"$tables_json")
     for t2 in evolved late; do tables_json=$(jq -c --arg t "exampledb.$t2" --argjson e "$(table_meta audit "exampledb.$t2")" '. + {($t): $e}' <<<"$tables_json"); done
     tables_json=$(jq -c --argjson e "$(table_meta audit exampledb.agg)" '. + {"exampledb.agg": $e}' <<<"$tables_json")
+    for t2 in seal worm; do tables_json=$(jq -c --arg t "default.krateo_audit_$t2" --argjson e "$(table_meta audit "default.krateo_audit_$t2")" '. + {($t): $e}' <<<"$tables_json"); done
     [ "$(jq -r '.["exampledb.agg"].rows_before' <<<"$tables_json")" = 80 ] && pass "the aggregating table has four unmerged parts (80 rows, 20 with FINAL)" || fail "agg source rows"
     [ "$(jq -r '.["exampledb.aged"].row_ttl' <<<"$tables_json")" = true ] && pass "the aged table's metadata says it has a row TTL" || fail "ttl flag"
   fi
@@ -257,18 +280,26 @@ SQL
 done
 
 step "the chart, from this working tree, with a key that is read-only on the bucket"
+k create namespace krateo-system >/dev/null 2>&1 || true
 h upgrade --install restore-check "$S/chart" --namespace restore-check-system --create-namespace --wait=false \
-  --set enabled=true --set "image=$JOB_IMAGE" --set alerts.enabled=false \
+  --set enabled=true --set "image=$JOB_IMAGE" --set networkPolicy.allowPrivate=true --set-json "networkPolicy.storePorts=[9000]" --set alerts.enabled=false \
   --set sets.audit.enabled=true --set sets.billing.enabled=true \
   --set "sets.audit.store.url=$U" --set "sets.billing.store.url=$U" \
   --set "sets.audit.clickhouse.repository=$CH_REPO" --set "sets.billing.clickhouse.repository=$CH_REPO" \
   --set-json "sets.audit.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" --set-json "sets.billing.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" \
-  --set "sets.audit.tables[0]=exampledb.events" --set "sets.audit.tables[1]=exampledb.aged" --set "sets.audit.tables[2]=exampledb.agg" --set "sets.audit.tables[3]=exampledb.evolved" --set "sets.audit.tables[4]=exampledb.late" --set "sets.billing.tables[0]=exampledb.records" \
+  --set "sets.audit.tables[0]=exampledb.events" --set "sets.audit.tables[1]=exampledb.aged" --set "sets.audit.tables[2]=exampledb.agg" --set "sets.audit.tables[3]=exampledb.evolved" --set "sets.audit.tables[4]=exampledb.late" --set "sets.audit.tables[5]=default.krateo_audit_seal" --set "sets.audit.tables[6]=default.krateo_audit_worm" --set sets.audit.sealChain.enabled=true --set sets.audit.sealChain.sealTable=default.krateo_audit_seal --set sets.audit.sealChain.wormTable=default.krateo_audit_worm --set "sets.billing.tables[0]=exampledb.records" \
   --set sets.audit.newest.table=exampledb.events --set sets.audit.newest.column=event_time \
   --set sets.billing.newest.table=exampledb.records --set sets.billing.newest.column=rated_at \
   --set sets.audit.credentials.existingSecret.name=reader --set sets.billing.credentials.existingSecret.name=reader \
   --set sets.audit.readTimeoutSeconds=30 --set sets.audit.restoreTimeoutSeconds=300 \
-  --set rpoTargetSeconds.audit=7200 > "$S/helm.log" 2>&1 && pass "the chart installed" || { tail -20 "$S/helm.log"; fail "helm install"; exit 1; }
+  --set rpoTargetSeconds.audit=7200 --set rpoTargetSeconds.billing=93600 > "$S/helm.log" 2>&1 && pass "the chart installed" || { tail -20 "$S/helm.log"; fail "helm install"; exit 1; }
+
+# krateo-audit-worm's own scripts, rendered from the chart at the pinned commit (the same ConfigMap the platform has in krateo-system)
+OBS_COMMIT=afeea2cbe292c92dfa11be510e285d42b3cb3fea
+curl -fsSL "https://codeload.github.com/krateo-platformops/observability/tar.gz/$OBS_COMMIT" | tar xz -C "$S" || { fail "fetch the audit-worm chart"; exit 1; }
+h template aw "$S/observability-$OBS_COMMIT/charts/krateo-audit-worm" --namespace krateo-system -s templates/configmap-scripts.yaml > "$S/aw-scripts.yaml" 2>"$S/aw.err" \
+  && grep -q 'verify.sh: |' "$S/aw-scripts.yaml" && pass "the audit-worm scripts ConfigMap rendered from its chart" || { cat "$S/aw.err"; head -20 "$S/aw-scripts.yaml"; fail "render the audit-worm scripts"; exit 1; }
+sed -E 's/^  name: .*-scripts$/  name: krateo-audit-worm-scripts/' "$S/aw-scripts.yaml" | k apply -f - >/dev/null && pass "and applied under the name the platform uses" || { fail "apply the scripts"; exit 1; }
 k -n restore-check-scratch create secret generic reader --from-literal=ACCESS_KEY_ID="$RO_USER" --from-literal=ACCESS_SECRET_KEY="$RO_PASS" >/dev/null
 
 runs=0
@@ -327,6 +358,9 @@ has_in_log "exampledb.agg=80" && pass "audit: the aggregating table kept its 80 
 has_in_log "audit definition of exampledb.events read from backup c1" && pass "audit: an unchanged definition came from the full backup (the increment does not store it)" || fail "definition of events from c1"
 has_in_log "audit definition of exampledb.evolved read from backup c2" && pass "audit: a changed definition came from the increment" || fail "definition of evolved from c2"
 has_in_log "audit definition of exampledb.late read from backup c2" && pass "audit: a table created after the full backup came from the increment" || fail "definition of late from c2"
+has_in_log "audit seal chain PASS (3 seals)" && has_in_log "status=unprotected checked_seals=3 seal_rows=3 problem_seals=0" && pass "audit: audit-worm's own verifier checked the restored chain (3 seals, 0 problems, status unprotected as expected on restored data)" || fail "seal chain in the log"
+check "audit: the line says how many seals were verified, and has an oldest record" "$(line audit '(.chain_seals|tostring) + " " + (.oldest|length > 0 | tostring)')" "3 true"
+grep -qF "krateo.audit.status" "$S/run.log" && fail "the verifier's JSON line is in the job's output" || pass "the verifier's JSON line is nowhere in the job's output"
 has_in_log "exampledb.late=7" && has_in_log "exampledb.evolved=10" && pass "audit: both restored with their rows" || fail "evolved/late rows"
 has_in_log "exampledb.aged=50" && pass "audit: 50 rows past their TTL survived the restore (merges and TTL clean-up were stopped)" || fail "aged rows in the log"
 has_in_log "audit counts exampledb.events=120" && pass "audit: the Replicated table restored 120 rows" || fail "audit row count in the log"
@@ -354,6 +388,17 @@ versions_list > "$S/versions.put" || { fail "listing incomplete (after the refus
 check "and no such object exists" "$(grep -c written-by-the-read-only-key "$S/versions.put")" 0
 out=$(mc "$RO_USER" "$RO_PASS" --json mb a/other 2>&1); rc=$?
 w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a bucket creation with it is refused by the store (AccessDenied, seen as $w)" || fail "the bucket creation was not answered with AccessDenied (rc=$rc): $(head -c 200 <<<"$out")"
+
+step "2b. the run's reach in the scripts namespace is one ConfigMap, get only"
+RSA=system:serviceaccount:restore-check-system:restore-check
+can() { k auth can-i "$@" 2>/dev/null; }
+check "get the audit-worm scripts ConfigMap" "$(can get configmap/krateo-audit-worm-scripts -n krateo-system --as=$RSA)" yes
+check "CONTROL: not another ConfigMap" "$(can get configmap/kube-root-ca.crt -n krateo-system --as=$RSA)" no
+check "CONTROL: not list ConfigMaps" "$(can list configmaps -n krateo-system --as=$RSA)" no
+check "CONTROL: not update that ConfigMap" "$(can update configmap/krateo-audit-worm-scripts -n krateo-system --as=$RSA)" no
+check "CONTROL: no Secret in the namespace" "$(can get secrets -n krateo-system --as=$RSA)" no
+check "CONTROL: no pod in the namespace" "$(can get pods -n krateo-system --as=$RSA)" no
+check "CONTROL: nothing in another namespace" "$(can get configmap/krateo-audit-worm-scripts -n default --as=$RSA)" no
 
 step "3a. a planted wrong row count"
 bad=$(jq -c '.tables["exampledb.events"].rows_after += 1 | .tables["exampledb.events"].rows_before += 1' "$S/meta-audit.json")
@@ -424,6 +469,50 @@ echo "      | versions of $obj: $(head -c 500 <<<"$vlist" | tr '\n' ' ')"
 vid=$(jq -r 'select(.isDeleteMarker == true) | .versionId' <<<"$vlist" 2>/dev/null | head -1)
 [ -n "$vid" ] && mcr rm --version-id "$vid" "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "the delete marker is removed again" || { fail "could not remove the delete marker of $obj (version id '${vid:-none}')"; exit 1; }
 
+step "3g. a flipped byte in a stored data part: the RESTORE succeeds, CHECK TABLE must fail the run"
+# The age limit of audit is back to a working value first (3c left it at 60 s, which would make every run red for another reason).
+h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
+# One byte in the MIDDLE of the LARGEST data object of the set's full backup (small files are partly metadata, where the restore itself
+# fails at once, which would not show the silent case) is replaced by its complement, with the root key (a new object version; the set's own
+# key is read-only). XOR 255 is its own inverse, so the same call puts the original back; the sha256 of the object is read before the
+# flip, after it and after putting it back, and the last must equal the first. Written through a second object first, because one statement
+# that reads and writes the same object cannot be trusted. A data_corrupt result can only come after the RESTORE itself succeeded
+# (a failed RESTORE is the reason `restore`), so it is the silent case.
+objsha() { printf "SELECT lower(hex(SHA256(c))), length(c) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String');\n" "$U/$1" | chq | tr '\t' ' '; }
+flip_obj() { # <object path under the bucket prefix>: flips the middle byte in place
+  local o=$1
+  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT concat(substring(c, 1, intDiv(length(c), 2)), char(bitXor(reinterpretAsUInt8(substring(c, intDiv(length(c), 2) + 1, 1)), 255)), substring(c, intDiv(length(c), 2) + 2)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') WHERE length(c) > 24 SETTINGS s3_truncate_on_insert = 1;\n" "$U/flip-tmp/x" "$U/$o" | chq >/dev/null || return 1
+  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT c FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') SETTINGS s3_truncate_on_insert = 1;\n" "$U/$o" "$U/flip-tmp/x" | chq >/dev/null
+}
+pick_obj() { # <set>: the largest data.bin of the set's full backup
+  local i out o
+  for i in 1 2 3 4 5 6; do
+    out=$(mcr --json ls --recursive "a/bkt/pre/$1/c1/c1/data/" 2>/dev/null | jq -r 'select(.type == "file" and (.key | endswith("data.bin"))) | "\(.size) \(.key)"' | sort -rn | head -1)
+    [ -n "$out" ] && { o=${out#* }; echo "$1/c1/c1/data/$o"; return 0; }; sleep 3
+  done
+  return 1
+}
+for target in audit billing; do
+  obj=$(pick_obj $target) || { fail "no data object under the $target full backup"; exit 1; }
+  sha0=$(objsha "$obj") || { fail "could not read $obj"; exit 1; }
+  flip_obj "$obj" || { fail "could not flip a byte of $obj"; exit 1; }
+  sha1=$(objsha "$obj")
+  [ -n "$sha1" ] && [ "${sha0% *}" != "${sha1% *}" ] && [ "${sha0#* }" = "${sha1#* }" ] && pass "$target: the middle byte of the largest data object ($obj, ${sha0#* } bytes) is flipped: sha256 ${sha0:0:12} -> ${sha1:0:12}" || { fail "$target: the object did not change as planned ($sha0 / $sha1)"; exit 1; }
+  run_check
+  check "$target: the RESTORE succeeded (no restore failure) but the run is red, data_corrupt" "$(line $target '.result + "/" + .reason')" "failed/data_corrupt"
+  grep -q "does not pass CHECK TABLE" "$S/run.log" && pass "and the log names the table" || fail "$target: no table named in the log"
+  other=audit; [ "$target" = audit ] && other=billing
+  check "$other: the unflipped set of the same run is green" "$(line $other '.result')" ok
+  nopods "data_corrupt ($target)"
+  flip_obj "$obj" || { fail "could not put the byte of $obj back"; exit 1; }
+  sha2=$(objsha "$obj")
+  check "$target: after putting the byte back the object is the original (sha256)" "$sha2" "$sha0"
+done
+run_check
+check "audit: with both bytes back, the run is green again (nothing of the damaged restore is left over)" "$(line audit '.result + "/" + .reason')" "ok/none"
+check "billing: with both bytes back, the run is green again" "$(line billing '.result + "/" + .reason')" "ok/none"
+grep -E 'check_table tables=' "$S/run.log" | sed 's/^/      | /'
+
 step "3e. the daily light check, then every backup of audit hidden from the key"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
 run_check restore-check-probe
@@ -437,6 +526,79 @@ run_check restore-check-probe
 check "probe: audit now fails with download (nothing can be found), though the backup job knows nothing of it" "$(jq -r 'select(.set == "audit") | .result + "/" + .reason' "$S/lines")" "failed/download"
 check "probe: billing is unaffected" "$(jq -r 'select(.set == "billing") | .result' "$S/lines")" ok
 nopods "probe-hidden"
+
+step "3f. a planted tamper in the audit trail, in a backup that is complete and counts right"
+# Two new full backups of the audit tables, each made after one change on the source that the counts cannot see: (c4) the text of one audit
+# row edited, its stored row_hash left as it was; (c5) a seal's stored segment hash edited. Each change is undone on the source afterwards.
+# Both are written with a metadata.json (so they are the newest complete backup) and the check must fail on them with chain_broken.
+tamper_backup() { # <id> <what>
+  local id=$1 m
+  chq <<SQL >/dev/null || { fail "backup $id"; return 1; }
+BACKUP TABLE exampledb.events, TABLE exampledb.aged, TABLE exampledb.agg, TABLE exampledb.evolved, TABLE exampledb.late, TABLE default.krateo_audit_seal, TABLE default.krateo_audit_worm TO S3('$U/audit/$id/$id/', '@@AK@@', '@@SK@@');
+SQL
+  m=$(jq -c --arg id "$id" --arg et "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.chain = $id | .id = $id | .base = $id | .kind = "full" | .end_time = $et' "$S/meta-audit.json")
+  printf 'INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n' "'$U/audit/$id/$id/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$m'" | chq >/dev/null
+}
+# merges and mutations are stopped on the source (SYSTEM STOP MERGES); a mutation needs them for the table it changes
+echo "SYSTEM START MERGES default.krateo_audit_worm" | chq >/dev/null
+echo "ALTER TABLE default.krateo_audit_worm UPDATE Body = 'edited after the fact' WHERE Body = 'first 2' SETTINGS mutations_sync = 2" | chq >/dev/null \
+  && [ "$(echo "SELECT count() FROM default.krateo_audit_worm WHERE Body = 'edited after the fact'" | chq)" = 1 ] && pass "the source: one audit row's text is edited, its row_hash is not" || fail "could not edit the audit row on the source"
+tamper_backup c4 row
+echo "ALTER TABLE default.krateo_audit_worm UPDATE Body = 'first 2' WHERE Body = 'edited after the fact' SETTINGS mutations_sync = 2" | chq >/dev/null
+echo "SYSTEM STOP MERGES default.krateo_audit_worm; SYSTEM START MERGES default.krateo_audit_seal" | chq >/dev/null
+SEG1=$(echo "SELECT segment_hash FROM default.krateo_audit_seal WHERE seal_seq = 1" | chq)
+echo "ALTER TABLE default.krateo_audit_seal UPDATE segment_hash = repeat('0', 64) WHERE seal_seq = 1 SETTINGS mutations_sync = 2" | chq >/dev/null \
+  && [ "$(echo "SELECT count() FROM default.krateo_audit_seal WHERE segment_hash = repeat('0', 64)" | chq)" = 1 ] && pass "the source: the first seal's segment hash is edited" || fail "could not edit the seal on the source"
+tamper_backup c5 seal
+echo "ALTER TABLE default.krateo_audit_seal UPDATE segment_hash = '$SEG1' WHERE seal_seq = 1 SETTINGS mutations_sync = 2" | chq >/dev/null
+[ "$(echo "SELECT segment_hash FROM default.krateo_audit_seal WHERE seal_seq = 1" | chq)" = "$SEG1" ] && pass "the source: the first seal is whole again" || fail "could not restore the seal on the source"
+echo "SYSTEM STOP MERGES default.krateo_audit_seal" | chq >/dev/null
+# c5 is the newest: the seal edit
+run_check
+check "audit: a seal that no longer matches its rows is chain_broken" "$(line audit '.result + "/" + .reason + "/" + .backup_id')" "failed/chain_broken/c5"
+grep -qF ":segment" "$S/run.log" && pass "and the log names the seal and the rule (segment)" || fail "the log does not name the failed rule"
+grep -qF "krateo.audit.status" "$S/run.log" && fail "the verifier's JSON line is in the output of a failing run" || pass "the verifier's JSON line is not in the output of a failing run either"
+check "billing is unaffected" "$(line billing .result)" ok
+nopods "chain_broken (seal)"
+mcr rm a/bkt/pre/audit/c5/c5/metadata.json >/dev/null && pass "c5's metadata.json is hidden again" || fail "hide c5"
+run_check
+check "audit: an audit row edited after it was hashed is chain_broken, though every count is right" "$(line audit '.result + "/" + .reason + "/" + .backup_id')" "failed/chain_broken/c4"
+has_in_log "status=tampered" && has_in_log "rows:1" && pass "the verifier calls it tampered and names the row check (rows:1)" || fail "tampered in the log"
+has_in_log "problem_seals=0" && pass "and the seal chain itself is clean (the stored hashes were not touched): the verifier's own row-hash check caught it" || fail "problem seals in the log"
+nopods "chain_broken (row)"
+mcr rm a/bkt/pre/audit/c4/c4/metadata.json >/dev/null && pass "c4's metadata.json is hidden again" || fail "hide c4"
+
+# CONTROL 3: a seal deleted from the middle of the chain (seal 2 of 3), the rows and all counts of the others unchanged but the seal table's
+echo "CREATE TABLE default.seal_keep AS default.krateo_audit_seal; INSERT INTO default.seal_keep SELECT * FROM default.krateo_audit_seal WHERE seal_seq = 2" | chq >/dev/null
+echo "SYSTEM START MERGES default.krateo_audit_seal" | chq >/dev/null
+echo "ALTER TABLE default.krateo_audit_seal DELETE WHERE seal_seq = 2 SETTINGS mutations_sync = 2" | chq >/dev/null \
+  && [ "$(echo "SELECT count() FROM default.krateo_audit_seal" | chq)" = 2 ] && pass "the source: seal 2 of 3 is deleted" || fail "could not delete the middle seal on the source"
+tamper_backup c6 middle-seal
+echo "INSERT INTO default.krateo_audit_seal SELECT * FROM default.seal_keep; DROP TABLE default.seal_keep; SYSTEM STOP MERGES default.krateo_audit_seal" | chq >/dev/null
+# the metadata of c6 records the count the source has now (2 seals), as the backup chart would, so only the chain can tell
+m6=$(jq -c '.tables["default.krateo_audit_seal"].rows_before = 2 | .tables["default.krateo_audit_seal"].rows_after = 2' "$S/meta-audit.json" | jq -c --arg et "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.chain = "c6" | .id = "c6" | .base = "c6" | .kind = "full" | .end_time = $et')
+printf 'INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n' "'$U/audit/c6/c6/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$m6'" | chq >/dev/null
+run_check
+check "audit: a seal deleted from the middle of the chain is chain_broken" "$(line audit '.result + "/" + .reason + "/" + .backup_id')" "failed/chain_broken/c6"
+grep -qF "krateo.audit.status" "$S/run.log" && fail "the verifier's JSON line is in the output" || pass "and the verifier's JSON line is not in the output"
+nopods "chain_broken (middle seal)"
+mcr rm a/bkt/pre/audit/c6/c6/metadata.json >/dev/null && pass "c6's metadata.json is hidden again" || fail "hide c6"
+
+step "3h. time and memory of CHECK TABLE on a larger table (the source ClickHouse, same image)"
+# 30 million rows of an audit-shaped table (a time, an id, two strings and a value), merged to a few parts, checked once; the figures come from the
+# server's own query log, and are printed, not asserted (except that the check passes).
+echo "CREATE TABLE default.size_probe (t DateTime, id UInt64, actor String, action String, payload String) ENGINE = MergeTree ORDER BY (t, id)" | chq >/dev/null
+echo "INSERT INTO default.size_probe SELECT now() - number, cityHash64(number), concat('user-', toString(number % 5000)), arrayElement(['create','read','update','delete'], 1 + number % 4), randomPrintableASCII(120) FROM numbers(30000000) SETTINGS max_insert_threads = 4" | chq >/dev/null \
+  && pass "30 million rows inserted" || fail "insert of the size probe"
+echo "SYSTEM START MERGES default.size_probe; OPTIMIZE TABLE default.size_probe FINAL" | chq >/dev/null 2>&1
+echo "SELECT formatReadableSize(sum(bytes_on_disk)), formatReadableSize(sum(data_uncompressed_bytes)), count() FROM system.parts WHERE table = 'size_probe' AND active" | chq | sed 's/^/      | on disk, uncompressed, parts: /'
+sleep 3; rss0=$(echo "SELECT formatReadableSize(value) FROM system.asynchronous_metrics WHERE metric = 'MemoryResident'" | chq)
+t0=$(date +%s); r=$(echo "CHECK TABLE default.size_probe SETTINGS check_query_single_value_result = 1" | chq); t1=$(date +%s)
+check "the larger table passes CHECK TABLE" "$r" 1
+sleep 3; rss1=$(echo "SELECT formatReadableSize(value) FROM system.asynchronous_metrics WHERE metric = 'MemoryResident'" | chq)
+echo "      | CHECK TABLE of the larger table: $((t1 - t0)) s wall clock, server resident memory before $rss0, after $rss1 (the data was just written: files are warm in the page cache)"
+echo "SYSTEM FLUSH LOGS; SELECT query_duration_ms, formatReadableSize(memory_usage), formatReadableSize(read_bytes) FROM system.query_log WHERE type = 'QueryFinish' AND query LIKE 'CHECK TABLE default.size_probe%' ORDER BY event_time DESC LIMIT 1" | chq | sed 's/^/      | query_log (ms, peak memory, read): /'
+echo "DROP TABLE default.size_probe SYNC" | chq >/dev/null
 
 step "4. a store that does not answer: the read hits its own limit (30 s)"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 \

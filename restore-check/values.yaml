@@ -77,12 +77,13 @@ alerts:
   namespace: krateo-system
   severity: High
 
-# The RPO target of each set, in seconds: a run whose RPO (now minus the newest point the copy holds) is above it prints result failed,
-# reason rpo_exceeded (its Alert fires) and the job fails. The audit set keeps hourly incrementals, so 2 h; every other set 26 h.
-# keycloak, audit and billing are the sets of this version; hyperdx is declared so a later set needs no schema change.
+# The RPO target of each set, in seconds: a run whose RPO (now minus the newest point the copy holds, i.e. the age of the newest complete
+# backup) is above it prints result failed, reason rpo_exceeded (its Alert fires) and the job fails. It belongs to the BACKUP's schedule: the
+# interval between two backups plus a margin (a nightly backup: 24 h + 2 h = 93600). The chart cannot read that schedule, so for the
+# ClickHouse sets (audit, billing) there is NO default and an enabled set without it is refused: a default that did not match the schedule
+# would fail every day (hourly default on a nightly backup) or never notice a stopped backup. keycloak keeps its 26 h (a nightly copy).
+# hyperdx is declared so a later set needs no schema change.
 rpoTargetSeconds:
-  audit: 7200
-  billing: 93600
   keycloak: 93600
   hyperdx: 93600
 
@@ -173,8 +174,23 @@ sets:
     # The tables to restore and count, as database.table. Tables only, never views. Tables of a Replicated engine are restored as plain
     # tables of the same engine family without Keeper: their definition is read from the backup itself. No default.
     tables: []
-    # The one meaningful query: the newest value of a time column of one of the tables above (it must be set and not the epoch).
+    # The one meaningful query: the newest value of a time column of one of the tables above (it must be set and not the epoch). The oldest
+    # value of the same column is read too and printed (`oldest`); the oldest later than the newest, or a newest later than the backup's own
+    # end time (plus five minutes), fails the run (verify_failed).
     newest: {table: "", column: ""}
+    # The tamper-evidence chain of the audit trail. When on, the run copies krateo-audit-worm's own scripts (verify.sh, lib.sh, verify-chain.sql)
+    # from the ConfigMap that chart made (read at run time, so they are always the version the platform runs; the run's ServiceAccount gets
+    # `get` on that ONE ConfigMap and nothing else in its namespace) into the throwaway pod and runs verify.sh on the RESTORED tables. The
+    # script's JSON line is kept in a file in the pod and never printed (the platform's log collectors would take it for a live incident);
+    # only the verdict is. PASS needs: no problem seal, checked seals above 0 and equal to the rows of the seal table, and a status of ok,
+    # unprotected (normal on restored data: the copying view is not part of a backup), stale or unsealed. Anything else, "tampered" always,
+    # is `chain_broken`; no seal at all is `verify_failed`. sealTable and wormTable are the two tables as that chart's values name them
+    # (database.table, in the database its scripts use); both must be among `tables`.
+    sealChain:
+      enabled: false
+      sealTable: ""
+      wormTable: ""
+      scripts: {namespace: krateo-system, configMap: krateo-audit-worm-scripts}
     # Each step has its own limit: the throwaway pod to become Ready; reading the backup's metadata; the whole restore. With an untrusted
     # storage certificate ClickHouse retries for minutes, so a limit is what makes the run fail (reason=timeout).
     readyTimeoutSeconds: 300
@@ -190,6 +206,24 @@ sets:
         accessKeyId: {remoteRef: {key: "", property: ""}}
         secretAccessKey: {remoteRef: {key: "", property: ""}}
   billing: *clickhouseSet
+
+# The consumer's own narrow secret store, for a platform that keeps its Secrets in another namespace (kubernetes provider of External Secrets):
+# a ServiceAccount and a SecretStore in the scratch namespace, reading `remoteNamespace` as that account. The matching Role and RoleBinding
+# (get on exactly the named Secrets) are made in that namespace by krateo-secret-stores (`secretReaders`: namespace = scratchNamespace,
+# serviceAccount = name). Then a set's credentials.externalSecret.storeRef is {name: <name>, kind: SecretStore}. For another secret manager
+# leave it off and name your own store in storeRef.
+scratchStore:
+  enabled: false
+  name: reader-store
+  remoteNamespace: ""
+
+# Network isolation of the ClickHouse sets' throwaway pods (scratch namespace): no ingress, egress only to DNS and to the store's port(s). With
+# allowPrivate false the store must be on a public address (private ranges are excluded); set it true for a store inside the cluster network.
+# The cluster's CNI must enforce NetworkPolicy. The keycloak set's pods are not selected (they are not labelled as ClickHouse pods).
+networkPolicy:
+  enabled: true
+  storePorts: [443]
+  allowPrivate: false
 
 # TEST ONLY. A positive number replaces ttlHours, in seconds, so a live test can watch the sweeper. Never set in a real install.
 testing:
