@@ -391,7 +391,9 @@ log "assertions after D"
 want_k8s="$(K get childplatformprofiles.selfservice.krateo.io default -o json | jq -r '.spec.vcluster.controlPlane.distro.k8s.image.tag')"
 want_etcd="$(K get childplatformprofiles.selfservice.krateo.io default -o json | jq -r '.spec.vcluster.controlPlane.backingStore.etcd.deploy.statefulSet.image.tag')"
 want_dns="$(K get childplatformprofiles.selfservice.krateo.io default -o json | jq -r '.spec.vcluster.controlPlane.coredns.deployment.image')"
-echo "profile pins: kubernetes $want_k8s; etcd $want_etcd; coredns $want_dns"
+want_cp_repo="$(K get childplatformprofiles.selfservice.krateo.io default -o json | jq -r '.spec.vcluster.controlPlane.statefulSet.image | if . == null then "" else "\(.registry // "ghcr.io")/\(.repository)" end')"
+want_cp_tag="$(K get childplatformprofiles.selfservice.krateo.io default -o json | jq -r '.spec.vcluster.controlPlane.statefulSet.image.tag // ""')"
+echo "profile pins: kubernetes $want_k8s; etcd $want_etcd; coredns $want_dns; control plane ${want_cp_repo:-<chart default>}:${want_cp_tag:-<chart default>}"
 no_uninstall() {
   local h; h="$(hist_json)" || return 1; hist_show
   [ "$(jq -r 'map(select(.status == "uninstalled" or .status == "uninstalling")) | length' <<<"$h")" = 0 ] || { echo "history holds an uninstall"; return 1; }
@@ -432,7 +434,16 @@ pins_applied() {
   local v e d; v="$(KC get --raw /version | jq -r .gitVersion)"; e="$(K -n "$ns" get pod "$name-etcd-0" -o jsonpath='{.spec.containers[0].image}')"
   d="$(KC -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.containers[0].image}')"
   echo "child kubernetes $v (was $v_old); etcd $e; coredns $d (was $dns_old)"
-  [ "$v" = "${want_k8s%%@*}" ] && case "$e" in *"$want_etcd") true;; *) false;; esac && [ "$d" = "$want_dns" ]
+  [ "$v" = "${want_k8s%%@*}" ] && case "$e" in *"$want_etcd") true;; *) false;; esac && [ "$d" = "$want_dns" ] && cp_runs_profile_image
+}
+# the control plane (the syncer) runs the image the live profile names: the repository, the version and, when pinned, the digest
+cp_runs_profile_image() {
+  local ci cid; ci="$(K -n "$ns" get pods -o json | jq -r --arg n "$name" '[.items[] | select(.metadata.name | test("^" + $n + "-[a-z0-9]+-[a-z0-9]{5}$")) | .spec.containers[0].image] | .[0] // ""')"
+  cid="$(K -n "$ns" get pods -o json | jq -r --arg n "$name" '[.items[] | select(.metadata.name | test("^" + $n + "-[a-z0-9]+-[a-z0-9]{5}$")) | .status.containerStatuses[0].imageID] | .[0] // ""')"
+  echo "control plane runs $ci (imageID $cid); the profile names ${want_cp_repo:-<chart default>}:${want_cp_tag:-<chart default>}"
+  [ -z "$want_cp_repo" ] && return 0
+  case "$ci" in "$want_cp_repo:${want_cp_tag%%@*}"*) ;; *) return 1;; esac
+  case "$want_cp_tag" in *@sha256:*) case "$cid" in *"@${want_cp_tag#*@}") ;; *) return 1;; esac;; esac
 }
 parent_ready() { echo "Ready $(parent_cond Ready); Synced $(parent_cond Synced)"; [ "$(parent_cond Ready | cut -d/ -f1)" = True ] && [ "$(parent_cond Synced | cut -d/ -f1)" = True ]; }
 pins_profile_not_pruned() { case "$want_k8s$want_etcd$want_dns" in *@sha256:*@sha256:*@sha256:*) true;; *) echo "the profile lost its pins"; false;; esac; }
