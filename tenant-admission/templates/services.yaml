@@ -7,19 +7,24 @@ there reach beyond the tenant:
   1. type LoadBalancer. On a platform with a tenant edge the edge Gateway is the only public entry,
      so a tenant's own LoadBalancer only costs a public address that nothing is served on.
   2. spec.externalIPs. A tenant that may claim any address can draw other tenants' traffic to itself.
+     This one is refused on every Service of a tenant namespace.
 
-Two policies, because only the first depends on the platform:
+Two policies, because only the first depends on the platform and on who wrote the Service:
 
   krateo-tenant-no-loadbalancer  has a parameter, the platform ConfigMap (krateo-system/selfservice-platform).
                                  It refuses only while the key ingress-domain there is present and not empty,
                                  which is exactly when the platform gives every tenant an edge. With
-                                 parameterNotFoundAction Allow a missing ConfigMap makes the binding a no-op, so
-                                 a platform without edges (and a cluster where the ConfigMap cannot be read) keeps
-                                 its LoadBalancers.
-  krateo-tenant-no-external-ips  has no parameter, so it holds with or without an edge and with or without the
-                                 ConfigMap.
+                                 parameterNotFoundAction Allow a MISSING ConfigMap makes the binding a no-op, so a
+                                 platform without edges keeps its LoadBalancers. Only "not found" is covered: any
+                                 other error reading the parameter follows failurePolicy Fail, so the Service is
+                                 refused rather than let through.
+  krateo-tenant-no-external-ips  has no parameter and no condition on the requester: it holds with or without an
+                                 edge, with or without the ConfigMap, and for every Service in a tenant namespace
+                                 whoever creates it (the syncer, a blueprint, anyone). Nothing the platform puts
+                                 there (the edge proxy, the log shipper alias, the control plane, the edge alias
+                                 Services) uses externalIPs.
 
-"Synced from a child" is decided by two things a tenant cannot influence: the requester is the syncer's
+For the LoadBalancer rule, "synced from a child" is decided by two things a tenant cannot influence: the requester is the syncer's
 ServiceAccount of THIS namespace (system:serviceaccount:<namespace>:<prefix>...), or the object carries the
 syncer's marker label. The edge Gateway's own proxy Service is created by the gateway controller: it is not
 that ServiceAccount and has no marker, so it is never refused.
@@ -92,8 +97,6 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["services"]
   matchConditions:
-    - name: synced-from-a-child
-      expression: {{ $synced | quote }}
     - name: has-external-ips
       expression: "has(object.spec.externalIPs) && size(object.spec.externalIPs) > 0"
   validations:

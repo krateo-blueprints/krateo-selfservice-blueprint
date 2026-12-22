@@ -13,7 +13,8 @@
 #      value a tenant cannot change from the child (a forged label on a child Service is overwritten on the host)
 #   B  with ingress-domain in the platform ConfigMap, the SYNCER cannot create a LoadBalancer, a marked Service by anybody cannot,
 #      the edge's own LoadBalancer (no marker, not the syncer) can, a ClusterIP can, an unlabelled namespace is untouched
-#   C  spec.externalIPs is refused for both the syncer and a marked Service
+#   C  spec.externalIPs is refused for every Service of a tenant namespace: the syncer, a marked Service, and a Service with no marker
+#      created by another identity
 #   D  updates and deletion: Services that existed before the policies keep working; only a new violation is refused
 #   E  what the person in the child sees after a refusal (recorded, not asserted: CHILD VIEW lines)
 #   F  without ingress-domain (absent key, empty value, missing ConfigMap) a LoadBalancer is admitted through the real syncer, and
@@ -170,7 +171,9 @@ echo "STEP C: spec.externalIPs"
 out="$(AS -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc c1 ClusterIP "" "  externalIPs: [192.0.2.50]")" || true)"
 grep -qF "$MSG_EI" <<<"$out" && ok "C1: the syncer cannot create a Service with externalIPs: ${out:0:230}" || bad "C1: $out"
 out="$(K -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc c2 ClusterIP "$MARK" "  externalIPs: [192.0.2.50]")" || true)"
-grep -qF "$MSG_EI" <<<"$out" && ok "C2: a marked Service with externalIPs is refused for an admin too" || bad "C2: $out"
+grep -qF "$MSG_EI" <<<"$out" && ok "C2: a marked Service with externalIPs is refused for an admin" || bad "C2: $out"
+out="$(K -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc c4 ClusterIP "" "  externalIPs: [192.0.2.50]")" || true)"
+grep -qF "$MSG_EI" <<<"$out" && ok "C4: a Service with no marker, created by another identity (an admin), with externalIPs is refused too" || bad "C4: $out"
 out="$(K -n "$plain_ns" create --dry-run=server -f - 2>&1 <<<"$(svc c3 ClusterIP "$MARK" "  externalIPs: [192.0.2.50]")" || true)"
 grep -q "created" <<<"$out" && ok "C3: externalIPs is admitted in a namespace without the tenant label" || bad "C3: $out"
 

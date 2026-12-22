@@ -180,22 +180,35 @@ renders two native policies on the host (`templates/services.yaml`), bound to th
   own setting: the policy's parameter is the ConfigMap `krateo-system/selfservice-platform`, and it
   refuses only while the key `ingress-domain` is present and not empty there, which is exactly when the
   selfservice chart gives every tenant an edge. There is nothing for an installer to set twice. With
-  the key absent or empty, or the ConfigMap missing or unreadable (`parameterNotFoundAction: Allow`),
-  the rule does nothing and a platform without edges keeps its LoadBalancers.
-- **`krateo-tenant-no-external-ips`.** A synced Service with `spec.externalIPs` is refused, with or
-  without an edge and with or without the ConfigMap (it has no parameter): a tenant that may claim any
-  address can draw other tenants' traffic to itself. The charts a child installs by default leave
-  `externalIPs` empty (checked in a rendered default child set, agentgateway and kagent's redis).
+  the key absent or empty, or the ConfigMap missing (`parameterNotFoundAction: Allow`), the rule does
+  nothing and a platform without edges keeps its LoadBalancers. Only "not found" is covered: any other
+  error reading the ConfigMap follows `failurePolicy: Fail`, so the Service is refused, not let through.
+- **`krateo-tenant-no-external-ips`.** Any Service in a tenant namespace with `spec.externalIPs` is
+  refused, whoever creates it (the syncer, a blueprint, anyone), with or without an edge and with or
+  without the ConfigMap (it has no parameter and no condition on the requester): a tenant that may
+  claim any address can draw other tenants' traffic to itself. Nothing the platform puts into a tenant
+  namespace uses it: this chart's edge alias Services, the log shipper alias and the control plane set
+  none, the edge proxy Service comes from the gateway controller without it, and the charts a child
+  installs by default leave `externalIPs` empty (checked in a rendered default child set: agentgateway
+  and kagent's redis).
 
 **Why a quota would not do.** The edge Gateway's own proxy Service is a `LoadBalancer` in the same
 host namespace, created by the gateway controller. A `services.loadbalancers: 0` quota would refuse it
 and take the tenant's own entry down. The policies tell the two apart.
 
-**What "synced from a child" means.** Either the requester is the syncer's ServiceAccount of that
+**What "synced from a child" means (the LoadBalancer rule only).** Either the requester is the syncer's ServiceAccount of that
 namespace (`system:serviceaccount:<namespace>:vc-<name>`, the prefix is `syncerServiceAccountPrefix`),
 or the object carries the syncer's marker label `vcluster.loft.sh/managed-by`. A tenant cannot be the
-syncer, and a label it sets in the child does not reach the host in place of the marker (proved, step A
-of the script below). The gateway controller is neither, so the edge's LoadBalancer is never refused.
+syncer, and a label it sets in the child does not reach the host in place of the marker (step A of the
+script below). The gateway controller is neither, so the edge's LoadBalancer is never refused.
+
+**Who can write a Service in the host namespace.** By default no tenant user can: the tenant Role
+(`tenant-onboarding`) grants create only on a few kinds (`composition.krateo.io` kinds in
+`tenantRole.compositionResources`, service desk requests), and the tenant reader capability
+(`tenant-access`) gives get, list and watch on Services. The one indirect route is a composition that a
+tenant may create and whose blueprint renders a Service; the selfservice chart renders only ClusterIP
+Services. A Service made that way carries no marker and is not the syncer, so the LoadBalancer rule
+would not refuse it; the externalIPs rule would.
 
 **Updates and deletion.** Only a new violation is refused. A Service that already is a LoadBalancer can
 still be updated (the cloud controller removes its finalizer with an update when the Service is deleted)

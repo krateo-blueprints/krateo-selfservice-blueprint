@@ -102,24 +102,28 @@ tests:
             matchLabels:
               krateo.io/tenant: "true"
 
-  - it: both policies decide "synced from a child" by the syncer ServiceAccount of the namespace or the marker label
+  - it: the LoadBalancer policy decides "synced from a child" by the syncer ServiceAccount of the namespace or the marker label
+    documentIndex: 0
     asserts:
       - matchRegex:
           path: spec.matchConditions[0].expression
           pattern: "startsWith\\('system:serviceaccount:' \\+ namespaceObject\\.metadata\\.name \\+ ':vc-'\\)"
-        documentIndex: 0
       - matchRegex:
           path: spec.matchConditions[0].expression
           pattern: "'vcluster\\.loft\\.sh/managed-by' in object\\.metadata\\.labels"
-        documentIndex: 0
-      - matchRegex:
+
+  - it: the externalIPs policy has no condition on who wrote the Service, so it covers every Service of a tenant namespace
+    documentIndex: 2
+    asserts:
+      - lengthEqual:
+          path: spec.matchConditions
+          count: 1
+      - equal:
+          path: spec.matchConditions[0].name
+          value: has-external-ips
+      - notMatchRegex:
           path: spec.matchConditions[0].expression
-          pattern: "startsWith\\('system:serviceaccount:' \\+ namespaceObject\\.metadata\\.name \\+ ':vc-'\\)"
-        documentIndex: 2
-      - matchRegex:
-          path: spec.matchConditions[0].expression
-          pattern: "'vcluster\\.loft\\.sh/managed-by' in object\\.metadata\\.labels"
-        documentIndex: 2
+          pattern: "serviceaccount|managed-by|userInfo"
 
   - it: the platform ConfigMap, its key, the syncer prefix and the tenant label are overridable
     set:
@@ -148,10 +152,6 @@ tests:
           path: spec.matchConditions[0].expression
           pattern: "':syncer-'"
         documentIndex: 0
-      - matchRegex:
-          path: spec.matchConditions[0].expression
-          pattern: "':syncer-'"
-        documentIndex: 2
       - equal:
           path: spec.matchResources.namespaceSelector.matchLabels
           value:
