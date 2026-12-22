@@ -11,10 +11,11 @@ tests:
       - equal: {path: metadata.name, value: selfservice-status}
       - equal: {path: metadata.namespace, value: krateo-system}
 
-  - it: makes four calls, the names the status expressions read under .api
+  - it: makes five calls, the names the status expressions read under .api
     asserts:
-      - lengthEqual: {path: spec.api, count: 4}
+      - lengthEqual: {path: spec.api, count: 5}
       - equal: {path: 'spec.api[3].name', value: childFleet}
+      - equal: {path: 'spec.api[4].name', value: childCause}
       - equal: {path: 'spec.api[0].name', value: portal}
       - equal: {path: 'spec.api[1].name', value: vcluster}
       - equal: {path: 'spec.api[2].name', value: childPods}
@@ -154,11 +155,41 @@ tests:
     set:
       childAccess.enabled: true
     asserts:
-      - lengthEqual: {path: spec.api, count: 5}
-      - equal: {path: 'spec.api[4].name', value: childAccess}
+      - lengthEqual: {path: spec.api, count: 6}
+      - equal: {path: 'spec.api[5].name', value: childAccess}
       - matchRegex:
-          path: 'spec.api[4].path'
+          path: 'spec.api[5].path'
           pattern: '^\$\{ "/api/v1/namespaces/" \+ \(\.compositionNamespace // ""\) \+ "/configmaps\?labelSelector=krateo\.io%2Fchild-access%3Dtrue%2Ckrateo\.io%2Fcomposition-id%3D" \+ \(\.compositionId // ""\) \}$'
+      - equal: {path: 'spec.api[5].continueOnError', value: true}
+      - equal: {path: 'spec.api[5].errorKey', value: childAccessError}
+      - notExists: {path: 'spec.api[5].endpointRef'}
+
+  - it: childCause reads the ConfigMaps the syncer copied, in the composition's namespace, selected by managed-by, after the vcluster is found
+    asserts:
+      - equal: {path: 'spec.api[4].dependsOn.name', value: vcluster}
+      - notExists: {path: 'spec.api[4].dependsOn.iterator'}
+      - equal: {path: 'spec.api[4].path', value: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/configmaps?labelSelector=vcluster.loft.sh%2Fmanaged-by%3D" + (.vcluster.name // "") }'}
       - equal: {path: 'spec.api[4].continueOnError', value: true}
-      - equal: {path: 'spec.api[4].errorKey', value: childAccessError}
+      - equal: {path: 'spec.api[4].errorKey', value: childCauseError}
+      - notMatchRegex: {path: 'spec.api[4].path', pattern: 'secrets|\\\('}
+      - notMatchRegex: {path: 'spec.api[4].path', pattern: '^[^?]*\.(portal|vcluster|childPods|childFleet|childCause)\b'}
       - notExists: {path: 'spec.api[4].endpointRef'}
+
+  - it: childCause takes only the one ConfigMap the child's reporter writes, by the syncer's own annotations, and makes it safe here
+    asserts:
+      - matchRegex: {path: 'spec.api[4].filter', pattern: 'vcluster\.loft\.sh/object-name"\] // ""\) == "installer-cause"'}
+      - matchRegex: {path: 'spec.api[4].filter', pattern: 'vcluster\.loft\.sh/object-namespace"\] // ""\) == "krateo-system"'}
+      - matchRegex: {path: 'spec.api[4].filter', pattern: 'safe\(500\)'}
+      - matchRegex: {path: 'spec.api[4].filter', pattern: 'x00-\\\\x1f'}
+      - matchRegex: {path: 'spec.api[4].filter', pattern: '://\*\*\*@'}
+
+  - it: the namespace the cause is taken from is a value, like the one the versions are taken from
+    set:
+      platformNamespace: platform-x
+    asserts:
+      - matchRegex: {path: 'spec.api[4].filter', pattern: 'object-namespace"\] // ""\) == "platform-x"'}
+
+  - it: the vcluster stage also reports when the Vcluster was created and which platform parts it expects, from its annotation
+    asserts:
+      - matchRegex: {path: 'spec.api[1].filter', pattern: 'createdAt: \(\$x\.v\.metadata\.creationTimestamp // ""\)'}
+      - matchRegex: {path: 'spec.api[1].filter', pattern: 'selfservice\.krateo\.io/expected-parts'}

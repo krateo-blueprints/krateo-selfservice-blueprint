@@ -568,7 +568,8 @@ components:
   # 0.1.40: a Deployment (not a DaemonSet) with no hostPath, hostPort or hostNetwork, so it is
   # admitted under the child's baseline pod-security floor and cannot collide with the parent's
   # node agent on a shared node. Its presets for container logs, host metrics and kubelet
-  # metrics are off, and its ClusterRole carries no rules. The values are under
+  # metrics are off; its ClusterRole carries the three read-only rules the kubernetesAttributes preset needs (pods and namespaces,
+  # replicasets), which stays on so that the child's telemetry keeps its Kubernetes attributes. The values are under
   # componentValues.otel-collector-daemonset below.
   #
   # What it does and does not collect: OTLP sent to it by the child's own components, which is
@@ -974,6 +975,10 @@ metadata:
      from the live object, which this manifest updates before any helm[] entry runs. */}}
 {{- $checksNs := "krateo-incident-checks" -}}
 {{- $manifests = printf "%s---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  annotations:\n    helm.sh/resource-policy: keep\n" $manifests $checksNs -}}
+{{- $kcTools := (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887") -}}
+{{/* installer-cause (docs/child-cause.md): the child's own small reporter of why its platform has not come up, always on. It uses the
+     settle image (kubectl and jq), already in this chart's image set; the platform's own namespace, 5m CPU / 24Mi requested. */}}
+{{- $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.installerCause" (list $childNs $kcTools)) -}}
 {{/* The child admin's admin-password Secret is NOT seeded here: with parent SSO off it is synced from the host Secret
      $adminPw.name (sync.fromHost.secrets.mappings.byName, below), so the password never enters the Vcluster spec, which vcluster
      also stores as the child's last-applied init manifests. */}}
@@ -987,7 +992,6 @@ metadata:
 {{/* childKrateo.keycloak.source installer: the one-shot handover of the live Keycloak stack (docs/child-keycloak-one-source.md). The
      tools image is the settle image: kubectl, helm and jq, already in this chart's image set. With source profile and
      childKrateo.keycloak.revertHandover set, the same Job runs in revert mode (it refuses once the Keycloak server is migrated). */}}
-{{- $kcTools := (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887") -}}
 {{- $kcJobCfg := dict "cluster" ($kcSrc.clusterName | default "keycloak-db") "dumpSize" ($kcSrc.dumpSize | default "1Gi") -}}
 {{- if $kcInstaller -}}
 {{-   $_ := set $kcJobCfg "mode" "handover" -}}
@@ -1454,6 +1458,10 @@ kind: Vcluster
 metadata:
   name: {{ include "selfservice-krateo.clusterName" . }}
   namespace: {{ .Release.Namespace }}
+  annotations:
+    # The platform parts this child is meant to run, for the status (docs/child-cause.md): childPlatform counts a part that has no pod
+    # as not ready, and health names it. They follow the features: all three belong to features.portal; "-" means none expected.
+    selfservice.krateo.io/expected-parts: {{ if $ck.features.portal }}"frontend,authn,snowplow"{{ else }}"-"{{ end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
     # Pin the loft/vcluster Helm RELEASE name to the deterministic composition name (no random
