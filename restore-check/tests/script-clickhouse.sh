@@ -47,8 +47,19 @@ case "$cmd" in
          *"-o json"*) echo '{"items":[]}' ;;
        esac ;;
   exec)
+    execargs=("$@")
     sql=$(cat)
     echo "$sql" >> "$FAKE/sql"
+    # which way the pod is called: with the key replacement and --multiquery (ours only), or as one plain statement (text from the bucket)
+    case "$*" in *--multiquery*) m=multi ;; *) m=one ;; esac
+    printf '%s\t%s\n' "$m" "$(head -n1 <<<"$sql")" >> "$FAKE/modes"
+    # a pod whose client prints the whole failed query: run the REAL script of the call, with a stub client and the key in its environment
+    if { [ -n "${LEAKY_RESTORE:-}" ] && [[ "$sql" == *"RESTORE TABLE"* ]]; } || { [ -n "${LEAKY_READ:-}" ] && [[ "$sql" == *"/metadata.json"* ]]; }; then
+      for i in "${!execargs[@]}"; do [ "${execargs[$i]}" = "--" ] && break; done
+      script=${execargs[$((i+3))]}; secs=${execargs[$((i+5))]}
+      printf '%s' "$sql" | env PATH="$FAKE/stub:$PATH" S3_AK=AKEYAKEY1 S3_SK=SKEYSKEY2 bash -c "$script" _ "$secs"
+      exit $?
+    fi
     case "$sql" in
       *"/c1/c1/metadata.json"*) printf '%s\n' "$BASE_LINE" ;;
       *"/metadata.json"*)
@@ -65,6 +76,16 @@ esac
 exit 0
 FAKE
 chmod +x "$work/bin/kubectl"
+mkdir -p "$work/stub"
+cat > "$work/stub/timeout" <<'STUB'
+#!/usr/bin/env bash
+shift 3; exec "$@"
+STUB
+cat > "$work/stub/clickhouse-client" <<'STUB'
+#!/usr/bin/env bash
+q=$(cat); echo "Code: 499. DB::Exception: Access denied. (S3_ERROR) (query: $q)" >&2; exit 1
+STUB
+chmod +x "$work/stub/timeout" "$work/stub/clickhouse-client"
 cat > "$work/bin/date" <<'FAKEDATE'
 #!/usr/bin/env bash
 if [ -n "${FAKE_NOW:-}" ] && [ "$*" = "-u +%s" ]; then echo "$FAKE_NOW"; else exec /bin/date "$@"; fi
@@ -98,7 +119,7 @@ order_ok() { # <db.table>
 }
 run() { # <set> [env...]
   local set=$1; shift
-  : > "$work/calls"; : > "$work/sql"; : > "$work/applied-all.json"; rm -f "$work"/violations "$work"/applied.json "$work/pod-gone"
+  : > "$work/calls"; : > "$work/sql"; : > "$work/modes"; : > "$work/applied-all.json"; rm -f "$work"/violations "$work"/applied.json "$work/pod-gone"
   env PATH="$work/bin:$PATH" FAKE="$work" FAKE_NOW="$NOW" CONFIG="$work/${CFGDIR:-cfg}/config.json" TEMPLATES="$work/${CFGDIR:-cfg}" SETS="$set" \
     META_LINE="$(meta 26.1.2.3 "$ENTRY_PLAIN")" DEF="$DEF_PLAIN" "$@" \
     bash "$work/cfg/restore-check.sh" run >"$work/out" 2>"$work/stderr"
@@ -122,6 +143,9 @@ check "the image is the one listed for the backup's version, repository:version@
 contains "merges are stopped for the table" "$(sqlall)" "SYSTEM STOP MERGES exampledb.events;"
 contains "and so is the TTL clean-up" "$(sqlall)" "SYSTEM STOP TTL MERGES exampledb.events;"
 check "per table: create, stop merges, stop TTL merges, restore, in that order" "$(order_ok exampledb.events)" yes
+check "a definition runs alone: as one plain statement, no key replacement, no --multiquery" "$(grep -c '^one.CREATE TABLE exampledb.events' "$work/modes")" 1
+check "our statements (stops and restore) are the ones sent with the key" "$(grep -c '^multi.SYSTEM STOP MERGES exampledb.events' "$work/modes")" 1
+lacks "no definition goes through the key call" "$(grep '^multi' "$work/modes")" "CREATE TABLE"
 lacks "no server-wide stop (it would miss tables the restore creates)" "$(sqlall)" "SYSTEM STOP MERGES;"
 contains "a plain table is created from its own definition, as it is" "$(sqlall)" "ENGINE = MergeTree"
 contains "and restored into the existing table" "$(sqlall)" "SETTINGS create_table = 'must-exist';"
@@ -220,6 +244,23 @@ check "a definition that cannot be read from the backup is reason restore, not a
 run audit DEF="$DEF_REPL"
 check "a definition holding a Replicated engine the metadata does not name is definition_unrecognised" "$(J '.reason')" definition_unrecognised
 lacks "and no RESTORE was sent" "$(sqlall)" "RESTORE TABLE"
+
+# a definition from the bucket cannot carry the key placeholder, nor a second statement
+run audit DEF="CREATE TABLE exampledb.events (ts DateTime, k String DEFAULT '@@AK@@') ENGINE = MergeTree ORDER BY ts"
+check "a definition holding @@ is definition_unrecognised" "$(J '.reason')" definition_unrecognised
+lacks "and nothing was created or restored" "$(sqlall)" "RESTORE TABLE"
+lacks "and the definition was never sent" "$(cat "$work/modes")" "CREATE TABLE"
+
+# the key never leaves the pod: a client that prints the whole failed query, in the restore and in a read
+run audit LEAKY_RESTORE=1
+check "a failed restore is reason restore" "$(J '.reason')" restore
+lacks "its text has no access key" "$(cat "$work/out" "$work/stderr")" "AKEYAKEY1"
+lacks "and no secret key" "$(cat "$work/out" "$work/stderr")" "SKEYSKEY2"
+contains "the key values are replaced by [hidden]" "$(cat "$work/out" "$work/stderr")" "[hidden]"
+run audit LEAKY_READ=1
+check "a failed read is reason download" "$(J '.reason')" download
+lacks "its text has no access key" "$(cat "$work/out" "$work/stderr")" "AKEYAKEY1"
+lacks "and no secret key" "$(cat "$work/out" "$work/stderr")" "SKEYSKEY2"
 
 # the rest
 run audit NO_BACKUP=1

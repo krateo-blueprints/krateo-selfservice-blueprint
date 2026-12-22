@@ -90,6 +90,10 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    the backup itself (`<backup>/metadata/<db>/<table>.sql`) and created as it is, except that a **Replicated** table (it cannot be created on
    a server without Keeper) has only its engine changed (the `Replicated` prefix and its two path arguments removed, so
    `ReplicatedMergeTree(...)` becomes `MergeTree()`); the restore into such a table adds `allow_different_table_def = 1`. No column is written in this chart. A definition that cannot be read is `reason: restore`. The engine is edited by text, so the edit must match exactly once and leave no Replicated engine behind; otherwise the run fails with `reason: definition_unrecognised` and the unedited statement is never run.
+   A definition comes from the bucket, so it is never trusted as SQL with the key: each one runs alone (one statement, no `--multiquery`,
+   no key replacement), one containing `@@` is `definition_unrecognised`, and only the chart's own statements (the stops and the restore)
+   are sent with the key. What clickhouse-client prints on failure (it includes the query) leaves the pod with both key values replaced
+   by `[hidden]`.
 5. Counts (`ch_compare`, one function), against the table's entry of `metadata.json`: the plain count must lie between the smaller and the larger of `rows_before` and
    `rows_after` (rows can fall during a backup) (equal bounds: exact); for a table with `merges_rows` the `count() FINAL` of the restore must lie between `rows_final_before`
    and `rows_final_after`. A count the backup could not take (null, or FINAL skipped above its size limit) is **not compared**: never a pass

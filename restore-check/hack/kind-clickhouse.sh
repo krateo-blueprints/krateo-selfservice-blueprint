@@ -237,6 +237,9 @@ SQL
   mcr rm a/bkt/pre/$s/.lock >/dev/null
 done
 
+step "the layout of the backups (listed, so a path this test depends on is seen)"
+for id in c1/c1 c1/c2; do echo "      --- audit/$id ---"; mcr ls --recursive "a/bkt/pre/audit/$id" 2>&1 | awk '{print $NF}' | grep -v "/data/" | head -20 | sed 's/^/      | /'; done
+
 step "the chart, from this working tree, with a key that is read-only on the bucket"
 h upgrade --install restore-check "$S/chart" --namespace restore-check-system --create-namespace --wait=false \
   --set enabled=true --set "image=$JOB_IMAGE" --set alerts.enabled=false \
@@ -315,6 +318,17 @@ h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-valu
 run_check
 check "audit: rpo_exceeded" "$(line audit '.result + "/" + .reason')" "failed/rpo_exceeded"
 nopods "rpo"
+
+step "3d. a failed restore: its log never holds the key"
+# One data object of the billing backup is hidden (a delete marker, written with the root key), so ClickHouse fails to read it during the
+# RESTORE and prints the failed query with its error. The job log is searched for both halves of the read-only key.
+obj=$(mcr ls --recursive a/bkt/pre/billing/c1/c1/data 2>/dev/null | awk '{print $NF}' | head -1)
+[ -n "$obj" ] && mcr rm "a/bkt/pre/billing/c1/c1/data/$obj" >/dev/null 2>&1 || fail "could not hide a data object of the billing backup ($obj)"
+run_check
+check "billing: the restore failed" "$(line billing '.result + "/" + .reason')" "failed/restore"
+grep -qF "$RO_PASS" "$S/run.log" && fail "the secret key is in the log of a failed restore" || pass "the secret key is not in the log of a failed restore"
+grep -qF "$RO_USER" "$S/run.log" && fail "the access key is in the log of a failed restore" || pass "the access key is not in the log of a failed restore"
+nopods "failed restore"
 
 step "4. a store that does not answer: the read hits its own limit (30 s)"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 \

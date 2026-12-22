@@ -319,13 +319,24 @@ run_set_keycloak() {
 # read-only key, which reaches the pod as environment and is substituted INSIDE the pod: this script never reads it.
 # Steps that are not settled are one small function each: ch_restore_stmt (the RESTORE statement of a table) and the count rules.
 
-# ch_sql <seconds> : the statements on stdin, @@AK@@ / @@SK@@ replaced by the key inside the pod, run by clickhouse-client under a limit.
-# Exit 124 = the limit was reached (an untrusted storage certificate makes ClickHouse retry for minutes instead of failing).
+# ch_sql <seconds> : OUR statements on stdin (never text from the bucket), @@AK@@ / @@SK@@ replaced by the key inside the pod, run by
+# clickhouse-client under a limit. Exit 124 = the limit was reached (an untrusted storage certificate makes ClickHouse retry for minutes
+# instead of failing). clickhouse-client prints a failed query with its error, and after the replacement that text holds the real key, so
+# stderr leaves the pod only with both key values replaced by [hidden].
 ch_sql() {
   k exec -i "$CH_POD" -c clickhouse -- bash -c '
     shopt -u patsub_replacement 2>/dev/null
     sql=$(cat); sql=${sql//@@AK@@/$S3_AK}; sql=${sql//@@SK@@/$S3_SK}
-    printf "%s" "$sql" | timeout -k 5 "$1" clickhouse-client --multiquery' _ "$1"
+    e=$(mktemp); printf "%s" "$sql" | timeout -k 5 "$1" clickhouse-client --multiquery 2>"$e"; rc=$?
+    err=$(cat "$e"); rm -f "$e"
+    [ -z "$S3_AK" ] || err=${err//"$S3_AK"/[hidden]}; [ -z "$S3_SK" ] || err=${err//"$S3_SK"/[hidden]}
+    [ -z "$err" ] || printf "%s\n" "$err" >&2
+    exit $rc' _ "$1"
+}
+# ch_one <seconds> : ONE statement that came from the bucket (a table definition), on stdin. No key replacement and no --multiquery, so
+# a second statement or the placeholder in it can neither run nor carry the key out.
+ch_one() {
+  k exec -i "$CH_POD" -c clickhouse -- bash -c 'timeout -k 5 "$1" clickhouse-client' _ "$1"
 }
 
 # The statements that restore one table into the throwaway server, ONE way for every table of every set (measured by the backup chart's own
@@ -334,10 +345,9 @@ ch_sql() {
 # row-TTL clean-up are stopped for THAT table (a server-wide stop before the restore reaches only tables that already exist, so a table
 # created by the RESTORE could merge before the counts); 3. RESTORE TABLE into it with create_table = 'must-exist' (and
 # allow_different_table_def = 1 only where the engine was edited). One function, so a change of the order is one place.
-ch_restore_stmt() { # <db.table> <backup url> <its definition as created> <edited: 1|0>
-  local t=$1 u=$2 def=$3 edited=${4:-0} extra=""
+ch_restore_stmt() { # <db.table> <backup url> <edited: 1|0>; the statements after the create
+  local t=$1 u=$2 edited=${3:-0} extra=""
   [ "$edited" = 1 ] && extra=", allow_different_table_def = 1"
-  printf '%s;\n' "$def"
   printf 'SYSTEM STOP MERGES %s;\nSYSTEM STOP TTL MERGES %s;\n' "$t" "$t"
   printf "RESTORE TABLE %s FROM S3('%s','@@AK@@','@@SK@@') SETTINGS create_table = 'must-exist'%s;\n" "$t" "$u" "$extra"
 }
@@ -467,7 +477,8 @@ run_set_clickhouse() { # <set>
   # 4. Per table: create it from the backup's definition, stop its merges and row-TTL clean-up, then restore into it, so nothing changes
   #    between the restore and the counts. One
   #    RESTORE per table (tables, never views; an incremental restores its whole state in one RESTORE), in a database named as in the source.
-  local stmts="" tables=() burl="$url/$bset/$chain/$bid" edited
+  #    The definition comes from the bucket, so it runs alone (ch_one: one statement, no key); only our own statements carry the key.
+  local tables=() burl="$url/$bset/$chain/$bid" edited
 
   while IFS= read -r table; do
     jq -e --arg t "$table" '.tables[$t]' <<<"$meta" >/dev/null 2>&1 || { fail_set "$set" verify_failed "table $table is not in the backup's metadata.json"; return 1; }
@@ -475,6 +486,7 @@ run_set_clickhouse() { # <set>
     eng=$(jq -r --arg t "$table" '.tables[$t].engine // empty' <<<"$meta")
     edited=0
     raw=$(printf "SELECT raw FROM s3('%s/metadata/%s/%s.sql','@@AK@@','@@SK@@','RawBLOB','raw String') FORMAT TSVRaw;\n" "$burl" "$tdb" "$tbl" | ch_sql "$rd" 2>"${TMPDIR:-/tmp}/ch-err") || raw=""
+    case "$raw" in *"@@"*) fail_set "$set" definition_unrecognised "the definition of $table holds a key placeholder"; return 1 ;; esac
     case "$raw" in "ATTACH TABLE"*|"CREATE TABLE"*) ;; *) fail_set "$set" restore "the definition of $table could not be read from the backup: $(head -c 200 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1 ;; esac
     # A Replicated engine is edited by text, so the edit must be exactly the one expected: one Replicated engine in the definition and none
     # left after it. Anything else (an engine this does not know, two matches, another quoting) is its own failure, and the unedited
@@ -489,12 +501,12 @@ run_set_clickhouse() { # <set>
     def=$(ch_plain_definition "$table" <<<"$raw")
     case "$def" in "CREATE TABLE $table"*) ;; *) fail_set "$set" definition_unrecognised "the definition of $table does not start as a table definition"; return 1 ;; esac
     if grep -q 'Replicated' <<<"$def"; then fail_set "$set" definition_unrecognised "the engine of $table was not edited as expected (still Replicated)"; return 1; fi
-    stmts+="CREATE DATABASE IF NOT EXISTS $tdb;"$'\n'
-    stmts+=$(ch_restore_stmt "$table" "$burl/" "$def" "$edited")$'\n'
+    printf 'CREATE DATABASE IF NOT EXISTS %s;\n' "$tdb" | ch_sql 60 >/dev/null 2>"${TMPDIR:-/tmp}/ch-err" || { fail_set "$set" restore "the database $tdb could not be created: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+    printf '%s' "$def" | ch_one 60 >/dev/null 2>"${TMPDIR:-/tmp}/ch-err" || { fail_set "$set" restore "the table $table could not be created: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+    ch_restore_stmt "$table" "$burl/" "$edited" | ch_sql "$rs" >/dev/null 2>"${TMPDIR:-/tmp}/ch-err"; s=$?
+    if [ "$s" = 124 ]; then fail_set "$set" timeout "the restore of $table took more than ${rs}s"; return 1; fi
+    if [ "$s" != 0 ]; then fail_set "$set" restore "RESTORE failed: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
   done < <(jq -r '.tables[]' <<<"$cfg")
-  printf '%s' "$stmts" | ch_sql "$rs" >/dev/null 2>"${TMPDIR:-/tmp}/ch-err"; s=$?
-  if [ "$s" = 124 ]; then fail_set "$set" timeout "the restore took more than ${rs}s"; return 1; fi
-  if [ "$s" != 0 ]; then fail_set "$set" restore "RESTORE failed: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; fi
   RTO=$(( $(now) - t0 ))
 
   # 5. The counts against metadata.json (ch_compare). Merges are still stopped.
