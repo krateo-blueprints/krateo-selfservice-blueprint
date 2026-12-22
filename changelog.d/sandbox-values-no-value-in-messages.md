@@ -1,2 +1,0 @@
-### Added
-- **No typed test value appears in a message, a log or an event.** The values guard refuses YAML anchors, aliases, tags and complex keys outside quotes (quoted text, a cron schedule or the portal's JSON are never refused) with the code `not-plain-yaml` before parsing, because the parser's text for them quotes the document. The runner redacts the typed values from its log and from the error it logs. Tests: Kyverno cases and a harness check that a planted marker never comes back; Go tests with a control that shows the unredacted error does quote it.

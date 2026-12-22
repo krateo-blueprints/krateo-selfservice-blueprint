@@ -1,0 +1,30 @@
+# The collector's Service is in the tenant's own host namespace (the child's collector pod is synced there), so the path from snowplow, authn,
+# sse-proxy and the generated REST controllers to it is "this namespace to this namespace". The tenant isolation admits that in both directions.
+suite: tenant isolation admits traffic to the child's collector within the tenant's own namespace
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  tenantIsolation.enabled: true
+  tenantIsolation.podCIDRs: [10.4.0.0/14]
+  tenantIsolation.serviceCIDRs: [10.8.0.0/20]
+  tenantIsolation.nodeCIDRs: [10.0.0.0/20]
+  tenantIsolation.nodeResolverCIDRs: [169.254.169.254/32]
+tests:
+  - it: admits pods of the same namespace on ingress and egress
+    documentSelector: {path: metadata.name, value: acme-tenant-isolation}
+    asserts:
+      - equal:
+          path: spec.podSelector
+          value: {}
+      - contains:
+          path: spec.ingress
+          content: {from: [{podSelector: {}}]}
+      - contains:
+          path: spec.egress
+          content: {to: [{podSelector: {}}]}
