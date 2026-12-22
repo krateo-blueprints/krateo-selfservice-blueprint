@@ -134,11 +134,7 @@
     "trial": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The trial rules written into the ConfigMap tenant-onboarding (values.yaml). defaultPlan and durationHours have no default: a wrong silent value either ends tenants that should keep running or never ends any.",
-      "required": [
-        "defaultPlan",
-        "durationHours"
-      ],
+      "description": "The trial rules written into the ConfigMap tenant-onboarding (values.yaml). defaultPlan and durationHours have no default: a wrong silent value either ends tenants that should keep running or never ends any. The two have no schema default and no schema \"required\" (the schema becomes the composition CRD, where a required value would lock an existing object out): the template refuses their absence with a readable message.",
       "properties": {
         "defaultPlan": {
           "type": "string",
@@ -177,8 +173,5 @@
         }
       }
     }
-  },
-  "required": [
-    "trial"
-  ]
+  }
 }

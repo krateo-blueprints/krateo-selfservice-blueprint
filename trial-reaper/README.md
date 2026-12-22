@@ -17,13 +17,15 @@ The reaper and the selfservice-krateo chart both read the ConfigMap `<creditName
 **Both are required and have no default.** Both are numbers: with the `helm` command line a decimal needs `--set-json trial.durationHours=0.5` (or a values file), because `--set` reads it as text and the schema refuses text. A wrong silent value either ends tenants that should keep running or never ends any,
 so the render refuses without them. `ci/render-values.yaml` (kept out of the package) stands in for them in the release gate and
 the lint jobs; `render-values.yaml` (in the package, identical) is what core-provider renders to record the chart's images.
-Through a composition, a missing value is the CRD's own "Required value" on `spec.trial`.
+There is no `required` in the schema on purpose: the schema becomes the composition's CRD, where a required value would make an existing object impossible to change at all. The template refuses instead, with a message that names the value. An existing release whose upgrade lacks the values fails at render and Helm leaves the deployed revision as it is: the running reaper, its settings and the ConfigMap keep working until somebody sets the two values (tested with `helm upgrade` in `tests/kind/onboarding.sh`; what a composition controller shows for the failed upgrade is not tested here).
 
 **A ConfigMap that exists and Helm did not make.** With the same two values the chart leaves it alone and renders nothing. With
 other values, or a missing key, the render fails and names both sets. It is never adopted and never overwritten (a shorter length
 would end running trials at once): set the two values to what it holds, or change or delete it yourself. Once it is deleted the
 next render creates ours. A ConfigMap another release made is foreign as well. The ConfigMap is kept when the release is
-uninstalled (without it no trial ends, and selfservice-krateo would take the platform for a standalone install).
+uninstalled (without it no trial ends, and selfservice-krateo would take the platform for a standalone install). The kept ConfigMap still carries Helm's marks of its release (`meta.helm.sh/release-name` and `-namespace`, `app.kubernetes.io/managed-by: Helm`), so installing the chart again **under the same release name and namespace** finds it ours: the guard above applies (a shorter length needs its consent), it is not refused. Under another release name, or in another namespace, it is foreign and the rules for a foreign ConfigMap apply.
+
+**The ConfigMap makes the platform a platform.** selfservice-krateo takes `tenant-onboarding` as the sign of a platform and then ignores a tenant's own settings (domain, gateway class, cluster issuer, gateway address, plan, key rotation, tenant isolation, ...); the platform's ConfigMap `selfservice-platform` decides (`chart/files/platform-keys.yaml`).
 
 **What would end.** The clock starts when the namespace is created, so a length that is new or shorter ends every trial tenant
 older than it at the next pass. A render that would START to end tenants stops unless `trial.acceptEndingAtHours` equals

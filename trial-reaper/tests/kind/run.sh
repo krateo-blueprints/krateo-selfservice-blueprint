@@ -118,6 +118,9 @@ YAML
   kubectl -n $NS create secret generic "$inst-llm-client-key" --from-literal="$inst"='{"keyHash":"sha256:00","metadata":{"tenant":"'"$inst"'"}}'
 done
 kubectl -n $NS create configmap tenant-plans --from-literal=tenant-std-s=standard
+# The reaper chart now creates krateo-system/tenant-onboarding, which selfservice-krateo takes as the sign of a PLATFORM: a tenant's own settings
+# (here the gateway address) are then ignored and the platform's ConfigMap decides, as on a real platform.
+kubectl -n $NS create configmap selfservice-platform --from-literal=llm-gateway-url=https://llm.test/v1
 uid(){ kubectl -n $NS get secret "$1" -o jsonpath='{.metadata.uid}'; }
 UID_ACME="$(uid acme-llm-client-key)"; UID_GLOBEX="$(uid globex-llm-client-key)"
 addspend alice 4.0; addspend alice 3.6; addspend bob 3.0
