@@ -31,8 +31,8 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    `verify_failed`. **There is no weaker fallback:** an inventory that is missing, failed or unreadable, an unreadable LSN or segment
    name, all fail the set with `verify_failed` and stderr says which, before anything is created when the inventory is the problem.
    `backup_id` is that newest DONE backup. The **recovered point** (`newest`) is the later of the last commit and that backup's
-   `end_time`, and the **RPO** is `now - newest`, against the per-set target `rpoTargetSeconds.<set>` (values: audit 7200 s because
-   it keeps hourly incrementals, every other set 93600 s; only keycloak runs in this version). It is measured against the backup chain,
+   `end_time`, and the **RPO** is `now - newest`, against the per-set target `rpoTargetSeconds.<set>` (values: keycloak 93600 s; the ClickHouse sets audit and billing have NO default and must name
+   it, because it belongs to the backup's schedule: the interval between two backups plus a margin, e.g. a nightly backup 93600 s = 26 h). It is measured against the backup chain,
    so a quiet database does not age it, and a copier that stops makes the newest `backup.info` age until `rpo_exceeded`. The inventory
    cannot write: it takes a `store.Source` (list and read), names no destination, and a Go test and a CI step fail if its package ever
    imports the copier, names `Destination` or calls a write, delete or stat. A private CA (`endpointCA`) is not supported by it yet.
@@ -121,7 +121,7 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    table in the backup set, so a seal never covers rows the backup's WORM copy lacks.
 6. Two queries: `max(newest.column)` and `min(newest.column)` of `newest.table`. An empty or epoch value is `verify_failed`; so is an oldest value later
    than the newest, or a newest value later than the end of the backup that holds it (five minutes of slack). They are printed as `newest` and `oldest`.
-7. The age of the backup (`now - end_time`) against `rpoTargetSeconds.<set>`: over it is `rpo_exceeded`.
+7. The age of the backup (`now - end_time`) against `rpoTargetSeconds.<set>` (required for an enabled ClickHouse set; the interval between its backups plus a margin: nightly = 93600): over it is `rpo_exceeded`. A backup 25 h old passes a 26 h limit, one 27 h old fails.
 8. The pod is deleted, also after a failure; the sweeper removes any pod of a run older than `ttlHours`.
 
 The result line is the same as for `keycloak` (`set` is `audit` or `billing`); `rpo_seconds` is the backup's age and `newest` the newest

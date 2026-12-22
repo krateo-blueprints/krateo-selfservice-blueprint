@@ -38,6 +38,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-   if not $v.tables -}}{{ fail (printf "sets.%s.tables is required: the tables (database.table) to restore and count" $n) }}{{- end -}}
 {{-   if not (and $v.newest.table $v.newest.column) -}}{{ fail (printf "sets.%s.newest.table and .column are required: the time column whose newest value the check reads" $n) }}{{- end -}}
 {{-   if not (has $v.newest.table $v.tables) -}}{{ fail (printf "sets.%s.newest.table %q is not one of sets.%s.tables" $n $v.newest.table $n) }}{{- end -}}
+{{-   if not (get $.Values.rpoTargetSeconds $n) -}}{{ fail (printf "rpoTargetSeconds.%s is required for the enabled set %s: the age, in seconds, above which its newest backup counts as stale. It belongs to the backup's schedule: the interval between two backups plus a margin (nightly: 93600, which is 26 hours)" $n $n) }}{{- end -}}
 {{-   if $v.sealChain.enabled -}}
 {{-     if not (and $v.sealChain.sealTable $v.sealChain.wormTable) -}}{{ fail (printf "sets.%s.sealChain.sealTable and .wormTable are required when sealChain.enabled (database.table of krateo-audit-worm's seal and WORM tables)" $n) }}{{- end -}}
 {{-     if not (and (has $v.sealChain.sealTable $v.tables) (has $v.sealChain.wormTable $v.tables)) -}}{{ fail (printf "sets.%s.sealChain tables must be among sets.%s.tables: the check can only verify tables it restored" $n $n) }}{{- end -}}

@@ -261,6 +261,15 @@ check "the pod is deleted after a chain failure too" "$(grep -c 'delete pods' "$
 run audit
 check "without sealChain the ConfigMap is never read" "$(grep -c 'krateo-system' "$work/calls")" 0
 
+# The age limit belongs to the backup's schedule: a nightly backup is checked against 26 h (93600 s)
+render "$work/cfg26" --set rpoTargetSeconds.audit=93600
+CFGDIR=cfg26 run audit FAKE_NOW=$((1797559230 + 25 * 3600))
+check "a backup 25 h old passes the 26 h limit" "$(J '.result + "/" + (.rpo_seconds|tostring)')" "ok/90000"
+CFGDIR=cfg26 run audit FAKE_NOW=$((1797559230 + 27 * 3600))
+check "a backup 27 h old fails it: rpo_exceeded" "$(J '.result + "/" + .reason')" "failed/rpo_exceeded"
+run audit FAKE_NOW=$((1797559230 + 25 * 3600))
+check "CONTROL: the same 25 h old backup fails the 2 h limit of the other config" "$(J '.reason')" rpo_exceeded
+
 # age, version
 run audit FAKE_NOW=$((NOW + 100000))
 check "a backup older than the set's limit is rpo_exceeded" "$(J '.result + "/" + .reason')" "failed/rpo_exceeded"

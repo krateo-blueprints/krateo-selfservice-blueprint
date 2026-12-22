@@ -278,3 +278,8 @@ tests:
     set: {scratchStore: {enabled: true}}
     asserts:
       - failedTemplate: {errorPattern: "scratchStore.remoteNamespace is required"}
+  - it: an enabled ClickHouse set without its age limit is refused, and the message says what it belongs to
+    template: templates/validate.yaml
+    set: {rpoTargetSeconds: {audit: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "rpoTargetSeconds.audit is required for the enabled set audit.*schedule"}

@@ -77,12 +77,13 @@ alerts:
   namespace: krateo-system
   severity: High
 
-# The RPO target of each set, in seconds: a run whose RPO (now minus the newest point the copy holds) is above it prints result failed,
-# reason rpo_exceeded (its Alert fires) and the job fails. The audit set keeps hourly incrementals, so 2 h; every other set 26 h.
-# keycloak, audit and billing are the sets of this version; hyperdx is declared so a later set needs no schema change.
+# The RPO target of each set, in seconds: a run whose RPO (now minus the newest point the copy holds, i.e. the age of the newest complete
+# backup) is above it prints result failed, reason rpo_exceeded (its Alert fires) and the job fails. It belongs to the BACKUP's schedule: the
+# interval between two backups plus a margin (a nightly backup: 24 h + 2 h = 93600). The chart cannot read that schedule, so for the
+# ClickHouse sets (audit, billing) there is NO default and an enabled set without it is refused: a default that did not match the schedule
+# would fail every day (hourly default on a nightly backup) or never notice a stopped backup. keycloak keeps its 26 h (a nightly copy).
+# hyperdx is declared so a later set needs no schema change.
 rpoTargetSeconds:
-  audit: 7200
-  billing: 93600
   keycloak: 93600
   hyperdx: 93600
 
