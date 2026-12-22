@@ -95,7 +95,7 @@ defaults = spec["defaults"]
 _exf = os.path.join(os.path.dirname(os.path.abspath(cases_file)), "..", "gate-examples.json")
 if os.path.basename(cases_file) == "cases.json" and os.path.exists(_exf):
     for _n, _v in json.load(open(_exf))["examples"].items():
-        if _v and not any(c["result"] == "pass" and all(c.get("new", {}).get(k2) == v2 for k2, v2 in _v.items()) for c in spec["cases"]):
+        if _v and not any(c["result"] == "pass" and all((c.get("new") or {}).get(k2) == v2 for k2, v2 in _v.items()) for c in spec["cases"]):
             print("FAIL  gate-examples.json: %s is not carried by any admitted case" % _n); sys.exit(1)
 
 
