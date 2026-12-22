@@ -242,11 +242,11 @@ spec:
 EOF
 K -n "$ns" rollout status deploy/fixture-repo --timeout=3m
 
-log "fixture CompositionDefinition: apiRef selfservice-status, and the health entry exactly as docs/child-readiness.md gives it"
-# The entry is lifted from the doc, not retyped: the first ```yaml block that starts with statusDataTemplate.
-awk '/^```yaml$/{blk=""; inb=1; next} /^```$/{ if(inb && blk ~ /^statusDataTemplate:/){printf "%s", blk; exit} inb=0 } inb{blk=blk $0 "\n"}' \
-  "$here/../docs/child-readiness.md" > "$work/entry.yaml"
-[ -s "$work/entry.yaml" ] || fail "no statusDataTemplate entry found in docs/child-readiness.md"
+log "fixture CompositionDefinition: apiRef selfservice-status, and the health entry exactly as the component entry file gives it"
+# The entry is lifted from the component entry file the installer carries, not retyped: its health entry.
+yq '{"statusDataTemplate": [.statusDataTemplate[] | select(.forPath == "health")]}' \
+  "$here/component-entry/selfservice-krateo.component-entry.yaml" > "$work/entry.yaml"
+[ "$(yq '.statusDataTemplate | length' "$work/entry.yaml")" = 1 ] || fail "no health entry found in selfservice-status/component-entry/selfservice-krateo.component-entry.yaml"
 yq -o=json '.' "$work/entry.yaml" > "$work/entry.json"
 jq -n --argjson e "$(cat "$work/entry.json")" --arg ns "$ns" '{
   apiVersion: "core.krateo.io/v1alpha1", kind: "CompositionDefinition",
