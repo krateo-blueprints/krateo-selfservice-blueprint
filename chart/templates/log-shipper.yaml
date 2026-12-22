@@ -54,6 +54,7 @@ spec:
   selector:
     clickhouse.com/role: clickhouse-server
     vcluster.loft.sh/managed-by: {{ $s.cluster | quote }}
+    vcluster.loft.sh/namespace: {{ required "childKrateo.namespace is required" $.Values.childKrateo.namespace | quote }}
   ports:
     - name: native
       protocol: TCP

@@ -28,6 +28,7 @@ find "$tmp" -name Chart.yaml -exec sed -i.bak 's/CHART_VERSION/0.0.0-ci/g' {} + 
 helm template child-platform-profile "$tmp/profile" -s templates/profile.yaml > "$tmp/profile-cr.yaml"
 python3 -I "$root/hack/unittest-chart-profile.py" "$tmp/profile-cr.yaml" "$tmp/chart/tests"
 python3 -I "$root/hack/check-snapshots.py" pre "$root/chart/tests"
+python3 -I "$root/hack/check-managed-by-selectors.py" --self-test && python3 -I "$root/hack/check-managed-by-selectors.py" "$root/chart/templates"
 update=false; for a in "$@"; do case "$a" in -u|--update-snapshot) update=true;; esac; done
 rc=0; helm unittest "$@" "$tmp/chart" || rc=$?
 if $update; then

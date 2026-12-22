@@ -4,6 +4,34 @@
 
 ## Unreleased
 
+## 0.2.167
+
+No control plane restarts in this release: nothing in it changes what the chart renders for a tenant's control plane.
+
+### Added
+
+- **A daily light check of the ClickHouse backup sets.** `restore-check-probe` runs every day with the same read-only key as the weekly restore. For each enabled set it finds the newest complete backup, reads its `metadata.json` and checks its age, without restoring anything. It raises an alert when no backup can be listed or read, or the newest one is too old. So a backup hidden or removed by someone who holds the backup writer's key is noticed within a day, not at the next weekly restore. `probe.enabled` (default `true`) only matters while a ClickHouse set is on; an install without one is unchanged.
+  **Before you upgrade:** nothing to set. If a ClickHouse set is on, expect the daily job and its alerts from now on; set `probe.enabled: false` to switch it off.
+
+### Changed
+
+- **The OpenStack sign-in mode of an existing tenant can no longer be switched, and its project is fixed while sign-in is on.** `childKrateo.openstackSso.enabled` is set when the tenant is created: the API server refuses a change from `true` to `false`, and from `false` (or absent) to `true`, on an existing instance. The message names the key, says why (the tenant's OpenStack object is applied once and never patched) and names the way out: a new instance. An instance created before this release counts as `false`. Writing the same value, any update that does not touch the key, and deleting the instance are unaffected. For the same reason `childKrateo.openstackSso.project` can't change while sign-in is on (the effective project, the key or the instance name, must stay the same); while it is off it can.
+  **Before you upgrade:** nothing changes for a tenant that is left as it is. If a procedure of yours switches `childKrateo.openstackSso.enabled` on an existing instance, it will now be refused: create a new instance instead.
+- **The component entry the platform installer registers SelfserviceKrateo with is now a tested file and a release asset.** It is `selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`: the `apiRef`, `upgradePolicy: Manual` and the ten `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`, `assistantReason`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`) with their schemas. Until now it existed only on a running platform and in pieces in three docs pages, so a new installation had no status block and the portal showed no address, plan or expiry for a tenant. Every release now attaches the file as `selfservice-krateo.component-entry.yaml`.
+  **Before you upgrade:** the platform installer must carry this file as it is (its `selfservice-krateo` entry takes the file's `apiRef`, `upgradePolicy` and `statusDataTemplate`). Without it the composition has no status block, and the portal shows no address, plan or expiry.
+- **restore-check uses the same `alpine/k8s` tools image as the other charts** (1.37.4, pinned by version and digest), instead of 1.36.5.
+  **Before you upgrade:** if your cluster pulls images only from an allow-listed registry or mirror, make sure `alpine/k8s` 1.37.4 is available there.
+
+### Security
+
+- **The tenant edge's Services select only the pods of the platform's own namespace in the child.** The Services behind a tenant's addresses (portal, sign-in, API, events, assistant, voice and the OpenStack sign-in hosts) used to pick their pods by application label alone, so a pod in another namespace of the same child that carried the same labels could be served as well. They now also select the namespace the pod has in the child, which the virtual cluster writes on every pod and a tenant cannot set. The log shipper's Service and network policy, and the telemetry network policies for the child's collector and DNS pod, are narrowed the same way. Tenants were and are separated from each other; this is about namespaces inside one tenant.
+  **Before you upgrade:** nothing to set. The Services and network policies change in place, and no pod restarts.
+- **A tenant's child can no longer put a `LoadBalancer` or `externalIPs` on the host.** vcluster copies every Service a tenant creates in its child into the tenant's host namespace. The `tenant-admission` chart now refuses two of them there, with native admission policies that a tenant admin cannot remove:
+  - a new `LoadBalancer` Service, while the platform has tenant edges (`ingress-domain` is set and not empty in `krateo-system/selfservice-platform`). The tenant's edge Gateway is the only public entry, so such a Service only cost a public address that nothing is served on. The policy reads that ConfigMap itself, so there is nothing to configure; without the key, or without the ConfigMap, the rule does nothing.
+  - a new `spec.externalIPs` on any Service in a tenant namespace, with or without an edge, because a tenant that claims any address can draw other tenants' traffic to itself.
+  The edge Gateway's own `LoadBalancer`, ClusterIP Services and every namespace without the tenant label are not affected. The person in the child gets the refusal with its reason as the error of their own create. A later change to an existing Service is accepted in the child but never reaches the host, and shows as a `SyncError` event on that Service; taking the change back brings it into sync again. There is no way yet for a tenant to publish an application of its own under a public name. `NodePort` is not covered. See `docs/hostile-tenant-review.md`.
+  **Before you upgrade:** the rule applies only once the new `tenant-admission` chart version is installed on the platform; this chart does not install it. Nothing that exists is changed or deleted: a Service that already is a `LoadBalancer`, or already has `externalIPs`, keeps working and can be updated and deleted (an unchanged or shorter `externalIPs` list passes). Before you install it on a platform with tenant edges, list what your tenants run today, because a re-create or re-sync of those will be refused: in the tenant host namespaces, `kubectl get svc -A -o json`, keeping `spec.type == "LoadBalancer"` or a non-empty `spec.externalIPs`.
+
 ## 0.2.166
 
 ### Added
