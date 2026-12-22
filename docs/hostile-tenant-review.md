@@ -225,6 +225,11 @@ services "<name>-x-default-x-<instance>" is forbidden: ValidatingAdmissionPolicy
 type LoadBalancer is not allowed in a tenant with an edge: the tenant's edge Gateway is the only public
 entry (use a ClusterIP Service and an HTTPRoute)`. So no rule in the child is needed for a message.
 
+That holds for a **create**. An **update** that adds externalIPs to a Service that already exists is
+accepted by the child's apiserver; the host then refuses the syncer's later write, so the child's object
+shows the address and the host copy never gets it, with no message in the child. A Service that is
+already a LoadBalancer or already has externalIPs is not touched either way.
+
 **NodePort.** Not covered: a child's `NodePort` Service reaches the host with a node port. Where the
 cluster enforces NetworkPolicy the default tenant isolation does not admit node-port traffic, so it is
 a weaker gap than the two above. Tracked as a separate issue; the proof records the behaviour (step G).

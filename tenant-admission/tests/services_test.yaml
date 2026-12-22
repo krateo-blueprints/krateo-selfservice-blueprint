@@ -125,6 +125,21 @@ tests:
           path: spec.matchConditions[0].expression
           pattern: "serviceaccount|managed-by|userInfo"
 
+  - it: no matchCondition reads namespaceObject, which is not in scope there (request.namespace is)
+    asserts:
+      - notMatchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "namespaceObject"
+        documentIndex: 0
+      - notMatchRegex:
+          path: spec.matchConditions[1].expression
+          pattern: "namespaceObject"
+        documentIndex: 0
+      - notMatchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "namespaceObject"
+        documentIndex: 2
+
   - it: the platform ConfigMap, its key, the syncer prefix and the tenant label are overridable
     set:
       platformConfig:

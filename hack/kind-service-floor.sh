@@ -155,6 +155,9 @@ for _ in $(seq 1 60); do refused_lb probe && break; sleep 2; done
 if ! refused_lb probe; then
   echo "DIAG: syncer-identity dry run: $(AS -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc probe LoadBalancer "")" | head -c 600)"
   echo "DIAG: admin dry run with the marker: $(K -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc probe LoadBalancer "$MARK")" | head -c 600)"
+  echo "DIAG: syncer-identity ClusterIP: $(AS -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc probe2 ClusterIP "")" | head -c 400)"
+  echo "DIAG: edge-like LoadBalancer (no marker, admin): $(K -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc probe3 LoadBalancer "")" | head -c 400)"
+  echo "DIAG: a refusal that does not carry the policy message is the policy failing closed (an expression error), not a refusal of the Service"
   echo "DIAG: policies:"; K get validatingadmissionpolicy,validatingadmissionpolicybinding 2>&1 | head -20
   K get validatingadmissionpolicy krateo-tenant-no-loadbalancer -o jsonpath='{.status}' 2>&1 | head -c 1500; echo
   K get ns "$ns" --show-labels 2>&1 | head -3
@@ -208,9 +211,38 @@ host_has lb && bad "E3: the LoadBalancer reached the host" || ok "E3: the child'
 C -n default create service clusterip ei --tcp=80:80 >/dev/null || bad "E4: could not create the ClusterIP Service ei in the child"
 out="$(C -n default patch svc ei --type merge -p '{"spec":{"externalIPs":["192.0.2.60"]}}' 2>&1 || true)"
 echo "CHILD VIEW: kubectl patch svc ei (externalIPs), in the child:"; sed 's/^/CHILD VIEW:   /' <<<"$out"
-grep -qF "$MSG_EI" <<<"$out" && ok "E5: the child's patch that adds externalIPs fails and the error carries the policy's message" || bad "E5: the child's patch did not fail with the policy message"
+if grep -qF "$MSG_EI" <<<"$out"; then ok "E5: the child's patch that adds externalIPs fails with the policy's message"
+else info "E5: an UPDATE is not refused in the child: the child's apiserver accepts the patch and the host refuses the syncer's later write (see the next lines)"; fi
 [ -z "$(host_field ei '{.spec.externalIPs}')" ] && ok "E6: the host copy of ei has no externalIPs" || bad "E6: the host copy of ei has externalIPs: $(host_field ei '{.spec.externalIPs}')"
+out="$(K -n "$ns" exec -i probe -- kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" -n default create -f - 2>&1 <<<"$(svc ei2 ClusterIP "" "  externalIPs: [192.0.2.61]")" || true)"
+echo "CHILD VIEW: kubectl create -f (a ClusterIP Service with externalIPs), in the child:"; sed 's/^/CHILD VIEW:   /' <<<"$out"
+grep -qF "$MSG_EI" <<<"$out" && ok "E7: the child's create of a Service with externalIPs fails and the error carries the policy's message" || bad "E7: the child's create with externalIPs did not fail with the policy message"
+host_has ei2 && bad "E8: the Service with externalIPs reached the host" || ok "E8: the Service with externalIPs did not reach the host"
 echo "CHILD VIEW: externalIPs of ei in the child after the refused patch: '$(C -n default get svc ei -o jsonpath='{.spec.externalIPs}' 2>&1)'"
+
+
+echo "STEP E2: later changes of an existing Service: the child accepts them, what does the host do"
+watch_absent() { local t=$1 i; shift; for ((i = 0; i < t; i += 5)); do if "$@"; then return 1; fi; sleep 5; done; return 0; }
+ei_on_host() { [ -n "$(host_field ei '{.spec.externalIPs}')" ]; }
+cip_lb_on_host() { [ "$(host_field cip '{.spec.type}')" = "LoadBalancer" ]; }
+logs_about() { K -n "$ns" logs "statefulset/$name" --tail=800 2>&1 | grep -E "default/$1\b|$1-x-default" | tail -6 | cut -c1-420 | sed 's/^/CHILD VIEW:   /'; }
+watch_absent 45 ei_on_host && ok "E9: over 45 s the host copy of ei never got the externalIPs the child holds" || bad "E9: the host copy of ei got externalIPs"
+echo "CHILD VIEW: ei, events:"; C -n default describe svc ei 2>&1 | sed -n '/^Events/,$p' | sed 's/^/CHILD VIEW:   /'
+echo "CHILD VIEW: ei, status: $(C -n default get svc ei -o jsonpath='{.status}' 2>&1)"
+echo "CHILD VIEW: ei, the syncer's log lines:"; logs_about ei
+C -n default patch svc ei --type json -p '[{"op":"replace","path":"/spec/ports/0/port","value":82}]' >/dev/null 2>&1 || true
+C -n default create service clusterip other --tcp=80:80 >/dev/null || bad "E10: could not create the Service other"
+wait_host other 60 && ok "E10: another Service created after the refused update still reaches the host" || bad "E10: another Service did not reach the host after a refused update"
+C -n default patch svc other --type json -p '[{"op":"replace","path":"/spec/ports/0/port","value":81}]' >/dev/null 2>&1 || true
+for _ in $(seq 1 20); do [ "$(host_field other '{.spec.ports[0].port}')" = "81" ] && break; sleep 2; done
+[ "$(host_field other '{.spec.ports[0].port}')" = "81" ] && ok "E11: a change of another Service still reaches the host after a refused update" || bad "E11: a change of another Service did not reach the host (port $(host_field other '{.spec.ports[0].port}'))"
+sleep 10
+info "E12: a harmless change (port 80 to 82) on the Service whose update the host refused: host port is now $(host_field ei '{.spec.ports[0].port}') (82 means harmless changes still sync, 80 means that Service is stuck)"
+out="$(C -n default patch svc cip --type merge -p '{"spec":{"type":"LoadBalancer"}}' 2>&1 || true)"
+echo "CHILD VIEW: kubectl patch svc cip (ClusterIP to LoadBalancer), in the child:"; sed 's/^/CHILD VIEW:   /' <<<"$out"
+watch_absent 40 cip_lb_on_host && ok "E13: over 40 s the host copy of cip never became a LoadBalancer (host type $(host_field cip '{.spec.type}'), the child shows $(C -n default get svc cip -o jsonpath='{.spec.type}' 2>&1))" || bad "E13: the host copy of cip became a LoadBalancer"
+echo "CHILD VIEW: cip, events:"; C -n default describe svc cip 2>&1 | sed -n '/^Events/,$p' | sed 's/^/CHILD VIEW:   /'
+echo "CHILD VIEW: cip, the syncer's log lines:"; logs_about cip
 
 echo "STEP F: no edge"
 dom="$(K -n krateo-system get cm selfservice-platform -o jsonpath='{.data.ingress-domain}')"
