@@ -65,6 +65,10 @@ Succeeded, and returns one object:
 - The output is a function of the set of pods, not of their order, so a resync with no change writes nothing.
 - The stage is `continueOnError`: a failed read leaves the previous values and lists them in `status.unrefreshedFields`.
 
+## The assistant, on or off and why
+
+The portal route `selfservice-status` already reads carries two more annotations: `krateo.io/assistant` (`On` or `Off`) and, only while off, `krateo.io/assistant-reason`. The reason is one of three fixed texts and names no tenant: `switched off for the platform (agents-enabled)`, `this tenant isn't on the platform's list (agents-tenants)`, `switched off in the tenant's own settings`. The platform order is the platform switch, then the list, then the tenant's own settings. The installer declares two entries beside `plan`: `assistant` from `.api.portal.items[0].metadata.annotations["krateo.io/assistant"]` and `assistantReason` from the other annotation (empty while on). No new stage and no new right: the route is already read.
+
 ## The entries the installer declares
 
 The SelfserviceKrateo CompositionDefinition is owned by the platform installer (a Helm-managed object of the parent's

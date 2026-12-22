@@ -1,0 +1,64 @@
+# Platform key agents-tenants: the tenants that may have the assistant (status: not on the list). Everything that follows the assistant must
+# follow the same answer: the LLM client key Secret, the budget alert, the fleet and gateway features, the Autopilot URL, the agent
+# route and host, the voice UI and specialistAgents. The tenant's own CR says agents.enabled: true throughout; only the platform decides.
+suite: assistant status, not on the list
+templates:
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+  childKrateo.agents.enabled: true
+  childKrateo.features.specialistAgents: true
+profile:
+  childKrateo.voiceUi.enabled: true
+  childKrateo.voiceUi.provider: vertex-live
+  childKrateo.voiceUi.routePath: /live/v1
+  childKrateo.voiceUi.maxSessionSeconds: 300
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: pull-src, namespace: krateo-system}
+      data: {token: bm90LWEtdG9rZW4=}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        registry-pull-secret: pull-src
+        agents-enabled: "true"
+        agents-tenants: "acme.other"
+        llm-budget-daily-usd-trial: "11"
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+        labels: {krateo.io/tenant-user: alice}
+tests:
+  - it: the portal route says Off and why
+    template: templates/ingress.yaml
+    documentSelector: {path: 'metadata.labels["krateo.io/portal-route"]', value: "true"}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/assistant"]', value: "Off"}
+      - equal: {path: 'metadata.annotations["krateo.io/assistant-reason"]', value: "this tenant isn't on the platform's list (agents-tenants)"}
+      - notMatchRegex: {path: 'metadata.annotations["krateo.io/assistant-reason"]', pattern: 'other|acme'}

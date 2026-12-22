@@ -185,6 +185,14 @@ mutates .Values in place and is idempotent, so file render order does not matter
    every later key is made by External Secrets and adopted by selfservice-krateo.llmKeyRotation (docs/llm-key-rotation.md).
 */}}
 {{/*
+The tenant's name as parent SSO forms it into its group and client: <owner>.<instance>, the owner being the host namespace without
+its tenant- prefix. "." joins them because neither may contain one. Used by the agents-tenants list.
+*/}}
+{{- define "selfservice-krateo.tenantName" -}}
+{{- printf "%s.%s" (trimPrefix "tenant-" .Release.Namespace) .Values.instanceName -}}
+{{- end -}}
+
+{{/*
 The child-side name of the tenant's raw LLM client key Secret (data key apiKey), synced from the host Secret
 <cluster>-llm-client. Fixed on purpose: agents.keySecretName is ignored (deprecated). Every name the key ever had as
 an init-manifest object (the default llm-gateway-key, or a CR's own choice) is deleted by vcluster once the object
@@ -224,6 +232,43 @@ leaves the manifests, so a synced Secret of any of those names would race that d
 {{-     with (include "selfservice-krateo.platformKey" (list $ $p "registry-pull-secret")) }}{{ $_ := set $agents.registryPull "secretName" . }}{{ end -}}
 {{-   end -}}
 {{-   with (include "selfservice-krateo.platformKey" (list $ $p "agents-enabled")) }}{{ $_ := set $agents "enabled" (eq . "true") }}{{ end -}}
+{{/*  agents-tenants (platform key, optional): the tenants that may have the assistant, as <owner>.<instance> (the name parent SSO builds
+      its group and client from, selfservice-krateo.tenantName). Unset or empty: nothing changes. Set: a tenant that is not listed has
+      the assistant off, and so has everything that follows it (the key, the budget alert, the fleet and the gateway features, the
+      agent host, the voice UI), because those all read agents.enabled, specialistAgents and voiceUi.enabled, which are set here. */}}
+{{-   $atKey := include "selfservice-krateo.platformKey" (list $ $p "agents-tenants") | trim -}}
+{{-   $atList := list -}}
+{{-   if $atKey -}}
+{{-     range $e := splitList "," $atKey -}}
+{{-       $e = trim $e -}}
+{{-       $parts := splitList "." $e -}}
+{{-       if or (ne (len $parts) 2) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 0))) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 1))) (gt (len (index $parts 0)) 56) (gt (len (index $parts 1)) 40) -}}
+{{-         fail (printf "krateo-system/selfservice-platform agents-tenants: entry %q must be <owner>.<instance>: two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40; empty entries and stray commas are refused" $e) -}}
+{{-       end -}}
+{{-       $atList = append $atList $e -}}
+{{-     end -}}
+{{-   end -}}
+{{/*    Absent key: nothing changes. Present key, even empty or blank: only the listed tenants have the assistant, so an empty list is nobody
+        (the one who takes the last tenant off the list does not switch everybody on). hasKey tells the two apart; platformKey returns "" for both. */}}
+{{-   $atOut := and (hasKey $p "agents-tenants") (not (has (include "selfservice-krateo.tenantName" .) $atList)) -}}
+{{-   if $atOut -}}
+{{-     $_ := set $agents "enabled" false -}}
+{{-     $_ := set $ck.features "specialistAgents" false -}}
+{{-     if $ck.voiceUi -}}{{- $_ := set $ck.voiceUi "enabled" false -}}{{- end -}}
+{{-   end -}}
+{{/*  Why the assistant is on or off for THIS tenant, shown on the portal route for the composition's status (no tenant name in it):
+      the platform's own switch first, then the list, else the tenant's own settings. */}}
+{{-   $why := "" -}}
+{{-   if not $agents.enabled -}}
+{{-     if eq (include "selfservice-krateo.platformKey" (list $ $p "agents-enabled")) "false" -}}
+{{-       $why = "switched off for the platform (agents-enabled)" -}}
+{{-     else if $atOut -}}
+{{-       $why = "this tenant isn't on the platform's list (agents-tenants)" -}}
+{{-     else -}}
+{{-       $why = "switched off in the tenant's own settings" -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $_ := set $agents "_offReason" $why -}}
 {{-   with (include "selfservice-krateo.platformKey" (list $ $p "sso-federation")) }}{{ $_ := set $ck.ssoFederation "enabled" (eq . "true") }}{{ end -}}
 {{/*  Telemetry gateway: platform-owned. The platform key telemetry-gateway ("true"/"false") wins. On a
       platform the CR never supplies it (the schema also refuses a CR that sets it): absent key => off.
@@ -646,14 +691,15 @@ Used by parent-sso.yaml (parent side) and vcluster.yaml (the child's OIDCConfig)
 {{-     fail (printf "krateo-system/selfservice-platform parent-sso-step-up-flow-alias may contain only letters, digits, ., _ and - (and start with a letter or digit), got %q" $flow) -}}
 {{-   end -}}
 {{-   $portal := printf "https://%s.%s" $instance $domain -}}
+{{- $tn := include "selfservice-krateo.tenantName" . -}}
 owner: {{ $owner | quote }}
 instance: {{ $instance | quote }}
-group: {{ printf "child:%s.%s:member" $owner $instance | quote }}
+group: {{ printf "child:%s:member" $tn | quote }}
 {{- /* group is the Keycloak group's NAME (KeycloakGroup.spec.name, a top-level group). claimGroup is the string the
        token's groups claim carries for it: "/<name>" when the mapper emits full paths (groups-full-path "true"), else
        <name>. claimGroups is what a consumer that compares with the claim accepts: [claimGroup], or both forms while
        groups-dual-form is "true". Every consumer of the claim uses claimGroups, never group. */}}
-{{- $claim := printf "child:%s.%s:member" $owner $instance -}}
+{{- $claim := printf "child:%s:member" $tn -}}
 {{- if eq (include "selfservice-krateo.groupsFullPath" .) "true" -}}{{- $claim = printf "/%s" $claim -}}{{- end }}
 claimGroup: {{ $claim | quote }}
 {{- if eq (include "selfservice-krateo.groupsDualForm" .) "true" }}
@@ -661,8 +707,8 @@ claimGroups: {{ list (trimPrefix "/" $claim) (printf "/%s" (trimPrefix "/" $clai
 {{- else }}
 claimGroups: {{ list $claim | toJson }}
 {{- end }}
-clientId: {{ printf "child-%s.%s" $owner $instance | quote }}
-objectName: {{ printf "child-%s.%s" $owner $instance | quote }}
+clientId: {{ printf "child-%s" $tn | quote }}
+objectName: {{ printf "child-%s" $tn | quote }}
 redirectURI: {{ printf "%s/auth?kind=oidc" $portal | quote }}
 webOrigin: {{ $portal | quote }}
 postLogoutRedirectURI: {{ printf "%s/login" $portal | quote }}
