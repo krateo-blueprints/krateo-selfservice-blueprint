@@ -193,6 +193,10 @@ start with `restore-check-`.
   kept out of every argument).
 - `hack/kind-live.sh` (workflow `restore-check-kind`): CloudNativePG 1.30.1, plugin-barman-cloud v0.16.0 and an S3 stand-in, a restore with
   a key that is read-only on the bucket, a wrong-serverName control, the live comparison, the sweeper and the access reviews.
+- `hack/kind-gone.sh` (same workflow, job `kind-gone`): the whole cluster is gone. Cluster A backs up the sign-in database (CloudNativePG)
+  and two ClickHouse sets into a MinIO container outside both clusters and is deleted; cluster B starts empty, the store's owner issues a NEW
+  read-only key and it is piped in, and B restores. Counts, newest records and a hash of every row must equal A's, the old key is then
+  refused, and the bucket is unchanged. ClickHouse is a marked gap (only with WITH_CLICKHOUSE=1, and then without Keeper) until the platform recipe is tested; the shared pins and helpers are in `hack/lib.sh`.
 
 The kind test cannot validate any cloud's S3 interoperability; the first run against a real bucket is the acceptance.
 

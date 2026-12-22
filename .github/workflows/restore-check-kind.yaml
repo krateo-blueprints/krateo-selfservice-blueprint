@@ -58,3 +58,25 @@ jobs:
           set -euo pipefail
           export SCRATCH="$(mktemp -d)"
           bash restore-check/hack/kind-clickhouse.sh
+
+  kind-gone:
+    # The whole cluster is gone (restore-check/hack/kind-gone.sh): cluster A backs up into a store outside both clusters and is deleted;
+    # cluster B starts empty, gets a NEWLY issued read-only key, restores the sign-in database and the audit and billing sets, and the data
+    # must equal A's. Two kind clusters in one job, so a little longer than the others.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: restore into a new empty cluster (restore-check/hack/kind-gone.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash restore-check/hack/kind-gone.sh
