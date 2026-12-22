@@ -97,6 +97,7 @@ tests:
             matchLabels:
               k8s-app: vcluster-kube-dns
               vcluster.loft.sh/managed-by: acme
+              vcluster.loft.sh/namespace: kube-system
       - equal:
           path: spec.egress
           value:

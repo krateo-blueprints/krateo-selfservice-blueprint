@@ -1,0 +1,37 @@
+name: edge-alias-namespace-kind
+
+# Live proof (hack/kind-edge-alias-namespace.sh) that the tenant edge's alias Services select only the pods of the platform's own namespace
+# in the child: a real vcluster 0.37.9 on kind, the alias Services rendered by this chart. With the Services of the previous release, a pod
+# of another namespace of the child that carries a component's labels is one of its endpoints (the positive control); with this chart's
+# Services it is not, the real pods still are, nothing in the control plane changes, and the authn Service answers from the real pod only.
+# The cluster lives and dies inside the script.
+on:
+  pull_request:
+    paths:
+      - "chart/templates/ingress.yaml"
+      - "chart/templates/_helpers.tpl"
+      - "chart/ci/**"
+      - "hack/kind-edge-alias-namespace.sh"
+      - ".github/workflows/edge-alias-namespace-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Alias Services select the platform namespace, on a real vcluster (hack/kind-edge-alias-namespace.sh)
+        run: bash hack/kind-edge-alias-namespace.sh

@@ -279,6 +279,7 @@ spec:
     matchLabels:
       k8s-app: vcluster-kube-dns
       vcluster.loft.sh/managed-by: {{ include "selfservice-krateo.clusterName" . | quote }}
+      vcluster.loft.sh/namespace: kube-system
   policyTypes:
     - Egress
   egress:
