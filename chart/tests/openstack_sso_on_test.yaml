@@ -140,3 +140,16 @@ tests:
       childKrateo.ssoFederation.openstack.auditNotifications: true
     asserts:
       - failedTemplate: {errorPattern: 'ssoFederation\.openstack\.auditNotifications is set but childKrateo\.ssoFederation\.chart\.version 0\.3\.0 is below 0\.4\.0'}
+  - it: the external mode refuses the portal feature being off, naming the key (init-helm would retry the release forever)
+    template: templates/vcluster.yaml
+    set:
+      childKrateo.features.portal: false
+    asserts:
+      - failedTemplate: {errorPattern: 'childKrateo\.openstackSso needs the child.s portal feature'}
+  - it: the external mode with the portal on renders (the guard does not fire)
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    set:
+      childKrateo.features.portal: true
+    asserts:
+      - notFailedTemplate: {}

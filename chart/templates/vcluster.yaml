@@ -1066,6 +1066,12 @@ metadata:
      ESO stays: the OpenStack blueprint generates every credential through it. */}}
 {{- $osEntries := list -}}
 {{- if and $osSso $ck.ingress.domain -}}
+{{/*  Like own mode (above), external mode needs the child's portal feature: the federation release brings a Markdown widget (widgets.templates.krateo.io)
+      whose CRD exists only when the portal is installed, and init-helm retries a failing entry forever (every ~10 s, no limit), so without the portal
+      the sso-federation entry, and every entry after it, would never converge and nobody would be told. Refused here instead. */}}
+{{-   if not $ck.features.portal -}}
+{{-     fail "childKrateo.openstackSso needs the child's portal feature: the federation release renders a Markdown widget (widgets.templates.krateo.io) that exists only when the portal is installed, and a missing CRD would make the release retry forever. Set childKrateo.features.portal=true, or childKrateo.openstackSso.enabled=false." -}}
+{{-   end -}}
 {{- /* The first child-sso-federation release with identityProvider.mode external. A constant, not a value: the tenant's CR must not lower it. */ -}}
 {{-   $osFloor := "0.3.0" -}}
 {{-   if semverCompare (printf "<%s" $osFloor) $ck.ssoFederation.chart.version -}}
