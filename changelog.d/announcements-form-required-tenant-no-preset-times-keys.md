@@ -4,5 +4,5 @@
   (before, the first tenant of the list was preset and the field sat in the collapsed group). "Starts at" and "Ends at" are no longer preset: the preset
   was computed when snowplow cached the form's answer, so it could already be in the past; both descriptions now carry an example. Every visible text of the
   page, the table and both forms has a translation key (`app.announcements.*`, listed in `announcements/tests/translation-keys.txt`) beside its English
-  literal; the menu entry and the header title carry theirs only while `portal.nav.label` is the default. The Withdraw confirmation reads "Withdraw this
-  announcement?" (it no longer repeats the name) and the severity labels are capitalised. The catalog texts (English, Italian) belong in the frontend catalog.
+  literal; the menu entry and the header title carry theirs only while `portal.nav.label` is the default. The Withdraw confirmation still names the notice ("Withdraw ${name}?"): its key
+  takes the row's name through `titleParams`. The severity labels are capitalised. The catalog texts (English, Italian) belong in the frontend catalog.

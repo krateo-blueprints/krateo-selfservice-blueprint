@@ -147,8 +147,9 @@ spec:
             - 'Accept: application/json'
           requireConfirmation: true
           confirmation:
-            title: Withdraw this announcement?
+            title: Withdraw ${name}?
             titleKey: app.announcements.table.withdraw-title
+            titleParams: {name: '${name}'}
             message: The announcement is deleted and is no longer shown to anyone.
             messageKey: app.announcements.table.withdraw-message
             okLabel: Withdraw

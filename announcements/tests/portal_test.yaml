@@ -150,6 +150,8 @@ tests:
       - equal: {path: 'spec.widgetData.rowActions[1].labelKey', value: app.announcements.table.row-withdraw}
       - equal: {path: 'spec.widgetData.actions.openDrawer[0].titleKey', value: app.announcements.table.edit-title}
       - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.titleKey', value: app.announcements.table.withdraw-title}
+      - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.title', value: 'Withdraw ${name}?'}
+      - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.titleParams.name', value: '${name}'}
       - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.messageKey', value: app.announcements.table.withdraw-message}
       - equal: {path: 'spec.widgetData.actions.rest[0].confirmation.okLabelKey', value: app.announcements.table.row-withdraw}
       - equal: {path: 'spec.widgetData.actions.rest[0].successMessageKey', value: app.announcements.table.withdrawn}
