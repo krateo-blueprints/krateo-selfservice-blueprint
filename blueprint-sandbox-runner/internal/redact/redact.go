@@ -5,11 +5,19 @@ package redact
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
+
+// number finds a numeric token anywhere in a raw line, whatever stands next to it (a brace, a bracket, a comma, a quote): a one-line JSON document
+// has no line break to cut a value at, so splitting on ":" leaves "123456}". Signs, decimals and exponents are part of the token.
+var number = regexp.MustCompile(`[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?`)
 
 // Word replaces a value. It says nothing about the value.
 const Word = "[typed value]"
@@ -35,12 +43,19 @@ func (s *Set) Add(raw []byte, parsed map[string]any) {
 			add = append(add, strings.TrimSpace(line[i+1:]), strings.Trim(strings.TrimSpace(line[i+1:]), `"'`))
 		}
 		add = append(add, strings.Trim(strings.TrimPrefix(line, "- "), `"'`))
+		for _, n := range number.FindAllString(line, -1) {
+			add = append(add, n, strings.TrimLeft(n, "+-"))
+		}
 	}
 	var walk func(v any)
 	walk = func(v any) {
 		switch t := v.(type) {
 		case string:
 			add = append(add, t)
+		case float64:
+			add = append(add, strconv.FormatFloat(t, 'f', -1, 64), strconv.FormatFloat(t, 'g', -1, 64), strconv.FormatFloat(-t, 'f', -1, 64))
+		case float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, json.Number:
+			add = append(add, fmt.Sprint(t), strings.TrimLeft(fmt.Sprint(t), "-"))
 		case map[string]any:
 			for _, x := range t {
 				walk(x)
