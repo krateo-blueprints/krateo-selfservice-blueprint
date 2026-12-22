@@ -186,8 +186,11 @@ echo "STEP 7b: the authn Service still answers, from the real pod only"
 auth="$(awk -F'\t' '$1 ~ /-authn$/ {print $1}' "$work/plan.tsv")"
 aport="$(K -n "$ns" get svc "$auth" -o jsonpath='{.spec.ports[0].port}')"
 answers=""
-for _ in $(seq 1 30); do answers="$answers $(K -n "$ns" exec probe -- wget -qO- -T 3 "http://$auth:$aport/" 2>/dev/null | tr -d '\n')"; done
-a="$(tr ' ' '\n' <<<"$answers" | grep -v '^$' | sort | uniq -c | tr '\n' ';')"
+for _ in $(seq 1 30); do
+  r1="$(K -n "$ns" exec probe -- wget -qO- -T 3 "http://$auth:$aport/" 2>&1 | tr -d '\n' || true)"
+  answers="$answers $r1"
+done
+a="$(tr ' ' '\n' <<<"$answers" | { grep -v '^$' || true; } | sort | uniq -c | tr '\n' ';')"
 j="$(awk -F'\t' '$1 ~ /-authn$/ {print NR}' "$work/plan.tsv")"
 if tr ' ' '\n' <<<"$answers" | grep -qx "real-$j" && ! tr ' ' '\n' <<<"$answers" | grep -q '^stray-\|^forged'; then ok "7b: 30 requests to $auth:$aport were all answered by the real pod ($a)"; else bad "7b: answers of $auth: $a"; fi
 
