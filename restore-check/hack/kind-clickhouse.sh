@@ -178,7 +178,7 @@ SYSTEM STOP MERGES;
 CREATE DATABASE exampledb;
 CREATE TABLE exampledb.events (event_time DateTime, n UInt64) ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/events', '{replica}') ORDER BY event_time;
 CREATE TABLE exampledb.records (rated_at DateTime, id UInt64, v UInt64) ENGINE = ReplacingMergeTree(v) ORDER BY id;
-CREATE TABLE exampledb.aged (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts TTL ts + INTERVAL 1 DAY;
+CREATE TABLE exampledb.aged (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts;
 CREATE TABLE exampledb.evolved (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts;
 CREATE TABLE exampledb.agg (k UInt64, s AggregateFunction(sum, UInt64)) ENGINE = AggregatingMergeTree ORDER BY k;
 SQL
@@ -196,6 +196,9 @@ for s in audit billing; do
   t=events; [ "$s" = billing ] && t=records
   if [ "$s" = audit ]; then
     printf 'INSERT INTO exampledb.events SELECT now() - number, number FROM numbers(100);\nINSERT INTO exampledb.aged SELECT now() - INTERVAL 10 DAY - number, number FROM numbers(50);\n' | chq >/dev/null
+    # The row TTL is added AFTER the rows exist, and without materializing it: a table with a TTL drops expired rows as it is written, so
+    # the way to have rows past their TTL in a backup is a TTL that has not been applied to them (merges are stopped on the source).
+    echo "ALTER TABLE exampledb.aged MODIFY TTL ts + INTERVAL 1 DAY SETTINGS materialize_ttl_after_modify = 0" | chq >/dev/null
     # four parts of the same 20 keys: left unmerged (merges are stopped on the source) they count 80 plain and 20 with FINAL. A merge on the
     # throwaway server before the counts would turn 80 into fewer, which is what stopping merges per table, after its create, prevents.
     for _ in 1 2 3 4; do echo "INSERT INTO exampledb.agg SELECT number, sumState(toUInt64(1)) FROM numbers(20) GROUP BY number" | chq >/dev/null; done
@@ -247,9 +250,6 @@ SQL
   printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT 'lock';\n" "'$U/$s/.lock'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" | chq >/dev/null
   mcr rm a/bkt/pre/$s/.lock >/dev/null
 done
-
-step "the layout of the backups (listed, so a path this test depends on is seen)"
-for id in c1/c1 c1/c2; do echo "      --- audit/$id ---"; mcr ls --recursive "a/bkt/pre/audit/$id" 2>&1 | awk '{print $NF}' | grep -v "/data/" | head -20 | sed 's/^/      | /'; done
 
 step "the chart, from this working tree, with a key that is read-only on the bucket"
 h upgrade --install restore-check "$S/chart" --namespace restore-check-system --create-namespace --wait=false \
