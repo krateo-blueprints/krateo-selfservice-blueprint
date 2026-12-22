@@ -25,6 +25,7 @@ A() { k --as=admin-a --as-group=admins "$@"; }                         # approve
 G() { k --as=gold-admin --as-group=admins --as-group="$STEPUP" "$@"; } # approver with the step-up
 B() { k --as=admin-b --as-group=admins --as-group="$STEPUP" "$@"; }    # second approver, with the step-up
 T() { k --as=alice --as-group=tenants "$@"; }
+V() { k --as=visitor --as-group=visitors "$@"; }                       # a user with no right at all
 P() { k --as=system:serviceaccount:kyverno:kyverno-background-controller "$@"; }   # the platform: what writes the tested keys
 N=0 FAILS=0
 pass() { N=$((N+1)); echo "PASS  $*"; }
@@ -52,6 +53,8 @@ cp -R "$HERE/../blueprint-rollout" "$S/rollout"; sed -i.bak 's/CHART_VERSION/0.0
 DIG=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 RECNS=krateo-blueprint-records
 sha() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
+# shacm NAME: the sha256 of the EXACT bytes of values.yaml of the stored object (a command substitution would strip the trailing newline)
+shacm() { k -n "$RECNS" get cm "blueprint-sandbox-values-$1" -o jsonpath='{.data.values\.yaml}' 2>/dev/null | shasum -a 256 | cut -d' ' -f1; }
 # values NAME DOC [USER_FN]: write the typed values ConfigMap (create, else replace) as the given user (default G); prints the API server's answer
 values() {
   local who=${3:-G}
@@ -69,7 +72,6 @@ data: {registered.by: admin-a, registered.at: "2026-12-05T08:00:00Z", chart.url:
 YAML
   A -n "$RECNS" patch cm "blueprint-record-$1" --type merge -p "{\"data\":{\"validated.version\":\"1.0.0\",\"validated.digest\":\"$DIG\",\"validated.by\":\"admin-a\",\"validated.at\":\"2026-12-05T08:30:00Z\"}}" >/dev/null
 }
-runns() { k get ns -o jsonpath='{range .items[?(@.metadata.labels.krateo\.io/sandbox-run)]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -1; }
 
 step "0. The cluster and what is installed"
 kind create cluster --name "$NAME" --kubeconfig "$KC" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --wait 180s > "$S/kind.log" 2>&1 || { tail -5 "$S/kind.log"; fail "kind create"; exit 1; }
@@ -130,6 +132,18 @@ kind: RoleBinding
 metadata: {name: harness-tenants, namespace: krateo-sandbox}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-tenants}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: tenants}]
+---
+# tenants may create in the record namespace in THIS harness only, so that the guard (and not RBAC) is what refuses a non-approver
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: harness-tenants-records, namespace: krateo-blueprint-records}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: [create, get, list, update, patch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: harness-tenants-records, namespace: krateo-blueprint-records}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-tenants-records}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: tenants}]
 YAML
 record web; record api
 
@@ -147,29 +161,38 @@ quoted: "a \"b\" c" # comment
 other: '"'"'it'"'"''"'"'s'"'"'
 text: café 中\\n %s %d'); contains "$o" "created" "an approver in the step-up group creates the values (quotes, a comment, an apostrophe, multibyte characters, a backslash: the bytes must reach the run unchanged)"
 DOC=$(vget web '{.data.values\.yaml}')
-expect "$(vget web '{.metadata.annotations.krateo\.io/values-sha256}')" "$(sha "$DOC")" "the platform stamped the sha256 of the exact bytes"
-expect "$(vget web '{.metadata.annotations.krateo\.io/values-by}')" "gold-admin" "the platform stamped who wrote it"
+expect "$(vget web '{.metadata.annotations.krateo\.io/values-sha256}')" "$(shacm web)" "the platform stamped the sha256 of the exact bytes"
+expect "$(vget web '{.metadata.annotations.krateo\.io/values-set-by}')" "gold-admin" "the platform stamped who wrote it"
 o=$(G -n "$RECNS" annotate cm blueprint-sandbox-values-web krateo.io/values-sha256=0000 --overwrite 2>&1)
-expect "$(vget web '{.metadata.annotations.krateo\.io/values-sha256}')" "$(sha "$DOC")" "a forged stamp is overwritten by the platform or refused ([stamp-forged]): $(head -c 120 <<<"$o")"
-o=$(values web 'a: 1' G | head -c 0); expect "$(vget web '{.metadata.annotations.krateo\.io/values-sha256}')" "$(sha "$(vget web '{.data.values\.yaml}')")" "after an update the stamp is the hash of the new bytes"
+expect "$(vget web '{.metadata.annotations.krateo\.io/values-sha256}')" "$(shacm web)" "a forged stamp is overwritten by the platform or refused ([stamp-forged]): $(head -c 120 <<<"$o")"
+o=$(values web 'a: 1' G | head -c 0); expect "$(vget web '{.metadata.annotations.krateo\.io/values-sha256}')" "$(shacm web)" "after an update the stamp is the hash of the new bytes"
 o=$(G -n "$RECNS" create cm blueprint-sandbox-values-other --from-literal=values.yaml=a=1 2>&1); contains "$o" "[no-record]" "an approver may create only a values ConfigMap of a blueprint that has a record"
 o=$(G -n "$RECNS" create cm some-other-configmap --from-literal=x=1 2>&1); contains "$o" "[create-name]" "an approver may create no other ConfigMap in the record namespace"
-o=$(T -n "$RECNS" create cm blueprint-sandbox-values-api --from-literal=values.yaml=a=1 2>&1); contains "$o" "forbidden" "a non-approver has no create right at all"
+o=$(V -n "$RECNS" create cm blueprint-sandbox-values-api --from-literal=values.yaml=a=1 2>&1); contains "$o" "forbidden" "a user outside the approver groups has no create right at all (RBAC)"
 
 step "2. A run copies the values, stamps its namespace, and the stamp is fixed (run policy, namespace guard)"
 o=$(A -n krateo-sandbox create cm run-web --from-literal=blueprint=web 2>&1); contains "$o" "created" "an approver starts a run"
-waitFor 60 runns || fail "no run namespace appeared in 120s"
-RUN=$(runns); echo "      run namespace: $RUN"
-WANT=$(sha "$(vget web '{.data.values\.yaml}')")
+RID=$(RID_OF web)
+RUN="bp-sbx-$RID"
+waitFor 60 k get ns "$RUN" || fail "no run namespace $RUN in 120s"
+echo "      run: $RID, namespace $RUN"
+# Stop here, with the reason, when the platform did not generate the runner Job: everything after this needs it.
+if ! waitFor 60 k -n krateo-sandbox get job "sandbox-runner-$RID"; then
+  echo "      no Job sandbox-runner-$RID in krateo-sandbox; run namespace: $(k get ns "$RUN" -o name 2>&1); jobs there: $(k -n krateo-sandbox get jobs -o name 2>&1 | tr '\n' ' ')"
+  echo "      events:"; k get events -A --sort-by=.lastTimestamp 2>&1 | grep -iE "sandbox|bp-sbx|krateo-sandbox-run|policy" | tail -15
+  echo "      background controller:"; k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=400 2>&1 | grep -iE "krateo-sandbox-run|error|denied|forbidden" | tail -15 | cut -c1-400
+  fail "the platform did not generate the runner Job for run $RID (not a verdict problem: the run policy did not produce it)"; exit 1
+fi
+WANT=$(shacm web)
 expect "$(k get ns "$RUN" -o jsonpath='{.metadata.annotations.krateo\.io/typed-values-sha256}')" "$WANT" "the run namespace carries the sha256 of the values the run was given"
 expect "$(k -n "$RUN" get cm sandbox-typed-values 2>&1 | grep -c NotFound)" 1 "no ConfigMap copy is written anywhere (the bytes travel in the Job)"
-expect "$(k -n krateo-sandbox get job "sandbox-runner-${RUN#bp-sbx-}" -o jsonpath='{.spec.template.metadata.annotations.krateo\.io/sandbox-typed-values}' 2>/dev/null)" "$(vget web '{.data.values\.yaml}')" "the Job's pod template carries the bytes, byte for byte, fixed with the Job"
-k -n krateo-sandbox get job "sandbox-runner-${RUN#bp-sbx-}" -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="TYPED_VALUES_DOC")].valueFrom.fieldRef.fieldPath}' 2>/dev/null | grep -q "metadata.annotations" && pass "TYPED_VALUES_DOC is a downward-API fieldRef, so Kubernetes expands nothing in it" || fail "TYPED_VALUES_DOC is not a fieldRef"
+expect "$(k -n krateo-sandbox get job "sandbox-runner-$RID" -o jsonpath='{.spec.template.metadata.annotations.krateo\.io/sandbox-typed-values}' 2>/dev/null)" "$(vget web '{.data.values\.yaml}')" "the Job's pod template carries the bytes, byte for byte, fixed with the Job"
+k -n krateo-sandbox get job "sandbox-runner-$RID" -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="TYPED_VALUES_DOC")].valueFrom.fieldRef.fieldPath}' 2>/dev/null | grep -q "metadata.annotations" && pass "TYPED_VALUES_DOC is a downward-API fieldRef, so Kubernetes expands nothing in it" || fail "TYPED_VALUES_DOC is not a fieldRef"
 o=$(k annotate ns "$RUN" krateo.io/typed-values-sha256=none --overwrite 2>&1); contains "$o" "the typed values hash of a run namespace is fixed when it is created" "the stamp of a run namespace cannot be changed"
 o=$(values web 'replicaCount: 9'); expect "$(k get ns "$RUN" -o jsonpath='{.metadata.annotations.krateo\.io/typed-values-sha256}')" "$WANT" "changing the values later does not change the run that already started"
-POD=$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=${RUN#bp-sbx-}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
+POD=$(k -n krateo-sandbox get pods -l "krateo.io/sandbox-run-id=$RID" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
 echo "      runner pod: ${POD:-none}"
-k -n krateo-sandbox get job "sandbox-runner-${RUN#bp-sbx-}" -o jsonpath='{.spec.template.spec.containers[0].env}' 2>/dev/null | grep -q TYPED_VALUES && pass "the Job carries TYPED_VALUES=v1 only because there are bytes" || fail "no TYPED_VALUES in the runner Job env"
+k -n krateo-sandbox get job "sandbox-runner-$RID" -o jsonpath='{.spec.template.spec.containers[0].env}' 2>/dev/null | grep -q TYPED_VALUES && pass "the Job carries TYPED_VALUES=v1 only because there are bytes" || fail "no TYPED_VALUES in the runner Job env"
 
 step "3. The reason guard lets the run's own account report the chart-hash annotation, and only that, only on its own pod"
 if [ -n "$POD" ]; then
@@ -183,7 +206,7 @@ else fail "no runner pod to test the reason guard on"; fi
 step "4. The platform-only keys and the approval rule 18b (the platform's identity writes what a verdict would write)"
 o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.tested-values-typed":"none"}}' 2>&1); contains "$o" "written by the platform only" "an admin cannot write tested-values-typed"
 o=$(A -n krateo-system patch cm blueprint-rollout --type merge -p '{"data":{"web.tested-values-chart":"absent"}}' 2>&1); contains "$o" "written by the platform only" "an admin cannot write tested-values-chart"
-CUR=$(sha "$(vget web '{.data.values\.yaml}')")
+CUR=$(shacm web)
 P -n krateo-system patch cm blueprint-rollout --type merge -p "{\"data\":{\"web.last-test\":\"Passed;run-1;2026-12-05T09:00:00Z\",\"web.tested-digest\":\"$DIG\",\"web.tested-values-typed\":\"$WANT\",\"web.tested-values-chart\":\"absent\"}}" >/dev/null 2>&1 \
   && pass "the platform's identity writes a pass with the typed hash" || fail "the platform could not write the test result"
 # approval = admin-b approves the version admin-a submitted and validated

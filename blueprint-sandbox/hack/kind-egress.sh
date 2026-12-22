@@ -47,8 +47,10 @@ S=$(mktemp -d); export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/hel
 cp -R "$HERE" "$S/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/chart/Chart.yaml"
 cp -R "$HERE/../blueprint-rollout" "$S/rollout"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$S/rollout/Chart.yaml"
 STATIC='10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16'
-sbx() { h upgrade --install blueprint-sandbox "${CHART:-$S/chart}" -n kyverno --wait -f "$S/chart/ci/render-values.yaml" --set ttl=3h --set teardownSchedule="0 0 1 1 *" "$@" > "$S/sbx.log" 2>&1 || { tail -5 "$S/sbx.log"; return 1; }; }
+sbx() { h upgrade --install blueprint-sandbox "${CHART:-$S/chart}" -n kyverno --wait -f "${CHART:-$S/chart}/ci/render-values.yaml" --set ttl=3h --set teardownSchedule="0 0 1 1 *" "$@" > "$S/sbx.log" 2>&1 || { tail -5 "$S/sbx.log"; return 1; }; }
 
+# (The values file is the chart's OWN ci/render-values.yaml: the old defect chart's schema refuses keys it does not know, such as valuesGuard, and the
+# control must fail for the original reason, the emptied annotation, not for a schema error.)
 # The except list of the 0.0.0.0/0 block of the generated NetworkPolicy, one CIDR per line, in order.
 excepts() { k -n $SBX get networkpolicy $NP -o jsonpath='{range .spec.egress[0].to[0].ipBlock.except[*]}{@}{"\n"}{end}' 2>/dev/null; }
 excepts_is() { [ "$(excepts | tr '\n' ' ' | sed 's/ $//')" = "$1" ]; }          # excepts_is "<space separated list>"
