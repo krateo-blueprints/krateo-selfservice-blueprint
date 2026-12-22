@@ -565,6 +565,51 @@
    "result": "fail",
    "user": "approver-gold",
    "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-compact-json-accepted",
+   "p": "values",
+   "doc": "{\"a\":\"b\",\"c\":[1,\"x & y\"],\"d\":{\"e\":\"*/5 * * * *\"}}",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-pretty-json-accepted",
+   "p": "values",
+   "doc": "{\n  \"a\": \"b\",\n  \"c\": [\n    1,\n    \"x & y\"\n  ],\n  \"d\": {\n    \"e\": \"*/5 * * * *\"\n  }\n}",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-string-starting-inside-a-word-is-refused",
+   "p": "values",
+   "doc": "x'  : *alias '\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-string-after-a-string-needs-a-separator",
+   "p": "values",
+   "doc": "\"a\" *x\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-apostrophe-in-a-plain-word-accepted",
+   "p": "values",
+   "doc": "msg: don't stop\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-quote-in-the-middle-of-a-word-then-alias-refused",
+   "p": "values",
+   "doc": "a\"b: *c\"\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
   }
  ]
 }

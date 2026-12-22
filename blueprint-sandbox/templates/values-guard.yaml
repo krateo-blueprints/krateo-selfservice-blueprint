@@ -162,13 +162,14 @@ spec:
     # Anchors, aliases, tags and complex keys are YAML a test value does not need, and the parser's error text for them QUOTES the document (an unknown
     # anchor's name, an invalid map key), which could put a typed value into a message. They are refused here, with a code and no text of the document,
     # before anything is parsed. Only what stands OUTSIDE quotes is tested: inside "..." or '...' & * ! ? # mean nothing to YAML, so a cron schedule, "R & D",
-    # "*.example.com" or "!important" are fine, and so is a JSON document (the portal writes JSON). The whole document must be a sequence of: white space
-    # (with a comment after it), the flow openers [ { and the comma, a double-quoted string (\ escapes), a single-quoted string ('' escape), or a word
-    # (a character that is none of those and none of & * ! ? # quote, then any of & * ! ? # quote inside the word, where they are literal). A & * ! ?
-    # that starts a token, a # that is not after white space, and a quote that never closes match nothing: refused.
+    # "*.example.com" or "!important" are fine, and so is a JSON document (the portal writes JSON). The document must be items kept apart by separators, and
+    # an item can start only where YAML can start it, so the matcher has no choice to make: SEP is white space (with a comment after it), [ { or a comma;
+    # an ITEM is a WORD (a character that is none of those and none of & * ! ? # quote, then everything up to the next separator, quotes included) or a
+    # string ("..." with \ escapes, '...' with the '' escape) followed by any number of : ] } and strings (compact JSON: "a":"b"}). A & * ! ? that starts
+    # an item, a # not after white space, a string that starts inside a word and a quote that never closes match nothing: refused.
     - name: plainYaml
       expression: >-
-        variables.doc.matches(r"""(?s)^(?:#[^\n]*)?(?:\s+(?:#[^\n]*)?|[\[{,]|[^\s\[{,&*!?"'#][&*!?#'"]*|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')*$""")
+        variables.doc.matches(r"""(?s)^(?:#[^\n]*)?(?:\s+(?:#[^\n]*)?|[\[{,])*(?:(?:[^\s\[{,&*!?"'#][^\s\[{,]*|(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[:\]}]+(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')?)*)(?:(?:\s+(?:#[^\n]*)?|[\[{,])+(?:[^\s\[{,&*!?"'#][^\s\[{,]*|(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[:\]}]+(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')?)*))*(?:\s+(?:#[^\n]*)?|[\[{,])*)?$""")
     # Evaluated only when everything before it passed. A document that does not parse fails the evaluation itself: refused, with the evaluator's text.
     - name: parsed
       expression: >-
