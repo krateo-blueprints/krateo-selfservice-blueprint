@@ -23,14 +23,14 @@
 - **The Keystone image of a tenant's OpenStack has one source: the `child-sso-federation` chart the profile pins.** `childKrateo.ssoFederation.keystoneImage` is now empty by default, so a new tenant gets the Keystone image that `child-sso-federation` 0.3.0 names, the one its sign-in was tested with. Set the key only to replace that image on purpose, and then with a digest (`name@sha256:...`): a value without one is refused, naming the key.
   **Before you upgrade:** nothing. Existing tenants keep the image they have; it is set when a tenant's OpenStack is created and never changed afterwards.
 - **The child platform profile pins `child-sso-federation` 0.3.0 (was 0.2.0).** A tenant with its own Keycloak renders as before and gets the two newer operator versions that release pins (Keystone operator 0.5.0 and Neutron operator 0.4.1).
-  **Before you upgrade:** this changes every existing tenant's child configuration, so each tenant's control plane restarts once, together with the restart described under Security below.
+  **Before you upgrade:** this changes the configuration of the tenants that use this federation. Their control plane restarts once, and that's the same restart as the one described under Security below.
 - **`backup-copy`: a `/0` in `egress.cidrs` or `egress.to` is now refused by the chart, not by the values schema.** The refusal is the same in effect, but the message is different and now names `egress.publicInternet`, which is what to use for a store on the public internet.
   **Before you upgrade:** nothing, unless a values file has a `/0` there; it was already refused.
 
 ### Security
 
 - **A child's control plane no longer reports usage to the vendor.** Until now every child's control plane sent usage data to the vendor's analytics endpoint (`analytics.loft.rocks`): an instance id, the Kubernetes and vcluster versions and which settings are set, never free-form values. Nobody had chosen to send anything, and the platform's data stays in the EU, so `child-platform-profile` now turns it off.
-  **Before you upgrade:** every existing tenant's control plane restarts once when this release reaches it, about a minute; etcd and the data are untouched. One restart covers this change and the `child-sso-federation` change above.
+  **Before you upgrade:** every existing tenant's control plane restarts once when this release reaches it, about a minute; etcd and the data are untouched. This one restart also covers the `child-sso-federation` change above.
 
 ## 0.2.165
 
