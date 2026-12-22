@@ -1,0 +1,64 @@
+suite: "readers of a tenant's own portal: the agent gateway admits members only"
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.clusterIssuer: issuer
+  childKrateo.ssoFederation.enabled: false
+  childKrateo.agents.enabled: true
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.clientKey: not-a-key
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        parent-sso-readers: " acme.dev = Audit.Reader , other.one=zed, acme.dev=audit.reader , acme.dev=monitor"
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: endpointRules, sessionTrace and mcpTraffic name the member group, not any signed-in caller
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: '\n    endpointRules:\n    - agents: \["\*"\]\n      subjects:\n        groups: \["child:acme\.dev:member"\]\n    sessionTrace:\n      subjects:\n        groups: \["child:acme\.dev:member"\]\n    mcpTraffic:\n      subjects:\n        groups: \["child:acme\.dev:member"\]'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'anyAuthenticated'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'endpointRules:[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*reader'

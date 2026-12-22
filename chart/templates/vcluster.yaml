@@ -206,6 +206,14 @@ GONE under vcluster's syncer.
 {{-       fail (printf "childKrateo.installer.version %s is below 0.3.800: with agents and parent SSO on, the child installer must declare agentgateway-policies.toolWriters.groups, or it prunes the key silently. Raise childKrateo.installer.version to 0.3.800 or later." $ck.installer.version) -}}
 {{-     end -}}
 {{-     $modelRouteYaml = printf "%s\n    toolWriters:\n      groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) -}}
+{{/* With readers listed (platform key parent-sso-readers) the child's gateway admits only the tenant's members to the agents, the
+     session trace and the proxied MCP hop. The chart's default for each is "any request with a token this gateway validated", and a
+     reader holds such a token. Replaces the chart's endpointRules (agents ["*"], every agent under the prefix); sessionTrace and
+     mcpTraffic subjects are narrowed to the member group. Without readers nothing is added, so the values are what they were. The
+     speech routes (stt, tts) and the realtime relay carry no subject rule of their own and are off by default. */}}
+{{-     if $parentSSO.readerClaimGroups -}}
+{{-       $modelRouteYaml = printf "%s\n    endpointRules:\n    - agents: [\"*\"]\n      subjects:\n        groups: %s\n    sessionTrace:\n      subjects:\n        groups: %s\n    mcpTraffic:\n      subjects:\n        groups: %s" $modelRouteYaml ($parentSSO.claimGroups | toJson) ($parentSSO.claimGroups | toJson) ($parentSSO.claimGroups | toJson) -}}
+{{-     end -}}
 {{-   end -}}
 {{-   with $ck.ingress.domain -}}
 {{-     $modelRouteYaml = printf "%s\n    cors:\n      allowOrigins:\n      - https://%s.%s" $modelRouteYaml (required "instanceName is required for ingress.domain" $.Values.instanceName) . -}}

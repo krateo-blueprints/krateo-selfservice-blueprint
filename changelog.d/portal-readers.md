@@ -12,3 +12,6 @@
   parent SSO and a child installer from 0.3.937 (the render refuses an older pin when a reader is listed). **Setting an entry for a tenant restarts that tenant's control
   plane once, for about a minute** (its Installer values and its `parent-sso` release change; etcd and data are untouched); do it for one tenant first and
   check that it comes back before listing more.
+
+  With readers listed, the child's agent gateway admits only the tenant's member group to the agents (`endpointRules`), the session trace and the
+  proxied MCP hop, instead of any request carrying a valid token. Without readers nothing is added.
