@@ -421,6 +421,11 @@ jobs:
       # fixture pod and Vcluster lists) and the statusDataTemplate expression the installer declares.
       - name: selfservice-status filter tests
         run: bash selfservice-status/tests/filters.sh
+      # Authoritative. The component entry the installer registers SelfserviceKrateo with (selfservice-status/component-entry): each expression
+      # equals its tests/*-expression.jq, the portal-route ones run against the route the chart renders, type or schema on every entry, the
+      # stages exist, the docs carry no copy, the release attaches it; planted controls must fail.
+      - name: selfservice-krateo component entry tests
+        run: bash selfservice-status/tests/component-entry.sh
       # Authoritative. composition-images' jq filter, rendered, against fixture pod lists: sorted, de-duplicated, bounded.
       - name: composition-images filter tests
         run: bash composition-images/tests/filters.sh
@@ -444,6 +449,12 @@ jobs:
       # failure lines, and the live comparison's password kept out of every argument. Each refusal has its passing twin.
       - name: restore-check script tests
         run: bash restore-check/tests/script.sh
+      # Authoritative. The same script's ClickHouse sets (audit, billing) against a fake kubectl that answers the statements sent into the
+      # throwaway pod: the passing line, each count rule, the age limit, a newer backup, no complete backup, each limit, and the pod's removal.
+      - name: restore-check ClickHouse script tests
+        run: bash restore-check/tests/script-clickhouse.sh
+      - name: restore-check denied_by (the kind test's refusal check) against real mc answers
+        run: bash restore-check/tests/denied-by.sh
       # Authoritative. child-platform-status' two jq filters, rendered, against fixture composition lists: the installer's
       # version and Ready, the counts and the not-Ready list, sorted, bounded, the same for the same input in any order.
       - name: child-platform-status filter tests
@@ -704,6 +715,7 @@ jobs:
         run: |
           set -euo pipefail
           helm lint --strict restore-check -f restore-check/ci/render-values.yaml
+          helm lint --strict restore-check -f restore-check/ci/render-values.yaml -f restore-check/ci/render-values-clickhouse.yaml
           helm template restore-check restore-check --namespace restore-check-system > "$RUNNER_TEMP/rc-default.yaml"
           if grep -q '[^[:space:]]' "$RUNNER_TEMP/rc-default.yaml"; then
             echo "::error::restore-check renders objects with enabled at its default"; exit 1

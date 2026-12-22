@@ -17,6 +17,9 @@ SelfserviceKrateo removes the client, the group and the membership with the chil
   - KeycloakClient child-<owner>.<instance>: PUBLIC (no secret exists to leak), authorization
                    code only, PKCE S256, redirect URI exactly the child authn's. The inline groups
                    mapper puts the group in the ID token, where authn reads groups from.
+  - KeycloakClient child-<owner>.<instance>-os, ONLY for the tenant that uses OpenStack sign-in through this Keycloak
+                   (selfservice-krateo.openstackSso): the second PUBLIC client, PKCE S256, redirect URI exactly Keystone's, back-channel
+                   logout to Horizon's public address, the same groups mapper. No secret exists.
   - GroupMembership adds the owner to the group, through identity-lifecycle's own Keycloak
                    client (not keycloak-config-kog's). Labelled identity.krateo.io/user=<owner>, so
                    deactivating the user in identity-lifecycle removes the membership.
@@ -113,4 +116,44 @@ spec:
       name: {{ $sso.hookSecret | quote }}
       namespace: krateo-system
       key: {{ $sso.hookSecretKey | quote }}
+{{- $os := include "selfservice-krateo.openstackSso" . | fromYaml }}
+{{- if $os }}
+---
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakClient
+metadata:
+  name: {{ $os.objectName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  configurationRef:
+    name: {{ $sso.clientConfiguration | quote }}
+    namespace: krateo-system
+  realm: {{ $sso.realm | quote }}
+  clientId: {{ $os.clientId | quote }}
+  name: {{ $os.clientId | quote }}
+  enabled: true
+  protocol: openid-connect
+  publicClient: true
+  standardFlowEnabled: true
+  implicitFlowEnabled: false
+  directAccessGrantsEnabled: false
+  redirectUris:
+    - {{ $os.redirectURI | quote }}
+  attributes:
+    "pkce.code.challenge.method": "S256"
+    "backchannel.logout.url": {{ $os.backchannelLogoutURL | quote }}
+    "backchannel.logout.session.required": "true"
+    "backchannel.logout.revoke.offline.tokens": "false"
+  protocolMappers:
+    - name: groups
+      protocol: openid-connect
+      protocolMapper: oidc-group-membership-mapper
+      config:
+        "claim.name": "groups"
+        "full.path": {{ $sso.groupsFullPath | quote }}
+        "id.token.claim": "true"
+        "access.token.claim": "true"
+        "userinfo.token.claim": "true"
+{{- end }}
 {{- end }}

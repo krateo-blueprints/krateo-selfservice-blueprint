@@ -3,7 +3,7 @@ enabled: false
 
 # The image of the orchestrator and the sweeper: any image with bash, kubectl and jq that runs as non-root on a read-only root
 # filesystem. Pinned by tag and digest, never :latest.
-image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 resources:
   requests: {cpu: 50m, memory: 64Mi}
   limits: {memory: 256Mi}
@@ -40,6 +40,13 @@ ttlHours: 6
 sweeper:
   schedule: "35 * * * *"
 
+# The daily light check of the ClickHouse sets (audit, billing): with the same read-only key it only finds the newest complete backup of each
+# set, reads its metadata.json and checks its age against rpoTargetSeconds, so backups that were hidden or stopped are found in a day, not at
+# the next weekly restore. No restore, no counts. It renders only when a ClickHouse set is on.
+probe:
+  enabled: true
+  schedule: "40 4 * * *"
+
 # The credential the scratch copy reads the backup with. READ-ONLY on the bucket: this chart never references a writer credential.
 # The Secret lives in the scratch namespace. With externalSecret.enabled the chart renders the ExternalSecret that makes it; without,
 # create a Secret of that name and keys there yourself (the chart never holds a value either way).
@@ -72,7 +79,7 @@ alerts:
 
 # The RPO target of each set, in seconds: a run whose RPO (now minus the newest point the copy holds) is above it prints result failed,
 # reason rpo_exceeded (its Alert fires) and the job fails. The audit set keeps hourly incrementals, so 2 h; every other set 26 h.
-# Only the keycloak set exists in this version; the others are declared so a later set needs no schema change.
+# keycloak, audit and billing are the sets of this version; hyperdx is declared so a later set needs no schema change.
 rpoTargetSeconds:
   audit: 7200
   billing: 93600
@@ -136,6 +143,53 @@ sets:
       enabled: false
       connectionSecret: ""
       toleranceRows: 50
+
+  # Sets 2 and 3: ClickHouse tables backed up by the krateo-store-backup chart with BACKUP ... TO S3. Same fields for both; each is
+  # off by default and names no provider. The check restores the newest COMPLETE backup (one with a metadata.json) into a throwaway
+  # ClickHouse pod of its own, never the platform's ClickHouse, and compares the row counts recorded in that metadata.json.
+  # Credential: one read-only key (list and read, nothing else), by default the shared s3Reader above; `credentials` overrides it for
+  # one set, from an existing Secret in the scratch namespace or from an ExternalSecret (observability's shape, property left out when empty).
+  audit: &clickhouseSet
+    enabled: false
+    store:
+      # The location of the set's backups up to and including the prefix, in the form the ClickHouse s3 function takes (path style:
+      # https://<host>/<bucket>/<prefix>; virtual-hosted: https://<bucket>.<host>/<prefix>). No default.
+      url: ""
+      # The set's name in the backup chart (objects are <prefix>/<set>/<chain>/<backup>/). Empty = the key of this block.
+      set: ""
+    clickhouse:
+      repository: clickhouse/clickhouse-server
+      # Which ClickHouse versions the check may start, as version -> image digest (sha256:...). No default; at least one is required while the
+      # set is on. The check starts EXACTLY the version metadata.json names (clickhouse_version), never another and never one a bucket names
+      # by itself: a backup made by a version with no entry fails (version_unlisted). When an incremental and its base were made by
+      # different versions, the newer one is started and the run says mixed_versions. Keep the entry of an old version until the last backup
+      # made by it has expired.
+      images: {}
+      resources:
+        requests: {cpu: 500m, memory: 2Gi}
+        limits: {memory: 4Gi}
+      storage:
+        sizeLimit: 20Gi
+    # The tables to restore and count, as database.table. Tables only, never views. Tables of a Replicated engine are restored as plain
+    # tables of the same engine family without Keeper: their definition is read from the backup itself. No default.
+    tables: []
+    # The one meaningful query: the newest value of a time column of one of the tables above (it must be set and not the epoch).
+    newest: {table: "", column: ""}
+    # Each step has its own limit: the throwaway pod to become Ready; reading the backup's metadata; the whole restore. With an untrusted
+    # storage certificate ClickHouse retries for minutes, so a limit is what makes the run fail (reason=timeout).
+    readyTimeoutSeconds: 300
+    readTimeoutSeconds: 120
+    restoreTimeoutSeconds: 900
+    alertAfterDays: 8
+    credentials:
+      existingSecret: {name: "", accessKeyIdKey: ACCESS_KEY_ID, secretAccessKeyKey: ACCESS_SECRET_KEY}
+      externalSecret:
+        enabled: false
+        refreshInterval: 1h
+        storeRef: {name: "", kind: ClusterSecretStore}
+        accessKeyId: {remoteRef: {key: "", property: ""}}
+        secretAccessKey: {remoteRef: {key: "", property: ""}}
+  billing: *clickhouseSet
 
 # TEST ONLY. A positive number replaces ttlHours, in seconds, so a live test can watch the sweeper. Never set in a real install.
 testing:

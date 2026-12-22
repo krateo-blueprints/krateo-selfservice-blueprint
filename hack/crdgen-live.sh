@@ -207,6 +207,90 @@ echo "accepted: create with etcd"
 kubectl delete "$crdname" --all >/dev/null
 echo "datastore: sqlite create refused, etcd create accepted, existing sqlite and pre-field instances updated, store changes refused"
 
+# childKrateo.openstackSso.enabled is set at creation: the tenant's OpenStack object is applied once and never patched, so the sign-in
+# mode can't change on an existing instance, in either direction. An absent key counts as false (an instance that predates the feature).
+log "openstackSso.enabled: a transition rule on the served CRD"
+os_cr() { # name, mode: absent | false | true
+  python3 -I - "$WORK/real/cases/case-000.json" "$1" "$2" <<'P'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["metadata"]["name"] = sys.argv[2]
+d["spec"]["datastore"] = "etcd"
+ck = d["spec"].setdefault("childKrateo", {})
+ck.pop("openstackSso", None)
+if sys.argv[3] != "absent":
+    ck["openstackSso"] = {"enabled": sys.argv[3] == "true"}
+print(json.dumps(d))
+P
+}
+OSMSG="childKrateo.openstackSso.enabled can't be changed after creation"
+for m in absent false true; do
+  os_cr "os-$m" "$m" | kubectl apply -f - >/dev/null || die "openstackSso: a new instance with the key $m was refused"
+  echo "accepted: create with the key $m"
+done
+os_ok() { # label, name, patch
+  kubectl patch "$crdname" "$2" --type=merge -p "$3" >/dev/null 2>"$WORK/os.err" || { cat "$WORK/os.err"; die "openstackSso: $1 was REFUSED, expected accepted"; }
+  echo "accepted: $1"
+}
+os_no() { # label, name, patch
+  if kubectl patch "$crdname" "$2" --type=merge -p "$3" >/dev/null 2>"$WORK/os.err"; then die "openstackSso: $1 was ADMITTED, expected refused"; fi
+  grep -qF -- "$OSMSG" "$WORK/os.err" || { cat "$WORK/os.err"; die "openstackSso: $1 was refused, but not with the rule's message"; }
+  echo "refused: $1"
+}
+# An ordinary upgrade of an existing tenant: an update that does not touch the key.
+os_ok "update of an instance with the key on" "os-true" "$SCOPE"
+os_ok "update of an instance with the key off" "os-false" "$SCOPE"
+os_ok "update of an instance that predates the key" "os-absent" "$SCOPE"
+# Same value written again, and an absent key written as the false it counts as.
+os_ok "on written again" "os-true" '{"spec":{"childKrateo":{"openstackSso":{"enabled":true}}}}'
+os_ok "off written again" "os-false" '{"spec":{"childKrateo":{"openstackSso":{"enabled":false}}}}'
+os_ok "absent key written as false" "os-absent" '{"spec":{"childKrateo":{"openstackSso":{"enabled":false}}}}'
+os_ok "false removed (absent counts false)" "os-false" '{"spec":{"childKrateo":{"openstackSso":null}}}'
+os_no "on -> off" "os-true" '{"spec":{"childKrateo":{"openstackSso":{"enabled":false}}}}'
+os_no "on -> key removed" "os-true" '{"spec":{"childKrateo":{"openstackSso":null}}}'
+os_no "off -> on" "os-false" '{"spec":{"childKrateo":{"openstackSso":{"enabled":true}}}}'
+os_cr os-predates absent | kubectl apply -f - >/dev/null || die "openstackSso: an instance without the key was refused"
+os_no "absent -> on (an instance that predates the key)" "os-predates" '{"spec":{"childKrateo":{"openstackSso":{"enabled":true}}}}'
+# After the refusals the instance still exists and can be deleted.
+for m in absent false true predates; do
+  kubectl delete "$crdname" "os-$m" --wait=false >/dev/null || die "openstackSso: the instance os-$m could not be deleted"
+done
+echo "accepted: deletion of the instances"
+# The project: while sign-in is on, the effective project (the key, else the instance name) is the same before and after.
+PMSG="childKrateo.openstackSso.project can't be changed after creation"
+os_pr() { # name, enabled (true|false), project ("" = absent)
+  python3 -I - "$WORK/real/cases/case-000.json" "$1" "$2" "$3" <<'P'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["metadata"]["name"] = sys.argv[2]
+d["spec"]["datastore"] = "etcd"
+d["spec"]["instanceName"] = "inst"
+o = {"enabled": sys.argv[3] == "true"}
+if sys.argv[4]:
+    o["project"] = sys.argv[4]
+d["spec"].setdefault("childKrateo", {})["openstackSso"] = o
+print(json.dumps(d))
+P
+}
+pr_no() { # label, name, patch
+  if kubectl patch "$crdname" "$2" --type=merge -p "$3" >/dev/null 2>"$WORK/os.err"; then die "openstackSso.project: $1 was ADMITTED, expected refused"; fi
+  grep -qF -- "$PMSG" "$WORK/os.err" || { cat "$WORK/os.err"; die "openstackSso.project: $1 was refused, but not with the rule's message"; }
+  echo "refused: $1"
+}
+os_pr pr-set true proj-a | kubectl apply -f - >/dev/null || die "openstackSso.project: create with a project was refused"
+os_pr pr-bare true "" | kubectl apply -f - >/dev/null || die "openstackSso.project: create with no project was refused"
+os_pr pr-off false proj-a | kubectl apply -f - >/dev/null || die "openstackSso.project: create off with a project was refused"
+pr_no "project changed while on" "pr-set" '{"spec":{"childKrateo":{"openstackSso":{"project":"proj-b"}}}}'
+pr_no "project removed while on (the instance name is another name)" "pr-set" '{"spec":{"childKrateo":{"openstackSso":{"project":null}}}}'
+pr_no "no project -> another name while on" "pr-bare" '{"spec":{"childKrateo":{"openstackSso":{"project":"proj-b"}}}}'
+os_ok "absent project -> the instance name, while on" "pr-bare" '{"spec":{"childKrateo":{"openstackSso":{"project":"inst"}}}}'
+os_ok "the instance name -> absent, while on" "pr-bare" '{"spec":{"childKrateo":{"openstackSso":{"project":null}}}}'
+os_ok "same project written again, while on" "pr-set" '{"spec":{"childKrateo":{"openstackSso":{"project":"proj-a"}}}}'
+os_ok "project changed while off (nothing uses it)" "pr-off" '{"spec":{"childKrateo":{"openstackSso":{"project":"proj-b"}}}}'
+os_ok "an update that does not touch the project" "pr-set" "$SCOPE"
+for m in pr-set pr-bare pr-off; do kubectl delete "$crdname" "$m" --wait=false >/dev/null || die "openstackSso.project: $m could not be deleted"; done
+echo "openstackSso.enabled and project: creates accepted, unchanged and absent-as-false updates accepted, both switches refused with the rule's message, deletion possible"
+
 log "planted control 1: a schema default under a forbidden property (must fail the static check and the API server)"
 # The generator takes defaults from values.yaml (a schema default with no values.yaml key is dropped), so the plant sets
 # both, as a real change to the chart would.

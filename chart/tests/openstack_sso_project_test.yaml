@@ -1,0 +1,77 @@
+suite: OpenStack sign-in through the platform's Keycloak, what a tenant may write
+chart:
+  version: 9.8.7
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.openstackSso.enabled: true
+profile:
+  childKrateo.platformStatus.enabled: false
+  childKrateo.ssoFederation.chart.version: 0.3.0
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        openstack-sso-tenants: "acme.dev"
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: a project name with a quote, a newline or a colon is refused
+    set:
+      childKrateo.openstackSso.project: "x: {y}"
+    template: templates/vcluster.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'childKrateo.openstackSso.project'
+  - it: a project name starting with a dot is refused
+    set:
+      childKrateo.openstackSso.project: ".hidden"
+    template: templates/vcluster.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'childKrateo.openstackSso.project'
+  - it: a project name of 65 characters is refused
+    set:
+      childKrateo.openstackSso.project: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    template: templates/vcluster.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'childKrateo.openstackSso.project'
+  - it: a project name with letters, digits, a space and . _ - is accepted
+    set:
+      childKrateo.openstackSso.project: "My Project_1.a-b"
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: 'spec.experimental.deploy.vcluster.helm[2].values'
+          pattern: 'project: "My Project_1\.a-b"'

@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Child composition status (a child is just another composition: its images and health, read from the pods it syncs to the host)
-description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the exact statusDataTemplate entries the installer declares, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
+description: How the SelfserviceKrateo composition carries status.runningImages, status.runningImagesByComposition and status.childPlatform, all read from the pods vcluster syncs into the composition's own host namespace; the ten statusDataTemplate entries as one component entry file the installer must carry, the RBAC identity and grant, the 403 a tenant gets for another namespace, and what the host cannot see. Replaces the reader-kubeconfig design.
 tags: [status, restaction, statusDataTemplate, images, health, vcluster, rbac]
 timestamp: 2026-12-13T00:00:00Z
 ---
@@ -67,91 +67,27 @@ Succeeded, and returns one object:
 
 ## The assistant, on or off and why
 
-The portal route `selfservice-status` already reads carries two more annotations: `krateo.io/assistant` (`On` or `Off`) and, only while off, `krateo.io/assistant-reason`. The reason is one of three fixed texts and names no tenant: `switched off for the platform (agents-enabled)`, `this tenant isn't on the platform's list (agents-tenants)`, `switched off in the tenant's own settings`. The platform order is the platform switch, then the list, then the tenant's own settings. The installer declares two entries beside `plan`: `assistant` from `.api.portal.items[0].metadata.annotations["krateo.io/assistant"]` and `assistantReason` from the other annotation (empty while on). No new stage and no new right: the route is already read.
+The portal route `selfservice-status` already reads carries two more annotations: `krateo.io/assistant` (`On` or `Off`) and, only while off, `krateo.io/assistant-reason`. The reason is one of three fixed texts and names no tenant: `switched off for the platform (agents-enabled)`, `this tenant isn't on the platform's list (agents-tenants)`, `switched off in the tenant's own settings`. The platform order is the platform switch, then the list, then the tenant's own settings. The component entry carries two entries beside `plan`: `assistant` from `.api.portal.items[0].metadata.annotations["krateo.io/assistant"]` and `assistantReason` from the other annotation (empty while on). No new stage and no new right: the route is already read.
 
-## The entries the installer declares
+## The entries the installer carries
 
 The SelfserviceKrateo CompositionDefinition is owned by the platform installer (a Helm-managed object of the parent's
-installer release, with `krateo.io/tier: catalog`); `statusDataTemplate` therefore lives in the installer's component
-entry for `selfservice-krateo`, beside the existing `url`, `plan`, `expiresAt` and `health` entries, and `apiRef`
-(`selfservice-status`) is already there. This chart does not render that CompositionDefinition: `chart/compositiondefinition.yaml`
-is the release asset for registering the chart by hand and carries no `apiRef`. Three entries are added to
-`components[name=selfservice-krateo].statusDataTemplate` in the installer values. Each expression is
-`selfservice-status/tests/fleet-*-expression.jq` and `filters.sh` fails if this page and those files differ. Each
-`schema` is required (without it core-provider types the field as a string).
+installer release, with `krateo.io/tier: catalog`). This chart does not render it: `chart/compositiondefinition.yaml` is the release
+asset for registering the chart by hand and carries no `apiRef`. What the installer registers it with, `apiRef`
+(`selfservice-status`), `upgradePolicy` and all ten `statusDataTemplate` entries (`url`, `plan`, `expiresAt`, `assistant`,
+`assistantReason`, `health`, `runningImages`, `runningImagesByComposition`, `childPlatform`, `childAccess`), is one file:
+`selfservice-status/component-entry/selfservice-krateo.component-entry.yaml`,
+attached to every release as `selfservice-krateo.component-entry.yaml`. **The installer must carry that file as it is.** Without it a
+new installation has no status block and the portal shows no address, plan or expiry for a tenant. Each `schema` in it is required
+(without it core-provider types the field as a string).
 
-```yaml
-statusDataTemplate:
-  - forPath: runningImages
-    expression: >-
-      ${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object")
-      then .api.childFleet.images
-      else empty
-      end }
-    schema:
-      type: array
-      maxItems: 64
-      items: {type: string}
-  - forPath: runningImagesByComposition
-    expression: >-
-      ${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object")
-      then .api.childFleet.byComposition
-      else empty
-      end }
-    schema:
-      type: array
-      maxItems: 64
-      items:
-        type: object
-        properties:
-          compositionId: {type: string}
-          group: {type: string}
-          kind: {type: string}
-          namespace: {type: string}
-          images: {type: array, maxItems: 16, items: {type: string}}
-  - forPath: childPlatform
-    expression: >-
-      ${ if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object")
-      then .api.childFleet.platform
-      else empty
-      end }
-    schema:
-      type: object
-      properties:
-        total: {type: integer}
-        ready: {type: integer}
-        notReady: {type: integer}
-        notReadyPods:
-          type: array
-          maxItems: 50
-          items:
-            type: object
-            properties:
-              namespace: {type: string}
-              name: {type: string}
-              count: {type: integer}
-              reason: {type: string}
-        versions:
-          type: object
-          additionalProperties: {type: string}
-```
+`selfservice-status/tests/component-entry.sh` keeps the file honest: each expression equals its `selfservice-status/tests/*-expression.jq`
+file; the five that read the portal route run against the route the chart renders; every entry has a `type` or a `schema`; every
+stage an expression reads exists in the RESTAction.
 
-Each expression has no output until the Vcluster is found and the stage answered, so a composition that is new, or a
-pass where the read failed, keeps its last value and never reports a false zero.
-
-The expressions as the tests run them (the text between `${ ` and ` }`):
-
-```
-if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.images else empty end
-```
-
-```
-if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.byComposition else empty end
-```
-
-```
-if ((.api.vcluster.name // "") != "") and ((.api.childFleet | type) == "object") then .api.childFleet.platform else empty end
-```
+The three entries this page is about, `runningImages`, `runningImagesByComposition` and `childPlatform`, each have no output until
+the Vcluster is found and the stage answered, so a composition that is new, or a pass where the read failed, keeps its last value
+and never reports a false zero.
 
 ## RBAC
 
