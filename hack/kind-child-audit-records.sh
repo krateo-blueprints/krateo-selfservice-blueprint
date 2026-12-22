@@ -169,7 +169,9 @@ cp_install "$work/cp-values-node.yaml" && pass "core-provider installed with an 
 K -n krateo-system rollout restart deploy/collector >/dev/null; K -n krateo-system rollout status deploy/collector --timeout=120s >/dev/null 2>&1
 sleep 5; cd_apply; sleep 100; save_log
 has_signal "$work/collector.log" ResourceLog core-provider && fail "(control) a log record arrived although the endpoint is an address nobody listens on: the test has no teeth" || pass "(control) no core-provider record arrives with the wrong endpoint"
-K -n krateo-system logs deploy/core-provider --tail=-1 > "$work/cp-control.log" 2>&1 || true
+# every core-provider pod (a rolling upgrade leaves the old one terminating, and "logs deploy/" may pick it), not the chart-inspector's
+: > "$work/cp-control.log"
+for pod in $(K -n krateo-system get pods -o name | grep -E '^pod/core-provider-[0-9a-f]+-[a-z0-9]+$'); do K -n krateo-system logs "$pod" --tail=-1 >> "$work/cp-control.log" 2>&1 || true; done
 # core-provider logs the failed log export as: Post "http://<address>:4318/v1/logs": dial tcp ...: connect: connection refused
 grep -E 'v1/logs.*(refused|timeout|deadline|unreachable)' "$work/cp-control.log" > "$work/control-tried.out"; [ -s "$work/control-tried.out" ] && pass "(control) core-provider tried to send its log records to the wrong endpoint and logged the failure" || fail "(control) the control did not try: no failed log export (v1/logs) in core-provider's log"
 head -3 "$work/control-tried.out" | cut -c1-300
