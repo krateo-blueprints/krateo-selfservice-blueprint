@@ -109,6 +109,12 @@ sp_request() { # send requests from a pod, to the snowplow Service
 }
 span_seen() { K -n krateo-system logs deploy/collector --tail=-1 2>/dev/null | grep -q "service.name: Str($1)"; }
 { echo "env:"; sed 's/^/  /' "$work/sp-env.yaml"; } > "$work/sp-values-child.yaml"
+# snowplow's chart applies an authn ServiceAccount CR (a hard dependency on authn's CRDs), and its own CRDs: the pinned installer's versions of both.
+for c in authn-crd snowplow-crd; do
+  cv="$(yq ".components[] | select(.name == \"$c\") | .version" "$work/inst/installer/files/component-pins.min.yaml")"
+  cc="$(yq ".components[] | select(.name == \"$c\") | .chart // .name" "$work/inst/installer/files/component-pins.min.yaml")"
+  H install "$c" "oci://ghcr.io/krateo-platformops/charts/$cc" --version "$cv" -n krateo-system >"$work/$c.log" 2>&1 && pass "$cc $cv installed" || { fail "$cc $cv: $(tail -3 "$work/$c.log")"; exit 1; }
+done
 sp_install snowplow "$work/sp-values-child.yaml" && pass "snowplow $SPV installed with the child's env" || { fail "snowplow install: $(tail -5 "$work/snowplow.log")"; exit 1; }
 K -n krateo-system rollout status deploy/snowplow --timeout=300s >/dev/null 2>&1; K -n krateo-system get deploy snowplow -o jsonpath='{.spec.template.spec.containers[0].env}' | jq -r '.[] | select(.name=="OTEL_EXPORTER_OTLP_ENDPOINT") | .value' > "$work/env.out"
 [ "$(cat "$work/env.out")" = "$EP" ] && pass "the running Deployment carries the collector Service as OTEL_EXPORTER_OTLP_ENDPOINT" || fail "container env is '$(cat "$work/env.out")'"
