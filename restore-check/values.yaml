@@ -206,6 +206,16 @@ sets:
         secretAccessKey: {remoteRef: {key: "", property: ""}}
   billing: *clickhouseSet
 
+# The consumer's own narrow secret store, for a platform that keeps its Secrets in another namespace (kubernetes provider of External Secrets):
+# a ServiceAccount and a SecretStore in the scratch namespace, reading `remoteNamespace` as that account. The matching Role and RoleBinding
+# (get on exactly the named Secrets) are made in that namespace by krateo-secret-stores (`secretReaders`: namespace = scratchNamespace,
+# serviceAccount = name). Then a set's credentials.externalSecret.storeRef is {name: <name>, kind: SecretStore}. For another secret manager
+# leave it off and name your own store in storeRef.
+scratchStore:
+  enabled: false
+  name: reader-store
+  remoteNamespace: ""
+
 # Network isolation of the ClickHouse sets' throwaway pods (scratch namespace): no ingress, egress only to DNS and to the store's port(s). With
 # allowPrivate false the store must be on a public address (private ranges are excluded); set it true for a store inside the cluster network.
 # The cluster's CNI must enforce NetworkPolicy. The keycloak set's pods are not selected (they are not labelled as ClickHouse pods).

@@ -36,7 +36,7 @@ cat > "$work/bin/kubectl" <<'FAKE'
 echo "$*" >> "$FAKE/calls"
 if [ "$*" = "-n krateo-system get configmap krateo-audit-worm-scripts -o json" ]; then
   [ -z "${NO_SCRIPTS:-}" ] || { echo "Error from server (Forbidden)" >&2; exit 1; }
-  jq -n '{data: {"verify.sh": "echo verify", "lib.sh": "echo lib", "verify-chain.sql": "select 1"}} | if env.NO_VERIFY_SQL == "1" then del(.data["verify-chain.sql"]) else . end'
+  jq -n '{data: {"verify.sh": "echo verify", "lib.sh": "echo lib", "verify-chain.sql": "select 1", "extra.sh": "echo extra"}} | if env.NO_VERIFY_SQL == "1" then del(.data["verify-chain.sql"]) else . end'
   exit 0
 fi
 [ "$1" = "-n" ] || echo "no -n: $*" >> "$FAKE/violations"
@@ -221,8 +221,9 @@ vline() { jq -nc --arg st "$1" --arg c "$2" --arg pc "$3" --arg ps "$4" '{attrib
 SECRETLINE='krateo.audit.status'
 CFGDIR=cfgc run audit META_LINE="$META3"
 check "a set with a seal chain: ok, and the line says how many seals were verified" "$(J '.result + "/" + (.chain_seals|tostring)')" "ok/100"
-check "the three scripts of the ConfigMap were placed in the pod" "$(sort "$work/placed" | tr '\n' ' ')" "lib.sh verify-chain.sql verify.sh "
+check "every file of the ConfigMap was placed in the pod (not three by name)" "$(sort "$work/placed" | tr '\n' ' ')" "extra.sh lib.sh verify-chain.sql verify.sh "
 contains "verify.sh ran in the pod with the restored server's own address and database" "$(cat "$work/verify-ran")" "CH_DB=default"
+contains "told it is a restored copy (AUDIT_VERIFY_RESTORED=true)" "$(cat "$work/verify-ran")" "AUDIT_VERIFY_RESTORED=true"
 contains "without the storage key in its environment" "$(cat "$work/verify-ran")" "-u S3_AK -u S3_SK"
 lacks "the verifier's JSON line is nowhere in the output" "$(cat "$work/out")" "$SECRETLINE"
 lacks "nor in the log" "$(cat "$work/stderr")" "$SECRETLINE"

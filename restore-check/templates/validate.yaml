@@ -6,6 +6,9 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{- if not $sets -}}
 {{-   fail "restore-check is enabled but no backup set is: set sets.keycloak.enabled, sets.audit.enabled or sets.billing.enabled" -}}
 {{- end -}}
+{{- if and .Values.scratchStore.enabled (not .Values.scratchStore.remoteNamespace) -}}
+{{-   fail "scratchStore.remoteNamespace is required when scratchStore.enabled: the namespace whose Secrets the store reads" -}}
+{{- end -}}
 {{- if eq .Release.Namespace .Values.scratchNamespace -}}
 {{-   fail (printf "scratchNamespace %q is the release namespace: the scratch copies and the chart's own objects must not share a namespace" .Values.scratchNamespace) -}}
 {{- end -}}

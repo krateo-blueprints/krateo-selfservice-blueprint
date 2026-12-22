@@ -8,6 +8,7 @@ templates:
   - templates/cronjobs.yaml
   - templates/alerts.yaml
   - templates/networkpolicy.yaml
+  - templates/secretstore.yaml
 values:
   - ../ci/render-values.yaml
   - ../ci/render-values-clickhouse.yaml
@@ -247,3 +248,33 @@ tests:
     set: {networkPolicy: {enabled: false}}
     asserts:
       - hasDocuments: {count: 0}
+  - it: the consumer's own narrow store is off by default
+    template: templates/secretstore.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: scratchStore renders a ServiceAccount and a namespaced SecretStore in the scratch namespace, reading the remote namespace as that account
+    template: templates/secretstore.yaml
+    set: {scratchStore: {enabled: true, name: reader-store, remoteNamespace: platform-secrets}}
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: kind, value: ServiceAccount}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+        documentIndex: 0
+      - equal: {path: automountServiceAccountToken, value: false}
+        documentIndex: 0
+      - equal: {path: kind, value: SecretStore}
+        documentIndex: 1
+      - equal: {path: apiVersion, value: external-secrets.io/v1}
+        documentIndex: 1
+      - equal: {path: metadata.namespace, value: restore-check-scratch}
+        documentIndex: 1
+      - equal: {path: spec.provider.kubernetes.remoteNamespace, value: platform-secrets}
+        documentIndex: 1
+      - equal: {path: spec.provider.kubernetes.auth.serviceAccount.name, value: reader-store}
+        documentIndex: 1
+  - it: scratchStore without a remote namespace is refused
+    template: templates/validate.yaml
+    set: {scratchStore: {enabled: true}}
+    asserts:
+      - failedTemplate: {errorPattern: "scratchStore.remoteNamespace is required"}

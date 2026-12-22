@@ -494,7 +494,7 @@ ch_newest_backup() {
 # ok, unprotected (normal on restored data: the copying view is not part of a backup), stale, unsealed. "tampered" and anything else fail.
 # Sets SEALS. 0 = verified; 1 = failed (fail_set already printed): chain_broken, or verify_failed when the check could not be made.
 ch_seal_chain() {
-  local set=$1 cfg=$2 seal worm db cm f body line st pc ps cs rows
+  local set=$1 cfg=$2 seal worm db cm f files body line st pc ps cs rows
   seal=$(jq -r '.sealChain.sealTable // empty' <<<"$cfg"); worm=$(jq -r '.sealChain.wormTable // empty' <<<"$cfg")
   SEAL_NS=$(jq -r '.sealChain.scripts.namespace // empty' <<<"$cfg"); SEAL_CM=$(jq -r '.sealChain.scripts.configMap // empty' <<<"$cfg")
   [[ "$seal" =~ ^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$ && "$worm" =~ ^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$ ]] \
@@ -503,14 +503,20 @@ ch_seal_chain() {
     || { fail_set "$set" verify_failed "sealChain.scripts names no usable ConfigMap"; return 1; }
   db=${seal%%.*}
   cm=$(ksc 2>"${TMPDIR:-/tmp}/ch-err") || { fail_set "$set" verify_failed "the scripts ConfigMap $SEAL_NS/$SEAL_CM could not be read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+  # EVERY file of the ConfigMap goes into /scripts (a later version of that chart splits its check over more files), and the three the
+  # current version needs must be among them.
+  files=$(jq -r '.data // {} | keys[]' <<<"$cm")
   for f in verify.sh lib.sh verify-chain.sql; do
-    body=$(jq -r --arg f "$f" '.data[$f] // empty' <<<"$cm")
-    [ -n "$body" ] || { fail_set "$set" verify_failed "the scripts ConfigMap has no $f"; return 1; }
+    grep -qx -- "$f" <<<"$files" || { fail_set "$set" verify_failed "the scripts ConfigMap has no $f"; return 1; }
+  done
+  while IFS= read -r f; do
+    [[ "$f" =~ ^[A-Za-z0-9._-]+$ ]] || { fail_set "$set" verify_failed "the scripts ConfigMap has a file with an unusable name"; return 1; }
+    body=$(jq -r --arg f "$f" '.data[$f]' <<<"$cm")
     printf '%s\n' "$body" | k exec -i "$CH_POD" -c clickhouse -- sh -c 'cat > "/scripts/$1"' _ "$f" 2>"${TMPDIR:-/tmp}/ch-err" \
       || { fail_set "$set" verify_failed "could not place $f in the pod: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
-  done
+  done <<<"$files"
   # The JSON line and the script's own diagnostics stay in files of the pod; this call prints nothing.
-  k exec -i "$CH_POD" -c clickhouse -- env -u S3_AK -u S3_SK CH_HOST=127.0.0.1 CH_PORT=9000 CH_USER=default CH_PASSWORD= "CH_DB=$db" \
+  k exec -i "$CH_POD" -c clickhouse -- env -u S3_AK -u S3_SK CH_HOST=127.0.0.1 CH_PORT=9000 CH_USER=default CH_PASSWORD= AUDIT_VERIFY_RESTORED=true "CH_DB=$db" \
     timeout -k 5 300 sh -c 'sh /scripts/verify.sh >/tmp/verify.out 2>/tmp/verify.err; echo $? >/tmp/verify.rc' >/dev/null 2>"${TMPDIR:-/tmp}/ch-err" \
     || { fail_set "$set" verify_failed "the verification script did not run to its end: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
   line=$(k exec "$CH_POD" -c clickhouse -- cat /tmp/verify.out 2>/dev/null | tail -n 1)
