@@ -165,7 +165,7 @@ applies to it); (3) by the leaf key (for a leaf named `value`, `data`, `content`
 reference part (`name`, `ref`, `key`, `keyRef`, `file`, `path`, `namespace`, `url`, `uri`, `endpoint`, `audience`, `interval`, `ttl`, `claim`, `id`,
 `profile`, `scope`, `algorithm`, `kind`, `type`, `class`, `enabled`, `lifetime`, `expiry`, ...): refused only when the key also holds a strong or weak
 word below and the value is not NAME-SHAPED; so `passwordSecret.name`, `secretKey`, `credentialsSecretName`, `passwordKey: password` and `tokenId: my-token` pass,
-while `passwordKey: <a mixed-case run>` and `passwordFile: /etc/x` are refused; (c) a STRONG word, containing `password`, `passwd`, `passphrase` or `pwd`, or `pass` as a
+while `passwordKey: <a mixed-case run>` and `passwordKey: /etc/x` are refused. One exception: a key whose LAST part is `file` or `path` may hold an absolute path of ordinary characters (`^/[A-Za-z0-9._/-]+$`), so `passwordFile: /etc/x` and `tokenPath: /var/run/secrets/db.token` pass and `passwordFile: ../x` does not; (c) a STRONG word, containing `password`, `passwd`, `passphrase` or `pwd`, or `pass` as a
 whole key or as its last part (`pass`, `smtpPass`, `smtp_pass`; not `bypass` or `compass`): refused whatever the value; (d) containing `secret`, `token` or `credential`: refused unless the value is NAME-SHAPED (so `existingSecret: db-creds` passes and
 a mixed-case run of 16 letters and digits under `clientSecret` is refused). NAME-SHAPED is lowercase letters and digits separated by `-` or `.`, starting with a letter, at
 most 63 characters, not 16 or more hex digits, not 32 or more characters without a separator. The message names the dotted key path only:

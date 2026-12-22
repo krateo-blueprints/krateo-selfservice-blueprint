@@ -64,6 +64,9 @@ mutant "credential: Basic never refused"      " || e.v.matches('^Basic\\\\s+\\\\
 mutant "credential: Slack webhook allowed"    " || e.v.matches('hooks\\\\.slack\\\\.com/services/\\\\S+')" ''
 mutant "credential: weak words never asked"   '(secret|token|credential)' '(sekret)'
 mutant "credential: a reference key with a secret value passes"  "algorithm)\$') ? (((" "algorithm)\$') ? false && ((("
+mutant "credential: no absolute path is allowed"      '^/[A-Za-z0-9._/-]+$' '^/zzz$'
+mutant "credential: any key may hold a path"          "(?i)(file|path)\$')" "(?i)(.*)\$')"
+mutant "credential: a relative path is allowed"       '^/[A-Za-z0-9._/-]+$' '^[A-Za-z0-9._/-]+$'
 mutant "credential: references refused"       '(name|names|ref|refs|key|keys|' '(zzname|zznames|zzref|zzrefs|zzkey|zzkeys|'
 mutant "credential: parent key ignored"      'e.pk != "" ? e.pk : e.k' 'e.k'
 mutant "credential: apiKey needs no name"     '(api[-_]?key|private[-_]?key|access[-_]?key)$' '(zzz)$'

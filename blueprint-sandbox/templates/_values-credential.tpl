@@ -8,7 +8,9 @@ first) that looks like a credential, or "". It judges SHAPE and key, never a val
      entirely {{ ... }} (the sandbox templates nothing: inert text; rule 1 still applies to it).
   3. By key (for a leaf named value, data, content, string, plaintext, text or stringData, its parent key):
      a. ends in apiKey, privateKey or accessKey (any case, _ or - allowed): refused unless the value is NAME-SHAPED;
-     b. ends in a reference part (name, ref, key, keyRef, file, path, url, ..., see REF below): not refused;
+     b. ends in a reference part (name, ref, key, keyRef, file, path, url, ..., see REF below): not refused, unless the key also holds a strong or weak
+        word and the value is not NAME-SHAPED; EXCEPT a key whose last part is file or path holding an absolute path of ordinary characters
+        (^/[A-Za-z0-9._/-]+$): passwordFile: /etc/x passes, passwordKey: /etc/x does not;
      c. contains password, passwd or passphrase: refused whatever the value;
      d. contains secret, token or credential: refused unless the value is NAME-SHAPED.
   NAME-SHAPED: lowercase letters and digits separated by - or ., starting with a letter, at most 63 characters, not 16 or more hex digits, not
@@ -26,6 +28,7 @@ Cases: tests/kyverno/credential-cases.json, including the false refusals the ref
 {{- $ref := printf "%s.matches('(?i)(name|names|ref|refs|key|keys|keyref|file|path|mount|namespace|enabled|type|class|kind|audience|url|uri|endpoint|interval|ttl|claim|claims|lifetime|expiry|expiration|id|ids|profile|scope|algorithm)$')" $key -}}
 {{- $strong := printf "%s.matches('(?i:password|passwd|passphrase|pwd)|(^|[-_.])(?i:pass)$|[a-z0-9]Pass$')" $key -}}
 {{- $weak := printf "%s.matches('(?i)(secret|token|credential)')" $key -}}
-{{- $bad := printf "(%s || (!%s && (%s ? !%s : (%s ? ((%s || %s) && !%s) : (%s ? true : (%s && !%s))))))" $shape $skip $keyword $namey $ref $strong $weak $namey $strong $weak $namey -}}
+{{- $abspath := printf "(%s.matches('(?i)(file|path)$') && e.v.matches('^/[A-Za-z0-9._/-]+$'))" $key -}}
+{{- $bad := printf "(%s || (!%s && (%s ? !%s : (%s ? ((%s || %s) && !%s && !%s) : (%s ? true : (%s && !%s))))))" $shape $skip $keyword $namey $ref $strong $weak $namey $abspath $strong $weak $namey -}}
 ({{ "variables.leaves" }}.filter(e, type(e.v) == string && e.v != "" && {{ $bad }}).map(e, e.p) + [""])[0]
 {{- end }}
