@@ -1,0 +1,115 @@
+{{/*
+What a tenant's child may put on the host through a synced Service (docs/hostile-tenant-review.md).
+
+vcluster's syncer writes each child Service into the tenant's host namespace. Two kinds of Service
+there reach beyond the tenant:
+
+  1. type LoadBalancer. On a platform with a tenant edge the edge Gateway is the only public entry,
+     so a tenant's own LoadBalancer only costs a public address that nothing is served on.
+  2. spec.externalIPs. A tenant that may claim any address can draw other tenants' traffic to itself.
+
+Two policies, because only the first depends on the platform:
+
+  krateo-tenant-no-loadbalancer  has a parameter, the platform ConfigMap (krateo-system/selfservice-platform).
+                                 It refuses only while the key ingress-domain there is present and not empty,
+                                 which is exactly when the platform gives every tenant an edge. With
+                                 parameterNotFoundAction Allow a missing ConfigMap makes the binding a no-op, so
+                                 a platform without edges (and a cluster where the ConfigMap cannot be read) keeps
+                                 its LoadBalancers.
+  krateo-tenant-no-external-ips  has no parameter, so it holds with or without an edge and with or without the
+                                 ConfigMap.
+
+"Synced from a child" is decided by two things a tenant cannot influence: the requester is the syncer's
+ServiceAccount of THIS namespace (system:serviceaccount:<namespace>:<prefix>...), or the object carries the
+syncer's marker label. The edge Gateway's own proxy Service is created by the gateway controller: it is not
+that ServiceAccount and has no marker, so it is never refused.
+
+Only a NEW violation is refused. A Service that already is a LoadBalancer keeps working, can be updated (the
+cloud controller removes its finalizer with an update on delete) and deleted. An externalIPs list passes when
+every address in it was already there, so an unchanged or smaller list is fine. Nothing is deleted or
+changed by installing these policies.
+
+Services only, CREATE and UPDATE. services/status is not matched (the load balancer controller reports there).
+*/}}
+{{- $synced := printf "request.userInfo.username.startsWith('system:serviceaccount:' + namespaceObject.metadata.name + ':%s') || (has(object.metadata.labels) && 'vcluster.loft.sh/managed-by' in object.metadata.labels)" .Values.syncerServiceAccountPrefix -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-no-loadbalancer
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  matchConditions:
+    - name: synced-from-a-child
+      expression: {{ $synced | quote }}
+    - name: becomes-a-load-balancer
+      expression: >-
+        has(object.spec.type) && object.spec.type == 'LoadBalancer' &&
+        (oldObject == null || !has(oldObject.spec.type) || oldObject.spec.type != 'LoadBalancer')
+  variables:
+    - name: edge
+      expression: >-
+        has(params.data) && {{ .Values.platformConfig.edgeKey | quote }} in params.data &&
+        params.data[{{ .Values.platformConfig.edgeKey | quote }}] != ''
+  validations:
+    - expression: "!variables.edge"
+      message: "a Service of type LoadBalancer is not allowed in a tenant with an edge: the tenant's edge Gateway is the only public entry (use a ClusterIP Service and an HTTPRoute)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-no-loadbalancer
+spec:
+  policyName: krateo-tenant-no-loadbalancer
+  validationActions: ["Deny"]
+  paramRef:
+    name: {{ .Values.platformConfig.name | quote }}
+    namespace: {{ .Values.platformConfig.namespace | quote }}
+    parameterNotFoundAction: Allow
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{ .Values.tenantNamespaceLabel.key | quote }}: {{ .Values.tenantNamespaceLabel.value | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-no-external-ips
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  matchConditions:
+    - name: synced-from-a-child
+      expression: {{ $synced | quote }}
+    - name: has-external-ips
+      expression: "has(object.spec.externalIPs) && size(object.spec.externalIPs) > 0"
+  validations:
+    - expression: >-
+        object.spec.externalIPs.all(ip,
+        oldObject != null && has(oldObject.spec.externalIPs) && ip in oldObject.spec.externalIPs)
+      message: "spec.externalIPs is not allowed on a tenant's Service: an address that is claimed here would draw other tenants' traffic"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-no-external-ips
+spec:
+  policyName: krateo-tenant-no-external-ips
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{ .Values.tenantNamespaceLabel.key | quote }}: {{ .Values.tenantNamespaceLabel.value | quote }}

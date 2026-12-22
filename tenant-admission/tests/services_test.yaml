@@ -1,0 +1,165 @@
+# The rendered policies and bindings. The CEL itself is proved against a real apiserver and a real vcluster by
+# hack/kind-service-floor.sh (helm-unittest cannot run CEL).
+suite: tenant Service floor
+templates:
+  - templates/services.yaml
+tests:
+  - it: renders two policies and two bindings, all native
+    asserts:
+      - hasDocuments:
+          count: 4
+      - isKind:
+          of: ValidatingAdmissionPolicy
+        documentIndex: 0
+      - isKind:
+          of: ValidatingAdmissionPolicy
+        documentIndex: 2
+      - isKind:
+          of: ValidatingAdmissionPolicyBinding
+        documentIndex: 1
+      - isKind:
+          of: ValidatingAdmissionPolicyBinding
+        documentIndex: 3
+
+  - it: the LoadBalancer policy has the platform ConfigMap as its parameter and is fail-closed
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: metadata.name
+          value: krateo-tenant-no-loadbalancer
+      - equal:
+          path: spec.failurePolicy
+          value: Fail
+      - equal:
+          path: spec.paramKind
+          value:
+            apiVersion: v1
+            kind: ConfigMap
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value:
+            - apiGroups: [""]
+              apiVersions: ["v1"]
+              operations: ["CREATE", "UPDATE"]
+              resources: ["services"]
+      - matchRegex:
+          path: spec.variables[0].expression
+          pattern: 'params\.data\["ingress-domain"\] != '''''
+      - equal:
+          path: spec.validations[0].expression
+          value: "!variables.edge"
+
+  - it: the LoadBalancer policy refuses only a NEW LoadBalancer, so an existing one can be updated and deleted
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[1].expression
+          pattern: "oldObject == null \\|\\| !has\\(oldObject\\.spec\\.type\\) \\|\\| oldObject\\.spec\\.type != 'LoadBalancer'"
+
+  - it: the LoadBalancer binding reads the platform ConfigMap by name and a missing one switches the rule off
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.paramRef
+          value:
+            name: selfservice-platform
+            namespace: krateo-system
+            parameterNotFoundAction: Allow
+      - equal:
+          path: spec.validationActions
+          value: ["Deny"]
+      - equal:
+          path: spec.matchResources.namespaceSelector
+          value:
+            matchLabels:
+              krateo.io/tenant: "true"
+
+  - it: the externalIPs policy has no parameter, so a missing ConfigMap cannot switch it off
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: metadata.name
+          value: krateo-tenant-no-external-ips
+      - notExists:
+          path: spec.paramKind
+      - notExists:
+          path: spec.variables
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "ip in oldObject\\.spec\\.externalIPs"
+
+  - it: the externalIPs binding has no parameter and selects tenant namespaces by label
+    documentIndex: 3
+    asserts:
+      - notExists:
+          path: spec.paramRef
+      - equal:
+          path: spec.validationActions
+          value: ["Deny"]
+      - equal:
+          path: spec.matchResources.namespaceSelector
+          value:
+            matchLabels:
+              krateo.io/tenant: "true"
+
+  - it: both policies decide "synced from a child" by the syncer ServiceAccount of the namespace or the marker label
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "startsWith\\('system:serviceaccount:' \\+ namespaceObject\\.metadata\\.name \\+ ':vc-'\\)"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "'vcluster\\.loft\\.sh/managed-by' in object\\.metadata\\.labels"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "startsWith\\('system:serviceaccount:' \\+ namespaceObject\\.metadata\\.name \\+ ':vc-'\\)"
+        documentIndex: 2
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "'vcluster\\.loft\\.sh/managed-by' in object\\.metadata\\.labels"
+        documentIndex: 2
+
+  - it: the platform ConfigMap, its key, the syncer prefix and the tenant label are overridable
+    set:
+      platformConfig:
+        namespace: platform
+        name: settings
+        edgeKey: edge-domain
+      syncerServiceAccountPrefix: syncer-
+      tenantNamespaceLabel:
+        key: example.test/tenant
+        value: "yes"
+    asserts:
+      - equal:
+          path: spec.paramRef.name
+          value: settings
+        documentIndex: 1
+      - equal:
+          path: spec.paramRef.namespace
+          value: platform
+        documentIndex: 1
+      - matchRegex:
+          path: spec.variables[0].expression
+          pattern: 'params\.data\["edge-domain"\]'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "':syncer-'"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: "':syncer-'"
+        documentIndex: 2
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels
+          value:
+            example.test/tenant: "yes"
+        documentIndex: 3
+
+  - it: an empty edge key or prefix is refused by the schema
+    set:
+      syncerServiceAccountPrefix: ""
+    asserts:
+      - failedTemplate: {}

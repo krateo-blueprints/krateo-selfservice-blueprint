@@ -165,3 +165,54 @@ platform secrets or see other tenants. The two open items — the node-identity 
 leak** and the child-to-child **network isolation** — now have chart-level fixes that
 **render clean and lint green but are NOT yet validated on a live child**. Both must be
 re-validated on a disposable child before public signup.
+
+## Host-side Service floor (`tenant-admission`)
+
+vcluster writes every Service a tenant creates in its child into the tenant's host namespace. Two kinds
+of Service there reach beyond the tenant, and the child cannot be what stops them: a tenant admin is
+admin inside the child and can delete any policy there. The `tenant-admission` chart therefore also
+renders two native policies on the host (`templates/services.yaml`), bound to the same
+`krateo.io/tenant=true` namespaces as the hostPath floor:
+
+- **`krateo-tenant-no-loadbalancer`.** A synced Service of type `LoadBalancer` is refused while the
+  platform has tenant edges. With an edge the tenant's Gateway is the only public entry, so a tenant's
+  own LoadBalancer only costs a public address that nothing is served on. The switch is the platform's
+  own setting: the policy's parameter is the ConfigMap `krateo-system/selfservice-platform`, and it
+  refuses only while the key `ingress-domain` is present and not empty there, which is exactly when the
+  selfservice chart gives every tenant an edge. There is nothing for an installer to set twice. With
+  the key absent or empty, or the ConfigMap missing or unreadable (`parameterNotFoundAction: Allow`),
+  the rule does nothing and a platform without edges keeps its LoadBalancers.
+- **`krateo-tenant-no-external-ips`.** A synced Service with `spec.externalIPs` is refused, with or
+  without an edge and with or without the ConfigMap (it has no parameter): a tenant that may claim any
+  address can draw other tenants' traffic to itself. The charts a child installs by default leave
+  `externalIPs` empty (checked in a rendered default child set, agentgateway and kagent's redis).
+
+**Why a quota would not do.** The edge Gateway's own proxy Service is a `LoadBalancer` in the same
+host namespace, created by the gateway controller. A `services.loadbalancers: 0` quota would refuse it
+and take the tenant's own entry down. The policies tell the two apart.
+
+**What "synced from a child" means.** Either the requester is the syncer's ServiceAccount of that
+namespace (`system:serviceaccount:<namespace>:vc-<name>`, the prefix is `syncerServiceAccountPrefix`),
+or the object carries the syncer's marker label `vcluster.loft.sh/managed-by`. A tenant cannot be the
+syncer, and a label it sets in the child does not reach the host in place of the marker (proved, step A
+of the script below). The gateway controller is neither, so the edge's LoadBalancer is never refused.
+
+**Updates and deletion.** Only a new violation is refused. A Service that already is a LoadBalancer can
+still be updated (the cloud controller removes its finalizer with an update when the Service is deleted)
+and deleted, so installing the policies changes and deletes nothing. A list of `externalIPs` passes when
+every address in it was already there: unchanged or smaller is fine, a new address is not. A Service
+changed from another type to LoadBalancer counts as new.
+
+**What the person in the child sees.** The child's own apiserver accepts the Service, because the policy
+sits on the host. The syncer's write to the host is refused and the Service stays without an address.
+What the child shows beyond that is recorded by the live proof, in its `CHILD VIEW` lines (job log of
+`tenant-admission-services-kind`).
+
+**NodePort.** Not covered: a child's `NodePort` Service reaches the host with a node port. Where the
+cluster enforces NetworkPolicy the default tenant isolation does not admit node-port traffic, so it is
+a weaker gap than the two above. Tracked as a separate issue; the proof records the behaviour (step G).
+
+Proved by `hack/kind-service-floor.sh`, run by `.github/workflows/tenant-admission-services-kind.yaml`:
+a real vcluster and a real apiserver on kind, the policies from the checkout, and planted controls
+(the edge's own LoadBalancer, a ClusterIP, a namespace without the tenant label, a platform with the key
+absent, empty, or the ConfigMap missing).
