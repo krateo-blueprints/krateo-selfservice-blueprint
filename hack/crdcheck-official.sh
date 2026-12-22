@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# The official core-provider `crdcheck` over every chart of this repository that core-provider installs as a CompositionDefinition.
+# The official core-provider `crdcheck` over every chart of this repository (the installer makes a CompositionDefinition for each component it pins).
 #
-# Which charts. The ones that carry a compositiondefinition.yaml in their own directory: the same rule release-oci uses to tell a blueprint
-# from an operator (today chart/, selfservice-krateo). The list is read from the repository, not written here; an empty list fails.
+# Which charts. The installer makes a CompositionDefinition for EVERY component it pins, so core-provider generates a CRD from every chart here
+# except the test fixtures. The list is taken the way hack/crdgen-cost-live.sh takes it, one source: every top-level directory with a Chart.yaml and
+# a values.schema.json, minus fixture-* and contract-fixture-* (not blueprints core-provider serves). A directory with a Chart.yaml and NO
+# values.schema.json is in neither the list nor the checks: it must be named in hack/crdgen/no-schema.txt with a reason, or the job fails, so a
+# new chart is never forgotten. A chart that has a compositiondefinition.yaml of its own (chart/, selfservice-krateo) is checked with it
+# (--definition). An empty list fails.
 #
 # How. Each chart is packaged with a real version (CHART_VERSION replaced, as the release does), then
-#   docker run --rm -v WORK:/w:ro IMAGE crdcheck --chart /w/<chart>.tgz --definition /w/<name>.definition.yaml --output json
+#   docker run --rm -v WORK:/w:ro IMAGE crdcheck --chart /w/<chart>.tgz [--definition /w/<name>.definition.yaml] --output json
 # Exit 0 = the CRD would be accepted, 1 = it would be refused, 2 = usage error (chart unreadable, no values.schema.json). Anything but 0 fails here:
 # a missing or unreadable chart is never valid.
 #
@@ -18,7 +22,7 @@
 # Env: CRDCHECK_IMAGE (default: hack/crdgen/crdcheck.image), CRDCHECK_DOCKER (the docker command, default docker; the self-test stubs it).
 # Needs docker, helm, python3. Prints no credentials.
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="${CRDCHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 IMAGE="${CRDCHECK_IMAGE:-$(grep -v '^[[:space:]]*#' "$ROOT/hack/crdgen/crdcheck.image" | head -1 | tr -d '[:space:]')}"
 DOCKER="${CRDCHECK_DOCKER:-docker}"
 VERSION_STAMP="${CRDCHECK_CHART_VERSION:-0.0.0}"
@@ -45,16 +49,27 @@ pack() {
 }
 
 list=()
-for d in "$ROOT"/*/; do d="${d%/}"; [ -f "$d/Chart.yaml" ] && [ -f "$d/compositiondefinition.yaml" ] && list+=("$(basename "$d")"); done
-[ "${#list[@]}" -gt 0 ] || die "no chart carries a compositiondefinition.yaml: the check would be vacuous"
+for d in "$ROOT"/*/; do
+  d="${d%/}"; n="$(basename "$d")"
+  [ -f "$d/Chart.yaml" ] || continue
+  case "$n" in fixture-*|contract-fixture-*) continue;; esac
+  if [ -f "$d/values.schema.json" ]; then list+=("$n")
+  elif grep -v '^[[:space:]]*#' "$ROOT/hack/crdgen/no-schema.txt" 2>/dev/null | awk '{print $1}' | grep -qx "$n"; then echo "skip  $n (named in hack/crdgen/no-schema.txt)"
+  else die "$n has a Chart.yaml and no values.schema.json, and is not named in hack/crdgen/no-schema.txt: add it there with the reason, or give it a schema"
+  fi
+done
+[ "${#list[@]}" -gt 0 ] || die "no chart to check: the check would be vacuous"
 echo "image: $IMAGE"
-echo "charts installed as a CompositionDefinition: ${list[*]}"
+echo "charts: ${list[*]}"
 
 fail=0
 for c in "${list[@]}"; do
   pack "$c" "$ROOT/$c"
-  sed "s/CHART_VERSION/$VERSION_STAMP/g" "$ROOT/$c/compositiondefinition.yaml" > "$WORK/$c.definition.yaml"
-  set +e; out="$(check "$c.tgz" "$c.definition.yaml" 2>&1)"; rc=$?; set -e
+  def=""
+  if [ -f "$ROOT/$c/compositiondefinition.yaml" ]; then
+    def="$c.definition.yaml"; sed "s/CHART_VERSION/$VERSION_STAMP/g" "$ROOT/$c/compositiondefinition.yaml" > "$WORK/$def"
+  fi
+  set +e; out="$(check "$c.tgz" "$def" 2>&1)"; rc=$?; set -e
   case "$rc" in
     0) echo "ok    $c";;
     1) echo "FAIL  $c: the CRD would be refused"; echo "$out" | sed 's/^/      /'; fail=$((fail + 1));;
@@ -92,4 +107,4 @@ P
 fi
 
 [ "$fail" -eq 0 ] || die "$fail chart(s) would generate a CRD that is refused"
-echo "PASS  every CompositionDefinition chart's CRD would be accepted"
+echo "PASS  every chart's CRD would be accepted"
