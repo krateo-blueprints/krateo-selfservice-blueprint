@@ -36,10 +36,8 @@ metadata:
 spec:
   appID: {{ $v.github.appID | quote }}
   installID: {{ $v.github.installID | quote }}
-  {{- with $v.permissions }}
   permissions:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
+    {{- include "git-provider-token.permissions" . | nindent 4 }}
   auth:
     privateKey:
       secretRef:

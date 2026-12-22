@@ -100,13 +100,18 @@ vcluster:
       # room; most of that load is the child's composition controllers (25 lease writes a second and
       # their resync reads), which etcd (new children) and a longer resync reduce. The request is what
       # the node guarantees: at 200m, a child on a node 95% busy restarted again (measured), starved
-      # before it reached the limit. 2 makes the scheduler place it where 2 cores are free. The tenant
-      # quota counts requests, so this is 1.8 CPU of a tenant's 14 (a child with agents then requests
-      # about 12.7, still room for an upgrade's surge).
+      # before it reached the limit. Measured later over a day on a live tenant (one value a minute): the CPU
+      # the control plane really uses is 518m at the median, 646m at the 95th percentile and 1,556m in the
+      # highest minute, so the request is 750m (it had been 2: the scheduler reserved two cores it used a third of);
+      # the limit of 6 stays for the bursts. Its memory is 1.9 GiB at the median and 2.1 GiB at most (the
+      # SQLite or etcd state and the synced objects live in it), so the request is 3Gi, 50% above the highest
+      # figure: at 256Mi it was among the first pods the node evicts under memory pressure, and with it the whole
+      # tenant platform. The memory limit of 4Gi stays. The tenant quota counts requests: this is 2.75Gi more
+      # memory and 1.25 CPU less per child (tenant-onboarding's etcdSurge.max.memory follows the request).
       resources:
         requests:
-          cpu: "2"
-          memory: 256Mi
+          cpu: 750m
+          memory: 3Gi
         limits:
           cpu: "6"
           memory: 4Gi
