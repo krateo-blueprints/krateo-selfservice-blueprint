@@ -1,0 +1,22 @@
+{{- if and .Values.enabled (include "restore-check.chsets" . | fromJsonArray) }}
+{{- /*
+The server configuration of the throwaway ClickHouse pods, in the scratch namespace (a pod can only mount a ConfigMap of its own
+namespace). restore-check.xml: listen on localhost only, so nothing but the pod's own client can reach it. It holds no credential.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: restore-check-clickhouse
+  namespace: {{ .Values.scratchNamespace }}
+  labels:
+    {{- include "restore-check.labels" . | nindent 4 }}
+data:
+  restore-check.xml: |
+    <clickhouse>
+      <listen_host replace="replace">127.0.0.1</listen_host>
+      <logger>
+        <level>warning</level>
+        <console>1</console>
+      </logger>
+    </clickhouse>
+{{- end }}

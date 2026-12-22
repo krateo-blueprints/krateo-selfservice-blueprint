@@ -1,0 +1,112 @@
+# The network rules a tenant with OpenStack sign-in through the platform's Keycloak relies on. The feature adds NO rule and no policy
+# (the tenant has an edge, so there are two policies, `tenant-isolation` and `edge-ingress`, exactly as without the feature):
+#  - inbound, Keycloak's back-channel logout (a parent pod) calls Horizon's public name, which ends at the tenant's edge gateway:
+#    `edge-ingress` admits TCP 443 from anywhere to the edge gateway's pods only; from there the proxy reaches Keystone and Horizon
+#    (pods of the same namespace) by the first ingress rule of `tenant-isolation` (the tenant's own pods);
+#  - outbound, Keystone and Horizon reach the platform's Keycloak by its public name on 443: the internet rule (443, not the pod,
+#    service or node ranges), and, where the balancer's address is short-circuited to the gateway pods, the parent gateway rule
+#    (every port) that the portal's sign-in already uses. The API server rule is not needed: Keystone and Horizon are synced pods.
+suite: OpenStack sign-in through the platform's Keycloak needs no network rule of its own
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+  childKrateo.openstackSso.enabled: true
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: platform.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: platform-issuer
+        openstack-sso-tenants: acme.acme
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.platform.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.platform.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+        tenant-isolation: '{"enabled":true,"podCIDRs":["10.0.0.0/14"],"serviceCIDRs":["10.4.0.0/20"],"nodeCIDRs":["10.128.0.0/20"],"nodeResolverCIDRs":["169.254.169.254/32"]}'
+tests:
+  - it: two policies, as for any tenant with an edge, and the feature adds none
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: NetworkPolicy}
+  - it: inbound, the edge gateway's pods (and only them) admit TCP 443 from anywhere, which is where Keycloak's back-channel call ends
+    documentIndex: 1
+    asserts:
+      - matchRegex: {path: metadata.name, pattern: -edge-ingress$}
+      - equal:
+          path: spec.podSelector
+          value:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: acme-edge
+            matchExpressions:
+              - key: vcluster.loft.sh/managed-by
+                operator: DoesNotExist
+      - equal: {path: spec.ingress, value: [{ports: [{protocol: TCP, port: 443}]}]}
+  - it: from the edge to Keystone and Horizon, the tenant's own pods are admitted to each other
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.podSelector, value: {}}
+      - contains: {path: spec.ingress, content: {from: [{podSelector: {}}]}}
+  - it: Keystone and Horizon (every pod of the tenant) may call the platform's gateway pods, on every port (the balancer's address short-circuited)
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: krateo-system
+                podSelector:
+                  matchExpressions:
+                    - key: gateway.networking.k8s.io/gateway-name
+                      operator: In
+                      values:
+                        - krateo-gateway
+                        - krateo-agent-gateway
+                        - krateo-agent-gateway-platform
+  - it: and the internet on 443 (the public name of Keycloak), never the platform's own ranges
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: 'spec.egress[-1:]'
+          value:
+            to:
+              - ipBlock:
+                  cidr: 0.0.0.0/0
+                  except: [10.0.0.0/14, 10.4.0.0/20, 10.128.0.0/20]
+            ports:
+              - protocol: TCP
+                port: 443

@@ -1,0 +1,2 @@
+# Charts with a Chart.yaml and no values.schema.json, which hack/crdcheck-official.sh therefore cannot check. One chart per line, then the reason.
+# A chart with a Chart.yaml that is neither here nor given a schema fails the job. Empty today: every chart has a schema.

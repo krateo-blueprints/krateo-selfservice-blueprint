@@ -57,9 +57,79 @@ The result is **one JSON object per set per run on stdout**, closed-set values o
 {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok","reason":"none","backup_id":"20261218T020000","newest":"2026-12-18T13:20:00Z","rto_seconds":53,"rpo_seconds":3600,"run_id":"20261219t033000z-1a2b3c4d"}
 ```
 
-- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (reserved, no longer printed; the schema also reserves `download` and `chain_mismatch` for later sets).
+- `result`: `ok` or `failed`. `reason`: `none`, `restore`, `timeout`, `verify_failed`, `count_mismatch`, `rpo_exceeded`, `rpo_unknown` (reserved, no longer printed), and, for the ClickHouse sets, `download`, `chain_mismatch` and `version_unlisted` and `definition_unrecognised` (below).
 - A field that is not known is **omitted**, never 0 or -1: no `rto_seconds` when the copy never became Ready, no `rpo_seconds` and no `newest` when the recovered point could not be shown, no `backup_id` when the source's Backup could not be read.
 - Everything else (progress, the RPO source, the counts, diagnostics, the cleanup outcome, what the sweeper deleted) is free text on **stderr**, for people.
+
+## The ClickHouse sets (`audit`, `billing`)
+
+Two more sets, each off by default (`sets.audit.enabled`, `sets.billing.enabled`), for ClickHouse tables backed up with
+`BACKUP ... TO S3` by the backup chart. Objects are `<store.url>/<set>/<chain>/<backup>/`, with a `metadata.json` beside each backup; a
+backup without one is incomplete and is ignored. Nothing in the defaults names a provider, a bucket, an endpoint or a version.
+
+Per set, in this order, in a **throwaway ClickHouse pod of its own** in the scratch namespace (never the platform's ClickHouse; it listens
+on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
+
+1. A first pod, started from the newest version the set lists, only lists and reads: ClickHouse itself finds the newest complete backup
+   with its `s3` function over `<url>/<set>/*/*/metadata.json` (list and read only; a `.lock` object, its delete marker and its old
+   versions are not matched, no version call is made). The greatest path is the newest chain's newest backup. None: `reason: download`.
+2. **The version comes from the backup.** `metadata.json` has `clickhouse_version`; the check starts exactly that version, from
+   `clickhouse.images` (version to `sha256:` digest, no default, required while the set is on), never another and never an image a bucket
+   names. A version with no entry fails with `reason: version_unlisted` ("backup made by X, no image listed for it") and the missing-success
+   alert fires; there is no fallback. Keep the entry of an old version until the last backup made by it has expired. An incremental
+   restores through its base, which has its own `metadata.json`: when the two versions differ the newer one is started and the line
+   carries `"mixed_versions": true` (untested territory). When the first pod's version is not the backup's, it is replaced.
+3. For EVERY table, one way: the table is created first from its definition read out of the backup, then `SYSTEM STOP MERGES <db>.<table>`
+   and `SYSTEM STOP TTL MERGES <db>.<table>` run for it, then the `RESTORE`. A server-wide stop before the restore would reach only tables
+   that already exist, and a table created by the `RESTORE` could merge before the counts (an aggregating table came back with half its
+   rows that way), so nothing changes between the restore and the counts only when the stop follows the create.
+4. Then one `RESTORE TABLE ... SETTINGS create_table = 'must-exist'` per table in `tables`, in a database named as in the source, under `restoreTimeoutSeconds` (tables, never views;
+   an incremental restores its whole state in ONE RESTORE). Reading the metadata has its own `readTimeoutSeconds`. These limits make an
+   untrusted storage certificate fail (`reason: timeout`) instead of ClickHouse retrying for minutes.
+   Every definition is read from
+   the backup itself (`<backup>/metadata/<db>/<table>.sql`) and created as it is, except that a **Replicated** table (it cannot be created on
+   a server without Keeper) has only its engine changed (the `Replicated` prefix and its two path arguments removed, so
+   `ReplicatedMergeTree(...)` becomes `MergeTree()`); the restore into such a table adds `allow_different_table_def = 1`. No column is written in this chart. A definition that cannot be read is `reason: restore`. The engine is edited by text, so the edit must match exactly once and leave no Replicated engine behind; otherwise the run fails with `reason: definition_unrecognised` and the unedited statement is never run.
+   An incremental backup stores only the files that differ from its base, so an unchanged definition is not in it. The definition is looked
+   for in the newest backup first and, only when the answer is "not found" (HTTP 404 / NoSuchKey), in its base from `metadata.json`, on
+   through the chain to the full backup; any other error is an error, and a definition found nowhere is `reason: restore` naming the
+   backups looked at. The check walks the chain rather than parsing the backup's `.backup` index: that index is ClickHouse's own XML
+   format, and the walk needs nothing but the existence of the file at its documented path. The `RESTORE` itself runs from the newest
+   backup, which resolves its base on its own.
+   A definition comes from the bucket, so it is never trusted as SQL with the key: each one is sent alone to the server's HTTP interface on 127.0.0.1:8123 from inside the pod (one statement
+   per request, no client-side features such as reading a local file, no key replacement, the key variables removed from the call's
+   environment; the pod's bash does the HTTP, nothing is installed), one containing `@@` is `definition_unrecognised`, and only the chart's own statements (the stops and the restore)
+   are sent with the key. What clickhouse-client prints on failure (it includes the query) leaves the pod with both key values replaced
+   by `[hidden]`.
+5. Counts (`ch_compare`, one function), against the table's entry of `metadata.json`: the plain count must lie between the smaller and the larger of `rows_before` and
+   `rows_after` (rows can fall during a backup) (equal bounds: exact); for a table with `merges_rows` the `count() FINAL` of the restore must lie between `rows_final_before`
+   and `rows_final_after`. A count the backup could not take (null, or FINAL skipped above its size limit) is **not compared**: never a pass
+   of that comparison and never zero, the note is logged, and the line says `"comparison": "not_compared"`. No plain count at all is
+   `verify_failed`. Otherwise the line says `exact` or `range` (a table written during the backup). A mismatch is `count_mismatch`. The
+   closed-day count that very large tables may later carry is not read yet.
+6. One query: `max(newest.column)` of `newest.table`; an empty or epoch value is `verify_failed`. It is printed as `newest`.
+7. The age of the backup (`now - end_time`) against `rpoTargetSeconds.<set>`: over it is `rpo_exceeded`.
+8. The pod is deleted, also after a failure; the sweeper removes any pod of a run older than `ttlHours`.
+
+The result line is the same as for `keycloak` (`set` is `audit` or `billing`); `rpo_seconds` is the backup's age and `newest` the newest
+record. New fields: `comparison` and, when it applies, `mixed_versions`. New reasons: `download`, `chain_mismatch` (a metadata.json read from
+another directory than it names), `version_unlisted`. Alerts: the same `missing` and `failed` pair per enabled set.
+
+**Credential.** One key that can only list and read: by default the shared `s3Reader` Secret in the scratch namespace. It needs only
+`s3:ListBucket` and `s3:GetBucketLocation` on the bucket and `s3:GetObject` on the set's prefix (measured: a RESTORE works with this key, a
+write with it is refused); nothing more is asked for. `credentials` overrides it for one set: `existingSecret` (a Secret of the scratch
+namespace) or `externalSecret` (`storeRef {name, kind}`, `accessKeyId` and `secretAccessKey` as `remoteRef {key, property}`, the Secret
+`restore-check-<set>-s3`). The key reaches the pod as environment and is substituted inside it; the script never reads it. The same key and
+two properties of one store entry work.
+
+**Sizes and the namespace.** The pod requests 500m CPU and 2Gi, limits 4Gi, with a data `emptyDir` limit of 20Gi (`clickhouse.resources`,
+`clickhouse.storage.sizeLimit`). The chart renders no ResourceQuota, LimitRange or NetworkPolicy in the scratch namespace: if the platform
+adds any, it must allow that pod and its egress to the store. The sets of one run go one after the other.
+
+Tested: `tests/clickhouse_test.yaml` (renders, refusals), `tests/script-clickhouse.sh` (the script against a fake `kubectl`: the comparison
+rules, the age, the version list and the pod replacement, mixed versions, the Replicated definition, the limits, the cleanup) and
+`hack/kind-clickhouse.sh` (CI: kind with MinIO, a versioned object-locked bucket with a `.lock` marker, a read-only key, a real
+ReplicatedMergeTree source with its own Keeper, a ReplacingMergeTree with duplicate keys, real `BACKUP` and `RESTORE`).
 
 ## Alerts
 

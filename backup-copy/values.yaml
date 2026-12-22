@@ -50,6 +50,10 @@ defaults:
 #         cidrs: ["203.0.113.0/24"]              #   ip blocks, and/or
 #         to: []                                 #   raw NetworkPolicyPeers (namespaceSelector/podSelector) for an in-cluster store
 #         port: 0                                #   0 = the endpoint's port, else 443 (https) or 80 (http)
+#         publicInternet: false                  #   true: an https store on the public internet that publishes no address ranges. ONE rule:
+#                                                #     0.0.0.0/0 except 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16,
+#                                                #     on the endpoint's port only. IPv4 only. Refused with cidrs or to, and with an http endpoint.
+#         exceptExtra: []                        #   with publicInternet: more IPv4 CIDRs to exclude (parsed like every CIDR); refused without it
 #     destination:                               # the same, plus:
 #       endpoint: https://storage.googleapis.com
 #       bucket: my-offsite-bucket

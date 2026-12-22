@@ -1,0 +1,125 @@
+suite: OpenStack sign-in through the platform's Keycloak
+chart:
+  version: 9.8.7
+templates:
+  - templates/parent-sso.yaml
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+release:
+  name: dev
+  namespace: tenant-acme
+set:
+  instanceName: dev
+  childAdmin.username: a
+  childKrateo.openstackSso.enabled: true
+profile:
+  childKrateo.platformStatus.enabled: false
+  childKrateo.ssoFederation.chart.version: 0.3.0
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        openstack-sso-tenants: " acme.dev , other.one"
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: a client of its own, public, PKCE, redirecting only to Keystone, with back-channel logout to Horizon
+    template: templates/parent-sso.yaml
+    documentSelector: {path: metadata.name, value: child-acme.dev-os}
+    asserts:
+      - equal: {path: spec.clientId, value: child-acme.dev-os}
+      - equal: {path: spec.publicClient, value: true}
+      - equal: {path: spec.standardFlowEnabled, value: true}
+      - equal: {path: spec.implicitFlowEnabled, value: false}
+      - equal: {path: spec.directAccessGrantsEnabled, value: false}
+      - notExists: {path: spec.secret}
+      - notExists: {path: spec.clientSecretRef}
+      - equal: {path: spec.redirectUris, value: ["https://keystone.dev.cmp.example.test/v3/auth/OS-FEDERATION/identity_providers/platform/protocols/openid/redirect_uri"]}
+      - equal: {path: 'spec.attributes["pkce.code.challenge.method"]', value: S256}
+      - equal: {path: 'spec.attributes["backchannel.logout.url"]', value: "https://horizon.dev.cmp.example.test/auth/backchannel-logout/"}
+      - equal: {path: 'spec.attributes["backchannel.logout.session.required"]', value: "true"}
+      - equal: {path: 'spec.protocolMappers[0].config["full.path"]', value: "false"}
+  - it: the portal's own client and the group are unchanged, and there is one more client
+    template: templates/parent-sso.yaml
+    asserts:
+      - hasDocuments: {count: 5}
+      - equal: {path: metadata.name, value: child-acme.dev}
+        documentSelector: {path: metadata.name, value: child-acme.dev}
+  - it: the federation release is the external mode with the platform's issuer, this client and this tenant's group, and no Keycloak
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[2].values
+          pattern: 'identityProvider:\n  mode: external\n  external:\n    issuer: "https://keycloak\.cmp\.example\.test/realms/krateo"\n    clientId: "child-acme\.dev-os"\n    group: "child:acme\.dev:member"\n'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[2].values
+          pattern: 'mfa:|tenantUser|keycloak:|issuer: https://keycloak\.dev'
+      - notMatchRegex:
+          path: 'spec.experimental.deploy.vcluster.helm[2].values'
+          pattern: 'jwksUri|moduleSessionSeconds|sessionSeconds'
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].release.name', value: sso-federation}
+      - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 4}
+      - notExists: {path: spec.controlPlane.statefulSet.persistence.addVolumes}
+  - it: only Keystone and Horizon are routed for sign-in, no Keycloak, bridge or Skyline
+    template: templates/ingress.yaml
+    asserts:
+      - exists: {path: spec.hostnames}
+        documentSelector: {path: 'spec.hostnames[0]', value: keystone.dev.cmp.example.test}
+      - exists: {path: spec.hostnames}
+        documentSelector: {path: 'spec.hostnames[0]', value: horizon.dev.cmp.example.test}
+      # exactly the portal's four, Keystone and Horizon: no Keycloak, SSO bridge or Skyline route
+      - hasDocuments: {count: 14}
+  - it: switched off for the tenant it renders no second client
+    set:
+      childKrateo.openstackSso.enabled: false
+    template: templates/parent-sso.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+  - it: control, own-Keycloak federation routes three more hosts, each a Service and an HTTPRoute
+    set:
+      childKrateo.openstackSso.enabled: false
+    template: templates/ingress.yaml
+    asserts:
+      - hasDocuments: {count: 20}
+  - it: the external mode passes no keystoneImage by default, the federation chart's own image is used
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'keystoneImage'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'portal: .*\nidentityProvider:'}
+  - it: the external mode passes a replacement that has a digest
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'keystoneImage: ghcr\.io/krateo-blueprints/keystone-oidc:2025\.1-ubuntu_jammy@sha256:0{64}\nidentityProvider:'}
+  - it: the external mode refuses a replacement without a digest, naming the key
+    template: templates/vcluster.yaml
+    profile:
+      childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy"
+    asserts:
+      - failedTemplate: {errorPattern: 'childKrateo\.ssoFederation\.keystoneImage .* must carry a digest'}

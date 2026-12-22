@@ -301,6 +301,15 @@ that exists is complete). `result` is `failed` with `reason` `source` (a list or
   refused at render, because it would open every HTTPS destination. The peers of each endpoint (`egress.cidrs` and/or `egress.to`) have no default and the
   chart refuses to render without them: an in-cluster store is a `namespaceSelector`/`podSelector`, a public one is the CIDRs its name
   resolves to. This is the repository's pattern (see `blueprint-sandbox`); plain NetworkPolicy has no FQDN rule.
+  A store on the public internet that publishes no address ranges has no honest CIDR list: set `egress.publicInternet: true` on that endpoint
+  (`source.egress` or `destination.egress`) instead. It renders ONE rule, `0.0.0.0/0` except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+  `100.64.0.0/10` and `169.254.0.0/16` (the private, carrier-grade NAT and link-local ranges, the last of which holds the cloud metadata
+  service), on the endpoint's port only (the DNS rule and the API server rule are unchanged). It is IPv4 only: an IPv6 address of the store is not
+  reachable through it. `egress.exceptExtra` adds IPv4 CIDRs to the exceptions (parsed like every CIDR; a prefix length 0, a malformed value
+  or an IPv6 one is refused). The chart refuses `publicInternet` together with `cidrs` or `to` (it takes no other peer), with an `http://`
+  endpoint (the credentials would cross the internet in clear), and `exceptExtra` without `publicInternet`; each error names the job, the side
+  and the keys. A hand-written `0.0.0.0/0` (or any prefix length 0) stays refused, and its error points here. Splitting `0.0.0.0/0` into
+  two halves to get round the refusal would defeat the point of the rule; `publicInternet` is the one place where "every public address" is said openly.
 - **One run at a time** per job. The CronJob has `concurrencyPolicy: Forbid`; a `locked-versions` job is stricter, because a manual Job
   would not be covered by it and two runs writing one destination can lose history (a late version placed without knowing what the other
   run recorded). The run holds a `coordination.k8s.io` Lease named `backup-copy-<job>` in its own namespace (holder = run id), with the

@@ -1,0 +1,78 @@
+# Platform key agents-tenants: the tenants that may have the assistant (a present but blank list means nobody). Everything that follows the assistant must
+# follow the same answer: the LLM client key Secret, the budget alert, the fleet and gateway features, the Autopilot URL, the agent
+# route and host, the voice UI and specialistAgents. The tenant's own CR says agents.enabled: true throughout; only the platform decides.
+suite: agents-tenants, a present but blank list means nobody
+templates:
+  - templates/vcluster.yaml
+  - templates/ingress.yaml
+  - templates/llm-budget-alert.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ssoFederation.enabled: false
+  childKrateo.agents.enabled: true
+  childKrateo.features.specialistAgents: true
+profile:
+  childKrateo.voiceUi.enabled: true
+  childKrateo.voiceUi.provider: vertex-live
+  childKrateo.voiceUi.routePath: /live/v1
+  childKrateo.voiceUi.maxSessionSeconds: 300
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: pull-src, namespace: krateo-system}
+      data: {token: bm90LWEtdG9rZW4=}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        llm-gateway-url: https://llm.example.test/v1
+        registry-pull-secret: pull-src
+        agents-enabled: "true"
+        llm-budget-daily-usd-trial: "11"
+        agents-tenants: "   "
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-acme
+        creationTimestamp: "2026-11-01T00:00:00Z"
+        labels: {krateo.io/tenant-user: alice}
+tests:
+  - it: no key Secret, no fleet or gateway feature, no Autopilot URL, no voice UI, no specialist agents
+    template: templates/vcluster.yaml
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: spec.experimental.deploy.vcluster.manifests, pattern: 'llm-client|llm-gateway-key'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: '\n  coreAgents: false\n  specialistAgents: false\n  agentGateway: false\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[0].values', pattern: 'AUTOPILOT_API_BASE_URL|agentgateway-policies|voice-ui|KrateoVoiceUi'}
+  - it: only the Vcluster and the kept key Secret are rendered, not the gateway's hash Secrets (one Secret for the life of the composition)
+    template: templates/vcluster.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+  - it: no budget alert
+    template: templates/llm-budget-alert.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: no agent route, no agent Service and no voice route on the edge
+    template: templates/ingress.yaml
+    asserts:
+      - notContains: {path: spec.hostnames, content: agent.acme.cmp.example.test}
+      - notEqual: {path: metadata.name, value: acme-agent}
+      - notEqual: {path: metadata.name, value: acme-voice}

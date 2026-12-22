@@ -14,6 +14,7 @@ Gives this child a deterministic, browser-reachable HTTPS surface with ZERO manu
       always:                             frontend (<tenant>.<domain>), authn, snowplow, sse
       childKrateo.agents.enabled:         agent (the child's agent gateway, A2A on 8080)
       childKrateo.ssoFederation.enabled:  keycloak, keystone, horizon, sso-bridge, skyline
+      childKrateo.openstackSso (active):  keystone, horizon only
       childKrateo.voiceUi.enabled:        voice, on the portal host under /voice/ (not a
                                           hostname of its own)
     Each hostname is <name>.<tenant>.<domain>, except frontend (the portal host) and voice;
@@ -130,7 +131,10 @@ spec:
        standard Gateway API label gateway.networking.k8s.io/gateway-name=<gateway name> (krateo-agent-gateway),
        and the A2A listener is on 8080. The Autopilot rail posts here (frontend AUTOPILOT_API_BASE_URL). */}}
 {{- if (($.Values.childKrateo.agents | default dict).enabled) }}{{ $components = append $components (dict "name" "agent" "host" (printf "agent.%s" $base) "selKey" "gateway.networking.k8s.io/gateway-name" "appName" "krateo-agent-gateway" "port" 8080 "target" 8080) }}{{ end }}
-{{- if $.Values.childKrateo.ssoFederation.enabled }}{{ $components = concat $components $sso }}{{ end }}
+{{- /* OpenStack sign-in through the platform's Keycloak (childKrateo.openstackSso): only Keystone and Horizon are routed. The child runs no
+       Keycloak, SSO bridge or Skyline for it, whatever ssoFederation.enabled says. */}}
+{{- if include "selfservice-krateo.openstackSso" $ }}{{ $components = concat $components (list (index $sso 1) (index $sso 2)) }}
+{{- else if $.Values.childKrateo.ssoFederation.enabled }}{{ $components = concat $components $sso }}{{ end }}
 {{- range $c := $components }}
 ---
 apiVersion: v1
@@ -163,6 +167,10 @@ metadata:
     krateo.io/portal-route: "true"
   annotations:
     krateo.io/plan: {{ include "selfservice-krateo.plan" $ | quote }}
+    krateo.io/assistant: {{ ternary "On" "Off" (($.Values.childKrateo.agents | default dict).enabled | default false) | quote }}
+{{- with ($.Values.childKrateo.agents | default dict)._offReason }}
+    krateo.io/assistant-reason: {{ . | quote }}
+{{- end }}
 {{- with include "selfservice-krateo.trialExpires" $ }}
     krateo.io/trial-expires-at: {{ . | quote }}
 {{- end }}

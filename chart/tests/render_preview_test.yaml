@@ -8,7 +8,7 @@ release:
   name: contents
   namespace: default
 tests:
-  - it: the image render (render-values.yaml, no profile in the cluster) renders, and lists the settle and Keystone images
+  - it: the image render (render-values.yaml, no profile in the cluster) renders, and lists the settle image (the Keystone image is the federation chart's, none is passed)
     profile: absent
     values:
       - ../render-values.yaml
@@ -18,9 +18,9 @@ tests:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.manifests
           pattern: 'image: "[^"]*/k8s:[0-9]'
-      - matchRegex:
+      - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values
-          pattern: 'keystoneImage: [^ ]*/keystone-oidc:[0-9]'
+          pattern: 'keystoneImage'
 
   - it: negative control, the same values without renderPreview and no profile fail as a real install does
     profile: absent

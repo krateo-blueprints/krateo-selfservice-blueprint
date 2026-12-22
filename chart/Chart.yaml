@@ -51,8 +51,3 @@ annotations:
   # The file (relative to the package root) core-provider renders the chart with as user values, to record its images.
   # instanceName has no default, so a render with the defaults alone fails.
   krateo.io/render-values: render-values.yaml
-  # The image the chart passes to the SSO federation chart as `keystoneImage:` (a key the release image gate's plain `image:` scan does not
-  # read), declared so the gate verifies it exists and is in the render. It is the ChildPlatformProfile's
-  # childKrateo.ssoFederation.keystoneImage (child-platform-profile/values.yaml); hack/check-declared-images.sh keeps the two equal.
-  krateo.io/images: |-
-    ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy
