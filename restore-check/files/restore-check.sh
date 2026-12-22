@@ -14,8 +14,8 @@
 # cleanup outcome, what the sweeper deleted) goes to STDERR as free text for people.
 #
 # Rules this script keeps (the chart's tests assert them):
-#   * Two kubectl call sites: `k`, which pins the namespace to the scratch namespace, and `kr`, which can only `get` the source Cluster
-#     (its image), in the SOURCE namespace. No other kubectl line exists here.
+#   * Three kubectl call sites: `k`, which pins the namespace to the scratch namespace, `kr`, which can only `get` the source Cluster
+#     (its image), in the SOURCE namespace, and `ksc`, which can only `get` one named ConfigMap (the audit verifier's scripts). No other kubectl line.
 #   * It creates and deletes only objects whose name starts `rc-` and that carry the run label.
 #   * The scratch Cluster it applies has no `plugins` and no `backup` stanza (it would write into the live serverName's path).
 #   * It reads no Secret and prints no credential. The live comparison's password travels on stdin, never in an argument.
@@ -23,8 +23,10 @@
 # A new backup set is a function run_set_<name> below plus its templates and values in the chart: it sets RTO and RPO (seconds),
 # returns 0 when its copy checked out, and otherwise calls fail_set <reason> and returns 1. Cleanup is common (cleanup_run).
 set -uo pipefail
+SEAL_NS=""; SEAL_CM=""
 SRC_NS=$(jq -r '.sets.keycloak.source.namespace // empty' "${CONFIG:?CONFIG is required}")
-kr() { kubectl -n "$SRC_NS" get "$@"; }   # READ-ONLY, in the source namespace: the only call that leaves the scratch namespace
+kr() { kubectl -n "$SRC_NS" get "$@"; }   # READ-ONLY, in the source namespace: a call that leaves the scratch namespace
+ksc() { kubectl -n "$SEAL_NS" get configmap "$SEAL_CM" -o json; }   # READ-ONLY, ONE ConfigMap (krateo-audit-worm's scripts), only when a set has sealChain
 
 CONFIG=${CONFIG:?CONFIG is required}
 TEMPLATES=${TEMPLATES:-/config}
@@ -484,29 +486,51 @@ ch_newest_backup() {
   return 0
 }
 
-# ch_seal_chain <set> <cfg>: the tamper-evidence chain of the RESTORED seal and WORM tables, the way krateo-audit-worm's verifier recomputes it
-# (files/seal-chain.sql and files/seal-rowhash.sql, vendored; hack/check-seal-chain-vendored.py keeps them equal to the source). Sets SEALS.
-# 0 = verified; 1 = failed (fail_set already printed). No seal at all is verify_failed (an empty chain verifies "ok" in the source's own
-# verifier, which is right for a fresh install and wrong for a backup that is supposed to hold history); any problem is chain_broken.
+# ch_seal_chain <set> <cfg>: the tamper-evidence chain of the RESTORED audit tables, checked with krateo-audit-worm's own verify.sh. Its scripts
+# (verify.sh, lib.sh, verify-chain.sql) are read at run time from the ConfigMap that chart made (`ksc`: get of that one ConfigMap), written into the
+# throwaway pod, run there against the restored server, and the one JSON line verify.sh prints goes to a FILE in the pod, never to this
+# script's output: the platform's log collectors would read it as a live "audit trail unprotected" incident. Only PASS or FAIL is printed.
+# PASS needs all of: problem_seal_count = 0, problem_seals empty, checked_seals > 0 and equal to the rows of the seal table, status one of
+# ok, unprotected (normal on restored data: the copying view is not part of a backup), stale, unsealed. "tampered" and anything else fail.
+# Sets SEALS. 0 = verified; 1 = failed (fail_set already printed): chain_broken, or verify_failed when the check could not be made.
 ch_seal_chain() {
-  local set=$1 cfg=$2 seal worm out c max head last pc probs mm tail_rows
+  local set=$1 cfg=$2 seal worm db cm f body line st pc ps cs rows
   seal=$(jq -r '.sealChain.sealTable // empty' <<<"$cfg"); worm=$(jq -r '.sealChain.wormTable // empty' <<<"$cfg")
+  SEAL_NS=$(jq -r '.sealChain.scripts.namespace // empty' <<<"$cfg"); SEAL_CM=$(jq -r '.sealChain.scripts.configMap // empty' <<<"$cfg")
   [[ "$seal" =~ ^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$ && "$worm" =~ ^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$ ]] \
     || { fail_set "$set" verify_failed "sealChain names no usable seal and WORM table"; return 1; }
-  [ -r "$TEMPLATES/seal-chain.sql" ] && [ -r "$TEMPLATES/seal-rowhash.sql" ] || { fail_set "$set" verify_failed "the chain SQL files are not in $TEMPLATES"; return 1; }
-  out=$(sed -e "s/__SEAL__/$seal/g" -e "s/__WORM__/$worm/g" "$TEMPLATES/seal-chain.sql" | ch_sql 300 2>"${TMPDIR:-/tmp}/ch-err") \
-    || { fail_set "$set" verify_failed "the chain query failed: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
-  IFS='|' read -r c max head last pc probs <<<"$(tail -n 1 <<<"$out")"
-  [[ "$c" =~ ^[0-9]+$ && "$pc" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "the chain answer is unreadable: $(head -c 200 <<<"$out" | tr -d '\n')"; return 1; }
-  if [ "$c" = 0 ]; then fail_set "$set" verify_failed "the restored seal table $seal holds no seal: there is no chain to verify"; return 1; fi
-  mm=$(sed -e "s/__SEAL__/$seal/g" -e "s/__WORM__/$worm/g" "$TEMPLATES/seal-rowhash.sql" | ch_sql 300 2>"${TMPDIR:-/tmp}/ch-err" | tail -n 1) \
-    || { fail_set "$set" verify_failed "the row-hash query failed: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
-  [[ "$mm" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "the row-hash answer is unreadable"; return 1; }
-  tail_rows=$(printf "SELECT count() FROM %s WHERE ingested_at > toDateTime64('%s', 9);\n" "$worm" "$last" | ch_sql 60 2>/dev/null) || tail_rows="?"
-  SEALS=$c
-  log "restore-check: $set chain seals=$c head_seq=$max head_hash=$head last_window_end=$last problems=$pc mismatched_rows=$mm rows_after_last_seal=$tail_rows"
-  if [ "$pc" != 0 ]; then fail_set "$set" chain_broken "$pc seal problem(s): $(head -c 400 <<<"$probs")"; return 1; fi
-  if [ "$mm" != 0 ]; then fail_set "$set" chain_broken "$mm row(s) of $worm no longer hash to their row_hash"; return 1; fi
+  [[ "$SEAL_NS" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ && "$SEAL_CM" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]] \
+    || { fail_set "$set" verify_failed "sealChain.scripts names no usable ConfigMap"; return 1; }
+  db=${seal%%.*}
+  cm=$(ksc 2>"${TMPDIR:-/tmp}/ch-err") || { fail_set "$set" verify_failed "the scripts ConfigMap $SEAL_NS/$SEAL_CM could not be read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+  for f in verify.sh lib.sh verify-chain.sql; do
+    body=$(jq -r --arg f "$f" '.data[$f] // empty' <<<"$cm")
+    [ -n "$body" ] || { fail_set "$set" verify_failed "the scripts ConfigMap has no $f"; return 1; }
+    printf '%s\n' "$body" | k exec -i "$CH_POD" -c clickhouse -- sh -c 'cat > "/scripts/$1"' _ "$f" 2>"${TMPDIR:-/tmp}/ch-err" \
+      || { fail_set "$set" verify_failed "could not place $f in the pod: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+  done
+  # The JSON line and the script's own diagnostics stay in files of the pod; this call prints nothing.
+  k exec -i "$CH_POD" -c clickhouse -- env -u S3_AK -u S3_SK CH_HOST=127.0.0.1 CH_PORT=9000 CH_USER=default CH_PASSWORD= "CH_DB=$db" \
+    timeout -k 5 300 sh -c 'sh /scripts/verify.sh >/tmp/verify.out 2>/tmp/verify.err; echo $? >/tmp/verify.rc' >/dev/null 2>"${TMPDIR:-/tmp}/ch-err" \
+    || { fail_set "$set" verify_failed "the verification script did not run to its end: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+  line=$(k exec "$CH_POD" -c clickhouse -- cat /tmp/verify.out 2>/dev/null | tail -n 1)
+  # Read as data only: one jq, closed values out. The line itself is never echoed.
+  IFS=$'\t' read -r st pc ps cs <<<"$(jq -r '[(.attributes["krateo.audit.status"] // ""), (.attributes["krateo.audit.problem_seal_count"] // ""), (.attributes["krateo.audit.problem_seals"] // ""), (.attributes["krateo.audit.checked_seals"] // "")] | @tsv' <<<"$line" 2>/dev/null)"
+  if ! [[ "$pc" =~ ^[0-9]+$ && "$cs" =~ ^[0-9]+$ && "$st" =~ ^[a-z]+$ ]]; then
+    fail_set "$set" verify_failed "the verification script gave no readable result (status '${st:-none}'; its stderr: $(k exec "$CH_POD" -c clickhouse -- head -c 300 /tmp/verify.err 2>/dev/null | tr -d '\n'))"; return 1
+  fi
+  rows=$(printf 'SELECT count() FROM %s;\n' "$seal" | ch_sql 60 2>/dev/null) || rows=""
+  [[ "$rows" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "the seals of $seal could not be counted"; return 1; }
+  if [ "$rows" = 0 ] || [ "$cs" = 0 ]; then fail_set "$set" verify_failed "the restored $seal holds no seal: there is no chain to verify"; return 1; fi
+  SEALS=$cs
+  log "restore-check: $set chain verdict pending: status=$st checked_seals=$cs seal_rows=$rows problem_seals=$pc"
+  if [ "$cs" != "$rows" ]; then fail_set "$set" chain_broken "verify checked $cs seals but the restored table holds $rows"; return 1; fi
+  if [ "$pc" != 0 ] || [ -n "$ps" ]; then fail_set "$set" chain_broken "$pc seal problem(s): $(head -c 300 <<<"$ps")"; return 1; fi
+  case "$st" in
+    ok|unprotected|stale|unsealed) ;;
+    *) fail_set "$set" chain_broken "the audit verifier says: $st"; return 1 ;;
+  esac
+  log "restore-check: $set seal chain PASS ($cs seals)"
   return 0
 }
 

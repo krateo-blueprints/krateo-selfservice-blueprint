@@ -22,7 +22,7 @@ sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 render() { # <dir> [helm args]: the ConfigMap's files into <dir>
   helm template rc "$work/chart" --namespace restore-check-system -f "$work/chart/ci/render-values.yaml" -f "$work/chart/ci/render-values-clickhouse.yaml" "${@:2}" > "$work/rendered.yaml"
   mkdir -p "$1"
-  for key in restore-check.sh config.json audit-pod.json billing-pod.json seal-chain.sql seal-rowhash.sql; do
+  for key in restore-check.sh config.json audit-pod.json billing-pod.json ; do
     yq "select(.kind == \"ConfigMap\" and .metadata.name == \"restore-check\") | .data[\"$key\"]" "$work/rendered.yaml" > "$1/$key"
   done
 }
@@ -34,6 +34,11 @@ mkdir -p "$work/bin"
 cat > "$work/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE/calls"
+if [ "$*" = "-n krateo-system get configmap krateo-audit-worm-scripts -o json" ]; then
+  [ -z "${NO_SCRIPTS:-}" ] || { echo "Error from server (Forbidden)" >&2; exit 1; }
+  jq -n '{data: {"verify.sh": "echo verify", "lib.sh": "echo lib", "verify-chain.sql": "select 1"}} | if env.NO_VERIFY_SQL == "1" then del(.data["verify-chain.sql"]) else . end'
+  exit 0
+fi
 [ "$1" = "-n" ] || echo "no -n: $*" >> "$FAKE/violations"
 [ "$2" = restore-check-scratch ] || echo "namespace $2: $*" >> "$FAKE/violations"
 shift 2
@@ -48,6 +53,12 @@ case "$cmd" in
        esac ;;
   exec)
     execargs=("$@")
+    case "$*" in
+      *'cat > "/scripts/$1"'*) cat >/dev/null; printf '%s\n' "${execargs[$((${#execargs[@]}-1))]}" >> "$FAKE/placed"; exit 0 ;;
+      *"/scripts/verify.sh"*) echo "ran: $*" >> "$FAKE/verify-ran"; [ -z "${VERIFY_HANG:-}" ] || exit 124; exit 0 ;;
+      *"cat /tmp/verify.out"*) if [ -n "${VERIFY_LINE:-}" ]; then printf '%s\n' "$VERIFY_LINE"; else echo '{"attributes":{"krateo.audit.status":"unprotected","krateo.audit.checked_seals":"100","krateo.audit.problem_seals":"","krateo.audit.problem_seal_count":"0"}}'; fi; exit 0 ;;
+      *"/tmp/verify.err"*) echo "verify.sh: boom" ; exit 0 ;;
+    esac
     sql=$(cat)
     echo "$sql" >> "$FAKE/sql"
     # which way the pod is called: with the key replacement and --multiquery (ours only), or as one plain statement (text from the bucket)
@@ -72,8 +83,6 @@ case "$cmd" in
         printf '%s\n' "$DEF" ;;
       *"SYSTEM STOP MERGES"*) [ -z "${RESTORE_HANG:-}" ] || exit 124 ;;
       *"FINAL"*) echo "${FINAL_COUNT:-100}" ;;
-      *"krateo-audit-genesis"*) echo "${CHAIN_LINE:-3|3|aaaa|2026-12-18 02:00:00.000000000|0|}" ;;
-      *"countIf(row_hash"*) echo "${ROWHASH_MISMATCH:-0}" ;;
       *"min(event_time)"*) echo "${OLDEST_EPOCH:-1797555600}" ;;
       *"toUnixTimestamp"*) echo "${NEWEST_EPOCH:-1797559200}" ;;
       *"SELECT count()"*) echo "${COUNT:-100}" ;;
@@ -205,27 +214,51 @@ run audit OLDEST_EPOCH=1797600000
 check "an oldest record later than the newest is verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
 run audit NEWEST_EPOCH=1797560000
 check "a newest record later than the end of the backup that holds it is verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
-render "$work/cfgc" --set sets.audit.sealChain.enabled=true --set sets.audit.sealChain.sealTable=exampledb.seal --set sets.audit.sealChain.wormTable=exampledb.worm \
-  --set 'sets.audit.tables={exampledb.events,exampledb.seal,exampledb.worm}'
-META3=$(jq -nc --argjson e "$ENTRY_PLAIN" '{path: "bkt/pre/audit/c1/b2/metadata.json", line: ({set:"audit",chain:"c1",id:"b2",kind:"full",base:"c1",end_time:"2026-12-18T02:00:30Z",clickhouse_version:"26.1.2.3",tables:{"exampledb.events":$e,"exampledb.seal":$e,"exampledb.worm":$e}} | tojson)}')
+render "$work/cfgc" --set sets.audit.sealChain.enabled=true --set sets.audit.sealChain.sealTable=default.krateo_audit_seal --set sets.audit.sealChain.wormTable=default.krateo_audit_worm \
+  --set 'sets.audit.tables={exampledb.events,default.krateo_audit_seal,default.krateo_audit_worm}'
+META3=$(jq -nc --argjson e "$ENTRY_PLAIN" '{path: "bkt/pre/audit/c1/b2/metadata.json", line: ({set:"audit",chain:"c1",id:"b2",kind:"full",base:"c1",end_time:"2026-12-18T02:00:30Z",clickhouse_version:"26.1.2.3",tables:{"exampledb.events":$e,"default.krateo_audit_seal":$e,"default.krateo_audit_worm":$e}} | tojson)}')
+vline() { jq -nc --arg st "$1" --arg c "$2" --arg pc "$3" --arg ps "$4" '{attributes:{"krateo.audit.status":$st,"krateo.audit.checked_seals":$c,"krateo.audit.problem_seals":$ps,"krateo.audit.problem_seal_count":$pc}}'; }
+SECRETLINE='krateo.audit.status'
 CFGDIR=cfgc run audit META_LINE="$META3"
-check "a set with a seal chain: ok, and the line says how many seals were verified" "$(J '.result + "/" + (.chain_seals|tostring)')" "ok/3"
-contains "the chain SQL has the restored tables' names, not the placeholders" "$(sqlall)" "FROM exampledb.seal"
-lacks "no placeholder is left in what is sent" "$(sqlall)" "__SEAL__"
-contains "the rows are checked against their own row_hash" "$(sqlall)" "countIf(row_hash !="
-contains "the log says what the chain held" "$(cat "$work/stderr")" "chain seals=3 head_seq=3"
-CFGDIR=cfgc run audit META_LINE="$META3" CHAIN_LINE='3|3|aaaa|2026-12-18 02:00:00.000000000|1|2:segment'
-check "PLANTED: a seal whose segment does not match is chain_broken" "$(J '.result + "/" + .reason')" "failed/chain_broken"
-contains "and the stderr names the problem" "$(cat "$work/stderr")" "2:segment"
-CFGDIR=cfgc run audit META_LINE="$META3" ROWHASH_MISMATCH=2
-check "PLANTED: rows edited after they were hashed are chain_broken" "$(J '.result + "/" + .reason')" "failed/chain_broken"
-CFGDIR=cfgc run audit META_LINE="$META3" CHAIN_LINE='0|0||1970-01-01 00:00:00.000000000|0|'
-check "a restored chain with no seal at all is verify_failed, never a pass" "$(J '.result + "/" + .reason')" "failed/verify_failed"
-CFGDIR=cfgc run audit META_LINE="$META3" CHAIN_LINE='garbage'
-check "an unreadable chain answer is verify_failed" "$(J '.reason')" verify_failed
+check "a set with a seal chain: ok, and the line says how many seals were verified" "$(J '.result + "/" + (.chain_seals|tostring)')" "ok/100"
+check "the three scripts of the ConfigMap were placed in the pod" "$(sort "$work/placed" | tr '\n' ' ')" "lib.sh verify-chain.sql verify.sh "
+contains "verify.sh ran in the pod with the restored server's own address and database" "$(cat "$work/verify-ran")" "CH_DB=default"
+contains "without the storage key in its environment" "$(cat "$work/verify-ran")" "-u S3_AK -u S3_SK"
+lacks "the verifier's JSON line is nowhere in the output" "$(cat "$work/out")" "$SECRETLINE"
+lacks "nor in the log" "$(cat "$work/stderr")" "$SECRETLINE"
+contains "the log says PASS" "$(cat "$work/stderr")" "seal chain PASS"
+contains "the ConfigMap was read with get, in its namespace" "$(cat "$work/calls")" "-n krateo-system get configmap krateo-audit-worm-scripts -o json"
+for okst in ok stale unsealed unprotected; do
+  CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline $okst 100 0 '')"
+  check "status $okst passes" "$(J .result)" ok
+done
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline tampered 100 0 '')"
+check "CONTROL 1: a changed row (the verifier says tampered, no seal problem) is chain_broken" "$(J '.result + "/" + .reason')" "failed/chain_broken"
+lacks "and the line is not in the output" "$(cat "$work/stderr")$(cat "$work/out")" "$SECRETLINE"
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline tampered 100 2 '2:segment 3:linkage')"
+check "CONTROL 2: a deleted seal in the middle (problem seals) is chain_broken" "$(J '.result + "/" + .reason')" "failed/chain_broken"
+contains "and the seals and rules are named for people" "$(cat "$work/stderr")" "2:segment 3:linkage"
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline ok 100 1 '2:segment')"
+check "a problem seal under a status of ok is still chain_broken" "$(J '.reason')" chain_broken
+CFGDIR=cfgc run audit META_LINE="$META3" COUNT=100 VERIFY_LINE="$(vline ok 99 0 '')"
+check "fewer checked seals than the table holds is chain_broken" "$(J '.reason')" chain_broken
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline ok 0 0 '')"
+check "no seal checked is verify_failed, never a pass" "$(J '.reason')" verify_failed
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE="$(vline mystery 100 0 '')"
+check "a status the contract does not list is chain_broken" "$(J '.reason')" chain_broken
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_LINE='garbage'
+check "an unreadable answer is verify_failed" "$(J '.reason')" verify_failed
+CFGDIR=cfgc run audit META_LINE="$META3" NO_SCRIPTS=1
+check "scripts that cannot be read are verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
+CFGDIR=cfgc run audit META_LINE="$META3" NO_VERIFY_SQL=1
+check "a ConfigMap without one of the three scripts is verify_failed" "$(J '.reason')" verify_failed
+CFGDIR=cfgc run audit META_LINE="$META3" VERIFY_HANG=1
+check "a verifier that hangs is verify_failed" "$(J '.reason')" verify_failed
+CFGDIR=cfgc run audit META_LINE="$META3" COUNT=99
+check "a wrong expected count per table still fails first: count_mismatch" "$(J '.reason')" count_mismatch
 check "the pod is deleted after a chain failure too" "$(grep -c 'delete pods' "$work/calls")" 1
 run audit
-check "without sealChain the chain SQL is never sent" "$(grep -c 'krateo-audit-genesis' "$work/sql")" 0
+check "without sealChain the ConfigMap is never read" "$(grep -c 'krateo-system' "$work/calls")" 0
 
 # age, version
 run audit FAKE_NOW=$((NOW + 100000))

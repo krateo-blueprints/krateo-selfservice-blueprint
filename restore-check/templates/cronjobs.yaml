@@ -5,7 +5,7 @@ concurrencyPolicy Forbid, so a slow run is never overlapped by the next one, and
 run's copy is still in the scratch namespace.
 */}}
 {{- $sets := include "restore-check.sets" . | fromJsonArray }}
-{{- $sum := printf "%s%s%s%s" (.Files.Get "files/restore-check.sh") (.Files.Get "files/seal-chain.sql") (.Files.Get "files/seal-rowhash.sql") (include "restore-check.configsum" . ) | sha256sum }}
+{{- $sum := printf "%s%s" (.Files.Get "files/restore-check.sh") (include "restore-check.configsum" . ) | sha256sum }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:

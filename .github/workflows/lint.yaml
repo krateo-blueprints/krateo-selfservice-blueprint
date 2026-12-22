@@ -463,10 +463,6 @@ jobs:
       # throwaway pod: the passing line, each count rule, the age limit, a newer backup, no complete backup, each limit, and the pod's removal.
       - name: restore-check ClickHouse script tests
         run: bash restore-check/tests/script-clickhouse.sh
-      # Authoritative. restore-check's seal-chain SQL and row-hash expression are copies of krateo-audit-worm's own; they must equal the
-      # source at the commit named in restore-check/files/VENDORED (fetched from GitHub).
-      - name: restore-check vendored seal-chain SQL equals its source
-        run: python3 -I restore-check/hack/check-seal-chain-vendored.py
       - name: restore-check denied_by (the kind test's refusal check) against real mc answers
         run: bash restore-check/tests/denied-by.sh
       # Authoritative. child-platform-status' two jq filters, rendered, against fixture composition lists: the installer's

@@ -107,15 +107,18 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    of that comparison and never zero, the note is logged, and the line says `"comparison": "not_compared"`. No plain count at all is
    `verify_failed`. Otherwise the line says `exact` or `range` (a table written during the backup). A mismatch is `count_mismatch`. The
    closed-day count that very large tables may later carry is not read yet.
-5b. **The seal chain, when the set has one** (`sealChain.enabled`, with `sealTable` and `wormTable`, both among `tables`; for the audit set that holds
-   krateo-audit-worm's two tables). The chain is recomputed on the RESTORED tables with the same rules as that chart's own verifier: seals in sequence,
-   windows that follow each other from the epoch, every seal's segment hash recomputed from the rows of its window, its chained hash, and its link to the
-   previous seal; and every row of the WORM table is hashed again and compared with its stored `row_hash` (the segment check only re-hashes the stored
-   hashes, so an edited row would pass it). A problem in either is `chain_broken`; a restore with no seal at all is `verify_failed` (an empty chain is "ok"
-   for a fresh install and wrong for a backup that is meant to hold history). stderr names the seals and rules that failed
-   (`2:segment`), and the line carries `chain_seals`. The SQL is vendored (`files/seal-chain.sql`, `files/seal-rowhash.sql`, with their source
-   commit and checksums in `files/VENDORED`); CI fetches the source and fails if a copy has drifted. A backup is not one instant: list the seal table
-   BEFORE the WORM table in the backup set, so a seal never covers rows the backup's WORM copy lacks.
+5b. **The seal chain, when the set has one** (`sealChain.enabled`; for the audit set that holds krateo-audit-worm's two tables, both among `tables`).
+   The check is that chart's OWN verifier, not a copy of it: the run reads its three scripts (`verify.sh`, `lib.sh`, `verify-chain.sql`) from the ConfigMap
+   that chart made (`sealChain.scripts.namespace` / `.configMap`, default `krateo-system` / `krateo-audit-worm-scripts`) at run time, so they are always
+   the version the platform runs. The run's ServiceAccount gets one Role there: `get` on that ONE ConfigMap by name. The scripts are placed in the
+   throwaway pod (a `/scripts` emptyDir) and `verify.sh` runs there against the restored server. **Its JSON line is kept in a file in the pod and never
+   printed**: the platform's log collectors would read it as a live "audit trail unprotected" incident. Only the verdict is logged. PASS needs all of:
+   no problem seal, `checked_seals` above 0 and equal to the rows of the restored seal table, and a status of `ok`, `unprotected` (normal on restored
+   data: the copying view is not part of a backup), `stale` or `unsealed`. `tampered` (a changed row, a problem seal) is `chain_broken`; a restore with
+   no seal at all is `verify_failed`; a ConfigMap or script that cannot be read or run is `verify_failed`. stderr names the seals and rules that failed
+   (`2:segment`), and the line carries `chain_seals`. The table names inside those scripts are the audit-worm chart's values; give `sealTable` and `wormTable`
+   the same names, in the database its scripts use (`default` on the platform). A backup is not one instant: list the seal table BEFORE the WORM
+   table in the backup set, so a seal never covers rows the backup's WORM copy lacks.
 6. Two queries: `max(newest.column)` and `min(newest.column)` of `newest.table`. An empty or epoch value is `verify_failed`; so is an oldest value later
    than the newest, or a newest value later than the end of the backup that holds it (five minutes of slack). They are printed as `newest` and `oldest`.
 7. The age of the backup (`now - end_time`) against `rpoTargetSeconds.<set>`: over it is `rpo_exceeded`.
@@ -142,8 +145,9 @@ namespace) or `externalSecret` (`storeRef {name, kind}`, `accessKeyId` and `secr
 two properties of one store entry work.
 
 **Sizes and the namespace.** The pod requests 500m CPU and 2Gi, limits 4Gi, with a data `emptyDir` limit of 20Gi (`clickhouse.resources`,
-`clickhouse.storage.sizeLimit`). The chart renders no ResourceQuota, LimitRange or NetworkPolicy in the scratch namespace: if the platform
-adds any, it must allow that pod and its egress to the store. The sets of one run go one after the other.
+`clickhouse.storage.sizeLimit`). The chart renders no ResourceQuota or LimitRange in the scratch namespace. It does render one NetworkPolicy for these pods
+(`networkPolicy`, on by default): no ingress, egress only to DNS and to `networkPolicy.storePorts` (443) on a public address (`allowPrivate: true` for a store
+inside the cluster network); the CNI must enforce it. The sets of one run go one after the other.
 
 Tested: `tests/clickhouse_test.yaml` (renders, refusals), `tests/script-clickhouse.sh` (the script against a fake `kubectl`: the comparison
 rules, the age, the version list and the pod replacement, mixed versions, the Replicated definition, the limits, the cleanup) and
