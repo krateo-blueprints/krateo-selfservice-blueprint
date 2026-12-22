@@ -13,6 +13,8 @@ data:
   controller.sh: |
 {{ .Files.Get "files/controller.sh" | indent 4 }}
   scopes.json: {{ .Values.scopes | toJson | quote }}
+  reads-secrets.jq: |
+{{ .Files.Get "files/reads-secrets.jq" | indent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -27,7 +29,7 @@ spec:
     metadata:
       labels: {app: break-glass-controller}
       annotations:
-        checksum/config: {{ printf "%s%s" (.Files.Get "files/controller.sh") (toJson .Values.scopes) | sha256sum }}
+        checksum/config: {{ printf "%s%s%s" (.Files.Get "files/controller.sh") (.Files.Get "files/reads-secrets.jq") (toJson .Values.scopes) | sha256sum }}
     spec:
       serviceAccountName: break-glass-controller
       securityContext:
@@ -44,6 +46,7 @@ spec:
             - {name: CREDENTIALS_NS, value: {{ .Values.credentialsNamespace | quote }}}
             - {name: GROUP_PREFIX, value: {{ .Values.certGroupPrefix | quote }}}
             - {name: SCOPES_FILE, value: /config/scopes.json}
+            - {name: READS_SECRETS_JQ, value: /config/reads-secrets.jq}
             - {name: REQUEST_TIMEOUT, value: {{ .Values.controller.requestTimeoutSeconds | quote }}}
             - {name: HEARTBEAT_FILE, value: /tmp/heartbeat}
           # The loop touches /tmp/heartbeat on every pass (and between grants); a stalled loop stops touching it and the kubelet restarts the pod.

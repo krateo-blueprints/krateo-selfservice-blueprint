@@ -89,7 +89,7 @@ tests:
     asserts:
       - contains:
           path: rules
-          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [cluster-admin, krateo-break-glass-view], verbs: [bind]}
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [cluster-admin, krateo-break-glass-view], verbs: [bind, get]}
         documentIndex: 2
 
   - it: the controller may list bindings (the orphan sweep) and nothing broader than get, list, create, delete
@@ -112,7 +112,7 @@ tests:
         documentIndex: 4
       - contains:
           path: rules
-          content: {apiGroups: [rbac.authorization.k8s.io], resources: [roles], resourceNames: [ops-admin], verbs: [bind]}
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [roles], resourceNames: [ops-admin], verbs: [bind, get]}
         documentIndex: 4
 
   - it: gives the gateway get on grants and nothing else, bound to the same ServiceAccount as its Secret access

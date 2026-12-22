@@ -30,6 +30,10 @@ kubectl() {
 INTERVAL="${INTERVAL:-15}"
 CRED_NS="${CREDENTIALS_NS:-krateo-pam-credentials}"
 SCOPES_FILE="${SCOPES_FILE:-/config/scopes.json}"
+# The role predicate (files/reads-secrets.jq in the chart, mounted next to this script): the rights of a role that reach Secrets, directly or
+# indirectly. The render guard of the chart (templates/scope-guard.yaml) runs the same table of roles; this is the run-time half, because an
+# aggregated role can change after the render.
+READS_SECRETS_JQ="${READS_SECRETS_JQ:-/config/reads-secrets.jq}"
 G=grants.breakglass.krateo.io
 # Fully qualified resource names: a CRD with a kind, plural, short name or category that shadows a built-in cannot redirect a read, a create or a delete.
 CRB=clusterrolebindings.rbac.authorization.k8s.io
@@ -52,6 +56,8 @@ secs() { # 1h30m -> 5400
   [[ "$1" =~ ^(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?$ ]] || return 1
   echo $(( 10#${BASH_REMATCH[2]:-0} * 3600 + 10#${BASH_REMATCH[4]:-0} * 60 + 10#${BASH_REMATCH[6]:-0} ))
 }
+# scope_declares <scope json>: true when the scope declares readsSecrets (shown in status.scopeReadsSecrets and on the portal page).
+scope_declares() { if [ -z "$1" ]; then echo false; else jq -c '.readsSecrets // false' <<<"$1"; fi; }
 scope_of() { jq -c --arg n "$1" '.[]|select(.name==$n)' "$SCOPES_FILE"; }
 
 # binding_target <scope json>: prints "<kind> <namespace or -> <roleKind> <roleName>"
@@ -72,6 +78,39 @@ kdel() { if [ "$2" = - ]; then kubectl delete "$1" "$3" --ignore-not-found; else
 list_bindings() {
   if [ "$2" = - ]; then kubectl get "$1" -l "$3" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
   else kubectl -n "$2" get "$1" -l "$3" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'; fi
+}
+
+# scope_check <scope json>: 0 when the scope may be bound. A scope that declares readsSecrets: true always may. Otherwise the LIVE role is read
+# on every call (every pass, for an Active grant too) and must hold no right that reaches Secrets. Sets SCOPE_REASON and SCOPE_KIND:
+#   reaches   the role reaches Secrets (the rights are named)       missing   the role does not exist (yet)
+#   error     the role could not be read or judged: no binding is made on an error
+scope_check() {
+  local sc="$1" kind ns rk rn role err risks
+  SCOPE_REASON=""; SCOPE_KIND=""
+  [ "$(jq -r '.readsSecrets // false' <<<"$sc")" = true ] && return 0
+  read -r kind ns rk rn <<<"$(binding_target "$sc")"
+  err=$(mktemp) || { SCOPE_KIND=error; SCOPE_REASON="cannot check the role: mktemp failed"; return 1; }
+  if [ "$rk" = ClusterRole ]; then role=$(kget clusterroles.rbac.authorization.k8s.io - "$rn" 2>"$err"); else role=$(kget roles.rbac.authorization.k8s.io "$ns" "$rn" 2>"$err"); fi
+  # shellcheck disable=SC2181
+  if [ $? -ne 0 ]; then
+    if grep -q NotFound "$err"; then SCOPE_KIND=missing; SCOPE_REASON="the role $rk $rn does not exist"
+    else SCOPE_KIND=error; SCOPE_REASON="cannot read the role $rk $rn: $(head -c 200 "$err" | tr '\n' ' ')"; fi
+    rm -f "$err"; return 1
+  fi
+  rm -f "$err"
+  risks=$(jq -c -f "$READS_SECRETS_JQ" <<<"$role" 2>/dev/null) || { SCOPE_KIND=error; SCOPE_REASON="cannot judge the role $rk $rn"; return 1; }
+  [ "$risks" != "[]" ] || return 0
+  SCOPE_KIND=reaches; SCOPE_REASON="the role $rk $rn reaches Secrets, directly or indirectly: $(jq -r 'join("; ")' <<<"$risks") (set readsSecrets: true on the scope to accept it)"
+  return 1
+}
+
+# binding_role <scope json>: the roleRef name of this grant's live binding, empty when there is none (fails when the read fails).
+bound_role() { # bound_role <grant> <uid> <scope json>
+  local kind ns rk rn err live; read -r kind ns rk rn <<<"$(binding_target "$3")"
+  err=$(mktemp) || return 1
+  if live=$(kget "$kind" "$ns" "pam-$1-$2" 2>"$err"); then rm -f "$err"; jq -r '.roleRef.name // ""' <<<"$live"; return 0; fi
+  if grep -q NotFound "$err"; then rm -f "$err"; echo ""; return 0; fi
+  rm -f "$err"; return 1
 }
 
 # ensure_binding <grant> <uid> <scope json>: exactly the intended binding, named pam-<grant>-<uid>, its only subject the group
@@ -168,16 +207,22 @@ reconcile() {
   local rawexp pexp branch; rawexp=$(jq -r '.status.expiresAt // ""' <<<"$live")
   case "$phase" in Active) ;; *) note "$g" "phase '${phase:-none}'";; esac   # a state change is logged; Active has its own lines
   case "$phase" in
-    "") patch_status "$g" "$rv" '{"phase":"Requested"}' && log "grant $g: Requested" ;;
+    "") patch_status "$g" "$rv" "$(jq -nc --argjson rs "$(scope_declares "$sc")" '{phase:"Requested",scopeReadsSecrets:$rs}')" && log "grant $g: Requested" ;;
     Approved)
       [ -n "$sc" ] || { log "ERROR grant $g: scope $scope is not declared"; return 0; }
       dur=$(jq -r '.spec.duration // "1h"' <<<"$live"); d=$(secs "$dur") || { log "ERROR grant $g: bad duration $dur"; return 0; }
       # Active means usable: the binding first, the phase only once it exists. A failed create leaves the grant Approved (the next pass
       # retries); a failed status write leaves the binding, which the next pass finds and keeps (ensure_binding is idempotent), and the
       # expiry is computed here, after the binding, at activation, so retries never extend the maximum duration.
+      if ! scope_check "$sc"; then
+        # No binding is made for a scope that reaches Secrets undeclared, nor on an error: the grant stays Approved with the reason in its status.
+        log "ERROR grant $g: no binding, grant stays Approved: $SCOPE_REASON"; PH_ERR=$((PH_ERR+1))
+        [ "$(jq -r '.status.reason // ""' <<<"$live")" = "$SCOPE_REASON" ] || patch_status "$g" "$rv" "$(jq -nc --arg r "$SCOPE_REASON" '{reason:$r}')"
+        return 0
+      fi
       ensure_binding "$g" "$uid" "$sc" || { log "ERROR grant $g: binding not created, grant stays Approved, retrying next pass"; PH_ERR=$((PH_ERR+1)); return 0; }
       t=$(now); exp=$(( t + d ))
-      patch_status "$g" "$rv" "$(jq -nc --arg a "$(iso "$t")" --arg e "$(iso "$exp")" '{phase:"Active",approvedAt:$a,expiresAt:$e}')" \
+      patch_status "$g" "$rv" "$(jq -nc --arg a "$(iso "$t")" --arg e "$(iso "$exp")" --argjson rs "$(scope_declares "$sc")" '{phase:"Active",approvedAt:$a,expiresAt:$e,reason:"",scopeReadsSecrets:$rs}')" \
         && log "grant $g: Active until $(iso "$exp") (approved by $(jq -r '.status.approvedBy' <<<"$live"))" ;;
     Active)
       exp=$(toepoch "$rawexp"); pexp="${exp:-unparsed}"
@@ -191,6 +236,19 @@ reconcile() {
         decide "$g" "Active|$rawexp|$pexp|$branch" "phase=Active expiresAt='$rawexp' exp=$pexp now=$(now) branch=$branch scope=$scope"
         PH_ACTIVE=$((PH_ACTIVE+1))
         if [ -z "$sc" ]; then log "ERROR grant $g: scope $scope is not declared, no binding can be made"; PH_ERR=$((PH_ERR+1))
+        elif ! scope_check "$sc"; then
+          # EVERY pass: a role can widen after the grant was made (an aggregated role gains a rule). Reaching Secrets undeclared, or a role that is gone,
+          # ends the grant at once (bindings and credential removed, phase Expired, the reason in status.reason). An ERROR in the check makes no new
+          # binding and leaves the existing one: a failed read is not a finding, and the grant ends by itself at expiresAt.
+          if [ "$SCOPE_KIND" = error ]; then log "ERROR grant $g: $SCOPE_REASON; no binding made this pass"; PH_ERR=$((PH_ERR+1))
+          elif teardown "$g" "$sc"; then
+            patch_status "$g" "$rv" "$(jq -nc --arg r "ScopeReadsSecrets: $SCOPE_REASON" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, bindings and Secret removed: $SCOPE_REASON"
+          else log "ERROR grant $g: teardown failed, rc=$?, grant left Active: $SCOPE_REASON"; PH_ERR=$((PH_ERR+1)); fi
+        elif { cur=$(bound_role "$g" "$uid" "$sc") || { log "ERROR grant $g: cannot read its binding"; PH_ERR=$((PH_ERR+1)); false; }; } && [ -n "$cur" ] && [ "$cur" != "$(jq -r '.clusterRole // .role.name' <<<"$sc")" ]; then
+          # The scope was re-declared with another role after this grant was bound: it is not moved to the new role, it ends (a new grant is filed).
+          if teardown "$g" "$sc"; then
+            patch_status "$g" "$rv" "$(jq -nc --arg r "ScopeChanged: the scope $scope now binds $(jq -r '.clusterRole // .role.name' <<<"$sc"), this grant was bound to $cur; file a new grant" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, the scope $scope changed its role ($cur -> $(jq -r '.clusterRole // .role.name' <<<"$sc"))"
+          else log "ERROR grant $g: teardown failed, rc=$?, grant left Active"; PH_ERR=$((PH_ERR+1)); fi
         elif ensure_binding "$g" "$uid" "$sc"; then PH_BOUND=$((PH_BOUND+1))
         else PH_ERR=$((PH_ERR+1)); fi
       fi ;;

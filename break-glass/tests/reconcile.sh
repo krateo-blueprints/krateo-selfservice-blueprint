@@ -4,7 +4,8 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-echo '[{"name":"view","clusterRole":"view"}]' > "$T/scopes.json"
+echo '[{"name":"view","clusterRole":"krateo-break-glass-view"},{"name":"cluster-admin","clusterRole":"cluster-admin","readsSecrets":true}]' > "$T/scopes.json"
+export READS_SECRETS_JQ="$HERE/files/reads-secrets.jq"
 export CONTROLLER_LIB=1 GROUP_PREFIX=krateo:pam: SCOPES_FILE="$T/scopes.json" HEARTBEAT_FILE="$T/hb" CREDENTIALS_NS=creds
 # shellcheck disable=SC1091
 source "$HERE/files/controller.sh"
@@ -15,6 +16,8 @@ kubectl() { # canned: the grant, no bindings, an absent Secret; every write is r
     "get $G "*" -o json") cat "$T/live.json";;
     *"get $CRB -l "*" -o json") if [ -f "$T/items.json" ]; then cat "$T/items.json"; else echo '{"items":[]}'; fi;;
     *"get $CRB -l "*) [ ! -f "$T/names" ] || cat "$T/names";;
+    *"get clusterroles.rbac.authorization.k8s.io "*) [ "${ROLE_RC:-0}" = 0 ] || { echo "${ROLE_ERR:-Error from server (Forbidden): clusterroles is forbidden}" >&2; return "$ROLE_RC"; }
+      if [ -f "$T/role.json" ]; then cat "$T/role.json"; else echo '{"rules":[{"apiGroups":[""],"resources":["pods"],"verbs":["get","list","watch"]}]}'; fi;;
     *"get $CRB pam-"*) if [ -f "$T/binding.json" ]; then cat "$T/binding.json"; else echo 'Error from server (NotFound): not found' >&2; return 1; fi;;
     *"delete secrets"*) ;;
     "create -f -") cat > "$T/created.json"; [ "${CREATE_RC:-0}" = 0 ] || { echo "denied by policy" >&2; return "$CREATE_RC"; }
@@ -93,7 +96,7 @@ cl=$(grep -n 'create -f -' "$CALLS" | head -1 | cut -d: -f1); pl=$(grep -n 'phas
 N=$((N+1)); if [ -n "$cl" ] && [ -n "$pl" ] && [ "$cl" -lt "$pl" ]; then echo "PASS  approved: the binding is created BEFORE the phase is written Active"; else FAILS=$((FAILS+1)); echo "FAIL  approved: create at line '$cl', Active patch at line '$pl'"; fi
 check "approved: the binding keeps its name" "pam-g-u1" "$T/created.json"
 check "approved: the binding keeps its group" "krateo:pam:g:u1" "$T/created.json"
-check "approved: the binding keeps its role" '"name": "view"' "$T/created.json"
+check "approved: the binding keeps its role" '"name": "krateo-break-glass-view"' "$T/created.json"
 
 # the binding cannot be created: the grant stays Approved, nothing is written, the error is logged
 rm -f "$T/binding.json"; live Approved -; CREATE_RC=1 run; unset CREATE_RC
@@ -130,5 +133,62 @@ jq -n '{items:[{metadata:{name:"pam-g-u1",labels:{"breakglass.krateo.io/grant":"
 : > "$CALLS"; sweep_orphans "" > "$OUT" 2>&1
 check "a grant deleted while Approved: the orphan sweep deletes its binding" "delete $CRB pam-g-u1" "$CALLS"
 rm -f "$T/items.json"
+
+# ---- the scope check: a role that reaches Secrets is never bound, on every pass, and an error is not a finding
+WIDE='{"rules":[{"apiGroups":["*"],"resources":["*"],"verbs":["get","list","watch"]}]}'
+livescope() { jq -n --arg p "$1" --arg e "$2" --arg sc "$3" '{metadata:{name:"g",uid:"u1",resourceVersion:"7"},spec:{scope:$sc,duration:"5m"},status:({phase:$p}+(if $e=="-" then {} else {expiresAt:$e} end))}' > "$T/live.json"; }
+mkbinding() { jq -n --arg r "$1" '{metadata:{name:"pam-g-u1",labels:{"breakglass.krateo.io/grant":"g","breakglass.krateo.io/grant-uid":"u1"}},roleRef:{apiGroup:"rbac.authorization.k8s.io",kind:"ClusterRole",name:$r},subjects:[{apiGroup:"rbac.authorization.k8s.io",kind:"Group",name:"krateo:pam:g:u1"}]}' > "$T/binding.json"; }
+rm -f "$T/binding.json" "$T/names" "$T/items.json"
+
+echo "$WIDE" > "$T/role.json"; live Approved -; run
+nocheck "approved, the role reaches Secrets: no binding is made" "create -f -" "$CALLS"
+check "approved, the role reaches Secrets: the reason is written to the status" "reaches Secrets, directly or indirectly" "$CALLS"
+check "approved, the role reaches Secrets: the log names it" "reaches Secrets, directly or indirectly: reads Secrets" "$OUT"
+nocheck "approved, the role reaches Secrets: the phase is not written Active" '"phase":"Active"' "$CALLS"
+
+livescope Approved - cluster-admin; run
+check "approved, a scope that declares readsSecrets: the binding is made even though the role is wide" "create -f -" "$CALLS"
+check "approved, a declared scope: status.scopeReadsSecrets is written true" '"scopeReadsSecrets":true' "$CALLS"
+
+rm -f "$T/role.json" "$T/binding.json"; live Approved -; ROLE_RC=1 run; unset ROLE_RC
+nocheck "approved, the role cannot be read (forbidden): no binding" "create -f -" "$CALLS"
+check "approved, the role cannot be read: the error is logged, not taken for a missing role" "cannot read the role ClusterRole krateo-break-glass-view" "$OUT"
+
+live Approved -; ROLE_RC=1 ROLE_ERR='Error from server (NotFound): clusterroles "krateo-break-glass-view" not found' run; unset ROLE_RC ROLE_ERR
+nocheck "approved, the role does not exist yet: no binding" "create -f -" "$CALLS"
+check "approved, the role does not exist yet: says so" "does not exist" "$OUT"
+
+# Active: the role widened after the grant started (an aggregated role gained a rule): the grant ends at once
+echo "$WIDE" > "$T/role.json"; mkbinding krateo-break-glass-view; echo pam-g-u1 > "$T/names"; live Active "$FUT"; KEEP=1 run
+check "active, the role widened: the binding is deleted at once" "delete $CRB pam-g-u1" "$CALLS"
+check "active, the role widened: the grant is ended (Expired) with the reason" '"phase":"Expired"' "$CALLS"
+check "active, the role widened: the reason is in the status" "ScopeReadsSecrets" "$CALLS"
+check "active, the role widened: the Secret of the gateway is removed" "delete secrets" "$CALLS"
+nocheck "active, the role widened: no binding is created or kept by ensure" "create -f -" "$CALLS"
+
+# Active: a failed read of the role is not a finding: no new binding, the existing one stays, an ERROR is logged
+rm -f "$T/role.json"; mkbinding krateo-break-glass-view; live Active "$FUT"; ROLE_RC=1 KEEP=1 run; unset ROLE_RC
+nocheck "active, the role cannot be read: nothing is deleted" "delete " "$CALLS"
+nocheck "active, the role cannot be read: no binding is created" "create -f -" "$CALLS"
+check "active, the role cannot be read: an ERROR is logged" "no binding made this pass" "$OUT"
+
+# Active: the role is gone
+mkbinding krateo-break-glass-view; live Active "$FUT"; ROLE_RC=1 ROLE_ERR='Error from server (NotFound): not found' KEEP=1 run; unset ROLE_RC ROLE_ERR
+check "active, the role is gone: the grant ends at once" '"phase":"Expired"' "$CALLS"
+
+# Active: the scope was re-declared with another role since the grant was bound (the old install bound the cluster's view)
+rm -f "$T/role.json"; mkbinding view; echo pam-g-u1 > "$T/names"; live Active "$FUT"; KEEP=1 run
+check "active, bound to the old role: the binding is deleted, not moved to the new role" "delete $CRB pam-g-u1" "$CALLS"
+check "active, bound to the old role: the grant ends with ScopeChanged" "ScopeChanged" "$CALLS"
+nocheck "active, bound to the old role: no binding to the new role is created" "create -f -" "$CALLS"
+
+# Active, the role is fine and the binding is the declared one: the normal path
+rm -f "$T/role.json" "$T/names"; mkbinding krateo-break-glass-view; live Active "$FUT"; KEEP=1 run
+nocheck "active, the role is fine: nothing is torn down" "delete " "$CALLS"
+check "active, the role is fine: the binding is kept" "binding pam-g-u1 present" "$OUT"
+
+# Requested stamp carries the declaration
+rm -f "$T/binding.json"; live "" -; jq '.status={}' "$T/live.json" > "$T/l2" && mv "$T/l2" "$T/live.json"; run
+check "the Requested stamp carries scopeReadsSecrets" '"scopeReadsSecrets":false' "$CALLS"
 
 echo; echo "$N checks, $FAILS failed"; [ "$FAILS" = 0 ]
