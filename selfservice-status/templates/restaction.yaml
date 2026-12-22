@@ -51,7 +51,7 @@ spec:
       path: '${ "/apis/composition.krateo.io/{{ .Values.vclusterCompositionVersion }}/namespaces/" + (.compositionNamespace // "") + "/vclusters?labelSelector=krateo.io%2Fcomposition-id%3D" + (.compositionId // "") }'
       # name: the release name (as before). createdAt: when the Vcluster CR was created, the "since" of a child that has no pods yet.
       # expected: the platform parts this child is meant to run, from the annotation selfservice.krateo.io/expected-parts the chart
-      # writes on the Vcluster ("-" = none, e.g. no portal feature); null when the annotation is absent (a CR rendered before it existed).
+      # writes on the Vcluster ("-" = none, e.g. no portal feature); null when the annotation is absent (a CR rendered before it existed) or empty (a blanked one): the three defaults, never "none".
       filter: |
         (.vcluster.items // [])
         | map({ n: (.metadata.labels["krateo.io/release-name"] // .metadata.name), v: . })
@@ -59,7 +59,7 @@ spec:
         | { name: ($x.n // ""),
             createdAt: ($x.v.metadata.creationTimestamp // ""),
             expected: (($x.v.metadata.annotations["selfservice.krateo.io/expected-parts"] // null)
-                       | if . == null then null elif . == "-" or . == "" then [] else split(",") end) }
+                       | if . == null or . == "" then null elif . == "-" then [] else split(",") end) }
       continueOnError: true
       errorKey: vclusterError
     - name: childPods
@@ -70,7 +70,8 @@ spec:
         (.childPods.items // [])
         | map(select(.metadata.deletionTimestamp == null and ((.status.phase // "") | . != "Failed" and . != "Succeeded"))) as $live
         | [ ("frontend", "authn", "snowplow") as $n
-            | ($live | map(select(.metadata.labels["app.kubernetes.io/name"] == $n))) as $pods
+            | ($live | map(select(.metadata.labels["app.kubernetes.io/name"] == $n
+                                    and (.metadata.labels["vcluster.loft.sh/namespace"] // "") == "{{ .Values.platformNamespace }}"))) as $pods
             | { name: $n,
                 state: (if ($pods | length) == 0 then "Missing"
                         elif ($pods | all(any(.status.conditions[]?; .type == "Ready" and .status == "True"))) then "Ready"
@@ -104,7 +105,7 @@ spec:
                      and ((.status.phase // "") | . != "Failed" and . != "Succeeded"))) as $live
         | ($live | map(select(isready | not))) as $bad
         | { images: ($live | map(digests[]) | unique | .[:64]),
-            presentApps: ($live | map(.metadata.labels["app.kubernetes.io/name"] // empty) | unique | .[:256]),
+            presentApps: ($live | map(select(innerns == "{{ .Values.platformNamespace }}") | .metadata.labels["app.kubernetes.io/name"] // empty) | unique | .[:256]),
             byComposition: ($live
               | map(select((.metadata.labels["krateo.io/composition-id"] // "") != "")
                     | { compositionId: .metadata.labels["krateo.io/composition-id"], namespace: innerns,

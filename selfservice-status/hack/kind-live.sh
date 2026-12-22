@@ -204,13 +204,18 @@ spec:
     deploy:
       vcluster:
         manifests: |
+          # The platform parts run in the child's krateo-system, as the real child installer puts them: the status reads ONLY pods whose
+          # vcluster.loft.sh/namespace is that namespace, so that a tenant's own app named "frontend" cannot stand in for the platform's.
+          apiVersion: v1
+          kind: Namespace
+          metadata: {name: krateo-system}
           {{- range \$n := list "frontend" "authn" "snowplow" }}
           ---
           apiVersion: apps/v1
           kind: Deployment
           metadata:
             name: {{ \$n }}
-            namespace: default
+            namespace: krateo-system
           spec:
             replicas: 1
             selector: {matchLabels: {app.kubernetes.io/name: {{ \$n }}}}

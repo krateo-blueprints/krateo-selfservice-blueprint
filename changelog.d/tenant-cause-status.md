@@ -12,3 +12,4 @@
 
   **Before you upgrade:** the platform installer must carry the new `selfservice-krateo.component-entry.yaml` from this release; with the old one nothing breaks, the cause
   just does not show. The child gets one new Deployment in its init manifests, so each existing child's control plane restarts once on its next reconcile.
+- **The child's platform parts are read only in the platform namespace.** A tenant's own app named `frontend`, `authn` or `snowplow` in another namespace of its child no longer stands in for a missing platform part (before, it could make a broken child look healthy) and no longer holds a healthy one back; a pod without the namespace label counts as missing. An empty `expected-parts` annotation now means the three parts, like an absent one; only `-` means none. A child without a portal stays Ready, with a fresh installer report shown in the message.

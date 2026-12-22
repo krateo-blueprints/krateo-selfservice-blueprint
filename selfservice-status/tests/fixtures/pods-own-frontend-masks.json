@@ -1,0 +1,103 @@
+{
+  "childPods": {
+    "kind": "PodList",
+    "items": [
+      {
+        "metadata": {
+          "name": "authn-x",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "authn",
+            "vcluster.loft.sh/managed-by": "acme",
+            "vcluster.loft.sh/namespace": "krateo-system"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "True"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "snowplow-x",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "snowplow",
+            "vcluster.loft.sh/managed-by": "acme",
+            "vcluster.loft.sh/namespace": "krateo-system"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "True"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "coredns-x",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "coredns",
+            "vcluster.loft.sh/managed-by": "acme",
+            "vcluster.loft.sh/namespace": "krateo-system"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "True"
+            }
+          ]
+        }
+      },
+      {
+        "metadata": {
+          "name": "own-shop",
+          "namespace": "tenant-acme",
+          "labels": {
+            "app.kubernetes.io/name": "frontend",
+            "vcluster.loft.sh/managed-by": "acme",
+            "vcluster.loft.sh/namespace": "shop"
+          }
+        },
+        "status": {
+          "phase": "Running",
+          "conditions": [
+            {
+              "type": "Initialized",
+              "status": "True"
+            },
+            {
+              "type": "Ready",
+              "status": "True"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

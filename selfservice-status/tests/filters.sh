@@ -304,6 +304,30 @@ check "health: a child with no portal feature (expected '-') and no pods is not 
 check "health: two expected parts, no pods -> only authn and snowplow are named, frontend is not expected" \
   "$(hexpr "$(hapi vcluster-expected-two pods-none)" | hmsg)" "child portal not ready: authn has no pod yet, snowplow has no pod yet"
 
+# ---- the platform's own pods only: a tenant's app named like a platform part must not stand in for it -----------------------------
+check "childPods: platform frontend missing, a Ready pod 'frontend' of the tenant's own namespace does NOT stand in for it" \
+  "$(pods pods-own-frontend-masks)" \
+  '{"ready":false,"components":{"frontend":"Missing","authn":"Ready","snowplow":"Ready"},"message":"child portal not ready: frontend has no pod yet"}'
+check "childPods: platform healthy, a broken pod 'frontend' of the tenant's own namespace does NOT hold it back (control)" \
+  "$(pods pods-own-frontend-broken | jq -c '[.ready,.components]')" '[true,{"frontend":"Ready","authn":"Ready","snowplow":"Ready"}]'
+check "childPods: pods without the namespace label count as missing" \
+  "$(pods pods-no-namespace-label | jq -c '.components')" '{"frontend":"Missing","authn":"Missing","snowplow":"Missing"}'
+check "childPods: the control with the label, every part Ready" "$(pods pods-all-ready | jq -c .ready)" 'true'
+check "fleet: presentApps do not list the tenant's own 'frontend' when the platform's is missing" \
+  "$(fleet fleet-own-frontend-masks | jq -c '.presentApps')" '["authn","coredns","snowplow"]'
+check "fleet: presentApps list the platform's frontend (control: the platform's own is present, the tenant's also broken)" \
+  "$(fleet fleet-own-frontend-broken | jq -c '.presentApps | index("frontend") != null')" 'true'
+check "fleet: pods without the namespace label are not present apps" "$(fleet fleet-no-namespace-label | jq -c '.presentApps')" '[]'
+check "vcluster: an EMPTY annotation counts like a missing one (the three defaults), never none" "$(vc vcluster-expected-empty | jq -c .expected)" 'null'
+check "health: an empty annotation expects the three parts, so a child with no pods is held back" \
+  "$(hexpr "$(hapi vcluster-expected-empty pods-none)" | jq -c .ready)" 'false'
+check "health: no portal expected, no pods, no cause -> Ready, as before" "$(hexpr "$(hapi vcluster-expected-none pods-none)")" '{}'
+check "health: no portal expected, a FRESH notReady cause -> still Ready, the cause is in the message" \
+  "$(hexpr "$(hapi vcluster-expected-none pods-none "$(cause "$(jq -nc --arg t "$now_iso" '{state:"notReady",source:"CompositionDefinition/installer",reason:"Unavailable",message:"chart pull failed",observedAt:$t}')")")" | jq -c '[.ready,.message]')" \
+  '[true,"no child portal is expected; the child installer reports: Cause: CompositionDefinition/installer is Unavailable: chart pull failed"]'
+check "health: no portal expected, a STALE notReady cause -> {} (an old report never speaks)" \
+  "$(hexpr "$(hapi vcluster-expected-none pods-none "$(cause "$stale")")")" '{}'
+
 # childPlatform expression with the expected parts
 pexpr() { local out; out=$(jq -nc --argjson a "$1" '{api:$a}' | jq -c "$(cat "$here/fleet-platform-expression.jq")"); printf '%s' "${out:-<no output>}"; }
 papi() { jq -nc --argjson v "$(vc "$1")" --argjson f "$(fleet "$2")" '{vcluster:$v, childFleet:$f}'; }
@@ -335,5 +359,19 @@ mut() { # description, text to replace, replacement, api-json, a grep that the O
 mut "the 5 minute staleness limit removed: a stale cause is shown as current" '> 300' '> 300000000' "$(hapi vcluster-expected-portal pods-none "$(cause "$stale")")" 'Last known cause'
 mut "the hint dropped" 'server misbehaving|no such host|i/o timeout' 'never-matches-anything' "$(hapi vcluster-expected-portal pods-none "$(cause "$good")")" 'Hint: check tenant-isolation nodeResolverCIDRs'
 mut "the default expected parts removed: an unannotated Vcluster expects nothing" '["frontend", "authn", "snowplow"]' '[]' "$(hapi vcluster-one pods-none)" 'frontend has no pod yet'
+
+check "childPlatform: the tenant's own 'frontend' does not hide the platform's missing one" \
+  "$(pexpr "$(papi vcluster-expected-portal fleet-own-frontend-masks)" | jq -c '[.installing,([.notReadyPods[]|select(.reason=="NoPod")|.name])]')" '[true,["frontend"]]'
+
+# mutations of the two stage filters: the namespace requirement removed must be seen
+mutf() { # description, filter name (pods|fleet), text to replace, replacement, fixture, jq query on the filter's output that the ORIGINAL answers and the mutant must not
+  local f; if [ "$2" = pods ]; then f="$pods_filter"; else f="$fleet_filter"; fi
+  local m="${f/"$3"/"$4"}"
+  [ "$m" != "$f" ] || { echo "FAIL mutation '$1': the text to mutate was not found in the $2 filter"; fail=1; return; }
+  local o x; o=$(jq -c "$f" "$here/fixtures/$5.json" | jq -c "$6"); x=$(jq -c "$m" "$here/fixtures/$5.json" | jq -c "$6")
+  if [ "$o" = "true" ] && [ "$x" != "true" ]; then echo "ok   mutation: $1"; else echo "FAIL mutation '$1': original=[$o] mutant=[$x]"; fail=1; fi
+}
+mutf "childPods: the namespace requirement removed, the tenant's frontend stands in" pods 'and (.metadata.labels["vcluster.loft.sh/namespace"] // "") ==' 'and (.metadata.labels["vcluster.loft.sh/namespace"] // "x") !=' pods-own-frontend-masks '.components.frontend == "Missing"'
+mutf "childFleet: the namespace requirement removed from presentApps" fleet 'select(innerns == "krateo-system") | .metadata.labels["app.kubernetes.io/name"]' 'select(true) | .metadata.labels["app.kubernetes.io/name"]' fleet-own-frontend-masks '.presentApps | index("frontend") == null'
 
 exit $fail
