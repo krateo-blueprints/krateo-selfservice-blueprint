@@ -105,7 +105,7 @@ sp_install() { # sp_install <name> <values file>
   H install "$1" oci://ghcr.io/krateo-platformops/charts/snowplow --version "$SPV" -n krateo-system -f "$2" --set resources.requests.cpu=50m --set resources.requests.memory=128Mi --set resources.limits.cpu=2 --set resources.limits.memory=2Gi >"$work/$1.log" 2>&1
 }
 sp_request() { # send requests from a pod, to the snowplow Service
-  K -n krateo-system run "curl-$RANDOM" --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- sh -c "for i in 1 2 3 4 5 6; do curl -s -o /dev/null -m 5 http://$1:8081/readyz; curl -s -o /dev/null -m 5 http://$1:8081/; sleep 2; done" >/dev/null 2>&1
+  K -n krateo-system run "curl-$RANDOM" --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- sh -c "for i in 1 2 3 4 5 6; do for u in readyz healthz health ''; do curl -s -o /dev/null -m 5 -w \"%{http_code} \" http://$1:\${SNOWPLOW_PORT:-8081}/\$u; done; sleep 1; done; echo" 2>&1 | tail -2
 }
 span_seen() { K -n krateo-system logs deploy/collector --tail=-1 2>/dev/null | grep -q "service.name: Str($1)"; }
 { echo "env:"; sed 's/^/  /' "$work/sp-env.yaml"; } > "$work/sp-values-child.yaml"
@@ -120,7 +120,12 @@ K -n krateo-system rollout status deploy/snowplow --timeout=300s >/dev/null 2>&1
 [ "$(cat "$work/env.out")" = "$EP" ] && pass "the running Deployment carries the collector Service as OTEL_EXPORTER_OTLP_ENDPOINT" || fail "container env is '$(cat "$work/env.out")'"
 svc=$(K -n krateo-system get svc -l app.kubernetes.io/name=snowplow -o jsonpath='{.items[0].metadata.name}')
 for i in 1 2 3 4 5 6; do sp_request "$svc.krateo-system"; span_seen snowplow && break; sleep 5; done
-span_seen snowplow && pass "a span of service.name snowplow arrived in the child's collector" || fail "no snowplow span in the collector's log"
+if span_seen snowplow; then pass "a span of service.name snowplow arrived in the child's collector"
+else
+  fail "no snowplow span in the collector's log"
+  echo "--- what the collector received (service.name values, signals):"; K -n krateo-system logs deploy/collector --tail=-1 2>&1 | grep -E "service.name|ResourceSpans|ResourceMetrics" | sort | uniq -c | head
+  echo "--- snowplow service and otel lines:"; K -n krateo-system get svc -l app.kubernetes.io/name=snowplow -o wide; K -n krateo-system logs deploy/snowplow --tail=-1 2>&1 | grep -iE "otel|trace|listen|serving|8081" | head -10 | cut -c1-300
+fi
 
 step "5. planted control: the chart's own default endpoint (the node address) delivers nothing"
 H uninstall snowplow -n krateo-system >/dev/null 2>&1
