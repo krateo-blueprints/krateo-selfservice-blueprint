@@ -151,10 +151,27 @@ A document that does not parse has no code: CEL cannot catch a parse error, so `
 `failurePolicy: Fail`, the write is refused with the evaluator's error text (`error converting YAML to JSON: ...`). Everything before it in
 the table is evaluated first, so a writer who is not allowed gets the right code whatever the document.
 
-The credential check (`credential`) is described with its own rules in the next section of this document once it ships.
+**The credential check (`credential`).** It walks the parsed document's string leaves (list items are `[n]`, shallow levels first, keys in
+sorted order) and refuses the first one for which, in this order: (1) the value has the SHAPE of a credential, under any key: PEM armor
+(`-----BEGIN `), a JWT, an AWS access key id (`AKIA` + 16), a `ghp_`, `gho_`, `ghs_`, `github_pat_` or `glpat-` token, `Bearer <8+ characters>`,
+a URL with a password (`://user:pass@`); (2) it is skipped, never refused: empty, `true`/`false`, an integer, a duration, an `http(s)://` URL
+without userinfo, a value that is entirely `${...}` or entirely `{{ ... }}` (the sandbox templates nothing, so this is inert text; rule 1 still
+applies to it); (3) by the leaf key (for a leaf named `value`, `data`, `content`, `string`, `plaintext`, `text` or `stringData`, its parent key):
+(a) ending in `apiKey`, `privateKey` or `accessKey` (any case, `_` or `-` allowed): refused unless the value is NAME-SHAPED; (b) ending in a
+reference part (`name`, `ref`, `key`, `keyRef`, `file`, `path`, `namespace`, `url`, `uri`, `endpoint`, `audience`, `interval`, `ttl`, `claim`, `id`,
+`profile`, `scope`, `algorithm`, `kind`, `type`, `class`, `enabled`, `lifetime`, `expiry`, ...): not refused, which is how
+`passwordSecret.name`, `secretKey` and `credentialsSecretName` pass; (c) containing `password`, `passwd` or `passphrase`: refused whatever the
+value; (d) containing `secret`, `token` or `credential`: refused unless the value is NAME-SHAPED (so `existingSecret: db-creds` passes and
+`clientSecret: Xy9kQ2LmN8pRt5Vw` is refused). NAME-SHAPED is lowercase letters and digits separated by `-` or `.`, starting with a letter, at
+most 63 characters, not 16 or more hex digits, not 32 or more characters without a separator. The message names the dotted key path only:
+`blueprint-sandbox-values[credential]: <blueprint>: <path> looks like a credential; use the name of a Secret or a stand-in value.`
+
+Known misses, by design (this is a guard against pasting, not a guarantee): a short low-entropy value under a weak word (`token: example`,
+`clientSecret: hunter2`) is name-shaped and passes; a credential under a key with none of these words passes; a secret split over keys passes.
+YAML 1.1 scalars such as `y`, `n`, `yes`, `on` are booleans here, as in Helm, and a boolean is never a credential.
 
 **Tests.** `tests/values_guard_test.yaml` (off renders nothing, enabled without a group fails the render, operations are CREATE and UPDATE
-only); `tests/kyverno/values-cases.json` through `hack/kyverno-test.sh` (4800 bytes pass, 4801 and a multi-byte document refused, depth 16 pass and
+only); `tests/kyverno/values-cases.json` and `tests/kyverno/credential-cases.json` (68 cases, every decision of the rule, the false refusals the measurement found, a path 4 levels deep inside lists; the credential-shaped strings are assembled by the harness, so no file holds one) through `hack/kyverno-test.sh` (4800 bytes pass, 4801 and a multi-byte document refused, depth 16 pass and
 17 refused, every code above, clearing, the three stamps and a forged stamp overwritten); `hack/kyverno-values-controls.sh` plants one defect per
 line of the policy in the rendered file and requires the cases to fail on it.
 

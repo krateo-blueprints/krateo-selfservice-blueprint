@@ -242,12 +242,21 @@ def generated(bp, uid, digest, requester, real=False, metering="host", usage="",
 import hashlib
 
 
+# Stand-ins for strings shaped like credentials, assembled here so that no file of the repository holds one.
+FAKE = {"@@pem@@": "-----" + "BEGIN EXAMPLE-----", "@@jwt@@": "ey" + "Jhbm9uZSJ9ZXhhbXBsZQ.ey" + "Jzb21lIjoiZXhhbXBsZSJ9",
+        "@@aws@@": "AK" + "IA" + "0" * 16, "@@ghp@@": "gh" + "p_" + "x" * 20, "@@gho@@": "gh" + "o_" + "x" * 20, "@@ghs@@": "gh" + "s_" + "x" * 20,
+        "@@ghpat@@": "github" + "_pat_" + "x" * 20, "@@glpat@@": "glp" + "at-" + "x" * 20}
+
+
 def values_doc(c):
     """The document of a values case: "doc" as written, or one generated: {"bytes": n} (n bytes of ASCII), {"mb": n} (n two-byte
     characters, so n characters and 2n bytes), {"depth": n} (n nested maps, the innermost holding one scalar)."""
     g = c.get("gen")
     if g is None:
-        return c.get("doc", "a: 1\n")
+        doc = c.get("doc", "a: 1\n")
+        for k, v in FAKE.items():
+            doc = doc.replace(k, v)
+        return doc
     if "bytes" in g:
         return "k: " + "a" * (g["bytes"] - 4) + "\n"
     if "mb" in g:
