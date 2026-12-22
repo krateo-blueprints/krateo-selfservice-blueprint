@@ -239,6 +239,20 @@ sleep 20
 K get validatingadmissionpolicy krateo-gated-nogate-delete >/dev/null 2>&1 && die "a record with no gate generated a policy"
 K get validatingadmissionpolicy krateo-gated-badlevel-delete >/dev/null 2>&1 && die "a record with an unknown level generated a policy (it must fail closed)"
 ok "control: a record with no gate, and one with an unknown level, generate nothing"
+# Kyverno can only remove what its background controller may delete. The grant above has no delete verb on purpose, so the planted
+# control needs its own, applied only now: without it Kyverno tries to delete the policy, is forbidden, and the policy survives for the wrong reason.
+K apply -f - >/dev/null <<'YAML'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gated-generation:kyverno-background-delete
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    verbs: [delete]
+YAML
 # The planted copy: synchronize ON. Its record deleted must take the policy with it, or step 4 cannot see a removal.
 policy proof-gate-sync krateo-gated-sync true "blueprint-sync-" | K apply -f - >/dev/null || die "cannot apply the planted policy"
 wait_for 60 "[ \"\$(K get generatingpolicy proof-gate-sync -o jsonpath='{.status.conditionStatus.ready}')\" = true ]"
