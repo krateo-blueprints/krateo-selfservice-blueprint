@@ -284,3 +284,44 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
           pattern: '"18b\\u0001blueprint-rollout: " \+ variables\.name \+ ": the typed sandbox values changed after the test passed; test again before approving \(tested-values-typed must equal the current values\)\."'
+
+  - it: treats chart.gate and chart.groups as part of a submission, and binds approved.gate and approved.groups to it (rules 30 to 40)
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "verChanged")].expression
+          pattern: 'variables\.gateChanged'
+      - matchRegex:
+          path: spec.variables[?(@.name == "gateChanged")].expression
+          pattern: 'chart\.gate.*chart\.groups'
+      - matchRegex:
+          path: spec.variables[?(@.name == "new")].expression
+          pattern: '"approved\.groups": "approved\.groups" in variables\.newData'
+      - matchRegex:
+          path: spec.variables[?(@.name == "appAny")].expression
+          pattern: 'approved\.gate'
+      - matchRegex:
+          path: spec.variables[?(@.name == "gateForbidden")].expression
+          pattern: 'rbac\.authorization\.k8s\.io.*admissionregistration\.k8s\.io.*apiextensions\.k8s\.io'
+      - matchRegex:
+          path: spec.variables[?(@.name == "gateVerbsBad")].expression
+          pattern: '"create", "update", "patch", "delete", "deletecollection", "connect"'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "gateVerbsBad")].expression
+          pattern: '"get"|"list"|"watch"'
+      - matchRegex:
+          path: spec.variables[?(@.name == "gateUncovered")].expression
+          pattern: 'c\.verbs\.exists'
+      - equal:
+          path: spec.variables[?(@.name == "levelKeys")].expression
+          value: '["urn:krateo:loa:2"]'
+
+  - it: takes the levels a gate may name from gatedActions.levels
+    set:
+      gatedActions:
+        levels:
+          "urn:example:high": {acr: high, group: example:high}
+          "urn:example:low": {acr: low, group: example:low}
+    asserts:
+      - equal:
+          path: spec.variables[?(@.name == "levelKeys")].expression
+          value: '["urn:example:high","urn:example:low","urn:krateo:loa:2"]'
