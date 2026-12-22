@@ -192,7 +192,8 @@ for _ in $(seq 1 30); do
 done
 a="$(tr ' ' '\n' <<<"$answers" | { grep -v '^$' || true; } | sort | uniq -c | tr '\n' ';')"
 j="$(awk -F'\t' '$1 ~ /-authn$/ {print NR}' "$work/plan.tsv")"
-if tr ' ' '\n' <<<"$answers" | grep -qx "real-$j" && ! tr ' ' '\n' <<<"$answers" | grep -q '^stray-\|^forged'; then ok "7b: 30 requests to $auth:$aport were all answered by the real pod ($a)"; else bad "7b: answers of $auth: $a"; fi
+nreal="$(tr ' ' '\n' <<<"$answers" | { grep -cx "real-$j" || true; })"
+if [ "$nreal" = 30 ]; then ok "7b: 30 requests to $auth:$aport were all answered by the real pod ($a)"; else bad "7b: answers of $auth: $a"; fi
 
 planned=$((10 + 2 * svc_count))
 [ "$passes" = "$planned" ] || { echo "FAIL: $passes assertions passed, $planned were planned"; fail=1; }
