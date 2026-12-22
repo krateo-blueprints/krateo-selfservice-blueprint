@@ -136,13 +136,14 @@ print("\n".join(seen))
 PY
   while read -r cand; do
     [ -n "$cand" ] || continue
-    if ! "${K[@]}" get secret "$cand" -n "$CREDIT_NS" -o json > "$TMPD/s.json" 2> "$TMPD/err"; then
+    # Only the Secret's metadata is asked for (uid, annotations, labels): the proof of ownership needs nothing else, and the reaper never needs a credential.
+    if ! "${K[@]}" get secret "$cand" -n "$CREDIT_NS" -o 'jsonpath={.metadata}' > "$TMPD/s.json" 2> "$TMPD/err"; then
       grep -q NotFound "$TMPD/err" && continue
       echo "$T ERROR: cannot read secret ${cand}: $(cat "$TMPD/err")"; exit 1
     fi
     verdict="$(TUSER="$TUSER" TSRC="$TSRC" TRIGGER_UID="$TRIGGER_UID" python3 - "$TMPD/s.json" <<'PY'
 import json, os, sys
-m = json.load(open(sys.argv[1]))["metadata"]
+m = json.load(open(sys.argv[1]))
 owner = (m.get("annotations") or {}).get("authn.krateo.io/username", "")
 if os.environ["TRIGGER_UID"] and m.get("uid") == os.environ["TRIGGER_UID"]:
     print("delete trigger-uid")
