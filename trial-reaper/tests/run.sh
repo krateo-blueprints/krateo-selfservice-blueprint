@@ -423,7 +423,7 @@ mutant_td "s|else \"strip\"|else \"delete\"|" && {
   state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
   check "mutation: a teardown that deletes the session Secret again loses the claim (caught)" '! stripped john-clientconfig && logged "delete secret krateo-system/john-clientconfig"'; }
-mutant_td "s|if not ann.get(\"authn.krateo.io/claim\") or|if False or|" && {
+mutant_td "s|if not claim or|if False or|" && {
   state "$(ns tenant-kim '{"krateo.io/tenant-username":"kim"}' "$(kyv kim uid-k)")" "$(claim kim-clientconfig uid-k kim)" '{}'
   python3 - "$FAKE_STATE" <<'PY'
 import json, sys
@@ -444,7 +444,7 @@ rm -rf "$WORK/mutd"
 echo "# 20b the reaper asks for a Secret's metadata only, never its content"
 state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
 teardown tenant-john; rc=$?
-check "the teardown asks for six named fields of the session Secret, never the whole metadata, never json/yaml/.data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata.uid}.*.*username-label}$" "$FAKE_LOG" && ! grep -Eq "^get secret .* -o (json|yaml|jsonpath=.*\.data|jsonpath=\{\.metadata\}|jsonpath=\{\.metadata\.annotations\})" "$FAKE_LOG"'
+check "the teardown asks for six named fields of the session Secret, never the whole metadata, never json/yaml/.data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata.uid}.*.*username-label}$" "$FAKE_LOG" && ! grep -Eq "^get secret .* -o (json$|yaml$|jsonpath=.*\.data|jsonpath=\{\.metadata\}|jsonpath=\{\.metadata\.annotations\})" "$FAKE_LOG"'
 mutant_td "s|-o \"\$JP\" > \"\$TMPD/s.tsv\"|-o json > \"\$TMPD/s.tsv\"|" && {
   state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
