@@ -109,13 +109,14 @@ sp_request() { # sp_request <host> <port>: real routes from a pod; fails unless 
   tail -2 "$work/req.out"
   grep -qE '(^| )[1-5][0-9][0-9]( |$)' "$work/req.out" || { fail "no request got an HTTP answer from $1:$2: $(tail -3 "$work/req.out")"; return 1; }
 }
+# The debug exporter prefixes the header with a timestamp and level ("2026-12-22T12:39:48.796Z\tinfo\tResourceSpans #0"), so the header is matched anywhere in the line.
 # has_signal <file> <ResourceSpans|ResourceMetrics> <service>: does a block of that signal carry service.name <service>? Reads a file, never a pipe (grep -q on a pipe under pipefail reads a hit as 141).
-has_signal() { awk -v sig="$2" -v svc="service.name: Str($3)" '/^Resource(Spans|Metrics|Logs) #/ { cur = ($1 == sig) } cur && index($0, svc) { found = 1; exit } END { exit !found }' "$1" 2>/dev/null; }
+has_signal() { awk -v sig="$2" -v svc="service.name: Str($3)" 'match($0, /Resource(Spans|Metrics|Logs) #/) { cur = (substr($0, RSTART, RLENGTH - 2) == sig) } cur && index($0, svc) { found = 1; exit } END { exit !found }' "$1" 2>/dev/null; }
 save_log() { K -n krateo-system logs deploy/collector --tail=-1 > "$work/collector.log" 2>&1 || true; }
 # planted check: a hit at the start followed by 200,000 lines must still say yes, and a metrics-only file must not say span
-{ printf 'ResourceSpans #0\nResource attributes:\n     -> service.name: Str(planted)\n'; seq 1 200000; } > "$work/planted.log"
+{ printf '2026-12-22T12:39:48.796Z\tinfo\tResourceSpans #0\nResource attributes:\n     -> service.name: Str(planted)\n'; seq 1 200000; } > "$work/planted.log"
 has_signal "$work/planted.log" ResourceSpans planted && pass "(planted) has_signal finds a span at the start of a 200,000-line file" || fail "(planted) has_signal misses an early hit"
-printf 'ResourceMetrics #0\n     -> service.name: Str(planted)\n' > "$work/planted2.log"
+printf '2026-12-22T12:39:48.796Z\tinfo\tResourceMetrics #0\n     -> service.name: Str(planted)\n' > "$work/planted2.log"
 has_signal "$work/planted2.log" ResourceSpans planted && fail "(planted) metrics counted as span" || pass "(planted) a metrics block is not a span"
 { echo "env:"; sed 's/^/  /' "$work/sp-env.yaml"; } > "$work/sp-values-child.yaml"
 # snowplow's chart applies an authn ServiceAccount CR (a hard dependency on authn's CRDs), and its own CRDs: the pinned installer's versions of both.
