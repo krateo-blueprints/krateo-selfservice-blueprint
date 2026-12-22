@@ -57,9 +57,10 @@ tenant-onboarding and user-layouts generate nothing new for a person with no acc
    exempt; that list must equal trial-reaper's `adminGroups` (`hack/check-access-state-admin-groups.py` checks the three presets).
 2. **The label `identity.krateo.io/access: none`** (exact value) on the person's tenant namespace, written by whoever deactivates the person.
 
-What goes: nothing new is generated (namespace, onboarding binding, layout binding, layout ConfigMap), also when the session Secret is
-updated after the namespace was deleted. What stays: existing objects and the saved layout are not deleted by these policies; a binding
-that is deleted once stays deleted. Any other label value, a missing ledger or an entry removed gives access back at the next sign-in or
+What happens: nothing new is generated (namespace, onboarding binding, layout binding, layout ConfigMap), also when the session Secret is
+updated after the namespace was deleted. Removed at once: the person's right to their own dashboard layout (the layout Role and RoleBinding,
+whose policy has synchronize on). Stays: the namespace, the onboarding binding (until the writer deletes it once; after that it stays deleted)
+and the saved layout ConfigMap. Any other label value, a missing ledger or an entry removed gives access back at the next sign-in or
 scan (the namespace-triggered policies in `krateo-capability-roles` react at once). A ledger that exists but cannot be read changes nothing
 on that run.
 
