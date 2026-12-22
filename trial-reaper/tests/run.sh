@@ -335,6 +335,26 @@ astate "$NSS" "$SECS" '{"root":"2026-01-02T00:00:00Z"}'
 ONESHOT=1 DRY_RUN=0 ADMIN_GROUPS=$'ops\nplatform' bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
 check "ADMIN_GROUPS is configurable: admins is no longer the admin group" 'ledger_keys | grep -qw root'
 
+echo "# 18c an administrator whose group is stored with the full path (/admins) is exempt like one stored as admins"
+NSS2="$(ns tenant-slash '{"krateo.io/tenant-username":"slash"}' "$(kyv slash uid-slash)"),$(ns tenant-slash2 '{"krateo.io/tenant-username":"slash2"}' "$(kyv slash2 uid-slash2)"),$(ns tenant-bob '{"krateo.io/tenant-username":"bob"}' "$(kyv bob uid-bob)")"
+SECS2="$(gsec slash-clientconfig uid-slash slash oidc /admins),$(gsec slash2-clientconfig uid-slash2 slash2 oidc $'dev\n/admins'),$(gsec bob-clientconfig uid-bob bob oidc /tenants)"
+astate "$NSS2" "$SECS2" '{}'
+ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 CREDITS_ENABLED=0 bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "an expired administrator with /admins (alone or among other groups) is not torn down, nor ledgered" '! grep -qE "tenant-slash" "$FAKE_LOG" && grep -q "ns/tenant-slash: a platform admin -- exempt" "$WORK/out" && grep -q "ns/tenant-slash2: a platform admin" "$WORK/out" && ! ledger_keys | grep -qw slash'
+check "control: an expired non-admin with a slash group is still reaped" 'grep -q "delete namespace tenant-bob" "$FAKE_LOG"'
+astate "$NSS2" "$SECS2" '{"slash":"2026-01-02T00:00:00Z"}'
+ONESHOT=1 DRY_RUN=0 ADMIN_GROUPS=admins bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "an administrator with /admins in the ledger is released when ADMIN_GROUPS says admins" '! ledger_keys | grep -qw slash'
+astate "$NSS2" "$SECS2" '{}'
+ONESHOT=1 DRY_RUN=0 ADMIN_GROUPS=/admins bash "$FILES/trial-reaper.sh" > "$WORK/out" 2>&1
+check "ADMIN_GROUPS written with a slash matches too" '! grep -qE "tenant-slash" "$FAKE_LOG"'
+mkdir -p "$WORK/mutr"; cp -R "$FILES"/. "$WORK/mutr"; sed -i.bak 's|bool(admin_groups \& {norm(g) for g in ident\[3\]})|bool(admin_groups \& set(ident[3]))|' "$WORK/mutr/trial-reaper.sh"; rm -f "$WORK/mutr/trial-reaper.sh.bak"
+cmp -s "$FILES/trial-reaper.sh" "$WORK/mutr/trial-reaper.sh" && ko "reaper mutation changed nothing"
+astate "$NSS2" "$SECS2" '{}'
+ONESHOT=1 DRY_RUN=0 RECONCILE_INTERVAL=1 CREDITS_ENABLED=0 bash "$WORK/mutr/trial-reaper.sh" > "$WORK/out" 2>&1
+check "mutation: the old comparison (as written) reaps an administrator whose group is /admins (caught)" 'grep -q "delete namespace tenant-slash" "$FAKE_LOG"'
+rm -rf "$WORK/mutr"
+
 echo "# 19 preview (TRIAL_PREVIEW_HOURS / TRIAL_PREVIEW_PLAN): a read-only pass for a length that is not configured yet"
 # dstate: tenant-onboarding says trial/168; tenant-recent is 2h old, the others were created 2026-01-01.
 dstate "" '{}'

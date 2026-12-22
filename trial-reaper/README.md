@@ -69,9 +69,10 @@ only the uid and the username annotation of a session Secret and print nothing t
 release: the reaper stops needing a general `get`. It reads a data-less index of the sessions (uid, username, principal, groups, no credential) instead of the Secrets,
 and the gateway's client keys move to a namespace of their own with its own Role.
 
-**Both spellings of an administrator group.** authn stores a group as the identity source states it: `admins`, or with the full path `/admins`. The policy compares
-each configured group of `adminGroups` and each group of the annotation without one leading slash, so both spellings count as the administrators' group.
-(The re-login policy and the reaper's own administrator exemption compare the annotation with `adminGroups` as written; keep the spelling your identity source sends.)
+**Both spellings of an administrator group.** authn stores a group as the identity source states it: `admins`, or with the full path `/admins` (as on OVH). The rule
+stands in one place, `templates/_helpers.tpl`, and three things use it: this policy, the re-login policy and the reaper's own administrator exemption (`ADMIN_GROUPS`,
+which the chart renders from the same helper and the script compares the same way). Each configured group of `adminGroups` and each group of the annotation is taken
+without one leading slash, so both spellings are the administrators' group: such an administrator's session is never deleted, never reaped and never refused at sign-in.
 
 **Where the person label comes from.** authn writes `authn.krateo.io/principal`, `authn.krateo.io/username-label` and the username annotation only with exact
 usernames on (`exactUsernames.enabled: true`, `AUTHN_EXACT_USERNAMES`). The session Secret and the step-up Secret are written by the same code with the same labels and
