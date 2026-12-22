@@ -54,7 +54,7 @@ cleanup() {
 }
 trap cleanup EXIT
 for t in kind kubectl jq yq curl openssl docker; do command -v "$t" >/dev/null || { echo "need $t"; exit 2; }; done
-S=$(mktemp -d)
+S=$(mktemp -d); chmod 755 "$S"   # the mc containers run as another user and read the policy file from it
 rand() { openssl rand -hex 12; }
 # the writer (the store's root: it writes the backups), and two read-only users: the old key, and the one issued anew
 ROOT_USER=root$(rand); ROOT_PASS=$(rand)
