@@ -107,7 +107,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.matchConditions[0].expression
-          pattern: "startsWith\\('system:serviceaccount:' \\+ namespaceObject\\.metadata\\.name \\+ ':vc-'\\)"
+          pattern: "startsWith\\('system:serviceaccount:' \\+ request\\.namespace \\+ ':vc-'\\)"
       - matchRegex:
           path: spec.matchConditions[0].expression
           pattern: "'vcluster\\.loft\\.sh/managed-by' in object\\.metadata\\.labels"
