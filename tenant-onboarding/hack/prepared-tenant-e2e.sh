@@ -193,6 +193,10 @@ expect "$(k get namespace tenant-bob -o jsonpath='{.metadata.annotations.krateo\
 expect "$(k get namespace tenant-acme -o jsonpath='{.metadata.annotations.krateo\.io/display-name}')" "Acme S.p.A." "tenant-acme keeps its display name after the scan"
 expect "$(uid namespace tenant-bob)" "$bobuid" "tenant-bob is the same namespace (same UID)"
 expect "$(k get namespace tenant-bob -o jsonpath='{.metadata.annotations.krateo\.io/tenant-username}')" bob "tenant-bob still names its user"
+# Removing it is allowed and the policy does not put it back: after the next sign-in tenant-bob is back to its own name.
+k annotate namespace tenant-bob krateo.io/display-name- >/dev/null && pass "an administrator removed the display name of tenant-bob" || fail "remove annotation"
+touch_login bob; sleep 30
+expect "$(k get namespace tenant-bob -o jsonpath='{.metadata.annotations.krateo\.io/display-name}')" "" "the policy did not restore a removed display name"
 # WHO may write it: the tenant's own Role (generated above) gives no right on the cluster-scoped Namespace. One SubjectAccessReview per
 # question (kubectl auth can-i, never --list), as the customer and, as the positive control, as a cluster administrator.
 can() { k auth can-i "$@" 2>/dev/null || true; }

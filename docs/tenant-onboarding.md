@@ -262,7 +262,7 @@ prepared one).
 - **What it may say:** decided by the namespace guard of the platform (the administrators' write guard on tenant namespaces), not by this chart; this
   chart never checks the value.
 - **Where the name comes from:** the access request's `company` is what the person typed, so it is a suggestion for the administrator, never copied
-  automatically. Removing the annotation returns the portal to the fallback.
+  automatically. Removing the annotation is allowed (an administrator, `kubectl annotate namespace tenant-<user> krateo.io/display-name-`, or the rename action with an empty value) and means "back to the namespace's name": the portal falls back to the label `krateo.io/tenant-user`, then to the name. The policy never restores it.
 
 ### An administrator prepares a tenant
 
