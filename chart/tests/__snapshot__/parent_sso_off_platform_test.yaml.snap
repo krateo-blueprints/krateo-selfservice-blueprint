@@ -237,6 +237,16 @@ renders the Vcluster as before:
                     authn:
                       otel:
                         endpoint: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                    krateo-sse-proxy:
+                      otel:
+                        endpoint: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                    oasgen-provider:
+                      rdc:
+                        otel:
+                          nodeLocalEndpoint: false
+                        env:
+                          OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                          OTEL_TRACING_ENABLED: "true"
                     # No componentValues.portal.tenant: the installer's schema closes portal
                     # (additionalProperties: false) and has no tenant key, so passing it fails the
                     # child's helm install outright ("additional properties 'tenant' not allowed").

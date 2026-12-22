@@ -1,6 +1,6 @@
 # child-sso-federation 0.1.25 declares its Keystone objects as oasgen-generated resources, so a child needs oasgen-provider. The
 # feature is asserted on, and listed as values-owned so an existing child's Installer CR receives it on upgrade. The projected-token
-# volume the oasgen-provider chart defaults to (componentValues.oasgen-provider.rdc) must not be overridden.
+# volume the oasgen-provider chart defaults to (componentValues.oasgen-provider.rdc) must not be overridden: only its otel and env are set (chart/tests/child_otlp_endpoint_test.yaml).
 suite: a child runs oasgen-provider
 templates:
   - templates/vcluster.yaml
@@ -26,12 +26,12 @@ tests:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "valuesOwnedFeatures:\\n(  - .*\\n)*  - oasgenProvider\\n"
 
-  - it: sets no componentValues for oasgen-provider, rdc included
+  - it: sets only telemetry for oasgen-provider's rdc, never the projected-token volume or the image
     documentSelector: {path: kind, value: Vcluster}
     asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: "(?m)^  oasgen-provider:\\n    rdc:\\n      otel:\\n        nodeLocalEndpoint: false\\n      env:\\n        OTEL_EXPORTER_OTLP_ENDPOINT: \"[^\"\\n]+\"\\n        OTEL_TRACING_ENABLED: \"true\"\\n(  [^ ]|[^ ]|$)"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "oasgen-provider"
-      - notMatchRegex:
-          path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "rdc:"
+          pattern: "(?m)^      (volumes|volumeMounts|image|serviceAccount|extraVolumes):"
