@@ -93,7 +93,8 @@ spec:
     - name: oldCert
       expression: dyn(variables.previous).?data[?'client-certificate-data'].orValue('')
     - name: admin
-      expression: dyn(object).?metadata.annotations[?'authn.krateo.io/groups'].orValue('').split('\n').exists(g, {{ include "trial-reaper.isAdminGroup" . }})
+      expression: |-
+        dyn(object).?metadata.annotations[?'authn.krateo.io/groups'].orValue('').split('\n').exists(g, {{ include "trial-reaper.isAdminGroup" . }})
   validations:
     - expression: variables.expired == '' || variables.admin || variables.newCert == '' || variables.newCert == variables.oldCert
       message: "The trial has expired. [krateo:trial-expired]"
