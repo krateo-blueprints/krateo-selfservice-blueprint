@@ -4,7 +4,9 @@ The write-back (docs/blueprint-sandbox.md, "The result").
 A MutatingPolicy with mutateExisting. Trigger: a status update of a runner Job in {{ .Values.sandboxNamespace }} that carries the run
 labels and has reached Complete or Failed. Target: the ONE ConfigMap {{ .Values.config.namespace }}/{{ .Values.config.name }} (pinned by name).
 One patch writes <blueprint>.last-test and <blueprint>.tested-digest, and, for a run whose namespace carries the
-contract stamp (label krateo.io/contract-version=v2), <blueprint>.tested-contract, and no other key. The write is
+contract stamp (label krateo.io/contract-version=v2), <blueprint>.tested-contract, and, with the typed test values on
+(valuesGuard.enabled, runner.typedValues, real mode), <blueprint>.tested-values-typed and <blueprint>.tested-values-chart,
+and no other key. The write is
 made by Kyverno's background controller, the only identity the rollout guard lets write them.
 
   last-test      Passed;<runId>;<finishedAt>
@@ -16,6 +18,11 @@ made by Kyverno's background controller, the only identity the rollout guard let
                  A run without the stamp REMOVES the key when it is there (a real deletion, a second mutation), pass or
                  fail, and does nothing when it is absent. So "" always means the latest run was stamped and failed,
                  and an old v2 never stands for a new digest.
+
+  tested-values-typed  the run namespace's annotation krateo.io/typed-values-sha256 (the platform's, computed by the run policy
+                 from the bytes of the copy the run used), or none. Written on EVERY result, a failure included, so the latest run decides.
+  tested-values-chart  the hash of the chart's own sandbox-values.yaml, which only the runner can know (it opened the chart): the
+                 annotation krateo.io/sandbox-values-chart-sha256 of its pod, a sha256 or absent. Recorded, never a gate.
 
 What it reads, and who wrote it: the Job's conditions (the Job controller), the run namespace's stamps (the
 background controller, protected by krateo-sandbox-namespace), and the verdict. The only value the runner supplies
@@ -46,6 +53,7 @@ verdict Job writes nothing when last-test already names the run.
 */}}
 {{- $sbx := .Values.sandboxNamespace }}
 {{- $real := eq .Values.runner.mode "real" }}
+{{- $typed := include "blueprint-sandbox.typedOn" . }}
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:
@@ -196,6 +204,18 @@ spec:
       expression: >-
         variables.runnerComplete && variables.complete
         && (variables.metering == "host" ? variables.verdict == "install-only" : variables.verdict == "pass")
+{{- if $typed }}
+    # The typed test values this run used: the platform's stamp on the run namespace (never the runner's word), and the chart file's hash
+    # the runner reported on its own pod (a sha256 or absent; anything else is absent).
+    - name: typedStamp
+      expression: >-
+        cel.bind(h, variables.runMatches ? string(variables.runNamespace.?metadata.annotations[?"krateo.io/typed-values-sha256"].orValue("none")) : "none",
+        h.matches("^(none|[0-9a-f]{64})$") ? h : "none")
+    - name: chartHash
+      expression: >-
+        cel.bind(h, size(variables.jobPods) > 0 ? string(variables.jobPods[0].?metadata.annotations[?"krateo.io/sandbox-values-chart-sha256"].orValue("absent")) : "absent",
+        h.matches("^(absent|[0-9a-f]{64})$") ? h : "absent")
+{{- end }}
     - name: lastTest
       expression: >-
         variables.passed
@@ -263,12 +283,20 @@ spec:
                 data: {
                   variables.blueprint + ".last-test": variables.lastTest,
                   variables.blueprint + ".tested-digest": variables.digest,
+{{- if $typed }}
+                  variables.blueprint + ".tested-values-typed": variables.typedStamp,
+                  variables.blueprint + ".tested-values-chart": variables.chartHash,
+{{- end }}
                   variables.blueprint + ".tested-contract": variables.testedContract
                 }
               }
             : Object{
                 data: {
                   variables.blueprint + ".last-test": variables.lastTest,
+{{- if $typed }}
+                  variables.blueprint + ".tested-values-typed": variables.typedStamp,
+                  variables.blueprint + ".tested-values-chart": variables.chartHash,
+{{- end }}
                   variables.blueprint + ".tested-digest": variables.digest
                 }
               })

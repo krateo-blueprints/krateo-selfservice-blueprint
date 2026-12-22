@@ -159,3 +159,10 @@ verdict.jobGraceSeconds. Never more than the runner's hard deadline plus the gra
 {{- define "blueprint-sandbox.denyLB" -}}
 {{- if and (eq .Values.runner.mode "real") .Values.networkPolicy.denyLoadBalancerAddresses -}}true{{- end -}}
 {{- end }}
+{{- /*
+"true" when a run carries the typed test values: the guard is on, this release's runner reads them, and the runner is the real one (the
+stub never reads anything, so a stamp would claim values it never used). The run policy, the write-back and the marker all use it.
+*/}}
+{{- define "blueprint-sandbox.typedOn" -}}
+{{- if and .Values.valuesGuard.enabled .Values.runner.typedValues (eq .Values.runner.mode "real") -}}true{{- end -}}
+{{- end }}

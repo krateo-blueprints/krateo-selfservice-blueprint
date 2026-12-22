@@ -232,6 +232,11 @@
           "pattern": "^[a-z0-9][a-z0-9._/-]*$",
           "description": "The runner image's repository, without a tag: the tag is the chart's version."
         },
+        "typedValues": {
+          "type": "boolean",
+          "default": true,
+          "description": "This release's runner image reads the typed test values; the typed hash is stamped on a run only when it does (and valuesGuard.enabled, and mode real)."
+        },
         "pullTimeoutSeconds": {
           "type": "integer",
           "minimum": 1,

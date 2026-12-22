@@ -95,6 +95,11 @@ runner:
   # real: the image repository. The tag is this chart's version (.Chart.Version), set by the release that builds the
   # image; it is not a value.
   imageRepository: ghcr.io/krateo-blueprints/blueprint-sandbox-runner
+  # real: this release's runner reads the typed test values (docs/blueprint-sandbox.md, "Test values typed in the portal"): it merges
+  # the run's copy sandbox-typed-values over the chart's sandbox-values.yaml and reports the chart file's hash. The run policy stamps the
+  # typed hash on a run only when this is true AND valuesGuard.enabled AND mode is real, so a pass never claims values an older runner
+  # image never read. It moves with the runner: the release that builds a runner without this capability sets it false.
+  typedValues: true
   # real: the runner's budgets, in seconds.
   pullTimeoutSeconds: 120
   installTimeoutSeconds: 600

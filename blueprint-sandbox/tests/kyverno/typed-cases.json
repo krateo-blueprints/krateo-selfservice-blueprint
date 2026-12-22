@@ -1,0 +1,311 @@
+{
+ "cases": [
+  {
+   "name": "typed-run-copies-the-values",
+   "p": "run",
+   "real": true,
+   "typed": true,
+   "typed_doc": "a: 1\n",
+   "user": "approver",
+   "result": "pass"
+  },
+  {
+   "name": "typed-run-multibyte-values-hash-the-bytes",
+   "p": "run",
+   "real": true,
+   "typed": true,
+   "typed_doc": "k: éé\n",
+   "user": "approver",
+   "result": "pass"
+  },
+  {
+   "name": "typed-run-no-object-is-none",
+   "p": "run",
+   "real": true,
+   "typed": true,
+   "typed_doc": null,
+   "user": "approver",
+   "result": "pass"
+  },
+  {
+   "name": "typed-run-empty-document-is-none",
+   "p": "run",
+   "real": true,
+   "typed": true,
+   "typed_doc": "",
+   "user": "approver",
+   "result": "pass"
+  },
+  {
+   "name": "typed-run-another-blueprints-values-are-not-copied",
+   "p": "run",
+   "real": true,
+   "typed": true,
+   "typed_doc": null,
+   "bp": "web",
+   "user": "approver",
+   "result": "pass",
+   "other_typed": true
+  },
+  {
+   "name": "typed-wb-passed-with-values",
+   "p": "writeback",
+   "real": true,
+   "typed": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "ns_annotations": {
+    "krateo.io/typed-values-sha256": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae"
+   },
+   "pod_annotations": {
+    "krateo.io/sandbox-values-chart-sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   },
+   "last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z",
+   "typed_expect": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae",
+   "chart_expect": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  {
+   "name": "typed-wb-passed-without-values",
+   "p": "writeback",
+   "real": true,
+   "typed": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "ns_annotations": {
+    "krateo.io/typed-values-sha256": "none"
+   },
+   "last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z",
+   "typed_expect": "none",
+   "chart_expect": "absent"
+  },
+  {
+   "name": "typed-wb-no-stamp-is-none",
+   "p": "writeback",
+   "real": true,
+   "typed": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z",
+   "typed_expect": "none",
+   "chart_expect": "absent"
+  },
+  {
+   "name": "typed-wb-a-failed-run-writes-the-keys-too",
+   "p": "writeback",
+   "real": true,
+   "typed": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "fail",
+    "reason": "no-data"
+   },
+   "ns_annotations": {
+    "krateo.io/typed-values-sha256": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae"
+   },
+   "pod_annotations": {
+    "krateo.io/sandbox-values-chart-sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   },
+   "last-test": "Failed;r384d24863456;2026-12-05T08:10:00Z;verdict:no-data",
+   "typed_expect": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae",
+   "chart_expect": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  {
+   "name": "typed-wb-malformed-chart-hash-is-absent",
+   "p": "writeback",
+   "real": true,
+   "typed": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "ns_annotations": {
+    "krateo.io/typed-values-sha256": "none"
+   },
+   "pod_annotations": {
+    "krateo.io/sandbox-values-chart-sha256": "not-a-hash"
+   },
+   "last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z",
+   "typed_expect": "none",
+   "chart_expect": "absent"
+  },
+  {
+   "name": "typed-wb-malformed-stamp-is-none",
+   "p": "writeback",
+   "real": true,
+   "typed": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "ns_annotations": {
+    "krateo.io/typed-values-sha256": "not-a-hash"
+   },
+   "last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z",
+   "typed_expect": "none",
+   "chart_expect": "absent"
+  },
+  {
+   "name": "typed-wb-the-runner-cannot-set-the-typed-hash",
+   "p": "writeback",
+   "real": true,
+   "typed": true,
+   "conditions": [
+    {
+     "type": "Complete",
+     "status": "True",
+     "lastTransitionTime": "2026-12-05T08:10:00Z"
+    }
+   ],
+   "result": "pass",
+   "metering": "adapter",
+   "result_cm": {
+    "verdict": "pass",
+    "reason": ""
+   },
+   "ns_annotations": {
+    "krateo.io/typed-values-sha256": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae"
+   },
+   "pod_annotations": {
+    "krateo.io/typed-values-sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+   },
+   "last-test": "Passed;r384d24863456;2026-12-05T08:10:00Z",
+   "typed_expect": "37b128c59f1f5097f73f82691cb519f1f568667faab5ced1b4ab979d36837eae",
+   "chart_expect": "absent"
+  },
+  {
+   "name": "typed-reason-run-account-reports-the-chart-hash",
+   "p": "reason",
+   "real": true,
+   "typed": true,
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-values-chart-sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   },
+   "result": "pass",
+   "op": "UPDATE"
+  },
+  {
+   "name": "typed-reason-run-account-may-say-absent",
+   "p": "reason",
+   "real": true,
+   "typed": true,
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-values-chart-sha256": "absent"
+   },
+   "result": "pass",
+   "op": "UPDATE"
+  },
+  {
+   "name": "typed-reason-malformed-chart-hash-refused",
+   "p": "reason",
+   "real": true,
+   "typed": true,
+   "user": "run-sa-own",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-values-chart-sha256": "ABC"
+   },
+   "result": "fail",
+   "op": "UPDATE",
+   "msg": "blueprint-sandbox: the hash of the chart's values file is a sha256 or absent."
+  },
+  {
+   "name": "typed-reason-another-pod-cannot-report-it",
+   "p": "reason",
+   "real": true,
+   "typed": true,
+   "user": "run-sa-other-pod",
+   "labels": {
+    "krateo.io/sandbox-run-id": "r1"
+   },
+   "annotations": {
+    "krateo.io/sandbox-values-chart-sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   },
+   "result": "fail",
+   "op": "CREATE",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  },
+  {
+   "name": "typed-reason-a-tenant-cannot-report-it",
+   "p": "reason",
+   "real": true,
+   "typed": true,
+   "user": "tenant",
+   "labels": {},
+   "annotations": {
+    "krateo.io/sandbox-values-chart-sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   },
+   "result": "fail",
+   "op": "CREATE",
+   "msg": "blueprint-sandbox: a runner's reason is set by that runner on its own pod only."
+  }
+ ]
+}

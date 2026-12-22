@@ -85,8 +85,21 @@ spec:
         oldObject == null || !has(oldObject.metadata) || oldObject.metadata.?annotations[?"krateo.io/chart-digest"].orValue("") == ""
         || (object != null && has(object.metadata) && object.metadata.?annotations[?"krateo.io/chart-digest"].orValue("") == oldObject.metadata.annotations["krateo.io/chart-digest"])
         || request.operation == "DELETE"
+{{- if include "blueprint-sandbox.typedOn" . }}
+    # The hash of the typed test values a run used is fixed at creation too (the run policy sets it once): a later re-evaluation of the
+    # request that would stamp another hash is refused instead of changing what the run claims to have used.
+    - name: typedFixed
+      expression: >-
+        oldObject == null || !has(oldObject.metadata) || oldObject.metadata.?annotations[?"krateo.io/typed-values-sha256"].orValue("") == ""
+        || (object != null && has(object.metadata) && object.metadata.?annotations[?"krateo.io/typed-values-sha256"].orValue("") == oldObject.metadata.annotations["krateo.io/typed-values-sha256"])
+        || request.operation == "DELETE"
+{{- end }}
   validations:
     - expression: "variables.isPlatform || !(variables.protectedNew || variables.protectedOld)"
       message: "blueprint-sandbox: sandbox namespaces and their run stamps are set by the platform only."
     - expression: "variables.digestFixed"
       message: "blueprint-sandbox: the chart digest of a run namespace is fixed when it is created."
+{{- if include "blueprint-sandbox.typedOn" . }}
+    - expression: "variables.typedFixed"
+      message: "blueprint-sandbox: the typed values hash of a run namespace is fixed when it is created."
+{{- end }}

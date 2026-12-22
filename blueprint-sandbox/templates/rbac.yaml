@@ -119,6 +119,15 @@ rules:
     resources: [jobs]
     verbs: [get, list, watch, create, update, patch, delete]
 {{- end }}
+{{- if include "blueprint-sandbox.typedOn" . }}
+  # The typed test values (valuesGuard): the run policy reads the blueprint's values ConfigMap in the record namespace and writes the run's
+  # COPY (sandbox-typed-values) into the run namespace it generates. A run namespace does not exist yet when the chart is installed, and an
+  # aggregated role cannot name a namespace, so the verbs are cluster-wide on configmaps. The reach this adds: the background controller
+  # could already write every kind it generates; this adds ConfigMaps to them.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch, create, update, patch, delete]
+{{- end }}
   # The runner's pod, whose reason annotation the write-back reads (the generated Job is kept in sync by Kyverno, so an
   # annotation set on it is reverted).
   - apiGroups: [""]

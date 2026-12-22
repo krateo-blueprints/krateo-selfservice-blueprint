@@ -108,6 +108,9 @@ def namespace(name, labels=None, annotations=None):
 
 
 def policy_file(c):
+    if c.get("typed"):  # the policies as rendered with the typed test values on (hack/kyverno-test.sh)
+        return {"run": ("run-policy-typed.yaml", "GeneratingPolicy"), "reason": ("reason-guard-typed.yaml", "ValidatingPolicy"),
+                "namespace": ("namespace-guard-typed.yaml", "ValidatingPolicy"), "writeback": ("writeback-typed-cli.yaml", "MutatingPolicy")}[c["p"]]
     if c.get("real"):  # the policies as rendered with runner.mode real (hack/kyverno-test.sh)
         return {"run": ("run-policy-real.yaml", "GeneratingPolicy"), "reason": ("reason-guard-real.yaml", "ValidatingPolicy"),
                 "request": ("request-policy-real.yaml", "ValidatingPolicy"), "stamp": ("request-policy-real.yaml", "MutatingPolicy"),
@@ -135,7 +138,7 @@ REAL_DEADLINE = "2026-12-05T08:15:00Z"  # REAL_CREATED + startAfterSeconds 600 +
 REAL_CREATED = "2026-12-05T08:00:00Z"
 
 
-def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contract=""):
+def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contract="", typed=None):
     """What the run policy generates beyond the stub's, and instead of the stub's, with runner.mode real."""
     sa = "sandbox-runner-" + rid
     subject = [{"kind": "ServiceAccount", "name": sa, "namespace": SBX}]
@@ -162,6 +165,8 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contrac
          "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "sandbox-runner"}, "subjects": subject},
     ]
     env = [("RUN_ID", rid), ("RUN_NAMESPACE", ns), ("BLUEPRINT", bp), ("CHART_URL", "oci://x/" + bp), ("CHART_VERSION", "1.0.0"), ("CHART_DIGEST", digest), ("CONTRACT_VERSION", contract)]
+    if typed is not None:  # the typed test values are on: TYPED_VALUES is v1 only when the run has a copy
+        env.append(("TYPED_VALUES", "v1" if typed != "none" else ""))
     env = [{"name": k, "value": v} for k, v in env]
     env += [{"name": "POD", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
             {"name": "POD_NAMESPACE", "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}}}]
@@ -197,18 +202,21 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contrac
     return inns, access, job, vjob
 
 
-def generated(bp, uid, digest, requester, real=False, metering="host", usage="", contract=""):
+def generated(bp, uid, digest, requester, real=False, metering="host", usage="", contract="", typed_doc=False):
+    """typed_doc: False when the typed values are off; None when on and there is no object; else the document (a string)."""
     rid = "r" + uid.replace("-", "")[:12]
     ns = "bp-sbx-" + rid
     labels = {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}
     if real:
-        inns, access, job, vjob = real_objects(bp, rid, ns, labels, digest, metering, usage, contract)
+        thash = None if typed_doc is False else ("none" if not typed_doc else hashlib.sha256(typed_doc.encode("utf-8")).hexdigest())
+        inns, access, job, vjob = real_objects(bp, rid, ns, labels, digest, metering, usage, contract, thash)
     objs = [
         {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns,
             "labels": dict(labels, **{"cleanup.kyverno.io/ttl": "2h", "pod-security.kubernetes.io/enforce": "baseline", "pod-security.kubernetes.io/warn": "restricted"},
                               **({"krateo.io/contract-version": "v2"} if contract == "v2" else {})),
             "annotations": {"krateo.io/blueprint": bp, "krateo.io/tenant-username": "sandbox-test", "krateo.io/chart-digest": digest, "krateo.io/requested-by": requester,
-                                **({"krateo.io/chart-metering": metering} if real else {})}}},
+                                **({"krateo.io/chart-metering": metering} if real else {}),
+                                **({"krateo.io/typed-values-sha256": thash} if real and typed_doc is not False else {})}}},
         {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "sandbox-quota", "namespace": ns}, "spec": {"hard": {
             "pods": "20", "requests.cpu": "4", "requests.memory": "8Gi", "limits.cpu": "8", "limits.memory": "16Gi",
             "persistentvolumeclaims": "5", "requests.storage": "20Gi", "services.loadbalancers": "0", "services.nodeports": "0",
@@ -236,6 +244,9 @@ def generated(bp, uid, digest, requester, real=False, metering="host", usage="",
         # the namespace, quota, limits and default-deny are the same; the run namespace's binding and policies, the run's
         # account in the sandbox namespace, and the Job are the real ones
         objs = objs[:4] + inns + access + [job, vjob]
+        if typed_doc:
+            objs.append({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "sandbox-typed-values", "namespace": ns, "labels": labels},
+                         "data": {"values.yaml": typed_doc}})
     return rid, objs
 
 
@@ -306,6 +317,12 @@ def build(c, d):
             if c.get("contract") == "v2":
                 rx["contract.version"] = "v2"
             ctx.append(cm("blueprint-record-" + bp, RECNS, record(c.get("record", "valid"), bp, rx)))
+        if p == "run" and c.get("typed"):  # the blueprint's record is there in a real run; the CLI cannot list a namespace that holds nothing
+            ctx.append(cm("blueprint-record-" + bp, RECNS, record("valid", bp)))
+        if p == "run" and c.get("other_typed"):  # a values object of ANOTHER blueprint is there and must not be read
+            ctx.append(cm("blueprint-sandbox-values-api", RECNS, {"values.yaml": "x: 1\n"}))
+        if p == "run" and c.get("typed") and c.get("typed_doc") is not None:
+            ctx.append(cm("blueprint-sandbox-values-" + bp, RECNS, {"values.yaml": c["typed_doc"]}))
         for i in range(c.get("running", 0)):
             ctx.append(namespace("bp-sbx-r%012d" % i))
         ctx.append(namespace("tenant-alice"))  # a namespace that is not a run namespace is not counted
@@ -406,7 +423,8 @@ for c in spec["cases"]:
     elif p == "run":
         r = {"policy": "krateo-sandbox-run", "isGeneratingPolicy": True, "kind": kind, "resources": [rname], "result": result}
         if result == "pass":
-            rid, objs = generated(bp, c.get("uid", UID), c.get("digest", DIGEST), c.get("requester", "admin-a"), c.get("real", False), c.get("metering", "host"), c.get("usage", ""), c.get("contract", ""))
+            rid, objs = generated(bp, c.get("uid", UID), c.get("digest", DIGEST), c.get("requester", "admin-a"), c.get("real", False), c.get("metering", "host"), c.get("usage", ""), c.get("contract", ""),
+                                  (c.get("typed_doc") or "") if c.get("typed") else False)
             with open(os.path.join(d, "generated.yaml"), "w") as f:
                 f.write("\n---\n".join(json.dumps(o) for o in objs))
             r["generatedResource"] = "generated.yaml"
@@ -461,8 +479,12 @@ for c in spec["cases"]:
                 "status": {"conditions": c.get("runner", [{"type": "Complete", "status": "True", "lastTransitionTime": "2026-12-05T08:09:00Z"}])}}
         pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sandbox-runner-" + rid + "-abcde", "namespace": SBX,
                "labels": {"job-name": "sandbox-runner-" + rid}}}
+        pann = {}
         if c.get("runner_reason"):
-            pod["metadata"]["annotations"] = {"krateo.io/sandbox-reason": c["runner_reason"]}
+            pann["krateo.io/sandbox-reason"] = c["runner_reason"]
+        pann.update(c.get("pod_annotations") or {})
+        if pann:
+            pod["metadata"]["annotations"] = pann
         ctx = [vjob, rjob, pod]
         ns_ok = c.get("namespace", "ok")
         if ns_ok != "missing":
@@ -472,6 +494,7 @@ for c in spec["cases"]:
             ns_ann = {"krateo.io/blueprint": bp, "krateo.io/chart-digest": c.get("digest", DIGEST)}
             if c.get("metering", "host") != "absent":
                 ns_ann["krateo.io/chart-metering"] = c.get("metering", "host")
+            ns_ann.update(c.get("ns_annotations") or {})
             ctx.append(namespace("bp-sbx-" + rid, ns_labels, ns_ann))
         if c.get("result_cm") is not None:
             data = {"schema": "1", "runId": rid, "blueprint": bp, "deadline": REAL_DEADLINE, "evaluatedAt": REAL_DEADLINE}
@@ -488,6 +511,9 @@ for c in spec["cases"]:
             exp["data"][bp + ".last-test"] = c["last-test"]
             exp["data"][bp + ".tested-digest"] = c.get("tested", DIGEST)
             contract_expect(c, bp, exp)
+            if c.get("typed"):
+                exp["data"][bp + ".tested-values-typed"] = c["typed_expect"]
+                exp["data"][bp + ".tested-values-chart"] = c["chart_expect"]
         dump(os.path.join(d, "patched.yaml"), exp)
         test.update({"resources": ["job.yaml"], "targetResources": ["target.yaml"]})
         test["results"] = [{"policy": "krateo-sandbox-writeback", "isMutatingPolicy": True, "kind": "ConfigMap", "resources": ["blueprint-rollout"],
@@ -512,6 +538,23 @@ for c in spec["cases"]:
     problems = []
     if out.returncode != 0 or re.search(r"[1-9][0-9]* tests failed", text) or "0 tests passed" in text:
         problems.append("kyverno test did not pass: " + " | ".join(l for l in text.splitlines() if l.strip())[-700:])
+    if p == "run" and c.get("typed") and result == "pass":
+        # The CLI's generatedResource check flags an object that is generated and not expected, but NOT one that is expected and missing
+        # (measured: a policy that never generates the copy passes). So the set of generated (kind, name) is compared here, both ways.
+        outdir = os.path.join(d, "generated-out")
+        os.makedirs(outdir)
+        ap = subprocess.run(["kyverno", "apply", os.path.join(d, "policy.yaml"), "--resource", os.path.join(d, "resource.yaml"),
+                             "--context-file", os.path.join(d, "context.yaml"), "-o", outdir], capture_output=True, text=True)
+        got = set()
+        for f in os.listdir(outdir):
+            for doc in re.split(r"^---\s*$", open(os.path.join(outdir, f)).read(), flags=re.M):
+                kind = re.search(r"^kind: (\S+)\s*$", doc, re.M)
+                name = re.search(r"^metadata:\n(?:(?:[ ]{4}.*|)\n)*?[ ]{4}name: (\S+)\s*$", doc, re.M)
+                if kind and name:
+                    got.add((kind.group(1), name.group(1)))
+        want_set = {(o["kind"], o["metadata"]["name"]) for o in objs}
+        if got != want_set:
+            problems.append("generated objects differ: missing %s, unexpected %s" % (sorted(want_set - got), sorted(got - want_set)))
     msg = message_of(text)
     if want_msg is not None:
         if msg != want_msg:

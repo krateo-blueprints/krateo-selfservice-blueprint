@@ -1,0 +1,134 @@
+suite: blueprint-sandbox typed test values on a run
+templates:
+  - templates/run-policy.yaml
+  - templates/writeback-policy.yaml
+  - templates/reason-guard.yaml
+  - templates/namespace-guard.yaml
+  - templates/rbac.yaml
+chart:
+  version: 1.2.3
+tests:
+  # ---- off: nothing of it renders, in any mode
+  - it: renders none of the typed values by default (stub, guard off)
+    template: templates/run-policy.yaml
+    asserts:
+      - notMatchRegex: {path: 'spec.variables[?(@.name == "namespace")].expression', pattern: typed-values}
+      - notExists: {path: 'spec.variables[?(@.name == "typedHash")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "typedCopy")]'}
+  - it: renders none of it in real mode with the guard off
+    template: templates/run-policy.yaml
+    set: {runner.mode: real}
+    asserts:
+      - notExists: {path: 'spec.variables[?(@.name == "typedHash")]'}
+      - notMatchRegex: {path: 'spec.variables[?(@.name == "job")].expression', pattern: TYPED_VALUES}
+      - notMatchRegex: {path: 'spec.variables[?(@.name == "namespace")].expression', pattern: typed-values}
+  - it: renders none of it with the guard on in stub mode (the stub reads nothing, so a stamp would claim values it never used)
+    template: templates/run-policy.yaml
+    set: {valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - notExists: {path: 'spec.variables[?(@.name == "typedHash")]'}
+      - notMatchRegex: {path: 'spec.variables[?(@.name == "job")].expression', pattern: TYPED_VALUES}
+  - it: renders none of it when this release's runner does not read the values (runner.typedValues false), guard on, real mode
+    template: templates/run-policy.yaml
+    set: {runner.mode: real, runner.typedValues: false, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - notExists: {path: 'spec.variables[?(@.name == "typedHash")]'}
+      - notMatchRegex: {path: 'spec.variables[?(@.name == "namespace")].expression', pattern: typed-values}
+      - notMatchRegex: {path: 'spec.variables[?(@.name == "job")].expression', pattern: TYPED_VALUES}
+  - it: the write-back keeps its two keys when off
+    template: templates/writeback-policy.yaml
+    set: {runner.mode: real}
+    asserts:
+      - notMatchRegex: {path: 'spec.mutations[0].applyConfiguration.expression', pattern: tested-values}
+  - it: the reason guard does not know the chart-hash annotation when off
+    template: templates/reason-guard.yaml
+    set: {runner.mode: real}
+    asserts:
+      - notMatchRegex: {path: 'spec.variables[?(@.name == "runnerAnnotations")].expression', pattern: sandbox-values-chart-sha256}
+  - it: the namespace guard has no typed rule when off
+    template: templates/namespace-guard.yaml
+    set: {runner.mode: real}
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 2}
+  - it: no ConfigMap right is added to Kyverno when off
+    template: templates/rbac.yaml
+    set: {runner.mode: real}
+    asserts:
+      - notContains:
+          path: rules
+          content: {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch, create, update, patch, delete]}
+        documentSelector: {path: metadata.name, value: krateo-sandbox-kyverno-background}
+
+  # ---- on
+  - it: the run reads the values object once, by name, and hashes the bytes the copy is made of
+    template: templates/run-policy.yaml
+    set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - matchRegex:
+          path: 'spec.variables[?(@.name == "typedObject")].expression'
+          pattern: 'resource\.Get\("v1", "configmaps", "krateo-blueprint-records", "blueprint-sandbox-values-" \+ variables\.blueprint\)'
+      - equal:
+          path: spec.variables[?(@.name == "typedHash")].expression
+          value: 'variables.typedDoc == "" ? "none" : hash.sha256(variables.typedDoc)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "typedCopy")].expression
+          pattern: '"name": dyn\("sandbox-typed-values"\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "namespace")].expression
+          pattern: '"krateo.io/typed-values-sha256": variables.typedHash'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'TYPED_VALUES.*variables.typedHash == "none" \? "" : "v1"'
+      - contains:
+          path: spec.generate
+          content: {expression: 'generator.Apply(variables.ns, variables.inNamespace + variables.typedCopy)'}
+  - it: "the typed values move WITH the runner image (the tag is this chart's version, so the release that builds the runner sets the flag)"
+    template: templates/run-policy.yaml
+    set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: 'blueprint-sandbox-runner:1\.2\.3'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: TYPED_VALUES
+  - it: the write-back records the platform's stamp and the runner-reported chart hash, on a pass and on a failure alike
+    template: templates/writeback-policy.yaml
+    set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "typedStamp")].expression
+          pattern: 'runNamespace\.\?metadata\.annotations\[\?"krateo.io/typed-values-sha256"\]'
+      - matchRegex:
+          path: spec.variables[?(@.name == "chartHash")].expression
+          pattern: 'jobPods\[0\]\.\?metadata\.annotations\[\?"krateo.io/sandbox-values-chart-sha256"\]'
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'tested-digest": variables.digest,\s+variables.blueprint \+ ".tested-values-typed": variables.typedStamp,\s+variables.blueprint \+ ".tested-values-chart": variables.chartHash,\s+variables.blueprint \+ ".tested-contract"'
+      - matchRegex:
+          path: spec.mutations[0].applyConfiguration.expression
+          pattern: 'last-test": variables.lastTest,\s+variables.blueprint \+ ".tested-values-typed": variables.typedStamp,\s+variables.blueprint \+ ".tested-values-chart": variables.chartHash,\s+variables.blueprint \+ ".tested-digest": variables.digest\s+\}'
+  - it: the reason guard lets the run's own account report the chart hash and nothing else new
+    template: templates/reason-guard.yaml
+    set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - matchRegex:
+          path: 'spec.variables[?(@.name == "runnerAnnotations")].expression'
+          pattern: '"krateo.io/sandbox-values-chart-sha256"'
+      - matchRegex:
+          path: 'spec.validations[0].expression'
+          pattern: 'newChartHash == variables.oldChartHash'
+  - it: the namespace guard fixes the typed hash once set
+    template: templates/namespace-guard.yaml
+    set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 3}
+      - equal: {path: 'spec.validations[2].message', value: 'blueprint-sandbox: the typed values hash of a run namespace is fixed when it is created.'}
+  - it: Kyverno's background controller may read the values object and write the copy, only when on
+    template: templates/rbac.yaml
+    set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch, create, update, patch, delete]}
+        documentSelector: {path: metadata.name, value: krateo-sandbox-kyverno-background}

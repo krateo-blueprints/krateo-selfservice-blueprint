@@ -170,6 +170,28 @@ Known misses, by design (this is a guard against pasting, not a guarantee): a sh
 `clientSecret: hunter2`) is name-shaped and passes; a credential under a key with none of these words passes; a secret split over keys passes.
 YAML 1.1 scalars such as `y`, `n`, `yes`, `on` are booleans here, as in Helm, and a boolean is never a credential.
 
+**A run with typed values** (needs `valuesGuard.enabled`, `runner.typedValues` and `runner.mode: real`; with any of them off nothing below renders, and
+the stub never reads typed values, so a stub run never claims any).
+
+* The run policy reads `blueprint-sandbox-values-<blueprint>` ONCE, with a list and a filter (a missing object is an empty list, whatever
+  `resource.Get` does on a miss), and computes `sha256` of the exact bytes of `values.yaml`, or the literal `none` when there is no object or its
+  document is empty. The hash comes from the bytes the copy is made of: not from the object's own stamp and not from the runner. It is stamped on the
+  run namespace as `krateo.io/typed-values-sha256`, protected like the digest and fixed once set (`krateo-sandbox-namespace`: not even the platform
+  changes or removes it), and the namespace guard already refuses everyone else.
+* Unless it is `none`, the policy copies the bytes into the run namespace as the ConfigMap `sandbox-typed-values` (key `values.yaml`), and only then
+  does the Job get `TYPED_VALUES=v1`. The runner reads the copy, never the original. A copy that is missing when the stamp says there is one is
+  `typed-missing` (a failure, never a silent pass). Typed values written while a test runs do not reach it.
+* The write-back adds two keys to the rollout ConfigMap, on every result, a failure included, so the latest run decides:
+  `<blueprint>.tested-values-typed` (the namespace stamp, or `none`) and `<blueprint>.tested-values-chart` (the hash of the chart's own
+  `sandbox-values.yaml`, which only the runner can know because it opened the chart: the runner reports it on its own pod as
+  `krateo.io/sandbox-values-chart-sha256`, a sha256 or `absent`; anything else is `absent`). The chart hash is recorded, never a gate: it is
+  derivable from the digest. The reason guard lets the run's own account set that annotation on its own pod, in the same way as the reason, and
+  checks its shape. `blueprint-rollout` lets only the platform write both keys (its rule 4).
+* Kyverno's background controller gets `get`, `list`, `watch`, `create`, `update`, `patch` and `delete` on ConfigMaps, cluster-wide, only with the
+  feature on: a run namespace does not exist when the chart is installed and an aggregated role cannot name a namespace.
+* Old runner image with new charts: the release that builds the runner sets `runner.typedValues`, and the image tag is this chart's version, so they
+  move together (`tests/typed_values_test.yaml`).
+
 **Tests.** `tests/values_guard_test.yaml` (off renders nothing, enabled without a group fails the render, operations are CREATE and UPDATE
 only); `tests/kyverno/values-cases.json` and `tests/kyverno/credential-cases.json` (68 cases, every decision of the rule, the false refusals the measurement found, a path 4 levels deep inside lists; the credential-shaped strings are assembled by the harness, so no file holds one) through `hack/kyverno-test.sh` (4800 bytes pass, 4801 and a multi-byte document refused, depth 16 pass and
 17 refused, every code above, clearing, the three stamps and a forged stamp overwritten); `hack/kyverno-values-controls.sh` plants one defect per
