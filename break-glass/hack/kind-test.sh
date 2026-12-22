@@ -347,7 +347,7 @@ until_refused "the binding policy" "the break-glass controller may bind only the
 # Create and delete straight away: the controller's own orphan sweep would remove a binding whose grant does not exist within one pass.
 create_then_delete() { local out
   for _ in 1 2 3; do
-    out=$(CTRL create -f <(bind_yaml pam-probe-u1 ClusterRole view "$GOODSUBJ") 2>&1) || { echo "create: $out"; return 1; }
+    out=$(CTRL create -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view "$GOODSUBJ") 2>&1) || { echo "create: $out"; return 1; }
     out="$out; $(CTRL delete clusterrolebinding pam-probe-u1 2>&1)" && { echo "$out"; return 0; }
   done; echo "$out"; return 1; }
 expect_ok "(a) the controller creates a correctly shaped binding (named pam-<grant>-<uid>, both labels, a declared role, the one matching group) and deletes it" create_then_delete
@@ -368,11 +368,11 @@ ROOT create clusterrolebinding pam-probe-u9 --clusterrole=empty-probe --group=pr
 expect_refused "(b) a pam-* binding whose name differs from pam-<grant>-<uid> of its labels is refused" "may delete only a binding it made" CTRL delete clusterrolebinding pam-probe-u9
 for b in pam-probe-nouid pam-probe-u9; do k get clusterrolebinding $b >/dev/null 2>&1 && pass "(b) $b is still there" || fail "(b) $b is gone"; done
 expect_refused "(b) a roleRef outside the declared scopes is refused" "may bind only the roles" CTRL create --dry-run=server -f "$S/bind-outside.yaml"
-expect_refused "(b) a second subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:u1"},{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"extra"}]')
-expect_refused "(b) a group that does not match the labels is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:other"}]')
-expect_refused "(b) a User subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"krateo:pam:probe:u1"}]')
-expect_refused "(b) a binding whose name is not pam-<grant>-<uid> is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml other-name ClusterRole view "$GOODSUBJ")
-expect_refused "(b) a binding without the labels is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole view "$GOODSUBJ" '{}')
+expect_refused "(b) a second subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:u1"},{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"extra"}]')
+expect_refused "(b) a group that does not match the labels is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"Group","name":"krateo:pam:probe:other"}]')
+expect_refused "(b) a User subject is refused" "may bind only one Group" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view '[{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"krateo:pam:probe:u1"}]')
+expect_refused "(b) a binding whose name is not pam-<grant>-<uid> is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml other-name ClusterRole krateo-break-glass-view "$GOODSUBJ")
+expect_refused "(b) a binding without the labels is refused" "may create only a binding named" CTRL create --dry-run=server -f <(bind_yaml pam-probe-u1 ClusterRole krateo-break-glass-view "$GOODSUBJ" '{}')
 # (c) nobody else is touched by the policy.
 expect_ok "(c) a non-controller identity (system:masters) creates a binding of the same unshaped kind" ROOT create clusterrolebinding unshaped-probe --clusterrole=empty-probe --user=probe-nobody
 expect_ok "(c) the same identity deletes a ClusterRoleBinding that is not pam-* and has no label" ROOT delete clusterrolebinding unshaped-probe
