@@ -375,5 +375,23 @@ mutant 's|onboarding\["trial-duration-hours"\]=os.environ\["TRIAL_PREVIEW_HOURS"
   check "mutation: a preview that ignores its length reports the configured one (caught)" '! grep -q "ns/tenant-recent: EXPIRED" "$WORK/out"'; }
 rm -rf "$WORK/mut"
 
+echo "# 20 a delete refused by the reaper's delete policy does not stop the teardown; any other delete error still does"
+state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" \
+  "$(secret john-clientconfig uid-j john | sed 's/"annotations"/"_delete_error":"policy","annotations"/'),$(secret john-clientconfig-stepup uid-js john)" '{}'
+teardown tenant-john; rc=$?
+check "policy refusal: exit 0, the teardown goes on and deletes the namespace" '[ $rc = 0 ] && logged "delete namespace tenant-john"'
+check "policy refusal: warned, nothing hidden; the step-up (not refused) is deleted" 'grep -q "john-clientconfig left in place: refused by the reaper.s delete policy" "$WORK/out" && logged "delete secret krateo-system/john-clientconfig-stepup"'
+check "policy refusal: the ledger holds the user (the next sign-in is refused by the re-login policy)" '[ -n "$(ledger john)" ]'
+state "$(ns tenant-jane '{"krateo.io/tenant-username":"jane"}' "$(kyv jane uid-n)")" \
+  "$(secret jane-clientconfig uid-n jane | sed 's/"annotations"/"_delete_error":"Forbidden","annotations"/')" '{}'
+teardown tenant-jane; rc=$?
+check "any other delete error: exit 1, the namespace is NOT deleted, the next pass retries" '[ $rc = 1 ] && ! logged "delete namespace tenant-jane"'
+mutant_td(){ rm -rf "$WORK/mutd"; cp -R "$FILES" "$WORK/mutd"; sed -i.bak "$1" "$WORK/mutd/trial-teardown.sh"; rm -f "$WORK/mutd/trial-teardown.sh.bak"; cmp -s "$FILES/trial-teardown.sh" "$WORK/mutd/trial-teardown.sh" && { ko "teardown mutation changed nothing"; return 1; }; return 0; }
+mutant_td "s|elif grep -q \"ValidatingAdmissionPolicy 'trial-reaper-delete'\" \"\$TMPD/err\"; then|elif false; then|" && {
+  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(secret john-clientconfig uid-j john | sed 's/"annotations"/"_delete_error":"policy","annotations"/')" '{}'
+  HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
+  check "mutation: a teardown that treats the policy refusal as any error stops (caught)" '[ $rc = 1 ] && ! logged "delete namespace tenant-john"'; }
+rm -rf "$WORK/mutd"
+
 echo "# $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -86,6 +86,12 @@ if kind == "secret":
                                         a.get("authn.krateo.io/username", ""), a.get("authn.krateo.io/groups", "")]))
         sys.exit(0)
     if verb == "delete":
+        o = st["secrets"].get(key)
+        if o: o["_delete_error"] = o.get("_delete_error") or o.get("metadata", {}).get("_delete_error")
+        if o and o.get("_delete_error") == "policy":  # the reaper's delete policy refuses
+            sys.stderr.write("Error from server (Invalid): admission webhook: ValidatingAdmissionPolicy 'trial-reaper-delete' with binding 'trial-reaper-delete' denied request: refused\n"); sys.exit(1)
+        if o and o.get("_delete_error"):
+            sys.stderr.write("Error from server (%s): secrets \"%s\" is forbidden\n" % (o["_delete_error"], name)); sys.exit(1)
         st["secrets"].pop(key, None); save(); log("delete secret " + key); sys.exit(0)
 if kind == "configmap":
     key = "%s/%s" % (ns, name)

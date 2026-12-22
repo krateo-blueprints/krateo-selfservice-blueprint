@@ -153,9 +153,15 @@ else:
 PY
 )"
     case "$verdict" in
-      delete*) "${K[@]}" delete secret "$cand" -n "$CREDIT_NS" --ignore-not-found >/dev/null \
-                 || { echo "$T ERROR: cannot delete secret ${cand}"; exit 1; }
-               echo "$T   deleted ${cand} (${verdict#delete })" ;;
+      delete*) if "${K[@]}" delete secret "$cand" -n "$CREDIT_NS" --ignore-not-found >/dev/null 2> "$TMPD/err"; then
+                 echo "$T   deleted ${cand} (${verdict#delete })"
+               elif grep -q "ValidatingAdmissionPolicy 'trial-reaper-delete'" "$TMPD/err"; then
+                 # The delete policy (templates/delete-policy.yaml) refused: the Secret is not provably a person's (no principal label). The
+                 # keys are revoked and the user is in the ledger, which refuses the next sign-in, so the teardown goes on and leaves it.
+                 echo "$T   ::warning:: ${cand} left in place: refused by the reaper's delete policy (no person label)"
+               else
+                 echo "$T ERROR: cannot delete secret ${cand}: $(cat "$TMPD/err")"; exit 1
+               fi ;;
       *)       echo "$T   ::warning:: kept ${cand}: not provably ${TUSER}'s (${verdict#keep })" ;;
     esac
   done < "$TMPD/candidates"
