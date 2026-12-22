@@ -247,6 +247,27 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
 - **Needs** get/list/watch on `apps` Deployments and StatefulSets (granted in `templates/rbac.yaml`;
   the Secret read was already there), still no delete verb.
 
+### An administrator prepares a tenant
+
+An administrator may make a tenant's namespace before the person first signs in, to reserve the name or to set what the policy does
+not (the plan, for example). The policy never adopts and never squats, so the order matters:
+
+1. **Reserve the name.** The tenant namespace is `tenant-<username-label>` (the username itself for a plain DNS label of at most 56
+   characters). Check that it does not exist: `kubectl get namespace tenant-<user>`. If it exists, look at its annotation
+   `krateo.io/tenant-username`: if it names somebody else, choose another name, because the policy generates nothing into it
+   (that is the guard, not a fault).
+2. **Create the namespace** with the labels and annotations the policy itself writes, plus what you want to keep:
+   labels `krateo.io/tenant=true` and `krateo.io/tenant-user=<user>`, annotation `krateo.io/tenant-username=<user>` (this one is what
+   makes it the user's), and for example `llm.krateo.io/plan=standard`.
+3. **Create the tenant**: the person signs in. authn writes the session Secret `<user>-clientconfig` first with annotations only
+   (nothing is generated, the policy matches only labelled Secrets) and updates it at the sign-in with the labels, the groups and the
+   data. That update generates Role, RoleBinding, LimitRange and ResourceQuota in the prepared namespace within seconds.
+
+The namespace itself is never changed by the policy: same UID, your labels and annotations as you wrote them, no Kyverno labels added.
+Another sign-in or a background scan changes nothing that is there and restores a deleted object of the four. Without step 2 the
+policy creates the namespace itself. Proven on kind by `tenant-onboarding/hack/prepared-tenant-e2e.sh`, run by the workflow
+`tenant-onboarding-prepared-kind` on every change of this chart.
+
 ### What it never does
 
 - **It never deletes.** `synchronize` is off. In Kyverno 1.19.2 every GeneratingPolicy path that
