@@ -51,25 +51,52 @@ Tests: `helm unittest trial-reaper` (the guard, with the cluster mocked), `bash 
 `bash trial-reaper/tests/kind/onboarding.sh` (kind: a fresh install, a tenant namespace, expiry, a standard tenant, a foreign
 ConfigMap, and the selfservice-krateo chart reading the same values).
 
-## What the reaper may delete (`deletePolicy`, default on)
+## What the reaper may delete and change (`deletePolicy`, default on)
 
-The reaper's Role holds `get` and `delete` on every Secret of `creditNamespace`: RBAC cannot name the Secrets it removes, their names derive
+The reaper's Role holds `get`, `patch` and `delete` on every Secret of `creditNamespace`: RBAC cannot name the Secrets it touches, their names derive
 from tenant data. A taken-over reaper could therefore sign every administrator out. A `ValidatingAdmissionPolicy` (`trial-reaper-delete`, with a
-binding that denies) narrows the reaper's ServiceAccount, and only it (other callers are outside the policy), to four name forms:
-`<cluster>-llm-client-key`, `<cluster>-llm-client-key-b`, `<user>-clientconfig`, `<user>-clientconfig-stepup`. A session Secret counts only when
-`oldObject` proves it is a person's: it carries `deletePolicy.personLabel` (default `authn.krateo.io/principal=human`, written by authn) and no
-group of its `authn.krateo.io/groups` annotation is in `adminGroups`. A machine's, an administrator's, an unlabelled and any other Secret is refused
-with a message that names none. `failurePolicy: Fail`. Needs Kubernetes 1.30 or later; with an empty `personLabel` only the administrator test remains.
-Tests: `helm unittest trial-reaper` and `bash trial-reaper/tests/kind/delete-policy.sh` (the deletes are made as the reaper's ServiceAccount; with the
-binding removed the same delete goes through).
+binding that denies) narrows the reaper's ServiceAccount, and only it (other callers are outside the policy), to:
+
+- **DELETE** `<cluster>-llm-client-key`, `<cluster>-llm-client-key-b` (a tenant's gateway keys) and `<user>-clientconfig-stepup` (a person's step-up Secret);
+- **UPDATE** `<user>-clientconfig`, and only the strip described below. A DELETE of `<user>-clientconfig` is refused.
+
+A session Secret counts only when `oldObject` proves it is a person's: it carries `deletePolicy.personLabel` (default `authn.krateo.io/principal=human`,
+written by authn) and no group of its `authn.krateo.io/groups` annotation is in `adminGroups`. A machine's, an administrator's, an unlabelled and any other Secret
+is refused with a message that names none. `failurePolicy: Fail`. Needs Kubernetes 1.30 or later; with an empty `personLabel` only the administrator test remains.
+Tests: `helm unittest trial-reaper` and `bash trial-reaper/tests/kind/delete-policy.sh` (the requests are made as the reaper's ServiceAccount; with the
+binding removed the same requests go through).
+
+**The session Secret is stripped, never deleted.** `<user>-clientconfig` holds two things: the credential (a client certificate and its key) and the person's name
+claim (`authn.krateo.io/claim`, the identity the username was issued to). Bindings that name the person (their sign-in times, their layout, a cost reader) outlive the
+tenant. authn refuses a sign-in whose name has such a binding and no claim (`name_bound`, 403), and issues a name with no claim to whoever signs in first. A teardown
+that deleted the Secret therefore made every approved return fail, or gave the name away. So the teardown does what authn itself does when a credential expires
+(`credentialstrip`): it removes the certificate and the key (every key of `data` except `certificate-authority-data`, `server-url` and `proxy-url`) and sets
+`authn.krateo.io/credential-stripped-at`; the claim, the username, the groups, the labels and the uid stay. The patch carries the resourceVersion that was read, so a
+sign-in that rewrote the Secret meanwhile wins with a Conflict (the teardown stops, the next pass retries). The policy admits exactly that change and nothing else:
+no certificate and no key in the new object, every other key of `data`, the labels, the type and the owners as they were, the annotations as they were plus the
+marker, and a claim in the old object. A Secret without a claim (or, with exact usernames, without the username annotation) is kept whole with a warning: authn keeps
+such a Secret too, since without the certificate nobody could prove whose it is. The step-up Secret holds no claim and is deleted as before.
+
+**Who does what when a person comes back, or leaves for good.**
+- *Trial ends:* the reaper strips the session Secret and records the user in `trial-ledger`. The re-login policy refuses the person's sign-in while the entry exists.
+- *An administrator approves the return:* remove the user's entry from `trial-ledger`. The same identity (same strategy, issuer and subject) signs in, authn finds its
+  claim, writes a fresh certificate into the stripped Secret, and the bindings that survived apply at once. Another identity under the same name is refused (`name_claimed`).
+- *The person leaves for good:* identity lifecycle removes the bindings that name them (authn's sign-in times binding removes its Role and ConfigMap with it) and the claim,
+  that is the session Secret. The reaper never does this: it may not delete a session Secret, which is the point of the policy. Until then the name stays theirs.
+
+**A session Secret a previous version already deleted.** The claim is gone and the bindings may still name the person, so their next sign-in is refused as `name_bound`
+(or, once the bindings are removed, goes to whoever signs in first). Before removing the ledger entry, an administrator re-creates the reservation described in
+`docs/tenant-onboarding.md` ("An administrator prepares a tenant", step 1): a Secret `<user>-clientconfig` in `creditNamespace`, annotations only (no labels, no data),
+`authn.krateo.io/username` and `authn.krateo.io/claim` set to the person's identity as the identity provider states it (strategy, issuer, subject), compared by program
+against the provider's answer. Then remove the ledger entry. Without the reservation the return stays refused.
 
 **Where the person label comes from.** authn writes `authn.krateo.io/principal`, `authn.krateo.io/username-label` and the username annotation only with exact
 usernames on (`exactUsernames.enabled: true`, `AUTHN_EXACT_USERNAMES`). The session Secret and the step-up Secret are written by the same code with the same labels and
 annotations: `storage.go` (`Put`) calls `ExactIdentity` (`naming.go`) for every credential Secret it writes, and the step-up flag only changes the name
 (`StepUpSecretName`); read in authn 0.79.0 and 0.80.0. So a person's step-up carries the label and the groups annotation too. Without exact usernames the policy lets no
-session Secret be deleted: the safe direction; set `deletePolicy.personLabel` empty to keep the administrator test only.
+session Secret be stripped or deleted: the safe direction; set `deletePolicy.personLabel` empty to keep the administrator test only.
 
-**If one delete is refused.** The teardown records the user in the ledger before it touches a session Secret. A delete the policy refuses (a session Secret without the
+**If one request is refused.** The teardown records the user in the ledger before it touches a session Secret. A strip or delete the policy refuses (a session Secret without the
 person label) is reported as a warning and the Secret is left in place; the teardown goes on and deletes the namespace, and the ledger refuses the user's next sign-in. Any
 other delete error still stops the teardown before the namespace is deleted, and the next pass tries again. Known limit: `delegated-<hash>` (an agent's credential on behalf
 of a person) carries username, groups and strategy but on purpose no `principal` label, so the policy does not let the reaper delete it; it runs out with the person's token.
@@ -103,7 +130,7 @@ grants `get` on ConfigMaps, so this chart adds no RBAC for it; the reaper never 
 
 ## Re-login refusal (`reloginPolicy.enabled`, default `true`)
 
-The sign-in service stores a user's session in `<user>-clientconfig`. After the reaper deletes it, the user's next
+The sign-in service stores a user's session in `<user>-clientconfig`. After the reaper has stripped it (the claim stays, the certificate goes), the user's next
 sign-in would let tenant onboarding generate a fresh namespace and so a fresh trial. The chart therefore ships the
 enforcement pair of the ledger: a Kyverno `ValidatingPolicy` (`policies.kyverno.io/v1`) named `tenant-trial-relogin`
 that refuses the sign-in of a user whose entry in `trial-ledger` is non-empty, with
@@ -149,7 +176,7 @@ in `adminGroups` makes the user an admin; an absent annotation means not an admi
   alone. A wrongly recorded admin is released without hand-editing the ledger. In a dry run it only reports.
 - Policy: decides on `object` (the groups of this sign-in), never on `oldObject`. A ledgered admin can sign in again,
   which writes a fresh clientconfig, after which the next reaper pass removes the stale ledger entry.
-- Limit: if the clientconfig is absent (for example the earlier teardown deleted it and the refused sign-in never
+- Limit: if the clientconfig is absent (for example a teardown of an earlier version deleted it and the refused sign-in never
   recreated it), admin status cannot be told, so a namespace then follows the trial rules as before and an existing
   ledger entry stays until the admin signs in once (the policy lets them).
 - `adminGroups` must be a non-empty list; `""`, `*`, entries with a newline and `system:*` groups are refused at render.

@@ -92,6 +92,21 @@ if kind == "secret":
         else:
             sys.stderr.write("FAKE KUBECTL: the reaper asked for a Secret's content (-o %s); it may ask for metadata only\n" % out); sys.exit(99)
         sys.exit(0)
+    if verb == "patch":  # the session strip: a JSON merge patch (null removes a data key), with the resourceVersion read
+        o = st["claims"].get(key) or notfound("secrets", name)
+        pe = o.get("_patch_error") or o.get("metadata", {}).get("_patch_error")
+        if pe == "policy":
+            sys.stderr.write("Error from server (Invalid): admission webhook: ValidatingAdmissionPolicy 'trial-reaper-delete' with binding 'trial-reaper-delete' denied request: refused\n"); sys.exit(1)
+        if pe:
+            sys.stderr.write("Error from server (%s): secrets \"%s\" is forbidden\n" % (pe, name)); sys.exit(1)
+        p = json.loads(opt("-p"))
+        if p.get("metadata", {}).get("resourceVersion") not in (None, o["metadata"].get("resourceVersion")):
+            sys.stderr.write("Error from server (Conflict): Operation cannot be fulfilled on secrets \"%s\"\n" % name); sys.exit(1)
+        # content is not kept here: only WHICH keys the patch removes is recorded, for the test to read
+        o.setdefault("_removed", []).extend(k for k, v in (p.get("data") or {}).items() if v is None)
+        for k, v in (p.get("metadata", {}).get("annotations") or {}).items():
+            o["metadata"].setdefault("annotations", {})[k] = v
+        save(); log("patch secret " + key); sys.exit(0)
     if verb == "delete":
         o = st["claims"].get(key)
         if o: o["_delete_error"] = o.get("_delete_error") or o.get("metadata", {}).get("_delete_error")
