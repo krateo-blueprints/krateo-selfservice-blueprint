@@ -319,6 +319,7 @@ spec:
         repo: oci://ghcr.io/krateo-blueprints/charts
         version: 0.1.3
         watchNamespaces: krateo-system
+    otlpEndpoint: http://otel-collector-daemonset-local.krateo-system.svc:4318
     platformStatus:
       enabled: true
     releaseName: installer
