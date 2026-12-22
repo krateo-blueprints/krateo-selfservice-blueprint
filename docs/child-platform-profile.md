@@ -130,6 +130,18 @@ node reaches existing children on their next reconcile, and the child installer'
 `componentValuesUnset` is not used: it takes `<component>.<key>` of a pinned component, and `gatedActions` is not one. The installer's schema
 node is closed and has no required key, so `{enabled: false}` alone validates (`hack/check-child-gated-actions-schema.sh` renders the off case, validates it and plants controls).
 
+## What a change of the profile does
+
+The profile is read by every render of every existing customer platform, not only by new ones, so **a change of the profile applies to
+every existing customer platform at the next pass of its controller** (the composition's resync, three minutes by default), also with
+`upgradePolicy: Manual`: that setting only holds back the chart version of the definition, not what the render reads from the profile.
+
+- If the change alters the configuration of the platform's vcluster (its helm list or any other value of the `Vcluster` object), that
+  platform's control plane restarts once: the portal kept serving in a rehearsal, the platform's own API is briefly unavailable.
+- A changed `childKrateo.installer.version` also makes the installer inside each customer platform update to it.
+- Before changing the profile in a live installation, render the `Vcluster` of an existing customer with the new profile and compare it with
+  the one that exists; no difference means nothing restarts.
+
 ## Moving a deployment
 
 In the installer's Installer CR, the `componentValues` keys for the platform-wide settings move from the
