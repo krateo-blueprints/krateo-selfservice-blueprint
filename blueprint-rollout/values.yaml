@@ -55,3 +55,10 @@ backgroundController:
 # Turn off when the platform grants these itself.
 approverRbac:
   enabled: true
+
+# The test values typed in the portal (blueprint-sandbox chart, valuesGuard): with it ON the approvers' Role in recordNamespace also holds
+# `create` on configmaps, because RBAC cannot restrict a name on create; the guard in blueprint-sandbox is then the only limit on WHICH
+# ConfigMap an approver may create. OFF by default and no create right is rendered. Set it together with blueprint-sandbox's
+# valuesGuard.enabled (hack/check-values-guard-switch.sh refuses a release where they differ).
+valuesGuard:
+  enabled: false

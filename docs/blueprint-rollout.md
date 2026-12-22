@@ -287,9 +287,11 @@ Unless `approverRbac.enabled` is `false`, the chart renders, for each group in `
 
 | namespace | resource | verbs |
 |---|---|---|
-| `recordNamespace` | `configmaps`, any name | `get`, `patch` |
+| `recordNamespace` | `configmaps`, any name | `get`, `patch`; and `create` only with `valuesGuard.enabled` (below) |
 | `config.namespace` | `configmaps` named `config.name` (and `settingsName` when `settingsNamespace` is the same namespace) | `get` |
 | `settingsNamespace`, when it is not `config.namespace` | `configmaps` named `settingsName` | `get` |
+
+**The create right** (`valuesGuard.enabled`, off by default). RBAC cannot restrict a name on `create`, so with the switch on an approver can create any ConfigMap in `recordNamespace`. What they may create is limited by the guard of the `blueprint-sandbox` chart (`docs/blueprint-sandbox.md`, "Test values typed in the portal"): only `blueprint-sandbox-values-<blueprint>` for a blueprint with a record (an approver who stepped up), and a record `blueprint-record-<name>`, which the record guard judges as it always did. Never switch the right on without that guard: the two switches are checked together in CI. With the switch off no `create` is rendered, for any group.
 
 The chart grants RBAC only in namespaces it creates (the record namespace) or the platform guarantees (`krateo-system`). The
 page's widget and RESTAction reads are not granted here: the page chart that owns the page namespace grants them. A test
@@ -330,6 +332,7 @@ helm install blueprint-rollout oci://ghcr.io/krateo-blueprints/charts/blueprint-
 | `settingsName` | `blueprint-rollout-settings` | name of the read-only ConfigMap the portal reads: key `approverGroups`, a JSON array rendered from `approverGroups`, so the policies and the portal share one source |
 | `settingsNamespace` | `krateo-system` | the namespace the settings ConfigMap renders in. Never `recordNamespace`: approvers can patch every ConfigMap there, so the chart refuses to render the settings in it |
 | `approverRbac.enabled` | `true` | render the approver Roles and RoleBindings (see "Approver RBAC"); set `false` when the platform grants them itself |
+| `valuesGuard.enabled` | `false` | give the approver groups `create` on ConfigMaps in `recordNamespace`, so an approver can save the test values typed in the portal (`blueprint-sandbox-values-<blueprint>`); set it together with `blueprint-sandbox`'s `valuesGuard.enabled` (`hack/check-values-guard-switch.sh` runs in CI) |
 | `approverGroups` | `["admins"]` | groups allowed to change a stage or tenants, and to approve a blueprint version |
 | `reservedNames` | `[]` | blueprint names a record may not take (see the record guard); supplied by the platform installer |
 | `backgroundController.namespace`, `.name` | `kyverno`, `kyverno-background-controller` | the one identity allowed to write `last-test` and `tested-digest` |

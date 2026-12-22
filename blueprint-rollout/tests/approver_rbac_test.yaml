@@ -86,3 +86,37 @@ tests:
       approverRbac.clusterWide: true
     asserts:
       - failedTemplate: {}
+
+  - it: renders no create right with the typed-values switch off (the default), for any group
+    set:
+      approverGroups: [ops, "platform:approvers"]
+    asserts:
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records}
+        notContains:
+          path: "rules[0].verbs"
+          content: create
+
+  - it: adds create, and only create, to the records Role with the typed-values switch on, for every group
+    set:
+      valuesGuard: {enabled: true}
+      approverGroups: [ops, "platform:approvers"]
+    asserts:
+      - hasDocuments: {count: 6}
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records}
+        equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, patch, create]
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-rollout}
+        equal:
+          path: rules[0].verbs
+          value: [get]
+
+  - it: renders no create right at all when the approver RBAC is off, whatever the typed-values switch says
+    set:
+      approverRbac: {enabled: false}
+      valuesGuard: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
