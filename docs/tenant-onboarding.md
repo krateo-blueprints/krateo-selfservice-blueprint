@@ -255,13 +255,12 @@ the name (the session Secret carries none), and the policy's server-side apply s
 stays through later sign-ins and background scans (`hack/prepared-tenant-e2e.sh`, step 7, proves it on a namespace the policy created and on a
 prepared one).
 
-- **Who writes it:** an administrator, with the administrator's own token (the portal's rename action, or `kubectl annotate namespace
-  tenant-<user> krateo.io/display-name="Acme S.p.A."`). A customer cannot: a Namespace is cluster-scoped, a tenant holds only a namespaced Role, and
-  tenants never get a ClusterRole (`tenant-admission/hack/display-name-proof.sh` asks the API server as a tenant user and as an administrator).
-- **What it may say** (the ValidatingAdmissionPolicy `krateo-namespace-display-name` of the `tenant-admission` chart, for every Namespace): 1 to 64
-  characters, the first a letter or a digit (Unicode letters count), the others letters, digits, spaces and `. , & ' ’ ( ) / -`, the last a letter,
-  a digit, a dot or a closing parenthesis. No control character, no newline, no `<` or `>`. A value that did not change on an update is not checked,
-  so a namespace that carries an older value stays updatable.
+- **Who writes it:** an administrator, with the administrator's own token (the portal's rename action on the Tenants card, or `kubectl annotate
+  namespace tenant-<user> krateo.io/display-name="Acme S.p.A."`). A customer cannot: a Namespace is cluster-scoped, a tenant holds only a namespaced
+  Role, and tenants never get a ClusterRole. `hack/prepared-tenant-e2e.sh` (step 7) asks the API server as the customer (`patch` and `update` on its own
+  Namespace, and on somebody else's: refused) and, as a positive control, as a cluster administrator.
+- **What it may say:** decided by the namespace guard of the platform (the administrators' write guard on tenant namespaces), not by this chart; this
+  chart never checks the value.
 - **Where the name comes from:** the access request's `company` is what the person typed, so it is a suggestion for the administrator, never copied
   automatically. Removing the annotation returns the portal to the fallback.
 
