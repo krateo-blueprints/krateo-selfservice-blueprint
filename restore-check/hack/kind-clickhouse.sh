@@ -292,7 +292,7 @@ h upgrade --install restore-check "$S/chart" --namespace restore-check-system --
   --set sets.billing.newest.table=exampledb.records --set sets.billing.newest.column=rated_at \
   --set sets.audit.credentials.existingSecret.name=reader --set sets.billing.credentials.existingSecret.name=reader \
   --set sets.audit.readTimeoutSeconds=30 --set sets.audit.restoreTimeoutSeconds=300 \
-  --set rpoTargetSeconds.audit=7200 > "$S/helm.log" 2>&1 && pass "the chart installed" || { tail -20 "$S/helm.log"; fail "helm install"; exit 1; }
+  --set rpoTargetSeconds.audit=7200 --set rpoTargetSeconds.billing=93600 > "$S/helm.log" 2>&1 && pass "the chart installed" || { tail -20 "$S/helm.log"; fail "helm install"; exit 1; }
 
 # krateo-audit-worm's own scripts, rendered from the chart at the pinned commit (the same ConfigMap the platform has in krateo-system)
 OBS_COMMIT=afeea2cbe292c92dfa11be510e285d42b3cb3fea
