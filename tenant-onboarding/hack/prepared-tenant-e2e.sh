@@ -11,6 +11,8 @@
 #   1 namespace by hand   2 annotations-only Secret: nothing   3 sign-in UPDATE: 4 objects, namespace untouched
 #   4 namespace of somebody else: nothing   5 second sign-in and a background scan: nothing doubles, nothing breaks
 #   6 control: no namespace beforehand, the policy creates it
+#   7 the display name an administrator sets (krateo.io/display-name) survives another sign-in and a background scan, on a namespace the
+#     policy created (tenant-bob) and on a prepared one (tenant-acme)
 set -uo pipefail
 KYVERNO_CHART="${KYVERNO_CHART:-3.9.2}"
 : "${KC:?KC must point at the kubeconfig of a disposable kind cluster}"
@@ -173,6 +175,24 @@ expect "$(k get namespace tenant-bob -o name 2>/dev/null)" "" "tenant-bob does n
 secret_prepared bob; sleep 15; secret_signin bob
 if waitFor 180 complete bob; then pass "the policy created tenant-bob and its four objects after ${WAITED}s"; else fail "policy did not create tenant-bob"; dump; fi
 expect "$(k get namespace tenant-bob -o jsonpath='{.metadata.labels.krateo\.io/tenant}{" "}{.metadata.annotations.krateo\.io/tenant-username}')" "true bob" "the policy wrote the tenant label and the username annotation"
+
+step "7. The display name an administrator sets stays (annotation krateo.io/display-name, never written by the policy)"
+expect "$(k get namespace tenant-bob -o jsonpath='{.metadata.annotations.krateo\.io/display-name}')" "" "the policy wrote no display name on tenant-bob"
+k annotate namespace tenant-bob krateo.io/display-name="Bob & Sons" >/dev/null && pass "an administrator annotated tenant-bob (a namespace the policy created)" || fail "annotate tenant-bob"
+k annotate namespace tenant-acme krateo.io/display-name="Acme S.p.A." >/dev/null && pass "an administrator annotated tenant-acme (a prepared namespace)" || fail "annotate tenant-acme"
+bobuid="$(uid namespace tenant-bob)"
+touch_login bob; touch_login acme; sleep 30
+expect "$(k get namespace tenant-bob -o jsonpath='{.metadata.annotations.krateo\.io/display-name}')" "Bob & Sons" "tenant-bob keeps its display name after another sign-in"
+expect "$(k get namespace tenant-acme -o jsonpath='{.metadata.annotations.krateo\.io/display-name}')" "Acme S.p.A." "tenant-acme keeps its display name after another sign-in"
+# a spec change of the policy starts a background scan (generateExisting): the annotation survives that too
+h upgrade tenant-onboarding "$WORK/chart" -n krateo-system --set-json 'tenantGroups=["/tenants","/other","/more"]' --wait --timeout 5m >/dev/null 2>&1 \
+  && pass "policy spec changed again (a third tenant group): a background scan" || fail "helm upgrade (scan)"
+k delete limitrange tenant-default-requests -n tenant-bob >/dev/null
+if waitFor 180 complete bob; then pass "the scan ran (it restored the deleted LimitRange after ${WAITED}s)"; else fail "the scan did not run"; dump; fi
+expect "$(k get namespace tenant-bob -o jsonpath='{.metadata.annotations.krateo\.io/display-name}')" "Bob & Sons" "tenant-bob keeps its display name after the scan"
+expect "$(k get namespace tenant-acme -o jsonpath='{.metadata.annotations.krateo\.io/display-name}')" "Acme S.p.A." "tenant-acme keeps its display name after the scan"
+expect "$(uid namespace tenant-bob)" "$bobuid" "tenant-bob is the same namespace (same UID)"
+expect "$(k get namespace tenant-bob -o jsonpath='{.metadata.annotations.krateo\.io/tenant-username}')" bob "tenant-bob still names its user"
 
 echo; [ "$FAILS" = 0 ] && echo "ALL PASSED" || { echo "$FAILS FAILED"; dump; }
 exit "$FAILS"

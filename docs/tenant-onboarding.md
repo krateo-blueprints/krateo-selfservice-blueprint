@@ -247,6 +247,24 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
 - **Needs** get/list/watch on `apps` Deployments and StatefulSets (granted in `templates/rbac.yaml`;
   the Secret read was already there), still no delete verb.
 
+### The name the portal shows for a tenant
+
+The portal shows a tenant by `krateo.io/display-name` on its Namespace ("Acme S.p.A."), then by the label `krateo.io/tenant-user`, then by the
+namespace's name; a portal that does not know the annotation ignores it. **The policy never writes it and never removes it**: it does not know
+the name (the session Secret carries none), and the policy's server-side apply sets only its own fields, so an annotation an administrator adds
+stays through later sign-ins and background scans (`hack/prepared-tenant-e2e.sh`, step 7, proves it on a namespace the policy created and on a
+prepared one).
+
+- **Who writes it:** an administrator, with the administrator's own token (the portal's rename action, or `kubectl annotate namespace
+  tenant-<user> krateo.io/display-name="Acme S.p.A."`). A customer cannot: a Namespace is cluster-scoped, a tenant holds only a namespaced Role, and
+  tenants never get a ClusterRole (`tenant-admission/hack/display-name-proof.sh` asks the API server as a tenant user and as an administrator).
+- **What it may say** (the ValidatingAdmissionPolicy `krateo-namespace-display-name` of the `tenant-admission` chart, for every Namespace): 1 to 64
+  characters, the first a letter or a digit (Unicode letters count), the others letters, digits, spaces and `. , & ' ’ ( ) / -`, the last a letter,
+  a digit, a dot or a closing parenthesis. No control character, no newline, no `<` or `>`. A value that did not change on an update is not checked,
+  so a namespace that carries an older value stays updatable.
+- **Where the name comes from:** the access request's `company` is what the person typed, so it is a suggestion for the administrator, never copied
+  automatically. Removing the annotation returns the portal to the fallback.
+
 ### An administrator prepares a tenant
 
 An administrator may make a tenant's namespace before the person first signs in, to reserve the name or to set what the policy does
