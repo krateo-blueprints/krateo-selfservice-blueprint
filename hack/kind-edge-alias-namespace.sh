@@ -21,6 +21,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 base_commit="${BASE_COMMIT:-c4d74af}"
+# The test pods' web server: busybox with its httpd, which stays open between requests (no gap between two answers), pinned by digest.
+web="mirror.gcr.io/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
 img="mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887"
 cluster="edge-alias-$$"
 work="$(mktemp -d)"; kc="$work/kubeconfig"
@@ -87,6 +89,7 @@ for v in ("new", "old"):
 PY
 [ "$(wc -l < "$work/plan.tsv")" -ge 4 ] || die "fewer than four alias Services rendered"
 svc_count="$(wc -l < "$work/plan.tsv" | tr -d ' ')"
+grep -q -- '-voice	' "$work/plan.tsv" && echo "INFO: the voice UI Service is among the rendered Services" || echo "INFO: the voice UI Service is not rendered by the CI values (voiceUi is a platform profile setting, off in chart/ci); it is covered by the unit test of the selector, not by this job"
 ok "STEP 1: $svc_count alias Services rendered by this chart, and by the base commit without the namespace selector"
 pn="$(cut -f2 "$work/plan.tsv" | sort -u)"
 [ "$pn" = "krateo-system" ] && ok "STEP 1b: every alias Service selects the namespace krateo-system" || bad "STEP 1b: the namespace selectors are: $pn"
@@ -118,14 +121,15 @@ ok "STEP 2: the child answers; krateo-system and other exist in it"
 
 echo "STEP 3: a real pod (platform namespace) and a stray pod (another namespace) for every alias Service, both with its labels"
 # One List for the child: per Service a real pod in krateo-system and a stray pod in other, plus one pod whose own namespace label is forged.
-python3 -I - "$work" "$img" <<'PY'
+python3 -I - "$work" "$web" <<'PY'
 import sys, json
 w, img = sys.argv[1], sys.argv[2]
 def pod(n, ns, lab):
     return {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": n, "namespace": ns, "labels": lab},
             "spec": {"containers": [{"name": "w", "image": img,
-                     "command": ["sh", "-c", f"while true; do printf 'HTTP/1.0 200 OK\\r\\n\\r\\n{n}\\n' | nc -l -p 8080; done"],
-                     "ports": [{"name": "http", "containerPort": 8080}]}]}}
+                     "command": ["sh", "-c", f"mkdir -p /www && echo {n} > /www/index.html && exec httpd -f -p 8080 -h /www"],
+                     "ports": [{"name": "http", "containerPort": 8080}],
+                     "readinessProbe": {"httpGet": {"path": "/", "port": 8080}, "periodSeconds": 1}}]}}
 items = []
 rows = [l.rstrip("\n").split("\t") for l in open(f"{w}/plan.tsv")]
 for i, r in enumerate(rows, 1):
@@ -152,7 +156,7 @@ v="$(hl "$(hn stray-1 other)" '{.metadata.labels.vcluster\.loft\.sh/namespace}')
 v="$(hl "$(hn forged other)" '{.metadata.labels.vcluster\.loft\.sh/namespace}')"
 [ "$v" = "other" ] && ok "4c: a tenant's own label vcluster.loft.sh/namespace=krateo-system on a pod of the other namespace did not reach the host: the label is '$v'" || bad "4c: the forged label won: '$v'"
 
-eps() { K -n "$ns" get endpointslices -l "kubernetes.io/service-name=$1" -o jsonpath='{range .items[*].endpoints[*]}{.targetRef.name}{"\n"}{end}' 2>/dev/null | sort -u; }
+eps() { K -n "$ns" get endpointslices -l "kubernetes.io/service-name=$1" -o jsonpath='{range .items[*].endpoints[?(@.conditions.ready==true)]}{.targetRef.name}{"\n"}{end}' 2>/dev/null | sort -u; }
 wait_eps() { # service want-pods-sorted-space-separated ; waits for the exact set
   local _ got; for _ in $(seq 1 60); do got="$(eps "$1" | tr '\n' ' ' | sed 's/ $//')"; [ "$got" = "$2" ] && return 0; sleep 2; done; return 1; }
 check_all() { # mode: both | real
