@@ -767,8 +767,14 @@ openstack-sso-tenants). Emits the resolved settings as YAML (fromYaml it), or no
 {{-   if not $sso -}}
 {{-     fail "childKrateo.openstackSso.enabled needs parent SSO: set parent-sso-enabled to \"true\" in krateo-system/selfservice-platform" -}}
 {{-   end -}}
+{{-   if not .Values.childKrateo.ingress.domain -}}
+{{-     fail "childKrateo.openstackSso.enabled needs childKrateo.ingress.domain (the platform key ingress-domain): Keystone and Horizon are reached through the tenant's edge, so without a domain there is nothing to sign in to" -}}
+{{-   end -}}
 {{-   $base := include "selfservice-krateo.portalHost" . -}}
-{{-   $project := $os.project | default .Values.instanceName -}}
+{{-   $project := $os.project | default .Values.instanceName | toString -}}
+{{-   if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$" $project) -}}
+{{-     fail (printf "childKrateo.openstackSso.project %q must be letters, digits, space, . _ -, start with a letter or a digit and have at most 64 characters (it is written into the federation chart's values)" $project) -}}
+{{-   end -}}
 tenant: {{ $tn | quote }}
 project: {{ $project | quote }}
 clientId: {{ printf "%s-os" $sso.clientId | quote }}

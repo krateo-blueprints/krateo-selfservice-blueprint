@@ -23,6 +23,10 @@ For a listed tenant:
 - the child runs no Keycloak, database operator, step-up bootstrap or basic-auth bridge for OpenStack, and the tenant's edge routes only
   `keystone.<host>` and `horizon.<host>`.
 
+## Who gets in, and for how long
+
+Everyone in the tenant's own group at the platform's Keycloak (`child:<owner>.<instance>:member`) gets an OpenStack account at their first sign-in, with the role `member` in the tenant's project and nothing more: nobody gets an administrator role in OpenStack this way. After someone is removed from the group their access ends within one hour plus one minute at most (the Keystone token's life, 3600 s, plus the Apache module's own session, 60 s), and at once when their session at Keycloak is ended and Keycloak's logout reaches Horizon (details in child-sso-federation's README, "Signing out everywhere").
+
 ## Network rules (tenantIsolation, `networkpolicy.yaml`)
 
 The feature adds no rule and no policy: a tenant with an edge has the same two policies (`tenant-isolation`, `<cluster>-edge-ingress`) with
