@@ -1,0 +1,197 @@
+# Every alias Service on the tenant edge selects the pods of the platform's own namespace in the child, by the namespace label the
+# syncer writes on every host pod after the tenant's own labels (vcluster.loft.sh/namespace). Without it a pod in any other
+# namespace of the child that copies a component's labels would be one of its endpoints. A component without a namespace stops the render.
+suite: the tenant edge alias Services select the platform namespace of the child
+templates:
+  - templates/ingress.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+  childKrateo.ingress.domain: cmp.example.test
+  childKrateo.ingress.clusterIssuer: issuer
+  childKrateo.agents.enabled: true
+  childKrateo.agents.clientKey: not-a-key
+  childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+  childKrateo.agents.registryPull.secretName: pull-src
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap":
+      gvr: {version: v1, resource: configmaps}
+      namespaced: true
+    "v1/Secret":
+      gvr: {version: v1, resource: secrets}
+      namespaced: true
+    "v1/Namespace":
+      gvr: {version: v1, resource: namespaces}
+      namespaced: false
+  objects:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: Secret
+      metadata: {name: pull-src, namespace: krateo-system}
+      data: {token: bm90LWEtdG9rZW4=}
+tests:
+  - it: the frontend alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: frontend}
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/managed-by"]', value: acme}
+      - exists: {path: 'spec.selector["app.kubernetes.io/name"]'}
+
+  - it: the authn alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: authn}
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/managed-by"]', value: acme}
+      - exists: {path: 'spec.selector["app.kubernetes.io/name"]'}
+
+  - it: the snowplow alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: snowplow}
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/managed-by"]', value: acme}
+      - exists: {path: 'spec.selector["app.kubernetes.io/name"]'}
+
+  - it: the sse alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: krateo-sse-proxy}
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/managed-by"]', value: acme}
+      - exists: {path: 'spec.selector["app.kubernetes.io/name"]'}
+
+  - it: the agent alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["gateway.networking.k8s.io/gateway-name"]', value: krateo-agent-gateway}
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/managed-by"]', value: acme}
+      - exists: {path: 'spec.selector["gateway.networking.k8s.io/gateway-name"]'}
+
+  - it: the voice alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: krateo-voice-ui}
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/managed-by"]', value: acme}
+      - exists: {path: 'spec.selector["app.kubernetes.io/name"]'}
+
+  - it: the keycloak alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/instance"]', value: keycloak}
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/managed-by"]', value: acme}
+      - exists: {path: 'spec.selector["app.kubernetes.io/instance"]'}
+
+  - it: the sso-bridge alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: openstack-sso-bridge}
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/managed-by"]', value: acme}
+      - exists: {path: 'spec.selector["app.kubernetes.io/name"]'}
+
+  - it: the skyline alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: skyline}
+    profile:
+      childKrateo.voiceUi.enabled: true
+      childKrateo.voiceUi.provider: vertex-live
+      childKrateo.voiceUi.routePath: /live/v1
+      childKrateo.voiceUi.maxSessionSeconds: 300
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/managed-by"]', value: acme}
+      - exists: {path: 'spec.selector["app.kubernetes.io/name"]'}
+
+  - it: the keystone alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: keystone}
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+
+  - it: the horizon alias Service selects krateo-system
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: horizon}
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: krateo-system}
+
+  - it: the namespace follows the platform's namespace for the child
+    template: templates/ingress.yaml
+    documentSelector: {path: 'spec.selector["app.kubernetes.io/name"]', value: snowplow}
+    profile:
+      childKrateo.namespace: platform-ns
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: 'spec.selector["vcluster.loft.sh/namespace"]', value: platform-ns}
+
+  - it: a render without a namespace for the components stops
+    template: templates/ingress.yaml
+    profile:
+      childKrateo.namespace: ""
+    asserts:
+      - failedTemplate: {}

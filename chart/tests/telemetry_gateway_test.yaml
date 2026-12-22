@@ -69,6 +69,7 @@ tests:
             matchLabels:
               app.kubernetes.io/instance: otel-collector-daemonset
               vcluster.loft.sh/managed-by: acme
+              vcluster.loft.sh/namespace: krateo-system
       - equal:
           path: spec.egress
           value:
@@ -97,6 +98,7 @@ tests:
             matchLabels:
               k8s-app: vcluster-kube-dns
               vcluster.loft.sh/managed-by: acme
+              vcluster.loft.sh/namespace: kube-system
       - equal:
           path: spec.egress
           value:
