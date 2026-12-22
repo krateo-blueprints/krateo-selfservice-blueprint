@@ -65,7 +65,7 @@ tests:
       - contains:
           path: spec.validations
           content:
-            expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in ["cluster-admin","view"]) : (object.roleRef.kind == "Role" && request.namespace + "/" + string(object.roleRef.name) in []))'
+            expression: 'variables.op != "CREATE" || (variables.isCluster ? (object.roleRef.kind == "ClusterRole" && object.roleRef.name in ["cluster-admin","krateo-break-glass-view"]) : (object.roleRef.kind == "Role" && request.namespace + "/" + string(object.roleRef.name) in []))'
             message: "the break-glass controller may bind only the roles its declared scopes name"
         documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
       - contains:

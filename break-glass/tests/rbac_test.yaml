@@ -89,7 +89,7 @@ tests:
     asserts:
       - contains:
           path: rules
-          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [cluster-admin, view], verbs: [bind]}
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [cluster-admin, krateo-break-glass-view], verbs: [bind]}
         documentIndex: 2
 
   - it: the controller may list bindings (the orphan sweep) and nothing broader than get, list, create, delete

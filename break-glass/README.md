@@ -53,11 +53,32 @@ ClusterRoleBinding) or a Role in one namespace (bound with a RoleBinding there):
 ```yaml
 scopes:
   - {name: cluster-admin, clusterRole: cluster-admin}
-  - {name: view, clusterRole: view}
+  - {name: view, clusterRole: krateo-break-glass-view}   # the chart's own read-only role, see "The view scope" below
   - {name: payments-ops, role: {namespace: payments, name: ops-admin}}
 ```
 
 The CRD's `scope` is an enum of these names, and the controller's RBAC carries `bind` on exactly these roles.
+
+## The `view` scope: the chart's own read-only role
+
+The default scope `view` binds `krateo-break-glass-view`, a ClusterRole this chart ships with FIXED rules (`templates/view-clusterrole.yaml`):
+no `aggregationRule`, and no `rbac.authorization.k8s.io/aggregate-to-*` label, so nothing outside the chart can add a rule to it.
+
+It does not bind the cluster's own `view`, `edit` or `admin`. Those three are AGGREGATED roles: every ClusterRole that carries the
+label `rbac.authorization.k8s.io/aggregate-to-view` (`-edit`, `-admin`) flows into them, and some managed Kubernetes services ship a
+ClusterRole with that label that allows `get`, `list` and `watch` on every resource. On such a cluster a break-glass "view" would read
+every Secret of the platform.
+
+`krateo-break-glass-view` reads, with `get`, `list` and `watch` only: pods, pod logs, services, endpoints, config maps, events,
+namespaces, nodes, volumes and claims, quotas, deployments, stateful sets, daemon sets, replica sets, jobs, cron jobs, autoscalers,
+disruption budgets, ingresses and network policies, Gateway API objects, endpoint slices, storage and priority classes, CRD definitions,
+pod and node metrics, and the composition definitions and the grants of the platform. It never reads: Secrets, service accounts and their
+tokens, RBAC objects, `pods/exec`, `pods/attach`, `pods/portforward`, any `proxy` subresource, and the platform kinds whose spec can hold
+a password or a key: the compositions themselves (`SelfserviceKrateo`, `Vcluster` and the others: an older one can carry a password or a
+key in its spec), and the installer's objects.
+
+Config maps are in the list because an incident needs them; they are not meant to hold credentials, and a cluster that keeps one there
+should not let an operator view them: change the role in the chart, not on the cluster (Helm undoes a manual edit at the next upgrade).
 
 ## Four eyes, and how approval is recorded
 
