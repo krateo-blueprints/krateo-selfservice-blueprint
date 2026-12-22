@@ -41,13 +41,13 @@ tests:
       - equal:
           path: rules
           value:
-            - {apiGroups: [""], resources: [namespaces, events, resourcequotas], verbs: [get, list, watch]}
+            - {apiGroups: [""], resources: [namespaces, resourcequotas], verbs: [get, list, watch]}
             - apiGroups: [""]
               resources: [configmaps]
               resourceNames: [tenant-trial, tenant-trial-info, tenant-credit, cmp-onboarding-guide, blueprint-rollout, portal-language, krateo-access-groups]
               verbs: [get]
             - {apiGroups: [apiextensions.k8s.io], resources: [customresourcedefinitions], verbs: [get, list, watch]}
-            - {apiGroups: [core.krateo.io], resources: [compositiondefinitions, kubernetestargets], verbs: [get, list, watch]}
+            - {apiGroups: [core.krateo.io], resources: [compositiondefinitions], verbs: [get, list, watch]}
             - {apiGroups: [observability.krateo.io], resources: [alerts, incidents], verbs: [get, list, watch]}
 
   - it: renders nothing without readerGroups (the render as it was)

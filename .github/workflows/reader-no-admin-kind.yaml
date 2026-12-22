@@ -1,6 +1,6 @@
 name: reader-no-admin-kind
 
-# A reader of a tenant's own portal who is also in the platform group admins is not an administrator of the child (hack/kind-reader-no-admin.sh): with the chart's OIDCConfig (spec.onlyAllowedGroups) the certificate authn issues carries no admins group; the planted control, the OIDCConfig as it was, IS cluster-admin.
+# A reader of a tenant's own portal who is also in the platform group admins signs in without that group (hack/kind-reader-no-admin.sh): with the chart's OIDCConfig (spec.onlyAllowedGroups) the certificate authn issues carries no admins group. Control: without the setting the check fails.
 on:
   pull_request:
     paths:
@@ -35,5 +35,5 @@ jobs:
       - name: Stamp the CHART_VERSION placeholder
         run: find . -name Chart.yaml -not -path './.git/*' -exec sed -i "s/CHART_VERSION/0.0.0-ci/g" {} +
 
-      - name: A reader who is also in admins is not an administrator of the child
+      - name: A reader who is also in admins signs in without that group
         run: bash hack/kind-reader-no-admin.sh

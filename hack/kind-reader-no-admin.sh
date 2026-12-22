@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Live proof that a reader of a tenant's own portal cannot become an administrator of the child. Run by .github/workflows/reader-no-admin-kind.yaml on a
+# Live check that a reader of a tenant's own portal carries no platform group and no cluster-wide rights in the child. Run by .github/workflows/reader-no-admin-kind.yaml on a
 # throw-away kind cluster; it also runs on a disposable machine.
 #
-# The escalation this guards against: a person who is in the parent Keycloak's platform group `admins` AND in the tenant's reader group signs in to the
-# tenant's portal. The child's authn used to put EVERY group of the parent token in the person's client certificate (O=), the child's own `admins`
-# group is bound to cluster-admin, so the reader became cluster-admin of the child. The fix is the OIDCConfig's spec.onlyAllowedGroups (authn 0.83.0 and
-# later), which child-parent-sso now sets by default: only the groups the OIDCConfig admits are issued.
+# What is checked: a person who is in the parent Keycloak's platform group `admins` AND in the tenant's reader group signs in to the tenant's portal.
+# The OIDCConfig's spec.onlyAllowedGroups (authn 0.83.0 and later), which child-parent-sso always sets, makes authn issue only the groups the
+# OIDCConfig admits, so the client certificate (O=) carries the reader group and not `admins`.
 #
 # What it does (real components, made-up people; no real identity provider and no real credential):
 #   1. kind, authn-crds and authn at the version under test (AUTHN_VERSION, default 0.83.0), a stand-in identity provider (a Deployment that answers
@@ -14,8 +13,7 @@
 #      discoveryURL is pointed at the stand-in; every other line is the chart's);
 #   3. real sign-ins through authn's /oidc/login for: a reader who is also in `admins`, a member who is also in `admins`, and a person who is only in
 #      `admins`. The certificate authn issues is used against the apiserver: its groups (kubectl auth whoami), what it may do (SelfSubjectAccessReview);
-#   4. PLANTED CONTROL, the red run: the same reader with the chart rendered with onlyAllowedGroups=false (the OIDCConfig as it was before the fix) IS
-#      cluster-admin. The checks of step 3 are run against that and must FAIL there: a control that cannot fail proves nothing.
+#   4. CONTROL: without the setting (the chart rendered with onlyAllowedGroups=false) the checks of step 3 must FAIL: a check that cannot fail proves nothing.
 # Needs kind, kubectl, helm, jq, curl, openssl, python3 with PyYAML. Run from the repository root (CHART_VERSION is stamped in a copy).
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"; cd "$root"
@@ -161,7 +159,7 @@ P() { local f="$1"; shift; kubectl --kubeconfig "$f" "$@"; }
 groups_of() { P "$1" auth whoami -o json 2>/dev/null | jq -c '.status.userInfo.groups // []'; }
 can() { P "$1" auth can-i "${@:2}" 2>/dev/null | head -1; }
 
-# check_reader <label> <login-file> <kubeconfig> <safe|escalated>: the same checks for the fixed and the unfixed OIDCConfig; "safe" is what must hold after the fix
+# check_reader <label> <login-file> <kubeconfig> <safe|control>: the same checks for the fixed and the unfixed OIDCConfig; "safe" is what must hold after the fix
 check_reader() {
   local lab="$1" kcp="$3" want="$4" g adm any sec
   g="$(groups_of "$kcp")"; echo "  [$lab] the certificate's groups: $g"
@@ -173,8 +171,8 @@ check_reader() {
     [ "$(can "$kcp" get configmaps/krateo-access-groups -n krateo-system)" = yes ] && pass "[$lab] the reader still reads what the reader role grants (krateo-access-groups)" || fail "[$lab] the reader lost the reader role's read"
     P "$kcp" create clusterrolebinding rdr-probe --clusterrole=cluster-admin --user=nobody --dry-run=server >/dev/null 2>&1 && fail "[$lab] the reader can create a ClusterRoleBinding" || pass "[$lab] the reader cannot create a ClusterRoleBinding"
   else
-    [ "$adm" = true ] && [ "$any" = yes ] && [ "$sec" = yes ] && pass "[$lab] CONTROL: without onlyAllowedGroups the reader carries admins and IS cluster-admin (the checks above have teeth)" \
-      || fail "[$lab] CONTROL did not reproduce the escalation (admins=$adm, can-i * *: $any, secrets: $sec): the checks prove nothing"
+    [ "$adm" = true ] && [ "$any" = yes ] && [ "$sec" = yes ] && pass "[$lab] control: without onlyAllowedGroups the checks above fail (the reader carries admins; can-i * *: yes)" \
+      || fail "[$lab] control did not fail (admins=$adm, can-i * *: $any, secrets: $sec): the checks cannot fail"
   fi
 }
 
@@ -193,7 +191,7 @@ step "4. planted control: the OIDCConfig as it was before the fix"
 K apply -f "$work/unfixed.yaml" >/dev/null && [ "$(K -n krateo-system get oidcconfig parent-sso -o jsonpath='{.spec.onlyAllowedGroups}')" = false ] && pass "onlyAllowedGroups is false on the cluster" || fail "could not set onlyAllowedGroups false"
 fresh reader-test; code="$(signin reader-code "$work/reader2.json")"; [ "$code" = 200 ] && pass "the same reader signs in: HTTP 200" || { fail "reader sign-in (control): HTTP $code"; exit 1; }
 as_person "$work/reader2.json" "$work/reader2.kc"
-check_reader unfixed "$work/reader2.json" "$work/reader2.kc" escalated
+check_reader unfixed "$work/reader2.json" "$work/reader2.kc" control
 
 step "5. back to the fixed OIDCConfig: the reader is safe again"
 K apply -f "$work/fixed.yaml" >/dev/null

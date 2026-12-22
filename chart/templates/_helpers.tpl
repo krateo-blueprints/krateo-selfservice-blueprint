@@ -1199,8 +1199,9 @@ is refused, naming the key. Returns the line "keystoneImage: <ref>\n" for the re
 {{- end -}}
 
 {{/*
-The first child installer tag that pins authn and authn-crds 0.83.0 (or later). ONE constant for every check that needs it
-(the critical actions need the delegated mark, the portal's readers need the group path): a check reads it with
+The first child installer tag that contains authn and authn-crds 0.83.0 (or later) and, for the portal's readers, the core-provider
+version named with it. ONE constant for every check that needs it (the critical actions need the delegated mark, the portal's readers
+need the group path and the core-provider version): a check reads it with
   {{- $minAuthn := include "selfservice-krateo.minInstallerAuthn" $ -}}
 and refuses a child installer below it. EMPTY UNTIL THAT TAG EXISTS: an empty value refuses nothing, and the tests that name it
 (chart/tests/child_gated_actions_test.yaml, "refuses a child installer older than the authn floor") are red while it is empty.

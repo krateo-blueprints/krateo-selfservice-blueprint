@@ -34,8 +34,8 @@ Inside the child (`child-parent-sso`, one release with the OIDCConfig):
   themselves (`composition.krateo.io`) are not in it: a composition's spec holds what its tenant typed, which can include a
   password. `hack/check-reader-role.py` fails CI on a Secret, a `*` or any other verb, and `child-parent-sso/tests/reader_role_test.yaml` pins the whole list;
 - in the child installer's componentValues, `readerGroups` for the portal shell and for exactly these pages: dashboard,
-  marketplace, blueprints, observability, incidents, alerts. Not compositions and audit (a page that could only be empty for a reader is not offered: the compositions are not readable, and the role has no right to the audit records, which name people), not settings, onboarding, reviews, builders, access requests or the
-  service desk. The list is the child's `admins`, the member group and the reader group. A page needs three grants for a reader (the
+  marketplace, blueprints, incidents, alerts. Not observability, compositions or audit, not settings, onboarding, reviews, builders, access requests or the
+  service desk. Never add observability to the list: it shows traces, error log lines, service levels and usage of the whole platform without a filter per person, and is meant for administrators only. The list is the child's `admins`, the member group and the reader group. A page needs three grants for a reader (the
   shell floor, the page's own `readerGroups`, and the reads its RESTActions make as the caller); the three are these.
 
 Nothing is rendered without an entry: the platform key absent, empty, or naming only other tenants leaves the render as it was
@@ -55,13 +55,10 @@ release both rendered by this chart from a platform ConfigMap that lists the rea
 puts the same group string in the token and the certificate as a parent sign-in does). Every page was walked through snowplow as the
 reader and as an admin, widget by widget, and the RESTActions behind them were called as both and compared.
 
-- **The sidebar** shows exactly six entries: Dashboard, Blueprints, Marketplace, Observability, Incidents, Alerts. An admin sees fifteen.
-- **The same widgets, the same data as an admin:** marketplace, blueprints (the catalog), incidents, alerts, the
-  observability resource-usage and service-level views, and the detail pages of those. The only widgets the reader is refused
+- **The sidebar** shows exactly five entries: Dashboard, Blueprints, Marketplace, Incidents, Alerts. An admin sees fifteen.
+- **The same widgets, the same data as an admin:** marketplace, blueprints (the catalog), incidents, alerts and the detail pages of those. The only widgets the reader is refused
   are the write actions (delete, edit, pause, restart, scale, create, the layout save), which render disabled or absent.
-- **Less data than an admin, by design:** the observability Components tab and a component's detail page (they read deployments and pods, whose environment values can hold a password) show nothing, and the blueprint detail page loses its controller replica count; and also everything built from the compositions themselves, as they are not readable:
-  the dashboard tiles that summarise compositions, the observability reconciliation view, and the
-  "create from blueprint" lists (they need the right to create). If somebody should audit a customer's platform, that becomes a kind of its own later (id `auditor`), with its own right to the audit records.
+- **Less data than an admin, by design:** the blueprint detail page loses its controller replica count, and everything built from the compositions themselves is empty, as they are not readable: the dashboard tiles that summarise compositions and the "create from blueprint" lists (they need the right to create). Readers don't see events, because their text can contain values from a configuration; the notification bell stays empty. Kinds whose messages can contain configuration values are left out of the role. If somebody should audit a customer's platform, that becomes a kind of its own later (id `auditor`), with its own right to the audit records.
 - **Refused (403 at the page):** settings, reviews, builders, agents, clusters, resources, search, blueprint onboarding, the
   service desk. They are not in the sidebar either.
 - **Access reviews** (SubjectAccessReview as the reader, 720 checks: ten writing verbs, `*`, `impersonate`, `bind`, `escalate`, `approve`
@@ -69,7 +66,7 @@ reader and as an admin, widget by widget, and the RESTActions behind them were c
   in `krateo-system`. Pod exec, logs and port-forward denied. The reads allowed at cluster scope are exactly the role's list, every one
   of them granted by `parent-sso-readers` and nothing else; the reader's own certificate gives the same answers.
 
-A reader's page loads therefore measure faster than a person's would (the composition tiles and the observability components are empty), which matters for a monitoring account that measures page speed.
+A reader's page loads therefore measure faster than a person's would (the composition tiles are empty), which matters for a monitoring account that measures page speed.
 
 Making the compositions readable is a separate decision: their kinds are created per blueprint, so a fixed list cannot name them,
 and a composition's spec holds what the tenant typed.
@@ -109,13 +106,13 @@ Everything a person can do in a child comes from the groups in their token. Thes
 | Group | Where it carries rights |
 |---|---|
 | the tenant's member group (`child:<owner>.<instance>:member`, both spellings in the dual form) | cluster-admin (`parent-sso-admins`); the agent gateway's write tools (`toolWriters`) and, with agents, its gates; the service desk requesters; the platform status page; the step-up admin group; the OpenStack platform-neutron readers |
-| the tenant's reader group (`...:reader`), only when readers are listed | the read role `parent-sso-reader`; the reader grants of the portal shell and of six pages; the platform status page is NOT among them |
+| the tenant's reader group (`...:reader`), only when readers are listed | the read role `parent-sso-reader`; the reader grants of the portal shell and of five pages; the platform status page is NOT among them |
 | the platform's admin groups (`admin-groups`, default `admins`) | the portal's own cluster-admin binding for `admins`, the service desk and status page defaults, the reader pages' default list |
 
 With the OIDCConfig's `onlyAllowedGroups` on (authn 0.83.0 and later, always set for a child), a token carries only the groups listed in `allowedGroups`: the member group and the reader group. So:
 
 - The member group and the reader group are in `allowedGroups`; every grant above that names them keeps working, and the customer's own administrator can do exactly what they could before.
-- The platform's admin groups are **not** in `allowedGroups`: a platform administrator who signs in at a customer's portal no longer arrives with `admins`, so the entries that name `admins` do nothing for an OIDC sign-in. That is the intent: a person of the platform does not get into a customer's platform by their platform group. The way in for a platform administrator who supports a customer is the break-glass account (a basic-auth user, not an OIDC sign-in, so unaffected).
+- The platform's admin groups are **not** in `allowedGroups`: a platform administrator who signs in at a customer's portal arrives without `admins`, so the entries that name `admins` do nothing for an OIDC sign-in: a person of the platform does not get into a customer's platform by their platform group. The way in for a platform administrator who supports a customer is the break-glass account (a basic-auth user, not an OIDC sign-in, so unaffected).
 - A group that is not in `allowedGroups` can be written into a share or a binding and will never match anyone: `krateo-access-groups` lists the groups that can.
 
 ## Agents and readers
@@ -124,7 +121,7 @@ A tenant with readers listed keeps its child's agents off until the agent gatewa
 
 ## Rollout order (what goes first, what restarts)
 
-`<AUTHN_INSTALLER_TAG>` is the first installer tag that pins authn AND authn-crds 0.83.0 together; the provider floor is keycloak-config-kog **0.29.0** (it serves `expectedUserId` on `KeycloakUserGroupMembership`; 0.28.0, the one on the platform today, does not) and `<IDENTITY_LIFECYCLE_VERSION>` is the first identity-lifecycle release with `GroupMembership.spec.expectedUserId` (on its main since 70133ee, no tag yet at the time of writing). The installer tag is filled into the chart's `selfservice-krateo.minInstallerAuthn` once it exists (the chart refuses a reader for a child installer below it); the
+`<AUTHN_INSTALLER_TAG>` is the first installer tag that contains authn AND authn-crds 0.83.0 together and the core-provider version named with it (the number follows); the provider floor is keycloak-config-kog **0.29.0** (it serves `expectedUserId` on `KeycloakUserGroupMembership`; 0.28.0, the one on the platform today, does not) and `<IDENTITY_LIFECYCLE_VERSION>` is the first identity-lifecycle release with `GroupMembership.spec.expectedUserId` (on its main since 70133ee, no tag yet at the time of writing). The installer tag is filled into the chart's `selfservice-krateo.minInstallerAuthn` once it exists (the chart refuses a reader for a child installer below it); the
 provider versions are checked on the cluster, not by number: the render refuses when the installed GroupMembership CRD has no `spec.expectedUserId`.
 
 Platform side, once, in this order (each step is a roll of its own and is checked before the next):

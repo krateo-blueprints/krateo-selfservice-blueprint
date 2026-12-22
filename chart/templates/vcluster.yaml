@@ -571,18 +571,20 @@ GONE under vcluster's syncer.
 {{/* Readers of the tenant's own portal (platform key parent-sso-readers, docs/child-portal-readers.md). Off (no readers listed for this
      tenant): $readerValues is empty and the Installer values are byte-for-byte what they were. On: the three grants a portal reader
      needs besides the read ClusterRole child-parent-sso renders: the portal shell's floor (componentValues.portal.readerGroups) and
-     the readerGroups of exactly the pages below. NOT compositions (not readable, so the page could only be empty) or audit (the role has no right to the audit records), settings, onboarding, reviews, builders, access requests or the service desk:
-     those are for the tenant's admins. The groups: the child's own `admins` and the tenant's member group (what these pages
+     the readerGroups of exactly the pages below. NOT observability, compositions or audit, settings, onboarding, reviews, builders, access requests or the service desk:
+     those are for the tenant's admins. Never add observability-page here: it shows traces, error log lines, service levels and usage of
+     the whole platform without a filter per person, and is meant for administrators only. Compositions are not readable by the role and audit
+     records name people, so those pages could only be empty. The groups: the child's own `admins` and the tenant's member group (what these pages
      already admit) plus the reader group. The child installer must declare these keys (it prunes an undeclared one silently):
      every one is in its schema from 0.3.937. */}}
 {{- $readerValues := "" -}}
 {{- if and $parentSSO $parentSSO.readerClaimGroups -}}
 {{-   $minAuthn := include "selfservice-krateo.minInstallerAuthn" $ -}}
 {{-   if and $minAuthn (semverCompare (printf "<%s" $minAuthn) $ck.installer.version) -}}
-{{-     fail (printf "krateo-system/selfservice-platform parent-sso-readers lists a reader for this tenant, which needs childKrateo.installer.version >= %s (the first child installer that pins authn and authn-crds 0.83.0: the child's OIDCConfig must set onlyAllowedGroups, or a reader who is also in the platform group admins is cluster-admin of the child, and an older CRD drops the field silently; it is also the first whose schema declares readerGroups for every page a reader sees). It is %s." $minAuthn $ck.installer.version) -}}
+{{-     fail (printf "krateo-system/selfservice-platform parent-sso-readers lists a reader for this tenant, which needs childKrateo.installer.version >= %s (the first child installer that contains the authn and core-provider versions readers need, and whose schema declares readerGroups for every page a reader sees). It is %s." $minAuthn $ck.installer.version) -}}
 {{-   end -}}
 {{-   $rdGroups := concat (splitList "," (include "selfservice-krateo.adminGroups" $)) $parentSSO.claimGroups $parentSSO.readerClaimGroups | uniq -}}
-{{-   range $page := list "dashboard-page" "marketplace-page" "blueprints-page" "observability-page" "incidents-page" "alerts-page" -}}
+{{-   range $page := list "dashboard-page" "marketplace-page" "blueprints-page" "incidents-page" "alerts-page" -}}
 {{-     $readerValues = printf "%s\n  %s:\n    readerGroups: %s" $readerValues $page ($rdGroups | toJson) -}}
 {{-   end -}}
 {{-   $readerValues = printf "%s\n  portal:\n    readerGroups: %s" $readerValues ($rdGroups | toJson) -}}
@@ -1245,9 +1247,8 @@ adminTokenSecret:
 {{- if $parentSSO -}}
 {{-   $ssoValues := dict "issuer" $parentSSO.issuer "clientID" $parentSSO.clientId "redirectURI" $parentSSO.redirectURI "allowedGroups" $parentSSO.claimGroups "adminGroups" $parentSSO.claimGroups -}}
 {{/* onlyAllowedGroups, ALWAYS (authn 0.83.0 and authn-crds 0.83.0, both pinned by the child installer from selfservice-krateo.minInstallerAuthn): the child's
-     sign-in issues only the groups it admits. Without it a person who is in the parent Keycloak's platform group `admins` carries that
-     group into the child, where it is cluster-admin: a reader, a member, anyone. An older child installer would drop the field
-     silently (its CRD does not declare it); with readers listed that is an escalation, so the readers' refusal below names the floor. */}}
+     sign-in issues only the groups it admits (the member group and, with readers, the reader group). An older child installer would drop
+     the field silently (its CRD does not declare it), so the readers' refusal below names the floor. */}}
 {{-   $_ := set $ssoValues "onlyAllowedGroups" true -}}
 {{/* Readers of the tenant's own portal (platform key parent-sso-readers): admitted to sign in, and granted read only. Never an admin. */}}
 {{-   if $parentSSO.readerClaimGroups -}}
