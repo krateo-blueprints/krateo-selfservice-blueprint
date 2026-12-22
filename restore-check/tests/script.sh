@@ -177,7 +177,7 @@ check "every kubectl call of the sweeper is in the scratch namespace" "$(cat "$w
 run run REPLAY="$GOOD_REPLAY"
 check "a good run exits 0" "$RC" 0
 check "stdout is exactly one line" "$(wc -l < "$work/out" | tr -d ' ')" 1
-check "a JSON object with the closed-set fields in order" "$(J 'keys_unsorted | join(",")')" '"event,set,result,reason,backup_id,newest,rto_seconds,rpo_seconds,run_id"'
+check "a JSON object with the closed-set fields in order" "$(J 'keys_unsorted | join(",")')" '"event,set,result,reason,backup_id,newest,rto_seconds,rpo_seconds,data_checksums,run_id"'
 check "event, set, result, reason" "$(J '[.event,.set,.result,.reason]')" '["krateo.backup.restore_check","keycloak","ok","none"]'
 check "backup_id is the source's NEWEST completed plugin Backup of the source Cluster (not a failed, older or other cluster's one)" "$(J .backup_id)" '"20261218T020000"'
 check "newest is the replay timestamp, RFC 3339 UTC" "$(J .newest)" '"2026-12-18T13:20:00Z"'
@@ -316,7 +316,7 @@ lacks "and creates nothing" "$(cat "$work/calls")" "apply"
 
 # --- 11. integrity of the restored copy: a complete read and pg_amcheck, and the data_checksums state ----------------------------
 run run REPLAY="$GOOD_REPLAY"
-check "the integrity check passes on an intact copy" "$(J '.result + "/" + .reason')" "ok/none"
+check "the integrity check passes on an intact copy" "$(J '.result + "/" + .reason')" '"ok/none"'
 check "and data_checksums=on is in the result line" "$(J '.data_checksums')" '"on"'
 run run REPLAY="$GOOD_REPLAY" CHECKSUMS=off
 check "checksums off: the run can still pass" "$(J '.result')" '"ok"'
@@ -325,12 +325,12 @@ contains "and stderr says plainly what is not covered" "$(cat "$work/stderr")" "
 run run REPLAY="$GOOD_REPLAY" CHECKSUMS=maybe
 check "an unreadable data_checksums is verify_failed" "$(J .reason)" '"verify_failed"'
 run run REPLAY="$GOOD_REPLAY" DUMP_FAIL=1 DUMP_TABLE_FAIL=user_entity
-check "CONTROL: a complete read that fails is data_corrupt" "$(J '.result + "/" + .reason')" "failed/data_corrupt"
+check "CONTROL: a complete read that fails is data_corrupt" "$(J '.result + "/" + .reason')" '"failed/data_corrupt"'
 contains "and stderr names the database and the table" "$(cat "$work/stderr")" "database keycloak fails at table public.user_entity"
 run run REPLAY="$GOOD_REPLAY" DBS="$(printf 'keycloak\nother')" DUMP_FAIL=1
 check "a failing read in any database counts" "$(J .reason)" '"data_corrupt"'
 run run REPLAY="$GOOD_REPLAY" AM_FAIL=1
-check "CONTROL: pg_amcheck that finds damage is data_corrupt" "$(J '.result + "/" + .reason')" "failed/data_corrupt"
+check "CONTROL: pg_amcheck that finds damage is data_corrupt" "$(J '.result + "/" + .reason')" '"failed/data_corrupt"'
 contains "and names the relation, nothing else" "$(cat "$work/stderr")" "heap table keycloak.public.user_entity"
 lacks "no row text in the output" "$(cat "$work/stderr")$(cat "$work/out")" "SECRETROWTEXT"
 run run REPLAY="$GOOD_REPLAY" DUMP_HANG=1
