@@ -25,6 +25,7 @@ A() { k --as=admin-a --as-group=admins "$@"; }                         # approve
 G() { k --as=gold-admin --as-group=admins --as-group="$STEPUP" "$@"; } # approver with the step-up
 B() { k --as=admin-b --as-group=admins --as-group="$STEPUP" "$@"; }    # second approver, with the step-up
 T() { k --as=alice --as-group=tenants "$@"; }
+TG() { k --as=alice --as-group=tenants --as-group="$STEPUP" "$@"; }    # in the step-up group, not an approver
 V() { k --as=visitor --as-group=visitors "$@"; }                       # a user with no right at all
 P() { k --as=system:serviceaccount:kyverno:kyverno-background-controller "$@"; }   # the platform: what writes the tested keys
 N=0 FAILS=0
@@ -96,9 +97,6 @@ h upgrade blueprint-sandbox "$S/chart" -n kyverno --wait -f "$HERE/ci/render-val
   && pass "blueprint-sandbox upgraded once (the guard is now in the cluster)" || { tail -5 "$S/sbx1b.log"; fail "sandbox upgrade 1"; exit 1; }
 k -n "$RECNS" get role blueprint-sandbox-approver-create >/dev/null 2>&1 && pass "the create right is rendered once the guard is in the cluster (the lookup)" || fail "the create right is missing after the upgrade"
 k -n "$RECNS" get role blueprint-rollout-approver-records -o jsonpath='{.rules[0].verbs}' | grep -q create && fail "blueprint-rollout renders a create right" || pass "blueprint-rollout renders no create right"
-# the guard is in force when it REFUSES, not when its object exists
-for _ in $(seq 1 60); do o=$(T -n "$RECNS" create cm blueprint-sandbox-values-zz --from-literal=values.yaml=a=1 2>&1); grep -qF "blueprint-sandbox-values" <<<"$o" && break; sleep 2; done
-contains "$o" "blueprint-sandbox-values" "the values guard is in force (its refusal was served)"
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -145,11 +143,14 @@ metadata: {name: harness-tenants-records, namespace: krateo-blueprint-records}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: harness-tenants-records}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: tenants}]
 YAML
+# the guard is in force when it REFUSES, not when its object exists
+for _ in $(seq 1 60); do o=$(TG -n "$RECNS" create cm blueprint-sandbox-values-zz --from-literal=values.yaml=a=1 2>&1); grep -qF "blueprint-sandbox-values" <<<"$o" && break; sleep 2; done
+contains "$o" "blueprint-sandbox-values" "the values guard is in force (its refusal was served)"
 record web; record api
 
 step "1. Who may write the values, and what they may hold (real hash.sha256 and yaml.parse in the admission controller)"
 o=$(values web 'a: 1' A); contains "$o" "krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write;" "an approver without the step-up group is sent to the step-up flow"
-o=$(values web 'a: 1' T); contains "$o" "[not-approver]" "a non-approver is refused"
+o=$(values web 'a: 1' TG); contains "$o" "[not-approver]" "a non-approver is refused"
 o=$(values nobody 'a: 1'); contains "$o" "[no-record]" "values for a blueprint with no record are refused"
 o=$(values web '- not a map'); contains "$o" "[not-a-map]" "a YAML list is refused"
 o=$(values web 'a: [1, 2'); contains "$o" "error converting YAML" "a document that does not parse is refused with the evaluator's own text (no code of ours)"
@@ -172,7 +173,10 @@ o=$(V -n "$RECNS" create cm blueprint-sandbox-values-api --from-literal=values.y
 
 step "2. A run copies the values, stamps its namespace, and the stamp is fixed (run policy, namespace guard)"
 o=$(A -n krateo-sandbox create cm run-web --from-literal=blueprint=web 2>&1); contains "$o" "created" "an approver starts a run"
-RID=$(RID_OF web)
+# the run id is the one the platform put in the Job's name (the request ConfigMap is gone once the run ends)
+for _ in $(seq 1 60); do JOB=$(k -n krateo-sandbox get jobs -o name 2>/dev/null | grep 'sandbox-runner-' | head -1); [ -n "$JOB" ] && break; sleep 2; done
+RID=${JOB##*sandbox-runner-}
+[ -n "$RID" ] || { echo "      no runner Job in krateo-sandbox after 120s; events:"; k get events -A --sort-by=.lastTimestamp 2>&1 | grep -iE "sandbox|bp-sbx|policy" | tail -15; k -n kyverno logs -l app.kubernetes.io/component=background-controller --tail=400 2>&1 | grep -iE "krateo-sandbox-run|error|denied|forbidden" | tail -15 | cut -c1-400; fail "the platform did not generate the runner Job (the run policy produced nothing)"; exit 1; }
 RUN="bp-sbx-$RID"
 waitFor 60 k get ns "$RUN" || fail "no run namespace $RUN in 120s"
 echo "      run: $RID, namespace $RUN"
