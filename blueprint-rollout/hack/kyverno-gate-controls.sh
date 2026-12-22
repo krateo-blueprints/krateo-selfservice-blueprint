@@ -39,7 +39,10 @@ mutant() { # <name> <old> <new>
   if run "$d/native.yaml" "$d/previous.yaml" "$d"; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1)); else echo "ok    $name: killed"; fi
 }
 mutant "the gate shape is never refused"            '+ (!variables.gateOk' '+ (false && !variables.gateOk'
-mutant "a label may hold a semicolon"               '[^\";\\\\\\x00-\\x1f]+' '[^\"\\\\\\x00-\\x1f]+'
+mutant "a label may hold a semicolon"               '[^\";\\\\\\x00-\\x1f' '[^\"\\\\\\x00-\\x1f'
+mutant "a label may hold DEL"                       '\\x7f\\x{2028}\\x{2029}]+' '\\x{2028}\\x{2029}]+'
+mutant "a label may hold a line separator"          '\\x7f\\x{2028}\\x{2029}]+' '\\x7f\\x{2029}]+'
+mutant "a label may hold a paragraph separator"     '\\x7f\\x{2028}\\x{2029}]+' '\\x7f\\x{2028}]+'
 mutant "a label may be longer than 160"            'size(e.label) <= 160' 'size(e.label) <= 1600'
 mutant "capabilities may repeat"                    'variables.gateLists[0][i - 1].capability < e.capability' 'variables.gateLists[0][i - 1].capability <= e.capability'
 mutant "the groups shape is never refused"          '+ (!variables.groupsOk' '+ (false && !variables.groupsOk'

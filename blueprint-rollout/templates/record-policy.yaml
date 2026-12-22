@@ -147,10 +147,10 @@ unbounded counts, then the bounds on each entry (split at "},{": a comma is not 
 {{- $usageRe := printf `^\[%s(,%s)*\]$` $usageEntry $usageEntry }}
 {{- /* The gate (rules 30 to 38). The regular expressions fix the JSON's shape and key order and keep every string free of quotes, backslashes and control
 characters (so json.unmarshal cannot fail on an accepted string); the counts, the order and the meaning are checked on the parsed value. The label may
-hold any character but a quote, a backslash, ";" and a control character: it sits behind the byte-exact denial prefix. */ -}}
+hold any character but a quote, a backslash, ";", a control character, DEL, U+2028 and U+2029: it sits behind the byte-exact denial prefix. */ -}}
 {{- $gateOp := `\{"group":"[a-z0-9.*-]*","resource":"[a-z0-9*/-]+","verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
 {{- $gateCover := `\{"groups":\["[a-z0-9.*-]*"(,"[a-z0-9.*-]*")*\],"resources":\["[a-z0-9*/.-]+"(,"[a-z0-9*/.-]+")*\],"verbs":\["[a-z*]+"(,"[a-z*]+")*\]\}` }}
-{{- $gateEntry := printf `\{"capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","acr":"[A-Za-z0-9:._-]+","label":"[^";\\\x00-\x1f]+","operations":\[%s(,%s)*\],"covers":\[%s(,%s)*\]\}` $gateOp $gateOp $gateCover $gateCover }}
+{{- $gateEntry := printf `\{"capability":"[a-z0-9]([-a-z0-9]*[a-z0-9])?","acr":"[A-Za-z0-9:._-]+","label":"[^";\\\x00-\x1f\x7f\x{2028}\x{2029}]+","operations":\[%s(,%s)*\],"covers":\[%s(,%s)*\]\}` $gateOp $gateOp $gateCover $gateCover }}
 {{- $gateRe := printf `^\[%s(,%s)*\]$` $gateEntry $gateEntry }}
 {{- $groupsRe := `^\["[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+"(,"[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]+")*\]$` }}
 {{- $resourceRe := `^[a-z0-9]{1,63}$` }}
