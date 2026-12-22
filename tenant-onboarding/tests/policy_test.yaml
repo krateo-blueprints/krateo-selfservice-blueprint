@@ -110,8 +110,8 @@ tests:
       - equal:
           path: spec.generate
           value:
-            - expression: 'generator.Apply("", variables.owned ? variables.namespace : [])'
-            - expression: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
+            - expression: 'generator.Apply("", variables.owned && !variables.noAccess ? variables.namespace : [])'
+            - expression: 'generator.Apply(variables.ns, variables.owned && !variables.noAccess ? variables.inNamespace : [])'
 
   - it: the default Role writes composition.krateo.io for selfservicekrateoes only, and only reads the rest
     asserts:

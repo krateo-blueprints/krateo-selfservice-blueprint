@@ -165,12 +165,12 @@ tests:
       - equal:
           path: spec.generate
           value:
-            - expression: 'generator.Apply("my-layouts", variables.layout)'
+            - expression: 'generator.Apply("my-layouts", variables.noAccess ? [] : variables.layout)'
         documentIndex: 0
       - equal:
           path: spec.generate
           value:
-            - expression: 'generator.Apply("my-layouts", variables.access)'
+            - expression: 'generator.Apply("my-layouts", variables.noAccess ? [] : variables.access)'
         documentIndex: 1
       - matchRegex:
           path: spec.variables[3].expression

@@ -156,6 +156,8 @@ spec:
         {{ include "tenant-onboarding.podRequest" (dict "raw" true "key" "memory" "default" .Values.limitRange.defaultRequest.memory) }} > {{ include "tenant-onboarding.capOf" (dict "key" "memory" "max" .Values.resourceQuota.etcdSurge.max.memory) }} ? " (CAPPED)" : "")) +
         variables.etcdUncounted.map(d, d.metadata.name + ": not counted (no Helm release Secret)")).sort().join("; ")
 {{- end }}
+    # Nobody gets anything NEW while this is true (the ledger or the mark on the namespace): see tenant-onboarding.noAccessVariables.
+{{ include "tenant-onboarding.noAccessVariables" . | indent 4 }}
     - name: owned
       expression: >-
         variables.existing == null ||
@@ -205,5 +207,5 @@ spec:
           }
         ]
   generate:
-    - expression: 'generator.Apply("", variables.owned ? variables.namespace : [])'
-    - expression: 'generator.Apply(variables.ns, variables.owned ? variables.inNamespace : [])'
+    - expression: 'generator.Apply("", variables.owned && !variables.noAccess ? variables.namespace : [])'
+    - expression: 'generator.Apply(variables.ns, variables.owned && !variables.noAccess ? variables.inNamespace : [])'
