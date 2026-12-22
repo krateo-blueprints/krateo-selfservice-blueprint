@@ -161,11 +161,14 @@ spec:
         size(bytes(variables.doc)) > 4800
     # Anchors, aliases, tags and complex keys are YAML a test value does not need, and the parser's error text for them QUOTES the document (an unknown
     # anchor's name, an invalid map key), which could put a typed value into a message. They are refused here, with a code and no text of the document,
-    # before anything is parsed. The test is on the characters, so it is conservative: a plain scalar that starts with & * or ! after a space, a [ , or {
-    # is refused too (quote it). Other parse errors carry a line number and no content (measured; tests/kyverno/values-cases.json plants a marker).
+    # before anything is parsed. Only what stands OUTSIDE quotes is tested: inside "..." or '...' & * ! ? # mean nothing to YAML, so a cron schedule, "R & D",
+    # "*.example.com" or "!important" are fine, and so is a JSON document (the portal writes JSON). The whole document must be a sequence of: white space
+    # (with a comment after it), the flow openers [ { and the comma, a double-quoted string (\ escapes), a single-quoted string ('' escape), or a word
+    # (a character that is none of those and none of & * ! ? # quote, then any of & * ! ? # quote inside the word, where they are literal). A & * ! ?
+    # that starts a token, a # that is not after white space, and a quote that never closes match nothing: refused.
     - name: plainYaml
       expression: >-
-        !variables.doc.matches("(?m)(^|[\\s\\[{,])[&*!][^\\s]") && !variables.doc.matches("(?m)^\\s*\\?(\\s|$)")
+        variables.doc.matches(r"""(?s)^(?:#[^\n]*)?(?:\s+(?:#[^\n]*)?|[\[{,]|[^\s\[{,&*!?"'#][&*!?#'"]*|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')*$""")
     # Evaluated only when everything before it passed. A document that does not parse fails the evaluation itself: refused, with the evaluator's text.
     - name: parsed
       expression: >-
@@ -224,7 +227,7 @@ spec:
         : variables.oversize
         ? ["blueprint-sandbox-values[oversize]: " + variables.bp + ": the values are over 4800 bytes; put the rest in the chart's own sandbox-values.yaml."]
         : !variables.plainYaml
-        ? ["blueprint-sandbox-values[not-plain-yaml]: " + variables.bp + ": the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."]
+        ? ["blueprint-sandbox-values[not-plain-yaml]: " + variables.bp + ": the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."]
         : variables.notAMap
         ? ["blueprint-sandbox-values[not-a-map]: " + variables.bp + ": the values are not a YAML map."]
         : variables.tooDeep

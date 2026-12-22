@@ -14,7 +14,7 @@ tests:
     asserts:
       - notMatchRegex: {path: 'spec.variables[?(@.name == "namespace")].expression', pattern: typed-values}
       - notExists: {path: 'spec.variables[?(@.name == "typedHash")]'}
-      - notExists: {path: 'spec.variables[?(@.name == "typedCopy")]'}
+      - notExists: {path: 'spec.variables[?(@.name == "typedDoc")]'}
   - it: renders none of it in real mode with the guard off
     template: templates/run-policy.yaml
     set: {runner.mode: real}
@@ -50,7 +50,7 @@ tests:
     set: {runner.mode: real}
     asserts:
       - lengthEqual: {path: spec.validations, count: 2}
-  - it: no ConfigMap right is added to Kyverno when off
+  - it: no ConfigMap right is added to Kyverno, and no Role in the record namespace, when off
     template: templates/rbac.yaml
     set: {runner.mode: real}
     asserts:
@@ -58,9 +58,8 @@ tests:
           path: rules
           content: {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch, create, update, patch, delete]}
         documentSelector: {path: metadata.name, value: krateo-sandbox-kyverno-background}
-
-  # ---- on
-  - it: the run reads the values object once, by name, and hashes the bytes the copy is made of
+      - hasDocuments: {count: 6}
+  - it: the run reads the values object once, by name, hashes the bytes, and carries them in the Job's pod template
     template: templates/run-policy.yaml
     set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
     asserts:
@@ -70,18 +69,28 @@ tests:
       - equal:
           path: spec.variables[?(@.name == "typedHash")].expression
           value: 'variables.typedDoc == "" ? "none" : hash.sha256(variables.typedDoc)'
+      - notExists: {path: 'spec.variables[?(@.name == "typedCopy")]'}
       - matchRegex:
-          path: spec.variables[?(@.name == "typedCopy")].expression
-          pattern: '"name": dyn\("sandbox-typed-values"\)'
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"annotations": variables.typedHash == "none" \? dyn\(\{\}\) : dyn\(\{"krateo.io/sandbox-typed-values": variables.typedDoc\}\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "TYPED_VALUES_DOC", "valueFrom": dyn\(\{"fieldRef": dyn\(\{"fieldPath": "metadata.annotations\[.krateo.io/sandbox-typed-values.\]"\}\)\}\)'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "job")].expression
+          pattern: '"name": "TYPED_VALUES_DOC", "value"'
       - matchRegex:
           path: spec.variables[?(@.name == "namespace")].expression
           pattern: '"krateo.io/typed-values-sha256": variables.typedHash'
       - matchRegex:
           path: spec.variables[?(@.name == "job")].expression
           pattern: 'TYPED_VALUES.*variables.typedHash == "none" \? "" : "v1"'
-      - contains:
+      - notContains:
           path: spec.generate
           content: {expression: 'generator.Apply(variables.ns, variables.inNamespace + variables.typedCopy)'}
+      - contains:
+          path: spec.generate
+          content: {expression: 'generator.Apply(variables.ns, variables.inNamespace)'}
   - it: "the typed values move WITH the runner image (the tag is this chart's version, so the release that builds the runner sets the flag)"
     template: templates/run-policy.yaml
     set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
@@ -124,11 +133,29 @@ tests:
     asserts:
       - lengthEqual: {path: spec.validations, count: 3}
       - equal: {path: 'spec.validations[2].message', value: 'blueprint-sandbox: the typed values hash of a run namespace is fixed when it is created.'}
-  - it: Kyverno's background controller may read the values object and write the copy, only when on
+  - it: Kyverno's background controller may only GET configmaps, in the record namespace, and gets no ConfigMap right cluster-wide
     template: templates/rbac.yaml
-    set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
+    set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g, rolloutRules: assumed}}
     asserts:
-      - contains:
+      - notContains:
           path: rules
           content: {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch, create, update, patch, delete]}
         documentSelector: {path: metadata.name, value: krateo-sandbox-kyverno-background}
+      - hasDocuments: {count: 8}
+      - equal: {path: kind, value: Role}
+        documentIndex: 6
+      - equal: {path: metadata.namespace, value: krateo-blueprint-records}
+        documentIndex: 6
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [configmaps], verbs: [get]}]}
+        documentIndex: 6
+      - equal: {path: kind, value: RoleBinding}
+        documentIndex: 7
+      - contains:
+          path: subjects
+          content: {kind: ServiceAccount, name: kyverno-background-controller, namespace: kyverno}
+        documentIndex: 7
+  - it: the Role in the record namespace is not rendered when nothing shows the namespace exists (auto, no lookup)
+    template: templates/rbac.yaml
+    set: {runner.mode: real, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - hasDocuments: {count: 6}

@@ -142,7 +142,7 @@ namespace controller and the garbage collector, and an object an administrator d
 | `no-record` | the record `blueprint-record-<blueprint>` does not exist |
 | `shape` | data is not exactly the key `values.yaml`, or there is `binaryData`, or a `krateo.io/` label, or a `krateo.io/` annotation other than the three stamps |
 | `oversize` | more than 4800 BYTES (counted in bytes, before anything is parsed; a document of multi-byte characters can be under 4800 characters and over 4800 bytes) |
-| `not-plain-yaml` | the document has a YAML anchor, alias, tag or complex key, or a plain value that starts with `&`, `*` or `!` after a space, `[`, `{` or `,` (quote it). Refused BEFORE the parse, because the parser's error text for them quotes the document (an unknown anchor's name, an invalid map key), and no message may carry a typed value. The test is on the characters, so it is conservative: a quoted string with ` &x` inside is refused too |
+| `not-plain-yaml` | outside quotes, the document has a YAML anchor, alias, tag or complex key (a `&`, `*`, `!` or `?` that starts a token), a `#` that is not after white space, or a quote that never closes. Refused BEFORE the parse, because the parser's error text for them quotes the document (an unknown anchor's name, an invalid map key), and no message may carry a typed value. Only what is outside quotes is tested: inside `"..."` or `'...'` those characters mean nothing, so a cron schedule `"*/5 * * * *"`, `"R & D"`, `"*.example.com"` and `"!important"` are accepted, and so is the JSON the portal writes (any JSON document passes unless it is not valid JSON) |
 | `not-a-map` | the document parses and is not a map. Empty or comments only is allowed (no typed values) |
 | `too-deep` | nested more than 16 levels (refused, never skipped) |
 | `stamp-forged` | a stamp is not what the platform sets |
@@ -176,22 +176,28 @@ YAML 1.1 scalars such as `y`, `n`, `yes`, `on` are booleans here, as in Helm, an
 **A run with typed values** (needs `valuesGuard.enabled`, `runner.typedValues` and `runner.mode: real`; with any of them off nothing below renders, and
 the stub never reads typed values, so a stub run never claims any).
 
-* The run policy reads `blueprint-sandbox-values-<blueprint>` ONCE, with a list and a filter (a missing object is an empty list, whatever
-  `resource.Get` does on a miss), and computes `sha256` of the exact bytes of `values.yaml`, or the literal `none` when there is no object or its
-  document is empty. The hash comes from the bytes the copy is made of: not from the object's own stamp and not from the runner. It is stamped on the
-  run namespace as `krateo.io/typed-values-sha256`, protected like the digest and fixed once set (`krateo-sandbox-namespace`: not even the platform
-  changes or removes it), and the namespace guard already refuses everyone else.
-* Unless it is `none`, the policy copies the bytes into the run namespace as the ConfigMap `sandbox-typed-values` (key `values.yaml`), and only then
-  does the Job get `TYPED_VALUES=v1`. The runner reads the copy, never the original. A copy that is missing when the stamp says there is one is
-  `typed-missing` (a failure, never a silent pass). Typed values written while a test runs do not reach it.
+* The run policy reads `blueprint-sandbox-values-<blueprint>` ONCE (`resource.Get`, which answers null for a missing object) and computes `sha256`
+  of the exact bytes of `values.yaml`, or the literal `none` when there is no object or its document is EMPTY (a document of comments only is not
+  empty: it is hashed, which at worst costs one more test). The hash comes from the bytes the Job carries: not from the object's own stamp and not
+  from the runner. It is stamped on the run namespace as `krateo.io/typed-values-sha256`, protected like the digest and fixed once set
+  (`krateo-sandbox-namespace`: not even the platform changes or removes it), and the namespace guard already refuses everyone else.
+* Unless it is `none`, the policy puts the same bytes in the annotation `krateo.io/sandbox-typed-values` of the runner Job's POD TEMPLATE, and the
+  container gets them as `TYPED_VALUES_DOC` through the downward API (a `fieldRef` on that annotation, never a literal `value`: Kubernetes expands
+  `$(NAME)` in a literal env value and in args, and expands nothing in a `fieldRef`, so the bytes reach the runner as they are). The Job gets
+  `TYPED_VALUES=v1` only when there are bytes. The copy is therefore FIXED WITH THE JOB (a runner cannot change the annotation: the reason guard
+  lets it change only its own reason, phase and chart-hash annotations), nothing is written to a ConfigMap, and typed values written while a test
+  runs do not reach it. The runner reads them once, at the start; a stamped run with no bytes is `typed-missing` (a failure, never a silent pass).
+  The bytes are at most 4800 and are no secret (the credential check refuses what looks like one), so an annotation is the right size and place.
+* The background controller reads the values object with a Role in the record namespace that allows `get` on ConfigMaps there and nothing else
+  (`krateo-sandbox-read-typed-values`); no ConfigMap right is added cluster-wide and none is a write right. The namespace belongs to
+  `blueprint-rollout`: the Role is rendered when it exists (a `lookup`) or `valuesGuard.rolloutRules` is `assumed`, so a sandbox chart installed
+  first renders no Role, a run then cannot read the values and fails, and the next upgrade adds the Role.
 * The write-back adds two keys to the rollout ConfigMap, on every result, a failure included, so the latest run decides:
   `<blueprint>.tested-values-typed` (the namespace stamp, or `none`) and `<blueprint>.tested-values-chart` (the hash of the chart's own
   `sandbox-values.yaml`, which only the runner can know because it opened the chart: the runner reports it on its own pod as
   `krateo.io/sandbox-values-chart-sha256`, a sha256 or `absent`; anything else is `absent`). The chart hash is recorded, never a gate: it is
   derivable from the digest. The reason guard lets the run's own account set that annotation on its own pod, in the same way as the reason, and
   checks its shape. `blueprint-rollout` lets only the platform write both keys (its rule 4).
-* Kyverno's background controller gets `get`, `list`, `watch`, `create`, `update`, `patch` and `delete` on ConfigMaps, cluster-wide, only with the
-  feature on: a run namespace does not exist when the chart is installed and an aggregated role cannot name a namespace.
 * Old runner image with new charts: the release that builds the runner sets `runner.typedValues`, and the image tag is this chart's version, so they
   move together (`tests/typed_values_test.yaml`).
 

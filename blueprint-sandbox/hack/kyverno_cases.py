@@ -138,7 +138,7 @@ REAL_DEADLINE = "2026-12-05T08:15:00Z"  # REAL_CREATED + startAfterSeconds 600 +
 REAL_CREATED = "2026-12-05T08:00:00Z"
 
 
-def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contract="", typed=None):
+def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contract="", typed=None, typed_doc_bytes=""):
     """What the run policy generates beyond the stub's, and instead of the stub's, with runner.mode real."""
     sa = "sandbox-runner-" + rid
     subject = [{"kind": "ServiceAccount", "name": sa, "namespace": SBX}]
@@ -168,6 +168,8 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contrac
     if typed is not None:  # the typed test values are on: TYPED_VALUES is v1 only when the run has a copy
         env.append(("TYPED_VALUES", "v1" if typed != "none" else ""))
     env = [{"name": k, "value": v} for k, v in env]
+    if typed is not None:  # the typed bytes come from the pod's own annotation through the downward API (a fieldRef: nothing is expanded in it)
+        env.append({"name": "TYPED_VALUES_DOC", "valueFrom": {"fieldRef": {"fieldPath": "metadata.annotations['krateo.io/sandbox-typed-values']"}}})
     env += [{"name": "POD", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
             {"name": "POD_NAMESPACE", "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}}}]
     env += [{"name": k, "value": v} for k, v in [
@@ -176,7 +178,7 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contrac
         ("GATEWAY_ENDPOINT", "krateo-otel-gateway.krateo-system.svc:4317"), ("SANDBOX_DEADLINE", REAL_DEADLINE), ("METERING", metering), ("SANDBOX_DECLARED", usage), ("SETTLE_SECONDS", "120"),
         ("INSTALL_TIMEOUT", "600"), ("COLLECTOR_TIMEOUT", "180"), ("PULL_TIMEOUT", "120"), ("PLAIN_HTTP_REGISTRIES", "")]]
     job = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-runner-" + rid, "namespace": SBX, "labels": labels},
-           "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 2700, "template": {"metadata": {"labels": labels}, "spec": {
+           "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 2700, "template": {"metadata": {"labels": labels, **({"annotations": ({"krateo.io/sandbox-typed-values": typed_doc_bytes} if typed_doc_bytes else {})} if typed is not None else {})}, "spec": {
                "serviceAccountName": sa, "restartPolicy": "Never",
                "securityContext": {"runAsNonRoot": True, "runAsUser": 100, "seccompProfile": {"type": "RuntimeDefault"}},
                "containers": [{"name": "runner", "image": "ghcr.io/krateo-blueprints/blueprint-sandbox-runner:0.0.0-ci", "env": env,
@@ -209,7 +211,7 @@ def generated(bp, uid, digest, requester, real=False, metering="host", usage="",
     labels = {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}
     if real:
         thash = None if typed_doc is False else ("none" if not typed_doc else hashlib.sha256(typed_doc.encode("utf-8")).hexdigest())
-        inns, access, job, vjob = real_objects(bp, rid, ns, labels, digest, metering, usage, contract, thash)
+        inns, access, job, vjob = real_objects(bp, rid, ns, labels, digest, metering, usage, contract, thash, typed_doc or "")
     objs = [
         {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns,
             "labels": dict(labels, **{"cleanup.kyverno.io/ttl": "2h", "pod-security.kubernetes.io/enforce": "baseline", "pod-security.kubernetes.io/warn": "restricted"},
@@ -244,9 +246,6 @@ def generated(bp, uid, digest, requester, real=False, metering="host", usage="",
         # the namespace, quota, limits and default-deny are the same; the run namespace's binding and policies, the run's
         # account in the sandbox namespace, and the Job are the real ones
         objs = objs[:4] + inns + access + [job, vjob]
-        if typed_doc:
-            objs.append({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "sandbox-typed-values", "namespace": ns, "labels": labels},
-                         "data": {"values.yaml": typed_doc}})
     return rid, objs
 
 

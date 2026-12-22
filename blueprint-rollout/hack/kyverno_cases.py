@@ -41,6 +41,7 @@ MSG = {
     "empty": "blueprint-rollout: {name}: stage selected needs at least one tenant.",
     "missing": "blueprint-rollout: {name}: these tenants do not exist: {names}.",
     "dropped": "blueprint-rollout: {name}: removing tenants from a rollout is not allowed: {names}. Withdrawing a blueprint is not supported yet.",
+    "platform-only-values": "blueprint-rollout: {name}: tested-values-typed and tested-values-chart are written by the platform only.",
     "platform-only": "blueprint-rollout: {name}: last-test, tested-digest and tested-contract are written by the platform only.",
     "approvers": "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.",
 }

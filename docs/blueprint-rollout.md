@@ -83,8 +83,8 @@ alone, so an upgrade keeps the stages that approvers and the platform wrote.
    `kyverno-background-controller`). Nobody else can write a test result, an administrator
    included. The key counts as naming a blueprint, like the other two, so a
    `tested-contract` cannot be forged or changed by anyone but the platform either. The same holds for `<name>.tested-values-chart` and
-   `<name>.tested-values-typed` (always protected, even with the typed values off); the refusal message below still names only the first
-   three keys.
+   `<name>.tested-values-typed` (always protected, even with the typed values off); a write that touches only those two keys is refused with
+   its own message (the second below), so nobody reads about `last-test` when they touched a values key.
 5. **Stage and tenants need an approver.** Adding, changing or removing any `<name>.stage` or
    `<name>.tenants` key needs the requester to be in one of the `approverGroups` (default
    `["admins"]`). The background controller never changes those keys, so it holds no exemption
@@ -105,6 +105,7 @@ blueprint-rollout: <name>: stage selected needs at least one tenant.
 blueprint-rollout: <name>: these tenants do not exist: <names>.
 blueprint-rollout: <name>: removing tenants from a rollout is not allowed: <names>. Withdrawing a blueprint is not supported yet.
 blueprint-rollout: <name>: last-test, tested-digest and tested-contract are written by the platform only.
+blueprint-rollout: <name>: tested-values-typed and tested-values-chart are written by the platform only.
 blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.
 ```
 

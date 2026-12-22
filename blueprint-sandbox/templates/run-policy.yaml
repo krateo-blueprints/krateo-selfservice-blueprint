@@ -26,9 +26,12 @@ in the portal: the policy reads the ConfigMap blueprint-sandbox-values-<blueprin
   annot  krateo.io/typed-values-sha256   on the run namespace: the sha256 of the exact bytes of its values.yaml, or the literal none
                                          when there is no such object or its document is empty (protected like the digest, and fixed
                                          once set: krateo-sandbox-namespace)
-  in it: ConfigMap sandbox-typed-values  key values.yaml, a COPY of those bytes (only when the hash is not none); the runner reads
-                                         the copy, never the original, and the Job gets TYPED_VALUES=v1 only when there is a copy,
-                                         so a missing copy is a hard failure (typed-missing), never a silent pass
+  in the Job: the same bytes, as the annotation krateo.io/sandbox-typed-values of the runner's pod template (only when the hash is not none),
+                                         handed to the runner through the downward API (a fieldRef, so Kubernetes does not expand $(NAME) in
+                                         it: the bytes reach the runner as they are) as TYPED_VALUES_DOC. The copy is fixed with the Job, nothing
+                                         but this policy writes it, and no ConfigMap is written, so Kyverno's controller needs no ConfigMap write
+                                         right anywhere. The Job gets TYPED_VALUES=v1 only when there are bytes, so an empty value in a stamped run
+                                         is a hard failure (typed-missing), never a silent pass
 The hash is computed here from the bytes the copy is made of, not taken from the object's own stamp and not reported by the runner.
 
 The Job runs the stub (runner.mode stub, the default) or the real runner image (runner.mode real: the image
@@ -153,16 +156,6 @@ spec:
     - name: typedHash
       expression: >-
         variables.typedDoc == "" ? "none" : hash.sha256(variables.typedDoc)
-    - name: typedCopy
-      expression: >-
-        variables.typedHash == "none" ? dyn([]) : dyn([
-          {
-            "apiVersion": dyn("v1"),
-            "kind": dyn("ConfigMap"),
-            "metadata": dyn({"name": dyn("sandbox-typed-values"), "namespace": dyn(variables.ns), "labels": dyn({"krateo.io/sandbox-run-id": variables.runId, "krateo.io/sandbox-blueprint": variables.blueprint})}),
-            "data": dyn({"values.yaml": dyn(variables.typedDoc)})
-          }
-        ])
 {{- end }}
     - name: stamps
       expression: >-
@@ -275,7 +268,11 @@ spec:
               "backoffLimit": dyn(0),
               "activeDeadlineSeconds": dyn({{ .Values.activeDeadlineSeconds }}),
               "template": dyn({
+{{- if $typed }}
+                "metadata": dyn({"labels": dyn(variables.stamps), "annotations": variables.typedHash == "none" ? dyn({}) : dyn({"krateo.io/sandbox-typed-values": variables.typedDoc})}),
+{{- else }}
                 "metadata": dyn({"labels": dyn(variables.stamps)}),
+{{- end }}
                 "spec": dyn({
 {{- if $real }}
                   "serviceAccountName": "sandbox-runner-" + variables.runId,
@@ -298,6 +295,7 @@ spec:
                       dyn({"name": "CONTRACT_VERSION", "value": variables.contract}),
 {{- if $typed }}
                       dyn({"name": "TYPED_VALUES", "value": variables.typedHash == "none" ? "" : "v1"}),
+                      dyn({"name": "TYPED_VALUES_DOC", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.annotations['krateo.io/sandbox-typed-values']"})})}),
 {{- end }}
                       dyn({"name": "POD", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.name"})})}),
                       dyn({"name": "POD_NAMESPACE", "valueFrom": dyn({"fieldRef": dyn({"fieldPath": "metadata.namespace"})})}),
@@ -400,11 +398,7 @@ spec:
 {{- end }}
   generate:
     - expression: 'generator.Apply("", variables.namespace)'
-{{- if $typed }}
-    - expression: 'generator.Apply(variables.ns, variables.inNamespace + variables.typedCopy)'
-{{- else }}
     - expression: 'generator.Apply(variables.ns, variables.inNamespace)'
-{{- end }}
 {{- if $real }}
     - expression: 'generator.Apply({{ $sbx | quote }}, variables.runnerAccess)'
 {{- end }}

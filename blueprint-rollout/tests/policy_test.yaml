@@ -182,7 +182,13 @@ tests:
           pattern: '"tcChg": dyn\(hasNC && \(!hasOC \|\| oC != nC\)\)'
       - matchRegex:
           path: spec.variables[?(@.name == "violations")].expression
-          pattern: '!variables\.isPlatform && \(r\.ltChg \|\| r\.tdChg \|\| r\.tcChg \|\| r\.tvcChg \|\| r\.tvtChg\)'
+          pattern: '!variables\.isPlatform && \(r\.ltChg \|\| r\.tdChg \|\| r\.tcChg\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '!\(r\.ltChg \|\| r\.tdChg \|\| r\.tcChg\) && \(r\.tvcChg \|\| r\.tvtChg\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'tested-values-typed and tested-values-chart are written by the platform only'
 
   - it: guards tested-values-chart and tested-values-typed the same way, with the typed-values switch off too
     asserts:

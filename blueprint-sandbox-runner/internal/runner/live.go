@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"time"
 
 	"helm.sh/helm/v3/pkg/action"
@@ -162,18 +161,11 @@ func (p PodAnnotator) SetAnnotation(ctx context.Context, key, value string) erro
 	return err
 }
 
-// ConfigMapTyped reads the run's copy of the typed values through the API server, in the run namespace only.
-type ConfigMapTyped struct{ Kube kubernetes.Interface }
+// EnvTyped is the run's copy of the typed values: the bytes the platform put in the Job's pod template and the downward API handed over
+// in TYPED_VALUES_DOC. It reads nothing from the cluster, so nothing can change it while the run is going.
+type EnvTyped struct{ Doc string }
 
 // Typed implements TypedReader.
-func (r ConfigMapTyped) Typed(ctx context.Context, namespace string) ([]byte, bool, error) {
-	cm, err := r.Kube.CoreV1().ConfigMaps(namespace).Get(ctx, TypedValuesConfigMap, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	v, ok := cm.Data[TypedValuesKey]
-	return []byte(v), ok, nil
+func (r EnvTyped) Typed(context.Context, string) ([]byte, bool, error) {
+	return []byte(r.Doc), r.Doc != "", nil
 }

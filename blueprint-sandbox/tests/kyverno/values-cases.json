@@ -351,7 +351,7 @@
    "doc": "a: *UNIQMARK7731\n",
    "result": "fail",
    "user": "approver-gold",
-   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
   },
   {
    "name": "values-marker-anchor",
@@ -359,7 +359,7 @@
    "doc": "a: &UNIQMARK7731 x\nb: *UNIQMARK7731\n",
    "result": "fail",
    "user": "approver-gold",
-   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
   },
   {
    "name": "values-marker-tag",
@@ -367,7 +367,7 @@
    "doc": "a: !UNIQMARK7731 x\n",
    "result": "fail",
    "user": "approver-gold",
-   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
   },
   {
    "name": "values-marker-complex-key",
@@ -375,7 +375,7 @@
    "doc": "? [UNIQMARK7731]\n: 1\n",
    "result": "fail",
    "user": "approver-gold",
-   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
   },
   {
    "name": "values-marker-complex-key-plain",
@@ -383,7 +383,7 @@
    "doc": "? UNIQMARK7731\n: 1\n",
    "result": "fail",
    "user": "approver-gold",
-   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
   },
   {
    "name": "values-marker-flow-alias",
@@ -391,7 +391,7 @@
    "doc": "a: [x, *UNIQMARK7731]\n",
    "result": "fail",
    "user": "approver-gold",
-   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
   },
   {
    "name": "values-marker-not-yaml-line",
@@ -437,12 +437,134 @@
    "user": "approver-gold"
   },
   {
-   "name": "values-marker-quoted-but-after-a-space-is-refused-too",
+   "name": "values-plain-portal-json-with-the-ordinary-values-accepted",
    "p": "values",
-   "doc": "a: \"x &UNIQMARK7731 y\"\n",
+   "doc": "{\"schedule\": \"*/5 * * * *\", \"team\": \"R & D\", \"host\": \"*.example.com\", \"flag\": \"!x\", \"say\": \"he said \\\"hi\\\"\", \"apos\": \"it's fine\", \"url\": \"http://h/p?q=1&b=2\", \"hash\": \"a # b\", \"list\": [\"*x\", \"&y\", \"!z\", \"? w\"], \"n\": {\"deep\": \"- *a\"}}",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-yaml-quoted-cron-accepted",
+   "p": "values",
+   "doc": "schedule: \"*/5 * * * *\"\nteam: 'R & D'\nhost: \"*.example.com\"\nflag: \"!important\"\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-single-quote-escape-accepted",
+   "p": "values",
+   "doc": "a: 'it''s *fine* & !ok'\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-escaped-quote-then-star-accepted",
+   "p": "values",
+   "doc": "a: \"x \\\" *y\"\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-hash-inside-quotes-and-words-accepted",
+   "p": "values",
+   "doc": "a: \"x # *y\"\nb: c#*d\nc: e?f\nd: g&h\n# a comment with *star and &amp and !bang\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-comment-after-value-accepted",
+   "p": "values",
+   "doc": "a: 1 # *y &z !w ? q\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-unquoted-cron-refused",
+   "p": "values",
+   "doc": "schedule: */5 * * * *\n",
    "result": "fail",
    "user": "approver-gold",
-   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-unquoted-alias-after-quoted-refused",
+   "p": "values",
+   "doc": "a: \"x\"\nb: *y\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-alias-after-a-hash-word-refused",
+   "p": "values",
+   "doc": "a#b: 1\nc: *d\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-alias-hidden-after-an-escaped-quote-refused",
+   "p": "values",
+   "doc": "a: \"x \\\" \"\nb: *y\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-unclosed-double-quote-refused",
+   "p": "values",
+   "doc": "a: \"x *y\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-unclosed-single-quote-refused",
+   "p": "values",
+   "doc": "a: 'x\nb: 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-anchor-in-flow-refused",
+   "p": "values",
+   "doc": "a: [&x 1, *x]\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-tag-refused",
+   "p": "values",
+   "doc": "a: !!str 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-complex-key-refused",
+   "p": "values",
+   "doc": "? a\n: 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-hash-without-space-is-not-a-comment-refused",
+   "p": "values",
+   "doc": "a: 1#\nb: *c\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-bang-after-opener-refused",
+   "p": "values",
+   "doc": "a: [!x]\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
   }
  ]
 }

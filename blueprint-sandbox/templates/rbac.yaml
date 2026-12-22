@@ -119,15 +119,6 @@ rules:
     resources: [jobs]
     verbs: [get, list, watch, create, update, patch, delete]
 {{- end }}
-{{- if include "blueprint-sandbox.typedOn" . }}
-  # The typed test values (valuesGuard): the run policy reads the blueprint's values ConfigMap in the record namespace and writes the run's
-  # COPY (sandbox-typed-values) into the run namespace it generates. A run namespace does not exist yet when the chart is installed, and an
-  # aggregated role cannot name a namespace, so the verbs are cluster-wide on configmaps. The reach this adds: the background controller
-  # could already write every kind it generates; this adds ConfigMaps to them.
-  - apiGroups: [""]
-    resources: [configmaps]
-    verbs: [get, list, watch, create, update, patch, delete]
-{{- end }}
   # The runner's pod, whose reason annotation the write-back reads (the generated Job is kept in sync by Kyverno, so an
   # annotation set on it is reverted).
   - apiGroups: [""]
@@ -161,4 +152,36 @@ rules:
   - apiGroups: [""]
     resources: [namespaces, configmaps, pods]
     verbs: [get, list, watch, delete]
+{{- end }}
+{{- if include "blueprint-sandbox.typedOn" . }}
+{{- /* The run policy reads blueprint-sandbox-values-<blueprint> once, as the background controller. A Role in the record namespace, get only on
+configmaps: the namespace holds nothing but records and these objects. The namespace is created by blueprint-rollout, so with a sandbox chart installed
+first there is nothing to bind yet: the Role is rendered when the namespace exists (a lookup) or valuesGuard.rolloutRules is assumed; until the next
+upgrade a run cannot read the values, which fails the run (the policy errors) and never lets a pass count for values it did not see. */}}
+{{- if or (eq .Values.valuesGuard.rolloutRules "assumed") (lookup "v1" "Namespace" "" .Values.recordNamespace) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-sandbox-read-typed-values
+  namespace: {{ .Values.recordNamespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-sandbox-read-typed-values
+  namespace: {{ .Values.recordNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-sandbox-read-typed-values
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.backgroundController.name }}
+    namespace: {{ .Values.backgroundController.namespace }}
+{{- end }}
 {{- end }}

@@ -70,17 +70,15 @@ type Ready interface {
 	ImageIDs(ctx context.Context) ([]string, error)
 }
 
-// The run's own copy of the typed values (see Config.TypedValues), and the annotation the runner sets on its own pod with
+// The annotation the runner sets on its own pod with
 // the sha256 of the chart's own sandbox-values.yaml (the literal "absent" when the chart has none). The platform
 // records it beside the hash of the typed values; the runner, the only party that opened the chart, is its only source.
 const (
-	TypedValuesConfigMap    = "sandbox-typed-values"
-	TypedValuesKey          = "values.yaml"
 	ChartFileHashAnnotation = "krateo.io/sandbox-values-chart-sha256"
 )
 
-// TypedReader reads the run's copy of the typed values from the run namespace. found is false when the ConfigMap or
-// its key does not exist.
+// TypedReader gives the run's copy of the typed values (the bytes of the pod's own TYPED_VALUES_DOC, see EnvTyped). found is false
+// when there are none.
 type TypedReader interface {
 	Typed(ctx context.Context, namespace string) (data []byte, found bool, err error)
 }

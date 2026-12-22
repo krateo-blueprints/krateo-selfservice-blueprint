@@ -190,8 +190,10 @@ spec:
     - name: violations
       expression: >-
         (
-        variables.state.filter(r, !variables.isPlatform && (r.ltChg || r.tdChg || r.tcChg || r.tvcChg || r.tvtChg))
+        variables.state.filter(r, !variables.isPlatform && (r.ltChg || r.tdChg || r.tcChg))
         .map(r, r.name + "\u0001" + "1" + "\u0001" + "blueprint-rollout: " + r.name + ": last-test, tested-digest and tested-contract are written by the platform only.")
+        + variables.state.filter(r, !variables.isPlatform && !(r.ltChg || r.tdChg || r.tcChg) && (r.tvcChg || r.tvtChg))
+        .map(r, r.name + "\u0001" + "1" + "\u0001" + "blueprint-rollout: " + r.name + ": tested-values-typed and tested-values-chart are written by the platform only.")
         + variables.state.filter(r, !variables.isApprover && (r.stageChg || r.tenChg))
         .map(r, r.name + "\u0001" + "2" + "\u0001" + "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.")
         + variables.state.filter(r, r.hasN && r.nR < 0)

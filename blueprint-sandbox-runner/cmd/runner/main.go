@@ -71,7 +71,7 @@ func run() int {
 		Log:        log,
 		Secrets:    secrets,
 		Phase:      runner.PodPhase{Kube: live.Kube, Namespace: cfg.PodNamespace, Pod: cfg.Pod},
-		Typed:      runner.ConfigMapTyped{Kube: live.Kube},
+		Typed:      runner.EnvTyped{Doc: cfg.TypedValuesDoc},
 		Annotate:   runner.PodAnnotator{Kube: live.Kube, Namespace: cfg.PodNamespace, Pod: cfg.Pod},
 	}
 
