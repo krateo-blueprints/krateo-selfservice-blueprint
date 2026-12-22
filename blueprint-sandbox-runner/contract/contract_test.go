@@ -46,3 +46,16 @@ func TestParseRefusesMutatedCopies(t *testing.T) {
 		t.Fatalf("mutated cap should parse but differ from the rule: %v %+v", err, c)
 	}
 }
+
+// The two reasons the typed values add are in the file, as token = prefix + code (additive: schemaVersion stays 1).
+func TestTypedReasonsAreInTheRule(t *testing.T) {
+	for k, code := range map[string]string{"typedMissing": "typed-missing", "typedSchema": "typed-schema"} {
+		r, ok := SandboxValuesRule.Reasons[k]
+		if !ok || r.Code != code || r.Token != SandboxValuesRule.ReasonPrefix+code {
+			t.Errorf("reason %s: %+v", k, r)
+		}
+	}
+	if SandboxValuesRule.SchemaVersion != 1 {
+		t.Fatal("schemaVersion must stay 1")
+	}
+}

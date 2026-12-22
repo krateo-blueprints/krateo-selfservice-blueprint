@@ -20,3 +20,7 @@ verdict:
     namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
     podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}
     port: 8123
+# The typed test values' guard (off by default): rendered here so the release gate sees its policies.
+valuesGuard:
+  enabled: true
+  stepUpGroup: krateo:loa:2

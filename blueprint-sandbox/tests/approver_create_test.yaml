@@ -1,0 +1,45 @@
+suite: blueprint-sandbox approvers' create right for the typed test values
+templates:
+  - templates/approver-create.yaml
+tests:
+  - it: renders nothing by default
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the guard on when the guard policy is not seen in the cluster (auto; a rendering cannot look anything up)
+    set: {valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the guard off, even when the rules are assumed
+    set: {valuesGuard: {enabled: false, rolloutRules: assumed}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: with the guard on and the cluster assumed to hold it, renders one Role with create and only create, and one binding per approver group
+    set: {valuesGuard: {enabled: true, stepUpGroup: g, rolloutRules: assumed}, approverGroups: [ops, "platform:approvers"]}
+    asserts:
+      - hasDocuments: {count: 3}
+      - documentIndex: 0
+        isKind: {of: Role}
+      - documentIndex: 0
+        equal: {path: metadata.namespace, value: krateo-blueprint-records}
+      - documentIndex: 0
+        equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [create]
+      - documentIndex: 1
+        isKind: {of: RoleBinding}
+      - documentIndex: 1
+        equal: {path: "subjects[0].name", value: ops}
+      - documentIndex: 2
+        equal: {path: "subjects[0].name", value: "platform:approvers"}
+      - documentIndex: 2
+        equal: {path: roleRef.name, value: blueprint-sandbox-approver-create}
+  - it: follows the configured record namespace
+    set: {recordNamespace: recs, valuesGuard: {enabled: true, stepUpGroup: g, rolloutRules: assumed}}
+    asserts:
+      - documentIndex: 0
+        equal: {path: metadata.namespace, value: recs}
+      - documentIndex: 1
+        equal: {path: metadata.namespace, value: recs}

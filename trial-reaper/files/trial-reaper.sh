@@ -62,6 +62,23 @@ case "${CREDITS_ENABLED:-0}" in 1|true|True|TRUE|yes) CREDITS=1 ;; *) CREDITS=0 
 export CREDITS DRY
 TMP="${TMPDIR:-/tmp}"
 
+# PREVIEW (TRIAL_PREVIEW_HOURS and/or TRIAL_PREVIEW_PLAN, only with DRY_RUN on): ONE read-only pass for a length or plan that is not in
+# tenant-onboarding yet, run by hand in the reaper's own pod (kubectl exec ... env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=48 ...). The
+# values replace the tenant-onboarding ones for this pass only; everything else is read as the running loop reads it, so the report is
+# the loop's own. It writes nothing: no teardown, no ledger change, no credit state (the credit pass is skipped), no Secret. It uses a
+# private work directory, so the loop running in the same pod never sees its files.
+if [ -n "${TRIAL_PREVIEW_HOURS:-}${TRIAL_PREVIEW_PLAN:-}" ]; then
+  if [ "$DRY" != 1 ]; then echo "[reap] REFUSED: a preview needs DRY_RUN=1" >&2; exit 2; fi
+  if [ -n "${TRIAL_PREVIEW_HOURS:-}" ] && ! python3 -c 'import re,sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+(\.[0-9]+)?",v) and 0<float(v)<=87600 else 1)' "$TRIAL_PREVIEW_HOURS"; then
+    echo "[reap] REFUSED: TRIAL_PREVIEW_HOURS must be a decimal above 0 and at most 87600" >&2; exit 2
+  fi
+  case "${TRIAL_PREVIEW_PLAN:-trial}" in trial|standard) ;; *) echo "[reap] REFUSED: TRIAL_PREVIEW_PLAN must be trial or standard" >&2; exit 2 ;; esac
+  TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+  export TRIAL_PREVIEW_HOURS="${TRIAL_PREVIEW_HOURS:-}" TRIAL_PREVIEW_PLAN="${TRIAL_PREVIEW_PLAN:-}"
+  CREDITS=0; export CREDITS ONESHOT=1
+  echo "[reap] PREVIEW: tenant-onboarding is replaced for this pass by hours=${TRIAL_PREVIEW_HOURS:-(as is)} plan=${TRIAL_PREVIEW_PLAN:-(as is)}; nothing is written" >&2
+fi
+
 # configmap NAME: its JSON, or {} when it does not exist; any other error fails the pass.
 configmap(){
   if "${K[@]}" get configmap "$1" -n "$CREDIT_NS" -o json > "$TMP/cm-$1.json" 2> "$TMP/err"; then return 0; fi
@@ -122,6 +139,10 @@ def identity_kind(m,user):
 dry=os.environ["DRY"]=="1"; prefix=os.environ["TENANT_NS_PREFIX"]
 lk,_,lv=os.environ["TENANT_LABEL"].partition("=")
 onboarding,plans,ledger=data("cm-tenant-onboarding"),data("cm-tenant-plans"),data("cm-trial-ledger")
+if os.environ.get("TRIAL_PREVIEW_HOURS") or os.environ.get("TRIAL_PREVIEW_PLAN"):
+    onboarding=dict(onboarding)
+    if os.environ.get("TRIAL_PREVIEW_HOURS"): onboarding["trial-duration-hours"]=os.environ["TRIAL_PREVIEW_HOURS"]
+    if os.environ.get("TRIAL_PREVIEW_PLAN"): onboarding["default-llm-plan"]=os.environ["TRIAL_PREVIEW_PLAN"]
 durations=data("cm-tenant-trial-durations")
 import re
 def override_hours(ns):

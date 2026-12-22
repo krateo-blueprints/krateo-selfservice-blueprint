@@ -1,0 +1,245 @@
+{{- /*
+The test values a person types in the portal (docs/blueprint-sandbox.md, "Test values typed in the portal"). OFF by default:
+with valuesGuard.enabled false NOTHING in this file renders.
+
+One ConfigMap per blueprint, blueprint-sandbox-values-<blueprint> in {{ .Values.recordNamespace }}, ONE data key values.yaml of at most 4800 bytes.
+Approvers already hold get and patch on every ConfigMap of that namespace and, with this guard on, create (the blueprint-rollout chart): this
+guard is the only limit on WHICH ConfigMap they may create and on what the typed object holds. Two policies:
+
+  krateo-sandbox-values-stamp  MutatingPolicy, CREATE and UPDATE (PATCH included): sets, from the platform and never from the writer,
+                               krateo.io/values-set-by (the authenticated username), values-set-at (RFC 3339) and values-sha256
+                               (the sha256 of the exact bytes of data["values.yaml"], lowercase hex; of the empty bytes when cleared).
+  krateo-sandbox-values        ValidatingPolicy, CREATE and UPDATE, never DELETE (refusing it would hang the namespace controller and the
+                               garbage collector): the refusals below.
+
+Refusals, in the order the first one is reported. Message: blueprint-sandbox-values[<code>]: <blueprint>: <sentence> (Kyverno adds
+"Policy krateo-sandbox-values failed: "); no value ever appears in a message, a credential is named by its key path only.
+  step-up        the writer is not in {{ .Values.valuesGuard.stepUpGroup | quote }}: the line is the installer's marker, krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write; ...
+  not-approver   the writer is not in approverGroups
+  name           the name is blueprint-sandbox-values-<blueprint>, <blueprint> a DNS-1123 name of at most 50 characters
+  no-record      the record {{ .Values.recordPrefix }}<blueprint> does not exist
+  shape          data is exactly the key values.yaml; no binaryData; nothing under krateo.io/ except the three stamps
+  oversize       more than 4800 BYTES (counted in bytes, before anything is parsed)
+  not-yaml       the document does not parse (see below), not-a-map: it parses and is not a map (empty or comments only is allowed: no typed values)
+  not-plain-yaml an anchor, alias, tag or complex key (their parse errors quote the document), or a plain scalar starting & * ! (refused before the parse, no text of the document in the message)
+  too-deep       nested more than 16 levels (refused, never skipped, so depth is no way round the credential check)
+  credential     a string value looks like a credential (the check is in its own commit)
+  stamp-forged   a stamp is not what the platform sets
+  create-name    CREATE of any other ConfigMap by an approver, except a record {{ .Values.recordPrefix }}<name>, which the record guard alone judges
+
+NOT-YAML. CEL cannot catch a parse error: yaml.parse that throws makes the policy's own evaluation fail, and with failurePolicy Fail the write is
+REFUSED (never let through), with the evaluator's error text instead of our code. Everything that comes before (step-up ... oversize) is evaluated
+first and lazily, so a writer who is not allowed gets the right refusal whatever the document.
+*/ -}}
+{{- if .Values.valuesGuard.enabled }}
+{{- if not .Values.valuesGuard.stepUpGroup }}{{ fail "blueprint-sandbox: valuesGuard.enabled needs valuesGuard.stepUpGroup (the group the installer maps acr gold to); there is no default that switches the check off" }}{{- end }}
+{{- $rec := .Values.recordNamespace }}
+{{- $depth := 17 }}
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: krateo-sandbox-values-stamp
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Sandbox typed values stamp
+    policies.kyverno.io/description: >-
+      Stamps the typed test values of a blueprint with who wrote them, when, and the sha256 of the exact bytes, taken from the
+      platform and never from the writer.
+spec:
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $rec | quote }}
+  matchConditions:
+    - name: is-typed-values
+      expression: object.metadata.name.startsWith("blueprint-sandbox-values-")
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {
+                "krateo.io/values-set-by": request.userInfo.username,
+                "krateo.io/values-set-at": string(time.now()),
+                "krateo.io/values-sha256": hash.sha256(has(object.data) && "values.yaml" in object.data ? string(object.data["values.yaml"]) : "")
+              }
+            }
+          }
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: krateo-sandbox-values
+  labels:
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Sandbox typed values
+    policies.kyverno.io/description: >-
+      Only a rollout approver who stepped up may write the test values of a blueprint that has a record, and only as one small YAML map
+      without credentials; an approver may create no other ConfigMap in the record namespace.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $rec | quote }}
+  matchConditions:
+    - name: values-or-create
+      expression: object.metadata.name.startsWith("blueprint-sandbox-values-") || request.operation == "CREATE"
+  variables:
+    - name: isValues
+      expression: object.metadata.name.startsWith("blueprint-sandbox-values-")
+    - name: isCreate
+      expression: request.operation == "CREATE"
+    - name: groups
+      expression: >-
+        has(request.userInfo.groups) ? request.userInfo.groups : []
+    - name: isApprover
+      expression: >-
+        {{ .Values.approverGroups | toJson }}.exists(g, g in variables.groups)
+    - name: hasStepUp
+      expression: >-
+        {{ .Values.valuesGuard.stepUpGroup | quote }} in variables.groups
+    # "blueprint-sandbox-values-" is 25 characters.
+    - name: bp
+      expression: >-
+        variables.isValues ? object.metadata.name.substring(25) : ""
+    - name: validName
+      expression: >-
+        variables.bp.matches({{ include "blueprint-sandbox.namePattern" . | quote }}) && size(variables.bp) <= 50
+    - name: record
+      expression: >-
+        variables.validName
+        ? dyn(resource.Get("v1", "configmaps", {{ $rec | quote }}, {{ .Values.recordPrefix | quote }} + variables.bp))
+        : null
+    - name: annotations
+      expression: >-
+        has(object.metadata.annotations) ? dyn(object.metadata.annotations) : dyn({})
+    - name: labels
+      expression: >-
+        has(object.metadata.labels) ? dyn(object.metadata.labels) : dyn({})
+    - name: shapeOk
+      expression: >-
+        has(object.data) && size(object.data) == 1 && "values.yaml" in object.data && !has(object.binaryData)
+        && variables.annotations.map(k, k).filter(k, k.contains("krateo.io/")).all(k, k in ["krateo.io/values-set-by", "krateo.io/values-set-at", "krateo.io/values-sha256"])
+        && !variables.labels.map(k, k).exists(k, k.contains("krateo.io/"))
+    - name: doc
+      expression: >-
+        variables.shapeOk ? string(object.data["values.yaml"]) : ""
+    # BYTES, not characters, and before anything is parsed.
+    - name: oversize
+      expression: >-
+        size(bytes(variables.doc)) > 4800
+    # Anchors, aliases, tags and complex keys are YAML a test value does not need, and the parser's error text for them QUOTES the document (an unknown
+    # anchor's name, an invalid map key), which could put a typed value into a message. They are refused here, with a code and no text of the document,
+    # before anything is parsed. Only what stands OUTSIDE quotes is tested: inside "..." or '...' & * ! ? # mean nothing to YAML, so a cron schedule, "R & D",
+    # "*.example.com" or "!important" are fine, and so is a JSON document (the portal writes JSON). The document must be items kept apart by separators, and
+    # an item can start only where YAML can start it, so the matcher has no choice to make: SEP is white space (with a comment after it), [ { or a comma;
+    # an ITEM is a WORD (a character that is none of those and none of & * ! ? # quote, then everything up to the next separator, quotes included) or a
+    # string ("..." with \ escapes, '...' with the '' escape) followed by any number of : ] } and strings (compact JSON: "a":"b"}). A & * ! ? that starts
+    # an item, a # not after white space, a string that starts inside a word and a quote that never closes match nothing: refused.
+    - name: plainYaml
+      expression: >-
+        variables.doc.matches(r"""(?s)^(?:#[^\n]*)?(?:\s+(?:#[^\n]*)?|[\[{,])*(?:(?:[^\s\[{,&*!?"'#][^\s\[{,]*|(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[:\]}]+(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')?)*)(?:(?:\s+(?:#[^\n]*)?|[\[{,])+(?:[^\s\[{,&*!?"'#][^\s\[{,]*|(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[:\]}]+(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')?)*))*(?:\s+(?:#[^\n]*)?|[\[{,])*)?$""")
+    # Evaluated only when everything before it passed. A document that does not parse fails the evaluation itself: refused, with the evaluator's text.
+    - name: parsed
+      expression: >-
+        variables.shapeOk && !variables.oversize && variables.plainYaml ? dyn(yaml.parse(variables.doc)) : null
+    - name: isMap
+      expression: >-
+        variables.parsed != null && type(variables.parsed) == map
+    - name: notAMap
+      expression: >-
+        variables.parsed != null && type(variables.parsed) != map
+    # The walk, unrolled: level 1 is the document, level n+1 holds the values of the maps and the items of the lists of level n (keys sorted, so
+    # "the first offender" is the same every time). An entry is {p: dotted path, k: nearest key, pk: the key above it, v: the value}.
+    - name: lv1
+      expression: >-
+        variables.isMap ? [dyn({"p": dyn(""), "k": dyn(""), "pk": dyn(""), "v": variables.parsed})] : []
+{{- range $n := untilStep 2 (add1 $depth | int) 1 }}
+    - name: lv{{ $n }}
+      expression: >-
+        variables.lv{{ sub $n 1 }}.filter(e, type(e.v) == map || type(e.v) == list).map(e,
+        type(e.v) == map
+        ? e.v.map(k, k).sort().map(k, dyn({"p": dyn(e.p == "" ? k : e.p + "." + k), "k": dyn(k), "pk": dyn(e.k), "v": dyn(e.v[k])}))
+        : lists.range(size(e.v)).map(i, dyn({"p": dyn(e.p + "[" + string(i) + "]"), "k": dyn(e.k), "pk": dyn(e.pk), "v": dyn(e.v[i])}))).flatten()
+{{- end }}
+    - name: tooDeep
+      expression: >-
+        variables.lv{{ $depth }}.exists(e, type(e.v) == map || type(e.v) == list)
+    - name: leaves
+      expression: >-
+        {{ range $n := untilStep 1 (add1 $depth | int) 1 }}{{ if gt $n 1 }} + {{ end }}variables.lv{{ $n }}{{ end }}
+    - name: offender
+      expression: >-
+{{ include "blueprint-sandbox.credentialOffender" . | indent 8 }}
+    - name: stampsOk
+      expression: >-
+        variables.annotations.map(k, k).filter(k, k.contains("krateo.io/")).sort()
+        == ["krateo.io/values-set-at", "krateo.io/values-set-by", "krateo.io/values-sha256"]
+        && string(variables.annotations["krateo.io/values-set-by"]) == request.userInfo.username
+        && string(variables.annotations["krateo.io/values-sha256"]) == hash.sha256(variables.doc)
+        && string(variables.annotations["krateo.io/values-set-at"]) != ""
+    - name: violations
+      expression: >-
+        !variables.isValues
+        ? (variables.isCreate && variables.isApprover && !object.metadata.name.startsWith({{ .Values.recordPrefix | quote }})
+           ? ["blueprint-sandbox-values[create-name]: " + object.metadata.name + ": an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard."]
+           : [])
+        : !variables.hasStepUp
+        ? ["krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write; Changing the values a blueprint is tested with"]
+        : !variables.isApprover
+        ? ["blueprint-sandbox-values[not-approver]: " + variables.bp + ": only rollout approvers can change the values a blueprint is tested with."]
+        : !variables.validName || object.metadata.name != "blueprint-sandbox-values-" + variables.bp
+        ? ["blueprint-sandbox-values[name]: " + object.metadata.name + ": the name is blueprint-sandbox-values-<blueprint>, and <blueprint> is a valid blueprint name of at most 50 characters."]
+        : variables.record == null
+        ? ["blueprint-sandbox-values[no-record]: " + variables.bp + ": no blueprint record exists; register the blueprint first."]
+        : !variables.shapeOk
+        ? ["blueprint-sandbox-values[shape]: " + variables.bp + ": the object holds the data key values.yaml and nothing else, no binaryData, and no krateo.io/ label or annotation except the platform's stamps."]
+        : variables.oversize
+        ? ["blueprint-sandbox-values[oversize]: " + variables.bp + ": the values are over 4800 bytes; put the rest in the chart's own sandbox-values.yaml."]
+        : !variables.plainYaml
+        ? ["blueprint-sandbox-values[not-plain-yaml]: " + variables.bp + ": the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."]
+        : variables.notAMap
+        ? ["blueprint-sandbox-values[not-a-map]: " + variables.bp + ": the values are not a YAML map."]
+        : variables.tooDeep
+        ? ["blueprint-sandbox-values[too-deep]: " + variables.bp + ": the values are nested more than 16 levels deep."]
+        : variables.offender != ""
+        ? ["blueprint-sandbox-values[credential]: " + variables.bp + ": " + variables.offender + " looks like a credential; use the name of a Secret or a stand-in value."]
+        : !variables.stampsOk
+        ? ["blueprint-sandbox-values[stamp-forged]: " + variables.bp + ": the krateo.io/values-* stamps are set by the platform."]
+        : []
+  validations:
+    - expression: "size(variables.violations) == 0"
+      messageExpression: >-
+        variables.violations[0]
+{{- end }}

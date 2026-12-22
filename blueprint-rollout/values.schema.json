@@ -81,6 +81,15 @@
         "enabled": {"type": "boolean", "title": "Render the approver RBAC", "default": true}
       }
     },
+    "valuesGuard": {
+      "type": "object",
+      "title": "Typed sandbox test values",
+      "description": "Adds to the record policy the approval rule that counts a sandbox pass only for the test values typed in the portal (approval rule 18b) and the platform-only keys of the run copy. The create right on the typed values object and the guard that limits what may be created are blueprint-sandbox's: set valuesGuard.enabled in both charts.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "title": "Allow approvers to create the typed values object", "default": false}
+      }
+    },
     "approverGroups": {
       "type": "array",
       "title": "Approver groups",

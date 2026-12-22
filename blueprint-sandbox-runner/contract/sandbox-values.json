@@ -11,6 +11,8 @@
     "notYaml": { "code": "not-yaml", "token": "preflight:sandbox-values:not-yaml" },
     "notAMap": { "code": "not-a-map", "token": "preflight:sandbox-values:not-a-map" },
     "oversize": { "code": "oversize", "token": "preflight:sandbox-values:oversize" },
-    "schema": { "code": "schema", "token": "preflight:sandbox-values:schema" }
+    "schema": { "code": "schema", "token": "preflight:sandbox-values:schema" },
+    "typedMissing": { "code": "typed-missing", "token": "preflight:sandbox-values:typed-missing" },
+    "typedSchema": { "code": "typed-schema", "token": "preflight:sandbox-values:typed-schema" }
   }
 }

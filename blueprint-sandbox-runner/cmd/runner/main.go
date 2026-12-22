@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/redact"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -33,7 +34,8 @@ const reasonAnnotation = "krateo.io/sandbox-reason"
 func main() { os.Exit(run()) }
 
 func run() int {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	secrets := &redact.Set{} // the typed test values, once the run has read them: never in a log line
+	log := slog.New(redact.Handler(slog.NewJSONHandler(os.Stdout, nil), secrets))
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
 		log.Error("invalid environment (platform defect)", "error", err.Error())
@@ -67,7 +69,10 @@ func run() int {
 		Probe:      images.Anonymous(cfg.PlainHTTPRegistries),
 		Clock:      runner.SystemClock{},
 		Log:        log,
+		Secrets:    secrets,
 		Phase:      runner.PodPhase{Kube: live.Kube, Namespace: cfg.PodNamespace, Pod: cfg.Pod},
+		Typed:      runner.EnvTyped{Doc: cfg.TypedValuesDoc},
+		Annotate:   runner.PodAnnotator{Kube: live.Kube, Namespace: cfg.PodNamespace, Pod: cfg.Pod},
 	}
 
 	err = runner.Run(ctx, e)

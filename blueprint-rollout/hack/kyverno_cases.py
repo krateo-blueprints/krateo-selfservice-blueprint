@@ -41,6 +41,7 @@ MSG = {
     "empty": "blueprint-rollout: {name}: stage selected needs at least one tenant.",
     "missing": "blueprint-rollout: {name}: these tenants do not exist: {names}.",
     "dropped": "blueprint-rollout: {name}: removing tenants from a rollout is not allowed: {names}. Withdrawing a blueprint is not supported yet.",
+    "platform-only-values": "blueprint-rollout: {name}: tested-values-typed and tested-values-chart are written by the platform only.",
     "platform-only": "blueprint-rollout: {name}: last-test, tested-digest and tested-contract are written by the platform only.",
     "approvers": "blueprint-rollout: only rollout approvers can change a blueprint's stage or tenants.",
 }
@@ -72,6 +73,7 @@ RMSG = {
     "app-metering-alone": "blueprint-rollout: {name}: approved.metering changes only together with an approval.",
     "app-metering-value": "blueprint-rollout: {name}: approved.metering must be adapter or host.",
     "contract-version": "blueprint-rollout: {name}: contract.version must be v2, or absent for a blueprint that has not opted in.",
+    "app-typed": "blueprint-rollout: {name}: the typed sandbox values changed after the test passed; test again before approving (tested-values-typed must equal the current values).",
     "app-contract": "blueprint-rollout: {name}: this blueprint has opted in to the blueprint contract (contract.version v2) and the sandbox test did not prove it for this digest (tested-contract v2 is required).",
     "pin-url": "blueprint-rollout: {name}: chart.url must be oci://<host>/<path>/<chart> or https://<host>/<path>/<chart> (a Helm repository URL and the chart's name); plain http:// is not accepted.",
     "pin-mix": "blueprint-rollout: {name}: an oci:// chart is pinned by chart.digest (the manifest digest) and an https:// chart by chart.archiveDigest (the sha256 of its .tgz); the two are never mixed.",
@@ -125,6 +127,8 @@ for c in spec["cases"]:
         ctx = []
         if "rollout" in c:
             ctx.append(cm(NAME, NS, c["rollout"]))
+        if "typed" in c:  # the typed sandbox values of the blueprint (blueprint-sandbox valuesGuard)
+            ctx.append(cm("blueprint-sandbox-values-web", defaults["recordNamespace"], {"values.yaml": c["typed"]}))
         if previous_mode:
             ctx.append(cm("previous-record", defaults["recordNamespace"], c["old"]))
     elif previous_mode:

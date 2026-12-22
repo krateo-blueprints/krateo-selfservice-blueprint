@@ -14,3 +14,6 @@ keywords:
   - trial
 sources:
   - https://github.com/krateo-blueprints/krateo-selfservice-blueprint
+annotations:
+  # core-provider renders the chart with this file as user values to record its images: the trial rules have no default.
+  krateo.io/render-values: render-values.yaml

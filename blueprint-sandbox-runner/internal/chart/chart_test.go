@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 	helmchart "helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/cli/values"
 	"helm.sh/helm/v3/pkg/engine"
+	"helm.sh/helm/v3/pkg/getter"
 	"sigs.k8s.io/yaml"
 
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/reason"
@@ -214,4 +217,108 @@ func TestSandboxValuesFixturesAreRefused(t *testing.T) {
 	_, err = UserValues(nam, "r1")
 	t.Logf("not-a-map fixture: %v", err)
 	wantReason(t, err, "preflight:sandbox-values:not-a-map")
+}
+
+// ---- typed values (what a person typed in the portal) ----
+
+func withFile(data string) *helmchart.Chart {
+	c := base()
+	c.Files = []*helmchart.File{{Name: SandboxValuesFile, Data: []byte(data)}}
+	return c
+}
+
+// The order is chart values.yaml < the chart's sandbox-values.yaml < typed < global.compositionId, and the merge is Helm's:
+// maps merge key by key, a list is replaced whole, a null is kept so that Helm removes the key from the defaults.
+func TestTypedValuesMergeByHelmRules(t *testing.T) {
+	file := "a: {x: 1, yy: 2}\nl: [1, 2, 3]\nnn: keep\nglobal: {k: v}\n"
+	typed := "a: {yy: 9, z: 3}\nl: [7]\nnn: null\nglobal: {compositionId: attacker, t: 1}\n"
+	v, err := UserValuesTyped(withFile(file), "r1", []byte(typed))
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{
+		"a":      map[string]any{"x": float64(1), "yy": float64(9), "z": float64(3)},
+		"l":      []any{float64(7)},                                                // replaced whole, not merged
+		"nn":     nil,                                                              // kept as null
+		"global": map[string]any{"k": "v", "t": float64(1), "compositionId": "r1"}, // the platform's, last
+	}, v)
+
+	// The null then removes the key from the chart's defaults, as Helm does for a second -f file.
+	c := withFile(file)
+	c.Values = map[string]any{"nn": "default", "other": 1}
+	rv, err := BuildValues(c, v, "web", "ns", chartutil.DefaultCapabilities)
+	require.NoError(t, err)
+	vals := rv.Render["Values"].(chartutil.Values)
+	_, has := vals["nn"]
+	require.False(t, has, "a typed null removes the key")
+	require.Equal(t, 1, vals["other"])
+}
+
+// CONTROL for MergeValues: it must agree with Helm's own merge of two -f files (cli/values, whose mergeMaps is not exported).
+func TestMergeValuesAgreesWithHelmsOwnMerge(t *testing.T) {
+	dir := t.TempDir()
+	a := "a: {x: 1, yy: {p: 1, q: 2}}\nl: [1, 2]\nnnn: 5\ns: str\nm: {k: v}\n"
+	b := "a: {yy: {q: 9, r: 3}, z: 4}\nl: [3]\nnn: null\ns: {now: a-map}\nm: replaced\n"
+	pa, pb := filepath.Join(dir, "a.yaml"), filepath.Join(dir, "b.yaml")
+	require.NoError(t, os.WriteFile(pa, []byte(a), 0o600))
+	require.NoError(t, os.WriteFile(pb, []byte(b), 0o600))
+	want, err := (&values.Options{ValueFiles: []string{pa, pb}}).MergeValues(getter.Providers{})
+	require.NoError(t, err)
+	var ma, mb map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(a), &ma))
+	require.NoError(t, yaml.Unmarshal([]byte(b), &mb))
+	got := MergeValues(ma, mb)
+	// Helm's reader decodes numbers as float64 as well (sigs yaml): compare through JSON to be exact about both.
+	gj, _ := json.Marshal(got)
+	wj, _ := json.Marshal(want)
+	require.JSONEq(t, string(wj), string(gj))
+	// Neither input is changed.
+	var ma2 map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(a), &ma2))
+	require.Equal(t, ma2, ma)
+}
+
+// Planted control: a merge that replaces whole maps (or merges lists) must fail the same expectations.
+func TestMergeValuesMutantsAreCaught(t *testing.T) {
+	a := map[string]any{"m": map[string]any{"x": 1, "yy": 2}, "l": []any{1, 2}}
+	b := map[string]any{"m": map[string]any{"yy": 9}, "l": []any{3}}
+	good := MergeValues(a, b)
+	require.Equal(t, map[string]any{"x": 1, "yy": 9}, good["m"])
+	require.Equal(t, []any{3}, good["l"])
+	shallow := map[string]any{}
+	for k, v := range a {
+		shallow[k] = v
+	}
+	for k, v := range b {
+		shallow[k] = v // the mutant: no recursion
+	}
+	require.NotEqual(t, good["m"], shallow["m"])
+}
+
+func TestTypedValuesAreNeverTemplated(t *testing.T) {
+	v, err := UserValuesTyped(base(), "r1", []byte("a: \"{{ .Values.x }}\"\nb: \"$(HOME)\"\nc: \"${HOME}\"\n"))
+	require.NoError(t, err)
+	require.Equal(t, "{{ .Values.x }}", v["a"])
+	require.Equal(t, "$(HOME)", v["b"])
+	require.Equal(t, "${HOME}", v["c"])
+}
+
+func TestTypedValuesCases(t *testing.T) {
+	for _, none := range [][]byte{nil, {}, []byte("# only a comment\n"), []byte("\n\n")} {
+		v, err := UserValuesTyped(base(), "r1", none)
+		require.NoError(t, err)
+		require.Equal(t, map[string]any{"global": map[string]any{"compositionId": "r1"}}, v)
+	}
+	_, err := UserValuesTyped(base(), "r1", []byte("a: [\n"))
+	wantReason(t, err, "preflight:sandbox-values:not-yaml")
+	_, err = UserValuesTyped(base(), "r1", []byte("- 1\n"))
+	wantReason(t, err, "preflight:sandbox-values:not-a-map")
+	_, err = UserValuesTyped(base(), "r1", make([]byte, MaxSandboxValuesBytes+1))
+	wantReason(t, err, "preflight:sandbox-values:oversize")
+}
+
+func TestChartFileHash(t *testing.T) {
+	require.Equal(t, "absent", SandboxFileSha256(base()))
+	got := SandboxFileSha256(withFile("a: 1\n"))
+	require.Regexp(t, `^[0-9a-f]{64}$`, got)
+	require.NotEqual(t, got, SandboxFileSha256(withFile("a: 1\n\n")), "bytes, not a canonical form")
+	require.Equal(t, got, SandboxFileSha256(withFile("a: 1\n")))
 }

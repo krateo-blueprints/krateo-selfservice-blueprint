@@ -32,6 +32,9 @@ declare -A EXPECT_FAIL=(
   [github-property-definitions]="org is required"
   # The PAM gateway's ServiceAccount name has no default: the chart renders no guess (values.yaml).
   [break-glass]="pamHop.serviceAccount.name is required"
+  # The trial rules (default plan, length) have no default: a wrong silent value either ends tenants that should keep running or never
+  # ends any (trial-reaper/values.yaml). The template's own guard refuses (no schema `required`: the schema is the composition CRD); the render gate and core-provider use the values files below.
+  [trial-reaper]="trial.defaultPlan is required"
   # A test fixture whose defaults violate its own schema ON PURPOSE (its README); the portal's Register/Validate pages need it.
   [fixture-invalid-defaults]="missing property 'message'"
 )
@@ -84,6 +87,15 @@ run_all() { # <repo-relative chart dirs...>; echoes outcomes, returns 1 if any c
       check_one "chart (render-values.yaml, profile shimmed)" "$s" "" -f "$s/render-values.yaml" || fail=1
     fi
   done
+  # trial-reaper: the files that stand in for the missing defaults must render, and the one the package carries (core-provider's image
+  # render, krateo.io/render-values) must equal the one the release gate reads (ci/render-values.yaml, kept out of the package).
+  if [ -f trial-reaper/Chart.yaml ]; then
+    s="$(stage trial-reaper trial-reaper-ci)"
+    check_one "trial-reaper (ci/render-values.yaml)" "$s" "" -f trial-reaper/ci/render-values.yaml || fail=1
+    check_one "trial-reaper (render-values.yaml, the package's)" "$s" "" -f "$s/render-values.yaml" || fail=1
+    cmp -s trial-reaper/ci/render-values.yaml trial-reaper/render-values.yaml || { echo "::error::trial-reaper/render-values.yaml differs from ci/render-values.yaml"; fail=1; }
+    helm show chart "$s" | grep -q 'krateo.io/render-values: render-values.yaml' || { echo "::error::trial-reaper/Chart.yaml lacks the krateo.io/render-values annotation"; fail=1; }
+  fi
   # The profile chart ships the CR only; the CRD is the sibling child-platform-profile-crd, installed before it (chart-inspector
   # refuses a chart whose kind is not served yet). Neither may regress into the other.
   if [ -f child-platform-profile/Chart.yaml ] && [ -f child-platform-profile-crd/Chart.yaml ]; then

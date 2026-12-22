@@ -24,6 +24,10 @@ USERS = {
     "approver": {"username": "admin-a", "groups": ["admins", "system:authenticated"]},
     "tenant": {"username": "alice", "groups": ["tenants", "system:authenticated"]},
     "nogroups": {"username": "alice"},
+    # The typed-values guard asks for the step-up group (the installer maps acr gold to it) on top of approverGroups.
+    "approver-gold": {"username": "admin-a", "groups": ["admins", "krateo:loa:2", "system:authenticated"]},
+    "tenant-gold": {"username": "alice", "groups": ["tenants", "krateo:loa:2", "system:authenticated"]},
+    "gold-only": {"username": "gina", "groups": ["krateo:loa:2"]},
     "platform": {"username": BG, "groups": ["system:serviceaccounts", "system:serviceaccounts:kyverno"]},
     "cleanup": {"username": CLEANUP, "groups": ["system:serviceaccounts", "system:serviceaccounts:kyverno"]},
     "runner-own": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner", "groups": ["system:serviceaccounts"],
@@ -104,11 +108,15 @@ def namespace(name, labels=None, annotations=None):
 
 
 def policy_file(c):
+    if c.get("typed"):  # the policies as rendered with the typed test values on (hack/kyverno-test.sh)
+        return {"run": ("run-policy-typed.yaml", "GeneratingPolicy"), "reason": ("reason-guard-typed.yaml", "ValidatingPolicy"),
+                "namespace": ("namespace-guard-typed.yaml", "ValidatingPolicy"), "writeback": ("writeback-typed-cli.yaml", "MutatingPolicy")}[c["p"]]
     if c.get("real"):  # the policies as rendered with runner.mode real (hack/kyverno-test.sh)
         return {"run": ("run-policy-real.yaml", "GeneratingPolicy"), "reason": ("reason-guard-real.yaml", "ValidatingPolicy"),
                 "request": ("request-policy-real.yaml", "ValidatingPolicy"), "stamp": ("request-policy-real.yaml", "MutatingPolicy"),
                 "writeback": ("writeback-real-cli.yaml", "MutatingPolicy")}[c["p"]]
-    return {"request": ("request-policy.yaml", "ValidatingPolicy"), "stamp": ("request-policy.yaml", "MutatingPolicy"),
+    return {"values": ("values-guard.yaml", "ValidatingPolicy"), "values-stamp": ("values-guard.yaml", "MutatingPolicy"),
+            "request": ("request-policy.yaml", "ValidatingPolicy"), "stamp": ("request-policy.yaml", "MutatingPolicy"),
             "namespace": ("namespace-guard.yaml", "ValidatingPolicy"), "reason": ("reason-guard.yaml", "ValidatingPolicy"), "run": ("run-policy.yaml", "GeneratingPolicy"),
             "writeback": ("writeback-cli.yaml", "MutatingPolicy"),
             "teardown": ("teardown-policy.yaml", "DeletingPolicy:krateo-sandbox-teardown"),
@@ -130,7 +138,7 @@ REAL_DEADLINE = "2026-12-05T08:15:00Z"  # REAL_CREATED + startAfterSeconds 600 +
 REAL_CREATED = "2026-12-05T08:00:00Z"
 
 
-def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contract=""):
+def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contract="", typed=None, typed_doc_bytes=""):
     """What the run policy generates beyond the stub's, and instead of the stub's, with runner.mode real."""
     sa = "sandbox-runner-" + rid
     subject = [{"kind": "ServiceAccount", "name": sa, "namespace": SBX}]
@@ -157,7 +165,11 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contrac
          "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "sandbox-runner"}, "subjects": subject},
     ]
     env = [("RUN_ID", rid), ("RUN_NAMESPACE", ns), ("BLUEPRINT", bp), ("CHART_URL", "oci://x/" + bp), ("CHART_VERSION", "1.0.0"), ("CHART_DIGEST", digest), ("CONTRACT_VERSION", contract)]
+    if typed is not None:  # the typed test values are on: TYPED_VALUES is v1 only when the run has a copy
+        env.append(("TYPED_VALUES", "v1" if typed != "none" else ""))
     env = [{"name": k, "value": v} for k, v in env]
+    if typed is not None:  # the typed bytes come from the pod's own annotation through the downward API (a fieldRef: nothing is expanded in it)
+        env.append({"name": "TYPED_VALUES_DOC", "valueFrom": {"fieldRef": {"fieldPath": "metadata.annotations['krateo.io/sandbox-typed-values']"}}})
     env += [{"name": "POD", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
             {"name": "POD_NAMESPACE", "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}}}]
     env += [{"name": k, "value": v} for k, v in [
@@ -166,7 +178,7 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contrac
         ("GATEWAY_ENDPOINT", "krateo-otel-gateway.krateo-system.svc:4317"), ("SANDBOX_DEADLINE", REAL_DEADLINE), ("METERING", metering), ("SANDBOX_DECLARED", usage), ("SETTLE_SECONDS", "120"),
         ("INSTALL_TIMEOUT", "600"), ("COLLECTOR_TIMEOUT", "180"), ("PULL_TIMEOUT", "120"), ("PLAIN_HTTP_REGISTRIES", "")]]
     job = {"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": "sandbox-runner-" + rid, "namespace": SBX, "labels": labels},
-           "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 2700, "template": {"metadata": {"labels": labels}, "spec": {
+           "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 2700, "template": {"metadata": {"labels": labels, **({"annotations": ({"krateo.io/sandbox-typed-values": typed_doc_bytes} if typed_doc_bytes else {})} if typed is not None else {})}, "spec": {
                "serviceAccountName": sa, "restartPolicy": "Never",
                "securityContext": {"runAsNonRoot": True, "runAsUser": 100, "seccompProfile": {"type": "RuntimeDefault"}},
                "containers": [{"name": "runner", "image": "ghcr.io/krateo-blueprints/blueprint-sandbox-runner:0.0.0-ci", "env": env,
@@ -192,18 +204,21 @@ def real_objects(bp, rid, ns, labels, digest, metering="host", usage="", contrac
     return inns, access, job, vjob
 
 
-def generated(bp, uid, digest, requester, real=False, metering="host", usage="", contract=""):
+def generated(bp, uid, digest, requester, real=False, metering="host", usage="", contract="", typed_doc=False):
+    """typed_doc: False when the typed values are off; None when on and there is no object; else the document (a string)."""
     rid = "r" + uid.replace("-", "")[:12]
     ns = "bp-sbx-" + rid
     labels = {"krateo.io/sandbox-run-id": rid, "krateo.io/sandbox-blueprint": bp}
     if real:
-        inns, access, job, vjob = real_objects(bp, rid, ns, labels, digest, metering, usage, contract)
+        thash = None if typed_doc is False else ("none" if not typed_doc else hashlib.sha256(typed_doc.encode("utf-8")).hexdigest())
+        inns, access, job, vjob = real_objects(bp, rid, ns, labels, digest, metering, usage, contract, thash, typed_doc or "")
     objs = [
         {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns,
             "labels": dict(labels, **{"cleanup.kyverno.io/ttl": "2h", "pod-security.kubernetes.io/enforce": "baseline", "pod-security.kubernetes.io/warn": "restricted"},
                               **({"krateo.io/contract-version": "v2"} if contract == "v2" else {})),
             "annotations": {"krateo.io/blueprint": bp, "krateo.io/tenant-username": "sandbox-test", "krateo.io/chart-digest": digest, "krateo.io/requested-by": requester,
-                                **({"krateo.io/chart-metering": metering} if real else {})}}},
+                                **({"krateo.io/chart-metering": metering} if real else {}),
+                                **({"krateo.io/typed-values-sha256": thash} if real and typed_doc is not False else {})}}},
         {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "sandbox-quota", "namespace": ns}, "spec": {"hard": {
             "pods": "20", "requests.cpu": "4", "requests.memory": "8Gi", "limits.cpu": "8", "limits.memory": "16Gi",
             "persistentvolumeclaims": "5", "requests.storage": "20Gi", "services.loadbalancers": "0", "services.nodeports": "0",
@@ -234,6 +249,57 @@ def generated(bp, uid, digest, requester, real=False, metering="host", usage="",
     return rid, objs
 
 
+import hashlib
+
+
+# Stand-ins for strings shaped like credentials, assembled here so that no file of the repository holds one.
+FAKE = {"@@pem@@": "-----" + "BEGIN EXAMPLE-----", "@@jwt@@": "ey" + "Jhbm9uZSJ9ZXhhbXBsZQ.ey" + "Jzb21lIjoiZXhhbXBsZSJ9",
+        "@@aws@@": "AK" + "IA" + "0" * 16, "@@ghp@@": "gh" + "p_" + "x" * 20, "@@gho@@": "gh" + "o_" + "x" * 20, "@@ghs@@": "gh" + "s_" + "x" * 20,
+        "@@ghpat@@": "github" + "_pat_" + "x" * 20, "@@glpat@@": "glp" + "at-" + "x" * 20,
+        "@@mixed16@@": "Xy9k" + "Q2Lm" + "N8pR" + "t5Vw", "@@mixed16b@@": "Ab3d" + "E6gH" + "9jK2" + "mN5p",
+        "@@hex20@@": "0123456789" + "abcdef" + "0123", "@@hex20b@@": "abcdef" + "0123456789" + "abcd", "@@hex15@@": "abcdef" + "012345678",
+        "@@redisurl@@": "red" + "is://" + ":" + "Zq8r" + "T2xw" + "@cache.internal:6379", "@@asia@@": "AS" + "IA" + "0" * 16,
+        "@@aiza@@": "AI" + "za" + "x" * 35, "@@sk@@": "s" + "k-" + "x" * 24, "@@npm@@": "np" + "m_" + "x" * 30, "@@xox@@": "xo" + "xb-" + "1234567890" + "abc",
+        "@@basic@@": "Ba" + "sic " + "dXNlcjpw" + "YXNz", "@@slack@@": "https://hooks." + "slack.com/" + "services/" + "T0/B0/" + "xxxx",
+        "@@pwdeq@@": "Server=db;Pass" + "word=" + "Zq8rT2x", "@@pwdeqlow@@": "host=db;pw" + "d=" + "Zq8rT2x"}
+
+
+def values_doc(c):
+    """The document of a values case: "doc" as written, or one generated: {"bytes": n} (n bytes of ASCII), {"mb": n} (n two-byte
+    characters, so n characters and 2n bytes), {"depth": n} (n nested maps, the innermost holding one scalar)."""
+    g = c.get("gen")
+    if g is None:
+        doc = c.get("doc", "a: 1\n")
+        for k, v in FAKE.items():
+            doc = doc.replace(k, v)
+        return doc
+    if "bytes" in g:
+        return "k: " + "a" * (g["bytes"] - 4) + "\n"
+    if "mb" in g:
+        return "k: " + "\u00e9" * g["mb"] + "\n"
+    if "depth" in g:
+        n, out = g["depth"], ""
+        for i in range(n):
+            out += "  " * i + ("a:\n" if i < n - 1 else "a: 1\n")
+        return out
+    raise SystemExit("unknown gen " + repr(g))
+
+
+def values_object(c, user):
+    """The ConfigMap a values case submits. The stamps are what the stamp policy sets (who, when, sha256 of the exact bytes), unless the case
+    changes them: the guard judges the object AFTER the mutation."""
+    bp = c.get("bp", "web")
+    doc = values_doc(c)
+    ann = {"krateo.io/values-set-by": user["username"], "krateo.io/values-set-at": "2026-12-05T08:00:00Z",
+           "krateo.io/values-sha256": hashlib.sha256(doc.encode("utf-8")).hexdigest()}
+    ann = merged(ann, c.get("annotations"))
+    data = {"values.yaml": doc} if "data" not in c else c["data"]
+    o = cm(c.get("object", "blueprint-sandbox-values-" + bp), RECNS, data, labels=c.get("labels"), annotations=ann)
+    if c.get("binary"):
+        o["binaryData"] = {"values.yaml": "YTogMQo="}
+    return o
+
+
 def build(c, d):
     """Writes resource, context and expectations into d; returns (kind, resource name, result fields, multi-doc writer)."""
     p, bp = c["p"], c.get("bp", "web")
@@ -256,9 +322,22 @@ def build(c, d):
             if c.get("contract") == "v2":
                 rx["contract.version"] = "v2"
             ctx.append(cm("blueprint-record-" + bp, RECNS, record(c.get("record", "valid"), bp, rx)))
+        if p == "run" and c.get("typed"):  # the blueprint's record is there in a real run; the CLI cannot list a namespace that holds nothing
+            ctx.append(cm("blueprint-record-" + bp, RECNS, record("valid", bp)))
+        if p == "run" and c.get("other_typed"):  # a values object of ANOTHER blueprint is there and must not be read
+            ctx.append(cm("blueprint-sandbox-values-api", RECNS, {"values.yaml": "x: 1\n"}))
+        if p == "run" and c.get("typed") and c.get("typed_doc") is not None:
+            ctx.append(cm("blueprint-sandbox-values-" + bp, RECNS, {"values.yaml": c["typed_doc"]}))
         for i in range(c.get("running", 0)):
             ctx.append(namespace("bp-sbx-r%012d" % i))
         ctx.append(namespace("tenant-alice"))  # a namespace that is not a run namespace is not counted
+    elif p in ("values", "values-stamp"):
+        res = values_object(c, USERS[c["user"]])
+        if p == "values-stamp":
+            res["metadata"]["annotations"] = {}
+        if c.get("record", "valid") != "none":
+            ctx.append(cm("blueprint-record-" + c.get("bp", "web"), RECNS, record("valid", c.get("bp", "web"))))
+        ctx.append(namespace("tenant-alice"))
     elif p == "reason":
         res = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sandbox-runner-r1-abcde", "namespace": SBX,
                "annotations": c.get("annotations", {}), "labels": c.get("labels", {})}, "spec": {"containers": [{"name": "runner", "image": "x"}]}}
@@ -300,16 +379,40 @@ for c in spec["cases"]:
     op = c.get("op", "CREATE")
     want_msg = c.get("msg")
     result = c["result"]
-    if p in ("request", "stamp", "run", "namespace", "reason"):
+    if p in ("request", "stamp", "run", "namespace", "reason", "values", "values-stamp"):
         res, ctx, _ = build(c, d)
         dump(os.path.join(d, "resource.yaml"), res)
         test["resources"] = ["resource.yaml"]
         rname = res["metadata"]["name"]
         kind = res["kind"]
-    if p in ("request", "namespace", "reason"):
+    if p == "values-stamp":
+        # The stamp carries a clock (values-set-at), which a kyverno test's patchedResources cannot compare: apply the policy and read the
+        # annotations of the result. Expected: set-by = the requester, sha256 = the digest of the exact bytes, set-at an RFC 3339 time.
+        dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c["user"]]})
+        res["metadata"]["annotations"] = c.get("preset") or {}
+        dump(os.path.join(d, "resource.yaml"), res)
+        out = subprocess.run(["kyverno", "apply", os.path.join(d, "policy.yaml"), "--resource", os.path.join(d, "resource.yaml"),
+                              "--userinfo", os.path.join(d, "userinfo.yaml")], capture_output=True, text=True)
+        text = out.stdout + out.stderr
+        got = dict(re.findall(r"^\s+(krateo\.io/values-[a-z0-9-]+): \"?([^\"\n]+)\"?$", text, re.M))
+        want_sha = hashlib.sha256(values_doc(c).encode("utf-8")).hexdigest()
+        problems = []
+        if got.get("krateo.io/values-set-by") != USERS[c["user"]]["username"]:
+            problems.append("values-set-by: %r" % got.get("krateo.io/values-set-by"))
+        if got.get("krateo.io/values-sha256") != want_sha:
+            problems.append("values-sha256: %r want %r" % (got.get("krateo.io/values-sha256"), want_sha))
+        if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)", got.get("krateo.io/values-set-at", "")):
+            problems.append("values-set-at: %r" % got.get("krateo.io/values-set-at"))
+        print("%s %-44s %s" % ("FAIL" if problems else "ok  ", c["name"], result))
+        for q in problems:
+            print("   " + q)
+        if problems:
+            failures.append(c["name"])
+        continue
+    if p in ("request", "namespace", "reason", "values"):
         dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c["user"]]})
         test["userinfo"] = "userinfo.yaml"
-        test["results"] = [{"policy": {"request": "krateo-sandbox-request", "namespace": "krateo-sandbox-namespace", "reason": "krateo-sandbox-reason"}[p], "isValidatingPolicy": True,
+        test["results"] = [{"policy": {"request": "krateo-sandbox-request", "namespace": "krateo-sandbox-namespace", "reason": "krateo-sandbox-reason", "values": "krateo-sandbox-values"}[p], "isValidatingPolicy": True,
                             "kind": kind, "resources": [rname], "operation": op, "result": result}]
     elif p == "stamp":
         dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c["user"]]})
@@ -325,7 +428,8 @@ for c in spec["cases"]:
     elif p == "run":
         r = {"policy": "krateo-sandbox-run", "isGeneratingPolicy": True, "kind": kind, "resources": [rname], "result": result}
         if result == "pass":
-            rid, objs = generated(bp, c.get("uid", UID), c.get("digest", DIGEST), c.get("requester", "admin-a"), c.get("real", False), c.get("metering", "host"), c.get("usage", ""), c.get("contract", ""))
+            rid, objs = generated(bp, c.get("uid", UID), c.get("digest", DIGEST), c.get("requester", "admin-a"), c.get("real", False), c.get("metering", "host"), c.get("usage", ""), c.get("contract", ""),
+                                  (c.get("typed_doc") or "") if c.get("typed") else False)
             with open(os.path.join(d, "generated.yaml"), "w") as f:
                 f.write("\n---\n".join(json.dumps(o) for o in objs))
             r["generatedResource"] = "generated.yaml"
@@ -380,8 +484,12 @@ for c in spec["cases"]:
                 "status": {"conditions": c.get("runner", [{"type": "Complete", "status": "True", "lastTransitionTime": "2026-12-05T08:09:00Z"}])}}
         pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sandbox-runner-" + rid + "-abcde", "namespace": SBX,
                "labels": {"job-name": "sandbox-runner-" + rid}}}
+        pann = {}
         if c.get("runner_reason"):
-            pod["metadata"]["annotations"] = {"krateo.io/sandbox-reason": c["runner_reason"]}
+            pann["krateo.io/sandbox-reason"] = c["runner_reason"]
+        pann.update(c.get("pod_annotations") or {})
+        if pann:
+            pod["metadata"]["annotations"] = pann
         ctx = [vjob, rjob, pod]
         ns_ok = c.get("namespace", "ok")
         if ns_ok != "missing":
@@ -391,6 +499,7 @@ for c in spec["cases"]:
             ns_ann = {"krateo.io/blueprint": bp, "krateo.io/chart-digest": c.get("digest", DIGEST)}
             if c.get("metering", "host") != "absent":
                 ns_ann["krateo.io/chart-metering"] = c.get("metering", "host")
+            ns_ann.update(c.get("ns_annotations") or {})
             ctx.append(namespace("bp-sbx-" + rid, ns_labels, ns_ann))
         if c.get("result_cm") is not None:
             data = {"schema": "1", "runId": rid, "blueprint": bp, "deadline": REAL_DEADLINE, "evaluatedAt": REAL_DEADLINE}
@@ -407,6 +516,9 @@ for c in spec["cases"]:
             exp["data"][bp + ".last-test"] = c["last-test"]
             exp["data"][bp + ".tested-digest"] = c.get("tested", DIGEST)
             contract_expect(c, bp, exp)
+            if c.get("typed"):
+                exp["data"][bp + ".tested-values-typed"] = c["typed_expect"]
+                exp["data"][bp + ".tested-values-chart"] = c["chart_expect"]
         dump(os.path.join(d, "patched.yaml"), exp)
         test.update({"resources": ["job.yaml"], "targetResources": ["target.yaml"]})
         test["results"] = [{"policy": "krateo-sandbox-writeback", "isMutatingPolicy": True, "kind": "ConfigMap", "resources": ["blueprint-rollout"],
@@ -431,11 +543,32 @@ for c in spec["cases"]:
     problems = []
     if out.returncode != 0 or re.search(r"[1-9][0-9]* tests failed", text) or "0 tests passed" in text:
         problems.append("kyverno test did not pass: " + " | ".join(l for l in text.splitlines() if l.strip())[-700:])
+    if p == "run" and c.get("typed") and result == "pass":
+        # The CLI's generatedResource check flags an object that is generated and not expected, but NOT one that is expected and missing
+        # (measured: a policy that never generates the copy passes). So the set of generated (kind, name) is compared here, both ways.
+        outdir = os.path.join(d, "generated-out")
+        os.makedirs(outdir)
+        ap = subprocess.run(["kyverno", "apply", os.path.join(d, "policy.yaml"), "--resource", os.path.join(d, "resource.yaml"),
+                             "--context-file", os.path.join(d, "context.yaml"), "-o", outdir], capture_output=True, text=True)
+        got = set()
+        for f in os.listdir(outdir):
+            for doc in re.split(r"^---\s*$", open(os.path.join(outdir, f)).read(), flags=re.M):
+                kind = re.search(r"^kind: (\S+)\s*$", doc, re.M)
+                name = re.search(r"^metadata:\n(?:(?:[ ]{4}.*|)\n)*?[ ]{4}name: (\S+)\s*$", doc, re.M)
+                if kind and name:
+                    got.add((kind.group(1), name.group(1)))
+        want_set = {(o["kind"], o["metadata"]["name"]) for o in objs}
+        if got != want_set:
+            problems.append("generated objects differ: missing %s, unexpected %s" % (sorted(want_set - got), sorted(got - want_set)))
     msg = message_of(text)
+    # No message may carry a typed value: every case document that holds the marker UNIQMARK must not see it come back, in the message
+    # or anywhere in the CLI's output (an evaluator's error text included).
+    if "UNIQMARK" in json.dumps(c) and "UNIQMARK" in text:
+        problems.append("a typed value came back in the output of the CLI (the marker UNIQMARK appears)")
     if want_msg is not None:
         if msg != want_msg:
             problems.append("message\n   want: %r\n   got:  %r" % (want_msg, msg))
-    elif result == "pass" and p in ("request", "namespace") and msg != "success":
+    elif result == "pass" and p in ("request", "namespace", "values") and msg != "success":
         problems.append("an admitted request did not report success: %r" % msg)
     print("%s %-44s %-9s %s" % ("FAIL" if problems else "ok  ", c["name"], result, ("" if want_msg is None else want_msg)[:110]))
     for q in problems:
