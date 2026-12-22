@@ -1065,6 +1065,7 @@ metadata:
      for sign-in, and the tenant edge routes only those two (ingress.yaml). The client exists in the parent realm (parent-sso.yaml).
      ESO stays: the OpenStack blueprint generates every credential through it. */}}
 {{- $osEntries := list -}}
+{{- $osFederationEntry := dict -}}
 {{- if and $osSso $ck.ingress.domain -}}
 {{/*  Like own mode (above), external mode needs the child's portal feature: the federation release brings a Markdown widget (widgets.templates.krateo.io)
       whose CRD exists only when the portal is installed, and init-helm retries a failing entry forever (every ~10 s, no limit), so without the portal
@@ -1113,12 +1114,15 @@ openstack:
 {{-   $osEso := $ck.operators.eso -}}
 {{-   $osEntries = list
         (dict "chart" (dict "name" $osEso.name "repo" $osEso.repo "version" $osEso.version) "release" (dict "name" "external-secrets" "namespace" $childNs) "timeout" "10m")
-        $installerEntry
-        (dict
+        $installerEntry -}}
+{{/*  The federation entry is the LAST of the whole list (appended after every other entry, below): init-helm stops at the first failing entry and
+      retries it forever (vcluster 0.37.9, pkg/controllers/deploy/start.go and deploy.go), so an entry behind it never runs. Nothing after it
+      (parent-sso, composition-images, platform-status) needs OpenStack or this release, and the customer's sign-in must not wait for it. */}}
+{{-   $osFederationEntry = dict
           "chart" (dict "name" $ck.ssoFederation.chart.name "repo" $ck.ssoFederation.chart.repo "version" $ck.ssoFederation.chart.version)
           "release" (dict "name" "sso-federation" "namespace" $childNs)
           "values" $osValues
-          "timeout" "30m") -}}
+          "timeout" "30m" -}}
 {{- end -}}
 {{- $helm := list $installerEntry -}}
 {{- if $ssoEnabled -}}
@@ -1246,6 +1250,8 @@ adminTokenSecret:
         "values" (dict "readerGroups" $psGroups | toYaml)
         "timeout" "10m") -}}
 {{- end -}}
+{{/* External mode: the federation release goes last (see the note at its definition). */}}
+{{- if $osFederationEntry -}}{{- $helm = append $helm $osFederationEntry -}}{{- end -}}
 {{- $deploy := dict "vcluster" (dict
       "manifests" $manifests
       "helm" $helm

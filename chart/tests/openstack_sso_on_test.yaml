@@ -72,16 +72,18 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
-          path: spec.experimental.deploy.vcluster.helm[2].values
+          path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values'
           pattern: 'identityProvider:\n  mode: external\n  external:\n    issuer: "https://keycloak\.cmp\.example\.test/realms/krateo"\n    clientId: "child-acme\.dev-os"\n    group: "child:acme\.dev:member"\n'
       - notMatchRegex:
-          path: spec.experimental.deploy.vcluster.helm[2].values
+          path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values'
           pattern: 'mfa:|tenantUser|keycloak:|issuer: https://keycloak\.dev'
       - notMatchRegex:
-          path: 'spec.experimental.deploy.vcluster.helm[2].values'
+          path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values'
           pattern: 'jwksUri|moduleSessionSeconds|sessionSeconds'
-      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].release.name', value: sso-federation}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].release.name', value: sso-federation}
       - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 4}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].release.name', value: parent-sso}
+      - equal: {path: 'spec.experimental.deploy.vcluster.helm[3].release.name', value: sso-federation}
       - notExists: {path: spec.controlPlane.statefulSet.persistence.addVolumes}
   - it: only Keystone and Horizon are routed for sign-in, no Keycloak, bridge or Skyline
     template: templates/ingress.yaml
@@ -108,15 +110,15 @@ tests:
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'keystoneImage'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'portal: .*\nidentityProvider:'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'keystoneImage'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'portal: .*\nidentityProvider:'}
   - it: the external mode passes a replacement that has a digest
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'keystoneImage: ghcr\.io/krateo-blueprints/keystone-oidc:2025\.1-ubuntu_jammy@sha256:0{64}\nidentityProvider:'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'keystoneImage: ghcr\.io/krateo-blueprints/keystone-oidc:2025\.1-ubuntu_jammy@sha256:0{64}\nidentityProvider:'}
   - it: the external mode refuses a replacement without a digest, naming the key
     template: templates/vcluster.yaml
     profile:
@@ -126,14 +128,14 @@ tests:
   - it: audit records are not passed by default (the release values stay as they were)
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'auditNotifications'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'auditNotifications'}
   - it: audit records on in the profile, with federation 0.4.0, are passed under openstack
     documentSelector: {path: kind, value: Vcluster}
     profile:
       childKrateo.ssoFederation.chart.version: 0.4.0
       childKrateo.ssoFederation.openstack.auditNotifications: true
     asserts:
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[2].values', pattern: 'openstack:\n(  .*\n)*  auditNotifications:\n    enabled: true\n'}
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values', pattern: 'openstack:\n(  .*\n)*  auditNotifications:\n    enabled: true\n'}
   - it: audit records on with a federation chart below 0.4.0 are refused, naming the key and the version
     template: templates/vcluster.yaml
     profile:
