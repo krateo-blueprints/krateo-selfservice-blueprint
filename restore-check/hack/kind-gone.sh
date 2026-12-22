@@ -67,7 +67,7 @@ kind create cluster --name "$NAME_A" --kubeconfig "$SCRATCH/kubeconfig-a" --imag
 pass "cluster A is up"
 
 step "the store: MinIO as a docker container on the kind network, outside both clusters"
-docker run -d --name "$MINIO" --network "$NET" --tmpfs /data:rw,mode=1777 -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD "$MINIO_IMAGE" server /data --address :9000 >/dev/null || { fail "MinIO container"; exit 1; }
+MINIO_ROOT_USER=$ROOT_USER MINIO_ROOT_PASSWORD=$ROOT_PASS docker run -d --name "$MINIO" --network "$NET" --tmpfs /data:rw,mode=1777 -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD "$MINIO_IMAGE" server /data --address :9000 >/dev/null || { fail "MinIO container"; exit 1; }
 MIP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" "$MINIO")
 [ -n "$MIP" ] || { fail "MinIO has no address on the $NET network"; exit 1; }
 EP=http://$MIP:9000
