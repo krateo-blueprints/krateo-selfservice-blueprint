@@ -63,7 +63,18 @@ with a message that names none. `failurePolicy: Fail`. Needs Kubernetes 1.30 or 
 Tests: `helm unittest trial-reaper` and `bash trial-reaper/tests/kind/delete-policy.sh` (the deletes are made as the reaper's ServiceAccount; with the
 binding removed the same delete goes through).
 
-**A session Secret written before authn labelled it** (no `principal` label) is not deleted by the reaper and its teardown reports the refusal; relabel it
+**Where the person label comes from.** authn writes `authn.krateo.io/principal`, `authn.krateo.io/username-label` and the username annotation only with exact
+usernames on (`exactUsernames.enabled: true`, `AUTHN_EXACT_USERNAMES`). The session Secret and the step-up Secret are written by the same code with the same labels and
+annotations: `storage.go` (`Put`) calls `ExactIdentity` (`naming.go`) for every credential Secret it writes, and the step-up flag only changes the name
+(`StepUpSecretName`); read in authn 0.79.0 and 0.80.0. So a person's step-up carries the label and the groups annotation too. Without exact usernames the policy lets no
+session Secret be deleted: the safe direction; set `deletePolicy.personLabel` empty to keep the administrator test only.
+
+**If one delete is refused.** The teardown records the user in the ledger before it touches a session Secret. A delete the policy refuses (a session Secret without the
+person label) is reported as a warning and the Secret is left in place; the teardown goes on and deletes the namespace, and the ledger refuses the user's next sign-in. Any
+other delete error still stops the teardown before the namespace is deleted, and the next pass tries again. Known limit: `delegated-<hash>` (an agent's credential on behalf
+of a person) carries username, groups and strategy but on purpose no `principal` label, so the policy does not let the reaper delete it; it runs out with the person's token.
+
+**A session Secret written before authn labelled it** (no `principal` label) is left in place by the teardown (a warning, the rest goes on); relabel it
 or set `deletePolicy.personLabel` empty.
 
 ## Trial length, per tenant
