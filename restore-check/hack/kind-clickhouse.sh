@@ -389,6 +389,17 @@ check "and no such object exists" "$(grep -c written-by-the-read-only-key "$S/ve
 out=$(mc "$RO_USER" "$RO_PASS" --json mb a/other 2>&1); rc=$?
 w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a bucket creation with it is refused by the store (AccessDenied, seen as $w)" || fail "the bucket creation was not answered with AccessDenied (rc=$rc): $(head -c 200 <<<"$out")"
 
+step "2b. the run's reach in the scripts namespace is one ConfigMap, get only"
+RSA=system:serviceaccount:restore-check-system:restore-check
+can() { k auth can-i "$@" 2>/dev/null; }
+check "get the audit-worm scripts ConfigMap" "$(can get configmap/krateo-audit-worm-scripts -n krateo-system --as=$RSA)" yes
+check "CONTROL: not another ConfigMap" "$(can get configmap/kube-root-ca.crt -n krateo-system --as=$RSA)" no
+check "CONTROL: not list ConfigMaps" "$(can list configmaps -n krateo-system --as=$RSA)" no
+check "CONTROL: not update that ConfigMap" "$(can update configmap/krateo-audit-worm-scripts -n krateo-system --as=$RSA)" no
+check "CONTROL: no Secret in the namespace" "$(can get secrets -n krateo-system --as=$RSA)" no
+check "CONTROL: no pod in the namespace" "$(can get pods -n krateo-system --as=$RSA)" no
+check "CONTROL: nothing in another namespace" "$(can get configmap/krateo-audit-worm-scripts -n default --as=$RSA)" no
+
 step "3a. a planted wrong row count"
 bad=$(jq -c '.tables["exampledb.events"].rows_after += 1 | .tables["exampledb.events"].rows_before += 1' "$S/meta-audit.json")
 printf "INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n" "'$U/audit/c1/c2/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$bad'" | chq >/dev/null
