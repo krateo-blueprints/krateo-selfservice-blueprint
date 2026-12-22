@@ -81,3 +81,10 @@ tests:
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  adminGroup: "child:alpha.dev:member"\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '  project: "project-one"\n'}
+  - it: own mode, OpenStack access - with parent SSO the group that gets in from child-sso-federation 0.4.0 is the parent SSO group, and no keystone.groups is passed
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      # Fixed on purpose: members of this group are let into OpenStack, everybody else is refused at the next sign-in.
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'mfa:\n  enabled: true\n  username: "owner-one"\n  adminGroup: "child:alpha.dev:member"\n'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: '(^|\n)keystone:'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'readerGroup'}
