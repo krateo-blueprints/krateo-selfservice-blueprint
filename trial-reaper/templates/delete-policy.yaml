@@ -1,0 +1,66 @@
+{{- /*
+What the reaper may delete in {{ .Values.creditNamespace }}: a ValidatingAdmissionPolicy on DELETE of Secrets, for the reaper's ServiceAccount only.
+Rendered when deletePolicy.enabled (default true). The reaper's Role grants get and delete on EVERY Secret of that namespace (RBAC cannot
+name them: they are derived from tenant data). Without this policy a reaper that is taken over could delete any Secret there, among them every
+administrator's session. With it a delete of the reaper's ServiceAccount is admitted only for one of four name forms:
+
+  <cluster>-llm-client-key, <cluster>-llm-client-key-b       a tenant's gateway client key (these are the tenants', never an administrator's)
+  <user>-clientconfig, <user>-clientconfig-stepup            a session Secret, and ONLY one that proves it is a person's in a tenant group:
+                                                              the label {{ .Values.deletePolicy.personLabel | default "(none: not required)" }} (written by authn; with the empty value the label is not required)
+                                                              AND no group of the annotation authn.krateo.io/groups is a platform-admin group (adminGroups; "admins" and "/admins" count alike).
+
+oldObject carries the Secret at DELETE. Every other caller (an administrator, a controller, authn itself) is outside the policy: it matches only
+the reaper's username through a matchCondition. Anything else the reaper deletes in the namespace is denied with the message below, which names
+no Secret. failurePolicy Fail: a policy that cannot be evaluated denies the reaper's delete, never allows it.
+*/ -}}
+{{- if .Values.deletePolicy.enabled }}
+{{- $label := .Values.deletePolicy.personLabel | default "" }}
+{{- if and $label (not (regexMatch "^[^=]+=[^=]+$" $label)) }}{{ fail (printf "deletePolicy.personLabel must be key=value or empty, got %q" $label) }}{{- end }}
+{{- $labelKey := first (splitList "=" $label) }}
+{{- $labelVal := join "=" (rest (splitList "=" $label)) }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: trial-reaper-delete
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["secrets"]
+  matchConditions:
+    - name: the-reaper
+      expression: 'request.userInfo.username == {{ printf "system:serviceaccount:%s:trial-reaper" .Release.Namespace | quote }}'
+  variables:
+    - name: name
+      expression: "oldObject.metadata.name"
+    - name: isAdmin
+      expression: |-
+        dyn(oldObject).?metadata.annotations[?'authn.krateo.io/groups'].orValue('').split('\n').exists(g, {{ include "trial-reaper.isAdminGroup" . }})
+    - name: isPerson
+      {{- if $label }}
+      expression: |-
+        dyn(oldObject).?metadata.labels[?{{ $labelKey | toJson }}].orValue('') == {{ $labelVal | toJson }} && !variables.isAdmin
+      {{- else }}
+      expression: "!variables.isAdmin"
+      {{- end }}
+  validations:
+    - expression: >-
+        variables.name.endsWith('-llm-client-key') || variables.name.endsWith('-llm-client-key-b') ||
+        (variables.isPerson && (variables.name.endsWith('-clientconfig') || variables.name.endsWith('-clientconfig-stepup')))
+      message: "the trial reaper may delete only a tenant's gateway client key or a person's session Secret (never an administrator's) here"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: trial-reaper-delete
+spec:
+  policyName: trial-reaper-delete
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.creditNamespace | quote }}
+{{- end }}

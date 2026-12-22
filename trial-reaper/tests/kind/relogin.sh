@@ -96,6 +96,21 @@ stringData:
   client-certificate-data: ZmFicmljYXRlZA==
 YAML
 ok "platform admin: a ledgered admin's clientconfig (groups tenants, admins) allowed"
+# the same administrator as an identity source with full group paths sends it ("/admins", as on OVH): never refused either
+K -n krateo-system patch configmap trial-ledger --type merge -p '{"data":{"zz-adm3":"2026-01-02T00:00:00Z"}}' >/dev/null
+sleep 2
+cat <<YAML | K apply -f - >/dev/null 2>"$work/adm3.err" || die "ledgered admin zz-adm3 (group /admins) was refused: $(cat "$work/adm3.err")"
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zz-adm3-clientconfig
+  namespace: krateo-system
+  annotations:
+    authn.krateo.io/groups: "tenants\n/admins"
+stringData:
+  client-certificate-data: ZmFicmljYXRlZA==
+YAML
+ok "platform admin with the full group path: a ledgered admin's clientconfig (groups tenants, /admins) allowed"
 # The same user without the admin group is refused; and the expiry strip / unchanged updates are admitted, a new certificate is not.
 K -n krateo-system patch configmap trial-ledger --type merge -p '{"data":{"zz-adm2":"2026-01-02T00:00:00Z"}}' >/dev/null
 sleep 2

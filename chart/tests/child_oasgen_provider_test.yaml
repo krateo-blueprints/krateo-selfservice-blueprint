@@ -31,7 +31,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
-          pattern: "(?m)^  oasgen-provider:\\n    rdc:\\n      otel:\\n        nodeLocalEndpoint: false\\n      env:\\n        OTEL_EXPORTER_OTLP_ENDPOINT: \"[^\"\\n]+\"\\n        OTEL_TRACING_ENABLED: \"true\"\\n(  [^ ]|[^ ]|$)"
+          pattern: "(?m)^  oasgen-provider:\\n    rdc:\\n      otel:\\n        nodeLocalEndpoint: false\\n      env:\\n        OTEL_EXPORTER_OTLP_ENDPOINT: \"[^\"\\n]+\"\\n        OTEL_TRACING_ENABLED: \"true\"\\n        OTEL_LOGS_ENABLED: \"true\"\\n(  [^ ]|[^ ]|$)"
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[0].values
           pattern: "(?m)^      (volumes|volumeMounts|image|serviceAccount|extraVolumes):"

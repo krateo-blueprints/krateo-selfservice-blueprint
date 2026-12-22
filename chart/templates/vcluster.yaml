@@ -332,10 +332,38 @@ GONE under vcluster's syncer.
      The address is written from this one variable. krateo-clickstack is NOT set: its telemetry is HyperDX's own env LIST, a value here would replace it whole. The value comes through a
      quoted scalar: it is a URL the profile schema restricts to http(s) with no $ or whitespace. */}}
 {{- $otlp := ($ck.otlpEndpoint | default "") -}}
-{{- $otelValues := "" -}}
+{{/* The audit trail of a tenant's platform (childKrateo.auditRecords, platform-owned, ON by default). Each writer has a switch of its own and the endpoint
+     says only where, never whether: snowplow env.OTEL_LOGS_ENABLED (chart default "false"), the generated REST controllers rdc.env.OTEL_LOGS_ENABLED
+     (the audit trail is NOT turned on by OTEL_ENABLED or OTEL_TRACING_ENABLED), core-provider and the composition controllers otel.auditLogs (below, in
+     the core-provider: block). authn's audit records follow its OTEL_ENABLED, which is already "true" by default. Values are strings: "true" quoted. */}}
+{{- $audit := true -}}
+{{- if hasKey $ck "auditRecords" -}}{{- $audit = $ck.auditRecords -}}{{- end -}}
+{{- $q := ($otlp | quote) -}}
+{{- $snowEnv := list -}}
+{{- $rdcEnv := list -}}
 {{- if $otlp -}}
-{{-   $q := ($otlp | quote) -}}
-{{-   $otelValues = printf "\n    env:\n      OTEL_EXPORTER_OTLP_ENDPOINT: %s\n  authn:\n    otel:\n      endpoint: %s\n  krateo-sse-proxy:\n    otel:\n      endpoint: %s\n  oasgen-provider:\n    rdc:\n      otel:\n        nodeLocalEndpoint: false\n      env:\n        OTEL_EXPORTER_OTLP_ENDPOINT: %s\n        OTEL_TRACING_ENABLED: \"true\"" $q $q $q $q -}}
+{{-   $snowEnv = append $snowEnv (printf "      OTEL_EXPORTER_OTLP_ENDPOINT: %s" $q) -}}
+{{-   $rdcEnv = append $rdcEnv (printf "        OTEL_EXPORTER_OTLP_ENDPOINT: %s" $q) -}}
+{{-   $rdcEnv = append $rdcEnv "        OTEL_TRACING_ENABLED: \"true\"" -}}
+{{- end -}}
+{{/* Off is written EXPLICITLY, never by leaving the key out: an existing customer's componentValues is applied as a merge patch, and a key that is
+     omitted keeps the value it had ("true"), so an omitted key cannot turn anything off (see the gatedActions block below for the same rule). */}}
+{{- if $audit -}}
+{{-   $snowEnv = append $snowEnv "      OTEL_LOGS_ENABLED: \"true\"" -}}
+{{-   $rdcEnv = append $rdcEnv "        OTEL_LOGS_ENABLED: \"true\"" -}}
+{{- else -}}
+{{-   $snowEnv = append $snowEnv "      OTEL_LOGS_ENABLED: \"false\"" -}}
+{{-   $rdcEnv = append $rdcEnv "        OTEL_LOGS_ENABLED: \"false\"" -}}
+{{- end -}}
+{{- $otelValues := "" -}}
+{{- if $snowEnv -}}
+{{-   $otelValues = printf "\n    env:\n%s" (join "\n" $snowEnv) -}}
+{{- end -}}
+{{- if $otlp -}}
+{{-   $otelValues = printf "%s\n  authn:\n    otel:\n      endpoint: %s\n  krateo-sse-proxy:\n    otel:\n      endpoint: %s" $otelValues $q $q -}}
+{{- end -}}
+{{- if $rdcEnv -}}
+{{-   $otelValues = printf "%s\n  oasgen-provider:\n    rdc:%s\n      env:\n%s" $otelValues (ternary "\n      otel:\n        nodeLocalEndpoint: false" "" (ne $otlp "")) (join "\n" $rdcEnv) -}}
 {{- end -}}
 {{/* The child snowplow's CPU request (childKrateo.snowplow.requests.cpu, platform-owned). Memory and limits stay fixed below. */}}
 {{- $snowplowCPU := ((($ck.snowplow | default dict).requests | default dict).cpu | default "250m") -}}
@@ -360,6 +388,20 @@ GONE under vcluster's syncer.
 {{-   $poolMemReq := required (printf "childKrateo.coreProvider.cdcPool.%s.requests.memory is required" $poolName) (($pool.requests | default dict).memory) -}}
 {{-   $poolMemLim := required (printf "childKrateo.coreProvider.cdcPool.%s.limits.memory is required" $poolName) (($pool.limits | default dict).memory) -}}
 {{-   $cdcOverrides = printf "%s\n        %s:\n          workers: %d\n          resources:\n            requests:\n              memory: %s\n            limits:\n              memory: %s" $cdcOverrides $poolName $poolWorkers $poolMemReq $poolMemLim -}}
+{{- end -}}
+{{/* The child's core-provider audit records, written under the one switch childKrateo.auditRecords (see the audit block above). core-provider is a
+     subchart of the installer's release, so its values sit at the ROOT, in the one core-provider: block of this file (a second block of that name would
+     silently drop one of the two). otel.enabled and otel.auditLogs reach core-provider AND the composition controllers; the endpoint needs nothing here,
+     the installer's own default is the child's collector Service. tracing is written false EXPLICITLY, and leaving it out would mean true: the chart's
+     default for tracing is true, and with it every controller writes a trace marker on all of a composition's child objects, which counts as a change,
+     so every composition gets one new Helm revision with its hooks. Audit only, no tracing. If the collector cannot be reached the records are dropped
+     without a message, so a check must look at the store, not at the controller's log. NOTE: otel.enabled also brings the metrics of core-provider and the
+     composition controllers (every 30 seconds) to the collector, along with the audit records. OFF (childKrateo.auditRecords: false) is written
+     explicitly: enabled, auditLogs and tracing all "false". Writing nothing would leave an existing customer on "true": their componentValues is a merge
+     patch and an omitted key keeps its value. Still exactly one core-provider: block. */}}
+{{- $coreAuditValues := "\n  otel:\n    enabled: false\n    auditLogs: false\n    tracing: false" -}}
+{{- if $audit -}}
+{{-   $coreAuditValues = "\n  otel:\n    enabled: true\n    auditLogs: true\n    # false on purpose: the chart default is true, and tracing marks every composition's objects, one new Helm revision each\n    tracing: false" -}}
 {{- end -}}
 {{/* Step-up gating in the child (childKrateo.gatedActions). ON by default. Off renders the explicit node
      gatedActions: {enabled: false}, never nothing: the child installer's self-bootstrap applies componentValues as an
@@ -526,7 +568,8 @@ components:
   # 0.1.40: a Deployment (not a DaemonSet) with no hostPath, hostPort or hostNetwork, so it is
   # admitted under the child's baseline pod-security floor and cannot collide with the parent's
   # node agent on a shared node. Its presets for container logs, host metrics and kubelet
-  # metrics are off, and its ClusterRole carries no rules. The values are under
+  # metrics are off; its ClusterRole carries the three read-only rules the kubernetesAttributes preset needs (pods and namespaces,
+  # replicasets), which stays on so that the child's telemetry keeps its Kubernetes attributes. The values are under
   # componentValues.otel-collector-daemonset below.
   #
   # What it does and does not collect: OTLP sent to it by the child's own components, which is
@@ -592,7 +635,7 @@ core-provider:
         cpu: %s
   cdc:
     pool:
-      overrides:%s
+      overrides:%s%s
 componentValues:
   # Child mode (see the components entry above). The installer's schema prunes an undeclared
   # key silently, so the keys here must all be declared there.
@@ -647,7 +690,7 @@ componentValues:
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   (printf "%s%s" $serviceDeskComponent $rolloutComponents)
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
-  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides
+  $ck.vertexAI.enabled $exposureType $coreProviderCPU $inspectorCPU $cdcOverrides $coreAuditValues
   $telemetryGatewayValues
   $tagPropsKind $tagPropsConfig
   $snowplowCPU $otelValues
@@ -932,6 +975,10 @@ metadata:
      from the live object, which this manifest updates before any helm[] entry runs. */}}
 {{- $checksNs := "krateo-incident-checks" -}}
 {{- $manifests = printf "%s---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  annotations:\n    helm.sh/resource-policy: keep\n" $manifests $checksNs -}}
+{{- $kcTools := (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887") -}}
+{{/* installer-cause (docs/child-cause.md): the child's own small reporter of why its platform has not come up, always on. It uses the
+     settle image (kubectl and jq), already in this chart's image set; the platform's own namespace, 5m CPU / 24Mi requested. */}}
+{{- $manifests = printf "%s---\n%s\n" $manifests (include "selfservice-krateo.installerCause" (list $childNs $kcTools)) -}}
 {{/* The child admin's admin-password Secret is NOT seeded here: with parent SSO off it is synced from the host Secret
      $adminPw.name (sync.fromHost.secrets.mappings.byName, below), so the password never enters the Vcluster spec, which vcluster
      also stores as the child's last-applied init manifests. */}}
@@ -945,7 +992,6 @@ metadata:
 {{/* childKrateo.keycloak.source installer: the one-shot handover of the live Keycloak stack (docs/child-keycloak-one-source.md). The
      tools image is the settle image: kubectl, helm and jq, already in this chart's image set. With source profile and
      childKrateo.keycloak.revertHandover set, the same Job runs in revert mode (it refuses once the Keycloak server is migrated). */}}
-{{- $kcTools := (($agents.kagentSettle | default dict).image | default "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887") -}}
 {{- $kcJobCfg := dict "cluster" ($kcSrc.clusterName | default "keycloak-db") "dumpSize" ($kcSrc.dumpSize | default "1Gi") -}}
 {{- if $kcInstaller -}}
 {{-   $_ := set $kcJobCfg "mode" "handover" -}}
@@ -1412,6 +1458,10 @@ kind: Vcluster
 metadata:
   name: {{ include "selfservice-krateo.clusterName" . }}
   namespace: {{ .Release.Namespace }}
+  annotations:
+    # The platform parts this child is meant to run, for the status (docs/child-cause.md): childPlatform counts a part that has no pod
+    # as not ready, and health names it. They follow the features: all three belong to features.portal; "-" means none expected.
+    selfservice.krateo.io/expected-parts: {{ if $ck.features.portal }}"frontend,authn,snowplow"{{ else }}"-"{{ end }}
   labels:
     {{- include "selfservice-krateo.labels" . | nindent 4 }}
     # Pin the loft/vcluster Helm RELEASE name to the deterministic composition name (no random

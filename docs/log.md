@@ -11,6 +11,15 @@ timestamp: 2026-11-15T00:00:00Z
 
 Curated history; release notes live in GitHub Releases.
 
+## 2026-12-22 — a tenant's status says why its platform has not come up
+
+- Finding of the installer rehearsal (0.2.168): a child whose name resolution did not work could not fetch the installer chart, and the tenant
+  saw only "frontend, authn, snowplow have no pod yet" while `childPlatform` said 5 of 5 ready. The cause lives only inside the child. Decision:
+  one small reporter Deployment in the child writes the Ready condition of the installer into a ConfigMap that vcluster's force-sync copies to
+  the host (the child access token's way), the host RESTAction reads it as one more namespaced list and `health` appends it, masked and capped
+  on the host because the child's administrator can write that ConfigMap. Rejected: a CronJob every 2 minutes (a pod per run), reading the child
+  from the host (the host holds no credential for it), a new component. See [child-cause](./child-cause.md).
+
 ## 2026-12-20 — service desk conversation, reply and history on by default
 
 - `childKrateo.serviceDesk.conversation`, `.reply` and `.history` now default to `true` (they were `false`). A child whose desk is on
