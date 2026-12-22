@@ -141,4 +141,39 @@ subjects:
     namespace: {{ $.Release.Namespace }}
 {{- end }}
 {{- end }}
+{{- range $n := (include "restore-check.chsets" . | fromJsonArray) }}
+{{-   $v := index $.Values.sets $n }}
+{{-   if $v.sealChain.enabled }}
+---
+# Read of the ONE ConfigMap that holds krateo-audit-worm's verification scripts, copied into the throwaway pod at run time. get, one name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: restore-check-{{ $n }}-seal-scripts
+  namespace: {{ $v.sealChain.scripts.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $v.sealChain.scripts.configMap | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: restore-check-{{ $n }}-seal-scripts
+  namespace: {{ $v.sealChain.scripts.namespace }}
+  labels:
+    {{- include "restore-check.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: restore-check-{{ $n }}-seal-scripts
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "restore-check.runSA" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{-   end }}
+{{- end }}
 {{- end }}

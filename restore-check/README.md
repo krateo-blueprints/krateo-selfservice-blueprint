@@ -31,8 +31,8 @@ This version tests one backup set: the Keycloak PostgreSQL database, backed up b
    `verify_failed`. **There is no weaker fallback:** an inventory that is missing, failed or unreadable, an unreadable LSN or segment
    name, all fail the set with `verify_failed` and stderr says which, before anything is created when the inventory is the problem.
    `backup_id` is that newest DONE backup. The **recovered point** (`newest`) is the later of the last commit and that backup's
-   `end_time`, and the **RPO** is `now - newest`, against the per-set target `rpoTargetSeconds.<set>` (values: audit 7200 s because
-   it keeps hourly incrementals, every other set 93600 s; only keycloak runs in this version). It is measured against the backup chain,
+   `end_time`, and the **RPO** is `now - newest`, against the per-set target `rpoTargetSeconds.<set>` (values: keycloak 93600 s; the ClickHouse sets audit and billing have NO default and must name
+   it, because it belongs to the backup's schedule: the interval between two backups plus a margin, e.g. a nightly backup 93600 s = 26 h). It is measured against the backup chain,
    so a quiet database does not age it, and a copier that stops makes the newest `backup.info` age until `rpo_exceeded`. The inventory
    cannot write: it takes a `store.Source` (list and read), names no destination, and a Go test and a CI step fail if its package ever
    imports the copier, names `Destination` or calls a write, delete or stat. A private CA (`endpointCA`) is not supported by it yet.
@@ -101,19 +101,36 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    environment; the pod's bash does the HTTP, nothing is installed), one containing `@@` is `definition_unrecognised`, and only the chart's own statements (the stops and the restore)
    are sent with the key. What clickhouse-client prints on failure (it includes the query) leaves the pod with both key values replaced
    by `[hidden]`.
+4b. **A restore that succeeds does not prove intact data.** A flipped byte in a stored part restores without an error; only reading it fails
+   (`CHECKSUM_DOESNT_MATCH`). So after the restore, `CHECK TABLE <table> SETTINGS check_query_single_value_result = 1` runs on EVERY restored table
+   (it reads every part and checks it against its checksums; merges are still stopped). Anything but a result of 1, or an error, is `data_corrupt`;
+   the line and stderr name the table, never the data or the server's text. One time budget (`restoreTimeoutSeconds`) covers the checks of all tables together, because a damaged table can take minutes to fail where an intact one is read in a fraction of a second; running out of it is `check_timeout`, not `data_corrupt`, and the throwaway pod's own deadline holds that budget on top of the restore's. The statement is read as one value (1 only when every part of the table passes, so one damaged part among several fails the table). **Why this check exists:** a backup job reports success even when a table is already damaged in the live database, so this weekly restore and check is the only place where the damage shows; it only helps while backups are kept longer than the distance between two checks (weekly checks against 35 days of backups). The time all checks took is logged as `check_table ... seconds=`.
 5. Counts (`ch_compare`, one function), against the table's entry of `metadata.json`: the plain count must lie between the smaller and the larger of `rows_before` and
    `rows_after` (rows can fall during a backup) (equal bounds: exact); for a table with `merges_rows` the `count() FINAL` of the restore must lie between `rows_final_before`
    and `rows_final_after`. A count the backup could not take (null, or FINAL skipped above its size limit) is **not compared**: never a pass
    of that comparison and never zero, the note is logged, and the line says `"comparison": "not_compared"`. No plain count at all is
    `verify_failed`. Otherwise the line says `exact` or `range` (a table written during the backup). A mismatch is `count_mismatch`. The
    closed-day count that very large tables may later carry is not read yet.
-6. One query: `max(newest.column)` of `newest.table`; an empty or epoch value is `verify_failed`. It is printed as `newest`.
-7. The age of the backup (`now - end_time`) against `rpoTargetSeconds.<set>`: over it is `rpo_exceeded`.
+5b. **The seal chain, when the set has one** (`sealChain.enabled`; for the audit set that holds krateo-audit-worm's two tables, both among `tables`).
+   The check is that chart's OWN verifier, not a copy of it: the run reads its three scripts (`verify.sh`, `lib.sh`, `verify-chain.sql`) from the ConfigMap
+   that chart made (`sealChain.scripts.namespace` / `.configMap`, default `krateo-system` / `krateo-audit-worm-scripts`) at run time, so they are always
+   the version the platform runs. The run's ServiceAccount gets one Role there: `get` on that ONE ConfigMap by name. The scripts are placed in the
+   throwaway pod (a `/scripts` emptyDir) and `verify.sh` runs there against the restored server. **Its JSON line is kept in a file in the pod and never
+   printed**: the platform's log collectors would read it as a live "audit trail unprotected" incident. Only the verdict is logged. PASS needs all of:
+   no problem seal, `checked_seals` above 0 and equal to the rows of the restored seal table, and a status of `ok`, `unprotected` (normal on restored
+   data: the copying view is not part of a backup), `stale` or `unsealed`. `tampered` (a changed row, a problem seal) is `chain_broken`; a restore with
+   no seal at all is `verify_failed`; a ConfigMap or script that cannot be read or run is `verify_failed`. stderr names the seals and rules that failed
+   (`2:segment`), and the line carries `chain_seals`. The table names inside those scripts are the audit-worm chart's values; give `sealTable` and `wormTable`
+   the same names, in the database its scripts use (`default` on the platform). A backup is not one instant: list the seal table BEFORE the WORM
+   table in the backup set, so a seal never covers rows the backup's WORM copy lacks.
+6. Two queries: `max(newest.column)` and `min(newest.column)` of `newest.table`. An empty or epoch value is `verify_failed`; so is an oldest value later
+   than the newest, or a newest value later than the end of the backup that holds it (five minutes of slack). They are printed as `newest` and `oldest`.
+7. The age of the backup (`now - end_time`) against `rpoTargetSeconds.<set>` (required for an enabled ClickHouse set; the interval between its backups plus a margin: nightly = 93600): over it is `rpo_exceeded`. A backup 25 h old passes a 26 h limit, one 27 h old fails.
 8. The pod is deleted, also after a failure; the sweeper removes any pod of a run older than `ttlHours`.
 
 The result line is the same as for `keycloak` (`set` is `audit` or `billing`); `rpo_seconds` is the backup's age and `newest` the newest
 record. New fields: `comparison` and, when it applies, `mixed_versions`. New reasons: `download`, `chain_mismatch` (a metadata.json read from
-another directory than it names), `version_unlisted`. Alerts: the same `missing` and `failed` pair per enabled set.
+another directory than it names), `data_corrupt` (a restored table fails CHECK TABLE: the backup holds damaged data), `check_timeout` (all the checks together took longer than `restoreTimeoutSeconds`), `chain_broken` (the seal chain or a row hash of the restored tables does not verify), `version_unlisted`. New fields: `oldest`, `chain_seals`. Alerts: the same `missing` and `failed` pair per enabled set.
 
 **The daily light check (`probe`).** A CronJob `restore-check-probe` (`probe.schedule`, default 04:40 UTC; `probe.enabled`, rendered only when a
 ClickHouse set is on) runs `restore-check.sh probe`: with the same read-only key it only finds the newest complete backup of each set (the
@@ -132,8 +149,9 @@ namespace) or `externalSecret` (`storeRef {name, kind}`, `accessKeyId` and `secr
 two properties of one store entry work.
 
 **Sizes and the namespace.** The pod requests 500m CPU and 2Gi, limits 4Gi, with a data `emptyDir` limit of 20Gi (`clickhouse.resources`,
-`clickhouse.storage.sizeLimit`). The chart renders no ResourceQuota, LimitRange or NetworkPolicy in the scratch namespace: if the platform
-adds any, it must allow that pod and its egress to the store. The sets of one run go one after the other.
+`clickhouse.storage.sizeLimit`). The chart renders no ResourceQuota or LimitRange in the scratch namespace. It does render one NetworkPolicy for these pods
+(`networkPolicy`, on by default): no ingress, egress only to DNS and to `networkPolicy.storePorts` (443) on a public address (`allowPrivate: true` for a store
+inside the cluster network); the CNI must enforce it. The sets of one run go one after the other.
 
 Tested: `tests/clickhouse_test.yaml` (renders, refusals), `tests/script-clickhouse.sh` (the script against a fake `kubectl`: the comparison
 rules, the age, the version list and the pod replacement, mixed versions, the Replicated definition, the limits, the cleanup) and

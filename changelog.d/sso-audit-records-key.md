@@ -1,0 +1,2 @@
+### Added
+- **The platform can switch on Keystone's audit records for new children.** The profile key `childKrateo.ssoFederation.openstack.auditNotifications` (default false, platform-owned, a tenant cannot set it) is passed to the federation release as `openstack.auditNotifications.enabled` in both identity provider modes, only when true, and is refused while the pinned child-sso-federation is below 0.4.0. It applies to children created from now on; a child that already exists is not changed by it.

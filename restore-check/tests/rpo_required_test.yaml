@@ -1,0 +1,16 @@
+suite: restore-check, the age limit of a ClickHouse set has no default
+templates:
+  - templates/validate.yaml
+values:
+  - ../ci/render-values.yaml
+  - values-no-rpo.yaml
+release:
+  namespace: restore-check-system
+tests:
+  - it: an enabled ClickHouse set without its age limit is refused, and the message says what it belongs to
+    asserts:
+      - failedTemplate: {errorPattern: "rpoTargetSeconds.audit is required for the enabled set audit.*schedule"}
+  - it: with both limits given the same values render
+    set: {rpoTargetSeconds: {audit: 7200, billing: 7200}}
+    asserts:
+      - notFailedTemplate: {}

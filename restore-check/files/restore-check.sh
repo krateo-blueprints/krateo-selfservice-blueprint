@@ -7,15 +7,15 @@
 #
 # What it prints: on STDOUT, ONE JSON object per set per run, closed-set values only, no free text (the Alerts read it):
 #   {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok|failed","reason":"none|download|restore|count_mismatch|
-#    chain_mismatch|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
+#    chain_mismatch|chain_broken|data_corrupt|check_timeout|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
 #    "rpo_seconds":N,"run_id":".."}
 # A field that is not known is OMITTED (never 0 or -1): no rto_seconds when the copy never became Ready, no rpo_seconds and no newest
 # when the RPO could not be read, no backup_id when the locked copy's inventory could not be read. Everything else (progress, diagnostics, the
 # cleanup outcome, what the sweeper deleted) goes to STDERR as free text for people.
 #
 # Rules this script keeps (the chart's tests assert them):
-#   * Two kubectl call sites: `k`, which pins the namespace to the scratch namespace, and `kr`, which can only `get` the source Cluster
-#     (its image), in the SOURCE namespace. No other kubectl line exists here.
+#   * Three kubectl call sites: `k`, which pins the namespace to the scratch namespace, `kr`, which can only `get` the source Cluster
+#     (its image), in the SOURCE namespace, and `ksc`, which can only `get` one named ConfigMap (the audit verifier's scripts). No other kubectl line.
 #   * It creates and deletes only objects whose name starts `rc-` and that carry the run label.
 #   * The scratch Cluster it applies has no `plugins` and no `backup` stanza (it would write into the live serverName's path).
 #   * It reads no Secret and prints no credential. The live comparison's password travels on stdin, never in an argument.
@@ -23,8 +23,10 @@
 # A new backup set is a function run_set_<name> below plus its templates and values in the chart: it sets RTO and RPO (seconds),
 # returns 0 when its copy checked out, and otherwise calls fail_set <reason> and returns 1. Cleanup is common (cleanup_run).
 set -uo pipefail
+SEAL_NS=""; SEAL_CM=""
 SRC_NS=$(jq -r '.sets.keycloak.source.namespace // empty' "${CONFIG:?CONFIG is required}")
-kr() { kubectl -n "$SRC_NS" get "$@"; }   # READ-ONLY, in the source namespace: the only call that leaves the scratch namespace
+kr() { kubectl -n "$SRC_NS" get "$@"; }   # READ-ONLY, in the source namespace: a call that leaves the scratch namespace
+ksc() { kubectl -n "$SEAL_NS" get configmap "$SEAL_CM" -o json; }   # READ-ONLY, ONE ConfigMap (krateo-audit-worm's scripts), only when a set has sealChain
 
 CONFIG=${CONFIG:?CONFIG is required}
 TEMPLATES=${TEMPLATES:-/config}
@@ -43,12 +45,12 @@ CH_POD=""        # the throwaway ClickHouse pod of the set being run, "" when th
 RUN_ID=""        # the run being made, for the label and the lines
 CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
 # What is known of the run so far; "" means unknown and the field is left out of the line.
-RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; CMP=""; MIXED=""
+RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""
 EVENT=krateo.backup.restore_check   # the daily light check prints krateo.backup.backup_probe
 
 emit() { # <set> <result> <reason>
   jq -nc --arg set "$1" --arg result "$2" --arg reason "$3" --arg run "$RUN_ID" --arg bid "$BACKUP_ID" --arg newest "$NEWEST" \
-    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" \
+    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" --arg oldest "$OLDEST" --arg seals "$SEALS" \
     '{event: $ev, set: $set, result: $result, reason: $reason}
      + (if $bid != "" then {backup_id: $bid} else {} end)
      + (if $newest != "" then {newest: $newest} else {} end)
@@ -56,6 +58,8 @@ emit() { # <set> <result> <reason>
      + (if $rpo != "" then {rpo_seconds: ($rpo | tonumber)} else {} end)
      + (if $cmp != "" then {comparison: $cmp} else {} end)
      + (if $mixed != "" then {mixed_versions: true} else {} end)
+     + (if $oldest != "" then {oldest: $oldest} else {} end)
+     + (if $seals != "" then {chain_seals: ($seals | tonumber)} else {} end)
      + {run_id: $run}' >&3
 }
 fail_set() { # <set> <reason> [detail for people, on stderr]
@@ -482,10 +486,65 @@ ch_newest_backup() {
   return 0
 }
 
+# ch_seal_chain <set> <cfg>: the tamper-evidence chain of the RESTORED audit tables, checked with krateo-audit-worm's own verify.sh. Its scripts
+# (verify.sh, lib.sh, verify-chain.sql) are read at run time from the ConfigMap that chart made (`ksc`: get of that one ConfigMap), written into the
+# throwaway pod, run there against the restored server, and the one JSON line verify.sh prints goes to a FILE in the pod, never to this
+# script's output: the platform's log collectors would read it as a live "audit trail unprotected" incident. Only PASS or FAIL is printed.
+# PASS needs all of: problem_seal_count = 0, problem_seals empty, checked_seals > 0 and equal to the rows of the seal table, status one of
+# ok, unprotected (normal on restored data: the copying view is not part of a backup), stale, unsealed. "tampered" and anything else fail.
+# Sets SEALS. 0 = verified; 1 = failed (fail_set already printed): chain_broken, or verify_failed when the check could not be made.
+ch_seal_chain() {
+  local set=$1 cfg=$2 seal worm db cm f files body line st pc ps cs rows
+  seal=$(jq -r '.sealChain.sealTable // empty' <<<"$cfg"); worm=$(jq -r '.sealChain.wormTable // empty' <<<"$cfg")
+  SEAL_NS=$(jq -r '.sealChain.scripts.namespace // empty' <<<"$cfg"); SEAL_CM=$(jq -r '.sealChain.scripts.configMap // empty' <<<"$cfg")
+  [[ "$seal" =~ ^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$ && "$worm" =~ ^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$ ]] \
+    || { fail_set "$set" verify_failed "sealChain names no usable seal and WORM table"; return 1; }
+  [[ "$SEAL_NS" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ && "$SEAL_CM" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]] \
+    || { fail_set "$set" verify_failed "sealChain.scripts names no usable ConfigMap"; return 1; }
+  db=${seal%%.*}
+  cm=$(ksc 2>"${TMPDIR:-/tmp}/ch-err") || { fail_set "$set" verify_failed "the scripts ConfigMap $SEAL_NS/$SEAL_CM could not be read: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+  # EVERY file of the ConfigMap goes into /scripts (a later version of that chart splits its check over more files), and the three the
+  # current version needs must be among them.
+  files=$(jq -r '.data // {} | keys[]' <<<"$cm")
+  for f in verify.sh lib.sh verify-chain.sql; do
+    grep -qx -- "$f" <<<"$files" || { fail_set "$set" verify_failed "the scripts ConfigMap has no $f"; return 1; }
+  done
+  while IFS= read -r f; do
+    [[ "$f" =~ ^[A-Za-z0-9._-]+$ ]] || { fail_set "$set" verify_failed "the scripts ConfigMap has a file with an unusable name"; return 1; }
+    body=$(jq -r --arg f "$f" '.data[$f]' <<<"$cm")
+    printf '%s\n' "$body" | k exec -i "$CH_POD" -c clickhouse -- sh -c 'cat > "/scripts/$1"' _ "$f" 2>"${TMPDIR:-/tmp}/ch-err" \
+      || { fail_set "$set" verify_failed "could not place $f in the pod: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+  done <<<"$files"
+  # The JSON line and the script's own diagnostics stay in files of the pod; this call prints nothing.
+  k exec -i "$CH_POD" -c clickhouse -- env -u S3_AK -u S3_SK CH_HOST=127.0.0.1 CH_PORT=9000 CH_USER=default CH_PASSWORD= AUDIT_VERIFY_RESTORED=true "CH_DB=$db" \
+    timeout -k 5 300 sh -c 'sh /scripts/verify.sh >/tmp/verify.out 2>/tmp/verify.err; echo $? >/tmp/verify.rc' >/dev/null 2>"${TMPDIR:-/tmp}/ch-err" \
+    || { fail_set "$set" verify_failed "the verification script did not run to its end: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+  line=$(k exec "$CH_POD" -c clickhouse -- cat /tmp/verify.out 2>/dev/null | tail -n 1)
+  # Read as data only: one jq, closed values out. The line itself is never echoed.
+  # one value per line (a tab-separated read would swallow the empty problem list)
+  { IFS= read -r st; IFS= read -r pc; IFS= read -r ps; IFS= read -r cs; } < <(jq -r '(.attributes["krateo.audit.status"] // ""), (.attributes["krateo.audit.problem_seal_count"] // ""), (.attributes["krateo.audit.problem_seals"] // "" | gsub("\n"; " ")), (.attributes["krateo.audit.checked_seals"] // "")' <<<"$line" 2>/dev/null)
+  if ! [[ "$pc" =~ ^[0-9]+$ && "$cs" =~ ^[0-9]+$ && "$st" =~ ^[a-z]+$ ]]; then
+    fail_set "$set" verify_failed "the verification script gave no readable result (status '${st:-none}'; its stderr: $(k exec "$CH_POD" -c clickhouse -- head -c 300 /tmp/verify.err 2>/dev/null | tr -d '\n'))"; return 1
+  fi
+  rows=$(printf 'SELECT count() FROM %s;\n' "$seal" | ch_sql 60 2>/dev/null) || rows=""
+  [[ "$rows" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "the seals of $seal could not be counted"; return 1; }
+  if [ "$rows" = 0 ] || [ "$cs" = 0 ]; then fail_set "$set" verify_failed "the restored $seal holds no seal: there is no chain to verify"; return 1; fi
+  SEALS=$cs
+  log "restore-check: $set chain verdict pending: status=$st checked_seals=$cs seal_rows=$rows problem_seals=$pc"
+  if [ "$cs" != "$rows" ]; then fail_set "$set" chain_broken "verify checked $cs seals but the restored table holds $rows"; return 1; fi
+  if [ "$pc" != 0 ] || [ -n "$ps" ]; then fail_set "$set" chain_broken "the verifier lists (problem seals: $pc): $(head -c 300 <<<"$ps")"; return 1; fi
+  case "$st" in
+    ok|unprotected|stale|unsealed) ;;
+    *) fail_set "$set" chain_broken "the audit verifier says: $st"; return 1 ;;
+  esac
+  log "restore-check: $set seal chain PASS ($cs seals)"
+  return 0
+}
+
 run_set_clickhouse() { # <set>
   local set=$1 name suffix url bset t0 out meta path_ line mver bver chain bid table rows eng e n s ready rd rs target col
-  local img rimg rver def raw tdb tbl worst=exact f final
-  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; CMP=""; MIXED=""
+  local img rimg rver def raw tdb tbl worst=exact f final o bend
+  RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""
   cfg=$(jq -c --arg s "$set" '.sets[$s]' "$CONFIG")
   url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg")
   ready=$(jq -r .readyTimeoutSeconds <<<"$cfg"); rd=$(jq -r .readTimeoutSeconds <<<"$cfg"); rs=$(jq -r .restoreTimeoutSeconds <<<"$cfg")
@@ -571,6 +630,24 @@ run_set_clickhouse() { # <set>
   done < <(jq -r '.tables[]' <<<"$cfg")
   RTO=$(( $(now) - t0 ))
 
+  # 4b. A successful RESTORE does not prove intact data: one flipped byte in a stored part restores without an error and only reading it
+  #     fails (CHECKSUM_DOESNT_MATCH). CHECK TABLE reads every part of the restored table and checks it against its checksums. Result 1 = intact.
+  #     A failure names the TABLE only; neither the data nor the server's text (it can hold part names and values) goes to the log.
+  #     The time is bounded: ONE budget (restoreTimeoutSeconds) for all tables together, because a damaged table can take minutes to fail
+  #     (an intact one is read in a fraction of a second). Running out of it is `check_timeout`, not data_corrupt and not an endless run;
+  #     the pod's own deadline holds this budget on top of the restore's. The statement is read as ONE value: 1 only when every part of the
+  #     table passes (several parts, one damaged: 0), and a server that raises the checksum error instead is treated the same way.
+  CHECK_SECONDS=0
+  for table in "${tables[@]}"; do
+    left=$(( rs - CHECK_SECONDS )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "CHECK TABLE of the restored tables took more than ${rs}s together (at $table)"; return 1; }
+    c0=$(now)
+    n=$(printf 'CHECK TABLE %s SETTINGS check_query_single_value_result = 1;\n' "$table" | ch_sql "$left" 2>/dev/null); s=$?
+    CHECK_SECONDS=$(( CHECK_SECONDS + $(now) - c0 ))
+    if [ "$s" = 124 ]; then fail_set "$set" check_timeout "CHECK TABLE of $table did not end within the ${rs}s budget for all tables"; return 1; fi
+    if [ "$s" != 0 ] || [ "$n" != 1 ]; then fail_set "$set" data_corrupt "the restored table $table does not pass CHECK TABLE: the backup holds damaged data"; return 1; fi
+  done
+  log "restore-check: $set check_table tables=${#tables[@]} seconds=$CHECK_SECONDS"
+
   # 5. The counts against metadata.json (ch_compare). Merges are still stopped.
   line=""
   for table in "${tables[@]}"; do
@@ -591,12 +668,20 @@ run_set_clickhouse() { # <set>
   CMP=$worst
   log "restore-check: $set counts$line comparison=$CMP"
 
-  # 6. The one meaningful query: the newest record of the set.
+  # 5b. The seal chain of the restored tables, when the set has one (sealChain).
+  if [ "$(jq -r '.sealChain.enabled // false' <<<"$cfg")" = true ]; then ch_seal_chain "$set" "$cfg" || return 1; fi
+
+  # 6. The one meaningful query: the oldest and the newest record of the set (a time column of one table). The newest must not be empty or the
+  #    epoch, the oldest must not be later than it, and the newest must not be later than the backup's own end time (five minutes of slack).
   table=$(jq -r .newest.table <<<"$cfg"); col=$(jq -r .newest.column <<<"$cfg")
   n=$(printf 'SELECT toUnixTimestamp(max(%s)) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || n=""
   if ! [[ "$n" =~ ^[0-9]+$ ]] || [ "$n" -le 0 ]; then fail_set "$set" verify_failed "the newest value of $table.$col is unreadable or empty"; return 1; fi
-  NEWEST=$(jq -rn --argjson e "$n" '$e | todate')
-  log "restore-check: $set newest=$NEWEST backup_id=$BACKUP_ID"
+  o=$(printf 'SELECT toUnixTimestamp(min(%s)) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || o=""
+  if ! [[ "$o" =~ ^[0-9]+$ ]] || [ "$o" -le 0 ] || [ "$o" -gt "$n" ]; then fail_set "$set" verify_failed "the oldest value of $table.$col ($o) is unreadable, the epoch or later than the newest ($n)"; return 1; fi
+  bend=$(jq -r '(.end_time // empty) | fromdateiso8601? // empty' <<<"$meta")
+  if [[ "$bend" =~ ^[0-9]+$ ]] && [ "$n" -gt $(( bend + 300 )) ]; then fail_set "$set" verify_failed "the newest value of $table.$col is later than the end of the backup that holds it"; return 1; fi
+  NEWEST=$(jq -rn --argjson e "$n" '$e | todate'); OLDEST=$(jq -rn --argjson e "$o" '$e | todate')
+  log "restore-check: $set oldest=$OLDEST newest=$NEWEST backup_id=$BACKUP_ID"
 
   target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
   if [ "$RPO" -gt "$target" ]; then fail_set "$set" rpo_exceeded "the newest complete backup is $RPO s old, the limit is $target s"; return 3; fi

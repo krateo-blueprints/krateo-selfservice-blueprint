@@ -13,3 +13,4 @@ sets:
     clickhouse: {images: {"26.1.2.3": "sha256:1111111111111111111111111111111111111111111111111111111111111111"}}
     tables: ["exampledb.records"]
     newest: {table: "exampledb.records", column: "rated_at"}
+rpoTargetSeconds: {audit: 7200, billing: 7200}

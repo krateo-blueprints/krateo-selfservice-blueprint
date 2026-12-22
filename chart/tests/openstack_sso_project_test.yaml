@@ -73,5 +73,5 @@ tests:
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex:
-          path: 'spec.experimental.deploy.vcluster.helm[2].values'
+          path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "sso-federation")].values'
           pattern: 'project: "My Project_1\.a-b"'

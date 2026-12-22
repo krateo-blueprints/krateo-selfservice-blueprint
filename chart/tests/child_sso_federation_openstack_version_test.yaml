@@ -106,3 +106,31 @@ tests:
       childKrateo.ssoFederation.openstack.adoptExisting: true
     asserts:
       - failedTemplate: {errorPattern: 'adoptExisting'}
+  - it: audit records are not passed by default
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'auditNotifications'}
+  - it: audit records false in the profile is the same as unset
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.openstack.auditNotifications: false
+    asserts:
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'auditNotifications'}
+  - it: audit records on in the profile, with federation 0.4.0, are passed under openstack
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.ssoFederation.chart.version: 0.4.0
+      childKrateo.ssoFederation.openstack.auditNotifications: true
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[4].values', pattern: 'openstack:\n(  .*\n)*  auditNotifications:\n    enabled: true\n'}
+  - it: audit records on with a federation chart below 0.4.0 are refused
+    profile:
+      childKrateo.ssoFederation.chart.version: 0.3.0
+      childKrateo.ssoFederation.openstack.auditNotifications: true
+    asserts:
+      - failedTemplate: {errorPattern: 'auditNotifications is set but childKrateo\.ssoFederation\.chart\.version 0\.3\.0 is below 0\.4\.0'}
+  - it: a tenant cannot set audit records, the composition schema refuses it
+    set:
+      childKrateo.ssoFederation.openstack.auditNotifications: true
+    asserts:
+      - failedTemplate: {errorPattern: 'auditNotifications'}
