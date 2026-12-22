@@ -1,0 +1,23 @@
+# The word the main platform uses for its customers (tenancy.word: organization, set on the parent's charts through the installer) is
+# not part of what a child receives: a child keeps the preset "tenant", because inside a customer's own platform a namespace is a tenant.
+# Nothing in the child installer's componentValues sets it.
+suite: a child does not inherit tenancy.word
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: not-a-credential
+tests:
+  - it: the child's helm values carry no tenancy block and no organization word
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'tenancy'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[0].values
+          pattern: 'word: organization|"word":"organization"'

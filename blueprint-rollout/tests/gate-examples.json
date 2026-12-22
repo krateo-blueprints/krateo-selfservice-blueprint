@@ -1,0 +1,26 @@
+{
+ "description": "The exact record values for chart.gate and chart.groups (and chart.resource, and, equal to them at approval, approved.gate, approved.groups and approved.resource). A null value means the key is ABSENT from the record data. Lengths are counted in characters, not bytes. Compact JSON with no spaces, as chart.usage is; keys in the order shown; capabilities sorted by capability, operations by group then resource, verbs sorted; no gate is the key absent. The registrar and the portal test against these strings, and hack/kyverno_cases.py checks that each one is admitted by the guard (a pass case in tests/kyverno/cases.json carries exactly these values).",
+ "examples": {
+  "oneCapability": {
+   "chart.gate": "[{\"capability\":\"decommission\",\"acr\":\"urn:krateo:loa:2\",\"label\":\"Deleting an OpenStack installation\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]}],\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]}]}]",
+   "chart.resource": "openstacks"
+  },
+  "severalCapabilities": {
+   "chart.gate": "[{\"capability\":\"alpha\",\"acr\":\"urn:krateo:loa:2\",\"label\":\"Deleting an OpenStack installation\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]}],\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]}]},{\"capability\":\"beta\",\"acr\":\"urn:krateo:loa:2\",\"label\":\"Deleting an OpenStack installation\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]},{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks/status\",\"verbs\":[\"patch\",\"update\"]},{\"group\":\"other.example.io\",\"resource\":\"things\",\"verbs\":[\"connect\",\"create\",\"deletecollection\"]}],\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]},{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks/status\"],\"verbs\":[\"patch\",\"update\"]},{\"groups\":[\"other.example.io\"],\"resources\":[\"things\"],\"verbs\":[\"*\"]}]}]",
+   "chart.resource": "openstacks",
+   "chart.groups": "[\"other.example.io/things\"]"
+  },
+  "noGate": {},
+  "accentedLabel": {
+   "chart.gate": "[{\"capability\":\"decommission\",\"acr\":\"urn:krateo:loa:2\",\"label\":\"Löschen: überprüfen – 100 % (ñ, ç)\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]}],\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]}]}]",
+   "chart.resource": "openstacks"
+  },
+  "newVersionWithoutGate": {
+   "chart.gate": null,
+   "chart.groups": null,
+   "chart.resource": null,
+   "approved.gate": "[{\"capability\":\"decommission\",\"acr\":\"urn:krateo:loa:2\",\"label\":\"Deleting an OpenStack installation\",\"operations\":[{\"group\":\"composition.krateo.io\",\"resource\":\"openstacks\",\"verbs\":[\"delete\"]}],\"covers\":[{\"groups\":[\"composition.krateo.io\"],\"resources\":[\"openstacks\"],\"verbs\":[\"delete\",\"get\",\"list\"]}]}]",
+   "approved.resource": "openstacks"
+  }
+ }
+}

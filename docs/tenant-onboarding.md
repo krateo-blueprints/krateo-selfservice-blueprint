@@ -201,9 +201,8 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
 - **How much.** One pod per etcd child, sized by reading the control-plane Deployment's own pod
   template: the larger of the sum of its containers' requests and its largest init container, with a
   container that sets no request charged the LimitRange default. Each child then adds the smaller of
-  that and `resourceQuota.etcdSurge.max` (default 2250m CPU and 320Mi: the control plane's own 2 CPU
-  and 256Mi plus 250m and 64Mi, which covers a container with no request being charged the
-  `limitRange.defaultRequest` 50m and 64Mi). The cap bounds what any one child can add, whatever its
+  that and `resourceQuota.etcdSurge.max` (default 2250m CPU and 3136Mi: the control plane's own 3Gi request plus 64Mi, which covers a container with no request being charged the
+  `limitRange.defaultRequest` 50m and 64Mi; the CPU cap dates from a 2 CPU request and stays, it only bounds). The cap bounds what any one child can add, whatever its
   Deployment says. `requests.cpu`, `requests.memory` and `pods` grow; `persistentvolumeclaims` does not
   (the surge pod has no disk). `hack/kyverno-test.sh` fails if the cap is below the selfservice chart's
   control-plane request, so raising one without the other is caught in CI. CPU is converted to
@@ -246,6 +245,23 @@ sat at a quota refusal indefinitely. The quota now includes room for it.
   provisions, instead of failing quietly at the quota.
 - **Needs** get/list/watch on `apps` Deployments and StatefulSets (granted in `templates/rbac.yaml`;
   the Secret read was already there), still no delete verb.
+
+### The name the portal shows for a tenant
+
+The portal shows a tenant by `krateo.io/display-name` on its Namespace ("Acme S.p.A."), then by the label `krateo.io/tenant-user`, then by the
+namespace's name; a portal that does not know the annotation ignores it. **The policy never writes it and never removes it**: it does not know
+the name (the session Secret carries none), and the policy's server-side apply sets only its own fields, so an annotation an administrator adds
+stays through later sign-ins and background scans (`hack/prepared-tenant-e2e.sh`, step 7, proves it on a namespace the policy created and on a
+prepared one).
+
+- **Who writes it:** an administrator, with the administrator's own token (the portal's rename action on the Tenants card, or `kubectl annotate
+  namespace tenant-<user> krateo.io/display-name="Acme S.p.A."`). A customer cannot: a Namespace is cluster-scoped, a tenant holds only a namespaced
+  Role, and tenants never get a ClusterRole. `hack/prepared-tenant-e2e.sh` (step 7) asks the API server as the customer (`patch` and `update` on its own
+  Namespace, and on somebody else's: refused) and, as a positive control, as a cluster administrator.
+- **What it may say:** decided by the namespace guard of the platform (the administrators' write guard on tenant namespaces), not by this chart; this
+  chart never checks the value.
+- **Where the name comes from:** the access request's `company` is what the person typed, so it is a suggestion for the administrator, never copied
+  automatically. Removing the annotation is allowed (an administrator, `kubectl annotate namespace tenant-<user> krateo.io/display-name-`, or the rename action with an empty value) and means "back to the namespace's name": the portal falls back to the label `krateo.io/tenant-user`, then to the name. The policy never restores it.
 
 ### An administrator prepares a tenant
 

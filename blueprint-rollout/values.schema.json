@@ -47,6 +47,29 @@
       "description": "Render the Namespace named by recordNamespace. Turn off when it already exists.",
       "default": true
     },
+    "gatedActions": {
+      "type": "object",
+      "title": "Critical actions",
+      "description": "How a capability's gate is read: levels maps the capability's requiresAcr (the key) to the name the denial text carries (acr) and the group a person must carry (group). A gate naming another level is refused when it is recorded and when it is approved.",
+      "additionalProperties": false,
+      "required": ["levels"],
+      "properties": {
+        "levels": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z0-9:._-]{1,128}$"},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["acr", "group"],
+            "properties": {
+              "acr": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+              "group": {"type": "string", "pattern": "^[A-Za-z0-9:._-]{1,253}$"}
+            }
+          }
+        }
+      }
+    },
     "reservedNames": {
       "type": "array",
       "title": "Reserved blueprint names",
