@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/redact"
 	"log/slog"
 	"sort"
 	"time"
 
 	"helm.sh/helm/v3/pkg/chartutil"
 
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/contract"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/chart"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/classify"
 	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/config"
@@ -68,6 +70,24 @@ type Ready interface {
 	ImageIDs(ctx context.Context) ([]string, error)
 }
 
+// The annotation the runner sets on its own pod with
+// the sha256 of the chart's own sandbox-values.yaml (the literal "absent" when the chart has none). The platform
+// records it beside the hash of the typed values; the runner, the only party that opened the chart, is its only source.
+const (
+	ChartFileHashAnnotation = "krateo.io/sandbox-values-chart-sha256"
+)
+
+// TypedReader gives the run's copy of the typed values (the bytes of the pod's own TYPED_VALUES_DOC, see EnvTyped). found is false
+// when there are none.
+type TypedReader interface {
+	Typed(ctx context.Context, namespace string) (data []byte, found bool, err error)
+}
+
+// Annotator sets one annotation on the runner's own pod. Best effort: see Env.annotate.
+type Annotator interface {
+	SetAnnotation(ctx context.Context, key, value string) error
+}
+
 // Env is everything Run touches.
 type Env struct {
 	Cfg        config.Config
@@ -81,8 +101,51 @@ type Env struct {
 	Probe    images.Prober
 	Clock    Clock
 	Log      *slog.Logger
+	// Secrets is the set the logger redacts through: the typed values are registered in it as soon as the copy is read.
+	Secrets *redact.Set
 	// Phase is optional: nil records nothing.
 	Phase Phaser
+	// Typed reads the run's copy of the typed values. Used only when Cfg.TypedValues is set.
+	Typed TypedReader
+	// Annotate is optional: nil records nothing.
+	Annotate Annotator
+}
+
+// annotate records a fact on the runner's own pod. Best effort, like the phase: a failure is logged, never fails the run.
+func (e *Env) annotate(ctx context.Context, key, value string) {
+	if e.Annotate == nil {
+		return
+	}
+	if err := e.Annotate.SetAnnotation(ctx, key, value); err != nil {
+		e.Log.Warn("could not record an annotation on the pod", "annotation", key, "error", err.Error())
+	}
+}
+
+// typedValues reads the run's copy ONCE, at the start, and returns its bytes. The run works on these bytes: a later change to
+// the source cannot reach a running test. nil when the run was not stamped as having typed values. A stamped run whose
+// copy is absent or holds no values is preflight:sandbox-values:typed-missing, never a silent run without them.
+func (e *Env) typedValues(ctx context.Context) ([]byte, error) {
+	if !e.Cfg.TypedValues {
+		return nil, nil
+	}
+	if e.Typed == nil {
+		return nil, reason.Values(reason.ValuesTypedMissing, errors.New("no reader for the copy"))
+	}
+	data, found, err := e.Typed.Typed(ctx, e.Cfg.RunNamespace)
+	if err != nil {
+		return nil, fmt.Errorf("read the typed values copy: %w", err)
+	}
+	if !found {
+		return nil, reason.Values(reason.ValuesTypedMissing, errors.New("the copy does not exist"))
+	}
+	m, perr := chart.ParseTyped(data)
+	if e.Secrets != nil {
+		e.Secrets.Add(data, m) // before anything can fail on them: the logger now hides every one of them
+	}
+	if perr == nil && len(m) == 0 {
+		return nil, reason.Values(reason.ValuesTypedMissing, errors.New("the copy holds no values"))
+	}
+	return data, nil // a copy that does not parse is refused by chart.UserValuesTyped with its own reason
 }
 
 // setPhase records a phase change. Best effort by design: see Phaser.
@@ -186,18 +249,27 @@ func (e *Env) prepare(ctx context.Context, a prepareArgs, caps *chartutil.Capabi
 	}
 	user := a.values
 	hasSandboxFile := false
+	var typed []byte
 	if a.sandboxValues {
+		if typed, err = e.typedValues(ctx); err != nil {
+			return nil, err
+		}
+		e.annotate(ctx, ChartFileHashAnnotation, chart.SandboxFileSha256(c))
 		for _, f := range c.Files {
 			if f.Name == chart.SandboxValuesFile {
 				hasSandboxFile = true
 			}
 		}
-		if user, err = chart.UserValues(c, cfg.RunID); err != nil {
+		if user, err = chart.UserValuesTyped(c, cfg.RunID, typed); err != nil {
 			return nil, err
 		}
 	}
 	vals, err := chart.BuildValues(c, user, a.release, cfg.RunNamespace, caps)
 	if err != nil {
+		var re *reason.Error
+		if len(typed) > 0 && errors.As(err, &re) && re.Token == contract.SandboxValuesRule.ReasonPrefix+reason.ValuesSchema {
+			return nil, reason.Values(reason.ValuesTypedSchema, re.Cause) // the merged values fail the schema and typed values were present
+		}
 		return nil, err
 	}
 	ms, err := chart.Render(c, vals.Render, caps, e.Cluster.Render())

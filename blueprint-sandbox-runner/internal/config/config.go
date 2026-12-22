@@ -64,6 +64,14 @@ type Config struct {
 	// asserts, after the install, that the chart rendered its descriptor. The verdict is not the runner's: the platform
 	// reads the namespace stamp itself.
 	ContractVersion string
+
+	// TypedValues is true when the platform stamped the run as having typed values (the values a person typed in the
+	// portal). The platform puts those bytes in the annotation krateo.io/sandbox-typed-values of the runner's pod template and hands
+	// them over through the downward API as TYPED_VALUES_DOC (a fieldRef: Kubernetes expands nothing in it), so the copy is fixed with
+	// the Job. The runner then requires them (preflight:sandbox-values:typed-missing when empty); without the stamp it reads nothing.
+	TypedValues bool
+	// TypedValuesDoc is TYPED_VALUES_DOC, the bytes themselves; read once, here, at the start.
+	TypedValuesDoc string
 }
 
 // Load validates the environment returned by getenv.
@@ -164,6 +172,14 @@ func Load(getenv func(string) string) (Config, error) {
 	case "":
 	default:
 		errs = append(errs, errors.New("CONTRACT_VERSION must be v2 or empty"))
+	}
+	switch v := getenv("TYPED_VALUES"); v {
+	case "v1":
+		c.TypedValues = true
+		c.TypedValuesDoc = getenv("TYPED_VALUES_DOC")
+	case "":
+	default:
+		errs = append(errs, errors.New("TYPED_VALUES must be v1 or empty"))
 	}
 	if v := getenv("SANDBOX_DECLARED"); len(v) > 65536 {
 		errs = append(errs, errors.New("SANDBOX_DECLARED is over 64 KiB"))

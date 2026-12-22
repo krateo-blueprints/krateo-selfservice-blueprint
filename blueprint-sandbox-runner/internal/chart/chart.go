@@ -62,6 +62,13 @@ func CheckIdentity(c *chart.Chart, chartURL, version string) error {
 // UserValues is what the sandbox supplies on top of the chart's own values.yaml: the chart's sandbox-values.yaml,
 // if present, then the platform keys no chart may set (global.compositionId).
 func UserValues(c *chart.Chart, runID string) (map[string]any, error) {
+	return UserValuesTyped(c, runID, nil)
+}
+
+// UserValuesTyped is UserValues with the values a person typed in the portal merged over the chart's sandbox-values.yaml.
+// The order, in one place: chart values.yaml < the chart's sandbox-values.yaml < typed values < global.compositionId.
+// typed is the bytes of the run's own copy (read once by the caller); nil, empty or comments only means none.
+func UserValuesTyped(c *chart.Chart, runID string, typed []byte) (map[string]any, error) {
 	vals := map[string]any{}
 	for _, f := range c.Files {
 		if f.Name != SandboxValuesFile {
@@ -82,6 +89,11 @@ func UserValues(c *chart.Chart, runID string) (map[string]any, error) {
 			return nil, reason.Values(reason.ValuesNotAMap, fmt.Errorf("the document is a %T", doc))
 		}
 	}
+	tv, err := ParseTyped(typed)
+	if err != nil {
+		return nil, err
+	}
+	vals = MergeValues(vals, tv)
 	// The platform injects global.compositionId for every composition; a chart must not choose it.
 	g, _ := vals["global"].(map[string]any)
 	if g == nil {
@@ -90,6 +102,58 @@ func UserValues(c *chart.Chart, runID string) (map[string]any, error) {
 	g["compositionId"] = runID
 	vals["global"] = g
 	return vals, nil
+}
+
+// ParseTyped parses the bytes of the typed values: nil, empty or comments only is no values (nil map).
+// Nothing is templated: "{{", "$(" and "${" are plain text.
+func ParseTyped(b []byte) (map[string]any, error) {
+	if len(b) > MaxSandboxValuesBytes {
+		return nil, reason.Values(reason.ValuesOversize, fmt.Errorf("%d bytes", len(b)))
+	}
+	var doc any
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil, reason.Values(reason.ValuesNotYAML, err)
+	}
+	switch v := doc.(type) {
+	case nil:
+		return nil, nil
+	case map[string]any:
+		return v, nil
+	default:
+		return nil, reason.Values(reason.ValuesNotAMap, fmt.Errorf("the document is a %T", doc))
+	}
+}
+
+// MergeValues merges b over a by Helm's own rules for two -f files (helm.sh/helm/v3/pkg/cli/values mergeMaps, which is
+// not exported): maps are merged key by key, everything else, a list included, is replaced whole, and a null in b is
+// kept as a null so that Helm's coalescing against the chart's defaults then removes that key. Neither input is changed.
+func MergeValues(a, b map[string]any) map[string]any {
+	out := make(map[string]any, len(a))
+	for k, v := range a {
+		out[k] = v
+	}
+	for k, v := range b {
+		if bm, ok := v.(map[string]any); ok {
+			if am, ok := out[k].(map[string]any); ok {
+				out[k] = MergeValues(am, bm)
+				continue
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// SandboxFileSha256 is the sha256 (lowercase hex) of the bytes of the chart's own sandbox-values.yaml, or the literal
+// "absent" when the chart has none.
+func SandboxFileSha256(c *chart.Chart) string {
+	for _, f := range c.Files {
+		if f.Name == SandboxValuesFile {
+			h := sha256.Sum256(f.Data)
+			return hex.EncodeToString(h[:])
+		}
+	}
+	return "absent"
 }
 
 // Values is a chart's values ready to render and to install.

@@ -86,3 +86,25 @@ tests:
       approverRbac.clusterWide: true
     asserts:
       - failedTemplate: {}
+
+  - it: never renders a create right, with the typed-values switch off or on, for any group (the sandbox chart owns it)
+    set:
+      valuesGuard: {enabled: true}
+      approverGroups: [ops, "platform:approvers"]
+    asserts:
+      - hasDocuments: {count: 6}
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records}
+        equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [get, patch]
+  - it: renders no create right with the switch off either
+    set:
+      approverGroups: [ops, "platform:approvers"]
+    asserts:
+      - documentSelector: {path: metadata.name, value: blueprint-rollout-approver-records}
+        notContains:
+          path: "rules[0].verbs"
+          content: create

@@ -1,0 +1,615 @@
+{
+ "cases": [
+  {
+   "name": "values-allow-create",
+   "p": "values",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-allow-update",
+   "p": "values",
+   "op": "UPDATE",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-allow-clear-empty",
+   "p": "values",
+   "doc": "",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-allow-comments-only",
+   "p": "values",
+   "doc": "# nothing typed\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-stepup-refused",
+   "p": "values",
+   "user": "approver",
+   "result": "fail",
+   "msg": "krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write; Changing the values a blueprint is tested with"
+  },
+  {
+   "name": "values-stepup-comes-before-everything",
+   "p": "values",
+   "user": "tenant",
+   "doc": "a: [\n",
+   "object": "blueprint-sandbox-values-Bad_Name",
+   "bp": "Bad_Name",
+   "record": "none",
+   "result": "fail",
+   "msg": "krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write; Changing the values a blueprint is tested with"
+  },
+  {
+   "name": "values-not-approver",
+   "p": "values",
+   "user": "tenant-gold",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[not-approver]: web: only rollout approvers can change the values a blueprint is tested with."
+  },
+  {
+   "name": "values-not-approver-gold-only",
+   "p": "values",
+   "user": "gold-only",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[not-approver]: web: only rollout approvers can change the values a blueprint is tested with."
+  },
+  {
+   "name": "values-name-bad-chars",
+   "p": "values",
+   "object": "blueprint-sandbox-values-Bad_Name",
+   "bp": "Bad_Name",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[name]: blueprint-sandbox-values-Bad_Name: the name is blueprint-sandbox-values-<blueprint>, and <blueprint> is a valid blueprint name of at most 50 characters.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-name-50-chars-ok",
+   "p": "values",
+   "object": "blueprint-sandbox-values-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "bp": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-name-51-chars",
+   "p": "values",
+   "object": "blueprint-sandbox-values-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "bp": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[name]: blueprint-sandbox-values-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: the name is blueprint-sandbox-values-<blueprint>, and <blueprint> is a valid blueprint name of at most 50 characters.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-no-record",
+   "p": "values",
+   "record": "none",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[no-record]: web: no blueprint record exists; register the blueprint first.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-shape-extra-key",
+   "p": "values",
+   "data": {
+    "values.yaml": "a: 1\n",
+    "other": "x"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[shape]: web: the object holds the data key values.yaml and nothing else, no binaryData, and no krateo.io/ label or annotation except the platform's stamps.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-shape-binarydata",
+   "p": "values",
+   "binary": true,
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[shape]: web: the object holds the data key values.yaml and nothing else, no binaryData, and no krateo.io/ label or annotation except the platform's stamps.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-shape-no-values-key",
+   "p": "values",
+   "data": {
+    "other": "x"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[shape]: web: the object holds the data key values.yaml and nothing else, no binaryData, and no krateo.io/ label or annotation except the platform's stamps.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-shape-krateo-label",
+   "p": "values",
+   "labels": {
+    "krateo.io/x": "y"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[shape]: web: the object holds the data key values.yaml and nothing else, no binaryData, and no krateo.io/ label or annotation except the platform's stamps.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-shape-krateo-annotation",
+   "p": "values",
+   "annotations": {
+    "krateo.io/typed-values-sha256": "x"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[shape]: web: the object holds the data key values.yaml and nothing else, no binaryData, and no krateo.io/ label or annotation except the platform's stamps.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-other-annotation-ok",
+   "p": "values",
+   "annotations": {
+    "example.com/note": "x"
+   },
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-bytes-4800-passes",
+   "p": "values",
+   "gen": {
+    "bytes": 4800
+   },
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-bytes-4801-refused",
+   "p": "values",
+   "gen": {
+    "bytes": 4801
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[oversize]: web: the values are over 4800 bytes; put the rest in the chart's own sandbox-values.yaml.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-multibyte-under-chars-over-bytes",
+   "p": "values",
+   "gen": {
+    "mb": 2500
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[oversize]: web: the values are over 4800 bytes; put the rest in the chart's own sandbox-values.yaml.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-multibyte-within-bytes",
+   "p": "values",
+   "gen": {
+    "mb": 2000
+   },
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-not-a-map-list",
+   "p": "values",
+   "doc": "- a\n- b\n",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[not-a-map]: web: the values are not a YAML map.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-not-a-map-scalar",
+   "p": "values",
+   "doc": "7\n",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[not-a-map]: web: the values are not a YAML map.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-not-yaml-refused",
+   "p": "values",
+   "doc": "a: [\n",
+   "result": "error",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-depth-16-ok",
+   "p": "values",
+   "gen": {
+    "depth": 16
+   },
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-depth-17-refused",
+   "p": "values",
+   "gen": {
+    "depth": 17
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[too-deep]: web: the values are nested more than 16 levels deep.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-stamp-forged-by",
+   "p": "values",
+   "annotations": {
+    "krateo.io/values-set-by": "someone-else"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[stamp-forged]: web: the krateo.io/values-* stamps are set by the platform.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-stamp-forged-sha",
+   "p": "values",
+   "annotations": {
+    "krateo.io/values-sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[stamp-forged]: web: the krateo.io/values-* stamps are set by the platform.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-stamp-missing-set-at",
+   "p": "values",
+   "annotations": {
+    "krateo.io/values-set-at": null
+   },
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[stamp-forged]: web: the krateo.io/values-* stamps are set by the platform.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "create-name-other-refused",
+   "p": "values",
+   "object": "other",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[create-name]: other: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "create-name-record-left-to-record-guard",
+   "p": "values",
+   "object": "blueprint-record-x",
+   "annotations": {
+    "*": "none"
+   },
+   "data": {
+    "chart.url": "oci://x/y"
+   },
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "create-name-admin-other-refused",
+   "p": "values",
+   "object": "blueprint-sandbox",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[create-name]: blueprint-sandbox: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard.",
+   "user": "approver-gold"
+  },
+  {
+   "name": "create-name-non-approver-not-judged-here",
+   "p": "values",
+   "user": "tenant-gold",
+   "object": "other",
+   "result": "pass"
+  },
+  {
+   "name": "create-name-needs-no-step-up",
+   "p": "values",
+   "user": "approver",
+   "object": "other",
+   "result": "fail",
+   "msg": "blueprint-sandbox-values[create-name]: other: an approver may create only blueprint-sandbox-values-<blueprint> in this namespace; a blueprint record is written by its own guard."
+  },
+  {
+   "name": "create-name-update-of-other-not-judged",
+   "p": "values",
+   "object": "other",
+   "op": "UPDATE",
+   "result": "skip",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-stamp-sets-three",
+   "p": "values-stamp",
+   "user": "approver-gold",
+   "doc": "a: 1\n",
+   "result": "pass"
+  },
+  {
+   "name": "values-stamp-clear-hashes-empty",
+   "p": "values-stamp",
+   "user": "approver-gold",
+   "doc": "",
+   "result": "pass"
+  },
+  {
+   "name": "values-stamp-hash-of-bytes-not-characters",
+   "p": "values-stamp",
+   "user": "approver-gold",
+   "doc": "k: éé\n",
+   "result": "pass"
+  },
+  {
+   "name": "values-stamp-overwrites-forged",
+   "p": "values-stamp",
+   "user": "approver-gold",
+   "doc": "a: 1\n",
+   "preset": {
+    "krateo.io/values-set-by": "someone-else",
+    "krateo.io/values-sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "result": "pass"
+  },
+  {
+   "name": "values-marker-alias",
+   "p": "values",
+   "doc": "a: *UNIQMARK7731\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-marker-anchor",
+   "p": "values",
+   "doc": "a: &UNIQMARK7731 x\nb: *UNIQMARK7731\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-marker-tag",
+   "p": "values",
+   "doc": "a: !UNIQMARK7731 x\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-marker-complex-key",
+   "p": "values",
+   "doc": "? [UNIQMARK7731]\n: 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-marker-complex-key-plain",
+   "p": "values",
+   "doc": "? UNIQMARK7731\n: 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-marker-flow-alias",
+   "p": "values",
+   "doc": "a: [x, *UNIQMARK7731]\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-marker-not-yaml-line",
+   "p": "values",
+   "doc": "UNIQMARK7731: [a, b\nother: x\n",
+   "result": "error",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-marker-not-a-map",
+   "p": "values",
+   "doc": "- UNIQMARK7731\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-a-map]: web: the values are not a YAML map."
+  },
+  {
+   "name": "values-marker-ampersand-inside-a-word-is-fine",
+   "p": "values",
+   "doc": "b: http://h/p?q=1&UNIQMARK7731=2\nc: 'a b'\nd: \"x&UNIQMARK7731\"\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-marker-duplicate-key-is-fine",
+   "p": "values",
+   "doc": "UNIQMARK7731: 1\nUNIQMARK7731: 2\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-marker-tab-indent",
+   "p": "values",
+   "doc": "a:\n\tUNIQMARK7731: 1\n",
+   "result": "error",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-marker-ctrl-char",
+   "p": "values",
+   "doc": "a: UNIQMARK7731\u0001\n",
+   "result": "error",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-portal-json-with-the-ordinary-values-accepted",
+   "p": "values",
+   "doc": "{\"schedule\": \"*/5 * * * *\", \"team\": \"R & D\", \"host\": \"*.example.com\", \"flag\": \"!x\", \"say\": \"he said \\\"hi\\\"\", \"apos\": \"it's fine\", \"url\": \"http://h/p?q=1&b=2\", \"hash\": \"a # b\", \"list\": [\"*x\", \"&y\", \"!z\", \"? w\"], \"n\": {\"deep\": \"- *a\"}}",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-yaml-quoted-cron-accepted",
+   "p": "values",
+   "doc": "schedule: \"*/5 * * * *\"\nteam: 'R & D'\nhost: \"*.example.com\"\nflag: \"!important\"\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-single-quote-escape-accepted",
+   "p": "values",
+   "doc": "a: 'it''s *fine* & !ok'\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-escaped-quote-then-star-accepted",
+   "p": "values",
+   "doc": "a: \"x \\\" *y\"\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-hash-inside-quotes-and-words-accepted",
+   "p": "values",
+   "doc": "a: \"x # *y\"\nb: c#*d\nc: e?f\nd: g&h\n# a comment with *star and &amp and !bang\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-comment-after-value-accepted",
+   "p": "values",
+   "doc": "a: 1 # *y &z !w ? q\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-unquoted-cron-refused",
+   "p": "values",
+   "doc": "schedule: */5 * * * *\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-unquoted-alias-after-quoted-refused",
+   "p": "values",
+   "doc": "a: \"x\"\nb: *y\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-alias-after-a-hash-word-refused",
+   "p": "values",
+   "doc": "a#b: 1\nc: *d\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-alias-hidden-after-an-escaped-quote-refused",
+   "p": "values",
+   "doc": "a: \"x \\\" \"\nb: *y\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-unclosed-double-quote-refused",
+   "p": "values",
+   "doc": "a: \"x *y\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-unclosed-single-quote-refused",
+   "p": "values",
+   "doc": "a: 'x\nb: 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-anchor-in-flow-refused",
+   "p": "values",
+   "doc": "a: [&x 1, *x]\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-tag-refused",
+   "p": "values",
+   "doc": "a: !!str 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-complex-key-refused",
+   "p": "values",
+   "doc": "? a\n: 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-hash-without-space-is-not-a-comment-refused",
+   "p": "values",
+   "doc": "a: 1#\nb: *c\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-bang-after-opener-refused",
+   "p": "values",
+   "doc": "a: [!x]\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-compact-json-accepted",
+   "p": "values",
+   "doc": "{\"a\":\"b\",\"c\":[1,\"x & y\"],\"d\":{\"e\":\"*/5 * * * *\"}}",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-pretty-json-accepted",
+   "p": "values",
+   "doc": "{\n  \"a\": \"b\",\n  \"c\": [\n    1,\n    \"x & y\"\n  ],\n  \"d\": {\n    \"e\": \"*/5 * * * *\"\n  }\n}",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-string-starting-inside-a-word-is-refused",
+   "p": "values",
+   "doc": "x'  : *alias '\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-string-after-a-string-needs-a-separator",
+   "p": "values",
+   "doc": "\"a\" *x\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  },
+  {
+   "name": "values-plain-apostrophe-in-a-plain-word-accepted",
+   "p": "values",
+   "doc": "msg: don't stop\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-plain-quote-in-the-middle-of-a-word-then-alias-refused",
+   "p": "values",
+   "doc": "a\"b: *c\"\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key outside quotes, or a quote that never closes; put the text in double quotes."
+  }
+ ]
+}

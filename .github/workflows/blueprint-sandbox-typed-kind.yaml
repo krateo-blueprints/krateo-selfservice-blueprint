@@ -1,0 +1,42 @@
+name: blueprint-sandbox-typed-kind
+
+# Live test of the typed sandbox test values on a throw-away kind cluster with the Kyverno the charts target (chart 3.9.2): the guard and the
+# stamps, the approvers' create right (rendered by blueprint-sandbox only while its guard is in the cluster), the bytes carried in the run's Job and
+# the namespace stamp, the reason guard, the platform-only keys, the approval rule, the capability marker and its lookups, and a search of every
+# refusal, event and log for a typed value. The cluster lives and dies inside the script (blueprint-sandbox/hack/kind-typed.sh); the Kyverno CLI
+# cannot prove these parts (the real hash.sha256 and yaml.parse, the lookups at install time, admission as another identity).
+on:
+  pull_request:
+    paths:
+      - "blueprint-sandbox/**"
+      - "blueprint-rollout/**"
+      - ".github/workflows/blueprint-sandbox-typed-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Typed test values on kind with Kyverno chart 3.9.2 (blueprint-sandbox/hack/kind-typed.sh)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash blueprint-sandbox/hack/kind-typed.sh

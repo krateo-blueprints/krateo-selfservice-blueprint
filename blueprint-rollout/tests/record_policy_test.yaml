@@ -256,3 +256,31 @@ tests:
       - matchRegex:
           path: spec.variables[?(@.name == "verChanged")].expression
           pattern: '\["chart\.version","chart\.digest","chart\.archiveDigest"\]'
+
+  - it: renders no typed-values rule with the switch off (the default)
+    asserts:
+      - notExists:
+          path: spec.variables[?(@.name == "typedFresh")]
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'typed sandbox values'
+      - notMatchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: 'blueprint-sandbox-values'
+
+  - it: with the switch on, an approval needs the tested typed values to equal the current ones, reported after rule 18
+    set:
+      valuesGuard: {enabled: true}
+    asserts:
+      - matchRegex:
+          path: spec.variables[?(@.name == "typedFresh")].expression
+          pattern: 'blueprint-sandbox-values-" \+ variables\.name'
+      - matchRegex:
+          path: spec.variables[?(@.name == "typedFresh")].expression
+          pattern: '== \(doc == "" \? "none" : hash\.sha256\(doc\)\)'
+      - matchRegex:
+          path: spec.variables[?(@.name == "typedFresh")].expression
+          pattern: '!variables\.appChanged \|\| variables\.appMissing \? true'
+      - matchRegex:
+          path: spec.variables[?(@.name == "violations")].expression
+          pattern: '"18b\\u0001blueprint-rollout: " \+ variables\.name \+ ": the typed sandbox values changed after the test passed; test again before approving \(tested-values-typed must equal the current values\)\."'
