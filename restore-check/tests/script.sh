@@ -85,6 +85,7 @@ case "$cmd" in
     case "$all" in
       *"pg_amcheck"*)
         [ -z "${AM_HANG:-}" ] || exit 124; [ -z "${NO_AMCHECK:-}" ] || exit 127
+        if [ -n "${AM_TOOLERR:-}" ]; then echo 'TOOL pg_amcheck: error: could not run'; exit 2; fi
         if [ -n "${AM_FAIL:-}" ]; then echo 'heap table keycloak.public.user_entity'; echo 'SECRETROWTEXT-never-printed' >/dev/null; exit 2; fi
         exit 0 ;;
       *'-t "$2"'*)
@@ -334,6 +335,8 @@ run run REPLAY="$GOOD_REPLAY" AM_FAIL=1
 check "CONTROL: pg_amcheck that finds damage is data_corrupt" "$(J '.result + "/" + .reason')" '"failed/data_corrupt"'
 contains "and names the relation, nothing else" "$(cat "$work/stderr")" "heap table keycloak.public.user_entity"
 lacks "no row text in the output" "$(cat "$work/stderr")$(cat "$work/out")" "SECRETROWTEXT"
+run run REPLAY="$GOOD_REPLAY" AM_TOOLERR=1
+check "pg_amcheck that could not run (its own error, no relation) is verify_failed, not corruption" "$(J .reason)" '"verify_failed"'
 run run REPLAY="$GOOD_REPLAY" DUMP_HANG=1
 check "a complete read that hits the budget is check_timeout" "$(J .reason)" '"check_timeout"'
 run run REPLAY="$GOOD_REPLAY" AM_HANG=1

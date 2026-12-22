@@ -509,7 +509,7 @@ check "no result ok line" "$(json "$S/rc2.log" | grep -c '"result":"ok"' || true
 has "cleanup reported ok" "$L2" "restore-check-cleanup set=keycloak result=ok"
 check "no Cluster, ObjectStore, pod or PVC of the copy is left" "$(scratch_left)" ""
 AWSLS=$(AWS s3 ls s3://backups/keycloak/ 2>&1)
-check "the bucket still holds only the source's serverName" "$(grep -c PRE <<<"$AWSLS")/$(grep -c 'PRE src/' <<<"$AWSLS")" "1/1"
+check "the bucket still holds only the two sources' serverNames (src, src2): nothing was written by the runs" "$(grep -c PRE <<<"$AWSLS")/$(grep -c 'PRE src/' <<<"$AWSLS")" "2/1"
 
 step "5. the optional live comparison (the source stands in for the live database; it must be SELECT-only in a real install)"
 k -n restore-check-system create secret generic live-ro --from-literal=host=src-rw.src.svc.cluster.local --from-literal=port=5432 \

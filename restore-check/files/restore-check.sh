@@ -233,10 +233,17 @@ kc_integrity() { # <set>: sets DATA_CHECKSUMS; 0 = intact, 1 = failed (fail_set 
     fi
   done <<<"$dbs"
   left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "the integrity check took more than ${budget}s (before pg_amcheck)"; return 1; }
-  names=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_amcheck -U postgres --all --heapallindexed --install-missing >/tmp/amcheck.out 2>/dev/null; rc=$?; '"$KC_AM_FILTER"' /tmp/amcheck.out | head -5; rm -f /tmp/amcheck.out; exit $rc' 2>/dev/null); s=$?
+  # Out of the pod come only: relation names (heap table / btree index, as db.schema.name) and the tool's own messages (lines that start
+  # with "pg_amcheck:", which say why it could not run); the rest of its output (it can quote values) stays in files that are removed.
+  names=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_amcheck -U postgres --all --heapallindexed --install-missing >/tmp/amcheck.out 2>/tmp/amcheck.err; rc=$?; '"$KC_AM_FILTER"' /tmp/amcheck.out | head -5; grep "^pg_amcheck:" /tmp/amcheck.err | head -3 | cut -c1-200 | sed "s/^/TOOL /"; rm -f /tmp/amcheck.out /tmp/amcheck.err; exit $rc' 2>/dev/null); s=$?
   if [ "$s" = 124 ]; then fail_set "$set" check_timeout "pg_amcheck took more than the ${budget}s budget"; return 1; fi
   if [ "$s" = 127 ]; then fail_set "$set" verify_failed "pg_amcheck is not in the copy's image"; return 1; fi
-  if [ "$s" != 0 ]; then fail_set "$set" data_corrupt "pg_amcheck finds damage in the restored copy${names:+: $(tr '\n' ';' <<<"$names")}"; return 1; fi
+  if [ "$s" != 0 ]; then
+    if grep -q '^TOOL ' <<<"$names" && ! grep -qE '^(heap table|btree index) ' <<<"$names"; then
+      fail_set "$set" verify_failed "pg_amcheck could not run to its end: $(grep '^TOOL ' <<<"$names" | head -2 | tr '\n' ';')"; return 1
+    fi
+    fail_set "$set" data_corrupt "pg_amcheck finds damage in the restored copy${names:+: $(grep -v '^TOOL ' <<<"$names" | tr '\n' ';')}"; return 1
+  fi
   log "restore-check: $set integrity ok: complete read of $(grep -c . <<<"$dbs") database(s), pg_amcheck clean, data_checksums=$DATA_CHECKSUMS"
   return 0
 }
