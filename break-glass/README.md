@@ -94,10 +94,18 @@ is accepted; the default `cluster-admin` does.
   the declaration is refused at once, naming `krateo-break-glass-view`.
 - At run time: before it binds, and on EVERY pass for an Active grant too, the controller reads the role (it holds `get` on the declared
   role names only, besides `bind`). A role that now reaches Secrets, is gone, or is not the role the grant was bound to ends the grant at
-  once: bindings and credential removed, phase Expired, `status.reason` says why (`ScopeReadsSecrets`, `ScopeChanged`). An Approved grant
+  once: bindings and credential removed, phase Expired, `status.reason` says why (`ScopeReadsSecrets`, `ScopeRoleMissing`, `ScopeChanged`,
+  `ScopeRemoved`). An Approved grant
   whose role is not acceptable stays Approved with the reason and starts when the role is acceptable. A role that cannot be READ (a
   refused read is not "missing") makes no binding and leaves an existing one until the grant expires; an error is logged each pass.
-- The grant status carries `scopeReadsSecrets`, and the admin page shows it in the column "Reads Secrets".
+- The grant status carries `scopeReadsSecrets` (kept equal to the scope's declaration while the grant is Requested or Approved, so the approver
+  sees the current value), and the admin page shows it in the column "Reads Secrets". `status.reason` and `status.scopeReadsSecrets` are the
+  CONTROLLER's: the admission policy refuses a change of either by anybody else, alone or together with an approval or a revoke, because the
+  approver decides by that column.
+- A scope may change kind (clusterRole to role, or back) or vanish from the values while a grant is Active. The controller finds a grant's
+  bindings by label, of BOTH kinds and in every namespace, so the access still ends (reason `ScopeChanged` or `ScopeRemoved`, at once). For
+  that its ClusterRole holds get, list and delete on clusterrolebindings AND rolebindings cluster-wide whatever the scopes are; only creating a
+  binding and `bind` follow the declared scopes.
 
 ## Four eyes, and how approval is recorded
 

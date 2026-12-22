@@ -92,12 +92,39 @@ tests:
           content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [cluster-admin, krateo-break-glass-view], verbs: [bind, get]}
         documentIndex: 2
 
-  - it: the controller may list bindings (the orphan sweep) and nothing broader than get, list, create, delete
+  - it: the controller lists and deletes bindings of BOTH kinds, and creates only the kind a declared scope uses
     template: templates/rbac.yaml
     asserts:
       - contains:
           path: rules
-          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterrolebindings], verbs: [get, list, create, delete]}
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterrolebindings, rolebindings], verbs: [get, list, delete]}
+        documentIndex: 2
+      - contains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterrolebindings], verbs: [create]}
+        documentIndex: 2
+      - notContains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [create]}
+        documentIndex: 2
+
+  - it: with only a Role scope the right to find and delete a ClusterRoleBinding stays rendered, creating one and binding a ClusterRole do not
+    template: templates/rbac.yaml
+    set:
+      scopes:
+        - {name: ops, role: {namespace: pay, name: ops-admin}}
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterrolebindings, rolebindings], verbs: [get, list, delete]}
+        documentIndex: 2
+      - notContains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterrolebindings], verbs: [create]}
+        documentIndex: 2
+      - notContains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [bind, get]}
         documentIndex: 2
 
   - it: a Role scope adds a Role in its namespace that binds only that Role

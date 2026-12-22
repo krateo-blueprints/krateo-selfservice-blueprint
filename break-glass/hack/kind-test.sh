@@ -605,4 +605,60 @@ Y
 waitFor 40 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G15 -o jsonpath='{.status.phase}')\" = Active ]" && pass "(control) with the role narrow again $G15 starts" || fail "$G15 did not start once the role was narrow: $(logs)"
 A patch grants $G15 --subresource=status --type=merge -p '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}' >/dev/null 2>&1 || true
 
+step "13c. status.reason and status.scopeReadsSecrets are the controller's: nobody else writes them, alone or with an allowed change"
+G16=g16; A create -f <(grant_yaml $G16 admin-a cluster-admin 3m) >/dev/null 2>&1 || fail "could not file $G16"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G16 -o jsonpath='{.status.scopeReadsSecrets}')\" = true ]" \
+  && pass "$G16 (scope cluster-admin) carries status.scopeReadsSecrets=true, written by the controller" || fail "$G16 has no scopeReadsSecrets: $(k get grants $G16 -o jsonpath='{.status}')"
+NEEDLE="written by the break-glass controller only"
+expect_refused "an admin cannot set status.scopeReadsSecrets to false (alone)" "$NEEDLE" status_patch A $G16 '{"status":{"scopeReadsSecrets":false}}'
+expect_refused "an admin cannot write status.reason (alone)" "$NEEDLE" status_patch A $G16 '{"status":{"reason":"nothing to see"}}'
+expect_refused "an admin cannot write both fields (alone)" "$NEEDLE" status_patch A $G16 '{"status":{"reason":"x","scopeReadsSecrets":false}}'
+expect_refused "approving with scopeReadsSecrets=false in the same write is refused" "$NEEDLE" status_patch B $G16 '{"status":{"phase":"Approved","approvedBy":"admin-b","scopeReadsSecrets":false}}'
+expect_refused "approving with a reason in the same write is refused" "$NEEDLE" status_patch B $G16 '{"status":{"phase":"Approved","approvedBy":"admin-b","reason":"fine"}}'
+[ "$(phase $G16)" = Requested ] && pass "$G16 is still Requested after the refused writes" || fail "$G16 moved to $(phase $G16)"
+[ "$(k get grants $G16 -o jsonpath='{.status.scopeReadsSecrets}')" = true ] && pass "status.scopeReadsSecrets is still true" || fail "scopeReadsSecrets changed"
+expect_ok "(control) a plain approval by admin-b is allowed" status_patch B $G16 "$(approve_patch admin-b)"
+waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $G16 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$G16 became Active (the controller wrote its own fields)" || fail "$G16 did not become Active"
+expect_refused "revoking with a reason in the same write is refused" "$NEEDLE" status_patch A $G16 '{"status":{"phase":"Revoked","revokedBy":"admin-a","reason":"x"}}'
+expect_ok "(control) a plain revoke is allowed" status_patch A $G16 '{"status":{"phase":"Revoked","revokedBy":"admin-a"}}'
+
+step "13d. A scope that changes kind, or vanishes, while a grant is Active: the access still ends"
+ROOT apply -f - >/dev/null 2>&1 <<'Y'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: bg-role, namespace: default}
+rules: [{apiGroups: [""], resources: [pods], verbs: [get, list, watch]}]
+Y
+scopes_with() { # <mv scope as a flow map, or empty>
+  { echo "scopes:"; echo "  - {name: cluster-admin, clusterRole: cluster-admin, readsSecrets: true}"; echo "  - {name: view, clusterRole: krateo-break-glass-view}"
+    [ -z "$1" ] || echo "  - $1"; } > "$S/mv-scope.yaml"
+  install -f "$S/mv-scope.yaml" && k -n "$REL_NS" rollout status deploy/break-glass-controller --timeout=240s >/dev/null 2>&1; }
+active_grant() { # <name> <scope>
+  A create -f <(grant_yaml "$1" admin-a "$2" 10m) >/dev/null 2>&1 || { fail "could not file $1"; return 1; }
+  waitFor 30 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $1 -o jsonpath='{.status.phase}')\" = Requested ]"
+  B patch grants "$1" --subresource=status --type=merge -p "$(approve_patch admin-b)" >/dev/null 2>&1 || { fail "could not approve $1"; return 1; }
+  waitFor 60 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $1 -o jsonpath='{.status.phase}')\" = Active ]" && pass "$1 (scope $2) is Active" || { fail "$1 did not become Active"; return 1; }; }
+has_rb() { [ -n "$(k get rolebinding -A -l "breakglass.krateo.io/grant=$1" -o name 2>/dev/null)" ]; }
+ended() { # <grant> <reason word>
+  waitFor 40 bash -c "[ \"\$(kubectl --kubeconfig $KC --context $CTX get grants $1 -o jsonpath='{.status.phase}')\" = Expired ]" && pass "$1 ended at once (Expired)" || fail "$1 did not end: $(phase $1) $(logs)"
+  grep -q "$2" <<<"$(k get grants "$1" -o jsonpath='{.status.reason}' 2>/dev/null)" && pass "$1: the reason says $2" || fail "$1: reason is '$(k get grants "$1" -o jsonpath='{.status.reason}' 2>/dev/null)'"
+  { has_crb "$1" || has_rb "$1"; } && fail "$1 still has a binding" || pass "$1 has no binding of either kind"; }
+# 1. cluster -> namespace
+scopes_with '{name: mv, clusterRole: bg-narrow}' && pass "scope mv binds the ClusterRole bg-narrow" || fail "install with mv as a cluster scope"
+active_grant gx1 mv && has_crb gx1 && pass "gx1 holds a ClusterRoleBinding"
+scopes_with '{name: mv, role: {namespace: default, name: bg-role}}' && pass "scope mv now binds the Role default/bg-role" || fail "install with mv as a namespace scope"
+ended gx1 ScopeChanged
+# 2. namespace -> cluster
+active_grant gx2 mv && has_rb gx2 && pass "gx2 holds a RoleBinding"
+scopes_with '{name: mv, clusterRole: bg-narrow}' && pass "scope mv is a cluster scope again" || fail "install with mv as a cluster scope again"
+ended gx2 ScopeChanged
+# 3. removed (a cluster scope, then a namespace scope), with no cluster scope left in use by it
+active_grant gx3 mv && has_crb gx3 && pass "gx3 holds a ClusterRoleBinding"
+scopes_with '' && pass "scope mv is gone from the values" || fail "install without mv"
+ended gx3 ScopeRemoved
+scopes_with '{name: mv, role: {namespace: default, name: bg-role}}' || fail "install with mv as a namespace scope"
+active_grant gx4 mv && has_rb gx4 && pass "gx4 holds a RoleBinding"
+scopes_with '' && pass "scope mv is gone again" || fail "install without mv"
+ended gx4 ScopeRemoved
+
 echo; k get grants

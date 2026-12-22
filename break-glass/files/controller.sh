@@ -93,24 +93,41 @@ scope_check() {
   if [ "$rk" = ClusterRole ]; then role=$(kget clusterroles.rbac.authorization.k8s.io - "$rn" 2>"$err"); else role=$(kget roles.rbac.authorization.k8s.io "$ns" "$rn" 2>"$err"); fi
   # shellcheck disable=SC2181
   if [ $? -ne 0 ]; then
-    if grep -q NotFound "$err"; then SCOPE_KIND=missing; SCOPE_REASON="the role $rk $rn does not exist"
+    if grep -q NotFound "$err"; then SCOPE_KIND=missing; SCOPE_REASON="ScopeRoleMissing: the role $rk $rn does not exist"
     else SCOPE_KIND=error; SCOPE_REASON="cannot read the role $rk $rn: $(head -c 200 "$err" | tr '\n' ' ')"; fi
     rm -f "$err"; return 1
   fi
   rm -f "$err"
   risks=$(jq -c -f "$READS_SECRETS_JQ" <<<"$role" 2>/dev/null) || { SCOPE_KIND=error; SCOPE_REASON="cannot judge the role $rk $rn"; return 1; }
+  [ -n "$risks" ] && jq -e 'type == "array"' <<<"$risks" >/dev/null 2>&1 || { SCOPE_KIND=error; SCOPE_REASON="cannot judge the role $rk $rn: the predicate gave no list"; return 1; }
   [ "$risks" != "[]" ] || return 0
-  SCOPE_KIND=reaches; SCOPE_REASON="the role $rk $rn reaches Secrets, directly or indirectly: $(jq -r 'join("; ")' <<<"$risks") (set readsSecrets: true on the scope to accept it)"
+  SCOPE_KIND=reaches; SCOPE_REASON="ScopeReadsSecrets: the role $rk $rn reaches Secrets, directly or indirectly: $(jq -r 'join("; ")' <<<"$risks") (set readsSecrets: true on the scope to accept it)"
   return 1
 }
 
-# binding_role <scope json>: the roleRef name of this grant's live binding, empty when there is none (fails when the read fails).
-bound_role() { # bound_role <grant> <uid> <scope json>
-  local kind ns rk rn err live; read -r kind ns rk rn <<<"$(binding_target "$3")"
-  err=$(mktemp) || return 1
-  if live=$(kget "$kind" "$ns" "pam-$1-$2" 2>"$err"); then rm -f "$err"; jq -r '.roleRef.name // ""' <<<"$live"; return 0; fi
-  if grep -q NotFound "$err"; then rm -f "$err"; echo ""; return 0; fi
-  rm -f "$err"; return 1
+# list_all_bindings <label selector>: a JSON array {kind, ns, name, roleKind, roleName, uid, grant} of the matching bindings of BOTH kinds, in every namespace
+# (fails when either read fails). Used to tear a grant down and to see whether a binding is not what the scope declares NOW: the scope can change
+# from clusterRole to role, or vanish from the values, while a grant is Active, and the access must still end.
+list_all_bindings() {
+  local c r
+  c=$(kubectl get "$CRB" -l "$1" -o json 2>/dev/null) || return 1
+  r=$(kubectl get "$RB" -A -l "$1" -o json 2>/dev/null) || return 1
+  jq -nc --argjson c "$c" --argjson r "$r" --arg crb "$CRB" --arg rb "$RB" --arg u "$LBLUID" --arg l "$LBL" '
+    def f($k): {kind:$k, grant:(.metadata.labels[$l] // ""), ns:(.metadata.namespace // "-"), name:.metadata.name, roleKind:.roleRef.kind, roleName:.roleRef.name, uid:(.metadata.labels[$u] // "")};
+    [($c.items[]? | f($crb)), ($r.items[]? | f($rb))]'
+}
+
+# binding_changed <grant> <uid> <scope json>: prints what this grant's live binding (of this uid, either kind) is bound to when that is NOT what the
+# scope declares now; rc 0 = such a binding exists, 1 = none, 2 = the read failed.
+binding_changed() {
+  local all kind ns rk rn d
+  all=$(list_all_bindings "$LBL=$1") || return 2
+  read -r kind ns rk rn <<<"$(binding_target "$3")"
+  d=$(jq -r --arg u "$2" --arg k "$kind" --arg n "$ns" --arg rk "$rk" --arg rn "$rn" '
+    [.[] | select(.uid == $u) | select(.kind != $k or .ns != $n or .roleKind != $rk or .roleName != $rn)
+         | "\(.roleKind) \(.roleName)" + (if .ns == "-" then "" else " in \(.ns)" end)] | first // empty' <<<"$all")
+  [ -n "$d" ] || return 1
+  echo "$d"
 }
 
 # ensure_binding <grant> <uid> <scope json>: exactly the intended binding, named pam-<grant>-<uid>, its only subject the group
@@ -151,18 +168,16 @@ ensure_binding() {
   else log "ERROR creating $kind $name, rc=$crc: $(head -c 300 "$err" | tr '\n' ' ')"; rm -f "$err"; return 1; fi
 }
 
-# teardown <grant> <scope json or empty>: every binding labelled with this grant's NAME (whatever uid it was made for) and the Secret
-# pam-<grant>.
+# teardown <grant> [scope json, unused]: every binding labelled with this grant's NAME, of EITHER kind and in EVERY namespace (whatever uid it was
+# made for, whatever the scope declares now: a scope that changed kind or was removed must not leave an access with no end) and the Secret pam-<grant>.
 teardown() {
-  local g="$1" sc="$2" kind ns rk rn rc=0 out b names nb=0 secret=absent
-  if [ -n "$sc" ]; then
-    read -r kind ns rk rn <<<"$(binding_target "$sc")"
-    if names=$(list_bindings "$kind" "$ns" "$LBL=$g" 2>/dev/null); then
-      for b in $names; do
-        if out=$(kdel "$kind" "$ns" "$b"); then nb=$((nb+1)); [ -z "$out" ] || log "grant $g: $out"; else log "ERROR deleting $kind $b"; rc=1; fi
-      done
-    else log "ERROR listing $kind for grant $g"; rc=1; fi
-  else log "ERROR grant $g names a scope that is no longer declared: its binding cannot be located"; rc=1; fi
+  local g="$1" kind ns rc=0 out b all nb=0 secret=absent
+  if all=$(list_all_bindings "$LBL=$g"); then
+    while read -r kind ns b; do
+      [ -n "$b" ] || continue
+      if out=$(kdel "$kind" "$ns" "$b"); then nb=$((nb+1)); [ -z "$out" ] || log "grant $g: $out"; else log "ERROR deleting $kind $b"; rc=1; fi
+    done < <(jq -r '.[] | "\(.kind) \(.ns) \(.name)"' <<<"$all")
+  else log "ERROR listing the bindings of grant $g"; rc=1; fi
   out=$(kubectl -n "$CRED_NS" delete secrets "pam-$g" --ignore-not-found 2>&1) || { log "ERROR deleting Secret pam-$g: $(head -c 200 <<<"$out")"; rc=1; }
   case "$out" in *deleted*) log "grant $g: $out"; secret=deleted;; esac
   # never silent about what it did: logged when the outcome changes (a Revoked grant is swept every pass; the first pass that deletes something always logs)
@@ -171,20 +186,17 @@ teardown() {
   return $rc
 }
 
-# sweep_orphans <"name uid" lines of the live grants>: deletes every binding (in every place a scope can bind) that carries the grant
-# label but whose grant is gone or has another uid. This is the cleanup for a grant that is already deleted.
+# sweep_orphans <"name uid" lines of the live grants>: deletes every binding (of either kind, in every namespace) that carries the grant label but
+# whose grant is gone or has another uid. This is the cleanup for a grant that is already deleted.
 sweep_orphans() {
-  local live="$1" kind ns b items
-  while read -r kind ns; do
-    [ -n "$kind" ] || continue
-    if [ "$ns" = - ]; then items=$(kubectl get "$kind" -l "$LBL" -o json 2>/dev/null) || { log "ERROR listing $kind for the orphan sweep"; continue; }
-    else items=$(kubectl -n "$ns" get "$kind" -l "$LBL" -o json 2>/dev/null) || { log "ERROR listing $kind in $ns for the orphan sweep"; continue; }; fi
-    for b in $(jq -r --arg l "$LBL" --arg u "$LBLUID" --arg live "$live" '
-        ($live|split("\n")|map(select(length>0)|split(" ")|{key:.[0],value:.[1]})|from_entries) as $m
-        | .items[] | select($m[.metadata.labels[$l]] != (.metadata.labels[$u] // "-")) | .metadata.name' <<<"$items"); do
-      log "orphan $kind $b: its grant is gone or has another uid, deleting"; kdel "$kind" "$ns" "$b" >/dev/null
-    done
-  done < <(jq -r --arg crb "$CRB" --arg rb "$RB" '[.[]|if has("clusterRole") then "\($crb) -" else "\($rb) \(.role.namespace)" end]|unique[]' "$SCOPES_FILE")
+  local live="$1" all kind ns b
+  all=$(list_all_bindings "$LBL") || { log "ERROR listing the bindings for the orphan sweep"; return 0; }
+  while read -r kind ns b; do
+    [ -n "$b" ] || continue
+    log "orphan $kind $b: its grant is gone or has another uid, deleting"; kdel "$kind" "$ns" "$b" >/dev/null
+  done < <(jq -r --arg live "$live" '
+      ($live|split("\n")|map(select(length>0)|split(" ")|{key:.[0],value:.[1]})|from_entries) as $m
+      | .[] | select($m[.grant] != (.uid // "-")) | "\(.kind) \(.ns) \(.name)"' <<<"$all")
 }
 
 patch_status() { # patch_status <grant> <resourceVersion> <status json>: a failure is logged with the exit code and kubectl's stderr (bounded)
@@ -192,6 +204,15 @@ patch_status() { # patch_status <grant> <resourceVersion> <status json>: a failu
   kubectl patch "$G" "$1" --subresource=status --type=merge -p "$(jq -nc --arg rv "$2" --argjson s "$3" '{metadata:{resourceVersion:$rv},status:$s}')" >/dev/null 2>"$perr"; prc=$?
   [ $prc -eq 0 ] || log "ERROR grant $1: status patch $(jq -c . <<<"$3") failed, rc=$prc: $(head -c 300 "$perr" | tr '\n' ' ')"
   rm -f "$perr"; return $prc
+}
+
+# refresh_declared <grant> <rv> <scope json> <live grant>: keeps status.scopeReadsSecrets equal to the scope's declaration NOW while the grant is
+# Requested or Approved (the approver decides by it). rc 0 when it wrote.
+refresh_declared() {
+  local want; [ -n "$3" ] || return 1
+  want=$(scope_declares "$3")
+  [ "$(jq -c '.status.scopeReadsSecrets // false' <<<"$4")" != "$want" ] || return 1
+  patch_status "$1" "$2" "$(jq -nc --argjson rs "$want" '{scopeReadsSecrets:$rs}')" && log "grant $1: scopeReadsSecrets now $want (the scope's declaration changed)"
 }
 
 reconcile() {
@@ -210,6 +231,7 @@ reconcile() {
     "") patch_status "$g" "$rv" "$(jq -nc --argjson rs "$(scope_declares "$sc")" '{phase:"Requested",scopeReadsSecrets:$rs}')" && log "grant $g: Requested" ;;
     Approved)
       [ -n "$sc" ] || { log "ERROR grant $g: scope $scope is not declared"; return 0; }
+      if refresh_declared "$g" "$rv" "$sc" "$live"; then return 0; fi   # the status moved: the next pass activates, on a fresh resourceVersion
       dur=$(jq -r '.spec.duration // "1h"' <<<"$live"); d=$(secs "$dur") || { log "ERROR grant $g: bad duration $dur"; return 0; }
       # Active means usable: the binding first, the phase only once it exists. A failed create leaves the grant Approved (the next pass
       # retries); a failed status write leaves the binding, which the next pass finds and keeps (ensure_binding is idempotent), and the
@@ -235,27 +257,36 @@ reconcile() {
       else branch=bind
         decide "$g" "Active|$rawexp|$pexp|$branch" "phase=Active expiresAt='$rawexp' exp=$pexp now=$(now) branch=$branch scope=$scope"
         PH_ACTIVE=$((PH_ACTIVE+1))
-        if [ -z "$sc" ]; then log "ERROR grant $g: scope $scope is not declared, no binding can be made"; PH_ERR=$((PH_ERR+1))
+        if [ -z "$sc" ]; then
+          # The scope is gone from the values: the grant ends at once, whatever binding it holds (teardown finds bindings of either kind by label).
+          if teardown "$g" ""; then
+            patch_status "$g" "$rv" "$(jq -nc --arg r "ScopeRemoved: the scope $scope is no longer declared" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, the scope $scope is no longer declared"
+          else log "ERROR grant $g: scope $scope is not declared and the teardown failed, rc=$?, grant left Active"; PH_ERR=$((PH_ERR+1)); fi
         elif ! scope_check "$sc"; then
           # EVERY pass: a role can widen after the grant was made (an aggregated role gains a rule). Reaching Secrets undeclared, or a role that is gone,
           # ends the grant at once (bindings and credential removed, phase Expired, the reason in status.reason). An ERROR in the check makes no new
           # binding and leaves the existing one: a failed read is not a finding, and the grant ends by itself at expiresAt.
           if [ "$SCOPE_KIND" = error ]; then log "ERROR grant $g: $SCOPE_REASON; no binding made this pass"; PH_ERR=$((PH_ERR+1))
           elif teardown "$g" "$sc"; then
-            patch_status "$g" "$rv" "$(jq -nc --arg r "ScopeReadsSecrets: $SCOPE_REASON" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, bindings and Secret removed: $SCOPE_REASON"
+            patch_status "$g" "$rv" "$(jq -nc --arg r "$SCOPE_REASON" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, bindings and Secret removed: $SCOPE_REASON"
           else log "ERROR grant $g: teardown failed, rc=$?, grant left Active: $SCOPE_REASON"; PH_ERR=$((PH_ERR+1)); fi
-        elif { cur=$(bound_role "$g" "$uid" "$sc") || { log "ERROR grant $g: cannot read its binding"; PH_ERR=$((PH_ERR+1)); false; }; } && [ -n "$cur" ] && [ "$cur" != "$(jq -r '.clusterRole // .role.name' <<<"$sc")" ]; then
-          # The scope was re-declared with another role after this grant was bound: it is not moved to the new role, it ends (a new grant is filed).
-          if teardown "$g" "$sc"; then
-            patch_status "$g" "$rv" "$(jq -nc --arg r "ScopeChanged: the scope $scope now binds $(jq -r '.clusterRole // .role.name' <<<"$sc"), this grant was bound to $cur; file a new grant" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, the scope $scope changed its role ($cur -> $(jq -r '.clusterRole // .role.name' <<<"$sc"))"
-          else log "ERROR grant $g: teardown failed, rc=$?, grant left Active"; PH_ERR=$((PH_ERR+1)); fi
-        elif ensure_binding "$g" "$uid" "$sc"; then PH_BOUND=$((PH_BOUND+1))
-        else PH_ERR=$((PH_ERR+1)); fi
+        else
+          chg=$(binding_changed "$g" "$uid" "$sc"); crc=$?
+          if [ $crc -eq 2 ]; then log "ERROR grant $g: cannot read its bindings; no binding made this pass"; PH_ERR=$((PH_ERR+1))
+          elif [ $crc -eq 0 ]; then
+            # The scope was re-declared (another role, or the other kind of binding) after this grant was bound: it is not moved, it ends and every
+            # binding of the grant goes, of either kind; a new grant is filed.
+            if teardown "$g" "$sc"; then
+              patch_status "$g" "$rv" "$(jq -nc --arg r "ScopeChanged: the scope $scope now binds $(jq -r '.clusterRole // .role.name' <<<"$sc"), this grant was bound to $chg; file a new grant" '{phase:"Expired",reason:$r}')" && log "grant $g: ended at once, the scope $scope changed ($chg -> $(jq -r '.clusterRole // .role.name' <<<"$sc"))"
+            else log "ERROR grant $g: teardown failed, rc=$?, grant left Active"; PH_ERR=$((PH_ERR+1)); fi
+          elif ensure_binding "$g" "$uid" "$sc"; then PH_BOUND=$((PH_BOUND+1))
+          else PH_ERR=$((PH_ERR+1)); fi
+        fi
       fi ;;
     Revoked|Denied|Expired)
       decide "$g" "$phase|$rawexp|teardown" "phase=$phase expiresAt='$rawexp' now=$(now) branch=teardown (sweep every pass)"
       teardown "$g" "$sc" || log "ERROR grant $g: teardown rc=$?" ;;
-    Requested) ;;   # waiting for an approver
+    Requested) refresh_declared "$g" "$rv" "$sc" "$live" ;;   # waiting for an approver; what the approver sees is kept current
     *) log "ERROR grant $g: unknown phase '$phase', nothing done"; PH_ERR=$((PH_ERR+1)) ;;
   esac
 }

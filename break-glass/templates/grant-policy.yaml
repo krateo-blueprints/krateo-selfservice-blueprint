@@ -51,6 +51,11 @@ spec:
     - {name: n_{{ . }}, expression: {{ include "break-glass.newField" . | quote }}}
     - {name: o_{{ . }}, expression: {{ include "break-glass.oldField" . | quote }}}
 {{- end }}
+    # status.reason and status.scopeReadsSecrets are the controller's: the approver decides by "Reads Secrets", so nobody else may write it.
+    - {name: n_reason, expression: {{ include "break-glass.newField" "reason" | quote }}}
+    - {name: o_reason, expression: {{ include "break-glass.oldField" "reason" | quote }}}
+    - {name: n_srs, expression: 'object.?status.?scopeReadsSecrets.orValue(false)'}
+    - {name: o_srs, expression: 'variables.op == "UPDATE" ? oldObject.?status.?scopeReadsSecrets.orValue(false) : false'}
     - {name: isApprove, expression: 'variables.op == "UPDATE" && variables.raw1 == "Approved" && variables.raw0 != "Approved"'}
     - {name: isDeny, expression: 'variables.op == "UPDATE" && variables.raw1 == "Denied" && variables.raw0 != "Denied"'}
     - {name: isRevoke, expression: 'variables.op == "UPDATE" && variables.raw1 == "Revoked" && variables.raw0 != "Revoked"'}
@@ -138,6 +143,10 @@ spec:
     - expression: '!variables.noPhaseChange || variables.fieldsSame'
       message: "a status write that moves no phase changes no field"
       reason: Invalid
+    # --- the controller's own fields: whatever else a write does (approve, revoke, ...), nobody but the controller changes them
+    - expression: 'variables.isController || (variables.n_reason == variables.o_reason && variables.n_srs == variables.o_srs)'
+      message: "status.reason and status.scopeReadsSecrets are written by the break-glass controller only"
+      reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
