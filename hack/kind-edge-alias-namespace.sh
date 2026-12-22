@@ -138,7 +138,7 @@ PY
 K -n "$ns" exec -i probe -- kubectl --kubeconfig /kc/config --server "https://$name.$ns:443" apply -f - < "$work/pods.json" >/dev/null || die "the pods were not accepted by the child"
 hn() { echo "$1-x-$2-x-$name"; }
 for _ in $(seq 1 120); do
-  n="$(K -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.name}{"="}{.status.phase}{"\n"}{end}' | grep -E '^(real|stray|forged)-' | grep -c '=Running' || true)"
+  n="$(K -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.name}{"="}{.status.phase}{.status.containerStatuses[0].ready}{"\n"}{end}' | grep -E '^(real|stray|forged)-' | grep -c '=Runningtrue' || true)"
   [ "$n" = "$((svc_count * 2 + 1))" ] && break; sleep 3
 done
 [ "$n" = "$((svc_count * 2 + 1))" ] && ok "STEP 3: all $n host pods run" || die "only $n of $((svc_count * 2 + 1)) host pods run"
@@ -193,7 +193,12 @@ done
 a="$(tr ' ' '\n' <<<"$answers" | { grep -v '^$' || true; } | sort | uniq -c | tr '\n' ';')"
 j="$(awk -F'\t' '$1 ~ /-authn$/ {print NR}' "$work/plan.tsv")"
 nreal="$(tr ' ' '\n' <<<"$answers" | { grep -cx "real-$j" || true; })"
-if [ "$nreal" = 30 ]; then ok "7b: 30 requests to $auth:$aport were all answered by the real pod ($a)"; else bad "7b: answers of $auth: $a"; fi
+if [ "$nreal" = 30 ]; then ok "7b: 30 requests to $auth:$aport were all answered by the real pod ($a)"; else
+  bad "7b: answers of $auth: $a"
+  K -n "$ns" get pod "$(hn "real-$j" krateo-system)" -o wide 2>&1 | head -3
+  K -n "$ns" logs "$(hn "real-$j" krateo-system)" 2>&1 | tail -5
+  K -n "$ns" exec probe -- wget -qO- -T 3 "http://$(K -n "$ns" get pod "$(hn "real-$j" krateo-system)" -o jsonpath='{.status.podIP}'):8080/" 2>&1 | head -3
+fi
 
 planned=$((10 + 2 * svc_count))
 [ "$passes" = "$planned" ] || { echo "FAIL: $passes assertions passed, $planned were planned"; fail=1; }
