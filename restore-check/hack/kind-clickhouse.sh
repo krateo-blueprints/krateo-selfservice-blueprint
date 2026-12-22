@@ -469,6 +469,45 @@ echo "      | versions of $obj: $(head -c 500 <<<"$vlist" | tr '\n' ' ')"
 vid=$(jq -r 'select(.isDeleteMarker == true) | .versionId' <<<"$vlist" 2>/dev/null | head -1)
 [ -n "$vid" ] && mcr rm --version-id "$vid" "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "the delete marker is removed again" || { fail "could not remove the delete marker of $obj (version id '${vid:-none}')"; exit 1; }
 
+step "3g. a flipped byte in a stored data part: the RESTORE succeeds, CHECK TABLE must fail the run"
+# One byte (the 21st) of one data object in the backup is replaced by its complement, with the root key (a new object version; the set's
+# own key is read-only). XOR 255 is its own inverse, so the same call puts the original back. Written through a second object first, because
+# one statement that reads and writes the same object cannot be trusted. Run once per set: audit, then billing, then neither.
+flip_obj() { # <object path under the bucket prefix>: flips the 21st byte, in place; prints before and after (hex) on one line
+  local o=$1 b a
+  b=$(printf "SELECT hex(substring(c, 21, 1)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String');\n" "$U/$o" | chq) || return 1
+  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT concat(substring(c, 1, 20), char(bitXor(reinterpretAsUInt8(substring(c, 21, 1)), 255)), substring(c, 22)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') WHERE length(c) > 24 SETTINGS s3_truncate_on_insert = 1;\n" "$U/flip-tmp/x" "$U/$o" | chq >/dev/null || return 1
+  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT c FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') SETTINGS s3_truncate_on_insert = 1;\n" "$U/$o" "$U/flip-tmp/x" | chq >/dev/null || return 1
+  a=$(printf "SELECT hex(substring(c, 21, 1)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String');\n" "$U/$o" | chq) || return 1
+  echo "$b $a"
+}
+pick_obj() { # <set>: a data object of the set's full backup
+  local objs o
+  objs=$(list_objects "a/bkt/pre/$1/c1/c1/") || return 1
+  o=$(grep '^data/' <<<"$objs" | grep 'data\.bin$' | head -1); [ -n "$o" ] || o=$(grep '^data/' <<<"$objs" | head -1)
+  [ -n "$o" ] && echo "$1/c1/c1/$o"
+}
+AOBJ=$(pick_obj audit) || { fail "no data object under the audit full backup"; exit 1; }
+BOBJ=$(pick_obj billing) || { fail "no data object under the billing full backup"; exit 1; }
+for target in audit billing; do
+  [ "$target" = audit ] && obj=$AOBJ || obj=$BOBJ
+  ba=$(flip_obj "$obj") || { fail "could not flip a byte of $obj"; exit 1; }
+  [ "${ba% *}" != "${ba#* }" ] && pass "$target: one byte of $obj is flipped (${ba% *} -> ${ba#* })" || { fail "$target: the byte of $obj did not change ($ba)"; exit 1; }
+  run_check
+  check "$target: RESTORE succeeded but the run is red, data_corrupt" "$(line $target '.result + "/" + .reason')" "failed/data_corrupt"
+  other=audit; [ "$target" = audit ] && other=billing
+  [ "$other" = audit ] && oobj=$AOBJ || oobj=$BOBJ
+  check "$other: the unflipped set of the same run is green" "$(line $other '.result')" ok
+  grep -q "does not pass CHECK TABLE" "$S/run.log" && pass "and the log names the table" || fail "$target: no table named in the log"
+  nopods "data_corrupt ($target)"
+  back=$(flip_obj "$obj") || { fail "could not put the byte of $obj back"; exit 1; }
+  [ "${back% *}" = "${ba#* }" ] && [ "${back#* }" = "${ba% *}" ] && pass "$target: the byte is put back" || fail "$target: the byte was not put back ($back)"
+done
+run_check
+check "audit: with both bytes back, the run is green again" "$(line audit '.result')" ok
+check "billing: with both bytes back, the run is green again" "$(line billing '.result')" ok
+grep -E 'check_table tables=' "$S/run.log" | sed 's/^/      | /'
+
 step "3e. the daily light check, then every backup of audit hidden from the key"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
 run_check restore-check-probe
@@ -540,45 +579,6 @@ grep -qF "krateo.audit.status" "$S/run.log" && fail "the verifier's JSON line is
 nopods "chain_broken (middle seal)"
 mcr rm a/bkt/pre/audit/c6/c6/metadata.json >/dev/null && pass "c6's metadata.json is hidden again" || fail "hide c6"
 
-step "3g. a flipped byte in a stored data part: the RESTORE succeeds, CHECK TABLE must fail the run"
-# One byte (the 21st) of one data object in the backup is replaced by its complement, with the root key (a new object version; the set's
-# own key is read-only). XOR 255 is its own inverse, so the same call puts the original back. Written through a second object first, because
-# one statement that reads and writes the same object cannot be trusted. Run once per set: audit, then billing, then neither.
-flip_obj() { # <object path under the bucket prefix>: flips the 21st byte, in place; prints before and after (hex) on one line
-  local o=$1 b a
-  b=$(printf "SELECT hex(substring(c, 21, 1)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String');\n" "$U/$o" | chq) || return 1
-  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT concat(substring(c, 1, 20), char(bitXor(reinterpretAsUInt8(substring(c, 21, 1)), 255)), substring(c, 22)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') WHERE length(c) > 24 SETTINGS s3_truncate_on_insert = 1;\n" "$U/flip-tmp/x" "$U/$o" | chq >/dev/null || return 1
-  printf "INSERT INTO FUNCTION s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB') SELECT c FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String') SETTINGS s3_truncate_on_insert = 1;\n" "$U/$o" "$U/flip-tmp/x" | chq >/dev/null || return 1
-  a=$(printf "SELECT hex(substring(c, 21, 1)) FROM s3('%s', '@@AK@@', '@@SK@@', 'RawBLOB', 'c String');\n" "$U/$o" | chq) || return 1
-  echo "$b $a"
-}
-pick_obj() { # <set>: a data object of the set's full backup
-  local objs o
-  objs=$(list_objects "a/bkt/pre/$1/c1/c1/") || return 1
-  o=$(grep '^data/' <<<"$objs" | grep 'data\.bin$' | head -1); [ -n "$o" ] || o=$(grep '^data/' <<<"$objs" | head -1)
-  [ -n "$o" ] && echo "$1/c1/c1/$o"
-}
-AOBJ=$(pick_obj audit) || { fail "no data object under the audit full backup"; exit 1; }
-BOBJ=$(pick_obj billing) || { fail "no data object under the billing full backup"; exit 1; }
-for target in audit billing; do
-  [ "$target" = audit ] && obj=$AOBJ || obj=$BOBJ
-  ba=$(flip_obj "$obj") || { fail "could not flip a byte of $obj"; exit 1; }
-  [ "${ba% *}" != "${ba#* }" ] && pass "$target: one byte of $obj is flipped (${ba% *} -> ${ba#* })" || { fail "$target: the byte of $obj did not change ($ba)"; exit 1; }
-  run_check
-  check "$target: RESTORE succeeded but the run is red, data_corrupt" "$(line $target '.result + "/" + .reason')" "failed/data_corrupt"
-  other=audit; [ "$target" = audit ] && other=billing
-  [ "$other" = audit ] && oobj=$AOBJ || oobj=$BOBJ
-  check "$other: the unflipped set of the same run is green" "$(line $other '.result')" ok
-  grep -q "does not pass CHECK TABLE" "$S/run.log" && pass "and the log names the table" || fail "$target: no table named in the log"
-  nopods "data_corrupt ($target)"
-  back=$(flip_obj "$obj") || { fail "could not put the byte of $obj back"; exit 1; }
-  [ "${back% *}" = "${ba#* }" ] && [ "${back#* }" = "${ba% *}" ] && pass "$target: the byte is put back" || fail "$target: the byte was not put back ($back)"
-done
-run_check
-check "audit: with both bytes back, the run is green again" "$(line audit '.result')" ok
-check "billing: with both bytes back, the run is green again" "$(line billing '.result')" ok
-grep -E 'check_table tables=' "$S/run.log" | sed 's/^/      | /'
-
 step "3h. time and memory of CHECK TABLE on a larger table (the source ClickHouse, same image)"
 # 30 million rows of an audit-shaped table (a time, an id, two strings and a value), merged to a few parts, checked once; the figures come from the
 # server's own query log, and are printed, not asserted (except that the check passes).
@@ -587,9 +587,11 @@ echo "INSERT INTO default.size_probe SELECT now() - number, cityHash64(number), 
   && pass "30 million rows inserted" || fail "insert of the size probe"
 echo "SYSTEM START MERGES default.size_probe; OPTIMIZE TABLE default.size_probe FINAL" | chq >/dev/null 2>&1
 echo "SELECT formatReadableSize(sum(bytes_on_disk)), formatReadableSize(sum(data_uncompressed_bytes)), count() FROM system.parts WHERE table = 'size_probe' AND active" | chq | sed 's/^/      | on disk, uncompressed, parts: /'
+sleep 3; rss0=$(echo "SELECT formatReadableSize(value) FROM system.asynchronous_metrics WHERE metric = 'MemoryResident'" | chq)
 t0=$(date +%s); r=$(echo "CHECK TABLE default.size_probe SETTINGS check_query_single_value_result = 1" | chq); t1=$(date +%s)
 check "the larger table passes CHECK TABLE" "$r" 1
-echo "      | CHECK TABLE of the larger table: $((t1 - t0)) s wall clock"
+sleep 3; rss1=$(echo "SELECT formatReadableSize(value) FROM system.asynchronous_metrics WHERE metric = 'MemoryResident'" | chq)
+echo "      | CHECK TABLE of the larger table: $((t1 - t0)) s wall clock, server resident memory before $rss0, after $rss1 (the data was just written: files are warm in the page cache)"
 echo "SYSTEM FLUSH LOGS; SELECT query_duration_ms, formatReadableSize(memory_usage), formatReadableSize(read_bytes) FROM system.query_log WHERE type = 'QueryFinish' AND query LIKE 'CHECK TABLE default.size_probe%' ORDER BY event_time DESC LIMIT 1" | chq | sed 's/^/      | query_log (ms, peak memory, read): /'
 echo "DROP TABLE default.size_probe SYNC" | chq >/dev/null
 
