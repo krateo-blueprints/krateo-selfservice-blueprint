@@ -17,6 +17,7 @@
 #      created by another identity
 #   D  updates and deletion: Services that existed before the policies keep working; only a new violation is refused
 #   E  what the person in the child sees after a refusal: the child's own create or patch fails with the policy message (CHILD VIEW lines)
+#   E3 the way out: taking the change back in the child brings the Service into sync again
 #   F  without ingress-domain (absent key, empty value, missing ConfigMap) a LoadBalancer is admitted through the real syncer, and
 #      externalIPs is still refused; with the key back, the refusal is back
 #   G  NodePort through the real syncer (recorded as INFO: no rule covers it)
@@ -243,6 +244,15 @@ echo "CHILD VIEW: kubectl patch svc cip (ClusterIP to LoadBalancer), in the chil
 watch_absent 40 cip_lb_on_host && ok "E13: over 40 s the host copy of cip never became a LoadBalancer (host type $(host_field cip '{.spec.type}'), the child shows $(C -n default get svc cip -o jsonpath='{.spec.type}' 2>&1))" || bad "E13: the host copy of cip became a LoadBalancer"
 echo "CHILD VIEW: cip, events:"; C -n default describe svc cip 2>&1 | sed -n '/^Events/,$p' | sed 's/^/CHILD VIEW:   /'
 echo "CHILD VIEW: cip, the syncer's log lines:"; logs_about cip
+
+echo "STEP E3: the way out: take the change back"
+C -n default patch svc ei --type merge -p '{"spec":{"externalIPs":null}}' >/dev/null 2>&1 || bad "E14: could not remove externalIPs from ei in the child"
+for _ in $(seq 1 30); do [ "$(host_field ei '{.spec.ports[0].port}')" = "82" ] && break; sleep 2; done
+[ "$(host_field ei '{.spec.ports[0].port}')" = "82" ] && ok "E14: after externalIPs is removed in the child, the port change reaches the host (port 82)" || bad "E14: ei is still stuck after externalIPs was removed (host port $(host_field ei '{.spec.ports[0].port}'))"
+C -n default patch svc cip --type merge -p '{"spec":{"type":"ClusterIP"}}' >/dev/null 2>&1 || bad "E15: could not put cip back to ClusterIP in the child"
+C -n default patch svc cip --type json -p '[{"op":"replace","path":"/spec/ports/0/port","value":83}]' >/dev/null 2>&1 || true
+for _ in $(seq 1 30); do [ "$(host_field cip '{.spec.ports[0].port}')" = "83" ] && break; sleep 2; done
+[ "$(host_field cip '{.spec.ports[0].port}')" = "83" ] && ok "E15: after cip is back to ClusterIP in the child, a port change reaches the host (port 83)" || bad "E15: cip is still stuck after it went back to ClusterIP (host port $(host_field cip '{.spec.ports[0].port}'), type $(host_field cip '{.spec.type}'))"
 
 echo "STEP F: no edge"
 dom="$(K -n krateo-system get cm selfservice-platform -o jsonpath='{.data.ingress-domain}')"

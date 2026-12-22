@@ -235,6 +235,7 @@ child's own object keeps showing what the tenant asked for; the refusal is visib
 the syncer's log, not in the Service's status. That one Service stays stuck at its last accepted state,
 including harmless changes (a port change did not reach the host). Other Services are not affected: a
 Service created, and a change made to another Service, after the refused update still reached the host.
+Taking the change back brings the Service into sync again: removing externalIPs in the child, or putting the Service back to ClusterIP, lets the pending changes reach the host (proved, steps E14 and E15 of the script).
 A Service that is already a LoadBalancer or already has externalIPs is not touched.
 
 **NodePort.** Not covered: a child's `NodePort` Service reaches the host with a node port. Where the
