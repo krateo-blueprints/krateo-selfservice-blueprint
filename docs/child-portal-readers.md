@@ -50,9 +50,28 @@ platform's `allowedGroups`.
 
 ## What a reader sees
 
-The pages whose data the role reaches show it; the others render and refuse the part they cannot read. Which is which, as measured in
-a real child: see the measurement section below once it has been filled in. The compositions page lists no composition: compositions
-are not readable (above).
+Measured on a kind cluster with the child installer at the pin this chart uses (0.3.937), the installer values and the `child-parent-sso`
+release both rendered by this chart from a platform ConfigMap that lists the reader, and a basic-auth account in the reader group (authn
+puts the same group string in the token and the certificate as a parent sign-in does). Every page was walked through snowplow as the
+reader and as an admin, widget by widget, and the RESTActions behind them were called as both and compared.
+
+- **The sidebar** shows exactly eight entries: Dashboard, Compositions, Blueprints, Marketplace, Observability, Incidents, Alerts,
+  Audit. An admin sees fifteen.
+- **The same widgets, the same data as an admin:** marketplace, blueprints (the catalog), incidents, alerts, audit page structure, the
+  observability components, resource usage and service-level views, and the detail pages of those. The only widgets the reader is refused
+  are the write actions (delete, edit, pause, restart, scale, create, the layout save), which render disabled or absent.
+- **Less data than an admin, by design:** everything built from the compositions themselves, as they are not readable:
+  the compositions list and its counts, the dashboard tiles that summarise compositions, the observability reconciliation view, and the
+  "create from blueprint" lists (they need the right to create). The audit records are what the reader's own scope reaches.
+- **Refused (403 at the page):** settings, reviews, builders, agents, clusters, resources, search, blueprint onboarding, the
+  service desk. They are not in the sidebar either.
+- **Access reviews** (SubjectAccessReview as the reader, 720 checks: ten writing verbs, `*`, `impersonate`, `bind`, `escalate`, `approve`
+  and `sign`, over 36 resources, at cluster scope and in `krateo-system`): none allowed. Secrets: get, list and watch denied cluster-wide and
+  in `krateo-system`. Pod exec, logs and port-forward denied. The reads allowed at cluster scope are exactly the role's list, every one
+  of them granted by `parent-sso-readers` and nothing else; the reader's own certificate gives the same answers.
+
+Making the compositions readable is a separate decision: their kinds are created per blueprint, so a fixed list cannot name them,
+and a composition's spec holds what the tenant typed.
 
 ## Upgrading a tenant
 
