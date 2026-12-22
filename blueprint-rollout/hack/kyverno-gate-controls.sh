@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Controls for the gate rules (30 to 38) of the record guard (tests/kyverno/cases.json, the cases named g1-*): each mutant of the RENDERED
+# record guard is one deliberate defect and the g1 cases must fail on it. Needs the kyverno CLI on PATH. Mutations are literal replacements
+# (hack/mutate.py); one that matches nothing is a failure.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+cp -R "$here" "$work/chart"
+sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
+helm template blueprint-rollout "$work/chart" --show-only templates/policy.yaml > "$work/policy-native.yaml"
+old='      expression: "oldObject"'
+rns="$(helm show values "$work/chart" | sed -n 's/^recordNamespace: //p')"
+rnew="      expression: 'dyn(resource.Get(\"v1\", \"configmaps\", \"${rns}\", \"previous-record\"))'"
+inject() { # <in> <out>: the record guard reads its old state from a mocked ConfigMap (see hack/kyverno-test.sh)
+  [ "$(grep -cxF "$old" "$1")" = 1 ] || { echo "FAIL: the record policy must have exactly one 'previous' expression"; exit 1; }
+  while IFS= read -r line; do
+    if [ "$line" = "$old" ]; then printf '%s\n' "$rnew"; else printf '%s\n' "$line"; fi
+  done < "$1" > "$2"
+}
+helm template blueprint-rollout "$work/chart" --set 'reservedNames={openstack,snowplow}' --show-only templates/record-policy.yaml > "$work/record-native.yaml"
+inject "$work/record-native.yaml" "$work/record-previous.yaml"
+python3 - "$here/tests/kyverno/cases.json" "$work/g1-cases.json" <<'PY'
+import json, sys
+spec = json.load(open(sys.argv[1]))
+spec["cases"] = [c for c in spec["cases"] if c["name"].startswith("g1-")]
+assert len(spec["cases"]) > 50, len(spec["cases"])
+json.dump(spec, open(sys.argv[2], "w"))
+PY
+run() { # <native> <previous> <dir>
+  mkdir -p "$3/cases"
+  python3 "$here/hack/kyverno_cases.py" "$work/g1-cases.json" "$work/policy-native.yaml" "$work/policy-native.yaml" "$3/cases" "$1" "$2" > "$3/out.txt" 2>&1
+}
+run "$work/record-native.yaml" "$work/record-previous.yaml" "$work" || { echo "FAIL: the g1 cases do not pass on the unmutated policy"; cat "$work/out.txt"; exit 1; }
+n=0; bad=0
+mutant() { # <name> <old> <new>
+  local name="$1" d="$work/m$n"; n=$((n+1)); mkdir -p "$d"
+  if ! python3 "$here/hack/mutate.py" "$work/record-native.yaml" "$d/native.yaml" "$2" "$3"; then echo "FAIL  $name: the mutation does not apply"; bad=$((bad+1)); return; fi
+  inject "$d/native.yaml" "$d/previous.yaml"
+  if run "$d/native.yaml" "$d/previous.yaml" "$d"; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1)); else echo "ok    $name: killed"; fi
+}
+mutant "the gate shape is never refused"            '+ (!variables.gateOk' '+ (false && !variables.gateOk'
+mutant "a label may hold a semicolon"               '[^\";\\\\\\x00-\\x1f]+' '[^\"\\\\\\x00-\\x1f]+'
+mutant "a label may be longer than 160"            'size(e.label) <= 160' 'size(e.label) <= 1600'
+mutant "capabilities may repeat"                    'variables.gateLists[0][i - 1].capability < e.capability' 'variables.gateLists[0][i - 1].capability <= e.capability'
+mutant "the groups shape is never refused"          '+ (!variables.groupsOk' '+ (false && !variables.groupsOk'
+mutant "a forbidden group is never refused"         '+ (variables.gateForbidden' '+ (false && variables.gateForbidden'
+mutant "the core group is allowed"                  'o.group == "" || ' ''
+mutant "rbac is allowed"                            'o.group in ["rbac.authorization.k8s.io", ' 'o.group in ['
+mutant "a star in a resource is allowed"           '|| o.resource.contains("*")' ''
+mutant "a read verb is allowed"                     '["create", "update", "patch", "delete", "deletecollection", "connect"]' '["create", "update", "patch", "delete", "deletecollection", "connect", "get"]'
+mutant "an operation need not be covered"           '+ (variables.gateUncovered' '+ (false && variables.gateUncovered'
+mutant "a verb the capability lacks is covered"     'c.verbs.exists(w, w == "*" || w == v)' 'true'
+mutant "another resource is covered"                'r == "*" || r == o.resource ||' 'true ||'
+mutant "another group is covered"                   'c.groups.exists(g, g == "*" || g == o.group)' 'true'
+mutant "operations may repeat or be unsorted"       'e.operations[j - 1].group + "/" + e.operations[j - 1].resource < o.group + "/" + o.resource' 'true'
+mutant "verbs may repeat or be unsorted"            'k == 0 || o.verbs[k - 1] < v' 'true'
+mutant "a gate may have no covers"                  '\"covers\":\\[' '\"cover\":\\['
+mutant "a level outside the map is allowed"         '!(e.acr in variables.levelKeys)' 'false'
+mutant "a group outside the chart's is allowed"     '!(o.group in variables.groupLists[i])' 'false'
+mutant "the approved shape is never refused"        '+ (!variables.appGateOk || !variables.appGroupsOk' '+ (false && !variables.appGateOk'
+mutant "approved.gate may change alone"             'variables.appGateChanged && !variables.appChanged' 'false'
+mutant "the approval need not carry the gate"       'variables.new["approved.gate"] == variables.new["chart.gate"] && variables.new["approved.groups"] == variables.new["chart.groups"]' 'true'
+mutant "a gate change is not a new submission"      '|| variables.gateChanged' '|| false'
+echo "$n mutants, $bad survived"
+[ "$bad" = 0 ]

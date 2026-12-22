@@ -92,3 +92,17 @@ tests:
     asserts:
       - failedTemplate: {}
 
+
+  - it: rejects a level without a group
+    set:
+      gatedActions:
+        levels:
+          "urn:krateo:loa:2": {acr: gold}
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown field under gatedActions
+    set:
+      gatedActions.mode: Audit
+    asserts:
+      - failedTemplate: {}
