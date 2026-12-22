@@ -25,18 +25,20 @@ For a listed tenant:
 
 ## Network rules (tenantIsolation, `networkpolicy.yaml`)
 
-The feature adds no rule and no policy (`openstack_sso_network_test.yaml`). It relies on three that exist:
+The feature adds no rule and no policy: a tenant with an edge has the same two policies (`tenant-isolation`, `<cluster>-edge-ingress`) with
+or without it (`openstack_sso_network_test.yaml`). It relies on these:
 
 | flow | rule |
 |---|---|
-| Keycloak (a parent pod) calls Horizon's back-channel logout URL, by its public name, through the tenant's edge on 443 | ingress: the tenant's own pods (the edge proxy runs in the tenant's namespace, as do Keystone and Horizon), the allowed platform namespaces (`krateo-system`), and every non-pod source (balancer, node) |
-| Keystone and Horizon call Keycloak by its public name on 443 (discovery, token, key set) | egress: the internet, TCP 443 only, minus the pod, service and node ranges |
-| the same, where the balancer's address is short-circuited to the gateway pods (the call then looks like pod to pod) | egress: the parent gateway pods (`tenantIsolation.parentGateway`: namespace and gateway names), every port, selected for EVERY pod of the tenant. The portal's sign-in uses the same rule |
+| Keycloak (a parent pod) calls Horizon's back-channel logout URL by its public name, through the tenant's edge on 443 | `<cluster>-edge-ingress`: TCP 443 from anywhere, to the edge gateway's pods only (label `gateway-name`, and `vcluster.loft.sh/managed-by` absent). From the gateway the proxy reaches Horizon (and Keystone) as pods of the same namespace, admitted by the first ingress rule of `tenant-isolation` (the tenant's own pods) |
+| Keystone and Horizon call Keycloak by its public name on 443 (discovery, token, key set) | `tenant-isolation` egress: the internet, TCP 443 only, minus the pod, service and node ranges |
+| the same, where the balancer's address is short-circuited to the gateway pods (the call then looks like pod to pod) | `tenant-isolation` egress: the parent gateway pods (`tenantIsolation.parentGateway`: namespace and gateway names), every port, selected for EVERY pod of the tenant. The portal's sign-in uses the same rule |
 
-Limits of that reading, for the first real tenant: the egress rule covers the platform's Keycloak only if its route hangs off one of the
-listed gateways (`krateo-gateway`, `krateo-agent-gateway`, `krateo-agent-gateway-platform`); the ingress for Keycloak's call covers it
-if Keycloak runs in an allowed namespace or the call reaches the edge from a non-pod source; Keycloak in another namespace on a cluster
-that does not rewrite the source needs that namespace in `allowedNamespaces`.
+The API server rule is not needed: Keystone and Horizon are synced pods, and where the API server is allowed only by port, that is for
+platform pods. Keycloak's call needs nothing from the network of the platform's namespace for the inbound side, because it ends at the edge.
+
+Limit of that reading, for the first real tenant: the egress rule for the parent gateway pods covers Keycloak only if its route hangs
+off one of the listed gateways (`krateo-gateway`, `krateo-agent-gateway`, `krateo-agent-gateway-platform`).
 
 ## To check on the first real tenant
 
