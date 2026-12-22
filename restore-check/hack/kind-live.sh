@@ -477,6 +477,25 @@ run_job rcF restore-check 360
 check "with the byte back the run is green again (nothing of the damaged copy is left over)" "$(jq1 "$S/rcF.log" '[.result,.reason]')" '["ok","none"]'
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=src --set sets.keycloak.source.clusterName=src --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade back to the first source"; exit 1; }
 
+step "3l. what a Cluster made like the production one reports: PostgreSQL 18.6, bootstrap.initdb WITHOUT dataChecksums"
+# Measured, not asserted: PostgreSQL 18's own initdb turns data checksums on by default; whether CloudNativePG passes that on, or switches
+# it off when the field is missing, decides whether damage in a database made this way is found. The value is printed and recorded.
+k apply -f - >/dev/null <<EOF
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: src3, namespace: src}
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie
+  storage: {size: 1Gi}
+  bootstrap:
+    initdb: {database: app, owner: app, secret: {name: app-creds}}
+EOF
+waitFor 180 ready src cluster/src3 && D18=$(psqlx src src3-1 postgres "show data_checksums; select version()" | tr '\n' ' ') || { fail "the 18.6 Cluster did not become Ready"; k -n src get cluster src3 -o yaml | tail -20; exit 1; }
+pass "a PostgreSQL 18.6 Cluster made WITHOUT initdb.dataChecksums reports: $D18"
+echo "MEASURED data_checksums on PostgreSQL 18.6 without the field: ${D18%% *}"
+k -n src delete cluster src3 --wait=false >/dev/null 2>&1
+
 step "4. planted control: a wrong serverName has no backup to restore from: failed before anything is created, no ok line, nothing left"
 h upgrade restore-check "$S/chart" -n restore-check-system --reuse-values --set sets.keycloak.serverName=no-such-server --set sets.keycloak.readyTimeoutSeconds=150 --wait --timeout 3m > "$S/rc.log" 2>&1 || { tail -5 "$S/rc.log"; fail "helm upgrade (wrong serverName)"; }
 run_job rc2 restore-check 240

@@ -88,11 +88,11 @@ case "$cmd" in
         if [ -n "${AM_FAIL:-}" ]; then echo 'heap table keycloak.public.user_entity'; echo 'SECRETROWTEXT-never-printed' >/dev/null; exit 2; fi
         exit 0 ;;
       *'-t "$2"'*)
-        [ -z "${DUMP_TABLE_FAIL:-}" ] || [[ "$all" != *"${DUMP_TABLE_FAIL}"* ]] || exit 1
+        [ -z "${DUMP_TABLE_FAIL:-}" ] || [[ "$all" != *"${DUMP_TABLE_FAIL}"* ]] || { echo "COPY user_entity: SENTINELROWVALUE-3f9" ; echo "ERROR: invalid input SENTINELROWVALUE-3f9" >&2; exit 1; }
         exit 0 ;;
       *"pg_dump"*)
         [ -z "${DUMP_HANG:-}" ] || exit 124; [ -z "${NO_DUMP:-}" ] || exit 127
-        [ -z "${DUMP_FAIL:-}" ] || exit 1
+        [ -z "${DUMP_FAIL:-}" ] || { echo "COPY user_entity: SENTINELROWVALUE-3f9"; echo "ERROR: invalid page SENTINELROWVALUE-3f9" >&2; exit 1; }
         exit 0 ;;
       *"show data_checksums"*) echo "${CHECKSUMS:-on}"; exit 0 ;;
       *"select datname from pg_database"*) printf '%s\n' "${DBS:-keycloak}"; exit 0 ;;
@@ -327,6 +327,7 @@ check "an unreadable data_checksums is verify_failed" "$(J .reason)" '"verify_fa
 run run REPLAY="$GOOD_REPLAY" DUMP_FAIL=1 DUMP_TABLE_FAIL=user_entity
 check "CONTROL: a complete read that fails is data_corrupt" "$(J '.result + "/" + .reason')" '"failed/data_corrupt"'
 contains "and stderr names the database and the table" "$(cat "$work/stderr")" "database keycloak fails at table public.user_entity"
+lacks "a value that pg_dump printed (stdout and stderr) is in no output of the run" "$(cat "$work/stderr")$(cat "$work/out")$(cat "$work/calls")" "SENTINELROWVALUE"
 run run REPLAY="$GOOD_REPLAY" DBS="$(printf 'keycloak\nother')" DUMP_FAIL=1
 check "a failing read in any database counts" "$(J .reason)" '"data_corrupt"'
 run run REPLAY="$GOOD_REPLAY" AM_FAIL=1

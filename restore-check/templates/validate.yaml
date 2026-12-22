@@ -50,4 +50,16 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-     if not (and $x.accessKeyId.remoteRef.key $x.secretAccessKey.remoteRef.key) -}}{{ fail (printf "sets.%s.credentials.externalSecret.accessKeyId.remoteRef.key and secretAccessKey.remoteRef.key are required when the ExternalSecret is enabled" $n) }}{{- end -}}
 {{-   end -}}
 {{- end -}}
+{{- /* The time the switched-on sets can take, one after the other, against the job's own deadline. Per set: the waits its script allows
+   (keycloak: ready + the integrity budget; a ClickHouse set: ready + read + restore twice, because the restore and the CHECK TABLE budget
+   are both restoreTimeoutSeconds) plus 600 s for everything else it does. */ -}}
+{{- $need := 0 -}}
+{{- if .Values.sets.keycloak.enabled -}}{{ $need = add $need .Values.sets.keycloak.readyTimeoutSeconds .Values.sets.keycloak.integrityTimeoutSeconds 600 }}{{- end -}}
+{{- range $n := (include "restore-check.chsets" . | fromJsonArray) -}}
+{{-   $v := index $.Values.sets $n -}}
+{{-   $need = add $need $v.readyTimeoutSeconds $v.readTimeoutSeconds (mul $v.restoreTimeoutSeconds 2) 600 -}}
+{{- end -}}
+{{- if gt (int $need) (int .Values.activeDeadlineSeconds) -}}
+{{-   fail (printf "the switched-on sets can take %d s one after the other (their ready, read, restore and integrity time limits, plus 600 s each) but activeDeadlineSeconds is %d: raise activeDeadlineSeconds to at least %d, or lower the time limits of the sets" (int $need) (int .Values.activeDeadlineSeconds) (int $need)) -}}
+{{- end -}}
 {{- end -}}

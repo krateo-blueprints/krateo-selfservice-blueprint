@@ -31,8 +31,11 @@ scratchNamespace: restore-check-scratch
 # When the test runs: weekly, off-peak, UTC. One run at a time (concurrencyPolicy Forbid).
 schedule: "20 3 * * 0"
 startingDeadlineSeconds: 3600
-# The whole run, all sets: a pod still running after this is killed (the sweeper then removes what it left).
-activeDeadlineSeconds: 10800
+# The whole run, all sets one after the other: a pod still running after this is killed (the sweeper then removes what it left).
+# The chart refuses to render when the switched-on sets' own time limits (ready, read, restore, integrity, each plus 600 s) add up to more
+# than this. With the defaults: keycloak 5100 s, audit 2820 s, billing 2820 s = 10740 s; 14400 leaves an hour for a slow store, and a
+# fourth set means adding its limits here.
+activeDeadlineSeconds: 14400
 
 # Scratch objects (they carry the label restore-check.krateo.io/run) older than this are deleted by the sweeper, whatever happened to
 # the run that made them: a killed pod, a lost node. Longer than a run, so a run in progress is never swept.
