@@ -366,13 +366,20 @@ echo "DROP TABLE exampledb.planted; DROP TABLE exampledb.one_ok" | chq >/dev/nul
 step "3d. a failed restore: its log never holds the key"
 # One data object of the billing backup is hidden (a delete marker, written with the root key), so ClickHouse fails to read it during the
 # RESTORE and prints the failed query with its error. The job log is searched for both halves of the read-only key.
-obj=$(mcr ls --recursive a/bkt/pre/billing/c1/c1/data 2>/dev/null | awk '{print $NF}' | head -1)
-[ -n "$obj" ] && mcr rm "a/bkt/pre/billing/c1/c1/data/$obj" >/dev/null 2>&1 || fail "could not hide a data object of the billing backup ($obj)"
+# The data of billing lies in its FULL backup (c1/c1), not in the increment. An empty answer is a lost output (kubectl run --rm -i can lose
+# it), so it is read again, and no object found is a clear failure, never a quiet pass of a step that tested nothing.
+list_objects() { local i out; for i in 1 2 3 4 5 6; do out=$(mcr ls --recursive "$1" 2>/dev/null | awk '{print $NF}' | grep -v '/$'); [ -n "$out" ] && { echo "$out"; return 0; }; sleep 3; done; return 1; }
+objs=$(list_objects a/bkt/pre/billing/c1/c1/) || { fail "no object listed under the billing full backup"; exit 1; }
+obj=$(grep '^data/' <<<"$objs" | grep 'data\.bin$' | head -1); [ -n "$obj" ] || obj=$(grep '^data/' <<<"$objs" | head -1)
+[ -n "$obj" ] || { fail "the billing full backup lists no data object: $(head -c 300 <<<"$objs" | tr '\n' ' ')"; exit 1; }
+mcr rm "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "a data object of the billing full backup is hidden ($obj)" || { fail "could not hide $obj"; exit 1; }
 run_check
 check "billing: the restore failed" "$(line billing '.result + "/" + .reason')" "failed/restore"
 grep -qF "$RO_PASS" "$S/run.log" && fail "the secret key is in the log of a failed restore" || pass "the secret key is not in the log of a failed restore"
 grep -qF "$RO_USER" "$S/run.log" && fail "the access key is in the log of a failed restore" || pass "the access key is not in the log of a failed restore"
 nopods "failed restore"
+vid=$(for i in 1 2 3 4 5 6; do v=$(mcr ls --versions "a/bkt/pre/billing/c1/c1/$obj" 2>/dev/null | grep ' DEL ' | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1); [ -n "$v" ] && { echo "$v"; break; }; sleep 3; done)
+[ -n "$vid" ] && mcr rm --version-id "$vid" "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "the delete marker is removed again" || { fail "could not remove the delete marker of $obj"; exit 1; }
 
 step "4. a store that does not answer: the read hits its own limit (30 s)"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 \
