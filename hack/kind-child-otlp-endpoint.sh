@@ -104,10 +104,19 @@ step "4. snowplow with the child's values: a request creates a span in the colle
 sp_install() { # sp_install <name> <values file>
   H install "$1" oci://ghcr.io/krateo-platformops/charts/snowplow --version "$SPV" -n krateo-system -f "$2" --set resources.requests.cpu=50m --set resources.requests.memory=128Mi --set resources.limits.cpu=2 --set resources.limits.memory=2Gi >"$work/$1.log" 2>&1
 }
-sp_request() { # send requests from a pod, to the snowplow Service
-  K -n krateo-system run "curl-$RANDOM" --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- sh -c "for i in 1 2 3 4 5 6; do for u in readyz healthz health ''; do curl -s -o /dev/null -m 5 -w \"%{http_code} \" http://$1:\${SNOWPLOW_PORT:-8081}/\$u; done; sleep 1; done; echo" 2>&1 | tail -2
+sp_request() { # sp_request <host> <port>: real routes from a pod; fails unless some request got an HTTP answer. /list and /call are traced (only /health and /readyz are not); no token gives 4xx, which still creates a span.
+  K -n krateo-system run "curl-$RANDOM" --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- sh -c "for i in 1 2 3 4 5 6; do for u in list call; do curl -s -o /dev/null -m 5 -w '%{http_code} ' http://$1:$2/\$u; done; sleep 1; done; echo" > "$work/req.out" 2>&1
+  tail -2 "$work/req.out"
+  grep -qE '(^| )[1-5][0-9][0-9]( |$)' "$work/req.out" || { fail "no request got an HTTP answer from $1:$2: $(tail -3 "$work/req.out")"; return 1; }
 }
-span_seen() { K -n krateo-system logs deploy/collector --tail=-1 2>/dev/null | grep -q "service.name: Str($1)"; }
+# has_signal <file> <ResourceSpans|ResourceMetrics> <service>: does a block of that signal carry service.name <service>? Reads a file, never a pipe (grep -q on a pipe under pipefail reads a hit as 141).
+has_signal() { awk -v sig="$2" -v svc="service.name: Str($3)" '/^Resource(Spans|Metrics|Logs) #/ { cur = ($1 == sig) } cur && index($0, svc) { found = 1; exit } END { exit !found }' "$1" 2>/dev/null; }
+save_log() { K -n krateo-system logs deploy/collector --tail=-1 > "$work/collector.log" 2>&1 || true; }
+# planted check: a hit at the start followed by 200,000 lines must still say yes, and a metrics-only file must not say span
+{ printf 'ResourceSpans #0\nResource attributes:\n     -> service.name: Str(planted)\n'; seq 1 200000; } > "$work/planted.log"
+has_signal "$work/planted.log" ResourceSpans planted && pass "(planted) has_signal finds a span at the start of a 200,000-line file" || fail "(planted) has_signal misses an early hit"
+printf 'ResourceMetrics #0\n     -> service.name: Str(planted)\n' > "$work/planted2.log"
+has_signal "$work/planted2.log" ResourceSpans planted && fail "(planted) metrics counted as span" || pass "(planted) a metrics block is not a span"
 { echo "env:"; sed 's/^/  /' "$work/sp-env.yaml"; } > "$work/sp-values-child.yaml"
 # snowplow's chart applies an authn ServiceAccount CR (a hard dependency on authn's CRDs), and its own CRDs: the pinned installer's versions of both.
 for c in authn-crd snowplow-crd; do
@@ -119,8 +128,11 @@ sp_install snowplow "$work/sp-values-child.yaml" && pass "snowplow $SPV installe
 K -n krateo-system rollout status deploy/snowplow --timeout=300s >/dev/null 2>&1; K -n krateo-system get deploy snowplow -o jsonpath='{.spec.template.spec.containers[0].env}' | jq -r '.[] | select(.name=="OTEL_EXPORTER_OTLP_ENDPOINT") | .value' > "$work/env.out"
 [ "$(cat "$work/env.out")" = "$EP" ] && pass "the running Deployment carries the collector Service as OTEL_EXPORTER_OTLP_ENDPOINT" || fail "container env is '$(cat "$work/env.out")'"
 svc=$(K -n krateo-system get svc -l app.kubernetes.io/name=snowplow -o jsonpath='{.items[0].metadata.name}')
-for i in 1 2 3 4 5 6; do sp_request "$svc.krateo-system"; span_seen snowplow && break; sleep 5; done
-if span_seen snowplow; then pass "a span of service.name snowplow arrived in the child's collector"
+port=$(K -n krateo-system get svc "$svc" -o jsonpath='{.spec.ports[0].port}')
+for i in 1 2 3 4 5 6; do sp_request "$svc.krateo-system" "$port" || break; save_log; has_signal "$work/collector.log" ResourceSpans snowplow && break; sleep 5; done
+save_log
+has_signal "$work/collector.log" ResourceMetrics snowplow && pass "metrics of service.name snowplow arrived in the child's collector" || fail "no snowplow metrics in the collector's log"
+if has_signal "$work/collector.log" ResourceSpans snowplow; then pass "a span of service.name snowplow arrived in the child's collector"
 else
   fail "no snowplow span in the collector's log"
   echo "--- what the collector received (service.name values, signals):"; K -n krateo-system logs deploy/collector --tail=-1 2>&1 | grep -E "service.name|ResourceSpans|ResourceMetrics" | sort | uniq -c | head
@@ -136,5 +148,8 @@ K -n krateo-system rollout status deploy/snowplow --timeout=300s >/dev/null 2>&1
 K -n krateo-system get deploy snowplow -o jsonpath='{.spec.template.spec.containers[0].env}' | jq -r '.[] | select(.name=="OTEL_EXPORTER_OTLP_ENDPOINT") | .value' > "$work/env.out"
 grep -q 'HOST_IP' "$work/env.out" && pass "(control) the default endpoint is the node address ($(cat "$work/env.out"))" || fail "(control) default endpoint is '$(cat "$work/env.out")'"
 svc=$(K -n krateo-system get svc -l app.kubernetes.io/name=snowplow -o jsonpath='{.items[0].metadata.name}')
-for i in 1 2 3; do sp_request "$svc.krateo-system"; done
-span_seen snowplow && fail "(control) a span arrived although the endpoint is the node address: the test has no teeth" || pass "(control) no span arrives with the node address"
+port=$(K -n krateo-system get svc "$svc" -o jsonpath='{.spec.ports[0].port}')
+for i in 1 2 3; do sp_request "$svc.krateo-system" "$port"; done
+sleep 20; save_log
+has_signal "$work/collector.log" ResourceSpans snowplow && fail "(control) a span arrived although the endpoint is the node address: the test has no teeth" || pass "(control) no span arrives with the node address"
+has_signal "$work/collector.log" ResourceMetrics snowplow && fail "(control) metrics arrived although the endpoint is the node address" || pass "(control) no metrics arrive with the node address"
