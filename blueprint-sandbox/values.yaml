@@ -19,6 +19,15 @@ recordNamespace: krateo-blueprint-records
 approverGroups:
   - admins
 
+# The test values a person types in the portal (ConfigMap blueprint-sandbox-values-<blueprint> in recordNamespace): the guard that is
+# the only protection of that object (docs/blueprint-sandbox.md, "Test values typed in the portal"). OFF by default: with it off nothing
+# below renders (no policy, no create right, no marker) and the page offers nothing.
+valuesGuard:
+  enabled: false
+  # The group a writer must belong to (the installer maps acr gold to krateo:loa:2). No default that switches the check off: enabled with
+  # an empty stepUpGroup fails the render.
+  stepUpGroup: ""
+
 # The username the sandbox runs report telemetry under (the namespace annotation krateo.io/tenant-username).
 tenantUsername: sandbox-test
 

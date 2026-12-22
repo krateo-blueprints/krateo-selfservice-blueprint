@@ -15,6 +15,9 @@ sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 for t in request-policy namespace-guard reason-guard run-policy writeback-policy teardown-policy; do
   helm template blueprint-sandbox "$work/chart" --show-only "templates/$t.yaml" > "$work/$t.yaml"
 done
+# The typed-values guard is off by default; its cases run against the render with it on.
+helm template blueprint-sandbox "$work/chart" --show-only templates/values-guard.yaml --set valuesGuard.enabled=true \
+  --set valuesGuard.stepUpGroup=krateo:loa:2 > "$work/values-guard.yaml"
 # The run policy and the reason guard again with runner.mode real (the per-run account, the run namespace's NetworkPolicies,
 # the real Job). The CLI cannot list NetworkPolicies, so the run gate that reads the generated deny list is not rendered here
 # (denyLoadBalancerAddresses=false); it is proven live (hack/kind-egress.sh). The real mode needs the API server's and the denied ranges; these are documentation addresses (RFC 5737).
@@ -41,3 +44,5 @@ done < "$work/writeback-policy-real.yaml" > "$work/writeback-real-cli.yaml"
 kv="$(kyverno version)"; echo "${kv%%$'\n'*}"
 mkdir "$work/cases"
 python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/cases.json" "$work" "$work/cases"
+mkdir "$work/values-cases"
+python3 "$here/hack/kyverno_cases.py" "$here/tests/kyverno/values-cases.json" "$work" "$work/values-cases"

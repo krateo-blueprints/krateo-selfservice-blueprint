@@ -24,6 +24,10 @@ USERS = {
     "approver": {"username": "admin-a", "groups": ["admins", "system:authenticated"]},
     "tenant": {"username": "alice", "groups": ["tenants", "system:authenticated"]},
     "nogroups": {"username": "alice"},
+    # The typed-values guard asks for the step-up group (the installer maps acr gold to it) on top of approverGroups.
+    "approver-gold": {"username": "admin-a", "groups": ["admins", "krateo:loa:2", "system:authenticated"]},
+    "tenant-gold": {"username": "alice", "groups": ["tenants", "krateo:loa:2", "system:authenticated"]},
+    "gold-only": {"username": "gina", "groups": ["krateo:loa:2"]},
     "platform": {"username": BG, "groups": ["system:serviceaccounts", "system:serviceaccounts:kyverno"]},
     "cleanup": {"username": CLEANUP, "groups": ["system:serviceaccounts", "system:serviceaccounts:kyverno"]},
     "runner-own": {"username": "system:serviceaccount:krateo-sandbox:sandbox-runner", "groups": ["system:serviceaccounts"],
@@ -108,7 +112,8 @@ def policy_file(c):
         return {"run": ("run-policy-real.yaml", "GeneratingPolicy"), "reason": ("reason-guard-real.yaml", "ValidatingPolicy"),
                 "request": ("request-policy-real.yaml", "ValidatingPolicy"), "stamp": ("request-policy-real.yaml", "MutatingPolicy"),
                 "writeback": ("writeback-real-cli.yaml", "MutatingPolicy")}[c["p"]]
-    return {"request": ("request-policy.yaml", "ValidatingPolicy"), "stamp": ("request-policy.yaml", "MutatingPolicy"),
+    return {"values": ("values-guard.yaml", "ValidatingPolicy"), "values-stamp": ("values-guard.yaml", "MutatingPolicy"),
+            "request": ("request-policy.yaml", "ValidatingPolicy"), "stamp": ("request-policy.yaml", "MutatingPolicy"),
             "namespace": ("namespace-guard.yaml", "ValidatingPolicy"), "reason": ("reason-guard.yaml", "ValidatingPolicy"), "run": ("run-policy.yaml", "GeneratingPolicy"),
             "writeback": ("writeback-cli.yaml", "MutatingPolicy"),
             "teardown": ("teardown-policy.yaml", "DeletingPolicy:krateo-sandbox-teardown"),
@@ -234,6 +239,42 @@ def generated(bp, uid, digest, requester, real=False, metering="host", usage="",
     return rid, objs
 
 
+import hashlib
+
+
+def values_doc(c):
+    """The document of a values case: "doc" as written, or one generated: {"bytes": n} (n bytes of ASCII), {"mb": n} (n two-byte
+    characters, so n characters and 2n bytes), {"depth": n} (n nested maps, the innermost holding one scalar)."""
+    g = c.get("gen")
+    if g is None:
+        return c.get("doc", "a: 1\n")
+    if "bytes" in g:
+        return "k: " + "a" * (g["bytes"] - 4) + "\n"
+    if "mb" in g:
+        return "k: " + "\u00e9" * g["mb"] + "\n"
+    if "depth" in g:
+        n, out = g["depth"], ""
+        for i in range(n):
+            out += "  " * i + ("a:\n" if i < n - 1 else "a: 1\n")
+        return out
+    raise SystemExit("unknown gen " + repr(g))
+
+
+def values_object(c, user):
+    """The ConfigMap a values case submits. The stamps are what the stamp policy sets (who, when, sha256 of the exact bytes), unless the case
+    changes them: the guard judges the object AFTER the mutation."""
+    bp = c.get("bp", "web")
+    doc = values_doc(c)
+    ann = {"krateo.io/values-set-by": user["username"], "krateo.io/values-set-at": "2026-12-05T08:00:00Z",
+           "krateo.io/values-sha256": hashlib.sha256(doc.encode("utf-8")).hexdigest()}
+    ann = merged(ann, c.get("annotations"))
+    data = {"values.yaml": doc} if "data" not in c else c["data"]
+    o = cm(c.get("object", "blueprint-sandbox-values-" + bp), RECNS, data, labels=c.get("labels"), annotations=ann)
+    if c.get("binary"):
+        o["binaryData"] = {"values.yaml": "YTogMQo="}
+    return o
+
+
 def build(c, d):
     """Writes resource, context and expectations into d; returns (kind, resource name, result fields, multi-doc writer)."""
     p, bp = c["p"], c.get("bp", "web")
@@ -259,6 +300,13 @@ def build(c, d):
         for i in range(c.get("running", 0)):
             ctx.append(namespace("bp-sbx-r%012d" % i))
         ctx.append(namespace("tenant-alice"))  # a namespace that is not a run namespace is not counted
+    elif p in ("values", "values-stamp"):
+        res = values_object(c, USERS[c["user"]])
+        if p == "values-stamp":
+            res["metadata"]["annotations"] = {}
+        if c.get("record", "valid") != "none":
+            ctx.append(cm("blueprint-record-" + c.get("bp", "web"), RECNS, record("valid", c.get("bp", "web"))))
+        ctx.append(namespace("tenant-alice"))
     elif p == "reason":
         res = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sandbox-runner-r1-abcde", "namespace": SBX,
                "annotations": c.get("annotations", {}), "labels": c.get("labels", {})}, "spec": {"containers": [{"name": "runner", "image": "x"}]}}
@@ -300,16 +348,40 @@ for c in spec["cases"]:
     op = c.get("op", "CREATE")
     want_msg = c.get("msg")
     result = c["result"]
-    if p in ("request", "stamp", "run", "namespace", "reason"):
+    if p in ("request", "stamp", "run", "namespace", "reason", "values", "values-stamp"):
         res, ctx, _ = build(c, d)
         dump(os.path.join(d, "resource.yaml"), res)
         test["resources"] = ["resource.yaml"]
         rname = res["metadata"]["name"]
         kind = res["kind"]
-    if p in ("request", "namespace", "reason"):
+    if p == "values-stamp":
+        # The stamp carries a clock (values-set-at), which a kyverno test's patchedResources cannot compare: apply the policy and read the
+        # annotations of the result. Expected: set-by = the requester, sha256 = the digest of the exact bytes, set-at an RFC 3339 time.
+        dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c["user"]]})
+        res["metadata"]["annotations"] = c.get("preset") or {}
+        dump(os.path.join(d, "resource.yaml"), res)
+        out = subprocess.run(["kyverno", "apply", os.path.join(d, "policy.yaml"), "--resource", os.path.join(d, "resource.yaml"),
+                              "--userinfo", os.path.join(d, "userinfo.yaml")], capture_output=True, text=True)
+        text = out.stdout + out.stderr
+        got = dict(re.findall(r"^\s+(krateo\.io/values-[a-z0-9-]+): \"?([^\"\n]+)\"?$", text, re.M))
+        want_sha = hashlib.sha256(values_doc(c).encode("utf-8")).hexdigest()
+        problems = []
+        if got.get("krateo.io/values-set-by") != USERS[c["user"]]["username"]:
+            problems.append("values-set-by: %r" % got.get("krateo.io/values-set-by"))
+        if got.get("krateo.io/values-sha256") != want_sha:
+            problems.append("values-sha256: %r want %r" % (got.get("krateo.io/values-sha256"), want_sha))
+        if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)", got.get("krateo.io/values-set-at", "")):
+            problems.append("values-set-at: %r" % got.get("krateo.io/values-set-at"))
+        print("%s %-44s %s" % ("FAIL" if problems else "ok  ", c["name"], result))
+        for q in problems:
+            print("   " + q)
+        if problems:
+            failures.append(c["name"])
+        continue
+    if p in ("request", "namespace", "reason", "values"):
         dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c["user"]]})
         test["userinfo"] = "userinfo.yaml"
-        test["results"] = [{"policy": {"request": "krateo-sandbox-request", "namespace": "krateo-sandbox-namespace", "reason": "krateo-sandbox-reason"}[p], "isValidatingPolicy": True,
+        test["results"] = [{"policy": {"request": "krateo-sandbox-request", "namespace": "krateo-sandbox-namespace", "reason": "krateo-sandbox-reason", "values": "krateo-sandbox-values"}[p], "isValidatingPolicy": True,
                             "kind": kind, "resources": [rname], "operation": op, "result": result}]
     elif p == "stamp":
         dump(os.path.join(d, "userinfo.yaml"), {"apiVersion": "cli.kyverno.io/v1alpha1", "kind": "UserInfo", "metadata": {"name": "user"}, "userInfo": USERS[c["user"]]})
@@ -435,7 +507,7 @@ for c in spec["cases"]:
     if want_msg is not None:
         if msg != want_msg:
             problems.append("message\n   want: %r\n   got:  %r" % (want_msg, msg))
-    elif result == "pass" and p in ("request", "namespace") and msg != "success":
+    elif result == "pass" and p in ("request", "namespace", "values") and msg != "success":
         problems.append("an admitted request did not report success: %r" % msg)
     print("%s %-44s %-9s %s" % ("FAIL" if problems else "ok  ", c["name"], result, ("" if want_msg is None else want_msg)[:110]))
     for q in problems:

@@ -497,6 +497,22 @@
           }
         }
       }
+    },
+    "valuesGuard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Render the typed-values guard, its stamp, the run copy and the capability marker. Off by default."
+        },
+        "stepUpGroup": {
+          "type": "string",
+          "maxLength": 253,
+          "description": "The group a writer of typed values must be in. Required (non-empty) when enabled."
+        }
+      }
     }
   }
 }

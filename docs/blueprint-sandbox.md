@@ -116,6 +116,48 @@ The portal creates the request under the admin's own identity, so the chart gran
   Only names `run-*` are policed, and nothing reads another name; the platform's own ConfigMaps there
   (`sandbox-runner-stub`, `sandbox-stub-verdict`) cannot be replaced, because replacing needs `update`.
 
+## Test values typed in the portal (`valuesGuard`)
+
+OFF by default (`valuesGuard.enabled: false`): nothing below renders, no policy, no create right, no marker. When on, a rollout approver
+can type the values a blueprint is tested with in the portal, instead of only the chart's own `sandbox-values.yaml`.
+
+**The object.** One ConfigMap per blueprint, `blueprint-sandbox-values-<blueprint>` in `recordNamespace`, with ONE data key `values.yaml`
+of at most 4800 bytes (under the 4882-byte limit of CEL's `yaml.parse`). Approvers already hold `get` and `patch` on every ConfigMap of
+that namespace; the guard is what limits what they write there.
+
+**Two policies** (`templates/values-guard.yaml`), both on CREATE and UPDATE only. They never match DELETE: a refused delete would hang the
+namespace controller and the garbage collector, and an object an administrator deletes simply counts as no typed values.
+
+* `krateo-sandbox-values-stamp` (MutatingPolicy) sets, from the platform and never from the writer: `krateo.io/values-set-by` (the
+  authenticated username), `krateo.io/values-set-at` (RFC 3339) and `krateo.io/values-sha256` (the sha256, lowercase hex, of the exact bytes
+  of `data["values.yaml"]`; of the empty bytes when cleared). Clearing is a PATCH with an empty document: accepted, stamped, no typed values.
+* `krateo-sandbox-values` (ValidatingPolicy, `failurePolicy: Fail`) refuses, the first that applies winning. The message is
+  `blueprint-sandbox-values[<code>]: <blueprint>: <sentence>`; a value never appears in it, a credential is named by its key path.
+
+| code | refused when |
+|---|---|
+| `step-up` | the writer is not in `valuesGuard.stepUpGroup` (the installer maps acr gold to it). The message is the installer's marker: `krateo:step-up-required acr=gold capability=blueprint.sandbox-values.write; Changing the values a blueprint is tested with` |
+| `not-approver` | the writer is not in `approverGroups` |
+| `name` | the name is not `blueprint-sandbox-values-<blueprint>`, `<blueprint>` a DNS-1123 name of at most 50 characters |
+| `no-record` | the record `blueprint-record-<blueprint>` does not exist |
+| `shape` | data is not exactly the key `values.yaml`, or there is `binaryData`, or a `krateo.io/` label, or a `krateo.io/` annotation other than the three stamps |
+| `oversize` | more than 4800 BYTES (counted in bytes, before anything is parsed; a document of multi-byte characters can be under 4800 characters and over 4800 bytes) |
+| `not-a-map` | the document parses and is not a map. Empty or comments only is allowed (no typed values) |
+| `too-deep` | nested more than 16 levels (refused, never skipped) |
+| `stamp-forged` | a stamp is not what the platform sets |
+| `create-name` | an approver CREATES any ConfigMap in the namespace other than `blueprint-sandbox-values-<blueprint>`, except a record `blueprint-record-<name>`, which the record guard alone judges. An administrator who is an approver is held to the same rule. Needs no step-up |
+
+A document that does not parse has no code: CEL cannot catch a parse error, so `yaml.parse` fails the evaluation and, with
+`failurePolicy: Fail`, the write is refused with the evaluator's error text (`error converting YAML to JSON: ...`). Everything before it in
+the table is evaluated first, so a writer who is not allowed gets the right code whatever the document.
+
+The credential check (`credential`) is described with its own rules in the next section of this document once it ships.
+
+**Tests.** `tests/values_guard_test.yaml` (off renders nothing, enabled without a group fails the render, operations are CREATE and UPDATE
+only); `tests/kyverno/values-cases.json` through `hack/kyverno-test.sh` (4800 bytes pass, 4801 and a multi-byte document refused, depth 16 pass and
+17 refused, every code above, clearing, the three stamps and a forged stamp overwritten); `hack/kyverno-values-controls.sh` plants one defect per
+line of the policy in the rendered file and requires the cases to fail on it.
+
 ## The request: refusals
 
 Everything but `blueprint` is derived from the record by policy, never supplied by the requester. A refusal carries
