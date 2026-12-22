@@ -142,10 +142,13 @@ namespace controller and the garbage collector, and an object an administrator d
 | `no-record` | the record `blueprint-record-<blueprint>` does not exist |
 | `shape` | data is not exactly the key `values.yaml`, or there is `binaryData`, or a `krateo.io/` label, or a `krateo.io/` annotation other than the three stamps |
 | `oversize` | more than 4800 BYTES (counted in bytes, before anything is parsed; a document of multi-byte characters can be under 4800 characters and over 4800 bytes) |
+| `not-plain-yaml` | the document has a YAML anchor, alias, tag or complex key, or a plain value that starts with `&`, `*` or `!` after a space, `[`, `{` or `,` (quote it). Refused BEFORE the parse, because the parser's error text for them quotes the document (an unknown anchor's name, an invalid map key), and no message may carry a typed value. The test is on the characters, so it is conservative: a quoted string with ` &x` inside is refused too |
 | `not-a-map` | the document parses and is not a map. Empty or comments only is allowed (no typed values) |
 | `too-deep` | nested more than 16 levels (refused, never skipped) |
 | `stamp-forged` | a stamp is not what the platform sets |
 | `create-name` | an approver CREATES any ConfigMap in the namespace other than `blueprint-sandbox-values-<blueprint>`, except a record `blueprint-record-<name>`, which the record guard alone judges. An administrator who is an approver is held to the same rule. Needs no step-up |
+
+**No message carries a typed value.** The guard's own messages name the blueprint and a key path, never a value; the one text that is not ours, the evaluator's, is measured to quote the document only for the constructs `not-plain-yaml` refuses (every other parse error carries a line number and no content), and `hack/kyverno_cases.py` fails any case whose document holds the marker `UNIQMARK` if it comes back in the output. The runner redacts every typed value (raw lines and parsed strings of four characters or more) from its log and from the error it logs: a schema `pattern` error and a YAML error do quote them, and a test (`typed_redact_test.go`) holds a control that proves it.
 
 A document that does not parse has no code: CEL cannot catch a parse error, so `yaml.parse` fails the evaluation and, with
 `failurePolicy: Fail`, the write is refused with the evaluator's error text (`error converting YAML to JSON: ...`). Everything before it in
@@ -192,13 +195,12 @@ the stub never reads typed values, so a stub run never claims any).
 * Old runner image with new charts: the release that builds the runner sets `runner.typedValues`, and the image tag is this chart's version, so they
   move together (`tests/typed_values_test.yaml`).
 
-**The capability marker.** With everything above on (guard, `runner.typedValues`, the real runner) the chart also renders the ConfigMap
+**The capability marker.** With everything above on (guard, `runner.typedValues`, the real runner) AND the cluster showing that `blueprint-rollout` is in force (a `lookup` at install or upgrade time finds its `krateo-blueprint-record` policy with rule 18b, its `krateo-blueprint-rollout` policy with the platform-only keys and the approvers' `create`; `valuesGuard.rolloutRules: assumed` skips the lookup for a rendering applied by another tool, `helm template` cannot look anything up) the chart also renders the ConfigMap
 `blueprint-sandbox-capabilities` in the sandbox namespace, key `sandboxValues`, value `v1`; the page offers the typed values only when it reads
 that. A missing ConfigMap, a missing key or another value means "offer nothing" (an old platform). Approver groups can read ConfigMaps in that
-namespace already, and an approver can create ConfigMaps there but never replace or delete one. Helm installs a ConfigMap before the policy kinds
-of the same release, so the marker cannot be made the last thing installed by ordering: it goes with the release that installs the rest, and is
-removed with it when the feature is switched off. It cannot see the `blueprint-rollout` chart's switch (the approvers' `create` and rule 18b):
-`hack/check-values-guard-switch.sh` checks in CI that the two charts' switches render everything together, the marker included.
+namespace already, and an approver can create ConfigMaps there but never replace or delete one. The order is rollout first, then this chart: a sandbox chart installed first has no marker, and the next upgrade adds it, so the unsafe order is
+harmless. Switching off goes the other way: this chart first. `hack/check-values-guard-switch.sh` checks in CI that the two charts' switches render
+everything together, the marker included (with `rolloutRules: assumed`); the lookup itself is proven by `hack/kind-typed.sh` step 6.
 
 **Tests.** `tests/values_guard_test.yaml` (off renders nothing, enabled without a group fails the render, operations are CREATE and UPDATE
 only); `tests/kyverno/values-cases.json` and `tests/kyverno/credential-cases.json` (68 cases, every decision of the rule, the false refusals the measurement found, a path 4 levels deep inside lists; the credential-shaped strings are assembled by the harness, so no file holds one) through `hack/kyverno-test.sh` (4800 bytes pass, 4801 and a multi-byte document refused, depth 16 pass and

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/krateo-blueprints/krateo-selfservice-blueprint/blueprint-sandbox-runner/internal/redact"
 	"log/slog"
 	"sort"
 	"time"
@@ -102,6 +103,8 @@ type Env struct {
 	Probe    images.Prober
 	Clock    Clock
 	Log      *slog.Logger
+	// Secrets is the set the logger redacts through: the typed values are registered in it as soon as the copy is read.
+	Secrets *redact.Set
 	// Phase is optional: nil records nothing.
 	Phase Phaser
 	// Typed reads the run's copy of the typed values. Used only when Cfg.TypedValues is set.
@@ -138,6 +141,9 @@ func (e *Env) typedValues(ctx context.Context) ([]byte, error) {
 		return nil, reason.Values(reason.ValuesTypedMissing, errors.New("the copy does not exist"))
 	}
 	m, perr := chart.ParseTyped(data)
+	if e.Secrets != nil {
+		e.Secrets.Add(data, m) // before anything can fail on them: the logger now hides every one of them
+	}
 	if perr == nil && len(m) == 0 {
 		return nil, reason.Values(reason.ValuesTypedMissing, errors.New("the copy holds no values"))
 	}

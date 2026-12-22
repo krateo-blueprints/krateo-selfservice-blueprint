@@ -4,11 +4,28 @@ The capability marker for the portal (docs/blueprint-sandbox.md, "Test values ty
 runner.typedValues and the real runner: the guard, the stamps, the run copy and the write-back keys). A missing ConfigMap, a missing key or any
 other value means the page offers nothing. Approver groups can read ConfigMaps in this namespace already (krateo-sandbox-requester); an approver
 can create ConfigMaps here but never replace or delete one, so the marker is the chart's alone.
-Helm installs a ConfigMap before the policy kinds of the same release, so "last" cannot be made true by ordering; what holds is that the marker
-goes with the release that installs the rest and is removed with it when the feature is switched off. The approvers' create right and the
-approval rule live in the blueprint-rollout chart: hack/check-values-guard-switch.sh refuses a release where its switch and this one differ.
+Helm installs a ConfigMap before the policy kinds of the same release, so "last" cannot be made true by ordering. Two things the marker would
+otherwise trust live in ANOTHER chart that may come from another release: the approval rule 18b and the platform-only keys (blueprint-rollout's
+krateo-blueprint-record and krateo-blueprint-rollout policies) and the approvers' create right (its Role blueprint-rollout-approver-records). So the
+marker is rendered only when the cluster shows all three (a lookup at install or upgrade time), and an unsafe order is harmless: install
+blueprint-rollout first, with valuesGuard.enabled; a blueprint-sandbox installed before it simply has no marker, and the next upgrade of it
+adds the marker. Helm cannot look anything up in `helm template` (a rendering that is applied by another tool): there
+valuesGuard.rolloutRules=assumed states that the rollout chart of the same release is installed with its switch on, and nothing checks it.
+When the rollout chart's switch is turned off later the marker stays until this chart is upgraded again; the typed values are then simply
+refused at approval by nothing, which is why the order of a switch-off is: this chart first, then the rollout chart.
 */}}
-{{- if include "blueprint-sandbox.typedOn" . }}
+{{- /* Both policies, by name and by the thing that is in them. */ -}}
+{{- $seen := false }}
+{{- if eq .Values.valuesGuard.rolloutRules "assumed" }}{{- $seen = true }}
+{{- else }}
+{{- $rec := lookup "policies.kyverno.io/v1" "ValidatingPolicy" "" "krateo-blueprint-record" }}
+{{- $roll := lookup "policies.kyverno.io/v1" "ValidatingPolicy" "" "krateo-blueprint-rollout" }}
+{{- $role := lookup "rbac.authorization.k8s.io/v1" "Role" .Values.recordNamespace "blueprint-rollout-approver-records" }}
+{{- if and $rec $roll $role }}
+{{- $seen = and (contains "typedFresh" (toJson $rec.spec.variables)) (contains "tested-values-typed" (toJson $roll.spec.variables)) (contains "\"create\"" (toJson $role.rules)) }}
+{{- end }}
+{{- end }}
+{{- if and $seen (include "blueprint-sandbox.typedOn" .) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

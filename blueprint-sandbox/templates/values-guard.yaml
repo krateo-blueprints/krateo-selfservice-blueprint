@@ -21,6 +21,7 @@ Refusals, in the order the first one is reported. Message: blueprint-sandbox-val
   shape          data is exactly the key values.yaml; no binaryData; nothing under krateo.io/ except the three stamps
   oversize       more than 4800 BYTES (counted in bytes, before anything is parsed)
   not-yaml       the document does not parse (see below), not-a-map: it parses and is not a map (empty or comments only is allowed: no typed values)
+  not-plain-yaml an anchor, alias, tag or complex key (their parse errors quote the document), or a plain scalar starting & * ! (refused before the parse, no text of the document in the message)
   too-deep       nested more than 16 levels (refused, never skipped, so depth is no way round the credential check)
   credential     a string value looks like a credential (the check is in its own commit)
   stamp-forged   a stamp is not what the platform sets
@@ -158,10 +159,17 @@ spec:
     - name: oversize
       expression: >-
         size(bytes(variables.doc)) > 4800
+    # Anchors, aliases, tags and complex keys are YAML a test value does not need, and the parser's error text for them QUOTES the document (an unknown
+    # anchor's name, an invalid map key), which could put a typed value into a message. They are refused here, with a code and no text of the document,
+    # before anything is parsed. The test is on the characters, so it is conservative: a plain scalar that starts with & * or ! after a space, a [ , or {
+    # is refused too (quote it). Other parse errors carry a line number and no content (measured; tests/kyverno/values-cases.json plants a marker).
+    - name: plainYaml
+      expression: >-
+        !variables.doc.matches("(?m)(^|[\\s\\[{,])[&*!][^\\s]") && !variables.doc.matches("(?m)^\\s*\\?(\\s|$)")
     # Evaluated only when everything before it passed. A document that does not parse fails the evaluation itself: refused, with the evaluator's text.
     - name: parsed
       expression: >-
-        variables.shapeOk && !variables.oversize ? dyn(yaml.parse(variables.doc)) : null
+        variables.shapeOk && !variables.oversize && variables.plainYaml ? dyn(yaml.parse(variables.doc)) : null
     - name: isMap
       expression: >-
         variables.parsed != null && type(variables.parsed) == map
@@ -215,6 +223,8 @@ spec:
         ? ["blueprint-sandbox-values[shape]: " + variables.bp + ": the object holds the data key values.yaml and nothing else, no binaryData, and no krateo.io/ label or annotation except the platform's stamps."]
         : variables.oversize
         ? ["blueprint-sandbox-values[oversize]: " + variables.bp + ": the values are over 4800 bytes; put the rest in the chart's own sandbox-values.yaml."]
+        : !variables.plainYaml
+        ? ["blueprint-sandbox-values[not-plain-yaml]: " + variables.bp + ": the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."]
         : variables.notAMap
         ? ["blueprint-sandbox-values[not-a-map]: " + variables.bp + ": the values are not a YAML map."]
         : variables.tooDeep

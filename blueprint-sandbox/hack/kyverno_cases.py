@@ -556,6 +556,10 @@ for c in spec["cases"]:
         if got != want_set:
             problems.append("generated objects differ: missing %s, unexpected %s" % (sorted(want_set - got), sorted(got - want_set)))
     msg = message_of(text)
+    # No message may carry a typed value: every case document that holds the marker UNIQMARK must not see it come back, in the message
+    # or anywhere in the CLI's output (an evaluator's error text included).
+    if "UNIQMARK" in json.dumps(c) and "UNIQMARK" in text:
+        problems.append("a typed value came back in the output of the CLI (the marker UNIQMARK appears)")
     if want_msg is not None:
         if msg != want_msg:
             problems.append("message\n   want: %r\n   got:  %r" % (want_msg, msg))

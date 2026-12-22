@@ -27,6 +27,11 @@ valuesGuard:
   # The group a writer must belong to (the installer maps acr gold to krateo:loa:2). No default that switches the check off: enabled with
   # an empty stepUpGroup fails the render.
   stepUpGroup: ""
+  # How the capability marker learns that blueprint-rollout (its approval rule, platform-only keys and the approvers' create right) is in force.
+  # auto: a lookup at install or upgrade time (blueprint-rollout first, then this chart). assumed: no lookup, for a rendering applied by another
+  # tool (helm template cannot look anything up); the marker is then rendered without any check, so use it only when both charts come from one
+  # release with both switches on.
+  rolloutRules: auto
 
 # The username the sandbox runs report telemetry under (the namespace annotation krateo.io/tenant-username).
 tenantUsername: sandbox-test

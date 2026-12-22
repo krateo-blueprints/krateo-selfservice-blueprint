@@ -183,3 +183,25 @@ expect "$(k -n krateo-sandbox get cm blueprint-sandbox-capabilities -o jsonpath=
 o=$(A -n krateo-sandbox delete cm blueprint-sandbox-capabilities 2>&1); contains "$o" "forbidden" "an approver cannot delete the marker"
 h upgrade blueprint-sandbox "$S/chart" -n kyverno --reuse-values --set valuesGuard.enabled=false > "$S/sbx2.log" 2>&1 && pass "switched the guard off" || { tail -3 "$S/sbx2.log"; fail "switch off"; }
 k -n krateo-sandbox get cm blueprint-sandbox-capabilities >/dev/null 2>&1 && fail "the marker is still there with the feature off" || pass "the marker is gone with the feature off"
+
+step "6. The marker follows the rollout chart's rules (a lookup at upgrade time: rollout first, then this chart)"
+SBX=(-n kyverno --wait -f "$HERE/ci/render-values.yaml" --set runner.mode=real --set valuesGuard.enabled=true --set "valuesGuard.stepUpGroup=$STEPUP"
+  --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}'
+  --set networkPolicy.denyLoadBalancerAddresses=false --set teardownSchedule="0 0 1 1 *")
+h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait --set valuesGuard.enabled=false > "$S/rollout2.log" 2>&1 && pass "the rollout chart's switch is off" || fail "rollout switch off"
+h upgrade blueprint-sandbox "$S/chart" "${SBX[@]}" > "$S/sbx3.log" 2>&1 && pass "this chart upgraded with its own switch on" || { tail -3 "$S/sbx3.log"; fail "sandbox upgrade"; }
+k -n krateo-sandbox get cm blueprint-sandbox-capabilities >/dev/null 2>&1 && fail "the marker is rendered although the rollout rules are not in force" || pass "no marker while the rollout rules are not in force (this chart first is the unsafe order, and it is harmless)"
+h upgrade --install blueprint-rollout "$S/rollout" -n kyverno --wait --set valuesGuard.enabled=true > "$S/rollout3.log" 2>&1 && pass "the rollout chart's switch is on again" || fail "rollout switch on"
+h upgrade blueprint-sandbox "$S/chart" "${SBX[@]}" > "$S/sbx4.log" 2>&1 && pass "this chart upgraded again" || { tail -3 "$S/sbx4.log"; fail "sandbox upgrade 2"; }
+expect "$(k -n krateo-sandbox get cm blueprint-sandbox-capabilities -o jsonpath='{.data.sandboxValues}' 2>/dev/null)" v1 "the marker appears once the rollout rules are in force"
+
+step "7. No typed value in any message (the marker UNIQMARK7731 is typed; nothing may bring it back)"
+LOG="$S/refusals.txt"; : > "$LOG"
+for doc in 'a: *UNIQMARK7731' 'a: &UNIQMARK7731 x' 'a: !UNIQMARK7731 x' '? [UNIQMARK7731]' 'UNIQMARK7731: [a, b' '- UNIQMARK7731' 'password: UNIQMARK7731'; do
+  values web "$doc" G >> "$LOG" 2>&1; k -n "$RECNS" delete cm blueprint-sandbox-values-web >/dev/null 2>&1
+done
+values web 'name: UNIQMARK7731' G >> "$LOG" 2>&1
+A -n krateo-sandbox create cm run-web --from-literal=blueprint=web >> "$LOG" 2>&1
+sleep 20
+{ k get events -A -o json; k -n kyverno logs -l app.kubernetes.io/part-of=kyverno --tail=2000 --prefix 2>/dev/null; for r in $(k get ns -o name | grep bp-sbx-); do k -n "${r#namespace/}" logs --all-containers=true --tail=500 --prefix 2>/dev/null; k get "$r" -o json; done; } >> "$LOG" 2>&1
+if grep -q UNIQMARK7731 "$LOG"; then echo "      where: $(grep -c UNIQMARK7731 "$LOG") lines; first: $(grep UNIQMARK7731 "$LOG" | head -1 | cut -c1-200)"; fail "the typed marker came back in a refusal, an event or a log"; else pass "the typed marker appears in no refusal, event, controller log, runner log or namespace object"; fi

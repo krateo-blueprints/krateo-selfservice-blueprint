@@ -344,6 +344,105 @@
     "krateo.io/values-sha256": "0000000000000000000000000000000000000000000000000000000000000000"
    },
    "result": "pass"
+  },
+  {
+   "name": "values-marker-alias",
+   "p": "values",
+   "doc": "a: *UNIQMARK7731\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+  },
+  {
+   "name": "values-marker-anchor",
+   "p": "values",
+   "doc": "a: &UNIQMARK7731 x\nb: *UNIQMARK7731\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+  },
+  {
+   "name": "values-marker-tag",
+   "p": "values",
+   "doc": "a: !UNIQMARK7731 x\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+  },
+  {
+   "name": "values-marker-complex-key",
+   "p": "values",
+   "doc": "? [UNIQMARK7731]\n: 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+  },
+  {
+   "name": "values-marker-complex-key-plain",
+   "p": "values",
+   "doc": "? UNIQMARK7731\n: 1\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+  },
+  {
+   "name": "values-marker-flow-alias",
+   "p": "values",
+   "doc": "a: [x, *UNIQMARK7731]\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
+  },
+  {
+   "name": "values-marker-not-yaml-line",
+   "p": "values",
+   "doc": "UNIQMARK7731: [a, b\nother: x\n",
+   "result": "error",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-marker-not-a-map",
+   "p": "values",
+   "doc": "- UNIQMARK7731\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-a-map]: web: the values are not a YAML map."
+  },
+  {
+   "name": "values-marker-ampersand-inside-a-word-is-fine",
+   "p": "values",
+   "doc": "b: http://h/p?q=1&UNIQMARK7731=2\nc: 'a b'\nd: \"x&UNIQMARK7731\"\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-marker-duplicate-key-is-fine",
+   "p": "values",
+   "doc": "UNIQMARK7731: 1\nUNIQMARK7731: 2\n",
+   "result": "pass",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-marker-tab-indent",
+   "p": "values",
+   "doc": "a:\n\tUNIQMARK7731: 1\n",
+   "result": "error",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-marker-ctrl-char",
+   "p": "values",
+   "doc": "a: UNIQMARK7731\u0001\n",
+   "result": "error",
+   "user": "approver-gold"
+  },
+  {
+   "name": "values-marker-quoted-but-after-a-space-is-refused-too",
+   "p": "values",
+   "doc": "a: \"x &UNIQMARK7731 y\"\n",
+   "result": "fail",
+   "user": "approver-gold",
+   "msg": "blueprint-sandbox-values[not-plain-yaml]: web: the values use a YAML anchor, alias, tag or complex key, or a plain value that starts with & * or !; quote the value or write it out."
   }
  ]
 }

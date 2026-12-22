@@ -16,7 +16,7 @@ rbac() { # <rollout switch> -> yes/no: does a group get `create` on configmaps i
   if printf '%s\n' "$out" | grep -qx '  - create'; then echo yes; else echo no; fi
 }
 marker() { # <sandbox switch> -> yes/no: is the capability marker rendered (it needs the real runner, like the run copy)
-  local out; out="$(helm template s "$work/blueprint-sandbox" --set "valuesGuard.enabled=$1" --set valuesGuard.stepUpGroup=g --set runner.mode=real --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' -f "$work/blueprint-sandbox/ci/render-values.yaml" --set networkPolicy.denyLoadBalancerAddresses=false --set "valuesGuard.enabled=$1" -s templates/capabilities.yaml 2>&1)" || true
+  local out; out="$(helm template s "$work/blueprint-sandbox" --set "valuesGuard.enabled=$1" --set valuesGuard.stepUpGroup=g --set runner.mode=real --set 'networkPolicy.apiServerCIDRs={192.0.2.1/32}' --set 'networkPolicy.egressDenyCIDRs={10.0.0.0/8}' --set 'networkPolicy.dnsCIDRs={192.0.2.53/32}' -f "$work/blueprint-sandbox/ci/render-values.yaml" --set networkPolicy.denyLoadBalancerAddresses=false --set "valuesGuard.enabled=$1" --set valuesGuard.rolloutRules=assumed -s templates/capabilities.yaml 2>&1)" || true
   if printf '%s\n' "$out" | grep -qx 'kind: ConfigMap'; then echo yes; else echo no; fi
 }
 guard() { # <sandbox switch> -> yes/no: is the guard policy rendered

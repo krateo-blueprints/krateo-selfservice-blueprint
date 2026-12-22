@@ -22,6 +22,8 @@ mutant() { # <name> <old> <new>: every occurrence of the literal <old> becomes <
   if ! python3 "$here/hack/mutate.py" "$work/values-guard.yaml" "$d/values-guard.yaml" "$2" "$3"; then echo "FAIL  $name: the mutation does not apply"; bad=$((bad+1)); return; fi
   if run "$d"; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1)); else echo "ok    $name: killed"; fi
 }
+mutant "anchors and tags are not tested"   '!variables.doc.matches("(?m)(^|[\\s\\[{,])[&*!][^\\s]") && ' ''
+mutant "complex keys are not tested"       ' && !variables.doc.matches("(?m)^\\s*\\?(\\s|$)")' ''
 mutant "limit 4800 -> 4801"            'size(bytes(variables.doc)) > 4800' 'size(bytes(variables.doc)) > 4801'
 mutant "limit 4800 -> 4799"            'size(bytes(variables.doc)) > 4800' 'size(bytes(variables.doc)) > 4799'
 mutant "bytes counted as characters"   'size(bytes(variables.doc)) > 4800' 'size(variables.doc) > 4800'

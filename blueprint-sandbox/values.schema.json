@@ -512,6 +512,12 @@
           "default": false,
           "description": "Render the typed-values guard, its stamp, the run copy and the capability marker. Off by default."
         },
+        "rolloutRules": {
+          "type": "string",
+          "enum": ["auto", "assumed"],
+          "default": "auto",
+          "description": "auto: the capability marker is rendered only when a lookup finds blueprint-rollout's approval rule, platform-only keys and create right. assumed: no lookup (helm template); no check."
+        },
         "stepUpGroup": {
           "type": "string",
           "maxLength": 253,

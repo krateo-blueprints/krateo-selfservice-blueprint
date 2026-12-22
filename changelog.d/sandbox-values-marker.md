@@ -1,2 +1,3 @@
 ### Added
 - **`blueprint-sandbox`: the capability marker `blueprint-sandbox-capabilities` (`sandboxValues: v1`) tells the portal the typed test values are on.** Rendered in the sandbox namespace only when `valuesGuard.enabled`, `runner.typedValues` and the real runner are all on; absent otherwise, which the page reads as "offer nothing". Tests: `capabilities_test.yaml`.
+- **The marker is rendered only when the cluster shows `blueprint-rollout`'s rules in force** (a lookup of its record and rollout policies and the approvers' create right), so a sandbox chart installed first has no marker until its next upgrade. `valuesGuard.rolloutRules: assumed` skips the lookup for a rendering applied by another tool.

@@ -18,7 +18,7 @@ tests:
     asserts:
       - hasDocuments: {count: 0}
   - it: renders the marker, and only it, when everything is on
-    set: {runner: {mode: real}, valuesGuard: {enabled: true, stepUpGroup: g}}
+    set: {runner: {mode: real}, valuesGuard: {enabled: true, stepUpGroup: g, rolloutRules: assumed}}
     asserts:
       - hasDocuments: {count: 1}
       - isKind: {of: ConfigMap}
@@ -26,6 +26,14 @@ tests:
       - equal: {path: metadata.namespace, value: krateo-sandbox}
       - equal: {path: data, value: {sandboxValues: v1}}
   - it: follows the configured sandbox namespace
-    set: {sandboxNamespace: sbx, runner: {mode: real}, valuesGuard: {enabled: true, stepUpGroup: g}}
+    set: {sandboxNamespace: sbx, runner: {mode: real}, valuesGuard: {enabled: true, stepUpGroup: g, rolloutRules: assumed}}
     asserts:
       - equal: {path: metadata.namespace, value: sbx}
+  - it: renders nothing when the rollout rules are not seen (auto; a rendering cannot look anything up, so it sees none)
+    set: {runner: {mode: real}, valuesGuard: {enabled: true, stepUpGroup: g}}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: rejects a value of rolloutRules that is neither auto nor assumed
+    set: {valuesGuard: {rolloutRules: yes}}
+    asserts:
+      - failedTemplate: {}
