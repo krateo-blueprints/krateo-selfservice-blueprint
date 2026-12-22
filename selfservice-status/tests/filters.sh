@@ -364,22 +364,31 @@ check "childPlatform: the tenant's own 'frontend' does not hide the platform's m
   "$(pexpr "$(papi vcluster-expected-portal fleet-own-frontend-masks)" | jq -c '[.installing,([.notReadyPods[]|select(.reason=="NoPod")|.name])]')" '[true,["frontend"]]'
 
 # ---- the expression never projects ready: true (core-provider reads it as proof when its own check has no evidence) --------------------
-never_true() { # an expression text -> number of (vcluster fixture x pods fixture x cause) combinations whose output has ready == true
-  local ex="$1" n=0 v p c out
+never_true() { # an expression text, optionally one more pods fixture name -> "<outputs with ready == true> <inputs that were built> <combinations tried>"
+  local ex="$1" bad=0 built=0 total=0 v p c inp out
   for v in vcluster-none vcluster-one vcluster-expected-portal vcluster-expected-none vcluster-expected-two vcluster-expected-empty vcluster-expected-blank; do
-    for p in pods-none pods-all-ready pods-frontend-missing pods-snowplow-notready pods-own-frontend-masks pods-own-frontend-broken pods-no-namespace-label; do
+    for p in pods-none pods-all-ready pods-frontend-missing pods-snowplow-notready pods-own-frontend-masks pods-own-frontend-broken pods-no-namespace-label ${2-}; do
       for c in null "$(cause "$good")" "$(jq -nc --arg t "$now_iso" '{state:"notReady",source:"s",reason:"r",message:"m",observedAt:$t}')" "$stale" "$(jq -nc --arg t "$now_iso" '{state:"ok",message:"fine",observedAt:$t}')" "$(jq -nc --arg t "$now_iso" '{state:"unknown",message:"u",observedAt:$t}')"; do
-        out=$(jq -nc --argjson a "$(hapi "$v" "$p" "$c")" '{status:{health:null}, api:$a}' | jq -c "$ex" 2>/dev/null || true)
-        printf '%s' "$out" | jq -e 'type == "object" and .ready == true' >/dev/null 2>&1 && n=$((n+1))
+        total=$((total+1))
+        # An input that could not be built (a missing fixture, a jq failure) is counted as NOT built, never as "no ready: true". The expression's own
+        # output may be empty (no vcluster, no pods data): that is its behaviour, not an error.
+        inp=$(hapi "$v" "$p" "$c" 2>/dev/null || true)
+        if printf "%s" "$inp" | jq -e 'type == "object" and (.vcluster | type == "object") and (.childPods | type == "object")' >/dev/null 2>&1; then built=$((built+1)); else continue; fi
+        out=$(jq -nc --argjson a "$inp" '{status:{health:null}, api:$a}' | jq -c "$ex" 2>/dev/null || true)
+        if printf '%s' "$out" | jq -e 'type == "object" and .ready == true' >/dev/null 2>&1; then bad=$((bad+1)); fi
       done
     done
   done
-  echo "$n"
+  echo "$bad $built $total"
 }
-check "health: over every fixture and cause, no output has ready == true" "$(never_true "$expr")" '0'
+nt=$(never_true "$expr")
+check "health: over all 294 combinations (7 vcluster x 7 pods x 6 causes) none has ready == true" "${nt%% *}" '0'
+check "health: all 294 combinations were really built and evaluated (a fixture error would lower this)" "$(echo "$nt" | cut -d' ' -f2,3)" '294 294'
+nb=$(never_true "$expr" pods-does-not-exist)
+check "health: planted, a fixture that does not exist is reported as not built, never as clean" "$(echo "$nb" | cut -d' ' -f2,3)" '294 336'
 planted="${expr/'{ message: ("no child portal is expected'/'{ ready: true, message: ("no child portal is expected'}"
 [ "$planted" != "$expr" ] || { echo "FAIL planted control: text not found"; fail=1; }
-[ "$(never_true "$planted")" != 0 ] && echo "ok   planted control: a projected ready: true is caught" || { echo "FAIL planted control: ready: true was NOT caught"; fail=1; }
+[ "$(never_true "$planted" | cut -d' ' -f1)" != 0 ] && echo "ok   planted control: a projected ready: true is caught" || { echo "FAIL planted control: ready: true was NOT caught"; fail=1; }
 check "vcluster: a blank annotation (a single space) is the three defaults, not a part named ' '" "$(vc vcluster-expected-blank | jq -c .expected)" 'null'
 check "vcluster: names are trimmed, empty names dropped" "$(vc vcluster-expected-spaced | jq -c .expected)" '["authn","snowplow"]'
 
