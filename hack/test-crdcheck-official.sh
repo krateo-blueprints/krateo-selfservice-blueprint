@@ -10,13 +10,13 @@ cat > "$tmp/docker" <<'S'
 #!/usr/bin/env bash
 # docker run --rm -v DIR:/w:ro IMAGE crdcheck --chart /w/X [--definition /w/Y] --output json
 # Behaves like crdcheck as the image's own user (UID 65532): it prints the JSON result on stdout and exits as crdcheck does. The JSON texts
-# are the tool's: "error" is "reading chart: stat ...: permission denied" (exit 1, as observed) or "...: no such file or directory" (exit 2), or
+# are the tool's: "error" is "reading chart: stat ...: permission denied" (exit 2: an input error, by crdcheck.go) or "...: no such file or directory" (exit 2), or
 # the API server's CEL cost refusal (exit 1).
 mount="" chart="" def=""
 while [ $# -gt 0 ]; do case "$1" in -v) mount="${2%%:*}"; shift;; --chart) chart="${2#/w/}"; shift;; --definition) def="${2#/w/}"; shift;; esac; shift; done
 out() { printf '{\n  "coreProviderVersion": "2.13.182",\n  "error": "%s"\n}\n' "$1"; }
 cost='spec.versions[0].schema.openAPIV3Schema.properties[spec].properties[jobs].x-kubernetes-validations[0].rule: Forbidden: estimated rule cost exceeds budget by factor of 1.9x (try simplifying the rule, or adding maxItems, maxProperties, and maxLength where arrays, maps, and strings are used)'
-denied() { out "reading chart: stat /w/$1: permission denied"; exit 1; }
+denied() { out "reading chart: stat /w/$1: permission denied"; exit 2; }
 # the image's user is neither the owner nor in the group: the directory and the file need the "other" read bit
 python3 -I - "$mount" "$mount/$chart" <<'P' || { [ -f "$mount/$chart" ] && denied "$chart"; }
 import os, stat, sys

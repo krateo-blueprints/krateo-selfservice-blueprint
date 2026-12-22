@@ -13,7 +13,7 @@
 # Exit 0 = the CRD would be accepted, 1 = it would be refused, 2 = usage error (chart unreadable, no values.schema.json). Anything but 0 fails here:
 # a missing or unreadable chart is never valid.
 #
-# The exit code alone is not the verdict: an unreadable chart ends with the same exit code as a refused CRD ("reading chart: stat /w/x.tgz:
+# The exit code alone is not the verdict: an unreadable chart must never pass for a refused CRD ("reading chart: stat /w/x.tgz:
 # permission denied"). So the reason in the JSON ("error") is read: it says "could not be read" (reading chart, permission denied, no such file) or
 # "refused" (the rest), and a planted control must fail for ITS reason, not for any. The image runs as UID 65532, so the mounted directory and files
 # are made world-readable (755/644) and mounted read-only; the container is not run as root.
@@ -91,7 +91,7 @@ for c in "${list[@]}"; do
   fi
   check "$c.tgz" "$def"
   case "$RC" in
-    0) echo "ok    $c";;
+    0) echo "ok    $c (crdcheck exit 0)";;
     *) if unreadable; then echo "FAIL  $c: the chart could not be read (exit $RC), which is not valid and not a verdict on its CRD"
        elif [ "$RC" -eq 1 ]; then echo "FAIL  $c: the CRD would be refused"
        else echo "FAIL  $c: crdcheck exited $RC (usage or input error), which is not valid"; fi
@@ -120,12 +120,14 @@ json.dump(s, open(sys.argv[2], "w"))
 P
   pack planted "$ROOT/backup-copy" "$WORK/planted-schema.json"
   check planted.tgz
+  echo "      crdcheck exit code: $RC"
+  ! unreadable || die "planted control exited $RC because the package could not be read, not because of its CEL cost: the control proves nothing"
   [ "$RC" -eq 1 ] || die "planted control exited $RC, not 1: the check cannot see an unbounded CEL rule"
-  ! unreadable || die "planted control exited 1 because the package could not be read, not because of its CEL cost: the control proves nothing"
   grep -q "estimated rule cost exceeds budget" <<<"$REASON" || die "planted control was refused, but not for CEL cost"
   echo "planted control refused for its CEL cost (exit 1)"
   echo "== planted control 2: a chart that does not exist (must exit 2, say it is missing, and count as a failure)"
   check does-not-exist.tgz
+  echo "      crdcheck exit code: $RC"
   [ "$RC" -eq 2 ] || die "a missing chart exited $RC, not 2"
   grep -qi "no such file" <<<"$REASON" || die "a missing chart exited 2 but the reason is not a missing file"
   echo "missing chart: exit 2, not valid"
