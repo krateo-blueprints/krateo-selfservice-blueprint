@@ -1,0 +1,92 @@
+# A tenant's own snowplow and authn send OTLP to the Service of the child's collector, never to the node's address: in a child the collector
+# is an ordinary Deployment (mode: deployment, no hostPort), nothing listens on the node, and the tenant isolation blocks the way there.
+# Both components' chart default is http://$(HOST_IP):4318, so the installer values must override it for both.
+suite: a child's snowplow and authn send telemetry to the child's collector Service
+templates:
+  - templates/vcluster.yaml
+release:
+  name: acme
+  namespace: tenant-acme
+set:
+  instanceName: acme
+  childAdmin.username: a
+  childAdmin.password: p
+tests:
+  - it: gives snowplow and authn the collector Service by default
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  snowplow:\n(    .*\n)*    env:\n      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local\.krateo-system\.svc:4318"$'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  authn:\n    otel:\n      endpoint: "http://otel-collector-daemonset-local\.krateo-system\.svc:4318"$'
+
+  - it: never names the node's address anywhere in the child's installer values
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'HOST_IP|hostIP'
+
+  - it: the child's collector is a Deployment, which is why the node address cannot work
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  otel-collector-daemonset:\n    opentelemetry-collector:\n      mode: deployment$'
+
+  - it: takes the endpoint from the profile
+    profile:
+      childKrateo.otlpEndpoint: http://collector.example.svc:4318
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector\.example\.svc:4318"'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  authn:\n    otel:\n      endpoint: "http://collector\.example\.svc:4318"$'
+
+  # Planted control: the assertions above must fail when the profile gives no endpoint. With it empty neither key is written, and the
+  # components would fall back to the node address.
+  - it: (planted control) an empty endpoint writes neither key
+    profile:
+      childKrateo.otlpEndpoint: ""
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'OTEL_EXPORTER_OTLP_ENDPOINT'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  authn:'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  (krateo-sse-proxy|oasgen-provider):'
+
+  - it: gives sse-proxy and the generated REST controllers the same address
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  krateo-sse-proxy:\n    otel:\n      endpoint: "http://otel-collector-daemonset-local\.krateo-system\.svc:4318"$'
+      # nodeLocalEndpoint false, or the node address silently overrides rdc.env; "true" is a string (rdc.env is string-valued)
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  oasgen-provider:\n    rdc:\n      otel:\n        nodeLocalEndpoint: false\n      env:\n        OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local\.krateo-system\.svc:4318"\n        OTEL_TRACING_ENABLED: "true"$'
+
+  - it: writes each of those component keys once, from the one profile value
+    profile:
+      childKrateo.otlpEndpoint: http://collector.example.svc:4318
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^  krateo-sse-proxy:\n    otel:\n      endpoint: "http://collector\.example\.svc:4318"$'
+      - matchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: '(?m)^      env:\n        OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector\.example\.svc:4318"\n        OTEL_TRACING_ENABLED: "true"$'
+      - notMatchRegex:
+          path: spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values
+          pattern: 'otel-collector-daemonset-local\.krateo-system\.svc:4318"[\s\S]*otel-collector-daemonset-local\.krateo-system\.svc:4318"[\s\S]*otel-collector-daemonset-local\.krateo-system\.svc:4318'

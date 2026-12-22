@@ -1,0 +1,41 @@
+name: child-otlp-endpoint-kind
+
+# A child's snowplow reaches the child's own collector (hack/kind-child-otlp-endpoint.sh): the endpoint in this checkout's child installer values is the
+# collector's Service, a request to the real snowplow produces a span in that collector, and the chart's default (the node's address) delivers none.
+on:
+  pull_request:
+    paths:
+      - "child-platform-profile/**"
+      - "chart/templates/vcluster.yaml"
+      - "hack/kind-child-otlp-endpoint.sh"
+      - ".github/workflows/child-otlp-endpoint-kind.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  otlp:
+    name: child otlp endpoint
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Stamp the CHART_VERSION placeholder
+        run: find . -name Chart.yaml -not -path './.git/*' -exec sed -i "s/CHART_VERSION/0.0.0-ci/g" {} +
+
+      - name: A child's snowplow reaches the child's collector
+        run: bash hack/kind-child-otlp-endpoint.sh

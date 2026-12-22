@@ -216,6 +216,11 @@
                           }
                         }
                       },
+                      "otlpEndpoint": {
+                        "type": "string",
+                        "pattern": "^(https?://[^\\s$]+)?$",
+                        "description": "OTLP/HTTP endpoint the child's snowplow and authn send to: the Service of the child's own collector. Empty gives neither component an endpoint (their chart default, the node address, then applies)."
+                      },
                       "snowplow": {
                         "type": "object",
                         "description": "The child's snowplow.",
