@@ -153,3 +153,34 @@ for i in 1 2 3; do sp_request "$svc.krateo-system" "$port"; done
 sleep 20; save_log
 has_signal "$work/collector.log" ResourceSpans snowplow && fail "(control) a span arrived although the endpoint is the node address: the test has no teeth" || pass "(control) no span arrives with the node address"
 has_signal "$work/collector.log" ResourceMetrics snowplow && fail "(control) metrics arrived although the endpoint is the node address" || pass "(control) no metrics arrive with the node address"
+
+step "6. sse-proxy and the generated REST controllers: the child's values reach the finished objects"
+[ "$(yq '.componentValues.krateo-sse-proxy.otel.endpoint' "$work/installer-values.yaml")" = "$EP" ] && pass "sse-proxy gets the same endpoint" || fail "sse-proxy endpoint differs"
+[ "$(yq '.componentValues.oasgen-provider.rdc.env.OTEL_EXPORTER_OTLP_ENDPOINT' "$work/installer-values.yaml")" = "$EP" ] && pass "the REST controllers get the same endpoint (rdc.env)" || fail "rdc.env endpoint differs"
+[ "$(yq '.componentValues.oasgen-provider.rdc.otel.nodeLocalEndpoint' "$work/installer-values.yaml")" = "false" ] && pass "rdc.otel.nodeLocalEndpoint is false" || fail "nodeLocalEndpoint is not false"
+OV="$(yq '.components[] | select(.name == "oasgen-provider") | .version' "$work/inst/installer/files/component-pins.min.yaml")"
+echo "installer $ver pins oasgen-provider $OV"
+yq '.componentValues.oasgen-provider' "$work/installer-values.yaml" > "$work/oasgen-values.yaml"
+H template og oci://ghcr.io/krateo-platformops/charts/oasgen-provider --version "$OV" -n krateo-system --kube-version 1.36.0 -f "$work/oasgen-values.yaml" > "$work/oasgen-render.yaml" 2> "$work/oasgen-render.err" || { fail "oasgen-provider $OV did not render: $(tail -3 "$work/oasgen-render.err")"; exit 1; }
+python3 -I - "$work/oasgen-render.yaml" "$EP" <<'PY' && pass "the finished controller ConfigMap carries the collector Service and the Deployment has no node-address entry" || fail "the finished controller objects are wrong (see above)"
+import sys, yaml
+ep = sys.argv[2]; cm = dep = None
+for d in yaml.safe_load_all(open(sys.argv[1])):
+    if d and d.get("kind") == "ConfigMap":
+        n = d["metadata"]["name"]
+        if n.endswith("-rdc-configmap"): cm = d["data"]["configmap.yaml"]
+        if n.endswith("-rdc-deployment"): dep = d["data"]["deployment.yaml"]
+ok = True
+if cm is None or dep is None: print("rdc configmap/deployment templates not found"); sys.exit(1)
+if f'OTEL_EXPORTER_OTLP_ENDPOINT: "{ep}"' not in cm: print("configmap template lacks the endpoint"); ok = False
+if 'OTEL_TRACING_ENABLED: "true"' not in cm: print("configmap template lacks OTEL_TRACING_ENABLED"); ok = False
+# an env entry would win over the ConfigMap's value (envFrom): none may name the node address or the endpoint
+for line in dep.splitlines():
+    s = line.strip()
+    if s.startswith("#"): continue
+    if "HOST_IP" in s or "OTEL_EXPORTER_OTLP_ENDPOINT" in s: print("deployment template names:", s); ok = False
+sys.exit(0 if ok else 1)
+PY
+# planted control: with the chart's own switch on, the same check must see the node address, so the test above has teeth
+printf 'rdc:\n  otel:\n    nodeLocalEndpoint: true\n' > "$work/oasgen-node.yaml"
+H template og oci://ghcr.io/krateo-platformops/charts/oasgen-provider --version "$OV" -n krateo-system --kube-version 1.36.0 -f "$work/oasgen-node.yaml" > "$work/oasgen-node-render.yaml" 2>/dev/null; grep -q 'name: HOST_IP' "$work/oasgen-node-render.yaml" && pass "(control) with nodeLocalEndpoint true the Deployment template names HOST_IP" || fail "(control) nodeLocalEndpoint true does not produce HOST_IP: the check has no teeth"
