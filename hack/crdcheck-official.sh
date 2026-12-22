@@ -13,9 +13,15 @@
 # Exit 0 = the CRD would be accepted, 1 = it would be refused, 2 = usage error (chart unreadable, no values.schema.json). Anything but 0 fails here:
 # a missing or unreadable chart is never valid.
 #
+# The exit code alone is not the verdict: an unreadable chart ends with the same exit code as a refused CRD ("reading chart: stat /w/x.tgz:
+# permission denied"). So the reason in the JSON ("error") is read: it says "could not be read" (reading chart, permission denied, no such file) or
+# "refused" (the rest), and a planted control must fail for ITS reason, not for any. The image runs as UID 65532, so the mounted directory and files
+# are made world-readable (755/644) and mounted read-only; the container is not run as root.
+#
 # Planted controls, which must FAIL, so the step cannot go blind:
-#   1. backup-copy packaged with jobs.maxItems removed from its values.schema.json: its CEL rules are unbounded and the CRD is refused (exit 1);
-#   2. a chart path that does not exist: exit 2, which must fail too.
+#   1. backup-copy packaged with jobs.maxItems removed from its values.schema.json: its CEL rules are unbounded and the CRD is refused, for the CEL cost
+#      (exit 1 and the error says "estimated rule cost exceeds budget"; an unreadable package would also exit 1 and does not count);
+#   2. a chart path that does not exist: exit 2 and the error says "no such file", which must fail too.
 # What this does not replace: hack/crdgen-live.sh (CR admission cases against a real kube-apiserver) and hack/crdgen-cost-live.sh (the same CRDs
 # offered to the real API server of Kubernetes 1.36 and 1.37, whose estimators may differ from the one vendored in the image).
 #
@@ -26,17 +32,31 @@ ROOT="${CRDCHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 IMAGE="${CRDCHECK_IMAGE:-$(grep -v '^[[:space:]]*#' "$ROOT/hack/crdgen/crdcheck.image" | head -1 | tr -d '[:space:]')}"
 DOCKER="${CRDCHECK_DOCKER:-docker}"
 VERSION_STAMP="${CRDCHECK_CHART_VERSION:-0.0.0}"
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)"; chmod 755 "$WORK"
 trap 'rm -rf "$WORK"' EXIT
 die() { echo "FAIL  $*" >&2; exit 1; }
 [ -n "$IMAGE" ] || die "no crdcheck image"
 
-# check TGZ [DEFINITION]: runs crdcheck, prints its output, returns its exit code.
+# check TGZ [DEFINITION]: runs crdcheck as the image's own user on a read-only mount, with stdout (the JSON) and stderr kept apart. Sets RC and
+# REASON (the JSON's "error", or the raw output when there is no JSON), and prints the output. The directory and files are made readable first.
 check() {
   local args=(crdcheck --chart "/w/$1" --output json)
   [ -z "${2:-}" ] || args+=(--definition "/w/$2")
-  "$DOCKER" run --rm -v "$WORK:/w:ro" "$IMAGE" "${args[@]}"
+  chmod -R a+rX "$WORK"
+  set +e; "$DOCKER" run --rm -v "$WORK:/w:ro" "$IMAGE" "${args[@]}" > "$WORK/.out.json" 2> "$WORK/.err.txt"; RC=$?; set -e
+  REASON="$(python3 -I - "$WORK/.out.json" "$WORK/.err.txt" <<'P'
+import json, sys
+raw = open(sys.argv[1]).read()
+try:
+    print(json.loads(raw).get("error", ""))
+except Exception:
+    print((raw + open(sys.argv[2]).read()).strip().replace("\n", " ")[:400] or "(no output)")
+P
+)"
+  [ -z "$REASON" ] || echo "      reason: $REASON"
 }
+# unreadable: the reason says the chart could not be read, not that its CRD was refused.
+unreadable() { grep -qiE 'reading chart|permission denied|no such file|not readable|chart unreadable' <<<"$REASON"; }
 # pack NAME DIR [SCHEMA]: package DIR with a real version (and SCHEMA as its values.schema.json when given) into $WORK/NAME.tgz.
 pack() {
   local name="$1" src="$2" schema="${3:-}" d="$WORK/src-$1"
@@ -69,11 +89,13 @@ for c in "${list[@]}"; do
   if [ -f "$ROOT/$c/compositiondefinition.yaml" ]; then
     def="$c.definition.yaml"; sed "s/CHART_VERSION/$VERSION_STAMP/g" "$ROOT/$c/compositiondefinition.yaml" > "$WORK/$def"
   fi
-  set +e; out="$(check "$c.tgz" "$def" 2>&1)"; rc=$?; set -e
-  case "$rc" in
+  check "$c.tgz" "$def"
+  case "$RC" in
     0) echo "ok    $c";;
-    1) echo "FAIL  $c: the CRD would be refused"; echo "$out" | sed 's/^/      /'; fail=$((fail + 1));;
-    *) echo "FAIL  $c: crdcheck exited $rc (usage or input error), which is not valid"; echo "$out" | sed 's/^/      /'; fail=$((fail + 1));;
+    *) if unreadable; then echo "FAIL  $c: the chart could not be read (exit $RC), which is not valid and not a verdict on its CRD"
+       elif [ "$RC" -eq 1 ]; then echo "FAIL  $c: the CRD would be refused"
+       else echo "FAIL  $c: crdcheck exited $RC (usage or input error), which is not valid"; fi
+       fail=$((fail + 1));;
   esac
 done
 
@@ -97,12 +119,15 @@ if not n:
 json.dump(s, open(sys.argv[2], "w"))
 P
   pack planted "$ROOT/backup-copy" "$WORK/planted-schema.json"
-  set +e; out="$(check planted.tgz 2>&1)"; rc=$?; set -e
-  [ "$rc" -eq 1 ] || { echo "$out"; die "planted control exited $rc, not 1: the check cannot see an unbounded CEL rule"; }
-  echo "planted control refused (exit 1)"
-  echo "== planted control 2: a chart that does not exist (must exit 2, and must count as a failure)"
-  set +e; out="$(check does-not-exist.tgz 2>&1)"; rc=$?; set -e
-  [ "$rc" -eq 2 ] || { echo "$out"; die "a missing chart exited $rc, not 2"; }
+  check planted.tgz
+  [ "$RC" -eq 1 ] || die "planted control exited $RC, not 1: the check cannot see an unbounded CEL rule"
+  ! unreadable || die "planted control exited 1 because the package could not be read, not because of its CEL cost: the control proves nothing"
+  grep -q "estimated rule cost exceeds budget" <<<"$REASON" || die "planted control was refused, but not for CEL cost"
+  echo "planted control refused for its CEL cost (exit 1)"
+  echo "== planted control 2: a chart that does not exist (must exit 2, say it is missing, and count as a failure)"
+  check does-not-exist.tgz
+  [ "$RC" -eq 2 ] || die "a missing chart exited $RC, not 2"
+  grep -qi "no such file" <<<"$REASON" || die "a missing chart exited 2 but the reason is not a missing file"
   echo "missing chart: exit 2, not valid"
 fi
 
