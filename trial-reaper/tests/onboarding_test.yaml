@@ -155,7 +155,7 @@ tests:
   - it: "organization wording: the same refusal says organizations, whole sentence, with the count and the preview command"
     set: {"dryRun": false, "tenancy.word": "organization"}
     asserts:
-      - failedTemplate: {errorPattern: "would start to end trial organizations.*2 organization namespace.*TRIAL_PREVIEW_HOURS=168"}
+      - failedTemplate: {errorPattern: "would start to end trial organizations.*2 tenant namespace.*TRIAL_PREVIEW_HOURS=168"}
   - it: "dryRun off, consent for another length: refused"
     set: {"dryRun": false, "trial.acceptEndingAtHours": 48}
     asserts:

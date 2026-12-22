@@ -14,13 +14,13 @@
 {{- fail "enabled is false, so tenant-onboarding would install nothing and report success. To turn tenant onboarding off, do not install the chart: disable features.tenantOnboarding, instead of setting enabled to false" }}
 {{- end }}
 {{- if not (hasKey (.Values.role | default dict) "rules") }}
-{{- fail (include "tenant-onboarding.say" (list . "role.rules is required: the Role every tenant namespace gets (the schema asks for at least one rule)" "role.rules is required: the Role every organization namespace gets (the schema asks for at least one rule)")) }}
+{{- fail "role.rules is required: the Role every tenant namespace gets (the schema asks for at least one rule)" }}
 {{- end }}
 {{- if not (hasKey (.Values.limitRange | default dict) "defaultRequest") }}
-{{- fail (include "tenant-onboarding.say" (list . "limitRange.defaultRequest is required: the default container requests in every tenant namespace" "limitRange.defaultRequest is required: the default container requests in every organization namespace")) }}
+{{- fail "limitRange.defaultRequest is required: the default container requests in every tenant namespace" }}
 {{- end }}
 {{- if not (hasKey (.Values.resourceQuota | default dict) "hard") }}
-{{- fail (include "tenant-onboarding.say" (list . "resourceQuota.hard is required: the quota every tenant namespace gets" "resourceQuota.hard is required: the quota every organization namespace gets")) }}
+{{- fail "resourceQuota.hard is required: the quota every tenant namespace gets" }}
 {{- end }}
 {{- if not (hasKey (.Values.kyvernoRbac | default dict) "reportsControllerSecretRead") }}
 {{- fail "kyvernoRbac.reportsControllerSecretRead is required (true or false)" }}

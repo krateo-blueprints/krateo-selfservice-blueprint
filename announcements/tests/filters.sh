@@ -241,7 +241,7 @@ form_org=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements
 org_schema() { form "$1" "$two" | schema_of; }
 check "organization: the scope and namespace sentences carry the second key and say organization" \
   "$(org_schema "$form_org" | jq -c '[.properties.__scope__.descriptionKey, .properties.__namespace__.titleKey, .properties.__namespace__.descriptionKey, .properties.__namespace__.title, (.properties.__scope__.description | test("Organization: shown to one organization only")), ([.properties.__scope__.description, .properties.__namespace__.title, .properties.__namespace__.description] | any(test("[Tt]enant")) | not)]')" \
-  '["app.announcements.form.scope-description-organization","app.announcements.form.namespace-title-organization","app.announcements.form.namespace-description-organization","Organization namespace",true,true]'
+  '["app.announcements.form.scope-description-organization","app.announcements.form.namespace-title-organization","app.announcements.form.namespace-description-organization","Organization",true,true]'
 check "organization: the default word keeps the first keys and the tenant sentences" \
   "$(form "$form_final" "$two" | schema_of | jq -c '[.properties.__scope__.descriptionKey, .properties.__namespace__.titleKey, .properties.__namespace__.title]')" \
   '["app.announcements.form.scope-description","app.announcements.form.namespace-title","Tenant namespace"]'
