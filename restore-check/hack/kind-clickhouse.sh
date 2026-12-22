@@ -284,20 +284,35 @@ run_check() { # [cronjob]: starts the weekly job (or the named CronJob), waits, 
 }
 line() { jq -r --arg s "$1" "select(.set == \$s) | $2" "$S/lines"; }   # a jq expression over the line of a set
 nopods() { check "$1: no pod of a run is left in the scratch namespace" "$(k -n restore-check-scratch get pods -o name 2>/dev/null | tr '\n' ' ')" ""; }
-versions_list() { # every object version of the bucket, sorted, read until two reads in a row are the same and not empty (a lost or cut
-  # output of kubectl run --rm -i must not look like a change in the bucket)
-  local i prev="" cur
-  for i in 1 2 3 4 5 6 7 8; do
-    cur=$(mcr ls --versions --recursive a/bkt 2>/dev/null | sed -E 's/^\[[^]]*\] +//' | sort)
-    [ -n "$cur" ] && [ "$cur" = "$prev" ] && { echo "$cur"; return 0; }
-    prev=$cur; sleep 2
+# Every object version of the bucket, read from the LOG of a pod that has finished (not through kubectl run --rm -i, which can lose or cut
+# output), and accepted only if the listing proves its own end: `mc ls --summarize` prints "Total Objects: N" after the last entry, and the
+# number of entries read must be N. Otherwise it is read again; after 5 tries it is "listing incomplete", never a count.
+mc_pod_ok() { [ "$(k -n store get pod "$1" -o jsonpath='{.status.phase}' 2>/dev/null)" = Succeeded ]; }
+versions_list() {
+  local i n out total entries
+  for i in 1 2 3 4 5; do
+    mcn=$((mcn+1)); n="mcl$mcn"
+    k -n store run "$n" --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$ROOT_USER:$ROOT_PASS@$MINIO_HP" -- ls --versions --recursive --summarize a/bkt >/dev/null 2>&1
+    if waitFor 60 mc_pod_ok "$n"; then
+      out=$(k -n store logs "$n" 2>/dev/null)
+      total=$(sed -nE 's/^Total Objects: *([0-9]+).*/\1/p' <<<"$out" | tail -1)
+      entries=$(grep -cE '^\[[0-9-]+ ' <<<"$out")
+      k -n store delete pod "$n" --wait=false >/dev/null 2>&1
+      if [ -n "$total" ] && [ "$total" -gt 0 ] && [ "$total" = "$entries" ]; then
+        grep -E '^\[[0-9-]+ ' <<<"$out" | sed -E 's/^\[[^]]*\] +//' | sort; return 0
+      fi
+      echo "      (listing try $i: $entries entries read, summary says '${total:-none}')" >&2
+    else
+      k -n store delete pod "$n" --wait=false >/dev/null 2>&1
+    fi
+    sleep 2
   done
-  echo "$cur"
+  return 1
 }
 versions() { versions_list | wc -l | tr -d ' '; }
 
 step "1. the passing run, both sets"
-versions_list > "$S/versions.before"; V0=$(wc -l < "$S/versions.before" | tr -d " ")
+versions_list > "$S/versions.before" || { fail "listing incomplete (before the run)"; exit 1; }; V0=$(wc -l < "$S/versions.before" | tr -d " ")
 run_check
 check "audit: ok" "$(line audit '.result + "/" + .reason')" "ok/none"
 check "audit: the newest COMPLETE backup (c3 has no metadata.json and is ignored)" "$(line audit .backup_id)" c2
@@ -316,16 +331,20 @@ has_in_log "audit counts exampledb.events=120" && pass "audit: the Replicated ta
 has_in_log "billing counts exampledb.records=160" && pass "billing: the plain count includes the duplicates (160), FINAL is compared separately" || fail "billing plain count in the log"
 check "billing: the newest complete backup" "$(line billing .backup_id)" c2
 nopods "pass"
-versions_list > "$S/versions.after"
+versions_list > "$S/versions.after" || { fail "listing incomplete (after the run)"; exit 1; }
 check "the bucket holds nothing the job wrote (object versions before and after)" "$(wc -l < "$S/versions.after" | tr -d ' ')" "$V0"
-diff "$S/versions.before" "$S/versions.after" | head -20 | sed 's/^/      | version diff: /'
-job_wrote=$(diff "$S/versions.before" "$S/versions.after" | grep -c '^>' || true)
-check "no object version appeared between the two reads (the diff, not the count)" "$job_wrote" 0
+appeared=$(comm -13 "$S/versions.before" "$S/versions.after"); gone=$(comm -23 "$S/versions.before" "$S/versions.after")
+check "no object version appeared" "$(printf '%s\n' "$appeared" | grep -c .)" 0
+check "no object version disappeared" "$(printf '%s\n' "$gone" | grep -c .)" 0
+[ -z "$appeared" ] || echo "$appeared" | head -20 | sed 's/^/      | appeared: /'
+[ -z "$gone" ] || echo "$gone" | head -20 | sed 's/^/      | disappeared: /'
 grep -q "$RO_PASS" "$S/run.log" && fail "the secret key is in the job log" || pass "the secret key is not in the job log"
 
 step "2. the key is read-only"
 out=$(mc "$RO_USER" "$RO_PASS" ls a/bkt/pre/audit/ 2>&1) && pass "list works with it" || fail "list with the read-only key: $out"
 mc "$RO_USER" "$RO_PASS" rm a/bkt/pre/audit/c1/c2/metadata.json >/dev/null 2>&1 && fail "the read-only key could delete" || pass "a delete with it is refused"
+printf 'written by the read-only key' | mc "$RO_USER" "$RO_PASS" pipe a/bkt/pre/audit/c1/written-by-the-read-only-key >/dev/null 2>&1 && fail "the read-only key could write an object into the set's prefix" || pass "a PutObject with it into the set's prefix is refused"
+check "and no such object exists" "$(versions_list | grep -c written-by-the-read-only-key)" 0
 mc "$RO_USER" "$RO_PASS" mb a/other >/dev/null 2>&1 && fail "the read-only key could create a bucket" || pass "a write with it is refused"
 
 step "3a. a planted wrong row count"
