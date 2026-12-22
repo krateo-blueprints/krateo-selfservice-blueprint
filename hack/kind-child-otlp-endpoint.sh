@@ -131,7 +131,8 @@ K -n krateo-system rollout status deploy/snowplow --timeout=300s >/dev/null 2>&1
 svc=$(K -n krateo-system get svc -l app.kubernetes.io/name=snowplow -o jsonpath='{.items[0].metadata.name}')
 port=$(K -n krateo-system get svc "$svc" -o jsonpath='{.spec.ports[0].port}')
 for i in 1 2 3 4 5 6; do sp_request "$svc.krateo-system" "$port" || break; save_log; has_signal "$work/collector.log" ResourceSpans snowplow && break; sleep 5; done
-save_log
+# metrics are exported on the SDK's interval (60 s by default), later than the first spans: wait for them
+for i in $(seq 1 24); do save_log; has_signal "$work/collector.log" ResourceMetrics snowplow && break; sleep 5; done
 has_signal "$work/collector.log" ResourceMetrics snowplow && pass "metrics of service.name snowplow arrived in the child's collector" || fail "no snowplow metrics in the collector's log"
 if has_signal "$work/collector.log" ResourceSpans snowplow; then pass "a span of service.name snowplow arrived in the child's collector"
 else
@@ -151,7 +152,7 @@ grep -q 'HOST_IP' "$work/env.out" && pass "(control) the default endpoint is the
 svc=$(K -n krateo-system get svc -l app.kubernetes.io/name=snowplow -o jsonpath='{.items[0].metadata.name}')
 port=$(K -n krateo-system get svc "$svc" -o jsonpath='{.spec.ports[0].port}')
 for i in 1 2 3; do sp_request "$svc.krateo-system" "$port"; done
-sleep 20; save_log
+sleep 75; save_log # longer than one metrics interval, so a missing metric means something
 has_signal "$work/collector.log" ResourceSpans snowplow && fail "(control) a span arrived although the endpoint is the node address: the test has no teeth" || pass "(control) no span arrives with the node address"
 has_signal "$work/collector.log" ResourceMetrics snowplow && fail "(control) metrics arrived although the endpoint is the node address" || pass "(control) no metrics arrive with the node address"
 
