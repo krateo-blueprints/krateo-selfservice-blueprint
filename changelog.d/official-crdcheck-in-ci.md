@@ -1,0 +1,3 @@
+### Added
+
+- **CI runs the official core-provider `crdcheck` over every chart.** The new `crdcheck-official` workflow packages every chart (the installer makes a CompositionDefinition for each component it pins; test fixtures stay out; a chart without a schema must be named in `hack/crdgen/no-schema.txt`) with a real version and asks core-provider 2.13.182's own offline check whether the CRD generated from it would be accepted (generation as the controller does it, then the API server's CRD validation, CEL cost included). A planted chart whose CRD is refused must fail the step, and so must a missing chart. `crdgen-kind` and `crdgen-cost-kind` stay: they cover CR admission and the real API server of 1.36 and 1.37.

@@ -1,0 +1,36 @@
+name: crdcheck-official
+
+# The official core-provider `crdcheck` over every chart here (the installer makes a CompositionDefinition for each component it pins; test fixtures stay out; hack/crdcheck-official.sh;
+# its header says which charts, how they are packaged, and the planted controls). It answers, with no cluster, whether the CRD generated from
+# the chart would be accepted: the generation the CompositionDefinition controller runs, then the API server's own CRD validation, CEL cost
+# estimate included. It complements crdgen-kind (CR admission cases) and crdgen-cost-kind (the real API server of 1.36 and 1.37), which stay.
+# The image is pulled once, by digest (hack/crdgen/crdcheck.image). The self-test of the script runs first, with a stubbed docker.
+on:
+  pull_request:
+    paths:
+      - "*/values.schema.json"
+      - "*/Chart.yaml"
+      - "*/compositiondefinition.yaml"
+      - "hack/crdgen/no-schema.txt"
+      - "hack/crdcheck-official.sh"
+      - "hack/test-crdcheck-official.sh"
+      - "hack/crdgen/crdcheck.image"
+      - ".github/workflows/crdcheck-official.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  crdcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Self-test of the check (stubbed docker)
+        run: bash hack/test-crdcheck-official.sh
+
+      - name: crdcheck over every chart, and its planted controls
+        run: bash hack/crdcheck-official.sh
