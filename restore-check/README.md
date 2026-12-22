@@ -107,13 +107,23 @@ on localhost only, has no Service, no Keeper, and its data is an `emptyDir`):
    of that comparison and never zero, the note is logged, and the line says `"comparison": "not_compared"`. No plain count at all is
    `verify_failed`. Otherwise the line says `exact` or `range` (a table written during the backup). A mismatch is `count_mismatch`. The
    closed-day count that very large tables may later carry is not read yet.
-6. One query: `max(newest.column)` of `newest.table`; an empty or epoch value is `verify_failed`. It is printed as `newest`.
+5b. **The seal chain, when the set has one** (`sealChain.enabled`, with `sealTable` and `wormTable`, both among `tables`; for the audit set that holds
+   krateo-audit-worm's two tables). The chain is recomputed on the RESTORED tables with the same rules as that chart's own verifier: seals in sequence,
+   windows that follow each other from the epoch, every seal's segment hash recomputed from the rows of its window, its chained hash, and its link to the
+   previous seal; and every row of the WORM table is hashed again and compared with its stored `row_hash` (the segment check only re-hashes the stored
+   hashes, so an edited row would pass it). A problem in either is `chain_broken`; a restore with no seal at all is `verify_failed` (an empty chain is "ok"
+   for a fresh install and wrong for a backup that is meant to hold history). stderr names the seals and rules that failed
+   (`2:segment`), and the line carries `chain_seals`. The SQL is vendored (`files/seal-chain.sql`, `files/seal-rowhash.sql`, with their source
+   commit and checksums in `files/VENDORED`); CI fetches the source and fails if a copy has drifted. A backup is not one instant: list the seal table
+   BEFORE the WORM table in the backup set, so a seal never covers rows the backup's WORM copy lacks.
+6. Two queries: `max(newest.column)` and `min(newest.column)` of `newest.table`. An empty or epoch value is `verify_failed`; so is an oldest value later
+   than the newest, or a newest value later than the end of the backup that holds it (five minutes of slack). They are printed as `newest` and `oldest`.
 7. The age of the backup (`now - end_time`) against `rpoTargetSeconds.<set>`: over it is `rpo_exceeded`.
 8. The pod is deleted, also after a failure; the sweeper removes any pod of a run older than `ttlHours`.
 
 The result line is the same as for `keycloak` (`set` is `audit` or `billing`); `rpo_seconds` is the backup's age and `newest` the newest
 record. New fields: `comparison` and, when it applies, `mixed_versions`. New reasons: `download`, `chain_mismatch` (a metadata.json read from
-another directory than it names), `version_unlisted`. Alerts: the same `missing` and `failed` pair per enabled set.
+another directory than it names), `chain_broken` (the seal chain or a row hash of the restored tables does not verify), `version_unlisted`. New fields: `oldest`, `chain_seals`. Alerts: the same `missing` and `failed` pair per enabled set.
 
 **The daily light check (`probe`).** A CronJob `restore-check-probe` (`probe.schedule`, default 04:40 UTC; `probe.enabled`, rendered only when a
 ClickHouse set is on) runs `restore-check.sh probe`: with the same read-only key it only finds the newest complete backup of each set (the

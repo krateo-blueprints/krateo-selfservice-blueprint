@@ -173,8 +173,17 @@ sets:
     # The tables to restore and count, as database.table. Tables only, never views. Tables of a Replicated engine are restored as plain
     # tables of the same engine family without Keeper: their definition is read from the backup itself. No default.
     tables: []
-    # The one meaningful query: the newest value of a time column of one of the tables above (it must be set and not the epoch).
+    # The one meaningful query: the newest value of a time column of one of the tables above (it must be set and not the epoch). The oldest
+    # value of the same column is read too and printed (`oldest`); the oldest later than the newest, or a newest later than the backup's own
+    # end time (plus five minutes), fails the run (verify_failed).
     newest: {table: "", column: ""}
+    # The tamper-evidence chain of the audit trail (krateo-audit-worm's seal table and WORM table), recomputed on the RESTORED tables with the
+    # same rules as that chart's verifier (files/seal-chain.sql, vendored, see files/VENDORED): every seal's segment and chained hash, the
+    # window linkage, and every row against its own row_hash. Off by default; for a set that holds those two tables. A restore whose chain
+    # does not verify is `chain_broken`; one with no seal at all is `verify_failed`. A table is named `database.table` and is one of `tables`.
+    # A backup is not one instant: the seal table must not be backed up AFTER the WORM table, or its newest seal could cover rows the
+    # backup's WORM copy lacks (list them in that order in the backup set: the seal table before the WORM table).
+    sealChain: {enabled: false, sealTable: "", wormTable: ""}
     # Each step has its own limit: the throwaway pod to become Ready; reading the backup's metadata; the whole restore. With an untrusted
     # storage certificate ClickHouse retries for minutes, so a limit is what makes the run fail (reason=timeout).
     readyTimeoutSeconds: 300

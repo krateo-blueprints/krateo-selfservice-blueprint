@@ -1,0 +1,12 @@
+# Vendored from krateo-platformops/observability, chart krateo-audit-worm. hack/check-seal-chain-vendored.py compares each file with its source.
+source_repo: krateo-platformops/observability
+source_commit: afeea2cbe292c92dfa11be510e285d42b3cb3fea
+seal-chain.sql:
+  source_path: charts/krateo-audit-worm/templates/configmap-scripts.yaml
+  source_key: verify-chain.sql
+  sha256_of_source_block: c1276d7ff96ed0e3982e7997980bb8948091c9138dd049b6e7b62f4adcf14b26
+  edits: "{{ .Values.sealTable }} -> __SEAL__, {{ .Values.wormTable }} -> __WORM__, four comment lines added on top"
+seal-rowhash.sql:
+  source_path: charts/krateo-audit-worm/templates/_helpers.tpl
+  source_key: define krateo-audit-worm.rowHash
+  sha256_of_source_expression: b8ce2bb7f22dd7a0cf5fdaf87d016035a7a759296e6f3a033daae17876079958

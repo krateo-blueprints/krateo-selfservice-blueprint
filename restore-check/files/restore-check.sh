@@ -7,7 +7,7 @@
 #
 # What it prints: on STDOUT, ONE JSON object per set per run, closed-set values only, no free text (the Alerts read it):
 #   {"event":"krateo.backup.restore_check","set":"keycloak","result":"ok|failed","reason":"none|download|restore|count_mismatch|
-#    chain_mismatch|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
+#    chain_mismatch|chain_broken|verify_failed|timeout|rpo_exceeded|rpo_unknown","backup_id":"..","newest":"RFC 3339 UTC","rto_seconds":N,
 #    "rpo_seconds":N,"run_id":".."}
 # A field that is not known is OMITTED (never 0 or -1): no rto_seconds when the copy never became Ready, no rpo_seconds and no newest
 # when the RPO could not be read, no backup_id when the locked copy's inventory could not be read. Everything else (progress, diagnostics, the
@@ -43,12 +43,12 @@ CH_POD=""        # the throwaway ClickHouse pod of the set being run, "" when th
 RUN_ID=""        # the run being made, for the label and the lines
 CURRENT_NAME=""  # the name of the scratch objects being made (rc-<set>-<suffix>)
 # What is known of the run so far; "" means unknown and the field is left out of the line.
-RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; CMP=""; MIXED=""
+RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""
 EVENT=krateo.backup.restore_check   # the daily light check prints krateo.backup.backup_probe
 
 emit() { # <set> <result> <reason>
   jq -nc --arg set "$1" --arg result "$2" --arg reason "$3" --arg run "$RUN_ID" --arg bid "$BACKUP_ID" --arg newest "$NEWEST" \
-    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" \
+    --arg rto "$RTO" --arg rpo "$RPO" --arg cmp "$CMP" --arg mixed "$MIXED" --arg ev "$EVENT" --arg oldest "$OLDEST" --arg seals "$SEALS" \
     '{event: $ev, set: $set, result: $result, reason: $reason}
      + (if $bid != "" then {backup_id: $bid} else {} end)
      + (if $newest != "" then {newest: $newest} else {} end)
@@ -56,6 +56,8 @@ emit() { # <set> <result> <reason>
      + (if $rpo != "" then {rpo_seconds: ($rpo | tonumber)} else {} end)
      + (if $cmp != "" then {comparison: $cmp} else {} end)
      + (if $mixed != "" then {mixed_versions: true} else {} end)
+     + (if $oldest != "" then {oldest: $oldest} else {} end)
+     + (if $seals != "" then {chain_seals: ($seals | tonumber)} else {} end)
      + {run_id: $run}' >&3
 }
 fail_set() { # <set> <reason> [detail for people, on stderr]
@@ -482,10 +484,36 @@ ch_newest_backup() {
   return 0
 }
 
+# ch_seal_chain <set> <cfg>: the tamper-evidence chain of the RESTORED seal and WORM tables, the way krateo-audit-worm's verifier recomputes it
+# (files/seal-chain.sql and files/seal-rowhash.sql, vendored; hack/check-seal-chain-vendored.py keeps them equal to the source). Sets SEALS.
+# 0 = verified; 1 = failed (fail_set already printed). No seal at all is verify_failed (an empty chain verifies "ok" in the source's own
+# verifier, which is right for a fresh install and wrong for a backup that is supposed to hold history); any problem is chain_broken.
+ch_seal_chain() {
+  local set=$1 cfg=$2 seal worm out c max head last pc probs mm tail_rows
+  seal=$(jq -r '.sealChain.sealTable // empty' <<<"$cfg"); worm=$(jq -r '.sealChain.wormTable // empty' <<<"$cfg")
+  [[ "$seal" =~ ^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$ && "$worm" =~ ^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$ ]] \
+    || { fail_set "$set" verify_failed "sealChain names no usable seal and WORM table"; return 1; }
+  [ -r "$TEMPLATES/seal-chain.sql" ] && [ -r "$TEMPLATES/seal-rowhash.sql" ] || { fail_set "$set" verify_failed "the chain SQL files are not in $TEMPLATES"; return 1; }
+  out=$(sed -e "s/__SEAL__/$seal/g" -e "s/__WORM__/$worm/g" "$TEMPLATES/seal-chain.sql" | ch_sql 300 2>"${TMPDIR:-/tmp}/ch-err") \
+    || { fail_set "$set" verify_failed "the chain query failed: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+  IFS='|' read -r c max head last pc probs <<<"$(tail -n 1 <<<"$out")"
+  [[ "$c" =~ ^[0-9]+$ && "$pc" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "the chain answer is unreadable: $(head -c 200 <<<"$out" | tr -d '\n')"; return 1; }
+  if [ "$c" = 0 ]; then fail_set "$set" verify_failed "the restored seal table $seal holds no seal: there is no chain to verify"; return 1; fi
+  mm=$(sed -e "s/__SEAL__/$seal/g" -e "s/__WORM__/$worm/g" "$TEMPLATES/seal-rowhash.sql" | ch_sql 300 2>"${TMPDIR:-/tmp}/ch-err" | tail -n 1) \
+    || { fail_set "$set" verify_failed "the row-hash query failed: $(head -c 300 "${TMPDIR:-/tmp}/ch-err" | tr -d '\n')"; return 1; }
+  [[ "$mm" =~ ^[0-9]+$ ]] || { fail_set "$set" verify_failed "the row-hash answer is unreadable"; return 1; }
+  tail_rows=$(printf "SELECT count() FROM %s WHERE ingested_at > toDateTime64('%s', 9);\n" "$worm" "$last" | ch_sql 60 2>/dev/null) || tail_rows="?"
+  SEALS=$c
+  log "restore-check: $set chain seals=$c head_seq=$max head_hash=$head last_window_end=$last problems=$pc mismatched_rows=$mm rows_after_last_seal=$tail_rows"
+  if [ "$pc" != 0 ]; then fail_set "$set" chain_broken "$pc seal problem(s): $(head -c 400 <<<"$probs")"; return 1; fi
+  if [ "$mm" != 0 ]; then fail_set "$set" chain_broken "$mm row(s) of $worm no longer hash to their row_hash"; return 1; fi
+  return 0
+}
+
 run_set_clickhouse() { # <set>
   local set=$1 name suffix url bset t0 out meta path_ line mver bver chain bid table rows eng e n s ready rd rs target col
-  local img rimg rver def raw tdb tbl worst=exact f final
-  RTO=""; RPO=""; NEWEST=""; BACKUP_ID=""; CMP=""; MIXED=""
+  local img rimg rver def raw tdb tbl worst=exact f final o bend
+  RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""
   cfg=$(jq -c --arg s "$set" '.sets[$s]' "$CONFIG")
   url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg")
   ready=$(jq -r .readyTimeoutSeconds <<<"$cfg"); rd=$(jq -r .readTimeoutSeconds <<<"$cfg"); rs=$(jq -r .restoreTimeoutSeconds <<<"$cfg")
@@ -591,12 +619,20 @@ run_set_clickhouse() { # <set>
   CMP=$worst
   log "restore-check: $set counts$line comparison=$CMP"
 
-  # 6. The one meaningful query: the newest record of the set.
+  # 5b. The seal chain of the restored tables, when the set has one (sealChain).
+  if [ "$(jq -r '.sealChain.enabled // false' <<<"$cfg")" = true ]; then ch_seal_chain "$set" "$cfg" || return 1; fi
+
+  # 6. The one meaningful query: the oldest and the newest record of the set (a time column of one table). The newest must not be empty or the
+  #    epoch, the oldest must not be later than it, and the newest must not be later than the backup's own end time (five minutes of slack).
   table=$(jq -r .newest.table <<<"$cfg"); col=$(jq -r .newest.column <<<"$cfg")
   n=$(printf 'SELECT toUnixTimestamp(max(%s)) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || n=""
   if ! [[ "$n" =~ ^[0-9]+$ ]] || [ "$n" -le 0 ]; then fail_set "$set" verify_failed "the newest value of $table.$col is unreadable or empty"; return 1; fi
-  NEWEST=$(jq -rn --argjson e "$n" '$e | todate')
-  log "restore-check: $set newest=$NEWEST backup_id=$BACKUP_ID"
+  o=$(printf 'SELECT toUnixTimestamp(min(%s)) FROM %s;\n' "$col" "$table" | ch_sql 60 2>/dev/null) || o=""
+  if ! [[ "$o" =~ ^[0-9]+$ ]] || [ "$o" -le 0 ] || [ "$o" -gt "$n" ]; then fail_set "$set" verify_failed "the oldest value of $table.$col ($o) is unreadable, the epoch or later than the newest ($n)"; return 1; fi
+  bend=$(jq -r '(.end_time // empty) | fromdateiso8601? // empty' <<<"$meta")
+  if [[ "$bend" =~ ^[0-9]+$ ]] && [ "$n" -gt $(( bend + 300 )) ]; then fail_set "$set" verify_failed "the newest value of $table.$col is later than the end of the backup that holds it"; return 1; fi
+  NEWEST=$(jq -rn --argjson e "$n" '$e | todate'); OLDEST=$(jq -rn --argjson e "$o" '$e | todate')
+  log "restore-check: $set oldest=$OLDEST newest=$NEWEST backup_id=$BACKUP_ID"
 
   target=$(jq -r --arg s "$set" '.rpoTargetSeconds[$s]' "$CONFIG")
   if [ "$RPO" -gt "$target" ]; then fail_set "$set" rpo_exceeded "the newest complete backup is $RPO s old, the limit is $target s"; return 3; fi

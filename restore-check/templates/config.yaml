@@ -16,7 +16,7 @@ path. The script refuses to create one that has either.
 {{- end }}
 {{- range $n := (include "restore-check.chsets" . | fromJsonArray) }}
 {{-   $v := index $.Values.sets $n }}
-{{-   $_ := set $sets $n (dict "kind" "clickhouse" "url" (trimSuffix "/" $v.store.url) "backupSet" ($v.store.set | default $n) "tables" $v.tables "newest" $v.newest "imageRepository" $v.clickhouse.repository "images" $v.clickhouse.images "readyTimeoutSeconds" $v.readyTimeoutSeconds "readTimeoutSeconds" $v.readTimeoutSeconds "restoreTimeoutSeconds" $v.restoreTimeoutSeconds) }}
+{{-   $_ := set $sets $n (dict "kind" "clickhouse" "url" (trimSuffix "/" $v.store.url) "backupSet" ($v.store.set | default $n) "tables" $v.tables "newest" $v.newest "sealChain" $v.sealChain "imageRepository" $v.clickhouse.repository "images" $v.clickhouse.images "readyTimeoutSeconds" $v.readyTimeoutSeconds "readTimeoutSeconds" $v.readTimeoutSeconds "restoreTimeoutSeconds" $v.restoreTimeoutSeconds) }}
 {{- end }}
 {{- $_ := set $cfg "sets" $sets }}
 apiVersion: v1
@@ -30,6 +30,12 @@ data:
   restore-check.sh: |
 {{ .Files.Get "files/restore-check.sh" | indent 4 }}
   config.json: {{ $cfg | toJson | quote }}
+{{- if (include "restore-check.chsets" . | fromJsonArray) }}
+  seal-chain.sql: |
+{{ .Files.Get "files/seal-chain.sql" | indent 4 }}
+  seal-rowhash.sql: |
+{{ .Files.Get "files/seal-rowhash.sql" | indent 4 }}
+{{- end }}
 {{- with .Values.sets.keycloak }}
 {{-   if .enabled }}
 {{-     $os := dict "destinationPath" .objectStore.destinationPath "s3Credentials" (dict "accessKeyId" (dict "name" $s3.secretName "key" $s3.accessKeyIdKey) "secretAccessKey" (dict "name" $s3.secretName "key" $s3.secretAccessKeyKey)) }}

@@ -183,7 +183,25 @@ CREATE TABLE exampledb.records (rated_at DateTime, id UInt64, v UInt64) ENGINE =
 CREATE TABLE exampledb.aged (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts;
 CREATE TABLE exampledb.evolved (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts;
 CREATE TABLE exampledb.agg (k UInt64, s AggregateFunction(sum, UInt64)) ENGINE = AggregatingMergeTree ORDER BY k;
+-- the audit trail's tamper-evident pair, with the columns and engines of the audit-worm chart's schema
+CREATE TABLE exampledb.worm (ingested_at DateTime64(9), Timestamp DateTime64(9), TraceId String, SpanId String, SeverityText LowCardinality(String), ServiceName LowCardinality(String), Body String, ResourceAttributes Map(LowCardinality(String), String), LogAttributes Map(LowCardinality(String), String), row_hash String) ENGINE = MergeTree ORDER BY (ingested_at, row_hash);
+CREATE TABLE exampledb.seal (seal_seq UInt64, window_start DateTime64(9), window_end DateTime64(9), row_count UInt64, segment_hash String, prev_seal_hash String, seal_hash String, sealed_at DateTime64(9)) ENGINE = MergeTree ORDER BY seal_seq;
 SQL
+ROWHASH="lower(hex(SHA256(concat(toString(Timestamp), '|', TraceId, '|', SpanId, '|', toString(SeverityText), '|', toString(ServiceName), '|', Body, '|', toString(mapSort(ResourceAttributes)), '|', toString(mapSort(LogAttributes))))))"
+worm_rows() { # <n> <label>: n audit rows, stamped like the chart's materialized view, with their row_hash
+  echo "INSERT INTO exampledb.worm SELECT ingested_at, Timestamp, TraceId, SpanId, SeverityText, ServiceName, Body, ResourceAttributes, LogAttributes, $ROWHASH FROM (SELECT now64(9) AS ingested_at, now64(9) - number AS Timestamp, '' AS TraceId, '' AS SpanId, 'INFO' AS SeverityText, 'svc' AS ServiceName, concat('$2 ', toString(number)) AS Body, map('k', 'v') AS ResourceAttributes, map('n', toString(number)) AS LogAttributes FROM numbers($1))" | chq
+}
+seal_now() { # seals the window since the last seal, by the audit-worm chart's rule: segment = SHA256 of the sorted row hashes, seal = SHA256(segment || previous seal)
+  local seq pe ph end seg hash n
+  seq=$(echo "SELECT ifNull(max(seal_seq), 0) FROM exampledb.seal" | chq)
+  if [ "$seq" = 0 ]; then pe='1970-01-01 00:00:00.000000000'; ph=$(echo "SELECT lower(hex(SHA256('krateo-audit-genesis')))" | chq)
+  else IFS=$'\t' read -r pe ph <<<"$(echo "SELECT toString(window_end), seal_hash FROM exampledb.seal WHERE seal_seq = $seq FORMAT TSV" | chq)"; fi
+  end=$(echo "SELECT toString(now64(9))" | chq)
+  seg=$(echo "SELECT lower(hex(SHA256(arrayStringConcat(arraySort(groupArray(row_hash)), '')))) FROM exampledb.worm WHERE ingested_at > toDateTime64('$pe', 9) AND ingested_at <= toDateTime64('$end', 9)" | chq)
+  n=$(echo "SELECT count() FROM exampledb.worm WHERE ingested_at > toDateTime64('$pe', 9) AND ingested_at <= toDateTime64('$end', 9)" | chq)
+  hash=$(echo "SELECT lower(hex(SHA256(concat('$seg', '$ph'))))" | chq)
+  echo "INSERT INTO exampledb.seal VALUES ($((seq+1)), '$pe', '$end', $n, '$seg', '$ph', '$hash', now64(9))" | chq >/dev/null
+}
 check "the audit source table really is a ReplicatedMergeTree" "$(echo "SELECT engine FROM system.tables WHERE database = 'exampledb' AND name = 'events'" | chq)" ReplicatedMergeTree
 table_meta() { # <set> <table> -> the backup chart's per-table entry, from the source's own counts and engine
   local t=$2 eng n f merges=false ttl=false
@@ -208,7 +226,8 @@ for s in audit billing; do
     # throwaway server before the counts would turn 80 into fewer, which is what stopping merges per table, after its create, prevents.
     for _ in 1 2 3 4; do echo "INSERT INTO exampledb.agg SELECT number, sumState(toUInt64(1)) FROM numbers(20) GROUP BY number" | chq >/dev/null; done
     echo "INSERT INTO exampledb.evolved SELECT now() - number, number FROM numbers(10)" | chq >/dev/null
-    tl="TABLE exampledb.events, TABLE exampledb.aged, TABLE exampledb.agg, TABLE exampledb.evolved"
+    worm_rows 6 first >/dev/null; sleep 1; seal_now
+    tl="TABLE exampledb.events, TABLE exampledb.aged, TABLE exampledb.agg, TABLE exampledb.evolved, TABLE exampledb.seal, TABLE exampledb.worm"
   else
     printf 'INSERT INTO exampledb.records SELECT now() - number, number, 1 FROM numbers(100);\nINSERT INTO exampledb.records SELECT now() - number, number, 2 FROM numbers(40);\n' | chq >/dev/null
   fi
@@ -225,6 +244,8 @@ SQL
     echo "ALTER TABLE exampledb.evolved ADD COLUMN extra String DEFAULT 'x'" | chq >/dev/null
     echo "CREATE TABLE exampledb.late (ts DateTime, n UInt64) ENGINE = MergeTree ORDER BY ts" | chq >/dev/null
     echo "INSERT INTO exampledb.late SELECT now() - number, number FROM numbers(7)" | chq >/dev/null
+    worm_rows 4 second >/dev/null; sleep 1; seal_now
+    [ "$(echo "SELECT count() FROM exampledb.seal" | chq)" = 2 ] && pass "the source holds a chain of two seals over ten audit rows" || fail "source seals"
     tl_incr="$tl, TABLE exampledb.late"
   else
     echo "INSERT INTO exampledb.records SELECT now() + number, number + 1000, 1 FROM numbers(20)" | chq >/dev/null
@@ -238,6 +259,7 @@ SQL
     tables_json=$(jq -c --argjson e "$(table_meta audit exampledb.aged)" '. + {"exampledb.aged": $e}' <<<"$tables_json")
     for t2 in evolved late; do tables_json=$(jq -c --arg t "exampledb.$t2" --argjson e "$(table_meta audit "exampledb.$t2")" '. + {($t): $e}' <<<"$tables_json"); done
     tables_json=$(jq -c --argjson e "$(table_meta audit exampledb.agg)" '. + {"exampledb.agg": $e}' <<<"$tables_json")
+    for t2 in seal worm; do tables_json=$(jq -c --arg t "exampledb.$t2" --argjson e "$(table_meta audit "exampledb.$t2")" '. + {($t): $e}' <<<"$tables_json"); done
     [ "$(jq -r '.["exampledb.agg"].rows_before' <<<"$tables_json")" = 80 ] && pass "the aggregating table has four unmerged parts (80 rows, 20 with FINAL)" || fail "agg source rows"
     [ "$(jq -r '.["exampledb.aged"].row_ttl' <<<"$tables_json")" = true ] && pass "the aged table's metadata says it has a row TTL" || fail "ttl flag"
   fi
@@ -263,7 +285,7 @@ h upgrade --install restore-check "$S/chart" --namespace restore-check-system --
   --set "sets.audit.store.url=$U" --set "sets.billing.store.url=$U" \
   --set "sets.audit.clickhouse.repository=$CH_REPO" --set "sets.billing.clickhouse.repository=$CH_REPO" \
   --set-json "sets.audit.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" --set-json "sets.billing.clickhouse.images={\"$CH_TAG\":\"$CH_DIGEST\"}" \
-  --set "sets.audit.tables[0]=exampledb.events" --set "sets.audit.tables[1]=exampledb.aged" --set "sets.audit.tables[2]=exampledb.agg" --set "sets.audit.tables[3]=exampledb.evolved" --set "sets.audit.tables[4]=exampledb.late" --set "sets.billing.tables[0]=exampledb.records" \
+  --set "sets.audit.tables[0]=exampledb.events" --set "sets.audit.tables[1]=exampledb.aged" --set "sets.audit.tables[2]=exampledb.agg" --set "sets.audit.tables[3]=exampledb.evolved" --set "sets.audit.tables[4]=exampledb.late" --set "sets.audit.tables[5]=exampledb.seal" --set "sets.audit.tables[6]=exampledb.worm" --set sets.audit.sealChain.enabled=true --set sets.audit.sealChain.sealTable=exampledb.seal --set sets.audit.sealChain.wormTable=exampledb.worm --set "sets.billing.tables[0]=exampledb.records" \
   --set sets.audit.newest.table=exampledb.events --set sets.audit.newest.column=event_time \
   --set sets.billing.newest.table=exampledb.records --set sets.billing.newest.column=rated_at \
   --set sets.audit.credentials.existingSecret.name=reader --set sets.billing.credentials.existingSecret.name=reader \
@@ -327,6 +349,8 @@ has_in_log "exampledb.agg=80" && pass "audit: the aggregating table kept its 80 
 has_in_log "audit definition of exampledb.events read from backup c1" && pass "audit: an unchanged definition came from the full backup (the increment does not store it)" || fail "definition of events from c1"
 has_in_log "audit definition of exampledb.evolved read from backup c2" && pass "audit: a changed definition came from the increment" || fail "definition of evolved from c2"
 has_in_log "audit definition of exampledb.late read from backup c2" && pass "audit: a table created after the full backup came from the increment" || fail "definition of late from c2"
+has_in_log "audit chain seals=2 head_seq=2" && has_in_log "problems=0 mismatched_rows=0" && pass "audit: the seal chain of the restored tables verified (2 seals, 0 problems, 0 rows off their hash)" || fail "seal chain in the log"
+check "audit: the line says how many seals were verified, and has an oldest record" "$(line audit '(.chain_seals|tostring) + " " + (.oldest|length > 0 | tostring)')" "2 true"
 has_in_log "exampledb.late=7" && has_in_log "exampledb.evolved=10" && pass "audit: both restored with their rows" || fail "evolved/late rows"
 has_in_log "exampledb.aged=50" && pass "audit: 50 rows past their TTL survived the restore (merges and TTL clean-up were stopped)" || fail "aged rows in the log"
 has_in_log "audit counts exampledb.events=120" && pass "audit: the Replicated table restored 120 rows" || fail "audit row count in the log"
@@ -437,6 +461,43 @@ run_check restore-check-probe
 check "probe: audit now fails with download (nothing can be found), though the backup job knows nothing of it" "$(jq -r 'select(.set == "audit") | .result + "/" + .reason' "$S/lines")" "failed/download"
 check "probe: billing is unaffected" "$(jq -r 'select(.set == "billing") | .result' "$S/lines")" ok
 nopods "probe-hidden"
+
+step "3f. a planted tamper in the audit trail, in a backup that is complete and counts right"
+# Two new full backups of the audit tables, each made after one change on the source that the counts cannot see: (c4) the text of one audit
+# row edited, its stored row_hash left as it was; (c5) a seal's stored segment hash edited. Each change is undone on the source afterwards.
+# Both are written with a metadata.json (so they are the newest complete backup) and the check must fail on them with chain_broken.
+tamper_backup() { # <id> <what>
+  local id=$1 m
+  chq <<SQL >/dev/null || { fail "backup $id"; return 1; }
+BACKUP TABLE exampledb.events, TABLE exampledb.aged, TABLE exampledb.agg, TABLE exampledb.evolved, TABLE exampledb.late, TABLE exampledb.seal, TABLE exampledb.worm TO S3('$U/audit/$id/$id/', '@@AK@@', '@@SK@@');
+SQL
+  m=$(jq -c --arg id "$id" --arg et "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.chain = $id | .id = $id | .base = $id | .kind = "full" | .end_time = $et' "$S/meta-audit.json")
+  printf 'INSERT INTO FUNCTION s3(%s, %s, %s, %s) SELECT %s SETTINGS s3_truncate_on_insert = 1;\n' "'$U/audit/$id/$id/metadata.json'" "'@@AK@@'" "'@@SK@@'" "'RawBLOB'" "'$m'" | chq >/dev/null
+}
+# merges and mutations are stopped on the source (SYSTEM STOP MERGES); a mutation needs them for the table it changes
+echo "SYSTEM START MERGES exampledb.worm" | chq >/dev/null
+echo "ALTER TABLE exampledb.worm UPDATE Body = 'edited after the fact' WHERE Body = 'first 2' SETTINGS mutations_sync = 2" | chq >/dev/null \
+  && [ "$(echo "SELECT count() FROM exampledb.worm WHERE Body = 'edited after the fact'" | chq)" = 1 ] && pass "the source: one audit row's text is edited, its row_hash is not" || fail "could not edit the audit row on the source"
+tamper_backup c4 row
+echo "ALTER TABLE exampledb.worm UPDATE Body = 'first 2' WHERE Body = 'edited after the fact' SETTINGS mutations_sync = 2" | chq >/dev/null
+echo "SYSTEM STOP MERGES exampledb.worm; SYSTEM START MERGES exampledb.seal" | chq >/dev/null
+echo "ALTER TABLE exampledb.seal UPDATE segment_hash = repeat('0', 64) WHERE seal_seq = 1 SETTINGS mutations_sync = 2" | chq >/dev/null \
+  && [ "$(echo "SELECT count() FROM exampledb.seal WHERE segment_hash = repeat('0', 64)" | chq)" = 1 ] && pass "the source: the first seal's segment hash is edited" || fail "could not edit the seal on the source"
+tamper_backup c5 seal
+echo "SYSTEM STOP MERGES exampledb.seal" | chq >/dev/null
+# c5 is the newest: the seal edit
+run_check
+check "audit: a seal that no longer matches its rows is chain_broken" "$(line audit '.result + "/" + .reason + "/" + .backup_id')" "failed/chain_broken/c5"
+grep -qF ":segment" "$S/run.log" && pass "and the log names the seal and the rule (segment)" || fail "the log does not name the failed rule"
+check "billing is unaffected" "$(line billing .result)" ok
+nopods "chain_broken (seal)"
+mcr rm a/bkt/pre/audit/c5/c5/metadata.json >/dev/null && pass "c5's metadata.json is hidden again" || fail "hide c5"
+run_check
+check "audit: an audit row edited after it was hashed is chain_broken, though every count is right" "$(line audit '.result + "/" + .reason + "/" + .backup_id')" "failed/chain_broken/c4"
+has_in_log "mismatched_rows=1" && pass "exactly one row no longer hashes to its row_hash" || fail "mismatched rows in the log"
+has_in_log "problems=0" && pass "and the seal chain itself is clean (the stored hashes were not touched), which is why the row hash is checked" || fail "problems in the log"
+nopods "chain_broken (row)"
+mcr rm a/bkt/pre/audit/c4/c4/metadata.json >/dev/null && pass "c4's metadata.json is hidden again" || fail "hide c4"
 
 step "4. a store that does not answer: the read hits its own limit (30 s)"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 \

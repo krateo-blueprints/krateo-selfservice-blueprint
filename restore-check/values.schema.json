@@ -41,6 +41,15 @@
             "column": {"type": "string", "pattern": "^([A-Za-z_][A-Za-z0-9_]*)?$"}
           }
         },
+        "sealChain": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "sealTable": {"type": "string", "pattern": "^([A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*)?$"},
+            "wormTable": {"type": "string", "pattern": "^([A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*)?$"}
+          }
+        },
         "readyTimeoutSeconds": {"type": "integer", "minimum": 30},
         "readTimeoutSeconds": {"type": "integer", "minimum": 10},
         "restoreTimeoutSeconds": {"type": "integer", "minimum": 60},

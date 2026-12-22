@@ -177,3 +177,38 @@ tests:
     asserts:
       - equal: {path: spec.consecutiveWindows, value: 3}
       - equal: {path: spec.thresholdType, value: below}
+  - it: sealChain is off by default and the config says so
+    template: templates/config.yaml
+    asserts:
+      - matchRegex: {path: 'data["config.json"]', pattern: '"sealChain":\{"enabled":false'}
+  - it: the chain SQL files are in the ConfigMap with their placeholders
+    template: templates/config.yaml
+    asserts:
+      - matchRegex: {path: 'data["seal-chain.sql"]', pattern: "FROM __SEAL__"}
+      - matchRegex: {path: 'data["seal-chain.sql"]', pattern: "FROM __WORM__"}
+      - matchRegex: {path: 'data["seal-rowhash.sql"]', pattern: "countIf\\(row_hash != "}
+  - it: a set with a seal chain carries both tables in its config
+    template: templates/config.yaml
+    set: {sets: {audit: {tables: ["exampledb.events", "exampledb.seal", "exampledb.worm"], sealChain: {enabled: true, sealTable: "exampledb.seal", wormTable: "exampledb.worm"}}}}
+    asserts:
+      - matchRegex: {path: 'data["config.json"]', pattern: '"sealChain":\{"enabled":true,"sealTable":"exampledb.seal","wormTable":"exampledb.worm"\}'}
+  - it: refuses a seal chain without its two tables
+    template: templates/validate.yaml
+    set: {sets: {audit: {sealChain: {enabled: true}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "sealChain.sealTable and .wormTable are required"}
+  - it: refuses a seal chain whose tables are not restored by the set
+    template: templates/validate.yaml
+    set: {sets: {audit: {sealChain: {enabled: true, sealTable: "exampledb.seal", wormTable: "exampledb.worm"}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "must be among sets.audit.tables"}
+  - it: refuses a seal chain with one table named twice
+    template: templates/validate.yaml
+    set: {sets: {audit: {tables: ["exampledb.events", "exampledb.seal"], sealChain: {enabled: true, sealTable: "exampledb.seal", wormTable: "exampledb.seal"}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "are the same table"}
+  - it: a table name that is not database.table is refused by the schema
+    template: templates/validate.yaml
+    set: {sets: {audit: {sealChain: {enabled: true, sealTable: "seal; DROP", wormTable: "exampledb.worm"}}}}
+    asserts:
+      - failedTemplate: {}

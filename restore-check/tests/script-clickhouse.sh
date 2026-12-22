@@ -22,7 +22,7 @@ sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 render() { # <dir> [helm args]: the ConfigMap's files into <dir>
   helm template rc "$work/chart" --namespace restore-check-system -f "$work/chart/ci/render-values.yaml" -f "$work/chart/ci/render-values-clickhouse.yaml" "${@:2}" > "$work/rendered.yaml"
   mkdir -p "$1"
-  for key in restore-check.sh config.json audit-pod.json billing-pod.json; do
+  for key in restore-check.sh config.json audit-pod.json billing-pod.json seal-chain.sql seal-rowhash.sql; do
     yq "select(.kind == \"ConfigMap\" and .metadata.name == \"restore-check\") | .data[\"$key\"]" "$work/rendered.yaml" > "$1/$key"
   done
 }
@@ -72,7 +72,10 @@ case "$cmd" in
         printf '%s\n' "$DEF" ;;
       *"SYSTEM STOP MERGES"*) [ -z "${RESTORE_HANG:-}" ] || exit 124 ;;
       *"FINAL"*) echo "${FINAL_COUNT:-100}" ;;
-      *"toUnixTimestamp"*) echo "${NEWEST_EPOCH:-1797600000}" ;;
+      *"krateo-audit-genesis"*) echo "${CHAIN_LINE:-3|3|aaaa|2026-12-18 02:00:00.000000000|0|}" ;;
+      *"countIf(row_hash"*) echo "${ROWHASH_MISMATCH:-0}" ;;
+      *"min(event_time)"*) echo "${OLDEST_EPOCH:-1797555600}" ;;
+      *"toUnixTimestamp"*) echo "${NEWEST_EPOCH:-1797559200}" ;;
       *"SELECT count()"*) echo "${COUNT:-100}" ;;
     esac ;;
 esac
@@ -134,7 +137,7 @@ sqlall() { cat "$work/sql"; }
 run audit
 check "the passing run exits 0" "$RC" 0
 check "result ok, reason none" "$(J '.result + "/" + .reason')" "ok/none"
-check "the line names the backup, the newest record and the comparison" "$(J '.backup_id + " " + .newest + " " + .comparison')" "b2 2026-12-18T13:20:00Z exact"
+check "the line names the backup, the newest record and the comparison" "$(J '.backup_id + " " + .newest + " " + .comparison')" "b2 2026-12-18T02:00:00Z exact"
 check "the RPO is the backup's age" "$(J '.rpo_seconds')" 3600
 check "the line has an RTO" "$(J 'has("rto_seconds")')" true
 contains "the key never appears as an argument: only the placeholders are sent" "$(sqlall)" "@@AK@@"
@@ -195,6 +198,34 @@ run audit META_LINE="$(meta 26.1.2.3 "$NOPLAIN")"
 check "no plain count recorded is verify_failed, not a pass" "$(J '.reason')" verify_failed
 run audit NEWEST_EPOCH=0
 check "a newest record at the epoch is verify_failed" "$(J '.reason')" verify_failed
+
+# The oldest and the newest record, and the seal chain of the restored tables.
+check "the line carries the oldest record too" "$(run audit; J .oldest)" "2026-12-18T01:00:00Z"
+run audit OLDEST_EPOCH=1797600000
+check "an oldest record later than the newest is verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
+run audit NEWEST_EPOCH=1797560000
+check "a newest record later than the end of the backup that holds it is verify_failed" "$(J '.result + "/" + .reason')" "failed/verify_failed"
+render "$work/cfgc" --set sets.audit.sealChain.enabled=true --set sets.audit.sealChain.sealTable=exampledb.seal --set sets.audit.sealChain.wormTable=exampledb.worm \
+  --set 'sets.audit.tables={exampledb.events,exampledb.seal,exampledb.worm}'
+META3=$(jq -nc --argjson e "$ENTRY_PLAIN" '{path: "bkt/pre/audit/c1/b2/metadata.json", line: ({set:"audit",chain:"c1",id:"b2",kind:"full",base:"c1",end_time:"2026-12-18T02:00:30Z",clickhouse_version:"26.1.2.3",tables:{"exampledb.events":$e,"exampledb.seal":$e,"exampledb.worm":$e}} | tojson)}')
+CFGDIR=cfgc run audit META_LINE="$META3"
+check "a set with a seal chain: ok, and the line says how many seals were verified" "$(J '.result + "/" + (.chain_seals|tostring)')" "ok/3"
+contains "the chain SQL has the restored tables' names, not the placeholders" "$(sqlall)" "FROM exampledb.seal"
+lacks "no placeholder is left in what is sent" "$(sqlall)" "__SEAL__"
+contains "the rows are checked against their own row_hash" "$(sqlall)" "countIf(row_hash !="
+contains "the log says what the chain held" "$(cat "$work/stderr")" "chain seals=3 head_seq=3"
+CFGDIR=cfgc run audit META_LINE="$META3" CHAIN_LINE='3|3|aaaa|2026-12-18 02:00:00.000000000|1|2:segment'
+check "PLANTED: a seal whose segment does not match is chain_broken" "$(J '.result + "/" + .reason')" "failed/chain_broken"
+contains "and the stderr names the problem" "$(cat "$work/stderr")" "2:segment"
+CFGDIR=cfgc run audit META_LINE="$META3" ROWHASH_MISMATCH=2
+check "PLANTED: rows edited after they were hashed are chain_broken" "$(J '.result + "/" + .reason')" "failed/chain_broken"
+CFGDIR=cfgc run audit META_LINE="$META3" CHAIN_LINE='0|0||1970-01-01 00:00:00.000000000|0|'
+check "a restored chain with no seal at all is verify_failed, never a pass" "$(J '.result + "/" + .reason')" "failed/verify_failed"
+CFGDIR=cfgc run audit META_LINE="$META3" CHAIN_LINE='garbage'
+check "an unreadable chain answer is verify_failed" "$(J '.reason')" verify_failed
+check "the pod is deleted after a chain failure too" "$(grep -c 'delete pods' "$work/calls")" 1
+run audit
+check "without sealChain the chain SQL is never sent" "$(grep -c 'krateo-audit-genesis' "$work/sql")" 0
 
 # age, version
 run audit FAKE_NOW=$((NOW + 100000))
