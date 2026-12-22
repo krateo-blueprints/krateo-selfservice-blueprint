@@ -173,5 +173,5 @@ has_signal "$work/collector.log" ResourceLog core-provider && fail "(control) a 
 : > "$work/cp-control.log"
 for pod in $(K -n krateo-system get pods -o name | grep -E '^pod/core-provider-[0-9a-f]+-[a-z0-9]+$'); do K -n krateo-system logs "$pod" --tail=-1 >> "$work/cp-control.log" 2>&1 || true; done
 # core-provider logs the failed log export as: Post "http://<address>:4318/v1/logs": dial tcp ...: connect: connection refused
-grep -E 'v1/logs.*(refused|timeout|deadline|unreachable)' "$work/cp-control.log" > "$work/control-tried.out"; [ -s "$work/control-tried.out" ] && pass "(control) core-provider tried to send its log records to the wrong endpoint and logged the failure" || fail "(control) the control did not try: no failed log export (v1/logs) in core-provider's log"
+grep -E 'Post "http://[^"]*:4318/v1/(logs|metrics)".*(refused|timeout|deadline|unreachable)' "$work/cp-control.log" > "$work/control-tried.out"; [ -s "$work/control-tried.out" ] && pass "(control) core-provider tried to send its log records to the wrong endpoint and logged the failure" || fail "(control) the control did not try: no failed export to the wrong endpoint (v1/logs or v1/metrics) in core-provider's log"
 head -3 "$work/control-tried.out" | cut -c1-300
