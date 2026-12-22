@@ -96,12 +96,36 @@ YAML
 k -n store rollout status deploy/minio --timeout=300s >/dev/null || { k -n store describe pods | tail -30; fail "MinIO did not start"; exit 1; }
 mcn=0
 MINIO_HP=minio.store":9000"   # written so, because the Docker Hub reference check reads host:port as an image
+# Every mc call that is not fed through stdin runs as a plain pod and is read from the LOG of the finished pod: kubectl run --rm -i can lose or
+# cut output, and a decision (a refusal, a version id, a listing) must never rest on that. The exit status is the pod's phase (Succeeded or
+# Failed); a pod that does not finish is a failure of the call, never a result, and the call is tried again twice.
+mc_phase() { k -n store get pod "$1" -o jsonpath='{.status.phase}' 2>/dev/null; }
+mc_done() { case "$(mc_phase "$1")" in Succeeded|Failed) return 0 ;; *) return 1 ;; esac; }
 mc() { # <alias user> <alias pass> <mc args...>
-  local u=$1 p=$2 try; shift 2
-  for try in 1 2 3; do   # kubectl run --rm -i sometimes fails to attach on a busy runner: the command itself is idempotent here
-    mcn=$((mcn+1))
-    k -n store run "mc$mcn" --rm -i --quiet --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@$MINIO_HP" -- "$@" && return 0
+  local u=$1 p=$2 try n ph; shift 2
+  for try in 1 2 3; do
+    mcn=$((mcn+1)); n="mc$mcn"
+    k -n store run "$n" --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@$MINIO_HP" -- "$@" >/dev/null 2>&1 || { sleep 2; continue; }
+    if waitFor 90 mc_done "$n"; then
+      ph=$(mc_phase "$n"); k -n store logs "$n" 2>&1; k -n store delete pod "$n" --wait=false >/dev/null 2>&1
+      [ "$ph" = Succeeded ]; return $?
+    fi
+    k -n store delete pod "$n" --wait=false >/dev/null 2>&1
   done
+  return 1
+}
+# The one call that needs stdin (mc pipe): through kubectl run -i. Lost output can only turn its checks into failures, never into passes:
+# the control must succeed (exit status) and the refusal must carry the store's error text.
+mci() { # <alias user> <alias pass> <mc args...>, stdin is the body
+  local u=$1 p=$2; shift 2; mcn=$((mcn+1))
+  k -n store run "mc$mcn" --rm -i --quiet --restart=Never --image="$MC_IMAGE" --env="MC_HOST_a=http://$u:$p@$MINIO_HP" -- "$@"
+}
+# Does an mc --json error carry the store's AccessDenied code? The S3 error code is in the JSON (error.cause.error.Code). mc words
+# AccessDenied as "Insufficient permissions to access this path" for some calls and gives no code there, so for exactly that sentence,
+# and only when no code is present, it is accepted too (mc's own text for the store's AccessDenied); the pass line says which one it saw.
+denied_by() { # <mc --json output> -> prints "code" or "text", returns 0 when the store refused for lack of permission
+  if jq -e '[.. | objects | .Code? // empty] | any(. == "AccessDenied")' <<<"$1" >/dev/null 2>&1; then echo code; return 0; fi
+  if ! jq -e '[.. | objects | .Code? // empty] | length > 0' <<<"$1" >/dev/null 2>&1 && grep -q 'Insufficient permissions to access this path' <<<"$1"; then echo text; return 0; fi
   return 1
 }
 mcr() { mc "$ROOT_USER" "$ROOT_PASS" "$@"; }
@@ -313,7 +337,7 @@ versions_list() {
 step "1. the passing run, both sets"
 # CONTROL for the refused write of step 2: the same command with the writer's key (the root key here) succeeds on a path outside the set,
 # so a refusal later means the store refused, not that the command or the address was wrong. Done before the "before" listing.
-printf 'written by the writer key' | mcr pipe a/bkt/pre/control/written-by-the-writer >/dev/null 2>&1 && pass "CONTROL: the same PutObject with the writer's key works outside the set" || { fail "CONTROL: the writer's key could not write"; exit 1; }
+printf 'written by the writer key' | mci "$ROOT_USER" "$ROOT_PASS" pipe a/bkt/pre/control/written-by-the-writer >/dev/null 2>&1 && pass "CONTROL: the same PutObject with the writer's key works outside the set" || { fail "CONTROL: the writer's key could not write"; exit 1; }
 versions_list > "$S/versions.before" || { fail "listing incomplete (before the run)"; exit 1; }; V0=$(wc -l < "$S/versions.before" | tr -d " ")
 run_check
 check "audit: ok" "$(line audit '.result + "/" + .reason')" "ok/none"
@@ -344,12 +368,16 @@ grep -q "$RO_PASS" "$S/run.log" && fail "the secret key is in the job log" || pa
 
 step "2. the key is read-only"
 out=$(mc "$RO_USER" "$RO_PASS" ls a/bkt/pre/audit/ 2>&1) && pass "list works with it" || fail "list with the read-only key: $out"
-mc "$RO_USER" "$RO_PASS" rm a/bkt/pre/audit/c1/c2/metadata.json >/dev/null 2>&1 && fail "the read-only key could delete" || pass "a delete with it is refused"
-out=$(printf 'written by the read-only key' | mc "$RO_USER" "$RO_PASS" pipe a/bkt/pre/audit/c1/written-by-the-read-only-key 2>&1); rc=$?
-{ [ "$rc" != 0 ] && grep -qiE 'access denied|AccessDenied' <<<"$out"; } && pass "a PutObject with it into the set's prefix is refused by the store (Access Denied)" || fail "the PutObject was not answered with Access Denied (rc=$rc): $(head -c 200 <<<"$out")"
+out=$(mc "$RO_USER" "$RO_PASS" --json rm a/bkt/pre/audit/c1/c2/metadata.json 2>&1); rc=$?
+echo "      | delete with the read-only key (rc=$rc): $(head -c 300 <<<"$out" | tr '\n' ' ')"
+w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a delete with it is refused by the store (AccessDenied, seen as $w)" || fail "the delete was not answered with AccessDenied (rc=$rc)"
+out=$(printf 'written by the read-only key' | mci "$RO_USER" "$RO_PASS" --json pipe a/bkt/pre/audit/c1/written-by-the-read-only-key 2>&1); rc=$?
+echo "      | PutObject with the read-only key (rc=$rc): $(head -c 300 <<<"$out" | tr '\n' ' ')"
+w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a PutObject with it into the set's prefix is refused by the store (AccessDenied, seen as $w)" || fail "the PutObject was not answered with AccessDenied (rc=$rc)"
 versions_list > "$S/versions.put" || { fail "listing incomplete (after the refused write)"; exit 1; }
 check "and no such object exists" "$(grep -c written-by-the-read-only-key "$S/versions.put")" 0
-mc "$RO_USER" "$RO_PASS" mb a/other >/dev/null 2>&1 && fail "the read-only key could create a bucket" || pass "a write with it is refused"
+out=$(mc "$RO_USER" "$RO_PASS" --json mb a/other 2>&1); rc=$?
+w=$(denied_by "$out") && [ "$rc" != 0 ] && pass "a bucket creation with it is refused by the store (AccessDenied, seen as $w)" || fail "the bucket creation was not answered with AccessDenied (rc=$rc): $(head -c 200 <<<"$out")"
 
 step "3a. a planted wrong row count"
 bad=$(jq -c '.tables["exampledb.events"].rows_after += 1 | .tables["exampledb.events"].rows_before += 1' "$S/meta-audit.json")
@@ -414,8 +442,11 @@ check "billing: the restore failed" "$(line billing '.result + "/" + .reason')" 
 grep -qF "$RO_PASS" "$S/run.log" && fail "the secret key is in the log of a failed restore" || pass "the secret key is not in the log of a failed restore"
 grep -qF "$RO_USER" "$S/run.log" && fail "the access key is in the log of a failed restore" || pass "the access key is not in the log of a failed restore"
 nopods "failed restore"
-vid=$(for i in 1 2 3 4 5 6; do v=$(mcr ls --versions "a/bkt/pre/billing/c1/c1/$obj" 2>/dev/null | grep ' DEL ' | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1); [ -n "$v" ] && { echo "$v"; break; }; sleep 3; done)
-[ -n "$vid" ] && mcr rm --version-id "$vid" "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "the delete marker is removed again" || { fail "could not remove the delete marker of $obj"; exit 1; }
+# The delete marker's version id, from mc's JSON (isDeleteMarker, versionId), read from the finished pod's log. What was seen is printed.
+vlist=$(mcr --json ls --versions "a/bkt/pre/billing/c1/c1/$obj" 2>&1)
+echo "      | versions of $obj: $(head -c 500 <<<"$vlist" | tr '\n' ' ')"
+vid=$(jq -r 'select(.isDeleteMarker == true) | .versionId' <<<"$vlist" 2>/dev/null | head -1)
+[ -n "$vid" ] && mcr rm --version-id "$vid" "a/bkt/pre/billing/c1/c1/$obj" >/dev/null 2>&1 && pass "the delete marker is removed again" || { fail "could not remove the delete marker of $obj (version id '${vid:-none}')"; exit 1; }
 
 step "3e. the daily light check, then every backup of audit hidden from the key"
 h upgrade restore-check "$S/chart" --namespace restore-check-system --reuse-values --set rpoTargetSeconds.audit=7200 > "$S/up.log" 2>&1 || { tail -5 "$S/up.log"; fail "helm upgrade"; }
