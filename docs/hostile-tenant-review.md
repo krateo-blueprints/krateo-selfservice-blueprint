@@ -216,10 +216,14 @@ and deleted, so installing the policies changes and deletes nothing. A list of `
 every address in it was already there: unchanged or smaller is fine, a new address is not. A Service
 changed from another type to LoadBalancer counts as new.
 
-**What the person in the child sees.** The child's own apiserver accepts the Service, because the policy
-sits on the host. The syncer's write to the host is refused and the Service stays without an address.
-What the child shows beyond that is recorded by the live proof, in its `CHILD VIEW` lines (job log of
-`tenant-admission-services-kind`).
+**What the person in the child sees.** A refusal. vcluster writes the host Service while it serves the
+child's request, so the host's refusal is the error of the child's own `kubectl create` (or `patch`), and
+no Service is created in the child. Measured on a real vcluster 0.37.9 (CI job
+`tenant-admission-services-kind`, `CHILD VIEW` lines): `error: failed to create LoadBalancer service:
+services "<name>-x-default-x-<instance>" is forbidden: ValidatingAdmissionPolicy
+'krateo-tenant-no-loadbalancer' with binding 'krateo-tenant-no-loadbalancer' denied request: a Service of
+type LoadBalancer is not allowed in a tenant with an edge: the tenant's edge Gateway is the only public
+entry (use a ClusterIP Service and an HTTPRoute)`. So no rule in the child is needed for a message.
 
 **NodePort.** Not covered: a child's `NodePort` Service reaches the host with a node port. Where the
 cluster enforces NetworkPolicy the default tenant isolation does not admit node-port traffic, so it is

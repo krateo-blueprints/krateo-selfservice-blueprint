@@ -16,7 +16,7 @@
 #   C  spec.externalIPs is refused for every Service of a tenant namespace: the syncer, a marked Service, and a Service with no marker
 #      created by another identity
 #   D  updates and deletion: Services that existed before the policies keep working; only a new violation is refused
-#   E  what the person in the child sees after a refusal (recorded, not asserted: CHILD VIEW lines)
+#   E  what the person in the child sees after a refusal: the child's own create or patch fails with the policy message (CHILD VIEW lines)
 #   F  without ingress-domain (absent key, empty value, missing ConfigMap) a LoadBalancer is admitted through the real syncer, and
 #      externalIPs is still refused; with the key back, the refusal is back
 #   G  NodePort through the real syncer (recorded as INFO: no rule covers it)
@@ -199,17 +199,18 @@ out="$(AS -n "$ns" delete svc legacy-lb 2>&1 || true)"
 grep -q "deleted" <<<"$out" && ok "D6: the existing LoadBalancer can be deleted" || bad "D6: $out"
 
 echo "STEP E: the real syncer, what the person in the child sees"
-C -n default create service loadbalancer lb --tcp=80:80 >/dev/null || bad "E0: the child's own apiserver refused the LoadBalancer"
-C -n default create service clusterip ei --tcp=80:80 >/dev/null
-C -n default patch svc ei --type merge -p '{"spec":{"externalIPs":["192.0.2.60"]}}' >/dev/null || bad "E0: the child's own apiserver refused externalIPs"
-sleep 45
-host_has lb && bad "E1: the LoadBalancer reached the host: type $(host_field lb '{.spec.type}')" || ok "E1: the child's LoadBalancer did not reach the host"
-host_has ei && bad "E2: the Service with externalIPs reached the host" || ok "E2: the child's Service with externalIPs did not reach the host"
-echo "CHILD VIEW: kubectl get svc lb -o wide:"; C -n default get svc lb -o wide 2>&1 | sed 's/^/CHILD VIEW:   /'
-echo "CHILD VIEW: kubectl describe svc lb (events):"; C -n default describe svc lb 2>&1 | sed -n '/^Events/,$p' | sed 's/^/CHILD VIEW:   /'
-echo "CHILD VIEW: kubectl get events in default, for lb:"; C -n default get events --field-selector involvedObject.name=lb 2>&1 | sed 's/^/CHILD VIEW:   /'
-echo "CHILD VIEW: the syncer log lines about lb:"; K -n "$ns" logs "statefulset/$name" --tail=400 2>&1 | grep -E "\blb\b|$(hn lb)" | tail -8 | cut -c1-400 | sed 's/^/CHILD VIEW:   /'
-if C -n default describe svc lb 2>&1 | grep -qiE "$MSG_LB|ValidatingAdmissionPolicy|krateo-tenant-no-loadbalancer"; then info "E3: the refusal text IS visible to the person in the child (events of the Service)"; else info "E3: the refusal text is NOT visible in the child: the Service stays pending and its events say nothing about the policy"; fi
+# vcluster writes the host Service while the child's request is being served, so a refusal on the host is an error of the child's own request.
+out="$(C -n default create service loadbalancer lb --tcp=80:80 2>&1 || true)"
+echo "CHILD VIEW: kubectl create service loadbalancer lb, in the child:"; sed 's/^/CHILD VIEW:   /' <<<"$out"
+grep -qF "$MSG_LB" <<<"$out" && ok "E1: the child's create of a LoadBalancer fails and the error carries the policy's message" || bad "E1: the child's create did not fail with the policy message"
+C -n default get svc lb >/dev/null 2>&1 && bad "E2: the Service lb exists in the child although the host refused it" || ok "E2: no Service lb exists in the child"
+host_has lb && bad "E3: the LoadBalancer reached the host" || ok "E3: the child's LoadBalancer did not reach the host"
+C -n default create service clusterip ei --tcp=80:80 >/dev/null || bad "E4: could not create the ClusterIP Service ei in the child"
+out="$(C -n default patch svc ei --type merge -p '{"spec":{"externalIPs":["192.0.2.60"]}}' 2>&1 || true)"
+echo "CHILD VIEW: kubectl patch svc ei (externalIPs), in the child:"; sed 's/^/CHILD VIEW:   /' <<<"$out"
+grep -qF "$MSG_EI" <<<"$out" && ok "E5: the child's patch that adds externalIPs fails and the error carries the policy's message" || bad "E5: the child's patch did not fail with the policy message"
+[ -z "$(host_field ei '{.spec.externalIPs}')" ] && ok "E6: the host copy of ei has no externalIPs" || bad "E6: the host copy of ei has externalIPs: $(host_field ei '{.spec.externalIPs}')"
+echo "CHILD VIEW: externalIPs of ei in the child after the refused patch: '$(C -n default get svc ei -o jsonpath='{.spec.externalIPs}' 2>&1)'"
 
 echo "STEP F: no edge"
 dom="$(K -n krateo-system get cm selfservice-platform -o jsonpath='{.data.ingress-domain}')"
