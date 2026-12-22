@@ -9,7 +9,7 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Readers of a tenant's own portal
 
-A tenant can have accounts that read its portal and nothing else: an auditor, a colleague, a monitoring job. Today the one group that
+A tenant can have accounts that read its portal and nothing else: a colleague, a monitoring job. Today the one group that
 may sign in at a tenant's portal is also its administrator (`child:<owner>.<instance>:member`, cluster-admin inside the child). The
 readers are a second group with no write right.
 
@@ -33,8 +33,8 @@ Inside the child (`child-parent-sso`, one release with the OIDCConfig):
   writes, and none of the cluster's `view`, `edit` or `admin` (those grow with every CRD; this list does not). The compositions
   themselves (`composition.krateo.io`) are not in it: a composition's spec holds what its tenant typed, which can include a
   password. `hack/check-reader-role.py` fails CI on a Secret, a `*` or any other verb, and `child-parent-sso/tests/reader_role_test.yaml` pins the whole list;
-- in the child installer's componentValues, `readerGroups` for the portal shell and for exactly these pages: dashboard, compositions,
-  marketplace, blueprints, observability, incidents, alerts, audit. Not settings, onboarding, reviews, builders, access requests or the
+- in the child installer's componentValues, `readerGroups` for the portal shell and for exactly these pages: dashboard,
+  marketplace, blueprints, observability, incidents, alerts. Not compositions and audit (a page that could only be empty for a reader is not offered: the compositions are not readable, and the role has no right to the audit records, which name people), not settings, onboarding, reviews, builders, access requests or the
   service desk. The list is the child's `admins`, the member group and the reader group. A page needs three grants for a reader (the
   shell floor, the page's own `readerGroups`, and the reads its RESTActions make as the caller); the three are these.
 
@@ -55,14 +55,13 @@ release both rendered by this chart from a platform ConfigMap that lists the rea
 puts the same group string in the token and the certificate as a parent sign-in does). Every page was walked through snowplow as the
 reader and as an admin, widget by widget, and the RESTActions behind them were called as both and compared.
 
-- **The sidebar** shows exactly eight entries: Dashboard, Compositions, Blueprints, Marketplace, Observability, Incidents, Alerts,
-  Audit. An admin sees fifteen.
-- **The same widgets, the same data as an admin:** marketplace, blueprints (the catalog), incidents, alerts, the audit page structure, the
+- **The sidebar** shows exactly six entries: Dashboard, Blueprints, Marketplace, Observability, Incidents, Alerts. An admin sees fifteen.
+- **The same widgets, the same data as an admin:** marketplace, blueprints (the catalog), incidents, alerts, the
   observability resource-usage and service-level views, and the detail pages of those. The only widgets the reader is refused
   are the write actions (delete, edit, pause, restart, scale, create, the layout save), which render disabled or absent.
 - **Less data than an admin, by design:** the observability Components tab and a component's detail page (they read deployments and pods, whose environment values can hold a password) show nothing, and the blueprint detail page loses its controller replica count; and also everything built from the compositions themselves, as they are not readable:
-  the compositions list and its counts, the dashboard tiles that summarise compositions, the observability reconciliation view, and the
-  "create from blueprint" lists (they need the right to create). The audit records are what the reader's own scope reaches.
+  the dashboard tiles that summarise compositions, the observability reconciliation view, and the
+  "create from blueprint" lists (they need the right to create). If somebody should audit a customer's platform, that becomes a kind of its own later (id `auditor`), with its own right to the audit records.
 - **Refused (403 at the page):** settings, reviews, builders, agents, clusters, resources, search, blueprint onboarding, the
   service desk. They are not in the sidebar either.
 - **Access reviews** (SubjectAccessReview as the reader, 720 checks: ten writing verbs, `*`, `impersonate`, `bind`, `escalate`, `approve`
@@ -70,7 +69,7 @@ reader and as an admin, widget by widget, and the RESTActions behind them were c
   in `krateo-system`. Pod exec, logs and port-forward denied. The reads allowed at cluster scope are exactly the role's list, every one
   of them granted by `parent-sso-readers` and nothing else; the reader's own certificate gives the same answers.
 
-A reader's page loads therefore measure faster than a person's would (the compositions list, the composition tiles and the observability components are empty), which matters for a monitoring account that measures page speed.
+A reader's page loads therefore measure faster than a person's would (the composition tiles and the observability components are empty), which matters for a monitoring account that measures page speed.
 
 Making the compositions readable is a separate decision: their kinds are created per blueprint, so a fixed list cannot name them,
 and a composition's spec holds what the tenant typed.
@@ -110,7 +109,7 @@ Everything a person can do in a child comes from the groups in their token. Thes
 | Group | Where it carries rights |
 |---|---|
 | the tenant's member group (`child:<owner>.<instance>:member`, both spellings in the dual form) | cluster-admin (`parent-sso-admins`); the agent gateway's write tools (`toolWriters`) and, with agents, its gates; the service desk requesters; the platform status page; the step-up admin group; the OpenStack platform-neutron readers |
-| the tenant's reader group (`...:reader`), only when readers are listed | the read role `parent-sso-reader`; the reader grants of the portal shell and of eight pages; the platform status page is NOT among them |
+| the tenant's reader group (`...:reader`), only when readers are listed | the read role `parent-sso-reader`; the reader grants of the portal shell and of six pages; the platform status page is NOT among them |
 | the platform's admin groups (`admin-groups`, default `admins`) | the portal's own cluster-admin binding for `admins`, the service desk and status page defaults, the reader pages' default list |
 
 With the OIDCConfig's `onlyAllowedGroups` on (authn 0.83.0 and later, always set for a child), a token carries only the groups listed in `allowedGroups`: the member group and the reader group. So:

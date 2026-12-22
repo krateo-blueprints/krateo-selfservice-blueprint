@@ -115,21 +115,19 @@ tests:
             - child:acme.dev:reader
             redirectURI: https://dev.cmp.example.test/auth?kind=oidc
 
-  - it: sets readerGroups for exactly the eight pages and the portal shell, in the child installer's componentValues
+  - it: sets readerGroups for exactly the six pages and the portal shell, in the child installer's componentValues
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  dashboard-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  compositions-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  marketplace-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  blueprints-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  observability-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  incidents-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  alerts-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
-      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  audit-page:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
       - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  portal:\n    readerGroups: \["admins","child:acme.dev:member","child:acme.dev:reader"\]\n'}
       # the pages a reader never gets
-      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  (settings|blueprint-onboarding|reviews|builders|access-requests|resources|search|clusters)-page:\n    readerGroups'}
+      - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  (compositions|audit|settings|blueprint-onboarding|reviews|builders|access-requests|resources|search|clusters)-page:\n    readerGroups'}
       - notMatchRegex: {path: 'spec.experimental.deploy.vcluster.helm[?(@.release.name == "installer")].values', pattern: '(?m)^  service-desk-page:\n    readerGroups: .*reader'}
       - equal: {path: "spec.experimental.deploy.vcluster.helm[6].release.name", value: parent-sso}
 
