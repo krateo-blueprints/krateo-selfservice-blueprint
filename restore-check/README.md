@@ -115,6 +115,15 @@ The result line is the same as for `keycloak` (`set` is `audit` or `billing`); `
 record. New fields: `comparison` and, when it applies, `mixed_versions`. New reasons: `download`, `chain_mismatch` (a metadata.json read from
 another directory than it names), `version_unlisted`. Alerts: the same `missing` and `failed` pair per enabled set.
 
+**The daily light check (`probe`).** A CronJob `restore-check-probe` (`probe.schedule`, default 04:40 UTC; `probe.enabled`, rendered only when a
+ClickHouse set is on) runs `restore-check.sh probe`: with the same read-only key it only finds the newest complete backup of each set (the
+same function as the weekly restore, `ch_newest_backup`), reads its `metadata.json` and checks its age against `rpoTargetSeconds`. No restore,
+no counts, no version list (any listed image will do, since only the `s3` function is used). Its line is
+`{"event":"krateo.backup.backup_probe",...,"result":"ok|failed"}` with the same reasons (`download`, `timeout`, `rpo_exceeded`,
+`verify_failed`, `chain_mismatch`). Why: whoever holds the backup writer's key could hide every backup while the backup job still reports
+success, and a week is too long to notice. Alerts per set: `restore-check-<set>-probe-failed` (a failed line) and `-probe-missing` (no ok line
+for 3 days).
+
 **Credential.** One key that can only list and read: by default the shared `s3Reader` Secret in the scratch namespace. It needs only
 `s3:ListBucket` and `s3:GetBucketLocation` on the bucket and `s3:GetObject` on the set's prefix (measured: a RESTORE works with this key, a
 write with it is refused); nothing more is asked for. `credentials` overrides it for one set: `existingSecret` (a Secret of the scratch

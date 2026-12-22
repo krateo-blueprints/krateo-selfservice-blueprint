@@ -41,7 +41,7 @@ PLUGIN_SHA=aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
 PG_IMAGE=ghcr.io/cloudnative-pg/postgresql:17.9-system-trixie@sha256:8fd8db26090e602458269741849e5c9cd7aff577a22af53c8a402c580fd1e729
 GARAGE_IMAGE=mirror.gcr.io/dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
 AWSCLI_IMAGE=public.ecr.aws/aws-cli/aws-cli:2.22.35@sha256:71a65c33c30e36dbfdff15707514f3b7b6fc789f2f134722f959b5cd13b93dd5
-JOB_IMAGE=mirror.gcr.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+JOB_IMAGE=mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 # image ref (as written in the manifest) -> digest
 declare -A DIGEST=(
   [quay.io/jetstack/cert-manager-cainjector:v1.22.0]=bdadc8b553f396f148ad62586b573f8faf47a1e4fc4891114374e1ac387aa7ca
