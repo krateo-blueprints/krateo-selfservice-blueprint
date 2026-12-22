@@ -445,6 +445,10 @@ childKrateo:
   # component is given an endpoint (the only switch). The child installer declares both keys (snowplow env.OTEL_EXPORTER_OTLP_ENDPOINT and
   # authn otel.endpoint) from 0.3.937 on.
   otlpEndpoint: http://otel-collector-daemonset-local.krateo-system.svc:4318
+  # The audit trail of a tenant's platform: the one switch for every writer whose own switch is off by default in a child (snowplow OTEL_LOGS_ENABLED,
+  # the generated REST controllers' rdc.env OTEL_LOGS_ENABLED, core-provider and the composition controllers' otel.auditLogs; tracing of core-provider
+  # stays false on purpose, see templates/vcluster.yaml). Platform-owned: a CR that sets it is refused. false writes none of them.
+  auditRecords: true
   # The child's snowplow. Platform-owned: a CR that sets it is refused. Only the CPU request is a value here:
   # a child's snowplow measured 0.04 to 0.08 CPU in use against the 500m the installer defaults to, so the
   # child asks for less. Memory and the limits stay as templates/vcluster.yaml sets them. This changes the
