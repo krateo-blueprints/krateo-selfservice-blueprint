@@ -77,6 +77,9 @@ tests:
       - notMatchRegex:
           path: spec.experimental.deploy.vcluster.helm[2].values
           pattern: 'mfa:|tenantUser|keycloak:|issuer: https://keycloak\.dev'
+      - notMatchRegex:
+          path: 'spec.experimental.deploy.vcluster.helm[2].values'
+          pattern: 'jwksUri|moduleSessionSeconds|sessionSeconds'
       - equal: {path: 'spec.experimental.deploy.vcluster.helm[2].release.name', value: sso-federation}
       - lengthEqual: {path: spec.experimental.deploy.vcluster.helm, count: 4}
       - notExists: {path: spec.controlPlane.statefulSet.persistence.addVolumes}
