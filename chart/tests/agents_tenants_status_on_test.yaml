@@ -60,3 +60,5 @@ tests:
     asserts:
       - equal: {path: 'metadata.annotations["krateo.io/assistant"]', value: "On"}
       - notExists: {path: 'metadata.annotations["krateo.io/assistant-reason"]'}
+      - matchSnapshot: {path: metadata.annotations}
+      - matchSnapshot: {path: spec.hostnames}

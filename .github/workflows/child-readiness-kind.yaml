@@ -11,6 +11,7 @@ on:
     paths:
       - "selfservice-status/**"
       - "docs/child-readiness.md"
+      - "selfservice-status/component-entry/**"
       - ".github/workflows/child-readiness-kind.yaml"
   workflow_dispatch:
 

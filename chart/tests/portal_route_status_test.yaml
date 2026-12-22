@@ -73,6 +73,8 @@ tests:
       - equal:
           path: metadata.annotations["krateo.io/trial-expires-at"]
           value: "2026-11-03T00:00:00Z"
+      - matchSnapshot: {path: metadata.annotations}
+      - matchSnapshot: {path: spec.hostnames}
 
   - it: gives the child's countdown card the same deadline
     template: templates/vcluster.yaml

@@ -1,0 +1,8 @@
+publishes the plan and the deadline the trial-reaper enforces:
+  1: |
+    krateo.io/assistant: "Off"
+    krateo.io/assistant-reason: switched off in the tenant's own settings
+    krateo.io/plan: trial
+    krateo.io/trial-expires-at: "2026-11-03T00:00:00Z"
+  2: |
+    - acme.cmp.example.test
