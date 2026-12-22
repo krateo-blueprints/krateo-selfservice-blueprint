@@ -34,6 +34,8 @@ mutate "our own ConfigMap is read as foreign"              '{{-     $mine = true
 mutate "another release's ConfigMap is read as ours"       '(eq (index $ann "meta.helm.sh/release-name" | default "") $.Release.Name)' 'true'
 mutate "the ConfigMap is deleted with the release"         '    helm.sh/resource-policy: keep' '    helm.sh/resource-policy: delete'
 mutate "standard-plan tenants are counted"                 'ne (index $na "llm.krateo.io/plan" | default "") "standard"' 'ne "x" "standard"'
+mutate "a render that cannot see the cluster is read as zero tenants" '(or $blind (gt $count 0))' '(gt $count 0)'
+mutate "a render that cannot see the cluster is not told apart" '{{- $blind := not (len ($all.items | default list)) -}}' '{{- $blind := false -}}'
 mutate "tenants found by the name prefix are not counted"  '(hasPrefix $.Values.tenantNamespacePrefix .metadata.name)' 'false'
 echo "$n mutations, $bad survived"
 [ "$bad" = 0 ]

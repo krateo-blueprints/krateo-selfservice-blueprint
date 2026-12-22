@@ -35,6 +35,13 @@ includes machines and platform admins, which the reaper skips) and the preview c
 left in the values cannot approve a later, shorter one. It is not needed while `dryRun` is on, because nothing is deleted then; that
 makes the order: upgrade with `dryRun=true`, read the preview, upgrade with `dryRun=false` and the consent.
 
+**A render that cannot see the cluster.** The count comes from the Namespaces the render can list. When it lists none (`helm template`, a
+GitOps renderer without the right to list Namespaces) the tenants are unknown, not zero: the render then behaves as if tenants exist and
+asks for the same consent whenever the platform would start to end tenants with `dryRun` off. The message says it could not see the cluster.
+Both kinds of blindness count: no cluster at all (`helm template`, and core-provider's extra render that fills `status.chartImages`) and a cluster
+without the right to list Namespaces. The image render has no cluster by design; it refuses only with a length set, `dryRun` false and no consent, and
+then the image list may stay empty (the condition `ChartImagesRecorded` stays Unknown, which core-provider treats as harmless).
+
 **Preview.** The reaper's own pass, once, read-only, for a length that is not configured yet:
 
 ```sh
