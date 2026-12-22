@@ -19,6 +19,14 @@ tenantCapability:
   aggregateTo:
     - tenant-reader
 
+# What the platform calls the owner of a namespace, and how it recognizes one. `word` picks the wording of the page's texts:
+# `tenant` (the default, a customer's own platform) or `organization` (the main platform, where each customer is an organization).
+# Any other word is refused at render. `label` is the label of the namespaces the form offers for a notice to one tenant; a bare
+# key means `key=true`, `key=value` is used as written. Technical names (the scope value `tenant`, labels, namespaces) never change.
+tenancy:
+  word: tenant
+  label: krateo.io/tenant
+
 # The most items one RESTAction returns.
 maxItems: 50
 

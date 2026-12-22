@@ -68,7 +68,7 @@ spec:
         params.data[{{ .Values.platformConfig.edgeKey | quote }}] != ''
   validations:
     - expression: "!variables.edge"
-      message: "a Service of type LoadBalancer is not allowed in this tenant: its only public entry is the tenant's edge Gateway, which serves the platform's own addresses. Use type ClusterIP for access inside the tenant."
+      message: "{{ if include "tenant-admission.org" . }}a Service of type LoadBalancer is not allowed in this organization: its only public entry is the organization's edge Gateway, which serves the platform's own addresses. Use type ClusterIP for access inside the organization.{{ else }}a Service of type LoadBalancer is not allowed in this tenant: its only public entry is the tenant's edge Gateway, which serves the platform's own addresses. Use type ClusterIP for access inside the tenant.{{ end }}"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -105,7 +105,7 @@ spec:
     - expression: >-
         object.spec.externalIPs.all(ip,
         oldObject != null && has(oldObject.spec.externalIPs) && ip in oldObject.spec.externalIPs)
-      message: "spec.externalIPs is not allowed on a tenant's Service: an address that is claimed here would draw other tenants' traffic"
+      message: "{{ if include "tenant-admission.org" . }}spec.externalIPs is not allowed on an organization's Service: an address that is claimed here would draw other organizations' traffic{{ else }}spec.externalIPs is not allowed on a tenant's Service: an address that is claimed here would draw other tenants' traffic{{ end }}"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

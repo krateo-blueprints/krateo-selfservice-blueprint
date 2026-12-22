@@ -1,3 +1,8 @@
+# What the texts of this chart call the owner of a namespace: `tenant` (the default, a customer's own platform) or `organization` (the
+# main platform, where each customer is an organization). Any other word is refused at render. Names, labels and keys never change.
+tenancy:
+  word: tenant
+
 # Always true. The chart renders its objects at its defaults, and `enabled: false` FAILS the render
 # (a chart that installs nothing and reports success is how a pinned version goes unproven). The key
 # stays so a values file that sets it keeps validating. To turn tenant onboarding off, do not

@@ -3,6 +3,8 @@
 {{- $nav := .Values.portal.nav }}
 {{- /* The catalog text of the label is the default one: a label an installation changed is its own text, so it carries no key. */}}
 {{- $defaultLabel := eq $nav.label "Announcements" }}
+{{- $org := eq (include "announcements.word" .) "organization" }}
+{{- $end := include "announcements.keyEnd" . }}
 {{- /*
 The admin page "Announcements". Widget kinds and action shapes are mirrored from krateo-platformops/portal:
   - the page Flex and its nav-* annotations: showback's page-showback (and every portal page chart); the menu entry IS those
@@ -166,7 +168,7 @@ spec:
           {valueKey:"name",kind:"jsonSchemaType",type:"string",stringValue:.name},
           {valueKey:"severity",kind:"tag",stringValue:.severity,stringValueKey:("app.announcements.severity."+.severity),color:({error:"red",warning:"orange",info:"blue"}[.severity] // "gray")},
           {valueKey:"title",kind:"jsonSchemaType",type:"string",stringValue:.title,tooltip:.title},
-          {valueKey:"scope",kind:"jsonSchemaType",type:"string",stringValue:.scope,stringValueKey:("app.announcements.scope."+.scope)},
+          {valueKey:"scope",kind:"jsonSchemaType",type:"string",stringValue:.scope,stringValueKey:("app.announcements.scope."+.scope{{ if $end }}+(if .scope == "tenant" then "{{ $end }}" else "" end){{ end }})},
           {valueKey:"namespace",kind:"jsonSchemaType",type:"string",stringValue:.namespace},
           {valueKey:"blueprint",kind:"jsonSchemaType",type:"string",stringValue:(if .blueprint == "" then "-" else .blueprint end)},
           {valueKey:"startsAt",kind:"jsonSchemaType",type:"string",stringValue:.startsAt},
@@ -209,7 +211,7 @@ spec:
       - name: __scope__
         options:
           - { value: platform, label: The whole platform, labelKey: app.announcements.form.scope-platform }
-          - { value: tenant, label: One tenant, labelKey: app.announcements.form.scope-tenant }
+          - { value: tenant, label: {{ ternary "One organization" "One tenant" $org }}, labelKey: app.announcements.form.scope-tenant{{ $end }} }
       - name: severity
         options:
           - { value: info, label: Info, labelKey: app.announcements.severity.info }
