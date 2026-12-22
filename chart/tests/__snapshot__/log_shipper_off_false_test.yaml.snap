@@ -640,6 +640,8 @@ renders the edge as before:
     kind: HTTPRoute
     metadata:
       annotations:
+        krateo.io/assistant: "Off"
+        krateo.io/assistant-reason: switched off in the tenant's own settings
         krateo.io/plan: trial
       labels:
         app.kubernetes.io/instance: dev
