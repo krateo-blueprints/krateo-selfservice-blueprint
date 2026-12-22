@@ -519,7 +519,7 @@ nopods "chain_broken (seal)"
 mcr rm a/bkt/pre/audit/c5/c5/metadata.json >/dev/null && pass "c5's metadata.json is hidden again" || fail "hide c5"
 run_check
 check "audit: an audit row edited after it was hashed is chain_broken, though every count is right" "$(line audit '.result + "/" + .reason + "/" + .backup_id')" "failed/chain_broken/c4"
-has_in_log "the audit verifier says: tampered" && pass "the verifier calls it tampered" || fail "tampered in the log"
+has_in_log "status=tampered" && has_in_log "rows:1" && pass "the verifier calls it tampered and names the row check (rows:1)" || fail "tampered in the log"
 has_in_log "problem_seals=0" && pass "and the seal chain itself is clean (the stored hashes were not touched): the verifier's own row-hash check caught it" || fail "problem seals in the log"
 nopods "chain_broken (row)"
 mcr rm a/bkt/pre/audit/c4/c4/metadata.json >/dev/null && pass "c4's metadata.json is hidden again" || fail "hide c4"

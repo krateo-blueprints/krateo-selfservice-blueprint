@@ -532,7 +532,7 @@ ch_seal_chain() {
   SEALS=$cs
   log "restore-check: $set chain verdict pending: status=$st checked_seals=$cs seal_rows=$rows problem_seals=$pc"
   if [ "$cs" != "$rows" ]; then fail_set "$set" chain_broken "verify checked $cs seals but the restored table holds $rows"; return 1; fi
-  if [ "$pc" != 0 ] || [ -n "$ps" ]; then fail_set "$set" chain_broken "$pc seal problem(s): $(head -c 300 <<<"$ps")"; return 1; fi
+  if [ "$pc" != 0 ] || [ -n "$ps" ]; then fail_set "$set" chain_broken "the verifier lists (problem seals: $pc): $(head -c 300 <<<"$ps")"; return 1; fi
   case "$st" in
     ok|unprotected|stale|unsealed) ;;
     *) fail_set "$set" chain_broken "the audit verifier says: $st"; return 1 ;;
