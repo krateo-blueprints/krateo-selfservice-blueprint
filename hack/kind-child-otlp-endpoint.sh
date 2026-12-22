@@ -53,7 +53,7 @@ SPV="$(yq '.components[] | select(.name == "snowplow") | .version' "$work/inst/i
 echo "installer $ver pins snowplow $SPV"; [ -n "$SPV" ] && [ "$SPV" != null ] && pass "snowplow $SPV" || { fail "no snowplow pin"; exit 1; }
 
 step "3. a kind cluster with a collector Deployment behind the Service name"
-kind create cluster --name "$cluster" --kubeconfig "$kc" --wait 180s >/dev/null 2>&1 || { echo "kind create failed"; exit 1; }
+kind create cluster --name "$cluster" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --kubeconfig "$kc" --wait 180s >/dev/null 2>&1 || { echo "kind create failed"; exit 1; }
 K create namespace krateo-system >/dev/null
 K apply -f - >/dev/null <<'Y'
 apiVersion: v1
@@ -85,7 +85,7 @@ spec:
     spec:
       containers:
         - name: otelcol
-          image: otel/opentelemetry-collector-contrib:0.116.1
+          image: mirror.gcr.io/otel/opentelemetry-collector-contrib:0.116.1@sha256:d0ebf65280da2e1b1491d1b93648281afd353d4b9ea19160090303cec9a233bd
           args: ["--config=/etc/otel/config.yaml"]
           volumeMounts: [{name: cfg, mountPath: /etc/otel}]
           ports: [{containerPort: 4318}, {containerPort: 4317}]
@@ -105,7 +105,7 @@ sp_install() { # sp_install <name> <values file>
   H install "$1" oci://ghcr.io/krateo-platformops/charts/snowplow --version "$SPV" -n krateo-system -f "$2" --set resources.requests.cpu=50m --set resources.requests.memory=128Mi --set resources.limits.cpu=2 --set resources.limits.memory=2Gi >"$work/$1.log" 2>&1
 }
 sp_request() { # sp_request <host> <port>: real routes from a pod; fails unless some request got an HTTP answer. /list and /call are traced (only /health and /readyz are not); no token gives 4xx, which still creates a span.
-  K -n krateo-system run "curl-$RANDOM" --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- sh -c "for i in 1 2 3 4 5 6; do for u in list call; do curl -s -o /dev/null -m 5 -w '%{http_code} ' http://$1:$2/\$u; done; sleep 1; done; echo" > "$work/req.out" 2>&1
+  K -n krateo-system run "curl-$RANDOM" --rm -i --restart=Never --image=mirror.gcr.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69 -- sh -c "for i in 1 2 3 4 5 6; do for u in list call; do curl -s -o /dev/null -m 5 -w '%{http_code} ' http://$1:$2/\$u; done; sleep 1; done; echo" > "$work/req.out" 2>&1
   tail -2 "$work/req.out"
   grep -qE '(^| )[1-5][0-9][0-9]( |$)' "$work/req.out" || { fail "no request got an HTTP answer from $1:$2: $(tail -3 "$work/req.out")"; return 1; }
 }
@@ -152,7 +152,11 @@ grep -q 'HOST_IP' "$work/env.out" && pass "(control) the default endpoint is the
 svc=$(K -n krateo-system get svc -l app.kubernetes.io/name=snowplow -o jsonpath='{.items[0].metadata.name}')
 port=$(K -n krateo-system get svc "$svc" -o jsonpath='{.spec.ports[0].port}')
 for i in 1 2 3; do sp_request "$svc.krateo-system" "$port"; done
-sleep 75; save_log # longer than one metrics interval, so a missing metric means something
+# 100 s is longer than one metrics export interval (60 s, the SDK default: snowplow builds its reader with no interval of its own), so a missing metric means something
+sleep 100; save_log
+# the control must have TRIED: snowplow's own log names the node address and a refusal or timeout, otherwise "nothing arrived" proves nothing
+K -n krateo-system logs deploy/snowplow --tail=-1 > "$work/snowplow-control.log" 2>&1 || true
+grep -E 'otel export/sdk error.*:4318.*(refused|timeout|deadline|unreachable)' "$work/snowplow-control.log" > "$work/control-tried.out"; [ -s "$work/control-tried.out" ] && pass "(control) snowplow tried the node address and failed" || fail "(control) the control did not try: no otel export error naming :4318 in snowplow's log"
 has_signal "$work/collector.log" ResourceSpans snowplow && fail "(control) a span arrived although the endpoint is the node address: the test has no teeth" || pass "(control) no span arrives with the node address"
 has_signal "$work/collector.log" ResourceMetrics snowplow && fail "(control) metrics arrived although the endpoint is the node address" || pass "(control) no metrics arrive with the node address"
 
