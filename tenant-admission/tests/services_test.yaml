@@ -188,3 +188,16 @@ tests:
       syncerServiceAccountPrefix: ""
     asserts:
       - failedTemplate: {}
+
+  - it: both Service messages say organization with tenancy.word organization, and never tenant
+    documentIndex: 0
+    set: {tenancy: {word: organization}}
+    asserts:
+      - equal: {path: spec.validations[0].message, value: "a Service of type LoadBalancer is not allowed in this organization: its only public entry is the organization's edge Gateway, which serves the platform's own addresses. Use type ClusterIP for access inside the organization."}
+      - notMatchRegex: {path: spec.validations[0].message, pattern: "[Tt]enant"}
+
+  - it: the externalIPs message says organization with tenancy.word organization
+    documentIndex: 2
+    set: {tenancy: {word: organization}}
+    asserts:
+      - equal: {path: spec.validations[0].message, value: "spec.externalIPs is not allowed on an organization's Service: an address that is claimed here would draw other organizations' traffic"}

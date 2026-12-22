@@ -72,3 +72,20 @@ tests:
           path: spec.matchResources.namespaceSelector.matchLabels
           value:
             example.test/tenant: "yes"
+
+  - it: the refusal says organization with tenancy.word organization, tenant by default, in the message and in messageExpression
+    documentIndex: 0
+    set: {tenancy: {word: organization}}
+    asserts:
+      - equal: {path: spec.validations[0].message, value: hostPath volumes are not allowed in organization namespaces}
+      - matchRegex: {path: spec.validations[0].messageExpression, pattern: '^"hostPath volumes are not allowed in organization namespaces \(volume'}
+
+  - it: the refusal keeps tenant by default in messageExpression too
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: spec.validations[0].messageExpression, pattern: '^"hostPath volumes are not allowed in tenant namespaces \(volume'}
+
+  - it: an unknown tenancy.word is refused
+    set: {tenancy: {word: org}}
+    asserts:
+      - failedTemplate: {errorPattern: 'tenancy.word must be|/tenancy/word'}

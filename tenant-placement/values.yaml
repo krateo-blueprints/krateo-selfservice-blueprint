@@ -1,3 +1,8 @@
+# What the texts of this chart call the owner of a namespace: `tenant` (the default, a customer's own platform) or `organization` (the
+# main platform, where each customer is an organization). Any other word is refused at render. Names, labels and keys never change.
+tenancy:
+  word: tenant
+
 # The admin-owned ConfigMap that designates trusted tenants: one key per tenant host namespace,
 # e.g. `tenant-acme: ""`. A designated tenant's pool nodes carry the label and taint
 # krateo.io/trusted-tenant=<namespace> (NoSchedule). Tenants cannot write in this namespace.

@@ -14,13 +14,13 @@
 {{- fail "enabled is false, so tenant-onboarding would install nothing and report success. To turn tenant onboarding off, do not install the chart: disable features.tenantOnboarding, instead of setting enabled to false" }}
 {{- end }}
 {{- if not (hasKey (.Values.role | default dict) "rules") }}
-{{- fail "role.rules is required: the Role every tenant namespace gets (the schema asks for at least one rule)" }}
+{{- fail (include "tenant-onboarding.say" (list . "role.rules is required: the Role every tenant namespace gets (the schema asks for at least one rule)" "role.rules is required: the Role every organization namespace gets (the schema asks for at least one rule)")) }}
 {{- end }}
 {{- if not (hasKey (.Values.limitRange | default dict) "defaultRequest") }}
-{{- fail "limitRange.defaultRequest is required: the default container requests in every tenant namespace" }}
+{{- fail (include "tenant-onboarding.say" (list . "limitRange.defaultRequest is required: the default container requests in every tenant namespace" "limitRange.defaultRequest is required: the default container requests in every organization namespace")) }}
 {{- end }}
 {{- if not (hasKey (.Values.resourceQuota | default dict) "hard") }}
-{{- fail "resourceQuota.hard is required: the quota every tenant namespace gets" }}
+{{- fail (include "tenant-onboarding.say" (list . "resourceQuota.hard is required: the quota every tenant namespace gets" "resourceQuota.hard is required: the quota every organization namespace gets")) }}
 {{- end }}
 {{- if not (hasKey (.Values.kyvernoRbac | default dict) "reportsControllerSecretRead") }}
 {{- fail "kyvernoRbac.reportsControllerSecretRead is required (true or false)" }}
@@ -37,7 +37,7 @@
   asserts the same; this gives the message, and holds when the schema is not applied.
 */ -}}
 {{- if not (hasKey (.Values.tenantRole | default dict) "compositionResources") }}
-{{- fail "tenantRole.compositionResources is required: the composition kinds (resource plurals) a tenant may create, update and delete" }}
+{{- fail (include "tenant-onboarding.say" (list . "tenantRole.compositionResources is required: the composition kinds (resource plurals) a tenant may create, update and delete" "tenantRole.compositionResources is required: the composition kinds (resource plurals) an organization may create, update and delete")) }}
 {{- end }}
 {{- $kinds := .Values.tenantRole.compositionResources }}
 {{- if not (kindIs "slice" $kinds) }}
@@ -48,7 +48,7 @@
 {{- end }}
 {{- range $i, $r := $kinds }}
 {{- if eq (toString $r) "*" }}
-{{- fail "tenantRole.compositionResources must not contain \"*\": a wildcard lets a tenant create any composition kind an admin registers. List the kinds explicitly" }}
+{{- fail (include "tenant-onboarding.say" (list . "tenantRole.compositionResources must not contain \"*\": a wildcard lets a tenant create any composition kind an admin registers. List the kinds explicitly" "tenantRole.compositionResources must not contain \"*\": a wildcard lets an organization create any composition kind an admin registers. List the kinds explicitly")) }}
 {{- end }}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString $r)) }}
 {{- fail (printf "tenantRole.compositionResources[%d] %q is not a DNS-1123 resource plural (lower case letters, digits and '-')" $i (toString $r)) }}

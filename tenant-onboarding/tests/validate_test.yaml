@@ -127,3 +127,27 @@ tests:
         overrides: {tenant-example: {requests.memory: 32Gi}}
     asserts:
       - failedTemplate: {errorPattern: "resourceQuota.overrides.tenant-example.requests.memory overrides a resource that resourceQuota.hard does not set"}
+  - it: the refusal sentences say tenant by default
+    set: {role: {rules: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "the Role every tenant namespace gets"}
+  - it: the refusal sentences say organization with tenancy.word organization, whole sentences
+    set: {tenancy: {word: organization}, role: {rules: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "the Role every organization namespace gets"}
+  - it: organization wording, limitRange
+    set: {tenancy: {word: organization}, limitRange: {defaultRequest: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "default container requests in every organization namespace"}
+  - it: organization wording, resourceQuota
+    set: {tenancy: {word: organization}, resourceQuota: {hard: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "the quota every organization namespace gets"}
+  - it: organization wording, composition kinds required
+    set: {tenancy: {word: organization}, tenantRole: {compositionResources: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "an organization may create, update and delete"}
+  - it: an unknown tenancy.word is refused where it is read
+    set: {tenancy: {word: org}, role: {rules: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "tenancy.word must be|/tenancy/word"}

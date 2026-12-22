@@ -233,4 +233,41 @@ rendered_keys=$({
 } | sort -u)
 check "the keys the chart renders are exactly tests/translation-keys.txt" "$rendered_keys" "$(sort -u "$here/translation-keys.txt")"
 check "no key ends in a dot or has an empty part" "$(printf '%s\n' "$rendered_keys" | grep -cE '\.$|\.\.|\.-')" 0
+# The word "organization" (tenancy.word): the five sentences that name the owner of a namespace get their own second key (the first
+# stays), the other keys do not change, and the English text of the second key says "organization" and never "tenant".
+bases="app.announcements.form.namespace-description app.announcements.form.namespace-title app.announcements.form.scope-description app.announcements.form.scope-tenant app.announcements.scope.tenant"
+helm template announcements "$work/chart" --namespace krateo-system --set tenancy.word=organization > "$work/rendered-org.yaml"
+form_org=$(yq 'select(.kind == "RESTAction" and .metadata.name == "announcements-admin-form") | .spec.filter' "$work/rendered-org.yaml")
+org_schema() { form "$1" "$two" | schema_of; }
+check "organization: the scope and namespace sentences carry the second key and say organization" \
+  "$(org_schema "$form_org" | jq -c '[.properties.__scope__.descriptionKey, .properties.__namespace__.titleKey, .properties.__namespace__.descriptionKey, .properties.__namespace__.title, (.properties.__scope__.description | test("Organization: shown to one organization only")), ([.properties.__scope__.description, .properties.__namespace__.title, .properties.__namespace__.description] | any(test("[Tt]enant")) | not)]')" \
+  '["app.announcements.form.scope-description-organization","app.announcements.form.namespace-title-organization","app.announcements.form.namespace-description-organization","Organization namespace",true,true]'
+check "organization: the default word keeps the first keys and the tenant sentences" \
+  "$(form "$form_final" "$two" | schema_of | jq -c '[.properties.__scope__.descriptionKey, .properties.__namespace__.titleKey, .properties.__namespace__.title]')" \
+  '["app.announcements.form.scope-description","app.announcements.form.namespace-title","Tenant namespace"]'
+org_keys=$({
+  grep -oE 'app\.announcements\.[a-z0-9.-]+' "$work/rendered-org.yaml" | grep -v '\.$'
+  for v in info warning error; do echo "app.announcements.severity.$v"; done
+  for v in platform service; do echo "app.announcements.scope.$v"; done
+  echo "app.announcements.scope.tenant-organization"
+  for v in yes no; do echo "app.announcements.active.$v"; done
+  org_schema "$form_org" | jq -r '.properties[] | .titleKey, .descriptionKey'
+} | sort -u)
+want_org=$(sort -u "$here/translation-keys.txt" | while read -r k; do
+  case " $bases " in *" $k "*) echo "$k-organization" ;; *) echo "$k" ;; esac
+done | sort -u)
+check "organization: the keys are the default keys with exactly the five sentences swapped for their second key" "$org_keys" "$want_org"
+check "organization: the table and the scope choice use the second keys" \
+  "$(grep -c 'scope-tenant-organization\|scope\."+\.scope+(if \.scope == "tenant" then "-organization"' "$work/rendered-org.yaml")" 2
+broken_org=$(printf '%s' "$form_org" | sed -e 's/namespace-title-organization/namespace-title/')
+[ "$broken_org" != "$form_org" ] || { echo "FAIL planted: the second key dropped (the planted edit changed nothing)"; fail=1; }
+check "planted fault is caught: a second key dropped from the organization form" \
+  "$(org_schema "$broken_org" | jq -c '.properties.__namespace__.titleKey == "app.announcements.form.namespace-title-organization"' 2>/dev/null || echo false)" false
+if helm template announcements "$work/chart" --namespace krateo-system --set tenancy.word=org --skip-schema-validation > /dev/null 2> "$work/word.err"; then
+  echo "FAIL an unknown tenancy.word rendered"; fail=1
+else
+  check "an unknown tenancy.word is refused at render, also without the schema" "$(grep -c 'tenancy.word must be' "$work/word.err")" 1
+fi
+check "the namespace list is selected by tenancy.label (a bare key means key=true, key=value as written)" \
+  "$(helm template announcements "$work/chart" --namespace krateo-system --set tenancy.label=example.test/team | grep -c 'labelSelector=example.test%2Fteam%3Dtrue'),$(helm template announcements "$work/chart" --namespace krateo-system --set tenancy.label=app.kubernetes.io/name=team-environment | grep -c 'labelSelector=app.kubernetes.io%2Fname%3Dteam-environment$'),$(grep -c 'labelSelector=krateo.io%2Ftenant%3Dtrue$' "$work/rendered.yaml")" "1,1,1"
 exit $fail

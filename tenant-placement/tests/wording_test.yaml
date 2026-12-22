@@ -1,0 +1,22 @@
+# The refusal message of both guard policies: "tenant" by default, "organization" on the main platform (tenancy.word), whole sentences.
+suite: tenant-placement wording
+templates:
+  - templates/policies.yaml
+release:
+  name: tenant-placement
+tests:
+  - it: says tenant by default, in both guard policies
+    asserts:
+      - equal: {path: spec.validations[0].message, value: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused", documentIndex: 2}
+      - equal: {path: spec.validations[0].message, value: "a tenant's pods may tolerate only their own node pool; a blanket toleration or another tenant's pool taint is refused", documentIndex: 4}
+
+  - it: says organization with tenancy.word organization, and never tenant
+    set: {tenancy: {word: organization}}
+    asserts:
+      - equal: {path: spec.validations[0].message, value: "an organization's pods may tolerate only their own node pool; a blanket toleration or another organization's pool taint is refused", documentIndex: 2}
+      - equal: {path: spec.validations[0].message, value: "an organization's pods may tolerate only their own node pool; a blanket toleration or another organization's pool taint is refused", documentIndex: 4}
+
+  - it: refuses an unknown word even without the schema, and names stay
+    set: {tenancy: {word: org}}
+    asserts:
+      - failedTemplate: {errorPattern: 'tenancy.word must be|/tenancy/word'}
