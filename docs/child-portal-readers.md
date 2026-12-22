@@ -119,6 +119,10 @@ With the OIDCConfig's `onlyAllowedGroups` on (authn 0.83.0 and later, always set
 - The platform's admin groups are **not** in `allowedGroups`: a platform administrator who signs in at a customer's portal no longer arrives with `admins`, so the entries that name `admins` do nothing for an OIDC sign-in. That is the intent: a person of the platform does not get into a customer's platform by their platform group. The way in for a platform administrator who supports a customer is the break-glass account (a basic-auth user, not an OIDC sign-in, so unaffected).
 - A group that is not in `allowedGroups` can be written into a share or a binding and will never match anyone: `krateo-access-groups` lists the groups that can.
 
+## Agents and readers
+
+A tenant with readers listed keeps its child's agents off until the agent gateway can limit its endpoints to the member group (`authorization.defaultSubjects`, planned for agentgateway-policies 0.8.31); the render refuses the combination and says so. When it exists, the groups to admit are the tenant's member group plus exactly the service groups that must keep working (`krateo:alert-provider`, and `krateo:nightly-review` if it is ever switched on), named, never "every service identity". Two things stay outside by design: the child's own break-glass admin account does not get the agents (it is for emergencies, and an emergency does not need an agent), and the kagent dashboard front door (`uiTokenHop`, off in our children) would need a rule of its own for its group `krateo:kagent-dashboard`.
+
 ## Rollout order (what goes first, what restarts)
 
 `<AUTHN_INSTALLER_TAG>` is the first installer tag that pins authn AND authn-crds 0.83.0 together; `<PROVIDER_VERSION>` and `<IDENTITY_LIFECYCLE_VERSION>` are the first

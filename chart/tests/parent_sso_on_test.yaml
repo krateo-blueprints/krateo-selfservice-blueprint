@@ -159,7 +159,7 @@ tests:
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      # Field by field: hack/preflight-refs.py would read an oci:// repo next to a version: as a
+      # Field by field: the shared preflight-refs check would read an oci:// repo next to a version: as a
       # chart reference to resolve, and 9.8.7 is only this suite's chart version.
       - equal: {path: "spec.experimental.deploy.vcluster.helm[6].chart.name", value: child-parent-sso}
       - equal: {path: "spec.experimental.deploy.vcluster.helm[6].chart.repo", value: "oci://ghcr.io/krateo-blueprints/charts"}
