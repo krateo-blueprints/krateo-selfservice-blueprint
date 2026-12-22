@@ -1198,12 +1198,37 @@ is refused, naming the key. Returns the line "keystoneImage: <ref>\n" for the re
 {{- end -}}
 {{- end -}}
 
-{{/* The first versions of what #319's guards need. ONE place; "" means the version does not exist yet.
-       authnInstaller   the first child installer tag that pins authn AND authn-crds 0.83.0 (spec.onlyAllowedGroups). Tests fail while it is empty:
-                        the chart must not merge without it, and no render refuses by it until it is named.
-       gatewayInstaller the first child installer tag that pins an agentgateway-policies with authorization.defaultSubjects. Empty on purpose
-                        for now: readers together with agents are refused until it is named. */}}
-{{- define "selfservice-krateo.floors" -}}
-authnInstaller: ""
-gatewayInstaller: ""
+{{/*
+The first child installer tag that pins authn and authn-crds 0.83.0 (or later). ONE constant for every check that needs it
+(the critical actions need the delegated mark, the portal's readers need the group path): a check reads it with
+  {{- $minAuthn := include "selfservice-krateo.minInstallerAuthn" $ -}}
+and refuses a child installer below it. EMPTY UNTIL THAT TAG EXISTS: an empty value refuses nothing, and the tests that name it
+(chart/tests/child_gated_actions_test.yaml, "refuses a child installer older than the authn floor") are red while it is empty.
+*/}}
+{{- define "selfservice-krateo.minInstallerAuthn" -}}
+{{- "" -}}
+{{- end -}}
+
+
+{{/*
+Does the cluster's GroupMembership CRD (groupmemberships.identity.krateo.io, identity-lifecycle) declare spec.expectedUserId in a SERVED version?
+Answers "present" (it does), "missing" (a cluster answered, and the CRD is absent or has no such field) or "" (no cluster: helm template, CI).
+The field exists from identity-lifecycle's CRD that carries it; an older CRD would prune it SILENTLY, and a reader named by its Keycloak id would then be matched
+by name alone, so a render that lists a reader refuses on "missing". "No cluster" and "a cluster that has no such CRD" are told apart by the CRD list itself,
+read as a COLLECTION (chart-inspector grants it get/list/watch; a named lookup would grant every verb on CustomResourceDefinitions, see the Alert helper above):
+a real cluster always lists at least its own CRDs, a render without a cluster lists none. The same read as the other two CRD checks, no new permission.
+*/}}
+{{- define "selfservice-krateo.groupMembershipExpectedUserId" -}}
+{{- $crds := (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "").items | default list -}}
+{{- if $crds -}}
+{{-   $declares := false -}}
+{{-   range $crd := $crds -}}
+{{-     if eq $crd.metadata.name "groupmemberships.identity.krateo.io" -}}
+{{-       range $v := (dig "spec" "versions" list $crd) -}}
+{{-         if and $v.served (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $v) "expectedUserId") -}}{{- $declares = true -}}{{- end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   if $declares -}}present{{- else -}}missing{{- end -}}
+{{- end -}}
 {{- end -}}

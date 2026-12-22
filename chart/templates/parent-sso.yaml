@@ -122,6 +122,10 @@ spec:
        (authn GroupNotAllowed, the platform lists the groups it admits). The accounts are made elsewhere (the realm), never here.
        No key, or no entry for this tenant: nothing is rendered. */}}
 {{- if $sso.readers }}
+{{- /* The id is checked by the GroupMembership controller only when the CRD declares spec.expectedUserId; an older CRD drops it silently and the reader would be matched by name alone. */}}
+{{- if eq (include "selfservice-krateo.groupMembershipExpectedUserId" .) "missing" }}
+{{- fail "parent-sso-readers lists a reader for this tenant, but the cluster's GroupMembership CRD (groupmemberships.identity.krateo.io) does not declare spec.expectedUserId: an older CRD would drop the account's id silently and the membership would be made by username alone. Upgrade identity-lifecycle and its CRD first." }}
+{{- end }}
 ---
 apiVersion: keycloak.ogen.krateo.io/v1
 kind: KeycloakGroup

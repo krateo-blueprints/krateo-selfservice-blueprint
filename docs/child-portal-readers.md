@@ -122,8 +122,8 @@ With the OIDCConfig's `onlyAllowedGroups` on (authn 0.83.0 and later, always set
 ## Rollout order (what goes first, what restarts)
 
 `<AUTHN_INSTALLER_TAG>` is the first installer tag that pins authn AND authn-crds 0.83.0 together; `<PROVIDER_VERSION>` and `<IDENTITY_LIFECYCLE_VERSION>` are the first
-versions that carry `GroupMembership.spec.expectedUserId`. Both are filled in when they exist; the chart names them in `selfservice-krateo.floors`
-(`authnInstaller`; the provider floors join it with the id check) and refuses a render below them.
+versions that carry `GroupMembership.spec.expectedUserId`. The installer tag is filled into the chart's `selfservice-krateo.minInstallerAuthn` once it exists (the chart refuses a reader for a child installer below it); the
+provider versions are checked on the cluster, not by number: the render refuses when the installed GroupMembership CRD has no `spec.expectedUserId`.
 
 Platform side, once, in this order (each step is a roll of its own and is checked before the next):
 

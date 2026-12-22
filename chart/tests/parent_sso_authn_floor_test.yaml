@@ -13,7 +13,7 @@ set:
   childAdmin.password: not-a-credential
   childKrateo.ingress.clusterIssuer: issuer
   childKrateo.ssoFederation.enabled: false
-  childKrateo.installer.version: "0.0.1"
+  childKrateo.installer.version: "0.3.900"
 profile:
   childKrateo.platformStatus.enabled: false
 kubernetesProvider:
@@ -47,9 +47,9 @@ kubernetesProvider:
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
 tests:
-  - it: parent SSO on at a child installer below the first one that pins authn 0.83.0 - refused (RED while selfservice-krateo.floors.authnInstaller is empty)
+  - it: a reader listed for a tenant whose child installer is 0.3.900 - refused (RED while selfservice-krateo.minInstallerAuthn is empty)
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
       - failedTemplate:
-          errorPattern: 'is below .*, the first child installer that pins authn and authn-crds 0\.83\.0'
+          errorPattern: 'parent-sso-readers lists a reader for this tenant, which needs childKrateo\.installer\.version >= .*pins authn and authn-crds 0\.83\.0.*It is 0\.3\.900'
