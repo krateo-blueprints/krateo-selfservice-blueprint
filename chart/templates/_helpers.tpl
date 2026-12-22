@@ -120,6 +120,9 @@ same host. Both read childKrateo.ingress.domain, so call them after applyPlatfor
 {{- define "selfservice-krateo.portalHost" -}}
 {{- printf "%s.%s" (required "instanceName is required for ingress.domain" .Values.instanceName) .Values.childKrateo.ingress.domain -}}
 {{- end -}}
+{{/* The port the tenant edge Gateway listens on (its listeners in ingress.yaml) and the edge-ingress NetworkPolicy admits. */}}
+{{- define "selfservice-krateo.edgePort" -}}443{{- end -}}
+
 {{- define "selfservice-krateo.edgeGateway" -}}
 {{- printf "%s-edge" (required "instanceName is required when childKrateo.ingress.domain is set" .Values.instanceName) -}}
 {{- end -}}
@@ -320,6 +323,8 @@ podCIDRs: []
 serviceCIDRs: []
 nodeCIDRs: []
 apiServerCIDRs: []
+apiServerPorts: []
+apiServerEgress: address
 dnsCIDRs: []
 nodeResolverCIDRs: []
 internetEgressTCPPorts:

@@ -1,0 +1,51 @@
+# Only the runner template is listed: helm reports a render failure against the first failing template, and the verdict policy
+# fails on the same condition, so the runner's own refusal is only visible when the verdict template is not in the suite.
+suite: blueprint-sandbox runner refuses 443 without an address
+templates:
+  - templates/runner-networkpolicy.yaml
+set:
+  runner.mode: real
+  networkPolicy.dnsCIDRs: [192.0.2.53/32]
+  networkPolicy.egressDenyCIDRs: [10.0.0.0/8, 169.254.0.0/16]
+  networkPolicy.denyLoadBalancerAddresses: false
+  verdict.clickhouse:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+    podSelector: {matchLabels: {app: krateo-clickstack-clickhouse-clickhouse}}
+    port: 8123
+tests:
+  - it: address mode with no address is refused for the runner, whatever the ports
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerCIDRs: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "needs networkPolicy.apiServerCIDRs"
+
+  - it: 443 among other ports in port mode is refused
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+      networkPolicy.apiServerCIDRs: []
+      networkPolicy.apiServerPorts: [6443, 443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "lists 443 with networkPolicy.apiServerEgress port"
+
+  - it: port mode with addresses is refused for the runner, naming both keys
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+      networkPolicy.apiServerCIDRs: [192.0.2.1/32]
+      networkPolicy.apiServerPorts: [6443]
+    asserts:
+      - failedTemplate:
+          errorPattern: "apiServerEgress is port and networkPolicy.apiServerCIDRs is not empty"
+
+  - it: port mode with an empty port list is refused, never a rule without ports
+    template: templates/runner-networkpolicy.yaml
+    set:
+      networkPolicy.apiServerEgress: port
+      networkPolicy.apiServerCIDRs: []
+      networkPolicy.apiServerPorts: []
+    asserts:
+      - failedTemplate: {}

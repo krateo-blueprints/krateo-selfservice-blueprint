@@ -375,7 +375,7 @@ kubernetesProvider:
 tests:
   - it: renders nothing
     asserts:
-      - hasDocuments: {count: 1}
+      - hasDocuments: {count: 2}
 
 ---
 suite: log shipper key false, namespace missing (log-shipper.yaml)
@@ -455,4 +455,4 @@ kubernetesProvider:
 tests:
   - it: renders nothing
     asserts:
-      - hasDocuments: {count: 1}
+      - hasDocuments: {count: 2}
