@@ -1,0 +1,3 @@
+# Test suites and the live-proof script: CI-only, not part of the published chart.
+tests/
+hack/

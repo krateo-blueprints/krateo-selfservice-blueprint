@@ -99,6 +99,22 @@ tests:
     set: {trial.durationHours: 168}
     asserts:
       - failedTemplate: {errorPattern: "defaultPlan"}
+  - it: "organization wording: the plan and length refusals say organization"
+    set: {tenancy.word: organization, trial.durationHours: 168}
+    asserts:
+      - failedTemplate: {errorPattern: "the plan of every organization that no admin"}
+  - it: "organization wording: the length refusal says organization"
+    set: {tenancy.word: organization, trial.defaultPlan: trial}
+    asserts:
+      - failedTemplate: {errorPattern: "a trial organization lives"}
+  - it: "tenant wording is the default"
+    set: {trial.durationHours: 168}
+    asserts:
+      - failedTemplate: {errorPattern: "the plan of every tenant that no admin"}
+  - it: "an unknown tenancy.word is refused"
+    set: {tenancy.word: org, trial.defaultPlan: trial}
+    asserts:
+      - failedTemplate: {errorPattern: "tenancy.word must be|/tenancy/word"}
 ---
 suite: "trial rules ConfigMap - first setting while tenants exist (no ConfigMap yet)"
 values:
@@ -148,6 +164,10 @@ tests:
     set: {"dryRun": false}
     asserts:
       - failedTemplate: {errorPattern: "would start to end trial tenants.*2 tenant namespace.*TRIAL_PREVIEW_HOURS=168"}
+  - it: "organization wording: the same refusal says organizations, whole sentence, with the count and the preview command"
+    set: {"dryRun": false, "tenancy.word": "organization"}
+    asserts:
+      - failedTemplate: {errorPattern: "would start to end trial organizations.*2 tenant namespace.*TRIAL_PREVIEW_HOURS=168"}
   - it: "dryRun off, consent for another length: refused"
     set: {"dryRun": false, "trial.acceptEndingAtHours": 48}
     asserts:

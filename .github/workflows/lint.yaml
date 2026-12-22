@@ -397,6 +397,7 @@ jobs:
           helm unittest test/charts/host-name-test
           helm unittest tenant-access
           helm unittest tenant-admission
+          helm unittest tenant-placement
           helm unittest tenant-capacity
           helm unittest git-provider-token
           helm unittest blueprint-contract
