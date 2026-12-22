@@ -64,6 +64,11 @@ type Config struct {
 	// asserts, after the install, that the chart rendered its descriptor. The verdict is not the runner's: the platform
 	// reads the namespace stamp itself.
 	ContractVersion string
+
+	// TypedValues is true when the platform stamped the run as having typed values (the values a person typed in the
+	// portal), copied into the run namespace as ConfigMap sandbox-typed-values. The runner then requires that copy
+	// (preflight:sandbox-values:typed-missing when it is absent or empty); without the stamp it reads nothing.
+	TypedValues bool
 }
 
 // Load validates the environment returned by getenv.
@@ -164,6 +169,13 @@ func Load(getenv func(string) string) (Config, error) {
 	case "":
 	default:
 		errs = append(errs, errors.New("CONTRACT_VERSION must be v2 or empty"))
+	}
+	switch v := getenv("TYPED_VALUES"); v {
+	case "v1":
+		c.TypedValues = true
+	case "":
+	default:
+		errs = append(errs, errors.New("TYPED_VALUES must be v1 or empty"))
 	}
 	if v := getenv("SANDBOX_DECLARED"); len(v) > 65536 {
 		errs = append(errs, errors.New("SANDBOX_DECLARED is over 64 KiB"))

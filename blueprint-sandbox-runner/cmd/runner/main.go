@@ -68,6 +68,8 @@ func run() int {
 		Clock:      runner.SystemClock{},
 		Log:        log,
 		Phase:      runner.PodPhase{Kube: live.Kube, Namespace: cfg.PodNamespace, Pod: cfg.Pod},
+		Typed:      runner.ConfigMapTyped{Kube: live.Kube},
+		Annotate:   runner.PodAnnotator{Kube: live.Kube, Namespace: cfg.PodNamespace, Pod: cfg.Pod},
 	}
 
 	err = runner.Run(ctx, e)

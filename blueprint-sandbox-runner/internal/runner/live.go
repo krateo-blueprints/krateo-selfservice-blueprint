@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"time"
 
 	"helm.sh/helm/v3/pkg/action"
@@ -143,4 +144,36 @@ func (p PodPhase) SetPhase(ctx context.Context, phase string, at time.Time) erro
 	}
 	_, err = p.Kube.CoreV1().Pods(p.Namespace).Patch(ctx, p.Pod, types.MergePatchType, patch, metav1.PatchOptions{})
 	return err
+}
+
+// PodAnnotator sets one annotation on the runner's own pod (the same pod, and the same guard, as PodPhase).
+type PodAnnotator struct {
+	Kube           kubernetes.Interface
+	Namespace, Pod string
+}
+
+// SetAnnotation implements Annotator: one merge patch.
+func (p PodAnnotator) SetAnnotation(ctx context.Context, key, value string) error {
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{key: value}}})
+	if err != nil {
+		return err
+	}
+	_, err = p.Kube.CoreV1().Pods(p.Namespace).Patch(ctx, p.Pod, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
+}
+
+// ConfigMapTyped reads the run's copy of the typed values through the API server, in the run namespace only.
+type ConfigMapTyped struct{ Kube kubernetes.Interface }
+
+// Typed implements TypedReader.
+func (r ConfigMapTyped) Typed(ctx context.Context, namespace string) ([]byte, bool, error) {
+	cm, err := r.Kube.CoreV1().ConfigMaps(namespace).Get(ctx, TypedValuesConfigMap, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	v, ok := cm.Data[TypedValuesKey]
+	return []byte(v), ok, nil
 }
