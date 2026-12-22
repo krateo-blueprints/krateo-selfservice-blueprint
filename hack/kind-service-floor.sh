@@ -152,7 +152,14 @@ H template ta "$work/ta" | K apply -f - >/dev/null || die "the policies did not 
 K label namespace "$ns" krateo.io/tenant=true >/dev/null
 refused_lb() { local o; o="$(AS -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc "$1" LoadBalancer "")" || true)"; grep -qF "$MSG_LB" <<<"$o"; }
 for _ in $(seq 1 60); do refused_lb probe && break; sleep 2; done
-refused_lb probe || die "the LoadBalancer policy never took effect"
+if ! refused_lb probe; then
+  echo "DIAG: syncer-identity dry run: $(AS -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc probe LoadBalancer "")" | head -c 600)"
+  echo "DIAG: admin dry run with the marker: $(K -n "$ns" create --dry-run=server -f - 2>&1 <<<"$(svc probe LoadBalancer "$MARK")" | head -c 600)"
+  echo "DIAG: policies:"; K get validatingadmissionpolicy,validatingadmissionpolicybinding 2>&1 | head -20
+  K get validatingadmissionpolicy krateo-tenant-no-loadbalancer -o jsonpath='{.status}' 2>&1 | head -c 1500; echo
+  K get ns "$ns" --show-labels 2>&1 | head -3
+  die "the LoadBalancer policy never took effect"
+fi
 ok "STEP 4: the policies are in force"
 
 echo "STEP B: LoadBalancer, with ingress-domain in the platform ConfigMap"
