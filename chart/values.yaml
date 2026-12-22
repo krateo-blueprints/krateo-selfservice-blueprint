@@ -285,6 +285,15 @@ childKrateo:
       backchannelLogout:
         enabled: false
 
+  # OpenStack sign-in through the PLATFORM's own Keycloak instead of one in the child, for the one tenant the platform lists
+  # (platform key openstack-sso-tenants). Off. Enabling it for a tenant the platform has not listed fails the render, so a
+  # tenant cannot give itself the feature. When active, the child runs no Keycloak, no step-up and no basic-auth bridge for
+  # OpenStack, whatever ssoFederation.enabled says: Keystone and Horizon trust the platform issuer directly.
+  openstackSso:
+    enabled: false
+    # The Keystone project this tenant's users are provisioned into. Empty -> instanceName.
+    project: ""
+
 
 # ---------------------------------------------------------------------------
 # Tenant isolation — NetworkPolicy for this child's HOST namespace.

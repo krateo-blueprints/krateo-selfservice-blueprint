@@ -433,7 +433,7 @@ renders the Vcluster as before:
               - chart:
                   name: child-sso-federation
                   repo: oci://ghcr.io/krateo-blueprints/charts
-                  version: 0.2.0
+                  version: 0.3.0
                 release:
                   name: sso-federation
                   namespace: krateo-system

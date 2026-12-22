@@ -673,13 +673,17 @@ childKrateo:
     # and project carry a findby) and oasgen-provider >= 1.17.0 running in the child. This profile does not install
     # or pin oasgen-provider; the child installer's pins decide it, and a child below 1.17.0 can leave a declared
     # object not converging. It instantiates
-    # v0-4-4 (keystone KOG) and v0-3-0 (neutron KOG) from its own pins, and the Openstack object at the apiVersion derived
+    # v0-5-0 (keystone KOG) and v0-4-1 (neutron KOG) from its own pins (as of 0.3.0), and the Openstack object at the apiVersion derived
     # from `childKrateo.openstack.version` (above), which this chart passes to it: 0.1.26 is the first release that takes
     # it (openstack.compositionVersion, no default), and the render below refuses an older chart.
     chart:
       name: child-sso-federation
       repo: oci://ghcr.io/krateo-blueprints/charts
-      version: "0.2.0"
+      # 0.3.0 is the first release with identityProvider.mode external (OpenStack sign-in through the platform's own Keycloak,
+      # childKrateo.openstackSso; the render refuses an older chart for a tenant that uses it). It also pins the keystone operator
+      # KOG 0.5.0 and the neutron operator KOG 0.4.1 (both need authBridge.osInterface, which the federation chart already passes),
+      # so a tenant with its own Keycloak gets those two operator versions with it.
+      version: "0.3.0"
     # mod_auth_openidc-enabled Keystone image, baked onto the Openstack CR at
     # creation (federation componentValues) so keystone comes up already federated.
     keystoneImage: ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy

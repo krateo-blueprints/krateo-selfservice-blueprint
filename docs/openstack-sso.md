@@ -1,0 +1,54 @@
+---
+type: Configuration
+title: OpenStack sign-in through the platform's own Keycloak
+description: One dedicated tenant signs in to OpenStack at the platform's Keycloak instead of one of its own; what the chart renders, the network rules it relies on, what to check on the first real tenant.
+resource: oci://ghcr.io/krateo-blueprints/charts/selfservice-krateo
+tags: [openstack, sso, keycloak, networkpolicy]
+timestamp: 2026-12-22T00:00:00Z
+---
+
+# OpenStack sign-in through the platform's own Keycloak
+
+Switch: `childKrateo.openstackSso.enabled` (tenant, default false) and the platform key `openstack-sso-tenants` (the tenants that may,
+`<owner>.<instance>`; absent or empty: nobody). Needs `parent-sso-enabled`. A tenant that enables it without being listed, or on a platform
+without parent SSO, fails the render. `childKrateo.openstackSso.project` is the Keystone project (default the instance name).
+
+For a listed tenant:
+
+- the parent realm gets a second public client `child-<owner>.<instance>-os` (PKCE S256, no secret, redirect URI Keystone's, back-channel
+  logout URL Horizon's, the tenant's own group in the groups claim) next to the portal's client (`parent-sso.yaml`);
+- the `sso-federation` release is child-sso-federation in `identityProvider.mode: external` (issuer = the platform's, client, group).
+  The chart refuses a pin older than 0.3.0, the first release with that mode. `moduleSessionSeconds` and `jwksUri` are not tenant
+  settings: the release keeps its defaults (60 s; the key set derived from the issuer, which is Keycloak);
+- the child runs no Keycloak, database operator, step-up bootstrap or basic-auth bridge for OpenStack, and the tenant's edge routes only
+  `keystone.<host>` and `horizon.<host>`.
+
+## Who gets in, and for how long
+
+Everyone in the tenant's own group at the platform's Keycloak (`child:<owner>.<instance>:member`) gets an OpenStack account at their first sign-in, with the role `member` in the tenant's project and nothing more: nobody gets an administrator role in OpenStack this way. After someone is removed from the group their access ends within one hour plus one minute at most (the Keystone token's life, 3600 s, plus the Apache module's own session, 60 s), and at once when their session at Keycloak is ended and Keycloak's logout reaches Horizon (details in child-sso-federation's README, "Signing out everywhere").
+
+## Network rules (tenantIsolation, `networkpolicy.yaml`)
+
+The feature adds no rule and no policy: a tenant with an edge has the same two policies (`tenant-isolation`, `<cluster>-edge-ingress`) with
+or without it (`openstack_sso_network_test.yaml`). It relies on these:
+
+| flow | rule |
+|---|---|
+| Keycloak (a parent pod) calls Horizon's back-channel logout URL by its public name, through the tenant's edge on 443 | `<cluster>-edge-ingress`: TCP 443 from anywhere, to the edge gateway's pods only (label `gateway-name`, and `vcluster.loft.sh/managed-by` absent). From the gateway the proxy reaches Horizon (and Keystone) as pods of the same namespace, admitted by the first ingress rule of `tenant-isolation` (the tenant's own pods) |
+| Keystone and Horizon call Keycloak by its public name on 443 (discovery, token, key set) | `tenant-isolation` egress: the internet, TCP 443 only, minus the pod, service and node ranges |
+| the same, where the balancer's address is short-circuited to the gateway pods (the call then looks like pod to pod) | `tenant-isolation` egress: the parent gateway pods (`tenantIsolation.parentGateway`: namespace and gateway names), every port, selected for EVERY pod of the tenant. The portal's sign-in uses the same rule |
+
+The API server rule is not needed: Keystone and Horizon are synced pods, and where the API server is allowed only by port, that is for
+platform pods. Keycloak's call needs nothing from the network of the platform's namespace for the inbound side, because it ends at the edge.
+
+Limit of that reading, for the first real tenant: the egress rule for the parent gateway pods covers Keycloak only if its route hangs
+off one of the listed gateways (`krateo-gateway`, `krateo-agent-gateway`, `krateo-agent-gateway-platform`).
+
+## To check on the first real tenant
+
+1. child-sso-federation's mapping from its Openstack object to the Keystone and Horizon charts (see that repository's README).
+2. Keycloak's back-channel call reaches Horizon through the tenant's edge on 443 (the ingress row above), and the signed-in user's
+   sign-out at the portal ends the Horizon session.
+3. Keystone and Horizon reach Keycloak by its public name (both egress rows), including on a cluster that short-circuits the balancer.
+4. The second client appears in the parent realm with the right redirect URI and logout URL and nothing else changes in it.
+5. Own-Keycloak tenants are unchanged on a platform that also lists a tenant for this feature.
