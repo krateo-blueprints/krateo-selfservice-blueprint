@@ -52,8 +52,22 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-   if and (eq $j.layout "locked-versions") (not $j.destination.conditionalWrite) -}}
 {{-     fail (printf "jobs[%s].destination.conditionalWrite is required for layout locked-versions: ifNoneMatch (S3, RustFS, MinIO) or gcsGeneration (Google Cloud Storage). It says which create-only precondition the destination store enforces; it is not guessed from the endpoint" $j.name) -}}
 {{-   end -}}
-{{-   if and (eq $j.layout "locked-versions") (not (include "backup-copy.peers" (dict "egress" $.Values.networkPolicy.apiServer) | fromYamlArray)) -}}
-{{-     fail (printf "networkPolicy.apiServer needs cidrs or to for the locked-versions job %q: the copier holds a Lease, so its pod must reach the API server (the NetworkPolicy lets it reach nothing else); give the address of the kubernetes Service or of the control plane, and port if it is not 443" $j.name) -}}
+{{-   if eq $j.layout "locked-versions" -}}
+{{-     $apiPeers := include "backup-copy.peers" (dict "egress" $.Values.networkPolicy.apiServer) | fromYamlArray -}}
+{{-     if eq ($.Values.networkPolicy.apiServerEgress | default "address") "port" -}}
+{{-       if $apiPeers -}}
+{{-         fail (printf "networkPolicy.apiServerEgress is port and networkPolicy.apiServer.cidrs or networkPolicy.apiServer.to is set for the locked-versions job %q: name the API server by address (apiServerEgress address) or by port alone, not both" $j.name) -}}
+{{-       end -}}
+{{-       if eq (int ($.Values.networkPolicy.apiServer.port | default 443)) 443 -}}
+{{-         fail (printf "networkPolicy.apiServerEgress is port for the locked-versions job %q and networkPolicy.apiServer.port is 443: a port without an address would open every HTTPS destination, so it is refused. Set networkPolicy.apiServer.port to the API server's own port" $j.name) -}}
+{{-       end -}}
+{{-     else if eq ($.Values.networkPolicy.apiServerEgress | default "address") "address" -}}
+{{-       if not $apiPeers -}}
+{{-         fail (printf "networkPolicy.apiServer needs cidrs or to for the locked-versions job %q: the copier holds a Lease, so its pod must reach the API server (the NetworkPolicy lets it reach nothing else); give the address of the kubernetes Service or of the control plane, and port if it is not 443. Where no address can name the API server (it is on every node, so a NetworkPolicy ipBlock never selects it), set networkPolicy.apiServerEgress to port and networkPolicy.apiServer.port to the API server's own port, which is not 443: the rule is then that one port to any destination" $j.name) -}}
+{{-       end -}}
+{{-     else -}}
+{{-       fail (printf "networkPolicy.apiServerEgress is %q: it is address or port" $.Values.networkPolicy.apiServerEgress) -}}
+{{-     end -}}
 {{-   end -}}
 {{-   if and (eq ($j.destination.conditionalWrite | default "") "gcsGeneration") (not (hasPrefix "https://" $j.destination.endpoint)) -}}
 {{-     fail (printf "jobs[%s].destination.conditionalWrite gcsGeneration needs an https endpoint" $j.name) -}}

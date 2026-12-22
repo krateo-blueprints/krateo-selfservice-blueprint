@@ -346,6 +346,7 @@ func TestHappyPath(t *testing.T) {
 	}
 	oc := col["opentelemetry-collector"].(map[string]any)
 	require.Equal(t, "", oc["priorityClassName"])
+	require.Equal(t, []any{}, oc["tolerations"], "an empty tolerations list, which collector 0.1.56 and later require in deployment mode")
 	require.Equal(t, "sandbox-collector", oc["fullnameOverride"])
 	require.Equal(t, []any{}, oc["extraEnvs"], "extraEnvs must be an empty list, not absent")
 	require.Equal(t, map[string]any{"create": false}, oc["clusterRole"])
