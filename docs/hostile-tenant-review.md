@@ -225,10 +225,17 @@ services "<name>-x-default-x-<instance>" is forbidden: ValidatingAdmissionPolicy
 type LoadBalancer is not allowed in a tenant with an edge: the tenant's edge Gateway is the only public
 entry (use a ClusterIP Service and an HTTPRoute)`. So no rule in the child is needed for a message.
 
-That holds for a **create**. An **update** that adds externalIPs to a Service that already exists is
-accepted by the child's apiserver; the host then refuses the syncer's later write, so the child's object
-shows the address and the host copy never gets it, with no message in the child. A Service that is
-already a LoadBalancer or already has externalIPs is not touched either way.
+That holds for a **create**, with LoadBalancer and with externalIPs (measured: the second error reads
+`... denied request: spec.externalIPs is not allowed on a tenant's Service ...`). A **later change** is
+different: the child's apiserver accepts it (a patch that adds externalIPs, or turns a ClusterIP Service
+into a LoadBalancer), and the host refuses the syncer's write afterwards. Measured on the same real
+vcluster: the host copy never changed over 40 to 45 seconds (still no externalIPs, still ClusterIP); the
+child's own object keeps showing what the tenant asked for; the refusal is visible to the tenant as a
+`Warning SyncError` event on that Service (`kubectl describe svc`) with the full policy message, and in
+the syncer's log, not in the Service's status. That one Service stays stuck at its last accepted state,
+including harmless changes (a port change did not reach the host). Other Services are not affected: a
+Service created, and a change made to another Service, after the refused update still reached the host.
+A Service that is already a LoadBalancer or already has externalIPs is not touched.
 
 **NodePort.** Not covered: a child's `NodePort` Service reaches the host with a node port. Where the
 cluster enforces NetworkPolicy the default tenant isolation does not admit node-port traffic, so it is
