@@ -53,7 +53,7 @@ SPV="$(yq '.components[] | select(.name == "snowplow") | .version' "$work/inst/i
 echo "installer $ver pins snowplow $SPV"; [ -n "$SPV" ] && [ "$SPV" != null ] && pass "snowplow $SPV" || { fail "no snowplow pin"; exit 1; }
 
 step "3. a kind cluster with a collector Deployment behind the Service name"
-kind create cluster --name "$cluster" --kubeconfig "$kc" --wait 180s >/dev/null 2>&1 || { echo "kind create failed"; exit 1; }
+kind create cluster --name "$cluster" --image "${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}" --kubeconfig "$kc" --wait 180s >/dev/null 2>&1 || { echo "kind create failed"; exit 1; }
 K create namespace krateo-system >/dev/null
 K apply -f - >/dev/null <<'Y'
 apiVersion: v1
@@ -85,7 +85,7 @@ spec:
     spec:
       containers:
         - name: otelcol
-          image: otel/opentelemetry-collector-contrib:0.116.1
+          image: mirror.gcr.io/otel/opentelemetry-collector-contrib:0.116.1@sha256:d0ebf65280da2e1b1491d1b93648281afd353d4b9ea19160090303cec9a233bd
           args: ["--config=/etc/otel/config.yaml"]
           volumeMounts: [{name: cfg, mountPath: /etc/otel}]
           ports: [{containerPort: 4318}, {containerPort: 4317}]
@@ -105,7 +105,7 @@ sp_install() { # sp_install <name> <values file>
   H install "$1" oci://ghcr.io/krateo-platformops/charts/snowplow --version "$SPV" -n krateo-system -f "$2" --set resources.requests.cpu=50m --set resources.requests.memory=128Mi --set resources.limits.cpu=2 --set resources.limits.memory=2Gi >"$work/$1.log" 2>&1
 }
 sp_request() { # sp_request <host> <port>: real routes from a pod; fails unless some request got an HTTP answer. /list and /call are traced (only /health and /readyz are not); no token gives 4xx, which still creates a span.
-  K -n krateo-system run "curl-$RANDOM" --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- sh -c "for i in 1 2 3 4 5 6; do for u in list call; do curl -s -o /dev/null -m 5 -w '%{http_code} ' http://$1:$2/\$u; done; sleep 1; done; echo" > "$work/req.out" 2>&1
+  K -n krateo-system run "curl-$RANDOM" --rm -i --restart=Never --image=mirror.gcr.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69 -- sh -c "for i in 1 2 3 4 5 6; do for u in list call; do curl -s -o /dev/null -m 5 -w '%{http_code} ' http://$1:$2/\$u; done; sleep 1; done; echo" > "$work/req.out" 2>&1
   tail -2 "$work/req.out"
   grep -qE '(^| )[1-5][0-9][0-9]( |$)' "$work/req.out" || { fail "no request got an HTTP answer from $1:$2: $(tail -3 "$work/req.out")"; return 1; }
 }
