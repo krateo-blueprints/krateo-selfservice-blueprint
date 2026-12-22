@@ -324,13 +324,13 @@ if [ "$scenario" = oss ]; then
   sleep 30
 
   log "oss 3. assertions after the switch"
-  oss_img() { cp_running_image; cp_running_image | grep -q 'vcluster-oss.*ready=true'; }
+  oss_img() { cp_running_image; cp_running_image | grep -q 'ready=true'; } # the image itself is proved by OSS_EXACT_IMAGE (a digest-pinned container reports no repository name)
   one_cp_restart() { local c; c="$(new_pods cp)"; echo "control-plane pods created since the switch: $c; etcd pod uid before $etcd_uid0, now $(etcd_pod_uid)"; [ "$c" = 1 ] && [ "$(etcd_pod_uid)" = "$etcd_uid0" ]; }
   same_release() { local h; h="$(hist_json)" || return 1; hist_show; [ "$(jq -r 'map(select(.status == "uninstalled" or .status == "uninstalling")) | length' <<<"$h")" = 0 ] && [ "$(jq -r 'sort_by(.revision) | .[0].updated' <<<"$h")" = "$hist_first0" ] && [ "$(jq -r 'sort_by(.revision) | .[-1].status' <<<"$h")" = deployed ] && [ "$(jq -r 'length' <<<"$h")" -ge 2 ]; }
   sts_same() { local u; u="$(K -n "$ns" get "sts/$name-etcd" -o jsonpath='{.metadata.uid}')"; echo "before $sts_uid0; now $u"; [ "$u" = "$sts_uid0" ]; }
   pvc_same() { local p; p="$(pvc_id)"; echo "before $pvc0; now $p"; [ "$p" = "$pvc0" ]; }
   marker_kept() { [ "$(KC get namespace upgrade-marker -o jsonpath='{.metadata.uid}' 2>&1)" = "$ns_uid" ] && [ "$(KC -n upgrade-marker get configmap marker -o jsonpath='{.data.value}')" = "$marker" ]; }
-  assert OSS_IMAGE "the control plane now runs vcluster-oss and is ready" oss_img
+  assert OSS_READY "the control plane is ready after the switch" oss_img
   assert OSS_ONE_RESTART "exactly one new control-plane pod, and the etcd pod is the same one" one_cp_restart
   assert OSS_SAME_RELEASE "the same helm release was upgraded in place (no uninstall, revision 1 kept)" same_release
   assert OSS_VCLUSTER_SAME "the Vcluster object is the same (uid)" vc_same_uid
