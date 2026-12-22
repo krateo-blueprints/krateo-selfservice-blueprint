@@ -410,3 +410,5 @@ spec:
           enabled: true
           selector:
             all: true
+    telemetry:
+      enabled: false

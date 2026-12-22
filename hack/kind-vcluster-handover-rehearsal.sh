@@ -282,8 +282,8 @@ if [ "$scenario" = telemetry ]; then
   etcd_pod_uid() { K -n "$ns" get pod "$name-etcd-0" -o jsonpath='{.metadata.uid}'; }
   # the config the syncer reads (a Secret in the host namespace, key config.yaml, rendered by the vcluster chart from the Vcluster spec)
   syncer_telemetry() { K -n "$ns" get secret "vc-config-$name" -o jsonpath='{.data.config\.yaml}' 2>&1 | base64 -d 2>/dev/null | awk '/^telemetry:/{f=1;next} f&&/^[^ ]/{f=0} f&&/enabled:/{print $2; exit}'; }
-  local_profile_off() { # the profile chart of THIS checkout renders the key (the published 0.2.164 profile used above predates it)
-    helm template child-platform-profile ./child-platform-profile -s templates/profile.yaml | jq -R -s -r 'capture("telemetry:\\n\\s+enabled: (?<v>[a-z]+)").v'
+  local_profile_off() { # the profile chart of THIS checkout (the published 0.2.164 profile used above predates the key): vcluster.telemetry.enabled in its values
+    awk '/^vcluster:/{v=1;next} v&&/^[^ #]/{v=0} v&&/^  telemetry:/{t=1;next} t&&/^  [^ ]/{t=0} t&&/enabled:/{print $2; exit}' child-platform-profile/values.yaml
   }
   log "telemetry 1. before: the published profile leaves the vcluster default"
   t0="$(syncer_telemetry)"; echo "syncer config telemetry.enabled before: ${t0:-<not found>}"
