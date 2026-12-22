@@ -30,7 +30,7 @@ kubernetesProvider:
         os-interface: internal
         underlay-mtu: "1460"
         cluster-issuer: issuer
-        parent-sso-readers: "other.one=zed, acme.devx=nobody"
+        parent-sso-readers: "other.one=zed:22222222-2222-4222-8222-222222222222, acme.devx=nobody:33333333-3333-4333-8333-333333333333"
         parent-sso-enabled: "true"
         parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
         parent-sso-realm: krateo

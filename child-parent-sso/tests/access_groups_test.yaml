@@ -1,0 +1,57 @@
+suite: the groups a person can be given in this child (krateo-access-groups)
+templates:
+  - templates/access-groups.yaml
+release:
+  name: parent-sso
+  namespace: krateo-system
+set:
+  issuer: https://keycloak.cmp.example.test/realms/krateo
+  clientID: child-acme.dev
+  redirectURI: https://dev.cmp.example.test/auth?kind=oidc
+tests:
+  - it: renders the ConfigMap with the label and the member group, and no reader entry when no reader is listed
+    set:
+      allowedGroups: ["child:acme.dev:member"]
+      adminGroups: ["child:acme.dev:member"]
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ConfigMap}
+      - equal: {path: metadata.name, value: krateo-access-groups}
+      - equal: {path: metadata.namespace, value: krateo-system}
+      - equal: {path: 'metadata.labels["krateo.io/access-groups"]', value: "true"}
+      - equal:
+          path: data.groups
+          value: '[{"id":"member","label":"Members","names":["child:acme.dev:member"]}]'
+
+  - it: adds the reader entry when readers are listed, and the two entries together are exactly allowedGroups
+    set:
+      allowedGroups: ["child:acme.dev:member", "child:acme.dev:reader"]
+      adminGroups: ["child:acme.dev:member"]
+      readerGroups: ["child:acme.dev:reader"]
+    asserts:
+      - equal:
+          path: data.groups
+          value: '[{"id":"member","label":"Members","names":["child:acme.dev:member"]},{"id":"reader","label":"Readers","names":["child:acme.dev:reader"]}]'
+
+  - it: lists every spelling of a group while the platform is in the dual form, member and reader alike
+    set:
+      allowedGroups: ["child:acme.dev:member", "/child:acme.dev:member", "child:acme.dev:reader", "/child:acme.dev:reader"]
+      readerGroups: ["child:acme.dev:reader", "/child:acme.dev:reader"]
+    asserts:
+      - equal:
+          path: data.groups
+          value: '[{"id":"member","label":"Members","names":["child:acme.dev:member","/child:acme.dev:member"]},{"id":"reader","label":"Readers","names":["child:acme.dev:reader","/child:acme.dev:reader"]}]'
+
+  - it: planted - a reader group that allowedGroups does not admit is refused, so the list can never offer what a sign-in refuses
+    set:
+      allowedGroups: ["child:acme.dev:member"]
+      readerGroups: ["child:acme.dev:reader"]
+    asserts:
+      - failedTemplate:
+          errorPattern: 'is not in allowedGroups'
+
+  - it: is a ConfigMap of the child only, holding no other key
+    set:
+      allowedGroups: ["child:acme.dev:member"]
+    asserts:
+      - equal: {path: data, value: {groups: '[{"id":"member","label":"Members","names":["child:acme.dev:member"]}]'}}

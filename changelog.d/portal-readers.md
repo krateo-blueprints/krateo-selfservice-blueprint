@@ -1,5 +1,5 @@
 ### Added
-- **A tenant can have readers of its own portal.** The platform key `parent-sso-readers` (`<owner>.<instance>=<username>`, comma-separated) names accounts
+- **A tenant can have readers of its own portal.** The platform key `parent-sso-readers` (`<owner>.<instance>=<username>:<keycloak-user-id>`, comma-separated; the id is required) names accounts
   that may sign in at ONE tenant's own portal and only read there; the tenant cannot give itself one, as there is no composition value. For a listed tenant the chart renders
   a Keycloak group `child:<owner>.<instance>:reader` with one membership per account, admits the group in the child's OIDCConfig, grants it
   the read of the portal shell and of exactly the dashboard, compositions, marketplace, blueprints, observability, incidents, alerts and audit pages, and binds it
@@ -15,3 +15,6 @@
 
   With readers listed, the child's agent gateway admits only the tenant's member group to the agents (`endpointRules`), the session trace and the
   proxied MCP hop, instead of any request carrying a valid token. Without readers nothing is added.
+
+  The child also gets a ConfigMap `krateo-access-groups` naming the groups a person can be given there (ids `member` and `reader`, fixed for ever), built from
+  the same values as the OIDCConfig's `allowedGroups`.

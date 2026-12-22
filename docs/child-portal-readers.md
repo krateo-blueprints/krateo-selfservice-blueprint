@@ -14,7 +14,7 @@ may sign in at a tenant's portal is also its administrator (`child:<owner>.<inst
 readers are a second group with no write right.
 
 The platform decides, not the tenant: the platform key `parent-sso-readers` in `krateo-system/selfservice-platform`
-(see [configuration.md](configuration.md)), `<owner>.<instance>=<username>`, comma-separated. There is no composition value, so a tenant
+(see [configuration.md](configuration.md)), `<owner>.<instance>=<username>:<keycloak-user-id>`, comma-separated (the id is a UUID and required). There is no composition value, so a tenant
 cannot give itself a reader. Needs parent SSO (`parent-sso-enabled`).
 
 ## What is rendered, for a tenant that has an entry
@@ -22,7 +22,7 @@ cannot give itself a reader. Needs parent SSO (`parent-sso-enabled`).
 On the platform, in the tenant's host namespace (`parent-sso.yaml`):
 
 - a Keycloak group `child:<owner>.<instance>:reader`, a top-level group in the same realm as the member group;
-- one `GroupMembership` per listed username (identity-lifecycle, the same hook as the owner's membership). The account itself is not
+- one `GroupMembership` per listed account (identity-lifecycle, the same hook as the owner's membership), with `spec.expectedUserId` set to the listed id: the controller makes the membership only for that id (another id under the name: no membership, `Ready` False, reason `UserIDMismatch`; no account yet: it waits, `UserNotFound`). The field cannot be changed on an existing object, so the object's name carries a short hash of the id: another id is another object. The account itself is not
   made here: it lives in the realm, and a membership for an account that does not exist yet waits until it does.
 
 Inside the child (`child-parent-sso`, one release with the OIDCConfig):
@@ -81,3 +81,24 @@ Setting the key for a tenant changes that tenant's Installer values and the `par
 (about a minute; etcd and data untouched), the same restart every selfservice upgrade of a tenant causes. Removing the entry reverses it
 the same way: the reader group stops being admitted at the next restart of that release. The Keycloak group and the memberships are
 deleted with their objects.
+
+
+## Where the account's id comes from
+
+- For a person: `status.keycloakUserId` of their invitation. `status.userId` of an existing membership only says who holds the name NOW; do not copy it.
+- For a machine account (the monitoring account): an account declared in the realm's values has a `KeycloakUser` object, and its `status.id` is the id to use.
+  **Caution:** if an account of that name already existed when it was declared, the object may have taken it over, and `status.id` is then that older account's.
+  Declare the machine account before anybody can choose names, or check once that it was newly created.
+
+## The groups a person can be given: `krateo-access-groups`
+
+The child carries a ConfigMap `krateo-system/krateo-access-groups` (label `krateo.io/access-groups: "true"`, key `groups`), a JSON list of
+`{id, names, label}`, for the portal's "share with a group": a freely typed group would give nobody anything, because a sign-in admits only the child's
+`allowedGroups`. It is built from the same values as the OIDCConfig's `allowedGroups` (member names are `allowedGroups` minus `readerGroups`, reader names are
+`readerGroups`), so the two cannot differ; `tests/access_groups_test.yaml` pins it.
+
+- **The contract.** `id` is `member` or `reader`; **these ids are fixed for ever and never reused** for anything else (a page translates by id).
+  `names` is every spelling of the group a token can carry (bare, with a leading slash, both while the platform is in the dual form), compared exactly.
+  `label` is the English name. `reader` is present only when readers are listed.
+- **Always rendered**, with `[]` when there is nothing to offer, never left out.
+- **Readable** by the child's administrators (cluster-admin) and by the readers (the reader role reads it by name, nothing else in `krateo-system`).

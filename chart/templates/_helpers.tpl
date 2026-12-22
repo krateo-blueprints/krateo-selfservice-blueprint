@@ -221,11 +221,12 @@ entry or a stray comma is refused. An entry that matches no tenant is not an err
 
 {{/*
 The readers of this tenant's own portal (platform key parent-sso-readers): accounts that may sign in at THIS tenant's child portal
-and only read there. A comma-separated list of <owner>.<instance>=<username> entries, <owner>.<instance> being the name
+and only read there. A comma-separated list of <owner>.<instance>=<username>:<keycloak-user-id> entries, <owner>.<instance> being the name
 selfservice-krateo.tenantName forms (the same two DNS labels as selfservice-krateo.tenantList) and <username> the account's name in the
 platform's Keycloak realm (letters, digits, . _ -, at most 63 characters, starting and ending with a letter or a digit: it becomes a
-label value). Called as (list $ $p); returns the JSON object {"users": [...]} holding this tenant's usernames, sorted, without
-duplicates. Key absent, blank, or no entry for this tenant: an empty list, and nothing else in the chart changes. An entry
+label value) and <keycloak-user-id> the account's id there, a UUID, REQUIRED: the membership is made only for that id (GroupMembership
+spec.expectedUserId), so whoever takes the name first gets nothing. Called as (list $ $p); returns the JSON object {"users": [{"username",
+"id"}, ...]} holding this tenant's accounts, sorted by username then id, without duplicates; one username with two ids is refused. Key absent, blank, or no entry for this tenant: an empty list, and nothing else in the chart changes. An entry
 for another tenant is not an error (the list is written ahead of the tenants). A malformed entry is refused, whoever it names.
 The platform owns this: no composition value reaches it.
 */}}
@@ -239,10 +240,18 @@ The platform owns this: no composition value reaches it.
 {{-     $e = trim $e -}}
 {{-     $kv := splitList "=" $e -}}
 {{-     if ne (len $kv) 2 -}}
-{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must be <owner>.<instance>=<username>" $e) -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must be <owner>.<instance>=<username>:<keycloak-user-id>" $e) -}}
 {{-     end -}}
 {{-     $parts := splitList "." (trim (index $kv 0)) -}}
-{{-     $user := trim (index $kv 1) -}}
+{{-     $uv := splitList ":" (trim (index $kv 1)) -}}
+{{-     if ne (len $uv) 2 -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must end in <username>:<keycloak-user-id>, the id of the account in the realm (a UUID); an entry with no id is refused, because a name alone can be taken by someone else first" $e) -}}
+{{-     end -}}
+{{-     $user := trim (index $uv 0) -}}
+{{-     $uid := lower (trim (index $uv 1)) -}}
+{{-     if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" $uid) -}}
+{{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q has an id that is not a UUID (8-4-4-4-12 hexadecimal digits)" $e) -}}
+{{-     end -}}
 {{-     if or (ne (len $parts) 2) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 0))) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 1))) (gt (len (index $parts 0)) 56) (gt (len (index $parts 1)) 40) -}}
 {{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must name the tenant as <owner>.<instance>: two DNS labels (a-z, 0-9, -) joined by one dot, the owner of at most 56 characters and the instance of at most 40" $e) -}}
 {{-     end -}}
@@ -250,11 +259,32 @@ The platform owns this: no composition value reaches it.
 {{-       fail (printf "krateo-system/selfservice-platform parent-sso-readers: entry %q must end in a username of letters, digits, . _ - (at most 63 characters, starting and ending with a letter or a digit)" $e) -}}
 {{-     end -}}
 {{-     if eq (trim (index $kv 0)) $tn -}}
-{{-       $users = append $users $user -}}
+{{-       $users = append $users (dict "username" $user "id" $uid) -}}
 {{-     end -}}
 {{-   end -}}
 {{- end -}}
-{{- dict "users" ($users | uniq | sortAlpha) | toJson -}}
+{{- /* one entry per (username, id); a username with two ids is a mistake, refused: the second would never be admitted */ -}}
+{{- $seen := dict -}}
+{{- $uniq := list -}}
+{{- range $users -}}
+{{-   $k := printf "%s:%s" .username .id -}}
+{{-   if not (hasKey $seen $k) -}}
+{{-     $_ := set $seen $k true -}}
+{{-     $uniq = append $uniq . -}}
+{{-   end -}}
+{{- end -}}
+{{- $names := dict -}}
+{{- range $uniq -}}
+{{-   if and (hasKey $names .username) (ne (index $names .username) .id) -}}
+{{-     fail (printf "krateo-system/selfservice-platform parent-sso-readers: the username %q is listed with two different ids for the tenant %s" .username $tn) -}}
+{{-   end -}}
+{{-   $_ := set $names .username .id -}}
+{{- end -}}
+{{- $sorted := list -}}
+{{- range $k := (keys $seen | sortAlpha) -}}
+{{-   range $uniq -}}{{- if eq (printf "%s:%s" .username .id) $k -}}{{- $sorted = append $sorted . -}}{{- end -}}{{- end -}}
+{{- end -}}
+{{- dict "users" $sorted | toJson -}}
 {{- end -}}
 
 {{/*
