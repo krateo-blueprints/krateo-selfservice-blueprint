@@ -227,7 +227,7 @@ tests:
       childKrateo.installer.version: "0.3.855"
     asserts:
       - failedTemplate:
-          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= .* It is 0.3.855"
+          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= 0.3.875"
 
   - it: "history on with a child installer far above the floor renders"
     set:
@@ -268,7 +268,7 @@ tests:
       childKrateo.installer.version: "0.3.874"
     asserts:
       - failedTemplate:
-          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= 0.3.875 .* It is 0.3.874"
+          errorPattern: "childKrateo.serviceDesk.history needs childKrateo.installer.version >= 0.3.875"
 
   - it: "boundary: the history floor itself passes the history check and meets the requiresKinds floor"
     set:
@@ -277,4 +277,4 @@ tests:
       childKrateo.installer.version: "0.3.875"
     asserts:
       - failedTemplate:
-          errorPattern: "childKrateo.serviceDesk needs childKrateo.installer.version >= 0.3.921 .* It is 0.3.875"
+          errorPattern: "childKrateo.serviceDesk needs childKrateo.installer.version >= 0.3.921"

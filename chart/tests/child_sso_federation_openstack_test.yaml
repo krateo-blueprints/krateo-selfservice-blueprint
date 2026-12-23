@@ -105,7 +105,7 @@ tests:
       childKrateo.ssoFederation.openstack.platformNeutron.enabled: true
       childKrateo.ssoFederation.openstack.platformNeutron.networksNamespace: Not_Valid
     asserts:
-      - failedTemplate: {errorPattern: 'networksNamespace .Not_Valid. is not a valid namespace name'}
+      - failedTemplate: {errorPattern: 'networksNamespace is not a valid namespace name'}
   - it: an empty reader group fails the render
     set:
       childKrateo.ssoFederation.openstack.platformNeutron.enabled: true

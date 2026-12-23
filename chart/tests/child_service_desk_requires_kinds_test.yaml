@@ -39,7 +39,7 @@ tests:
       childKrateo.installer.version: "0.3.920"
     asserts:
       - failedTemplate:
-          errorPattern: "childKrateo.serviceDesk needs childKrateo.installer.version >= 0.3.921 .* It is 0.3.920"
+          errorPattern: "childKrateo.serviceDesk needs childKrateo.installer.version >= 0.3.921"
 
   - it: "the desk off renders no guard, whatever the installer"
     set:

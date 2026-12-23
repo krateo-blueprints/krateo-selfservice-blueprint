@@ -1,2 +1,0 @@
-### Fixed
-- **A platform whose gateway class is not agentgateway renders the tenant edge without the HSTS policy.** The `<tenant>-prerouting` object is rendered only when the cluster serves `agentgateway.dev/v1alpha1` `AgentgatewayPolicy`. Without it, an absent, empty or `0` `edge-hsts-max-age` renders no object, and a value above `0` stops the render with one sentence: set the header at the gateway itself, or set the key to `0`.

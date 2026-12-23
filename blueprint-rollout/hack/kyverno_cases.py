@@ -206,6 +206,8 @@ for c in spec["cases"]:
         expected = (RMSG if is_rec else MSG)[c["msg"]["kind"]].format(**c["msg"]["args"])
         if message != expected:
             problems.append("message\n   want: %r\n   got:  %r" % (expected, message))
+        if message and "planted-" in message:  # a refusal names the field and the reason, never the value that was entered
+            problems.append("a planted value is in the message: %r" % message)
     elif want == "pass" and message != "success":
         problems.append("an admitted request did not report success: %r" % message)
     print("%s %-48s %s%s" % ("FAIL" if problems else "ok  ", c["name"], want.upper().replace("PASS", "allow").replace("FAIL", "deny "),

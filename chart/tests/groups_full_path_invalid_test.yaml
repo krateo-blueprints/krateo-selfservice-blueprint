@@ -55,4 +55,4 @@ tests:
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'groups-full-path must be "true" or "false", got "yes"'
+          errorPattern: 'groups-full-path must be "true" or "false"'
