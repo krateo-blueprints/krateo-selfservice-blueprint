@@ -223,6 +223,16 @@ GONE under vcluster's syncer.
 {{- $serviceDeskFeature := "" -}}
 {{- $serviceDeskOwned := "" -}}
 {{- $serviceDeskValues := "" -}}
+{{- /* The OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml, one copy, vendored
+       from the release's compositiondefinition-openstack.yaml): it projects status.url and status.urlLabel, which the portal's "open" button reads,
+       and the health, credentialDrift and credentialRotation fields. The copy names the release it came from and is passed only when that is the
+       version the platform registers (childKrateo.openstack.version); any other version is registered as it always was, because its release may not
+       write these fields. hack/check-openstack-status-data.py (CI) holds the copy equal to its release and to the registered default. */ -}}
+{{- $osData := .Files.Get "files/openstack-status-data.yaml" | fromYaml -}}
+{{- $osStatusData := "" -}}
+{{- if eq ($osData.version | toString) ($ck.openstack.version | toString) -}}
+{{-   $osStatusData = printf "\n    statusDataTemplate:%s" (toYaml $osData.statusDataTemplate | nindent 4) -}}
+{{- end -}}
 {{- $serviceDeskComponent := "" -}}
 {{- $sdVerifyId := "" -}}
 {{- $sdHist := false -}}
@@ -597,7 +607,7 @@ components:
     tier: catalog
     registerOnly: true
     repo: %s
-    chart: %s
+    chart: %s%s
   - name: krateo-auth-basic
     kind: %s
     version: %q
@@ -694,7 +704,7 @@ componentValues:
   # release where .Values.components began honouring registerOnly and tier for a PINNED
   # component (before it, only version was read and this block was silently ignored).%s%s
 `
-  $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart
+  $ck.openstack.kind $ck.openstack.version $ck.openstack.repo $ck.openstack.chart $osStatusData
   $ck.authBasic.kind $ck.authBasic.version $ck.authBasic.repo $ck.authBasic.chart
   (printf "%s%s" $serviceDeskComponent $rolloutComponents)
   $ck.features.portal $coreAgents $ck.features.specialistAgents $coreAgents $serviceDeskFeature $serviceDeskOwned
