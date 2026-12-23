@@ -111,4 +111,4 @@ tests:
         key: undeclared-key
     asserts:
       - failedTemplate:
-          errorMessage: selfservice-platform key "undeclared-key" is read by the chart but not declared in files/platform-keys.yaml
+          errorMessage: "a selfservice-platform key is read by the chart but not declared in files/platform-keys.yaml: add it there"
