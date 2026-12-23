@@ -236,9 +236,10 @@ kc_integrity() { # <set>: sets DATA_CHECKSUMS; 0 = intact, 1 = failed (fail_set 
   left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "the integrity check took more than ${budget}s (before pg_amcheck)"; return 1; }
   # Out of the pod come only: relation names (heap table / btree index, as db.schema.name) and the tool's own messages (lines that start
   # with "pg_amcheck:", which say why it could not run); the rest of its output (it can quote values) stays in files that are removed.
-  names=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_amcheck -U postgres --all --heapallindexed --install-missing >/tmp/amcheck.out 2>/tmp/amcheck.err; rc=$?; '"$KC_AM_FILTER"' /tmp/amcheck.out | head -5; grep "^pg_amcheck:" /tmp/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -3 | cut -c1-200 | sed "s/^/TOOL /"; rm -f /tmp/amcheck.out /tmp/amcheck.err; exit $rc' 2>/dev/null); s=$?
+  names=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c ': >/run/amcheck.out 2>/dev/null || exit 125; pg_amcheck -U postgres --all --heapallindexed --install-missing >/run/amcheck.out 2>/run/amcheck.err; rc=$?; '"$KC_AM_FILTER"' /run/amcheck.out | head -5; grep "^pg_amcheck:" /run/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -3 | cut -c1-200 | sed "s/^/TOOL /"; rm -f /run/amcheck.out /run/amcheck.err; exit $rc' 2>/dev/null); s=$?
   if [ "$s" = 124 ]; then fail_set "$set" check_timeout "pg_amcheck took more than the ${budget}s budget"; return 1; fi
   if [ "$s" = 127 ]; then fail_set "$set" verify_failed "pg_amcheck is not in the copy's image"; return 1; fi
+  if [ "$s" = 125 ]; then fail_set "$set" verify_failed "the copy's pod has no writable /run for pg_amcheck's own output"; return 1; fi
   if [ "$s" != 0 ]; then
     if grep -q '^TOOL ' <<<"$names" && ! grep -qE '^(heap table|btree index) ' <<<"$names"; then
       fail_set "$set" verify_failed "pg_amcheck could not run to its end: $(grep '^TOOL ' <<<"$names" | head -2 | tr '\n' ';')"; return 1

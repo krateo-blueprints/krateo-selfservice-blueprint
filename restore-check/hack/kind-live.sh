@@ -316,8 +316,8 @@ ev "Cluster src status (archive/backup fields): $(k -n src get cluster src -o js
 ev "Backup base1 status: $(k -n src get backup base1 -o json | jq -c '.status | {phase, backupId, beginLSN, endLSN, beginWal, endWal, startedAt, stoppedAt}')"
 
 step "3-pre. evidence: the integrity tools run on the (intact) source, whole output, so a surprise in the copy can be told from the tools"
-ev "pg_dump of every database: $(k -n src exec src-1 -c postgres -- sh -c 'for d in $(psql -U postgres -At -c "select datname from pg_database where datallowconn and datname <> '"'"'template0'"'"'"); do pg_dump -U postgres -d $d >/dev/null 2>/tmp/e; echo "$d rc=$? $(head -c 200 /tmp/e)"; done' 2>&1)"
-ev "pg_amcheck --all --heapallindexed --install-missing: $(k -n src exec src-1 -c postgres -- sh -c 'pg_amcheck -U postgres --all --heapallindexed --install-missing >/tmp/o 2>&1; rc=$?; head -c 1500 /tmp/o; echo "rc=$rc"' 2>&1)"
+ev "pg_dump of every database: $(k -n src exec src-1 -c postgres -- sh -c 'for d in $(psql -U postgres -At -c "select datname from pg_database where datallowconn and datname <> '"'"'template0'"'"'"); do pg_dump -U postgres -d $d >/dev/null 2>/run/e; echo "$d rc=$? $(head -c 200 /run/e)"; done' 2>&1)"
+ev "pg_amcheck --all --heapallindexed --install-missing: $(k -n src exec src-1 -c postgres -- sh -c 'pg_amcheck -U postgres --all --heapallindexed --install-missing >/run/o 2>&1; rc=$?; head -c 1500 /run/o; echo "rc=$rc"' 2>&1)"
 step "3. a good run: recover from the backup with the read-only key"
 run_job rc1 restore-check 360
 check "the job succeeded" "$(job_state rc1)" "1/"
