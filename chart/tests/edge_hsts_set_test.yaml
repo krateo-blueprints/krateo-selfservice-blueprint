@@ -22,7 +22,7 @@ kubernetesProvider:
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
-      data: {edge-hsts-max-age: "3600"}
+      data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, edge-hsts-max-age: "3600"}
 tests:
   - it: 3600 gives max-age=3600 and nothing else changes
     documentSelector: {path: kind, value: AgentgatewayPolicy}

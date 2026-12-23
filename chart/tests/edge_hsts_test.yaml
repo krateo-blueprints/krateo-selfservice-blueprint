@@ -22,7 +22,7 @@ kubernetesProvider:
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
-      data: {}
+      data: {ingress-domain: cmp.example.test, cluster-issuer: issuer}
 tests:
   - it: absent key gives one day, HTTPS only, targeting the edge Gateway
     documentSelector: {path: kind, value: AgentgatewayPolicy}

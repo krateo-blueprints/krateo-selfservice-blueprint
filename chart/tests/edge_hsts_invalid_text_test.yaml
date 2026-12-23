@@ -22,7 +22,7 @@ kubernetesProvider:
     - apiVersion: v1
       kind: ConfigMap
       metadata: {name: selfservice-platform, namespace: krateo-system}
-      data: {edge-hsts-max-age: "abc"}
+      data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, edge-hsts-max-age: "abc"}
 tests:
   - it: the render stops and names the key
     asserts:

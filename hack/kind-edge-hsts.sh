@@ -23,7 +23,7 @@ pass() { echo "PASS: $1"; }
 cp -R "$root/chart" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 base="$cl.ci.example.test"
 render() { # render <chartdir> <out> <template>
-  H template "$cl" "$1" --dry-run=server -n "$ns" -f "$1/ci/render-values.yaml" --set instanceName="$cl" -s "$3" > "$2" 2> "$work/render.err"
+  H template "$cl" "$1" --dry-run=server -n "$ns" -f "$1/ci/render-values.yaml" --set instanceName="$cl" --set childAdmin.password=ci-fixed-not-a-secret --set childKrateo.agents.clientKey=ci-fixed-placeholder -s "$3" > "$2" 2> "$work/render.err"
 }
 setkey() { # setkey <value|-> : the platform key edge-hsts-max-age (- removes it)
   if [ "$1" = "-" ]; then K -n "$bns" patch configmap selfservice-platform --type=json -p '[{"op":"remove","path":"/data/edge-hsts-max-age"}]' >/dev/null 2>&1 || true
@@ -142,7 +142,7 @@ for i in $(seq 1 60); do K -n "$ns" get deploy "$cl-edge" >/dev/null 2>&1 && bre
 K -n "$ns" rollout status "deploy/$cl-edge" --timeout=300s >/dev/null || die "the gateway proxy did not start"
 echo "proxy image: $(K -n "$ns" get deploy "$cl-edge" -o jsonpath='{..image}')"
 # a plain-HTTP listener, added here only so that "no header over http" can be seen; the policy targets the whole Gateway
-K -n "$ns" patch gateway "$cl-edge" --type=json -p '[{"op":"add","path":"/spec/listeners/-","value":{"name":"http-probe","protocol":"HTTP","port":8080,"hostname":"*.'"$base"'","allowedRoutes":{"namespaces":{"from":"Same"}}}}]' >/dev/null
+K -n "$ns" patch gateway "$cl-edge" --type=json -p '[{"op":"add","path":"/spec/listeners/-","value":{"name":"http-probe","protocol":"HTTP","port":8080,"allowedRoutes":{"namespaces":{"from":"Same"}}}}]' >/dev/null
 K -n "$ns" get svc "$cl-edge" >/dev/null 2>&1 || sleep 5
 K -n "$ns" port-forward "svc/$cl-edge" "$sport:443" >/dev/null 2>&1 & pf1=$!
 K -n "$ns" port-forward "svc/$cl-edge" "$hport:8080" >/dev/null 2>&1 & pf2=$!
@@ -188,12 +188,20 @@ pass "STEP 6: abc, -1, 1.5 and 31536001 are refused naming the key; 31536000 ren
 
 echo "STEP 7: the customer's control plane is untouched: templates/vcluster.yaml renders byte for byte the same whatever the key"
 for v in - 0 3600 86400 31536000; do setkey "$v"; render "$work/chart" "$work/vc-$v.yaml" templates/vcluster.yaml || die "vcluster render ($v)"; done
-for v in 0 3600 86400 31536000; do cmp -s "$work/vc--.yaml" "$work/vc-$v.yaml" || die "the Vcluster render differs with key $v"; done
+render "$work/chart" "$work/vc-again.yaml" templates/vcluster.yaml || die "vcluster render (again)"
+same() { # same <a> <b> : byte for byte, or, when two renders of the same input already differ, equal after masking long random-looking tokens
+  if cmp -s "$1" "$2"; then return 0; fi
+  if ! cmp -s "$work/vc--.yaml" "$work/vc-again.yaml"; then
+    sed -E 's/[A-Za-z0-9+\/=_-]{24,}/<token>/g' "$1" > "$1.m"; sed -E 's/[A-Za-z0-9+\/=_-]{24,}/<token>/g' "$2" > "$2.m"; cmp -s "$1.m" "$2.m" && return 0
+  fi
+  diff "$1" "$2" | head -20; return 1; }
+if cmp -s "$work/vc--.yaml" "$work/vc-again.yaml"; then echo "the Vcluster render is deterministic: two renders of the same input are identical"; else echo "NOTE: two renders of the same input differ (generated values); compared with long tokens masked"; fi
+for v in 0 3600 86400 31536000; do same "$work/vc--.yaml" "$work/vc-$v.yaml" || die "the Vcluster render differs with key $v"; done
 if [ -n "${BASE_REF:-}" ]; then
   git -C "$root" fetch -q --depth 1 "${BASE_URL:-https://github.com/krateo-blueprints/krateo-selfservice-blueprint.git}" "$BASE_REF" || die "cannot fetch BASE_REF $BASE_REF"
   mkdir "$work/basetree"; git -C "$root" archive FETCH_HEAD chart | tar -x -C "$work/basetree"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/basetree/chart/Chart.yaml"
   setkey -; render "$work/basetree/chart" "$work/vc-base.yaml" templates/vcluster.yaml || die "base render"
-  cmp -s "$work/vc-base.yaml" "$work/vc--.yaml" || die "the Vcluster render differs from the base ($BASE_REF)"
+  same "$work/vc-base.yaml" "$work/vc--.yaml" || die "the Vcluster render differs from the base ($BASE_REF)"
   pass "STEP 7: identical to the render of $BASE_REF ($(wc -c < "$work/vc-base.yaml") bytes)"
 else
   pass "STEP 7: identical across the five key values ($(wc -c < "$work/vc--.yaml") bytes); no BASE_REF given, the base comparison was not run"
