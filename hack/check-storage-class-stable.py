@@ -10,7 +10,8 @@ The check refuses to pass on nothing: each snapshot must hold exactly one entry,
 control: an entry that lacks `storageClass: enc-a` means the fixture did not render the existing platform).
 Usage: check-storage-class-stable.py [repo-root]   (run after the unit tests, which write the snapshots)
 """
-import pathlib, re, sys
+import pathlib, sys
+import yaml
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 names = ["same", "changed", "removed"]
@@ -19,9 +20,12 @@ for n in names:
     f = root / "chart" / "tests" / "__snapshot__" / f"storage_class_existing_{n}_test.yaml.snap"
     if not f.exists():
         sys.exit(f"missing snapshot {f}")
-    entries = re.findall(r"exports\[`[^`]*`\] = `\n(.*?)\n`;", f.read_text(), re.S)
-    if len(entries) != 1:
-        sys.exit(f"{f}: expected one snapshot entry, found {len(entries)}")
+    doc = yaml.safe_load(f.read_text()) or {}
+    # helm-unittest writes `? <test title>` / `: {1: <rendered text>}`
+    entries = [v for v in doc.values() if isinstance(v, dict) and len(v) == 1] if isinstance(doc, dict) else []
+    if len(doc) != 1 or len(entries) != 1:
+        sys.exit(f"{f}: expected one snapshot entry, found {len(doc)}")
+    entries = [str(next(iter(entries[0].values())))]
     bodies[n] = entries[0]
 if "storageClass: enc-a" not in bodies["same"]:
     sys.exit("the control snapshot does not carry storageClass: enc-a: the existing platform was not rendered")

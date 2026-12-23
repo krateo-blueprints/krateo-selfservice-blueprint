@@ -39,4 +39,4 @@ tests:
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:
-      - matchRegex: {path: 'metadata.annotations["selfservice.krateo.io/storage-class"]', pattern: 'volume claim exists without its StatefulSet'}
+      - matchRegex: {path: 'metadata.annotations["selfservice.krateo.io/storage-class"]', pattern: 'volume claim of the control store exists without its StatefulSet'}

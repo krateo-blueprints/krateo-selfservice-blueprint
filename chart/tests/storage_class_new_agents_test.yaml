@@ -32,7 +32,11 @@ tests:
   - it: the status names the one volume that is not covered
     set:
       childKrateo.agents.enabled: true
-      childKrateo.agents.llmGatewayUrl: https://gw.example.test/v1
+      childKrateo.agents.llmGatewayUrl: https://llm.example.test/v1
+      childKrateo.agents.clientKey: not-a-key
+      childKrateo.ingress.domain: cmp.example.test
+      childKrateo.ingress.clusterIssuer: issuer
+      childKrateo.ssoFederation.enabled: false
     template: templates/vcluster.yaml
     documentSelector: {path: kind, value: Vcluster}
     asserts:

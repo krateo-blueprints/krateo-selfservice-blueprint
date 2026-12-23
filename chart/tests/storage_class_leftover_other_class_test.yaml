@@ -33,4 +33,4 @@ kubernetesProvider:
 tests:
   - it: refused, naming the claims, saying what to do
     asserts:
-      - failedTemplate: {errorPattern: 'volume claims of an earlier platform of this name are still in namespace tenant-acme on another class: mongo-old, ch-old.*Back them up or remove them first'}
+      - failedTemplate: {errorPattern: 'volume claims of an earlier platform of this name are still in namespace tenant-acme on another class: ch-old, mongo-old.*Back them up or remove them first'}
