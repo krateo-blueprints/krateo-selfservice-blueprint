@@ -31,7 +31,7 @@
 {{-   if eq (include "selfservice-krateo.platformKey" (list $ $platform "llm-credit-notices") | trim) "true" -}}
 {{-     $tenant := required "instanceName is required for the LLM credit notice alert" .Values.instanceName -}}
 {{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant) -}}
-{{-       fail (printf "instanceName %q must be a lowercase DNS label for the LLM credit notice alert" $tenant) -}}
+{{-       fail "instanceName must be a lowercase DNS label for the LLM credit notice alert" -}}
 {{-     end -}}
 {{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Release.Namespace) -}}
 {{-       fail (printf "the namespace %q must be a DNS label for the LLM credit notice alert" .Release.Namespace) -}}
