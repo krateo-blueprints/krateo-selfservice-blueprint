@@ -272,7 +272,7 @@ renders the Vcluster as before:
                       actions:
                       - acr: gold
                         capability: compositions.delete
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Deleting a composition
                         match:
                           group: composition.krateo.io
@@ -282,7 +282,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: namespaces.delete
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Deleting a namespace
                         match:
                           group: ""
@@ -292,7 +292,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: crds.delete
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Deleting a resource definition
                         match:
                           group: apiextensions.k8s.io
@@ -302,7 +302,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: rbac.roles.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing a role
                         match:
                           group: rbac.authorization.k8s.io
@@ -315,7 +315,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: rbac.rolebindings.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing a role assignment
                         match:
                           group: rbac.authorization.k8s.io
@@ -328,7 +328,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: rbac.clusterroles.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing a cluster role
                         match:
                           group: rbac.authorization.k8s.io
@@ -341,7 +341,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: rbac.clusterrolebindings.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing a cluster role assignment
                         match:
                           group: rbac.authorization.k8s.io
@@ -354,7 +354,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: secrets.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing a secret
                         match:
                           group: ""
@@ -367,7 +367,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: admission.vap.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing an admission policy
                         match:
                           group: admissionregistration.k8s.io
@@ -383,7 +383,7 @@ renders the Vcluster as before:
                         - Warn
                       - acr: gold
                         capability: admission.vapbindings.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing an admission policy binding
                         match:
                           group: admissionregistration.k8s.io
@@ -399,7 +399,7 @@ renders the Vcluster as before:
                         - Warn
                       - acr: gold
                         capability: admission.webhooks.validating.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing a validating webhook
                         match:
                           group: admissionregistration.k8s.io
@@ -412,7 +412,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: admission.webhooks.mutating.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing a mutating webhook
                         match:
                           group: admissionregistration.k8s.io
@@ -425,7 +425,7 @@ renders the Vcluster as before:
                           - deletecollection
                       - acr: gold
                         capability: installer.write
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Changing the platform installation
                         match:
                           group: composition.krateo.io
@@ -436,7 +436,7 @@ renders the Vcluster as before:
                           - delete
                       - acr: gold
                         capability: pods.exec
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Opening a shell in a container
                         match:
                           group: ""
@@ -445,7 +445,7 @@ renders the Vcluster as before:
                           - connect
                       - acr: gold
                         capability: pods.attach
-                        condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                        condition: request.userInfo.groups.exists(g, g in ['krateo:principal:human', 'krateo:principal:delegated'])
                         label: Attaching to a container
                         match:
                           group: ""
