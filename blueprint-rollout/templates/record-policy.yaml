@@ -122,6 +122,8 @@ Rules, in the order a violation is reported (the first wins):
   48  rejected.* are added as a whole rejection and removed only by a new submission (a write that removes them counts as one: rules 8 and 9)
   49  a rejected version cannot be approved until it is submitted again; an older approval stays in force meanwhile
   51  a version that was approved keeps its digest: with chart.version equal to approved.version, the pin must be approved.digest (a different build is a new version)
+      An approval of a previous version stays in the record when a new version is submitted (rule 49), so a reader must compare approved.digest with
+      chart.digest before it treats the approval as the current version's.
   50  chart.groups and approved.groups name no reserved group: the platform's own groups and the system components' (built in, extendable with
       extraReservedGroups, never reducible)
   26  contract.version, when present, is "v2" (checked on CREATE and when the value changes)

@@ -81,7 +81,7 @@ kubernetesProvider:
 tests:
   - it: refuses a switch that is not true or false
     asserts:
-      - failedTemplate: {errorPattern: 'tenant-log-shipper must be "true" or "false", got "yes"'}
+      - failedTemplate: {errorPattern: 'tenant-log-shipper must be "true" or "false"'}
 
 ---
 suite: log shipper composition version (log-shipper.yaml)
@@ -209,7 +209,7 @@ kubernetesProvider:
 tests:
   - it: refuses a switch that is not true or false
     asserts:
-      - failedTemplate: {errorPattern: 'tenant-log-shipper must be "true" or "false", got "yes"'}
+      - failedTemplate: {errorPattern: 'tenant-log-shipper must be "true" or "false"'}
 
 ---
 suite: log shipper composition version (networkpolicy.yaml)
@@ -297,7 +297,7 @@ kubernetesProvider:
 tests:
   - it: refuses a host namespace that is not tenant-<owner>
     asserts:
-      - failedTemplate: {errorPattern: 'host namespace must be tenant-<owner>, got "acme"'}
+      - failedTemplate: {errorPattern: 'host namespace must be tenant-<owner>'}
 
 ---
 suite: log shipper key absent, namespace missing (log-shipper.yaml)

@@ -2,7 +2,17 @@
 # Controls for the gate rules (30 to 38) of the record guard (tests/kyverno/cases.json, the cases named g1-* and g2-*): each mutant of the RENDERED
 # record guard is one deliberate defect and the g1 cases must fail on it. Needs the kyverno CLI on PATH. Mutations are literal replacements
 # (hack/mutate.py); one that matches nothing is a failure.
+#
+# Shards: SHARD=<i>/<n> (default 0/1, all) runs only the mutants whose position in this file is congruent to i modulo n, so that every mutant is in
+# exactly one shard. SHARD_JOB_INDEX, when set (the workflow sets it to the job's position in the matrix), must equal i, so the shards are exactly
+# 0..n-1 and none runs twice. A shard also fails when the mutants it reached are not all the mutant lines of this file.
+# LIST=1 prints the position and name of every mutant and stops.
 set -euo pipefail
+shard="${SHARD:-0/1}"; shard_i="${shard%/*}"; shard_n="${shard#*/}"
+case "$shard_i$shard_n" in ''|*[!0-9]*) echo "FAIL: SHARD must be <i>/<n>, got '$shard'"; exit 1;; esac
+[ "$shard_n" -ge 1 ] && [ "$shard_i" -lt "$shard_n" ] || { echo "FAIL: SHARD $shard is out of range"; exit 1; }
+[ -z "${SHARD_JOB_INDEX:-}" ] || [ "$SHARD_JOB_INDEX" = "$shard_i" ] || { echo "FAIL: this is job $SHARD_JOB_INDEX of the matrix but SHARD names shard $shard_i"; exit 1; }
+if [ "${LIST:-}" = 1 ]; then grep -E '^mutant "' "$0" | awk -F'"' '{printf "%d %s\n", NR-1, $2}'; exit 0; fi
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -R "$here" "$work/chart"
@@ -31,9 +41,11 @@ run() { # <native> <previous> <dir>
   python3 "$here/hack/kyverno_cases.py" "$work/g1-cases.json" "$work/policy-native.yaml" "$work/policy-native.yaml" "$3/cases" "$1" "$2" > "$3/out.txt" 2>&1
 }
 run "$work/record-native.yaml" "$work/record-previous.yaml" "$work" || { echo "FAIL: the g1 cases do not pass on the unmutated policy"; cat "$work/out.txt"; exit 1; }
-n=0; bad=0
+n=0; bad=0; ran=0
 mutant() { # <name> <old> <new>
-  local name="$1" d="$work/m$n"; n=$((n+1)); mkdir -p "$d"
+  local name="$1" k="$n" d; n=$((n+1))
+  [ $((k % shard_n)) = "$shard_i" ] || return 0
+  ran=$((ran+1)); d="$work/m$k"; mkdir -p "$d"
   if ! python3 "$here/hack/mutate.py" "$work/record-native.yaml" "$d/native.yaml" "$2" "$3"; then echo "FAIL  $name: the mutation does not apply"; bad=$((bad+1)); return; fi
   inject "$d/native.yaml" "$d/previous.yaml"
   if run "$d/native.yaml" "$d/previous.yaml" "$d"; then echo "FAIL  $name: SURVIVED (every case still passes)"; bad=$((bad+1)); else echo "ok    $name: killed"; fi
@@ -97,5 +109,7 @@ mutant "no suffix group is reserved"                '.exists(x, g.endsWith(x))' 
 mutant "no exact group is reserved"                 'names.filter(g, g in ' 'names.filter(g, false && g in '
 mutant "every krateo.io group is reserved"          'names.filter(g, g in ' 'names.filter(g, g.endsWith(".krateo.io") || g in '
 mutant "an approved version may change its digest"  '!variables.isCreate && variables.new["approved.version"] != "" && variables.new["chart.version"]' 'false && variables.new["chart.version"]'
-echo "$n mutants, $bad survived"
+declared="$(grep -cE '^mutant "' "$0")"
+echo "shard $shard_i/$shard_n: $ran of $n mutants run, $bad survived"
+[ "$n" = "$declared" ] || { echo "FAIL: $n mutants were reached but the file declares $declared"; exit 1; }
 [ "$bad" = 0 ]

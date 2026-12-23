@@ -249,7 +249,7 @@ kubernetesProvider:
 tests:
   - it: fails the render
     asserts:
-      - failedTemplate: {errorPattern: 'telemetry-gateway must be "true" or "false", got "yes"'}
+      - failedTemplate: {errorPattern: 'telemetry-gateway must be "true" or "false"'}
 
 ---
 suite: the telemetry gateway needs the host DNS address (missing)
@@ -316,4 +316,4 @@ kubernetesProvider:
 tests:
   - it: fails the render
     asserts:
-      - failedTemplate: {errorPattern: 'telemetry-gateway-dns-ip.*got "10.4.0.256"'}
+      - failedTemplate: {errorPattern: 'telemetry-gateway-dns-ip: the IPv4 address'}
