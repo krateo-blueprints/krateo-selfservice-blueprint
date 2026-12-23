@@ -65,7 +65,7 @@ render, or a CI render with no cluster) the generation is 1.
 {{-     $rotatedAt = $d.rotatedAt | default $now -}}
 {{-     $observedGen = int ($d.observedGeneration | default 0) -}}
 {{-     $observedAt = $d.observedAt | default "" -}}
-{{-     $age := sub (now | unixEpoch | int64) ((toDate "2006-01-02T15:04:05Z" $rotatedAt).Unix | int64) -}}
+{{-     $age := sub (now | unixEpoch | int64) ((toDate "2006-01-02T15:04:05Z07:00" $rotatedAt).Unix | int64) -}}
 {{-     if or (ge (int64 $age) (mul (int64 $days) 86400)) (ne (int ($d.epoch | default 0)) $epoch) -}}
 {{-       $gen = add1 $gen -}}
 {{-       $rotatedAt = $now -}}
