@@ -66,7 +66,8 @@ job_done() { # <job> : Complete or Failed
 run_job() { # <job> <cronjob> <timeout in 5 s units>: starts it, waits, leaves its log in $S/<job>.log
   k -n restore-check-system create job "$1" --from="cronjob/$2" >/dev/null || { fail "the job $1 could not be created"; exit 1; }
   waitFor "$3" job_done "$1" || { echo "job $1 did not finish"; k -n restore-check-system get pods -o wide; }
-  k -n restore-check-system logs "job/$1" -c restore-check --tail=-1 > "$S/$1.log" 2>/dev/null || true
+  k -n restore-check-system logs "job/$1" -c "${4:-restore-check}" --tail=-1 > "$S/$1.log" 2>"$S/$1.err" || true
+  [ -s "$S/$1.log" ] || { echo "the log of job $1 is empty; kubectl said: $(head -c 300 "$S/$1.err")"; }
 }
 job_state() { k -n restore-check-system get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}'; }
 scratch_left() { # what is left of any copy in the scratch namespace
@@ -620,7 +621,7 @@ plant restore-check-scratch keep-me
 plant src rc-planted-elsewhere label
 check "the planted objects exist before the sweep" "$(k get objectstores.barmancloud.cnpg.io -A -o name | grep -c -E 'rc-planted-expired|keep-me|rc-planted-elsewhere')" 3
 sleep 8
-run_job sw1 restore-check-sweeper 120
+run_job sw1 restore-check-sweeper 120 sweeper
 check "the sweeper job succeeded" "$(job_state sw1)" "1/"
 ev "$(cat "$S/sw1.log")"
 has "the sweeper reports the expired object" "$(cat "$S/sw1.log")" "restore-check-swept kind=objectstores.barmancloud.cnpg.io name=rc-planted-expired"
