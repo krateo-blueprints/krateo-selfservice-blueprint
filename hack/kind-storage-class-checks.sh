@@ -213,11 +213,18 @@ assert B_CONTROL "planted control: a selector on another platform name finds non
 log "A2. the key CHANGED and then REMOVED: the platform that exists keeps its class, its release stays deployed"
 st0="$(helm_status sc1)"; sts_uid0="$(K -n tenant-sc1 get sts/sc1-etcd -o jsonpath='{.metadata.uid}')"
 echo "before: $st0"
-profile_install standard; sleep 150
+# A render that ran after the change is observable: the status annotation carries `asked`, which follows the key even when the spec does not
+# change (an existing platform keeps its class). Wait for that, with a limit, and only then read what the platform kept.
+asked_is() { local a; a="$(annotation sc1)"; echo "annotation: $a"; [ "$(jq -r '.asked // ""' <<<"$a")" = "$1" ]; }
+asked_standard() { asked_is standard; }
+asked_none() { asked_is ""; }
+profile_install standard
+poll "the status shows the new key (a render ran after the change)" 900 asked_standard || echo "NOTE: no render observed after the change"
 a2_kept() { local s a; s="$(sc_of_sts sc1)"; a="$(annotation sc1)"; echo "class $s; annotation $a; release $(helm_status sc1)"
   [ "$s" = second ] && [ "$(jq -r '.applied' <<<"$a")" = second ] && [ "$(K -n tenant-sc1 get sts/sc1-etcd -o jsonpath='{.metadata.uid}')" = "$sts_uid0" ] && [[ "$(helm_status sc1)" == deployed* ]]; }
 assert A2_KEY_CHANGED "key changed to standard: the existing platform keeps second (same StatefulSet), release deployed" a2_kept
-profile_install ""; sleep 150
+profile_install ""
+poll "the status shows the key removed (a render ran after the change)" 900 asked_none || echo "NOTE: no render observed after the change"
 assert A2_KEY_REMOVED "key removed: the existing platform still keeps second, release deployed" a2_kept
 
 log "A3. a class the cluster does not have refuses a NEW platform and names it"
