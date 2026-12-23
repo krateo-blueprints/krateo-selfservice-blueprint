@@ -719,6 +719,7 @@ for n in rpass rtamper rbadidx; do run_flow "$n" && { R[$n]=$RID; pass "request 
 poll rpass rtamper rbadidx & POLLER3=$!
 for n in rpass rtamper rbadidx; do
   p=PIN_$n
+  waitFor 15 k get ns "bp-sbx-${R[$n]}" || fail "$n: the run namespace bp-sbx-${R[$n]} was not generated within 30s"   # as in step 13
   expect "$(k get ns "bp-sbx-${R[$n]}" -o jsonpath='{.metadata.annotations.krateo\.io/chart-digest}' 2>/dev/null)" "${!p}" "$n: the request policy stamped the pin digest (the archive digest) on the run namespace"
 done
 
