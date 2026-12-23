@@ -59,6 +59,22 @@ servers:
     app.kubernetes.io/component: database
     app.kubernetes.io/instance: kagent
     app.kubernetes.io/name: kagentapp
+- component: kagent
+  kind: controller
+  service: kagent-controller
+  port: 8083
+  podLabels:
+    app.kubernetes.io/component: controller
+    app.kubernetes.io/instance: kagent
+    app.kubernetes.io/name: kagentapp
+- component: kagent
+  kind: ui
+  service: kagent-ui
+  port: 8080
+  podLabels:
+    app.kubernetes.io/component: ui
+    app.kubernetes.io/instance: kagent
+    app.kubernetes.io/name: kagentapp
 - component: repo-mcp-server
   kind: mcp
   service: repo-mcp-server
@@ -82,3 +98,10 @@ servers:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: web-search-mcp-server
     app.kubernetes.io/part-of: krateo-autopilot
+- component: kagent
+  kind: agents
+  service: (the pods kagent creates for each assistant)
+  port: 8080
+  podLabels:
+    app.kubernetes.io/managed-by: kagent
+    app.kubernetes.io/part-of: kagent

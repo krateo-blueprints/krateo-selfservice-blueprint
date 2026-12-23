@@ -2,7 +2,7 @@
 The two halves of the tenant-isolation policy, and the assistants' targets (docs/child-assistants-network.md).
 
 Both halves are used by networkpolicy.yaml. With the assistants on, the single every-pod policy there is split
-so that the three targets below can be left out of its INGRESS half only: NetworkPolicies add up, so a pod
+so that the targets below can be left out of its INGRESS half only: NetworkPolicies add up, so a pod
 the every-pod ingress rule selects can never be narrowed by another policy. The rules are the same text
 as before, in one place, so the two uses cannot drift. Called with a dict: ctx (the root), ti, full, edge,
 inExcept, outExcept.
@@ -168,15 +168,45 @@ targets:
       app.kubernetes.io/component: database
     port: 5432
     from: [controller]
+  - policy: kagent-controller
+    podLabels:
+      app.kubernetes.io/name: kagentapp
+      app.kubernetes.io/component: controller
+    port: 8083
+    from: [gateway, agents]
+  - policy: kagent-ui
+    podLabels:
+      app.kubernetes.io/name: kagentapp
+      app.kubernetes.io/component: ui
+    from: []
+  - policy: kagent-agents
+    podLabels:
+      app.kubernetes.io/part-of: kagent
+      app.kubernetes.io/managed-by: kagent
+    port: 8080
+    from: [controller, gateway]
 {{- end -}}
 
-{{/* The app.kubernetes.io/name values the every-pod ingress policy leaves out: one per chart, however many targets it has. */}}
-{{- define "selfservice-krateo.assistantNames" -}}
-{{- $n := list -}}
+{{/* The names the every-pod ingress policies leave out, as JSON: names (a target that is a whole chart's pods), groups (name -> the components
+     of that chart that have a rule), and the two labels that mark the pods kagent creates for the assistants (agent). */}}
+{{- define "selfservice-krateo.assistantClasses" -}}
+{{- $names := list -}}
+{{- $groups := dict -}}
+{{- $agent := dict -}}
 {{- range (include "selfservice-krateo.assistantTargets" . | fromYaml).targets -}}
-{{- $n = append $n (index .podLabels "app.kubernetes.io/name") -}}
+{{-   $l := .podLabels -}}
+{{-   if hasKey $l "app.kubernetes.io/part-of" -}}
+{{-     if $agent -}}{{- fail "assistantTargets: more than one entry selects by app.kubernetes.io/part-of" -}}{{- end -}}
+{{-     $agent = dict "partOf" (index $l "app.kubernetes.io/part-of") "managedBy" (index $l "app.kubernetes.io/managed-by") -}}
+{{-   else if hasKey $l "app.kubernetes.io/component" -}}
+{{-     $n := index $l "app.kubernetes.io/name" -}}
+{{-     $_ := set $groups $n (append (get $groups $n | default list) (index $l "app.kubernetes.io/component")) -}}
+{{-   else -}}
+{{-     $names = append $names (index $l "app.kubernetes.io/name") -}}
+{{-   end -}}
 {{- end -}}
-{{- $n | uniq | toJson -}}
+{{- if not $agent -}}{{- fail "assistantTargets: no entry for the assistants' own pods (app.kubernetes.io/part-of)" -}}{{- end -}}
+{{- dict "names" ($names | uniq) "groups" $groups "agent" $agent | toJson -}}
 {{- end -}}
 
 {{/* The pod labels of the two permitted callers (see assistantTargets). */}}
@@ -186,4 +216,7 @@ gateway:
 controller:
   app.kubernetes.io/name: kagentapp
   app.kubernetes.io/component: controller
+agents:
+  app.kubernetes.io/part-of: kagent
+  app.kubernetes.io/managed-by: kagent
 {{- end -}}

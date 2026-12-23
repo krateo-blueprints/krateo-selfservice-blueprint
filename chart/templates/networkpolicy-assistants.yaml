@@ -46,33 +46,55 @@ spec:
     {{- include "selfservice-krateo.isolationEgress" $iso | nindent 4 }}
 ---
 {{- end }}
-{{- /* The pods of a chart that has a target, other than the target: today's ingress rules, unchanged. Only for a name whose
-       every target also names a component (a target that is the whole chart leaves nothing of it to rule). */}}
-{{- $done := dict }}
-{{- range $t := $targets }}
-{{- $name := index $t.podLabels "app.kubernetes.io/name" }}
-{{- if not (hasKey $done $name) }}
-{{- $_ := set $done $name true }}
-{{- $comps := list }}
-{{- $whole := false }}
-{{- range $u := $targets }}
-{{- if eq (index $u.podLabels "app.kubernetes.io/name") $name }}
-{{- if hasKey $u.podLabels "app.kubernetes.io/component" }}{{ $comps = append $comps (index $u.podLabels "app.kubernetes.io/component") }}{{ else }}{{ $whole = true }}{{ end }}
-{{- end }}
-{{- end }}
-{{- if not $whole }}
+{{- $cl := include "selfservice-krateo.assistantClasses" . | fromJson }}
+{{- $allNames := concat $cl.names (keys $cl.groups | sortAlpha) }}
+{{- /* The pods no target selects, in the classes the every-pod policy (networkpolicy.yaml) cannot select in one policy, because a
+       selector cannot say "not (A and B)". Together with that policy they are exactly the pods no target policy selects, each in one
+       class, with today's ingress rules. P: the pod's app.kubernetes.io/part-of is the assistants' value; M: its managed-by is.
+       1. not a target name, P without M: the pods that carry the part-of label only.
+       2. the pods of a chart that has targets (kagentapp), not one of the targets' components, not P.
+       3. the same, P without M.
+       Pods with P and M are the assistants' own pods, ruled by their own policy; they are in none of these. */}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ $cluster }}-tenant-isolation-{{ $name }}
+  name: {{ $cluster }}-tenant-isolation-part-of
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "selfservice-krateo.labels" $ | nindent 4 }}
 spec:
-  # The pods of {{ $name }} that are not a target: same rules as <cluster>-tenant-isolation.
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values:
+          {{- range $allNames }}
+          - {{ . | quote }}
+          {{- end }}
+      - key: app.kubernetes.io/part-of
+        operator: In
+        values: [{{ $cl.agent.partOf | quote }}]
+      - key: app.kubernetes.io/managed-by
+        operator: NotIn
+        values: [{{ $cl.agent.managedBy | quote }}]
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- include "selfservice-krateo.isolationIngress" $iso | nindent 4 }}
+{{- range $g, $comps := $cl.groups }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $cluster }}-tenant-isolation-{{ $g }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" $ | nindent 4 }}
+spec:
+  # The pods of {{ $g }} that are not a target: same rules as <cluster>-tenant-isolation.
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: {{ $name | quote }}
+      app.kubernetes.io/name: {{ $g | quote }}
     matchExpressions:
       - key: app.kubernetes.io/component
         operator: NotIn
@@ -80,14 +102,44 @@ spec:
           {{- range $comps }}
           - {{ . | quote }}
           {{- end }}
+      - key: app.kubernetes.io/part-of
+        operator: NotIn
+        values: [{{ $cl.agent.partOf | quote }}]
   policyTypes:
     - Ingress
   ingress:
     {{- include "selfservice-krateo.isolationIngress" $iso | nindent 4 }}
 ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $cluster }}-tenant-isolation-{{ $g }}-part-of
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "selfservice-krateo.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $g | quote }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values:
+          {{- range $comps }}
+          - {{ . | quote }}
+          {{- end }}
+      - key: app.kubernetes.io/part-of
+        operator: In
+        values: [{{ $cl.agent.partOf | quote }}]
+      - key: app.kubernetes.io/managed-by
+        operator: NotIn
+        values: [{{ $cl.agent.managedBy | quote }}]
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- include "selfservice-krateo.isolationIngress" $iso | nindent 4 }}
 {{- end }}
-{{- end }}
-{{- end }}
+---
 {{- range $i, $t := $targets }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -105,6 +157,7 @@ spec:
       {{- toYaml $t.podLabels | nindent 6 }}
   policyTypes:
     - Ingress
+  {{- if $t.from }}
   ingress:
     - from:
         {{- range $t.from }}
@@ -117,6 +170,7 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $t.port }}
+  {{- end }}
 ---
 {{- end }}
 {{- end }}
