@@ -93,7 +93,7 @@ tests:
       - exists: {path: spec.hostnames}
         documentSelector: {path: 'spec.hostnames[0]', value: horizon.dev.cmp.example.test}
       # exactly the portal's four, Keystone and Horizon: no Keycloak, SSO bridge or Skyline route
-      - hasDocuments: {count: 14}
+      - hasDocuments: {count: 15}
   - it: switched off for the tenant it renders no second client
     set:
       childKrateo.openstackSso.enabled: false

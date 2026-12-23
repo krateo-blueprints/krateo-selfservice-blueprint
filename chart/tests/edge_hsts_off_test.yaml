@@ -14,7 +14,9 @@ set:
   childKrateo.ingress.clusterIssuer: issuer
 kubernetesProvider:
   scheme:
+    "apps/v1/StatefulSet": {gvr: {group: apps, version: v1, resource: statefulsets}, namespaced: true}
     "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+    "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
     "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
   objects:
     - apiVersion: v1
