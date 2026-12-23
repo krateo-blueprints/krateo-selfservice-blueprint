@@ -15,7 +15,7 @@ readers are a second group with no write right.
 
 The platform decides, not the tenant: the platform key `parent-sso-readers` in `krateo-system/selfservice-platform`
 (see [configuration.md](configuration.md)), `<owner>.<instance>=<username>:<keycloak-user-id>`, comma-separated (the id is a UUID and required). There is no composition value, so a tenant
-cannot give itself a reader. Needs parent SSO (`parent-sso-enabled`).
+cannot give itself a reader. Needs parent SSO (`parent-sso-enabled`) and a portal of 1.8.314 or later (to be confirmed): an older portal would say "not found here" where a reader's page cannot check something, instead of "can not be checked with your access".
 
 ## What is rendered, for a tenant that has an entry
 
@@ -58,7 +58,7 @@ reader and as an admin, widget by widget, and the RESTActions behind them were c
 - **The sidebar** shows exactly five entries: Dashboard, Blueprints, Marketplace, Incidents, Alerts. An admin sees fifteen.
 - **The same widgets, the same data as an admin:** marketplace, blueprints (the catalog), incidents, alerts and the detail pages of those. The only widgets the reader is refused
   are the write actions (delete, edit, pause, restart, scale, create, the layout save), which render disabled or absent.
-- **Less data than an admin, by design:** the blueprint detail page loses its controller replica count, and everything built from the compositions themselves is empty, as they are not readable: the dashboard tiles that summarise compositions and the "create from blueprint" lists (they need the right to create). Readers don't see events, because their text can contain values from a configuration; the notification bell stays empty. Kinds whose messages can contain configuration values are left out of the role. If somebody should audit a customer's platform, that becomes a kind of its own later (id `auditor`), with its own right to the audit records.
+- **Less data than an admin, by design:** the blueprint detail page loses its controller replica count, and everything built from the compositions themselves is empty, as they are not readable: the dashboard tiles that summarise compositions and the "create from blueprint" lists (they need the right to create). Readers don't see events, because their text can contain values from a configuration; the notification bell stays empty. Kinds whose messages can contain configuration values are left out of the role, and so is everything no page of the list reads as the caller (namespaces, resourcequotas, customresourcedefinitions); the role is the seven ConfigMaps by name, compositiondefinitions, alerts and incidents. If somebody should audit a customer's platform, that becomes a kind of its own later (id `auditor`), with its own right to the audit records.
 - **Refused (403 at the page):** settings, reviews, builders, agents, clusters, resources, search, blueprint onboarding, the
   service desk. They are not in the sidebar either.
 - **Access reviews** (SubjectAccessReview as the reader, 720 checks: ten writing verbs, `*`, `impersonate`, `bind`, `escalate`, `approve`

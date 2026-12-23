@@ -11,6 +11,7 @@ The role is a fixed list, resource by resource, with the verbs get, list and wat
     clear text is readable in them, and RBAC cannot hide a field;
   - the compositions themselves (composition.krateo.io) are NOT listed: a composition's spec holds what its tenant typed,
     which can include a password. Their pages show what the reader's other rights reach;
+  - no namespaces, resourcequotas or customresourcedefinitions: none of the pages a reader gets reads them as the caller;
   - kinds whose messages can contain configuration values are left out: events, kubernetestargets, the audit records
     (audit.krateo.io). hack/check-reader-role.py forbids each of them.
 Each rule names what a portal page reads as the caller (the RESTActions of the dashboard, marketplace, blueprints, incidents and
@@ -32,18 +33,12 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 rules:
-  - apiGroups: [""]
-    resources: [namespaces, resourcequotas]
-    verbs: [get, list, watch]
   # The few ConfigMaps the pages read by name (the trial and credit state, the onboarding guide, the rollout and language
   # settings). Never a list or a watch of ConfigMaps, and no other ConfigMap.
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [tenant-trial, tenant-trial-info, tenant-credit, cmp-onboarding-guide, blueprint-rollout, portal-language, krateo-access-groups]
     verbs: [get]
-  - apiGroups: [apiextensions.k8s.io]
-    resources: [customresourcedefinitions]
-    verbs: [get, list, watch]
   - apiGroups: [core.krateo.io]
     resources: [compositiondefinitions]
     verbs: [get, list, watch]

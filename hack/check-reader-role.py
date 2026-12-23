@@ -15,7 +15,9 @@ ALLOWED_VERBS = {"get", "list", "watch"}
 FORBIDDEN_RESOURCES = {"secrets", "pods", "deployments", "statefulsets", "daemonsets", "replicasets", "replicationcontrollers", "jobs", "cronjobs", "serviceaccounts/token", "pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "pods/log",
                        "nodes/proxy", "services/proxy", "tokenreviews", "certificatesigningrequests",
                        # kinds whose messages can contain configuration values
-                       "events", "kubernetestargets", "auditrecords"}
+                       "events", "kubernetestargets", "auditrecords",
+                       # nothing a page a reader gets reads as the caller
+                       "namespaces", "resourcequotas", "customresourcedefinitions"}
 FORBIDDEN_GROUPS = {"rbac.authorization.k8s.io", "audit.krateo.io", "composition.krateo.io", "events.k8s.io"}
 
 
@@ -53,7 +55,7 @@ def problems(docs):
 
 
 def self_test():
-    base = {"kind": "ClusterRole", "metadata": {"name": "t"}, "rules": [{"apiGroups": [""], "resources": ["namespaces"], "verbs": ["get"]}]}
+    base = {"kind": "ClusterRole", "metadata": {"name": "t"}, "rules": [{"apiGroups": ["core.krateo.io"], "resources": ["compositiondefinitions"], "verbs": ["get"]}]}
     assert problems([base]) == [], problems([base])
     import copy
     cases = {
@@ -62,6 +64,7 @@ def self_test():
         "log": ("resources", ["pods/log"]), "rbac": ("apiGroups", ["rbac.authorization.k8s.io"]),
         "secrets subresource": ("resources", ["secrets/status"]), "pods": ("resources", ["pods"]), "deployments": ("resources", ["deployments"]), "statefulsets": ("resources", ["statefulsets"]), "daemonsets": ("resources", ["daemonsets"]), "replicasets": ("resources", ["replicasets"]), "jobs": ("resources", ["jobs"]), "cronjobs": ("resources", ["cronjobs"]), "deployments status": ("resources", ["deployments/status"]),
         "events": ("resources", ["events"]), "kubernetestargets": ("resources", ["kubernetestargets"]), "auditrecords": ("resources", ["auditrecords"]),
+        "namespaces": ("resources", ["namespaces"]), "resourcequotas": ("resources", ["resourcequotas"]), "customresourcedefinitions": ("resources", ["customresourcedefinitions"]),
         "audit group": ("apiGroups", ["audit.krateo.io"]), "compositions": ("apiGroups", ["composition.krateo.io"]), "events group": ("apiGroups", ["events.k8s.io"]), "wildcard name": ("resourceNames", ["a*"]),
     }
     for name, (field, val) in cases.items():
