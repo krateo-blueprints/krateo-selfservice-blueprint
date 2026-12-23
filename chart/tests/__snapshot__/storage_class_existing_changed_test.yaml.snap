@@ -1,0 +1,714 @@
+? the whole spec is what the same platform renders with the key as it was (compared across the three suites by hack/check-storage-class-stable.py)
+: 1: |
+    controlPlane:
+      backingStore:
+        etcd:
+          deploy:
+            enabled: true
+            statefulSet:
+              extraArgs:
+                - --quota-backend-bytes=4294967296
+              image:
+                registry: registry.k8s.io
+                repository: etcd
+                tag: 3.6.18-0@sha256:476376559da943bafe3b507f7066837a7d8e056bac011e81ccea36b1629055e3
+              persistence:
+                volumeClaim:
+                  retentionPolicy: Delete
+                  size: 8Gi
+                  storageClass: enc-a
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+      coredns:
+        deployment:
+          image: mirror.gcr.io/coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26
+      distro:
+        k8s:
+          apiServer:
+            extraArgs:
+              - --authentication-config=/etc/krateo/auth-config.yaml
+          image:
+            registry: ghcr.io
+            repository: loft-sh/kubernetes
+            tag: v1.36.8@sha256:1be6869612bb3d3a1965b61b29753a4fba8465f739a841743b1854c9f88c6ce7
+      statefulSet:
+        image:
+          registry: ghcr.io
+          repository: loft-sh/vcluster-oss
+          tag: 0.37.9@sha256:ebcffd354e9ad2ca02f9a089a4dbd20401207c22453397b2350ed68fda4fd8e4
+        persistence:
+          addVolumeMounts:
+            - mountPath: /etc/krateo
+              name: auth-config
+              readOnly: true
+          addVolumes:
+            - configMap:
+                name: auth-config
+              name: auth-config
+          volumeClaim:
+            retentionPolicy: Delete
+        resources:
+          limits:
+            cpu: "6"
+            memory: 4Gi
+          requests:
+            cpu: 750m
+            memory: 3Gi
+    experimental:
+      deploy:
+        vcluster:
+          helm:
+            - chart:
+                name: cloudnative-pg
+                repo: https://cloudnative-pg.github.io/charts
+                version: 0.24.0
+              release:
+                name: cnpg
+                namespace: krateo-system
+              timeout: 10m
+            - chart:
+                name: external-secrets
+                repo: oci://ghcr.io/external-secrets/charts
+                version: 2.15.0
+              release:
+                name: external-secrets
+                namespace: krateo-system
+              timeout: 10m
+            - chart:
+                name: keycloak-operator
+                repo: oci://ghcr.io/krateo-blueprints/charts
+                version: 0.1.3
+              release:
+                name: keycloak-operator
+                namespace: krateo-system
+              timeout: 10m
+              values: |
+                watchNamespaces: krateo-system
+            - chart:
+                name: installer
+                repo: oci://ghcr.io/krateo-platformops/charts
+                version: 0.3.990
+              release:
+                name: installer
+                namespace: krateo-system
+              timeout: 30m
+              values: |
+                installDefinitions: true
+                bootstrap:
+                  coreProvider:
+                    enabled: true
+                components:
+                  # The child runs its own collector, in the no-host-access mode of otel-collector-daemonset
+                  # 0.1.40: a Deployment (not a DaemonSet) with no hostPath, hostPort or hostNetwork, so it is
+                  # admitted under the child's baseline pod-security floor and cannot collide with the parent's
+                  # node agent on a shared node. Its presets for container logs, host metrics and kubelet
+                  # metrics are off; its ClusterRole carries the three read-only rules the kubernetesAttributes preset needs (pods and namespaces,
+                  # replicasets), which stays on so that the child's telemetry keeps its Kubernetes attributes. The values are under
+                  # componentValues.otel-collector-daemonset below.
+                  #
+                  # What it does and does not collect: OTLP sent to it by the child's own components, which is
+                  # what feeds the child's krateo_audit table and its telemetry-stalled and disk alerts. It does
+                  # NOT collect the container logs of the child's pods, and it does not report host or kubelet
+                  # metrics for nodes the child does not own (the parent already scrapes them).
+                  #
+                  # History: until this entry it was registerOnly, because the stock agent mounts hostPath
+                  # (/var/log/pods, /var/lib/docker/containers, /), which the baseline standard forbids and
+                  # the syncer enforces cluster-wide, and it binds hostPorts that the parent's agent already
+                  # holds on the shared nodes. A child therefore had no collector at all.
+                  #
+                  # The child installer must pin otel-collector-daemonset >= 0.1.40: with an older pin (0.1.36,
+                  # installer 0.3.719) these values render a Deployment whose collector exits at start-up
+                  # ("receivers::hostmetrics: must specify at least one scraper") and crash-loops, while the
+                  # child's composition stays Ready.
+                  - name: otel-collector-daemonset
+                  - name: openstack
+                    kind: Openstack
+                    version: "0.3.77"
+                    tier: catalog
+                    registerOnly: true
+                    repo: oci://ghcr.io/krateo-blueprints/charts
+                    chart: openstack
+                  - name: krateo-auth-basic
+                    kind: KrateoAuthBasic
+                    version: "0.1.4"
+                    tier: catalog
+                    registerOnly: true
+                    repo: oci://ghcr.io/krateo-blueprints/charts
+                    chart: krateo-auth-basic
+                features:
+                  portal: true
+                  coreAgents: false
+                  specialistAgents: false
+                  agentGateway: false
+                  # The OpenAPI-generated controllers child-sso-federation 0.1.25 relies on (needs 1.17.0 or later). Values-owned (below), so
+                  # an existing child's Installer CR gets it on upgrade. No componentValues are set for it: the chart default must survive.
+                  oasgenProvider: true
+                  # The two Configurations builder publishing needs. A tenant supplies the token: Secret
+                  # git-provider-credentials, keys token and username, set inside their child.
+                  githubProviderKogConfig: true
+                # Installer 0.3.784 refuses a feature whose value differs from its default unless it is listed here: an unlisted one
+                # would apply on a fresh install and never on an upgrade. Every feature this chart sets is listed, so the chart owns it.
+                valuesOwnedFeatures:
+                  - portal
+                  - coreAgents
+                  - specialistAgents
+                  - agentGateway
+                  - oasgenProvider
+                  - githubProviderKogConfig
+                vertexAI:
+                  enabled: false
+                exposure:
+                  type: Gateway
+                core-provider:
+                  resources:
+                    requests:
+                      cpu: 250m
+                  chartInspector:
+                    resources:
+                      requests:
+                        cpu: 250m
+                  cdc:
+                    pool:
+                      overrides:
+                        pages:
+                          workers: 16
+                          resources:
+                            requests:
+                              memory: 832Mi
+                            limits:
+                              memory: 1344Mi
+                  otel:
+                    enabled: true
+                    auditLogs: true
+                    # false on purpose: the chart default is true, and tracing marks every composition's objects, one new Helm revision each
+                    tracing: false
+                componentValues:
+                  # Child mode (see the components entry above). The installer's schema prunes an undeclared
+                  # key silently, so the keys here must all be declared there.
+                  otel-collector-daemonset:
+                    opentelemetry-collector:
+                      mode: deployment
+                      # The chart refuses its default priorityClassName (krateo-node-agent) in deployment mode,
+                      # where it creates no PriorityClass (templates/priorityclass.yaml). Blank it with the mode.
+                      priorityClassName: ""
+                      # From otel-collector-daemonset 0.1.56 the collector tolerates every taint by default (it is a node agent that must run on
+                      # tainted system nodes). A child's collector is an ordinary Deployment and must not: the chart refuses to render in deployment
+                      # mode without this explicit empty list. The child installer must declare the key (it prunes an undeclared one silently).
+                      tolerations: []
+                      presets:
+                        logsCollection: {enabled: false}
+                        hostMetrics: {enabled: false}
+                        kubeletMetrics: {enabled: false}
+                      clusterRole:
+                        rules: []
+                  krateo-observability:
+                    defaultAlerts:
+                      containerLogs: false
+                    clickstack:
+                      hyperdx:
+                        config:
+                          USAGE_STATS_ENABLED: "false"
+                      clickhouse:
+                        cluster:
+                          spec:
+                            dataVolumeClaimSpec:
+                              storageClassName: "enc-a"
+                        keeper:
+                          spec:
+                            dataVolumeClaimSpec:
+                              storageClassName: "enc-a"
+                      mongodb:
+                        spec:
+                          statefulSet:
+                            spec:
+                              volumeClaimTemplates:
+                                - metadata:
+                                    name: data-volume
+                                  spec:
+                                    accessModes: [ReadWriteOnce]
+                                    storageClassName: "enc-a"
+                                    resources:
+                                      requests:
+                                        storage: 10G
+                                - metadata:
+                                    name: logs-volume
+                                  spec:
+                                    accessModes: [ReadWriteOnce]
+                                    storageClassName: "enc-a"
+                                    resources:
+                                      requests:
+                                        storage: 2G
+                  # One controller per GitHub kind: all of them take 33 of a tenant's 100 pods, refusing
+                  # others in start order (frontend, on one child). Publishing needs exactly these two, and
+                  # the installer refuses to render a list without them.
+                  github-provider-kog:
+                    kinds: [Repository, PullRequest]
+                  # The platform creates the checks namespace (see the init manifests).
+                  incident-provider:
+                    checks:
+                      createNamespace: false
+                  # Fits beside itself in the tenant quota during an upgrade (see chart/tests/child_snowplow_requests_test.yaml).
+                  snowplow:
+                    resources:
+                      requests:
+                        cpu: 250m
+                        memory: 1Gi
+                      limits:
+                        cpu: "4"
+                        memory: 8Gi
+                    env:
+                      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                      OTEL_LOGS_ENABLED: "true"
+                  authn:
+                    otel:
+                      endpoint: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                  krateo-sse-proxy:
+                    otel:
+                      endpoint: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                  oasgen-provider:
+                    rdc:
+                      otel:
+                        nodeLocalEndpoint: false
+                      env:
+                        OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+                        OTEL_TRACING_ENABLED: "true"
+                        OTEL_LOGS_ENABLED: "true"
+                  # No componentValues.portal.tenant: the installer's schema closes portal
+                  # (additionalProperties: false) and has no tenant key, so passing it fails the
+                  # child's helm install outright ("additional properties 'tenant' not allowed").
+                  frontend:
+                    service:
+                      port: 80
+                    config:
+                      AUTHN_API_BASE_URL: https://authn.acme.platform.test
+                      SNOWPLOW_API_BASE_URL: https://snowplow.acme.platform.test
+                      EVENTS_API_BASE_URL: https://sse.acme.platform.test
+                      EVENTS_PUSH_API_BASE_URL: https://sse.acme.platform.test
+                  gatedActions:
+                    actions:
+                    - acr: gold
+                      capability: compositions.delete
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Deleting a composition
+                      match:
+                        group: composition.krateo.io
+                        resource: '*'
+                        verbs:
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: namespaces.delete
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Deleting a namespace
+                      match:
+                        group: ""
+                        resource: namespaces
+                        verbs:
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: crds.delete
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Deleting a resource definition
+                      match:
+                        group: apiextensions.k8s.io
+                        resource: customresourcedefinitions
+                        verbs:
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: rbac.roles.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing a role
+                      match:
+                        group: rbac.authorization.k8s.io
+                        resource: roles
+                        verbs:
+                        - create
+                        - update
+                        - patch
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: rbac.rolebindings.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing a role assignment
+                      match:
+                        group: rbac.authorization.k8s.io
+                        resource: rolebindings
+                        verbs:
+                        - create
+                        - update
+                        - patch
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: rbac.clusterroles.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing a cluster role
+                      match:
+                        group: rbac.authorization.k8s.io
+                        resource: clusterroles
+                        verbs:
+                        - create
+                        - update
+                        - patch
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: rbac.clusterrolebindings.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing a cluster role assignment
+                      match:
+                        group: rbac.authorization.k8s.io
+                        resource: clusterrolebindings
+                        verbs:
+                        - create
+                        - update
+                        - patch
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: secrets.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing a secret
+                      match:
+                        group: ""
+                        resource: secrets
+                        verbs:
+                        - create
+                        - update
+                        - patch
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: admission.vap.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing an admission policy
+                      match:
+                        group: admissionregistration.k8s.io
+                        resource: validatingadmissionpolicies
+                        verbs:
+                        - create
+                        - update
+                        - patch
+                        - delete
+                        - deletecollection
+                      validationActions:
+                      - Audit
+                      - Warn
+                    - acr: gold
+                      capability: admission.vapbindings.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing an admission policy binding
+                      match:
+                        group: admissionregistration.k8s.io
+                        resource: validatingadmissionpolicybindings
+                        verbs:
+                        - create
+                        - update
+                        - patch
+                        - delete
+                        - deletecollection
+                      validationActions:
+                      - Audit
+                      - Warn
+                    - acr: gold
+                      capability: admission.webhooks.validating.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing a validating webhook
+                      match:
+                        group: admissionregistration.k8s.io
+                        resource: validatingwebhookconfigurations
+                        verbs:
+                        - create
+                        - update
+                        - patch
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: admission.webhooks.mutating.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing a mutating webhook
+                      match:
+                        group: admissionregistration.k8s.io
+                        resource: mutatingwebhookconfigurations
+                        verbs:
+                        - create
+                        - update
+                        - patch
+                        - delete
+                        - deletecollection
+                    - acr: gold
+                      capability: installer.write
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Changing the platform installation
+                      match:
+                        group: composition.krateo.io
+                        resource: installers
+                        verbs:
+                        - update
+                        - patch
+                        - delete
+                    - acr: gold
+                      capability: pods.exec
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Opening a shell in a container
+                      match:
+                        group: ""
+                        resource: pods/exec
+                        verbs:
+                        - connect
+                    - acr: gold
+                      capability: pods.attach
+                      condition: request.userInfo.groups.exists(g, g == 'krateo:principal:human')
+                      label: Attaching to a container
+                      match:
+                        group: ""
+                        resource: pods/attach
+                        verbs:
+                        - connect
+                    enabled: true
+                    readerGroup: krateo:principal:human
+                    validationActions:
+                    - Deny
+                  # NOTE: the child installer must be >= 0.3.25 for this to take effect — that is the
+                  # release where .Values.components began honouring registerOnly and tier for a PINNED
+                  # component (before it, only version was read and this block was silently ignored).
+            - chart:
+                name: child-sso-federation
+                repo: oci://ghcr.io/krateo-blueprints/charts
+                version: 0.4.1
+              release:
+                name: sso-federation
+                namespace: krateo-system
+              timeout: 30m
+              values: |
+                baseHost: acme.platform.test
+                namespace: krateo-system
+                issuer: https://keycloak.acme.platform.test/realms/krateo
+                hosts:
+                  keycloak: keycloak.acme.platform.test
+                  keystone: keystone.acme.platform.test
+                  horizon: horizon.acme.platform.test
+                  portal: acme.platform.test
+                  ssoBridge: sso-bridge.acme.platform.test
+                tenantUser:
+                  username: alice
+                mfa:
+                  enabled: true
+                  username: "alice"
+                  adminGroup: "acme-admins"
+                openstack:
+                  compositionVersion: "0.3.77"
+                  project: "acme"
+                  osInterface: "internal"
+                  underlayMTU: 1460
+            - chart:
+                name: child-sso-identity
+                repo: oci://ghcr.io/krateo-blueprints/charts
+                version: 0.1.27
+              release:
+                name: sso-identity
+                namespace: krateo-system
+              timeout: 30m
+              values: |
+                realm: krateo
+                username: alice
+                enabled: true
+                emailVerified: true
+                passwordSecret:
+                  name: mfa-demo-cred
+                  key: KC_PASS
+                otpSecret:
+                  name: mfa-demo-cred
+                  key: TOTP_SECRET_DATA
+                adminTokenSecret:
+                  name: keycloak-admin-token
+                  key: token
+            - chart:
+                name: child-platform-status
+                repo: oci://ghcr.io/krateo-blueprints/charts
+                version: 0.0.0-ci
+              release:
+                name: platform-status
+                namespace: krateo-system
+              timeout: 10m
+              values: |-
+                readerGroups:
+                - admins
+          manifests: |
+            apiVersion: v1
+            kind: Namespace
+            metadata:
+              name: krateo-system
+            ---
+            apiVersion: v1
+            kind: Namespace
+            metadata:
+              name: krateo-incident-checks
+              annotations:
+                helm.sh/resource-policy: keep
+            ---
+            apiVersion: v1
+            kind: ServiceAccount
+            metadata:
+              name: installer-cause
+              namespace: krateo-system
+            ---
+            apiVersion: rbac.authorization.k8s.io/v1
+            kind: Role
+            metadata:
+              name: installer-cause
+              namespace: krateo-system
+            rules:
+              - apiGroups: ["core.krateo.io"]
+                resources: ["compositiondefinitions"]
+                verbs: ["get", "list"]
+              - apiGroups: ["composition.krateo.io"]
+                resources: ["installers"]
+                verbs: ["get", "list"]
+              - apiGroups: [""]
+                resources: ["configmaps"]
+                resourceNames: ["installer-cause"]
+                verbs: ["get", "patch", "update"]
+            ---
+            apiVersion: rbac.authorization.k8s.io/v1
+            kind: RoleBinding
+            metadata:
+              name: installer-cause
+              namespace: krateo-system
+            roleRef:
+              apiGroup: rbac.authorization.k8s.io
+              kind: Role
+              name: installer-cause
+            subjects:
+              - kind: ServiceAccount
+                name: installer-cause
+                namespace: krateo-system
+            ---
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: installer-cause
+              namespace: krateo-system
+              labels:
+                app.kubernetes.io/name: installer-cause
+                krateo.io/tier: platform
+              annotations:
+                vcluster.loft.sh/force-sync: "true"
+            ---
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: installer-cause
+              namespace: krateo-system
+              labels:
+                app.kubernetes.io/name: installer-cause
+                krateo.io/tier: platform
+            spec:
+              replicas: 1
+              strategy:
+                type: Recreate
+              selector:
+                matchLabels:
+                  app.kubernetes.io/name: installer-cause
+              template:
+                metadata:
+                  labels:
+                    app.kubernetes.io/name: installer-cause
+                    krateo.io/tier: platform
+                spec:
+                  serviceAccountName: installer-cause
+                  automountServiceAccountToken: true
+                  terminationGracePeriodSeconds: 5
+                  securityContext:
+                    runAsNonRoot: true
+                    runAsUser: 65532
+                    seccompProfile: { type: RuntimeDefault }
+                  containers:
+                    - name: reporter
+                      image: "docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887"
+                      env:
+                        - { name: HOME, value: /tmp }
+                        - { name: NS, value: "krateo-system" }
+                      resources:
+                        requests: { cpu: 5m, memory: 24Mi }
+                        limits: { cpu: 100m, memory: 64Mi }
+                      securityContext:
+                        allowPrivilegeEscalation: false
+                        readOnlyRootFilesystem: true
+                        capabilities: { drop: ["ALL"] }
+                      volumeMounts:
+                        - { name: tmp, mountPath: /tmp }
+                      command:
+                        - /bin/bash
+                        - -c
+                        - |
+                          set -uo pipefail
+                          last=""; lastw=0
+                          # The Ready condition of one object as {state, reason, message}; state is notReady when the condition is not True.
+                          cond='([.status.conditions[]? | select(.type == "Ready")] | .[0]) as $c
+                                | if $c == null then {state: "notReady", reason: "NoReadyCondition", message: "no Ready condition yet"}
+                                  elif $c.status == "True" then {state: "ok", reason: "", message: ""}
+                                  else {state: "notReady", reason: ($c.reason // "NotReady"), message: ($c.message // "")} end'
+                          while true; do
+                            out=""
+                            if cd=$(kubectl -n "$NS" get compositiondefinitions.core.krateo.io installer -o json 2>/tmp/err); then
+                              r=$(printf '%s' "$cd" | jq -c "$cond")
+                              if [ "$(printf '%s' "$r" | jq -r .state)" = ok ]; then
+                                if inst=$(kubectl -n "$NS" get installers.composition.krateo.io -o json 2>/tmp/err); then
+                                  first=$(printf '%s' "$inst" | jq -c '.items | sort_by(.metadata.name) | .[0] // null')
+                                  if [ "$first" = null ]; then out=$(jq -nc '{state: "unknown", source: "Installer", reason: "NotCreated", message: "the child installer composition does not exist yet"}')
+                                  else out=$(printf '%s' "$first" | jq -c --arg n "$(printf '%s' "$first" | jq -r .metadata.name)" "($cond) + {source: (\"Installer/\" + \$n)}"); fi
+                                elif grep -qiE 'NotFound|the server doesn.t have a resource type' /tmp/err; then
+                                  out=$(jq -nc '{state: "unknown", source: "Installer", reason: "NotCreated", message: "the child installer composition does not exist yet"}')
+                                fi
+                              else
+                                out=$(printf '%s' "$r" | jq -c '. + {source: "CompositionDefinition/installer"}')
+                              fi
+                            elif grep -qiE 'NotFound|the server doesn.t have a resource type' /tmp/err; then
+                              out=$(jq -nc '{state: "unknown", source: "CompositionDefinition/installer", reason: "NotCreated", message: "the child installer CompositionDefinition does not exist yet"}')
+                            fi
+                            # An API error (anything else) leaves the ConfigMap as it is: no news is not a change.
+                            if [ -n "$out" ]; then
+                              out=$(printf '%s' "$out" | jq -c '.message |= ((. // "") | gsub("[\\x00-\\x1f\\x7f]+"; " ") | gsub("://[^/\\s@]+@"; "://***@") | .[:1500])')
+                              key=$(printf '%s' "$out" | cksum)
+                              now=$(date +%s)
+                              if [ "$key" != "$last" ] || [ $((now - lastw)) -ge 120 ]; then
+                                patch=$(printf '%s' "$out" | jq -c --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{data: {state: .state, source: (.source // ""), reason: (.reason // ""), message: (.message // ""), observedAt: $t}}')
+                                if kubectl -n "$NS" patch configmap installer-cause --type merge -p "$patch" >/dev/null 2>&1; then last="$key"; lastw=$now; fi
+                              fi
+                            fi
+                            sleep 30
+                          done
+                  volumes:
+                    - name: tmp
+                      emptyDir: { sizeLimit: 8Mi }
+    policies:
+      podSecurityStandard: baseline
+    sync:
+      fromHost:
+        configMaps:
+          enabled: true
+          mappings:
+            byName:
+              /acme-trial-info: krateo-system/tenant-trial-info
+              /tenant-credit: krateo-system/tenant-credit
+        nodes:
+          enabled: false
+        secrets:
+          enabled: true
+          mappings:
+            byName:
+              /acme-admin-password: krateo-system/admin-password
+      toHost:
+        pods:
+          useSecretsForSATokens: true
+    telemetry:
+      enabled: false
