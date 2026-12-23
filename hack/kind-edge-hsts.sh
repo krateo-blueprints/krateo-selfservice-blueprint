@@ -195,7 +195,7 @@ same() { # same <a> <b> : byte for byte, or, when two renders of the same input 
     sed -E 's/[A-Za-z0-9+\/=_-]{24,}/<token>/g' "$1" > "$1.m"; sed -E 's/[A-Za-z0-9+\/=_-]{24,}/<token>/g' "$2" > "$2.m"; cmp -s "$1.m" "$2.m" && return 0
   fi
   diff "$1" "$2" | head -20; return 1; }
-if cmp -s "$work/vc--.yaml" "$work/vc-again.yaml"; then echo "the Vcluster render is deterministic: two renders of the same input are identical"; else echo "NOTE: two renders of the same input differ (generated values); compared with long tokens masked"; fi
+if cmp -s "$work/vc--.yaml" "$work/vc-again.yaml"; then echo "the Vcluster render is deterministic: two renders of the same input are identical"; else echo "NOTE: two renders of the same input differ (generated values); compared with long tokens masked. Differing lines, key names only: $(diff "$work/vc--.yaml" "$work/vc-again.yaml" | grep -E "^[<>]" | sed -E "s/^[<>] *//; s/:.*//" | sort | uniq -c | tr -s " " | tr "\n" ";")"; fi
 for v in 0 3600 86400 31536000; do same "$work/vc--.yaml" "$work/vc-$v.yaml" || die "the Vcluster render differs with key $v"; done
 if [ -n "${BASE_REF:-}" ]; then
   git -C "$root" fetch -q --depth 1 "${BASE_URL:-https://github.com/krateo-blueprints/krateo-selfservice-blueprint.git}" "$BASE_REF" || die "cannot fetch BASE_REF $BASE_REF"
