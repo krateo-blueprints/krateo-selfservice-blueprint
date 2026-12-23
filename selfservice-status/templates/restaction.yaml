@@ -146,10 +146,18 @@ spec:
         name: vcluster
       path: '${ "/api/v1/namespaces/" + (.compositionNamespace // "") + "/configmaps?labelSelector=vcluster.loft.sh%2Fmanaged-by%3D" + (.vcluster.name // "") }'
       filter: |
+        # redact: begin
+        def redact:
+          ((. // "") | tostring | gsub("[\\x00-\\x1f\\x7f]+"; " ") | gsub("://[^/\\s@]+@"; "://***@")) as $t
+          | ([$t | match("invalid value:|cannot unmarshal|\\bpatch:|unable to decode|conflict[^{]*\\{"; "i")] | .[0]) as $m
+          | (if $m == null then $t
+             else (($t[:$m.offset] | sub("[\\s:,;-]+$"; "")) + " (rejected value not shown)") end)
+          | sub("^ "; "")
+          | sub("\\{.*$"; " (rejected value not shown)") | gsub("[A-Za-z0-9+/=]{41,}"; "(rejected value not shown)");
+        # redact: end
         def safe($n):
           (. // "") | tostring
-          | gsub("[\\x00-\\x1f\\x7f]+"; " ")
-          | gsub("://[^/\\s@]+@"; "://***@")
+          | redact
           | gsub("eyJ[A-Za-z0-9_-]{8,}(\\.[A-Za-z0-9_-]*){1,2}"; "***")
           | gsub("(ghp|gho|ghs|ghu|ghr|github_pat|glpat|xox[abprs])[_-][A-Za-z0-9_-]{10,}"; "***")
           | gsub("AKIA[A-Z0-9]{16}"; "***")

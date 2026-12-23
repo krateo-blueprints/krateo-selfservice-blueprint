@@ -149,7 +149,21 @@ spec:
                 fi
                 # An API error (anything else) leaves the ConfigMap as it is: no news is not a change.
                 if [ -n "$out" ]; then
-                  out=$(printf '%s' "$out" | jq -c '.message |= ((. // "") | gsub("[\\x00-\\x1f\\x7f]+"; " ") | gsub("://[^/\\s@]+@"; "://***@") | .[:1500])')
+                  # The cause is shown to the customer: it keeps the field and the reason, never the rejected value (hack/cause-redact.jq, one text in three charts).
+                  out=$(printf '%s' "$out" | jq -c '
+                  # redact: begin
+                  def redact:
+                    ((. // "") | tostring | gsub("[\\x00-\\x1f\\x7f]+"; " ") | gsub("://[^/\\s@]+@"; "://***@")) as $t
+                    | ([$t | match("invalid value:|cannot unmarshal|\\bpatch:|unable to decode|conflict[^{]*\\{"; "i")] | .[0]) as $m
+                    | (if $m == null then $t
+                       else (($t[:$m.offset] | sub("[\\s:,;-]+$"; "")) + " (rejected value not shown)") end)
+                    | sub("^ "; "")
+                    | sub("\\{.*$"; " (rejected value not shown)") | gsub("[A-Za-z0-9+/=]{41,}"; "(rejected value not shown)");
+                  # redact: end
+                  (.message, .reason, .source) |= redact
+                  | .message |= .[:1500] | .reason |= .[:200] | .source |= .[:200]
+                  # cause-program: end
+                  ')
                   key=$(printf '%s' "$out" | cksum)
                   now=$(date +%s)
                   if [ "$key" != "$last" ] || [ $((now - lastw)) -ge 120 ]; then
