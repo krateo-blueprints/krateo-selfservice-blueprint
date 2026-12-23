@@ -24,7 +24,7 @@ kubernetesProvider:
   objects:
     - apiVersion: v1
       kind: ConfigMap
-      metadata: {ingress-domain: cmp.example.test, cluster-issuer: issuer, edge-hsts-max-age: "3600"}
+      metadata: {name: selfservice-platform, namespace: krateo-system}
       data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, edge-hsts-max-age: "3600"}
 tests:
   - it: the render stops with one sentence that names the key, the kind and the two ways out

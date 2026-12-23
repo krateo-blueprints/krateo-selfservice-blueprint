@@ -24,7 +24,7 @@ kubernetesProvider:
   objects:
     - apiVersion: v1
       kind: ConfigMap
-      metadata: {ingress-domain: cmp.example.test, cluster-issuer: issuer, edge-hsts-max-age: ""}
+      metadata: {name: selfservice-platform, namespace: krateo-system}
       data: {ingress-domain: cmp.example.test, cluster-issuer: issuer, edge-hsts-max-age: ""}
 tests:
   - it: no object renders and the Gateway and the routes are the same as with the object, less one document
