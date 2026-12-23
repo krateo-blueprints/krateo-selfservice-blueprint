@@ -112,7 +112,10 @@ spec:
           env:
             - { name: HOME, value: /tmp }
             - { name: RECONCILE_INTERVAL, value: {{ .Values.intervalSeconds | quote }} }
-            - { name: DRY_RUN, value: {{ .Values.dryRun | quote }} }
+            {{- /* DRY_RUN is the master: true only when BOTH switches are in practice mode (the script reads DRY_RUN true as "both"), so a `kubectl exec ... env DRY_RUN=1` preview is safe in any setup */}}
+            - { name: DRY_RUN, value: {{ and (eq (include "trial-reaper.dryTeardown" .) "true") (eq (include "trial-reaper.dryCredits" .) "true") | quote }} }
+            - { name: DRY_TEARDOWN, value: {{ include "trial-reaper.dryTeardown" . | quote }} }
+            - { name: DRY_CREDITS, value: {{ include "trial-reaper.dryCredits" . | quote }} }
             - { name: TENANT_NS_PREFIX, value: {{ .Values.tenantNamespacePrefix | quote }} }
             - { name: TENANT_LABEL, value: {{ .Values.tenantLabel | quote }} }
             - { name: CREDIT_NS, value: {{ .Values.creditNamespace | quote }} }

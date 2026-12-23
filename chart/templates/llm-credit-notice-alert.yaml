@@ -1,0 +1,65 @@
+{{- include "selfservice-krateo.applyPlatform" . -}}
+{{/* The tenant's notice of its USD LLM credit: an alert that says "80 % used" and "used up", in the tenant's OWN namespace.
+
+     What it reports. The trial-reaper (trial-reaper chart, docs/llm-credits.md "Notices at 80 % and 100 %") writes one Kubernetes Event
+     per mark and window, in the broker namespace: reason LLMCreditNotice80 or LLMCreditNotice100, message "ns/<tenant namespace> spent ...".
+     The platform's log shipper carries Events into ClickHouse otel_logs (ResourceAttributes['telemetry.source'] = 'k8s-events', the Event
+     as Body.object). This alert looks for the Events of THIS tenant namespace: the message starts with "ns/<namespace> " (the namespace
+     is .Release.Namespace, a DNS label, never read from a CR value). One alert per instance, so the tenant sees its own state and history
+     there with the read-only alert viewer role bound in that namespace; it holds no write on Alerts.
+
+     ALERT ONLY. It is an aggregated-value Alert (value + aggregation): it opens no Incident, in any namespace. The value is 80 for a
+     notice at 80 % and 100 for the one at 100 %, the aggregation is the maximum over the interval, and the threshold 80 is reached by
+     either (thresholdType above compares value >= threshold). The longest interval alerts support is one day, so the alert stays in its
+     fired state for up to a day after the notice and then clears; the Event is not repeated in a window, so it fires once per mark.
+     The mark that stays for the whole window is the field `notice` of the tenant's ConfigMap tenant-credit (docs/trial-lifecycle.md).
+
+     Why it is not the daily budget alert (llm-budget-<instanceName>). That one fires at a platform-set DAILY amount, measured in the
+     gateway's own log. This one reports the customer's real allowance, the one that blocks: lifetime for a trial, per month for the standard
+     plan, measured in the usage ledger the block reads. They answer different questions and are both kept; a customer is not told the
+     same thing twice: the daily alert is about the pace of a day, this one about the allowance.
+
+     Off unless the platform asks: the platform key llm-credit-notices must be "true" (docs/configuration.md). The unmetered plan gets none. */}}
+{{- $agents := .Values.childKrateo.agents | default dict -}}
+{{- $plan := include "selfservice-krateo.plan" . -}}
+{{- if and $agents.enabled (ne $plan (include "selfservice-krateo.unmeteredPlan" .)) -}}
+{{-   $brokerNs := include "selfservice-krateo.brokerNamespace" . -}}
+{{-   $platform := dict -}}
+{{-   with (lookup "v1" "ConfigMap" $brokerNs "selfservice-platform") -}}
+{{-     $platform = .data | default dict -}}
+{{-   end -}}
+{{-   if eq (include "selfservice-krateo.platformKey" (list $ $platform "llm-credit-notices") | trim) "true" -}}
+{{-     $tenant := required "instanceName is required for the LLM credit notice alert" .Values.instanceName -}}
+{{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant) -}}
+{{-       fail (printf "instanceName %q must be a lowercase DNS label for the LLM credit notice alert" $tenant) -}}
+{{-     end -}}
+{{-     if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Release.Namespace) -}}
+{{-       fail (printf "the namespace %q must be a DNS label for the LLM credit notice alert" .Release.Namespace) -}}
+{{-     end -}}
+{{-     $ignoreMaint := include "selfservice-krateo.alertDeclaresMaintenancePolicy" $ }}
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: llm-credit-notice-{{ $tenant }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    krateo.io/tenant: {{ $tenant | quote }}
+    llm.krateo.io/plan: {{ $plan | quote }}
+spec:
+  displayName: {{ printf "LLM credit of tenant %s: 80 %% or 100 %% used" $tenant | quote }}
+  where: >-
+    {{ printf "ResourceAttributes['telemetry.source'] = 'k8s-events' AND JSONExtractString(Body, 'type') != 'DELETED' AND JSONExtractString(Body, 'object', 'reason') IN ('LLMCreditNotice80', 'LLMCreditNotice100') AND startsWith(JSONExtractString(Body, 'object', 'message'), 'ns/%s ')" .Release.Namespace }}
+  value: if(JSONExtractString(Body, 'object', 'reason') = 'LLMCreditNotice100', 100, 80)
+  aggregation: max
+  interval: 1d
+  threshold: 80
+  thresholdType: above
+  {{- /* Low: a notice, not a fault. Nothing is lost at 80 %, and at 100 % the gateway already answers 402. */}}
+  severity: Low
+  {{- if $ignoreMaint }}
+  {{- /* Money and metering, not availability: a planned maintenance window must not silence it. Only where the Alert CRD declares the field. */}}
+  maintenancePolicy: Ignore
+  {{- end }}
+  description: {{ printf "Tenant %s has used 80 %% or all of its LLM credit (plan %s). Upgrade the plan or wait for the next period; the exact amounts are in the credit state." $tenant $plan | quote }}
+{{-   end -}}
+{{- end -}}

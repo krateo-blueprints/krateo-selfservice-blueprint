@@ -31,8 +31,10 @@ Data keys, all always present, all strings (an empty string means "not applicabl
   allowanceUsd    the entry's allowanceUsd as text ("7.5", "40", "0"); "" when absent.
   windowEnd       the entry's windowEnd (RFC 3339 UTC); "" for a trial (its window is its lifetime) or when absent.
   suspendedUntil  the entry's suspendedUntil, only while suspended with monthly_limit; otherwise "".
+  notice          "100" when the entry records the 100 % notice of its window, "80" when it records only the 80 % one, otherwise "". It changes at
+                  most twice a window, so it can travel as data: the portal shows a banner from it ("80": nearly used up; "100": used up).
 
-The amount spent is deliberately not copied: it moves on every reaper pass.
+The amount spent is deliberately not copied: it moves on every reaper pass. The notice is a mark, not an amount.
 
 Not covered. A tenant namespace that appears after the last write of llm-credit-state has no ConfigMap until the next write. The reaper writes
 the key of a metered tenant on its first pass (within intervalSeconds), so that is the metered case; an unmetered tenant never gets one, and a
@@ -123,7 +125,9 @@ spec:
             "allowanceUsd": [x.o.?allowanceUsd.orValue("")].map(v, (type(v) == double || type(v) == int) ? string(v) : "")[0],
             "windowEnd": [x.o.?windowEnd.orValue("")].map(v, type(v) == string ? v : "")[0],
             "suspendedUntil": (x.suspended && x.o.?reason.orValue("") == "monthly_limit") ?
-              [x.o.?suspendedUntil.orValue("")].map(v, type(v) == string ? v : "")[0] : ""
+              [x.o.?suspendedUntil.orValue("")].map(v, type(v) == string ? v : "")[0] : "",
+            "notice": [x.o.?notice100At.orValue("")].map(v, type(v) == string && v != "")[0] ? "100" :
+              ([x.o.?notice80At.orValue("")].map(v, type(v) == string && v != "")[0] ? "80" : "")
           })
         })
   generate:

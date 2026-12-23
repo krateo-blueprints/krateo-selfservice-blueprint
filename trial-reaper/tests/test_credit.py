@@ -246,6 +246,18 @@ class StateContract(unittest.TestCase):
             for usd in (0.0, 1000.0):
                 first = c.evaluate(row, None, self.NOW, ALLOW, spender(usd), overrides)
                 out += [first, c.evaluate(row, first, self.NOW, ALLOW, spender(usd), overrides)]
+        # the shapes that carry a notice mark: a pass at 80 % and a pass past the limit, after send_notices has stamped them
+        old = c.kubectl
+        c.kubectl = lambda *a, stdin=None: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        try:
+            for plan in ("trial", "standard"):
+                row = {"namespace": "tenant-example", "plan": plan, "created": "2026-03-12T09:32:00Z", "owner": "example"}
+                for usd in (0.85 * ALLOW[plan], 2 * ALLOW[plan]):
+                    ent = c.evaluate(row, None, self.NOW, ALLOW, spender(usd), overrides)
+                    c.send_notices("krateo-system", "tenant-example", ent, self.NOW)
+                    out.append(ent)
+        finally:
+            c.kubectl = old
         return out
 
     def test_the_written_fields_and_types_are_the_documented_ones(self):
@@ -319,7 +331,7 @@ class StateContract(unittest.TestCase):
         cm = self.run_reconcile([self.row("tenant-example")], ["tenant-example"])
         self.assertEqual((cm["metadata"]["name"], cm["metadata"]["namespace"]), ("llm-credit-state", "krateo-system"))
         self.assertEqual(list(cm["data"]), ["tenant-example"])
-        self.assertEqual(set(json.loads(cm["data"]["tenant-example"])), set(self.doc_fields()) - {"reason", "suspendedUntil"})
+        self.assertEqual(set(json.loads(cm["data"]["tenant-example"])), set(self.doc_fields()) - {"reason", "suspendedUntil", "notice80At", "notice100At"})
 
     def test_a_removed_namespace_loses_its_key_on_the_next_pass(self):
         gone = json.dumps(c.evaluate(self.row("tenant-gone"), None, self.NOW, ALLOW, spender(1.0)))
@@ -451,6 +463,192 @@ class Showback(unittest.TestCase):
         self.assertIn('reaper_spend_read_errors_total{code="unit"} 1', out)
         self.assertIn("# TYPE reaper_spend_read_errors_total counter", out)
 
+
+
+class Notices(unittest.TestCase):
+    """The 80 % and 100 % notices: one Event per mark and window, the record in the stored state, no second one after a restart."""
+    NOW = T("2026-12-05T10:00:00Z")
+
+    def row(self, ns="tenant-example", owner="example", plan="trial"):
+        return {"namespace": ns, "plan": plan, "created": "2026-03-12T09:32:00Z", "owner": owner}
+
+    def run_pass(self, rows, spend_by_owner, prior=None, dry=False, event_fails=False, now=None, allowance=None):
+        """One real reconcile(): returns (events [(reason, name, message)], the applied state data or None)."""
+        events, applied = [], []
+
+        def fake(*args, stdin=None):
+            class R: returncode, stdout, stderr = 0, "", ""
+            r = R()
+            if args[0] == "get":
+                if prior is None:
+                    r.returncode, r.stderr = 1, "NotFound"
+                else:
+                    r.stdout = json.dumps({"data": prior})
+            elif args[0] == "apply":
+                o = json.loads(stdin)
+                if o["kind"] == "Event":
+                    if event_fails:
+                        r.returncode, r.stderr = 1, "boom"
+                    else:
+                        events.append((o["reason"], o["metadata"]["name"], o["message"]))
+                else:
+                    applied.append(o["data"])
+            return r
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with open(os.path.join(tmp.name, "credit-in.json"), "w") as f:
+            json.dump({"rows": rows, "namespaces": [r["namespace"] for r in rows], "allowances": {}}, f)
+        old = c.kubectl
+        c.kubectl = fake
+        os.environ["METRICS_FILE"] = os.path.join(tmp.name, "errs.json")
+        try:
+            c.reconcile(tmp.name, {"ns": "krateo-system", "dry": dry, "now": now or self.NOW, "allowance": allowance or ALLOW},
+                        lambda owner, a, b: spend_by_owner[owner])
+        finally:
+            c.kubectl = old
+            os.environ.pop("METRICS_FILE", None)
+        return events, (applied[-1] if applied else None)
+
+    def entry(self, data, ns="tenant-example"):
+        return json.loads(data[ns])
+
+    def test_79_percent_sends_nothing_and_records_nothing(self):
+        ev, data = self.run_pass([self.row()], {"example": 5.9}, prior={})
+        self.assertEqual(ev, [])
+        e = self.entry(data)
+        self.assertNotIn("notice80At", e)
+        self.assertNotIn("notice100At", e)
+
+    def test_80_percent_sends_exactly_one_and_records_it(self):
+        ev, data = self.run_pass([self.row()], {"example": 6.0}, prior={})   # 6.0 of 7.5 is exactly 80 %
+        self.assertEqual([x[0] for x in ev], ["LLMCreditNotice80"])
+        self.assertTrue(ev[0][2].startswith("ns/tenant-example "))
+        e = self.entry(data)
+        self.assertEqual(e["notice80At"], "2026-12-05T10:00:00Z")
+        self.assertNotIn("notice100At", e)
+        self.assertEqual(e["state"], "active")
+
+    def test_a_restart_sends_nothing_again(self):
+        _, data = self.run_pass([self.row()], {"example": 6.5}, prior={})
+        ev, data2 = self.run_pass([self.row()], {"example": 7.0}, prior=data)   # a later pass reads the stored state, as a restarted reaper does
+        self.assertEqual(ev, [])
+        self.assertEqual(self.entry(data2)["notice80At"], "2026-12-05T10:00:00Z")   # the original instant is kept
+
+    def test_100_percent_sends_exactly_one_more(self):
+        _, data = self.run_pass([self.row()], {"example": 6.5}, prior={})
+        ev, data2 = self.run_pass([self.row()], {"example": 7.5}, prior=data)
+        self.assertEqual([x[0] for x in ev if x[0].startswith("LLMCreditNotice")], ["LLMCreditNotice100"])
+        e = self.entry(data2)
+        self.assertEqual(e["state"], "suspended")
+        self.assertIn("notice100At", e)
+        ev3, _ = self.run_pass([self.row()], {"example": 9.0}, prior=data2)
+        self.assertEqual(ev3, [])
+
+    def test_a_jump_past_the_limit_sends_the_100_notice_only(self):
+        ev, data = self.run_pass([self.row()], {"example": 12.0}, prior={})
+        self.assertEqual([x[0] for x in ev if x[0].startswith("LLMCreditNotice")], ["LLMCreditNotice100"])
+        e = self.entry(data)
+        self.assertIn("notice80At", e)    # recorded as passed, so it can never be sent later in this window
+        self.assertIn("notice100At", e)
+
+    def test_each_event_has_a_fixed_name_per_window(self):
+        ev, _ = self.run_pass([self.row()], {"example": 6.5}, prior={})
+        ev2, _ = self.run_pass([self.row()], {"example": 6.5}, prior={}, now=self.NOW + dt_td(minutes=10))
+        self.assertEqual(ev[0][1], ev2[0][1])    # a repeat after a crashed state write updates the same object
+
+    def test_a_new_window_can_announce_again(self):
+        row = self.row(plan="standard")
+        _, data = self.run_pass([row], {"example": 35.0}, prior={})      # 35 of 40: 80 % in this window
+        self.assertIn("notice80At", self.entry(data))
+        later = T("2027-02-01T10:00:00Z")                                  # the next anniversary window
+        ev, data2 = self.run_pass([row], {"example": 0.0}, prior=data, now=later)
+        self.assertEqual(ev, [])
+        self.assertNotIn("notice80At", self.entry(data2))                 # a new window starts clean
+        ev3, data3 = self.run_pass([row], {"example": 33.0}, prior=data2, now=later + dt_td(hours=1))
+        self.assertEqual([x[0] for x in ev3], ["LLMCreditNotice80"])      # and can announce again
+
+    def test_an_upgrade_starts_a_new_window_and_clears_the_marks(self):
+        _, data = self.run_pass([self.row()], {"example": 7.0}, prior={})
+        ev, data2 = self.run_pass([self.row(plan="standard")], {"example": 0.0}, prior=data)
+        self.assertEqual(ev, [])
+        self.assertNotIn("notice80At", self.entry(data2))
+
+    def test_a_second_customer_is_untouched(self):
+        rows = [self.row("tenant-a", "a"), self.row("tenant-b", "b")]
+        ev, data = self.run_pass(rows, {"a": 6.5, "b": 1.0}, prior={})
+        self.assertEqual([(x[0], x[2].split()[0]) for x in ev], [("LLMCreditNotice80", "ns/tenant-a")])
+        self.assertNotIn("notice80At", self.entry(data, "tenant-b"))
+
+    def test_an_event_that_cannot_be_written_leaves_no_record_so_the_next_pass_tries_again(self):
+        ev, data = self.run_pass([self.row()], {"example": 6.5}, prior={}, event_fails=True)
+        self.assertEqual(ev, [])
+        self.assertNotIn("notice80At", self.entry(data))
+        ev2, data2 = self.run_pass([self.row()], {"example": 6.5}, prior=data)
+        self.assertEqual([x[0] for x in ev2], ["LLMCreditNotice80"])
+
+    def test_practice_mode_sends_nothing_and_writes_nothing(self):
+        ev, data = self.run_pass([self.row()], {"example": 9.0}, prior={}, dry=True)
+        self.assertEqual(ev, [])
+        self.assertIsNone(data)
+
+    def test_an_allowance_of_zero_sends_no_notice(self):
+        ev, data = self.run_pass([self.row()], {"example": 0.0}, prior={}, allowance={"trial": 0.0, "standard": 40.0})
+        self.assertEqual([x for x in ev if x[0].startswith("LLMCreditNotice")], [])
+
+    def test_the_spend_that_cannot_be_read_sends_nothing(self):
+        def boom(owner, a, b):
+            raise c.Unavailable("showback unreachable", "network")
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        json.dump({"rows": [self.row()], "namespaces": ["tenant-example"], "allowances": {}}, open(os.path.join(tmp.name, "credit-in.json"), "w"))
+        events = []
+
+        def fake(*args, stdin=None):
+            class R: returncode, stdout, stderr = 0, "", ""
+            r = R()
+            if args[0] == "get":
+                r.returncode, r.stderr = 1, "NotFound"
+            elif args[0] == "apply" and json.loads(stdin)["kind"] == "Event":
+                events.append(json.loads(stdin)["reason"])
+            return r
+        old = c.kubectl; c.kubectl = fake
+        os.environ["METRICS_FILE"] = os.path.join(tmp.name, "errs.json")
+        try:
+            c.reconcile(tmp.name, {"ns": "krateo-system", "dry": False, "now": self.NOW, "allowance": ALLOW}, boom)
+        finally:
+            c.kubectl = old; os.environ.pop("METRICS_FILE", None)
+        self.assertEqual([e for e in events if e.startswith("LLMCreditNotice")], [])
+
+
+class Counts(unittest.TestCase):
+    """The preview of who is over the limit: counts, no names, in the log, and as gauges."""
+    def test_the_gauges_are_rendered_from_the_last_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {"METRICS_FILE": os.path.join(d, "e.json")}
+            c.write_gauges({"metered": 5, "over": {"trial_exhausted": 2, "monthly_limit": 1}, "at80": 4, "dry": True}, env)
+            m = c.render_metrics(env)
+        self.assertIn("reaper_credit_metered_tenants 5", m)
+        self.assertIn('reaper_credit_over_allowance_tenants{reason="trial_exhausted"} 2', m)
+        self.assertIn("reaper_credit_at_80_percent_tenants 4", m)
+        self.assertIn("reaper_credit_blocking 0", m)
+
+    def test_no_gauges_before_the_first_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertNotIn("reaper_credit_blocking", c.render_metrics({"METRICS_FILE": os.path.join(d, "e.json")}))
+
+    def test_the_summary_line_names_nobody(self):
+        import io, contextlib
+        n = Notices()
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            Notices.run_pass(n, [n.row("tenant-secretname", "secretowner")], {"secretowner": 9.0}, prior={}, dry=True)
+        line = [l for l in buf.getvalue().splitlines() if "SUMMARY" in l][0]
+        self.assertIn("1 at or over their allowance (trial_exhausted 1)", line)
+        self.assertNotIn("secret", line)
+
+
+def dt_td(**kw):
+    import datetime
+    return datetime.timedelta(**kw)
 
 if __name__ == "__main__":
     unittest.main()

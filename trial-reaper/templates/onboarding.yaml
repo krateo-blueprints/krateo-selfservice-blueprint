@@ -8,7 +8,7 @@ Values: trial.defaultPlan and trial.durationHours, both required, no default (va
   - one that Helm did not make: with the SAME values nothing is rendered and the ConfigMap stays as it is; with different
     values (or a missing key) the render fails and names both. It is never adopted and never overwritten.
 Guard: a render that would START to end tenants stops unless trial.acceptEndingAtHours equals durationHours. That is: no map yet,
-a shorter length, a change from standard to trial, or enforcement switched on (dryRun false, the running reaper being dry),
+a shorter length, a change from standard to trial, or tearing down switched on (tearDownExpired true, or dryRun false with it unset, the running reaper being in practice mode for it),
 while tenant namespaces exist. A render that cannot see the cluster (no Namespaces listed: helm template, a renderer without the right to list them)
 cannot count tenants and assumes some exist: it asks for the same consent. A dry-run reaper ends nothing, so nothing needs consent there.
 */ -}}
@@ -72,10 +72,16 @@ cannot count tenants and assumes some exist: it asks for the same consent. A dry
 {{- $wasDry := true -}}
 {{- $dep := lookup "apps/v1" "Deployment" .Release.Namespace "trial-reaper" -}}
 {{- if $dep -}}
+{{-   $env := dict -}}
 {{-   range (index $dep.spec.template.spec.containers 0).env -}}
-{{-     if eq .name "DRY_RUN" -}}{{- $wasDry = has (toString .value) (list "1" "true" "True" "TRUE" "yes") -}}{{- end -}}
+{{-     if or (eq .name "DRY_RUN") (eq .name "DRY_TEARDOWN") -}}{{- $_ := set $env .name (has (toString .value) (list "1" "true" "True" "TRUE" "yes")) -}}{{- end -}}
+{{-   end -}}
+{{- /* the running reaper's own answer for tearing down: DRY_RUN true forces it (the master), else DRY_TEARDOWN, else the older reaper's DRY_RUN alone */ -}}
+{{-   if hasKey $env "DRY_TEARDOWN" -}}{{- $wasDry = or (index $env "DRY_TEARDOWN") (and (hasKey $env "DRY_RUN") (index $env "DRY_RUN")) -}}
+{{-   else if hasKey $env "DRY_RUN" -}}{{- $wasDry = index $env "DRY_RUN" -}}
 {{-   end -}}
 {{- end -}}
+{{- $dryNow := eq (include "trial-reaper.dryTeardown" .) "true" -}}
 
 {{- if and $exists (not $mine) -}}
 {{-   if and (eq $oldPlan $plan) (eq $oldHours $hours) -}}
@@ -89,13 +95,13 @@ cannot count tenants and assumes some exist: it asks for the same consent. A dry
 {{-   if and (eq $plan "trial") (or $blind (gt $count 0)) -}}
 {{- /* no ConfigMap yet reads as an old plan of "" and an unknown old length: the first setting is a start */ -}}
 {{-     if or (ne $oldPlan "trial") (lt $oldHours 0.0) (lt $hours $oldHours) -}}{{- $starts = true -}}
-{{-     else if and $wasDry (not .Values.dryRun) -}}{{- $starts = true -}}
+{{-     else if and $wasDry (not $dryNow) -}}{{- $starts = true -}}
 {{-     end -}}
 {{-   end -}}
 {{-   $tenantsText := printf "%d tenant namespace(s) exist now" (int $count) -}}
 {{-   if $blind -}}{{-   $tenantsText = "this render cannot see the cluster (it runs with no cluster at all, as helm template does, or with no right to list Namespaces), so it cannot count the tenants and assumes there are some" -}}{{- end -}}
-{{-   if and $starts (not .Values.dryRun) (ne $consent $hours) -}}
-{{-     fail (printf (include "trial-reaper.say" (list . "This release would start to end trial tenants: every one older than %s h would end at the next reaper pass, and %s (the count includes machines and platform admins, which the reaper skips). Nothing was changed. Do it in two steps. 1. Upgrade with dryRun=true: the reaper only reports; read its log lines ending 'DRY_RUN (would tear down)', or ask for a pass with another length: kubectl -n %s exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=%s TRIAL_PREVIEW_PLAN=%s bash /scripts/trial-reaper.sh (it writes nothing; the Deployment of an older chart version does not know it). 2. Upgrade with dryRun=false and trial.acceptEndingAtHours=%s (a decimal needs --set-json or a values file: Helm's --set reads it as text). The consent counts only for that length." "This release would start to end trial organizations: every one older than %s h would end at the next reaper pass, and %s (the count includes machines and platform admins, which the reaper skips). Nothing was changed. Do it in two steps. 1. Upgrade with dryRun=true: the reaper only reports; read its log lines ending 'DRY_RUN (would tear down)', or ask for a pass with another length: kubectl -n %s exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=%s TRIAL_PREVIEW_PLAN=%s bash /scripts/trial-reaper.sh (it writes nothing; the Deployment of an older chart version does not know it). 2. Upgrade with dryRun=false and trial.acceptEndingAtHours=%s (a decimal needs --set-json or a values file: Helm's --set reads it as text). The consent counts only for that length.")) $hoursStr $tenantsText $.Release.Namespace $hoursStr $plan $hoursStr) -}}
+{{-   if and $starts (not $dryNow) (ne $consent $hours) -}}
+{{-     fail (printf (include "trial-reaper.say" (list . "This release would start to end trial tenants: every one older than %s h would end at the next reaper pass, and %s (the count includes machines and platform admins, which the reaper skips). Nothing was changed. Do it in two steps. 1. Upgrade with dryRun=true: the reaper only reports; read its log lines ending 'DRY_RUN (would tear down)', or ask for a pass with another length: kubectl -n %s exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=%s TRIAL_PREVIEW_PLAN=%s bash /scripts/trial-reaper.sh (it writes nothing; the Deployment of an older chart version does not know it). 2. Upgrade with tearDownExpired=true (or dryRun=false while tearDownExpired is unset) and trial.acceptEndingAtHours=%s (a decimal needs --set-json or a values file: Helm's --set reads it as text). The consent counts only for that length." "This release would start to end trial organizations: every one older than %s h would end at the next reaper pass, and %s (the count includes machines and platform admins, which the reaper skips). Nothing was changed. Do it in two steps. 1. Upgrade with dryRun=true: the reaper only reports; read its log lines ending 'DRY_RUN (would tear down)', or ask for a pass with another length: kubectl -n %s exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 TRIAL_PREVIEW_HOURS=%s TRIAL_PREVIEW_PLAN=%s bash /scripts/trial-reaper.sh (it writes nothing; the Deployment of an older chart version does not know it). 2. Upgrade with tearDownExpired=true (or dryRun=false while tearDownExpired is unset) and trial.acceptEndingAtHours=%s (a decimal needs --set-json or a values file: Helm's --set reads it as text). The consent counts only for that length.")) $hoursStr $tenantsText $.Release.Namespace $hoursStr $plan $hoursStr) -}}
 {{-   end }}
 apiVersion: v1
 kind: ConfigMap

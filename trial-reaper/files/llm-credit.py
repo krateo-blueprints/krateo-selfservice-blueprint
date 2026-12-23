@@ -58,7 +58,15 @@ State: ConfigMap CREDIT_NS/llm-credit-state, one key per tenant NAMESPACE (the t
   suspended), since, windowStart, windowEnd (null for trial), suspendedUntil (RFC 3339, only for
   monthly_limit: the window end), spentUsd, allowanceUsd (the one used), allowanceSource (plan|override), checkedAt.
 
-Env: CREDIT_NS, DRY (1 = no write at all), KUBECONFIG, CREDIT_NOW (ISO UTC, test clock),
+Notices. At 80 % and at 100 % of the allowance the pass writes ONE Event per mark and window (reason LLMCreditNotice80 / LLMCreditNotice100,
+message starting "ns/<namespace> "), and records the instant in the entry (notice80At, notice100At). The record is what keeps a second
+notice away after a restart: a window that has the field never sends that mark again, and the Event has a fixed name per window, so even a
+pass that crashed between the Event and the state write only updates the same Event. A new window (the plan changed, or the next
+anniversary) starts without the fields. A pass that finds the spend already past 100 % sends the 100 % notice only (the 80 % mark is
+recorded as passed, no Event: one customer, one message). Notices are only sent while the credit pass is live (DRY_CREDITS off): in the
+practice mode nothing is written and nobody is blocked, so there is nothing to give notice of.
+
+Env: CREDIT_NS, DRY_CREDITS (1 = no write at all; falls back to DRY, the older name), KUBECONFIG, CREDIT_NOW (ISO UTC, test clock),
 CREDIT_TRIAL_USD, CREDIT_STANDARD_MONTHLY_USD, SHOWBACK_URL, SHOWBACK_METRIC (default llm_cost_usd),
 SHOWBACK_SOURCE (default gateway), SHOWBACK_TOKEN_FILE, SHOWBACK_TIMEOUT (seconds), METRICS_PORT,
 METRICS_FILE.
@@ -224,14 +232,46 @@ def count_error(code, env=os.environ):
         log("WARN cannot persist the error counter: %s" % e)
 
 
+def gauges_path(env=os.environ):
+    return counters_path(env) + ".gauges"
+
+
+def write_gauges(g, env=os.environ):
+    """The last pass's counts (the preview of who is over the limit), for the `metrics` server."""
+    p = gauges_path(env)
+    try:
+        tmp = p + ".tmp"
+        json.dump(g, open(tmp, "w"))
+        os.replace(tmp, p)
+    except OSError as e:
+        log("WARN cannot persist the gauges: %s" % e)
+
+
 def render_metrics(env=os.environ):
     try:
         cur = json.load(open(counters_path(env)))
     except (OSError, ValueError):
         cur = {}
+    try:
+        g = json.load(open(gauges_path(env)))
+    except (OSError, ValueError):
+        g = None
     out = ["# HELP reaper_spend_read_errors_total Failed spend reads from showback, by HTTP status or failure kind.",
            "# TYPE reaper_spend_read_errors_total counter"]
     out += ['reaper_spend_read_errors_total{code="%s"} %d' % (k, v) for k, v in sorted(cur.items())]
+    if g:
+        out += ["# HELP reaper_credit_metered_tenants Metered tenants whose spend was read in the last pass.",
+                "# TYPE reaper_credit_metered_tenants gauge",
+                "reaper_credit_metered_tenants %d" % g["metered"],
+                "# HELP reaper_credit_over_allowance_tenants Tenants at or over their allowance in the last pass, by reason. They are blocked only while reaper_credit_blocking is 1.",
+                "# TYPE reaper_credit_over_allowance_tenants gauge"]
+        out += ['reaper_credit_over_allowance_tenants{reason="%s"} %d' % (k, v) for k, v in sorted(g["over"].items())]
+        out += ["# HELP reaper_credit_at_80_percent_tenants Tenants at or over 80 % of their allowance in the last pass.",
+                "# TYPE reaper_credit_at_80_percent_tenants gauge",
+                "reaper_credit_at_80_percent_tenants %d" % g["at80"],
+                "# HELP reaper_credit_blocking 1 when the credit pass is live (over-limit customers are blocked), 0 in the practice mode.",
+                "# TYPE reaper_credit_blocking gauge",
+                "reaper_credit_blocking %d" % (0 if g["dry"] else 1)]
     return "\n".join(out) + "\n"
 
 
@@ -299,6 +339,7 @@ def evaluate(row, prior, now, allowance, spend, overrides=None):
     state = "suspended" if suspended else "active"
     same = (prior.get("state") == state and prior.get("plan") == plan
             and prior.get("windowStart") == iso(start))
+    same_window = prior.get("plan") == plan and prior.get("windowStart") == iso(start)
     ent = {
         "plan": plan, "planSince": plan_since, "state": state,
         "since": prior["since"] if same else iso(now),
@@ -310,7 +351,34 @@ def evaluate(row, prior, now, allowance, spend, overrides=None):
         ent["reason"] = "trial_exhausted" if plan == "trial" else "monthly_limit"
         if end:
             ent["suspendedUntil"] = iso(end)
+    if same_window:
+        # what was already announced in THIS window stays announced; a new window starts clean
+        for f in NOTICE_FIELDS.values():
+            if isinstance(prior.get(f), str) and prior[f]:
+                ent[f] = prior[f]
     return ent
+
+
+NOTICE_FIELDS = {80: "notice80At", 100: "notice100At"}
+NOTICE_REASONS = {80: "LLMCreditNotice80", 100: "LLMCreditNotice100"}
+
+
+def notices_due(ent):
+    """The marks of this entry that have been reached and not yet announced in its window, as a list of
+    (mark, announce): the 100 % mark alone when both are due (announce False for the skipped 80 %), the 80 % mark
+    alone below the limit. Nothing for an allowance of 0 (such an entry is suspended from the start)."""
+    amount = ent["allowanceUsd"]
+    if not amount or amount <= 0:
+        return []
+    due = []
+    spent = ent["spentUsd"]
+    if spent >= amount and not ent.get(NOTICE_FIELDS[100]):
+        if not ent.get(NOTICE_FIELDS[80]):
+            due.append((80, False))
+        due.append((100, True))
+    elif spent >= 0.8 * amount and not ent.get(NOTICE_FIELDS[80]):
+        due.append((80, True))
+    return due
 
 
 # --- kubernetes --------------------------------------------------------------------------------
@@ -357,6 +425,8 @@ def event(ns, name, reason, message, warning, now):
     r = kubectl("apply", "-f", "-", stdin=json.dumps(ev))
     if r.returncode != 0:
         log("WARN cannot write event %s: %s" % (reason, r.stderr.strip()))
+        return False
+    return True
 
 
 # --- passes ------------------------------------------------------------------------------------
@@ -365,7 +435,7 @@ def config():
     env = os.environ
     return {
         "ns": env.get("CREDIT_NS", "krateo-system"),
-        "dry": env.get("DRY", "1") == "1",
+        "dry": (env.get("DRY_CREDITS") or env.get("DRY", "1")) == "1",
         "now": parse_ts(env["CREDIT_NOW"]) if env.get("CREDIT_NOW") else dt.datetime.now(UTC),
         "allowance": {"trial": float(env.get("CREDIT_TRIAL_USD", "7.5")),
                       "standard": float(env.get("CREDIT_STANDARD_MONTHLY_USD", "40"))},
@@ -374,6 +444,25 @@ def config():
 
 def strip(entry):
     return {k: v for k, v in entry.items() if not k.startswith("_")}
+
+
+def send_notices(ns, name, ent, now):
+    """One Event per mark and window, then the instant in the entry. The entry is written after this by the
+    caller: an Event that could not be written leaves no record, so the next pass tries again (the Event has a
+    fixed name per window, so a repeat updates the same object)."""
+    key = re.sub(r"[^0-9A-Za-z]", "", ent["windowStart"])
+    for mark, announce in notices_due(ent):
+        if announce:
+            if mark == 100:
+                msg = "ns/%s spent %.4f of %.2f USD (%s plan): the allowance is used up, LLM access is suspended (%s)" % (
+                    name, ent["spentUsd"], ent["allowanceUsd"], ent["plan"], ent.get("reason", "limit"))
+            else:
+                msg = "ns/%s spent %.4f of %.2f USD (%s plan): 80 %% of the allowance is used" % (
+                    name, ent["spentUsd"], ent["allowanceUsd"], ent["plan"])
+            if not event(ns, "llm-credit-%s-notice%d-%s" % (name, mark, key), NOTICE_REASONS[mark], msg, False, now):
+                return
+            log("ns/%s: NOTICE %d %% sent" % (name, mark))
+        ent[NOTICE_FIELDS[mark]] = iso(now)
 
 
 def reconcile(tmp, cfg=None, spend=None):
@@ -393,6 +482,7 @@ def reconcile(tmp, cfg=None, spend=None):
         log("WARN " + w)
     new = dict(data)
     unavailable = []
+    counts = {"metered": 0, "over": {}, "at80": 0, "dry": dry}
     for row in inp["rows"]:
         name = row["namespace"]
         try:
@@ -419,6 +509,13 @@ def reconcile(tmp, cfg=None, spend=None):
         log("ns/%s: plan %s, spend %.4f of %.2f USD (%s), window %s..%s -> %s%s" % (
             name, ent["plan"], ent["spentUsd"], ent["allowanceUsd"], ent["allowanceSource"], ent["windowStart"],
             ent["windowEnd"] or "lifetime", ent["state"], " (DRY_RUN)" if dry else ""))
+        counts["metered"] += 1
+        if ent["state"] == "suspended":
+            counts["over"][ent.get("reason", "unknown")] = counts["over"].get(ent.get("reason", "unknown"), 0) + 1
+        if ent["allowanceUsd"] and ent["spentUsd"] >= 0.8 * ent["allowanceUsd"]:
+            counts["at80"] += 1
+        if not dry:
+            send_notices(ns, name, ent, now)
         new[name] = json.dumps(ent, sort_keys=True)
         if dry:
             continue
@@ -433,6 +530,15 @@ def reconcile(tmp, cfg=None, spend=None):
             event(ns, "llm-credit-%s-restored-%d" % (name, now.timestamp()), "LLMCreditRestored",
                   "ns/%s is under its allowance again (%s plan, window %s): LLM access resumes" % (
                       name, ent["plan"], ent["windowStart"]), False, now)
+    over_total = sum(counts["over"].values())
+    log("SUMMARY: %d metered tenant(s) read, %d at or over their allowance (%s), %d at or over 80 %%; %s" % (
+        counts["metered"], over_total,
+        ", ".join("%s %d" % kv for kv in sorted(counts["over"].items())) or "none",
+        counts["at80"],
+        "blocking is OFF (practice mode): nobody is blocked, nothing is written" if dry
+        else "blocking is ON: those at or over the allowance are refused with 402"))
+    if os.environ.get("ONESHOT") != "1":   # a pass run by hand (kubectl exec) must not overwrite the running loop's gauges
+        write_gauges(counts)
     live = set(inp.get("namespaces", []))
     for gone_ns in [k for k in new if live and k not in live]:
         log("ns/%s: namespace is gone, dropping its credit state" % gone_ns)

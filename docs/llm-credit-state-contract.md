@@ -58,6 +58,8 @@ mode it writes nothing, so nothing is removed.
 | `checkedAt` | string | required | When the reaper last evaluated this tenant successfully. |
 | `reason` | string | optional | Only when `state` is `suspended`: `trial_exhausted` (plan `trial`) or `monthly_limit` (any other metered plan). |
 | `suspendedUntil` | string | optional | Only when `state` is `suspended` and the window has an end (`monthly_limit`): the window end, when the allowance renews. Absent for `trial_exhausted`. |
+| `notice80At` | string | optional | When the 80 % notice of the CURRENT window was recorded (the Event `LLMCreditNotice80`, or only the record when the spend passed 100 % at once). Absent until then and in a new window. A reader may show it as "nearly used up". |
+| `notice100At` | string | optional | When the 100 % notice of the current window was sent (Event `LLMCreditNotice100`). Absent until then and in a new window. |
 <!-- /contract:fields -->
 
 A tenant is suspended when `spentUsd >= allowanceUsd`; an allowance of `0` suspends at any spend.
@@ -109,7 +111,7 @@ The reaper evaluates every metered tenant once per pass, every `intervalSeconds`
 which for a metered tenant is every pass because `checkedAt` advances. Spend is read over whole 5-minute ledger
 windows, so the newest window still filling is not counted: a state change can lag the underlying usage by the pass
 interval plus up to 5 minutes. Treat the ConfigMap as eventually consistent and react to watch events, do not poll faster.
-When the reaper runs in dry-run mode (`dryRun: true`) it writes nothing at all.
+While the credit pass is in practice mode (`dryRun: true` with `blockOverLimit` unset, or `blockOverLimit: false`) the reaper writes nothing at all.
 
 ## Compatibility promise
 

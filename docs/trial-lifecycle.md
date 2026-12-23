@@ -102,9 +102,13 @@ helm install trial-reaper oci://ghcr.io/krateo-blueprints/charts/trial-reaper \
 ```
 
 `trial.defaultPlan` and `trial.durationHours` have no default and write the ConfigMap `tenant-onboarding` (trial-reaper
-README, "The trial rules"). It starts in **dry run**: it logs `EXPIRED … DRY_RUN (would tear down)` and deletes nothing.
-Read a dry pass, or preview another length with `TRIAL_PREVIEW_HOURS` (README), then set `dryRun: false`. A render that
-would start to end tenants while `dryRun` is off needs `trial.acceptEndingAtHours` equal to `trial.durationHours`.
+README, "The trial rules"). It starts in **practice mode**: it logs `EXPIRED … DRY_RUN (would tear down)` and deletes nothing, and blocks nobody. Blocking customers over their
+USD allowance and tearing down expired trials are two switches (`blockOverLimit`, `tearDownExpired`; with both unset `dryRun` decides both, see
+[llm-credits](./llm-credits.md#two-switches-blocking-and-tearing-down)). While tearing down is in practice mode an expired trial stays a normal
+customer: nothing is deleted, no key is revoked, nothing is written to the ledger, sign-in works, and the portal keeps showing the end date it computes
+from the namespace's creation time. Read a practice pass, or preview another length with `TRIAL_PREVIEW_HOURS` (README), then turn tearing down on
+(`tearDownExpired: true`, or `dryRun: false` with the switches unset). A render that would start to end tenants needs `trial.acceptEndingAtHours`
+equal to `trial.durationHours`.
 
 ### What the tenant sees
 
@@ -201,6 +205,7 @@ string (an empty string means not applicable):
 | `allowanceUsd` | the allowance as text (`7.5`, `40`, `0`), `""` when none |
 | `windowEnd` | RFC 3339 UTC end of the standard window, `""` for a trial |
 | `suspendedUntil` | RFC 3339 UTC, only while suspended with `monthly_limit`, else `""` |
+| `notice` | `"100"` when the 100 % notice of the window was sent, `"80"` when only the 80 % one was, else `""`. For a banner: `"80"` nearly used up, `"100"` used up. It changes at most twice per window |
 
 The amount spent is deliberately not copied: it changes on every reaper pass.
 

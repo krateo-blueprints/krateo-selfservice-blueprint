@@ -21,8 +21,21 @@ trial: {}
 # Seconds between reconcile passes.
 intervalSeconds: 300
 
-# Report what would be torn down, delete nothing. Turn off only after reading a dry pass.
+# The practice mode. true: the reaper reports and changes nothing: no expired trial is torn down AND no customer is blocked for spending
+# over the allowance. It is the default of the two switches below; with those unset, dryRun false turns both on (as it always did).
+# Turn off only after reading a dry pass.
 dryRun: true
+
+# The two switches behind dryRun, each true or false, and null (the default) = follow dryRun. Setting one never changes the other.
+#   blockOverLimit   false: the credit pass only reports (llm-credit-state is not written, the gateway keeps answering, no notice is sent);
+#                    true: it is written, a customer at or over the allowance is refused with 402 and gets the 80 % / 100 % notices.
+#                    Before turning it on read the credit pass's "SUMMARY" log line (or the gauges reaper_credit_over_allowance_tenants and
+#                    reaper_credit_at_80_percent_tenants): it counts, without names, who is at or over the allowance at this moment.
+#   tearDownExpired  false: an expired trial is only reported and stays a normal, usable customer (nothing is deleted, nothing is written to
+#                    trial-ledger, sign-in still works); true: it is torn down. Turning it on from false needs trial.acceptEndingAtHours.
+# Example, blocking on and tearing down still in practice mode:  dryRun: true, blockOverLimit: true.
+blockOverLimit: null
+tearDownExpired: null
 
 # A trial is a NAMESPACE annotated trial.krateo.io/duration-hours. It qualifies only if it is a
 # tenant namespace: it carries tenantLabel (set by onboarding) OR starts with

@@ -110,7 +110,62 @@ data:
   `credits.enabled` (`credits.metricsPort`). It counts one error per tenant read and resets when the pod restarts.
 * **Chart, fail open.** A missing ConfigMap, a missing entry, an unparsable entry or an unknown reason renders an
   active key. That is safe only because the reaper fails closed upstream.
-* `dryRun` is honoured: the pass logs the decisions and writes nothing.
+* **Practice mode.** While the credit pass is in practice mode (`dryRun: true` with `blockOverLimit` unset, or `blockOverLimit: false`) the pass logs
+  the decisions and writes nothing: no state, no suspension, no notice. Blocking and tearing down expired trials are two switches, see
+  [Two switches](#two-switches-blocking-and-tearing-down).
+
+## Two switches: blocking and tearing down
+
+The reaper does two things that were once one switch (`dryRun`): it **blocks** a customer who spent the allowance (the credit pass above), and it
+**tears down** a trial that has expired. The values `blockOverLimit` and `tearDownExpired` decide each of them; both default to `null`, which means
+"follow `dryRun`", so a values file written before the switches existed keeps its meaning on an upgrade:
+
+| `dryRun` | `blockOverLimit` | `tearDownExpired` | blocking | tearing down |
+|---|---|---|---|---|
+| `true` (default) | unset | unset | practice mode | practice mode |
+| `false` | unset | unset | live | live |
+| `true` | `true` | unset | **live** | practice mode |
+| `true` | unset | `true` | practice mode | live |
+| `false` | `false` | unset | practice mode | live |
+
+The reaper's environment carries the answers: `DRY_CREDITS` and `DRY_TEARDOWN`, and `DRY_RUN`, which is `true` only when both are in practice mode.
+`DRY_RUN` true is the master: a `kubectl exec ... env DRY_RUN=1 ...` pass is safe on a reaper with live switches.
+
+* **Practice mode of blocking.** Nothing is written: `llm-credit-state` stays as it is, no key gets `suspended`, the gateway keeps answering, no notice is
+  sent. The pass still reads every customer's spend and ends with one log line that counts, without names, who is at or over the allowance now:
+  `SUMMARY: 12 metered tenant(s) read, 3 at or over their allowance (monthly_limit 1, trial_exhausted 2), 5 at or over 80 %; blocking is OFF ...`.
+  The same numbers are gauges on `:9102/metrics`: `reaper_credit_metered_tenants`, `reaper_credit_over_allowance_tenants{reason}`,
+  `reaper_credit_at_80_percent_tenants` and `reaper_credit_blocking`. **Read them before turning blocking on**: at the first live pass every customer
+  counted under "at or over their allowance" is suspended and gets 402 within about 8 minutes (the pass interval plus one composition resync).
+  Without waiting for a pass: `kubectl -n krateo-system exec deploy/trial-reaper -- env ONESHOT=1 DRY_RUN=1 bash /scripts/trial-reaper.sh 2>&1 | grep SUMMARY`.
+* **Practice mode of tearing down.** An expired trial is reported (`ns/<name>: EXPIRED ... DRY_RUN (would tear down)`) and nothing else happens: no key is
+  revoked, nothing is written to `trial-ledger`, the namespace and the child platform stay, sign-in keeps working, the customer keeps using the platform.
+  The expired trial stays a metered customer: it is still read, and still blocked if it is over the allowance. Turning tearing down on from practice mode
+  is a start of ending tenants and needs `trial.acceptEndingAtHours` (trial-reaper README, "The trial rules").
+* Turning blocking on never needs that consent: it ends nothing, it refuses LLM calls.
+
+## Notices at 80 % and 100 %
+
+While blocking is live, the credit pass tells the customer twice per window:
+
+* at **80 %** of the allowance: Event `LLMCreditNotice80`, "ns/<namespace> spent X of Y USD (<plan> plan): 80 % of the allowance is used";
+* at **100 %**, the same pass that suspends: Event `LLMCreditNotice100`, "... the allowance is used up, LLM access is suspended (<reason>)".
+
+**Once per window, also across a restart.** The instant of each notice is stored in the customer's entry in `llm-credit-state` (`notice80At`,
+`notice100At`); a window that has the field never sends that mark again. The state is written after the Events; an Event that cannot be written leaves no
+record, so the next pass tries again, and each Event has a fixed name per mark and window, so a repeat after a crash between the two updates the same
+Event. A pass that finds the spend already past 100 % sends the 100 % notice only. A **new window** (a trial is one window for its life; a standard
+tenant's window ends at its signup anniversary; an upgrade starts a new one) starts without the fields, so both marks can be sent again. A customer
+who was suspended before this version has no mark and gets one 100 % notice at the first pass.
+
+**Where the customer sees it.** (1) The alert `llm-credit-notice-<instanceName>` in the customer's own namespace, rendered by the selfservice chart when the
+platform key `llm-credit-notices` is `"true"` ([configuration](./configuration.md)): aggregated-value, **an alert only, it opens no incident**; it stays
+fired for up to a day after a notice (the longest interval alerts support). (2) The field `notice` of the ConfigMap `tenant-credit`, which reaches the
+child portal ([trial-lifecycle](./trial-lifecycle.md), "Credit state in the child"): `"80"`, `"100"` or `""`, for a banner.
+
+**The daily alert stays.** `llm-budget-<instanceName>` fires at a platform-set daily amount, measured in the gateway's log; it is about the pace of a
+day. The notice is about the allowance that blocks, measured in the ledger the block reads. A customer reads two different statements, not the same
+one twice. Where the platform sets no `llm-budget-daily-usd-*` key there is no daily alert and the notice is the only one.
 
 ## How fast a change reaches the key
 
