@@ -9,6 +9,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 node_image="${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
+stub_image="${STUB_IMAGE:-mirror.gcr.io/library/python:3.15.3-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b}"
 gwapi="${GATEWAY_API_VERSION:-v1.7.0}"; agw="${AGENTGATEWAY_VERSION:-v1.8.1}"
 cluster="hsts-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"; ns=tenant-vc; cl=vc; bns=krateo-system
 sport=18443; hport=18080
@@ -83,7 +84,7 @@ render "$work/chart" "$work/edge.yaml" templates/ingress.yaml || die "render fai
 grep -q "kind: AgentgatewayPolicy" "$work/edge.yaml" || die "the default render has no policy"
 # Stub backends: one Deployment per rendered alias Service, labelled with the Service's own selector. The keycloak stub sends a
 # Strict-Transport-Security header of its own, as an upstream that sets one would; every stub echoes the request header X-Proof back as X-Echo-Proof.
-python3 -I - "$work/edge.yaml" "$work/stubs.yaml" "$ns" <<'PY'
+python3 -I - "$work/edge.yaml" "$work/stubs.yaml" "$ns" "$stub_image" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 out = []
@@ -93,7 +94,7 @@ for d in docs:
     out.append({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "stub-" + name, "namespace": sys.argv[3]},
       "spec": {"replicas": 1, "selector": {"matchLabels": {"stub": name}},
         "template": {"metadata": {"labels": dict(d["spec"]["selector"], stub=name)},
-          "spec": {"containers": [{"name": "c", "image": "mirror.gcr.io/library/python:3.15.3-alpine3.25@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b",
+          "spec": {"containers": [{"name": "c", "image": sys.argv[4],
             "command": ["python", "-I", "-u", "/s/s.py"], "env": [{"name": "OWN_HSTS", "value": "1" if name.endswith("-keycloak") else ""}],
             "ports": [{"name": "http", "containerPort": 8080}], "readinessProbe": {"tcpSocket": {"port": 8080}},
             "volumeMounts": [{"name": "s", "mountPath": "/s"}]}], "volumes": [{"name": "s", "configMap": {"name": "stub"}}]}}}})
