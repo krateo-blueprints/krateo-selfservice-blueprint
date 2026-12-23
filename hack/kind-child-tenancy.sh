@@ -106,7 +106,7 @@ H upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno --v
 K create namespace krateo-system >/dev/null
 mkchart "$root/tenant-onboarding" "$work/onb"; rm -rf "$work/onb/hack"
 mkchart "$root/child-parent-sso" "$work/sso"
-admin_binding() { H template sso "$work/sso" -s templates/admin-binding.yaml --set-json "adminGroups=$1" 2>"$work/ab.err"; }
+admin_binding() { H template sso "$work/sso" -s templates/admin-binding.yaml --set-json "adminGroups=$1" --set issuer=https://issuer.example/realms/x --set-json "allowedGroups=$(jqv allowed)" 2>"$work/ab.err"; }
 can() { # can <user> <group> <verb> <resource> [-n ns] / [--all-namespaces]  -> yes|no
   local u=$1 g=$2; shift 2; K auth can-i "$@" --as="$u" --as-group="$g" 2>/dev/null | head -1
 }
@@ -166,6 +166,8 @@ step "B4. a tenant (group tenant only) in its own namespace and nowhere else"
 A=alice; B=bob
 for u in $A $B; do
   o=$([ $u = $A ] && echo $B || echo $A)
+  echo "   diag $u: rolebinding subjects: $(K -n tenant-$u get rolebinding tenant-composition-rolebinding -o jsonpath='{.subjects}' 2>&1 | head -c 300)"
+  echo "   diag $u: can list compositions (core group) in own ns: $(can $u $TENANT list selfservicekrateoes.composition.krateo.io -n tenant-$u); no groups at all: $(K auth can-i get restactions.templates.krateo.io -n tenant-$u --as=$u 2>&1 | head -1)"
   # positive controls: what the onboarding Role gives, in the person's OWN namespace
   expect "$(can $u $TENANT get restactions.templates.krateo.io -n tenant-$u)" yes "B4 control: $u may read restactions in tenant-$u"
   echo "   note: $u on compositiondefinitions in own namespace: $(can $u $TENANT get compositiondefinitions.core.krateo.io -n tenant-$u)"
