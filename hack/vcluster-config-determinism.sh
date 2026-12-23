@@ -16,7 +16,11 @@
 #   control 1  a NON-lookup volatile value planted in the config (randAlphaNum): sides a and b MUST differ;
 #   control 2  the old behaviour put back (llm-credit-state written into the config): sides a and b MUST differ;
 #   detection  an ordinary spec field changed (childAdmin.username): the spec MUST change;
-#   control 3  the trial ConfigMap put back into the init manifests (the defect this arm closes): a/c and a/d MUST differ.
+#   control 3  the trial ConfigMap put back into the init manifests (the defect this arm closes): a/c and a/d MUST differ;
+#   control 4  the tag-properties wiring tied to the published list again (the old template): a/e MUST differ.
+# The tag-properties wiring (sync mapping, RepoCustomPropertyValue kind and its Configuration) must not depend on whether the parent has
+# published the key list: side e (list published) must give the SAME spec as side a (no list), so that publishing or taking back the list
+# never re-rolls a tenant's control plane. Arm 6 puts the old gating back (wiring only with the list) and requires a/e to differ.
 # Every render must be non-empty (a vacuous empty==empty would pass), and stderr is never discarded.
 #
 # Usage: hack/vcluster-config-determinism.sh        Run from the repository root. Needs helm, the unittest plugin, PyYAML.
@@ -55,6 +59,14 @@ diff <(strip "$A") <(strip "$Cc") > "$tmp/diff.txt" || { cat "$tmp/diff.txt" >&2
 echo "trial length 48h -> 72h: identical"
 diff <(strip "$A") <(strip "$Dd") > "$tmp/diff.txt" || { cat "$tmp/diff.txt" >&2; fail "the vcluster config differs when only the plan differs (trial -> standard)"; }
 echo "plan trial -> standard: identical"
+
+echo "== arm 1c: the parent publishes the tag-key list, the config must not change"
+Ee="$(render "$tmp/chart" e)"
+diff <(strip "$A") <(strip "$Ee") > "$tmp/diff.txt" || { cat "$tmp/diff.txt" >&2; fail "the vcluster config differs when only the tag-key list is published"; }
+for needle in '/acme-tag-properties' 'RepoCustomPropertyValue' 'github-provider-kog-config'; do
+  grep -q "$needle" "$A" || fail "side a has no '$needle': the wiring is not rendered for an installer at or above the floor, the comparison would be vacuous"
+done
+echo "no list -> list published: identical"
 
 echo "== arm 2: detection, an ordinary spec field changes the config"
 cp -R "$tmp/chart" "$tmp/detect"; sed -i.bak 's/childAdmin.username: a$/childAdmin.username: changed-admin/' "$tmp/detect/tests/vcluster_config_determinism_a_test.yaml"; rm -f "$tmp/detect/tests/"*.bak
@@ -111,4 +123,16 @@ grep -q 'name: tenant-trial' "$C3A" || fail "control 3: the planted ConfigMap is
 if diff <(strip "$C3A") <(strip "$C3C") > /dev/null; then fail "control 3: with the trial ConfigMap back in the config, a changed trial length did not change it: the test cannot catch this defect"; fi
 if diff <(strip "$C3A") <(strip "$C3D") > /dev/null; then fail "control 3: with the trial ConfigMap back in the config, a changed plan did not change it: the test cannot catch this defect"; fi
 echo "differs for both, as it must"
+echo "== arm 6: control 4, the tag-properties wiring tied to the published list again (the old template)"
+cp -R "$tmp/chart" "$tmp/ctl4"
+python3 -I - "$tmp/ctl4/templates/vcluster.yaml" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+marker = '{{- $tagPropsKind := "" -}}'
+assert s.count(marker) == 1, "control 4: marker not found"
+open(p, "w").write(s.replace(marker, '{{- if not $tagPropsKeys -}}{{- $tagPropsWiring = false -}}{{- end -}}\n' + marker))
+PY
+C4A="$(render "$tmp/ctl4" a)"; C4E="$(render "$tmp/ctl4" e)"
+if diff <(strip "$C4A") <(strip "$C4E") > /dev/null; then fail "control 4: with the wiring tied to the list again, publishing the list did not change the config: the test cannot catch this defect"; fi
+echo "differs, as it must"
 echo "OK: the vcluster config is independent of runtime state, and the test can fail"

@@ -43,8 +43,8 @@ Two modes:
 {{- $split := ($agents.enabled | default false) }}
 {{- $iso := dict "ctx" $ "ti" $ti "full" $full "edge" $edge "inExcept" $inExcept "outExcept" $outExcept }}
 {{- /* With the assistants on (childKrateo.agents.enabled) this policy stops selecting the three targets of
-       _tenant_isolation.tpl (the tool servers and their database): its ingress rule admits this whole namespace, and
-       policies add up, so no other policy could narrow a pod this one selects. They are ruled by the policies of
+       _tenant_isolation.tpl (the tool servers and their database): policies add up, so these
+       pods are ruled by their own policies, not by this one. They are ruled by the policies of
        networkpolicy-assistants.yaml. The egress half moves, unchanged, to <cluster>-tenant-isolation-egress, which selects
        every pod, so the targets keep it. This policy keeps its name: the new policies are created first (that file sorts
        before this one), this is updated last. See docs/child-assistants-network.md. */ -}}

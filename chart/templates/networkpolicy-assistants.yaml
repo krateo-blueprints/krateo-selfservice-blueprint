@@ -2,13 +2,10 @@
 Network rules for the assistants' tool servers and their database, in this child's HOST namespace
 (docs/child-assistants-network.md). Rendered only when the assistants are on (childKrateo.agents.enabled).
 
-Why on the host: a NetworkPolicy created inside the child is never synced to the host (vcluster's
-sync.toHost.networkPolicies is off and this chart does not turn it on), so the policies the child's own charts
-ship for these servers do nothing. The pods are synced to this namespace with their labels, plus
-vcluster.loft.sh/managed-by and vcluster.loft.sh/namespace.
+Why on the host: the rule is written on the host, because that is where the pods run. They are synced to this
+namespace with their labels, plus vcluster.loft.sh/managed-by and vcluster.loft.sh/namespace.
 
-What changes. Every pod of this child can reach every other (the every-pod policy admits this namespace). Here the
-targets of _tenant_isolation.tpl admit only their callers: the agent gateway's proxy pods and the kagent controller
+What it does. The targets of _tenant_isolation.tpl admit only their callers: the agent gateway's proxy pods and the kagent controller
 (the database: the controller only), each on its one port. Nothing else, so also not allowedNamespaces and not the
 non-pod rule of the every-pod policy, and not the tool server's metrics port. Every other port of a target is closed.
 

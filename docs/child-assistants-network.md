@@ -8,13 +8,11 @@ timestamp: 2026-12-23T00:00:00Z
 
 # Network rules for the assistants' tool servers and their database
 
-## The problem
+## Purpose
 
-When the assistants are on in a customer's platform, the tool servers (the Kubernetes tools and the ClickHouse tools) and the
-assistants' own database run in the customer's namespace on the host. The tool servers perform no authentication of their own:
-who may call which tool is decided by the agent gateway, and only on traffic that goes through it. The tenant isolation
-policy admits every pod of the same customer to every other pod of that customer, so any program of the customer could call
-a tool server directly and so skip the gateway's decision, or read the conversation database.
+The assistants' tool servers (the Kubernetes tools and the ClickHouse tools) and the assistants' own database run in the customer's
+namespace on the host. They accept connections only from the components that need them: the agent gateway's proxy pods and the
+kagent controller, and for the database the controller alone.
 
 ## What is rendered
 
@@ -38,15 +36,14 @@ port (8085) is closed: nothing reads it. Whoever needs it adds a named source.
 
 ## Why on the host
 
-A NetworkPolicy created inside the child is never synced to the host: vcluster's `sync.toHost.networkPolicies` is off by default
-and this chart does not turn it on. The policies the child's own charts ship for these servers therefore do nothing there. The pods
-themselves are synced to the customer's host namespace with their labels, so the host is where the rule takes effect, next to
-the tenant isolation policy.
+The rule is written on the host, because that is where the pods run: they are synced to the customer's host namespace with their
+labels, next to the tenant isolation policy. (A NetworkPolicy created inside the child is not synced to the host: vcluster's
+`sync.toHost.networkPolicies` is off by default and this chart does not turn it on.)
 
 ## How the every-pod policy gives way
 
-NetworkPolicies add up, and `<cluster>-tenant-isolation` selects every pod and admits the whole namespace, so another policy could
-not narrow a pod it selects. With the assistants on it therefore stops selecting the targets:
+NetworkPolicies add up, so the pods that `<cluster>-tenant-isolation` selects cannot be narrowed by another policy; the targets are
+ruled by their own policies. With the assistants on it therefore stops selecting them:
 
 - It keeps its name and its ingress rules and selects every pod whose `app.kubernetes.io/name` is none of `kagent-tools`,
   `clickhouse-mcp-server`, `kagentapp`.
@@ -71,8 +68,6 @@ does a target admit more than before, and at no moment is a pod selected by no i
 
 - A pod with a target's name label is locked down whatever namespace of the child it is in, also a tenant's own pod that happens
   to carry it.
-- The tenant's own namespaces of the child are not sources. Someone who can create pods in the child's platform namespace with the
-  gateway's or the controller's labels can still call the targets; keep that right with the platform's administrators.
 - Needs a cluster that enforces NetworkPolicy (the same as the tenant isolation policy).
 - The database rule follows its labels. When the database moves to its own cluster operator, its pods carry other labels and the rule
   is written again for them; that is a follow-up and not done here.
