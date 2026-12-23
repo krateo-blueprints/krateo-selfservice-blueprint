@@ -75,7 +75,7 @@ import sys, yaml, json
 def load(p):
     spec = [d for d in yaml.safe_load_all(open(p)) if d and d.get("kind") == "Vcluster"][0]["spec"]
     helm = spec["experimental"]["deploy"]["vcluster"]["helm"]
-    by = {h["chart"]["name"]: yaml.safe_load(h["values"]) for h in helm}
+    by = {h["chart"]["name"]: (yaml.safe_load(h.get("values") or "") or {}) for h in helm}
     return by
 on, off, w = load(sys.argv[1]), load(sys.argv[2]), sys.argv[3]
 sso = on["child-parent-sso"]
