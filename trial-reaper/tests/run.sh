@@ -16,8 +16,15 @@ check(){ if eval "$2"; then ok "$1"; else ko "$1"; fi; }
 
 # ns NAME ANNOTATIONS_JSON LABELS_JSON / claim NAME UID USERNAME(or -) -> state fragments (a Secret as METADATA only)
 ns(){ printf '"%s":{"metadata":{"name":"%s","creationTimestamp":"2026-01-01T00:00:00Z","annotations":%s,"labels":%s}}' "$1" "$1" "$2" "$3"; }
-claim(){ local a='{}'; [ "$3" != "-" ] && a="{\"authn.krateo.io/username\":\"$3\"}"
-  printf '"krateo-system/%s":{"metadata":{"name":"%s","namespace":"krateo-system","uid":"%s","annotations":%s}}' "$1" "$1" "$2" "$a"; }
+# A person's session Secret as authn writes it, as METADATA only (the reaper never needs, and the fake never holds, its content): the claim, the
+# username when there is one, the groups. "rv" is its resourceVersion.
+claim(){ local a="{\"authn.krateo.io/claim\":\"[\\\"oidc\\\",\\\"https://idp\\\",\\\"sub-$1\\\"]\",\"authn.krateo.io/groups\":\"dev\"}"
+  [ "$3" != "-" ] && a="{\"authn.krateo.io/claim\":\"[\\\"oidc\\\",\\\"https://idp\\\",\\\"sub-$1\\\"]\",\"authn.krateo.io/groups\":\"dev\",\"authn.krateo.io/username\":\"$3\"}"
+  printf '"krateo-system/%s":{"metadata":{"name":"%s","namespace":"krateo-system","uid":"%s","resourceVersion":"7","annotations":%s}}' "$1" "$1" "$2" "$a"; }
+# stripped NAME: the Secret is still there, holds its claim and the marker, and the patch removed the certificate and the key (and nothing else)
+stripped(){ python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["claims"].get("krateo-system/"+sys.argv[2]); a=s["metadata"]["annotations"] if s else {}; sys.exit(0 if s and a.get("authn.krateo.io/claim") and a.get("authn.krateo.io/credential-stripped-at") and sorted(s.get("_removed",[]))==["client-certificate-data","client-key-data"] else 1)' "$FAKE_STATE" "$1"; }
+# kept_whole NAME: the Secret is there and nothing was changed on it
+kept_whole(){ python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["claims"].get("krateo-system/"+sys.argv[2]); sys.exit(0 if s and "authn.krateo.io/credential-stripped-at" not in s["metadata"]["annotations"] and not s.get("_removed") else 1)' "$FAKE_STATE" "$1"; }
 kyv(){ printf '{"krateo.io/tenant":"true","krateo.io/tenant-user":"%s","generate.kyverno.io/trigger-kind":"Secret","generate.kyverno.io/trigger-namespace":"krateo-system","generate.kyverno.io/trigger-uid":"%s"}' "$1" "$2"; }
 state(){ # $1 namespaces, $2 secret metadata (claims), $3 ledger data JSON or "" for no ledger
   local cm='{}'; [ -n "$3" ] && cm="{\"krateo-system/trial-ledger\":{\"metadata\":{\"name\":\"trial-ledger\"},\"data\":$3}}"
@@ -30,9 +37,9 @@ state "$(ns tenant-john-doe--30f69670bba2 '{"krateo.io/tenant-username":"john.do
   "$(claim john.doe-clientconfig uid-x-exact john.doe),$(claim johndoe-clientconfig uid-y johndoe),$(claim john.doe-clientconfig-stepup uid-x-step john.doe)" '{}'
 teardown tenant-john-doe--30f69670bba2; rc=$?
 check "exit 0" '[ $rc = 0 ]'
-check "deletes john.doe-clientconfig" 'logged "delete secret krateo-system/john.doe-clientconfig"'
+check "strips john.doe-clientconfig (claim kept, certificate and key gone) and never deletes it" 'stripped john.doe-clientconfig && ! grep -q "^delete secret krateo-system/john.doe-clientconfig$" "$FAKE_LOG"'
 check "deletes john.doe-clientconfig-stepup" 'logged "delete secret krateo-system/john.doe-clientconfig-stepup"'
-check "keeps johndoe-clientconfig (user johndoe's)" '! grep -q "delete secret krateo-system/johndoe-clientconfig" "$FAKE_LOG"'
+check "keeps johndoe-clientconfig (user johndoe's) whole: not stripped, not deleted" 'kept_whole johndoe-clientconfig && ! grep -Eq "^(patch|delete) secret krateo-system/johndoe-clientconfig$" "$FAKE_LOG"'
 check "ledger keyed by the exact user" '[ -n "$(ledger john.doe)" ] && [ -z "$(ledger tenant-john-doe--30f69670bba2)" ]'
 check "namespace deleted" 'logged "delete namespace tenant-john-doe--30f69670bba2"'
 
@@ -40,13 +47,13 @@ echo "# 2 legacy demo shape (tenant-<user>, label only): the trigger-uid proves 
 state "$(ns tenant-acme '{}' "$(kyv acme uid-acme)")" "$(claim acme-clientconfig uid-acme -)" ""
 teardown tenant-acme; rc=$?
 check "exit 0" '[ $rc = 0 ]'
-check "deletes acme-clientconfig, not tenant-acme-clientconfig" 'logged "delete secret krateo-system/acme-clientconfig" && ! grep -q tenant-acme-clientconfig "$FAKE_LOG"'
+check "strips acme-clientconfig, not tenant-acme-clientconfig" 'stripped acme-clientconfig && logged "patch secret krateo-system/acme-clientconfig" && ! grep -q tenant-acme-clientconfig "$FAKE_LOG"'
 check "creates the ledger keyed by acme" 'logged "create configmap krateo-system/trial-ledger acme"'
 
 echo "# 3 legacy dotted tenant (label = rewritten name), Secret still the trigger: deleted"
 state "$(ns tenant-johndoe '{}' "$(kyv johndoe uid-x-legacy)")" "$(claim johndoe-clientconfig uid-x-legacy john.doe)" '{}'
 teardown tenant-johndoe
-check "deletes the trigger Secret by uid" 'logged "delete secret krateo-system/johndoe-clientconfig"'
+check "strips the trigger Secret by uid" 'stripped johndoe-clientconfig'
 
 echo "# 4 same namespace, but johndoe-clientconfig is now someone else's (uid differs): kept"
 state "$(ns tenant-johndoe '{}' "$(kyv johndoe uid-x-legacy)")" "$(claim johndoe-clientconfig uid-y johndoe)" '{}'
@@ -57,7 +64,7 @@ check "keeps it, with a warning" '! grep -q "delete secret" "$FAKE_LOG" && grep 
 echo "# 5 krateo-saas installer shape (namespace = <user>)"
 state "$(ns rex '{}' "$(kyv rex uid-rex)")" "$(claim rex-clientconfig uid-rex -)" '{}'
 teardown rex
-check "deletes rex-clientconfig" 'logged "delete secret krateo-system/rex-clientconfig"'
+check "strips rex-clientconfig" 'stripped rex-clientconfig'
 check "ledger keyed by rex" '[ -n "$(ledger rex)" ]'
 
 echo "# 6 hand-made tenant namespace (prefix only): no Secret touched, ledger by namespace"
@@ -395,36 +402,96 @@ mutant 's|onboarding\["trial-duration-hours"\]=os.environ\["TRIAL_PREVIEW_HOURS"
   check "mutation: a preview that ignores its length reports the configured one (caught)" '! grep -q "ns/tenant-recent: EXPIRED" "$WORK/out"'; }
 rm -rf "$WORK/mut"
 
-echo "# 20 a delete refused by the reaper's delete policy does not stop the teardown; any other delete error still does"
+echo "# 20 a strip refused by the reaper's delete policy does not stop the teardown; any other error still does"
 state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" \
-  "$(claim john-clientconfig uid-j john | sed 's/"annotations"/"_delete_error":"policy","annotations"/'),$(claim john-clientconfig-stepup uid-js john)" '{}'
+  "$(claim john-clientconfig uid-j john | sed 's/"annotations"/"_patch_error":"policy","annotations"/'),$(claim john-clientconfig-stepup uid-js john)" '{}'
 teardown tenant-john; rc=$?
 check "policy refusal: exit 0, the teardown goes on and deletes the namespace" '[ $rc = 0 ] && logged "delete namespace tenant-john"'
 check "policy refusal: warned, nothing hidden; the step-up (not refused) is deleted" 'grep -q "john-clientconfig left in place: refused by the reaper.s delete policy" "$WORK/out" && logged "delete secret krateo-system/john-clientconfig-stepup"'
 check "policy refusal: the ledger holds the user (the next sign-in is refused by the re-login policy)" '[ -n "$(ledger john)" ]'
 state "$(ns tenant-jane '{"krateo.io/tenant-username":"jane"}' "$(kyv jane uid-n)")" \
-  "$(claim jane-clientconfig uid-n jane | sed 's/"annotations"/"_delete_error":"Forbidden","annotations"/')" '{}'
+  "$(claim jane-clientconfig uid-n jane | sed 's/"annotations"/"_patch_error":"Forbidden","annotations"/')" '{}'
 teardown tenant-jane; rc=$?
-check "any other delete error: exit 1, the namespace is NOT deleted, the next pass retries" '[ $rc = 1 ] && ! logged "delete namespace tenant-jane"'
+check "any other error: exit 1, the namespace is NOT deleted, the next pass retries" '[ $rc = 1 ] && ! logged "delete namespace tenant-jane"'
 mutant_td(){ rm -rf "$WORK/mutd"; cp -R "$FILES" "$WORK/mutd"; sed -i.bak "$1" "$WORK/mutd/trial-teardown.sh"; rm -f "$WORK/mutd/trial-teardown.sh.bak"; cmp -s "$FILES/trial-teardown.sh" "$WORK/mutd/trial-teardown.sh" && { ko "teardown mutation changed nothing"; return 1; }; return 0; }
 mutant_td "s|elif grep -q \"ValidatingAdmissionPolicy 'trial-reaper-delete'\" \"\$TMPD/err\"; then|elif false; then|" && {
-  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john | sed 's/"annotations"/"_delete_error":"policy","annotations"/')" '{}'
+  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john | sed 's/"annotations"/"_patch_error":"policy","annotations"/')" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
   check "mutation: a teardown that treats the policy refusal as any error stops (caught)" '[ $rc = 1 ] && ! logged "delete namespace tenant-john"'; }
+rm -rf "$WORK/mutd"
+
+echo "# 21 the end of a trial strips the session Secret and keeps the claim; it never deletes it"
+state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" \
+  "$(claim john-clientconfig uid-j john),$(claim john-clientconfig-stepup uid-js john)" '{}'
+teardown tenant-john; rc=$?
+check "exit 0, namespace deleted" '[ $rc = 0 ] && logged "delete namespace tenant-john"'
+check "the session Secret is still there with its claim, username and groups, and has no certificate and no key" 'stripped john-clientconfig && python3 -c "import json,sys; a=json.load(open(sys.argv[1]))[\"claims\"][\"krateo-system/john-clientconfig\"][\"metadata\"][\"annotations\"]; sys.exit(0 if a.get(\"authn.krateo.io/username\")==\"john\" and a.get(\"authn.krateo.io/groups\")==\"dev\" else 1)" "$FAKE_STATE"'
+check "the session Secret was patched, never deleted; the step-up Secret was deleted" 'logged "patch secret krateo-system/john-clientconfig" && ! logged "delete secret krateo-system/john-clientconfig" && logged "delete secret krateo-system/john-clientconfig-stepup"'
+check "the ledger holds the user (it refuses the sign-in while the entry exists)" '[ -n "$(ledger john)" ]'
+: > "$FAKE_LOG"; teardown tenant-john
+check "a second pass over a stripped Secret writes nothing more to it" '[ "$(grep -c "^patch secret krateo-system/john-clientconfig$" "$FAKE_LOG")" = 0 ] && grep -q "john-clientconfig is already stripped" "$WORK/out"'
+state "$(ns tenant-kim '{"krateo.io/tenant-username":"kim"}' "$(kyv kim uid-k)")" \
+  "$(claim kim-clientconfig uid-k kim)" '{}'
+python3 - "$FAKE_STATE" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); a = st["claims"]["krateo-system/kim-clientconfig"]["metadata"]["annotations"]
+a.pop("authn.krateo.io/claim", None); json.dump(st, open(sys.argv[1], "w"))
+PY
+teardown tenant-kim; rc=$?
+check "a session Secret without a claim is kept whole, with a warning (authn keeps such a Secret too); the teardown goes on" '[ $rc = 0 ] && kept_whole kim-clientconfig && grep -q "kept kim-clientconfig: it holds no name claim" "$WORK/out" && logged "delete namespace tenant-kim"'
+mutant_td "s|else \"strip\"|else \"delete\"|" && {
+  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+  HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
+  check "mutation: a teardown that deletes the session Secret again loses the claim (caught)" '! stripped john-clientconfig && logged "delete secret krateo-system/john-clientconfig"'; }
+mutant_td "s|if not claim or|if False or|" && {
+  state "$(ns tenant-kim '{"krateo.io/tenant-username":"kim"}' "$(kyv kim uid-k)")" "$(claim kim-clientconfig uid-k kim)" '{}'
+  python3 - "$FAKE_STATE" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); st["claims"]["krateo-system/kim-clientconfig"]["metadata"]["annotations"].pop("authn.krateo.io/claim"); json.dump(st, open(sys.argv[1], "w"))
+PY
+  HOSTNS=tenant-kim CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
+  check "mutation: a teardown that strips a Secret without a claim is caught" '! kept_whole kim-clientconfig'; }
+mutant_td "s|\"authn.krateo.io/credential-stripped-at\": now|\"x\": now|" && {
+  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+  HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
+  check "mutation: a strip that does not mark the time is caught" '! stripped john-clientconfig'; }
+mutant_td "s|\"data\": {\"client-certificate-data\": None, \"client-key-data\": None}|\"data\": {}|" && {
+  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+  HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
+  check "mutation: a strip that does not remove the certificate and the key is caught" '! stripped john-clientconfig'; }
 rm -rf "$WORK/mutd"
 
 echo "# 20b the reaper asks for a Secret's metadata only, never its content"
 state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
 teardown tenant-john; rc=$?
-check "the teardown asks for two named fields of the session Secret, never the whole metadata, never json/yaml/.data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata.uid}.*username}$" "$FAKE_LOG" && ! grep -Eq "^get secret .* -o (json$|yaml$|jsonpath=.*\\.data|jsonpath=\\{\\.metadata\\}|jsonpath=\\{\\.metadata\\.annotations\\})" "$FAKE_LOG"'
-mutant_td "s|-o 'jsonpath={.metadata.uid}[^']*'|-o json|" && {
+check "the teardown asks for six named fields of the session Secret, never the whole metadata, never json/yaml/.data" '[ $rc = 0 ] && grep -q "^get secret krateo-system/john-clientconfig -o jsonpath={.metadata.uid}.*.*username-label}$" "$FAKE_LOG" && ! grep -Eq "^get secret .* -o (json$|yaml$|jsonpath=.*\.data|jsonpath=\{\.metadata\}|jsonpath=\{\.metadata\.annotations\})" "$FAKE_LOG"'
+mutant_td "s|-o \"\$JP\" > \"\$TMPD/s.tsv\"|-o json > \"\$TMPD/s.tsv\"|" && {
   state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
   check "mutation: a teardown that asks for the whole Secret is stopped by the fake (caught)" '[ $rc != 0 ] && grep -q "asked for a Secret.s content" "$WORK/out"'; }
-mutant_td "s|-o 'jsonpath={.metadata.uid}[^']*'|-o 'jsonpath={.metadata}'|" && {
+mutant_td "s|-o \"\$JP\" > \"\$TMPD/s.tsv\"|-o 'jsonpath={.metadata}' > \"\$TMPD/s.tsv\"|" && {
   state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
   HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
   check "mutation: a teardown that asks for the whole metadata (last-applied-configuration with it) is stopped by the fake (caught)" '[ $rc != 0 ] && grep -q "asked for a Secret.s content" "$WORK/out"'; }
+rm -rf "$WORK/mutd"
+
+echo "# 22 a Secret made with kubectl apply carries its whole old contents in last-applied-configuration: the strip removes that too, and nothing is printed"
+plant(){ python3 - "$FAKE_STATE" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+st["claims"]["krateo-system/john-clientconfig"]["metadata"]["annotations"]["kubectl.kubernetes.io/last-applied-configuration"] = '{"data":{"client-key-data":"PLANTED-SECRET-VALUE"}}'
+json.dump(st, open(sys.argv[1], "w"))
+PY
+}
+state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+plant
+check "before: the planted value is in the Secret" 'grep -q PLANTED-SECRET-VALUE "$FAKE_STATE"'
+teardown tenant-john; rc=$?
+check "after: the planted value is nowhere in the Secret, the log or the output, and the Secret is stripped" '[ $rc = 0 ] && stripped john-clientconfig && ! grep -q PLANTED "$FAKE_STATE" "$FAKE_LOG" "$WORK/out"'
+mutant_td "s|\"kubectl.kubernetes.io/last-applied-configuration\": None|\"x\": None|" && {
+  state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'; plant
+  HOSTNS=tenant-john CHILDREN="" bash "$WORK/mutd/trial-teardown.sh" > "$WORK/out" 2>&1
+  check "mutation: a strip that leaves last-applied-configuration behind keeps the old contents (caught)" 'grep -q PLANTED-SECRET-VALUE "$FAKE_STATE"'; }
 rm -rf "$WORK/mutd"
 
 echo "# $pass passed, $fail failed"

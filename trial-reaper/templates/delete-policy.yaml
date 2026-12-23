@@ -1,17 +1,25 @@
 {{- /*
-What the reaper may delete in {{ .Values.creditNamespace }}: a ValidatingAdmissionPolicy on DELETE of Secrets, for the reaper's ServiceAccount only.
-Rendered when deletePolicy.enabled (default true). The reaper's Role grants get and delete on EVERY Secret of that namespace (RBAC cannot
-name them: they are derived from tenant data). Without this policy a reaper that is taken over could delete any Secret there, among them every
-administrator's session. With it a delete of the reaper's ServiceAccount is admitted only for one of four name forms:
+What the reaper may delete and change in {{ .Values.creditNamespace }}: a ValidatingAdmissionPolicy on DELETE and UPDATE of Secrets, for the reaper's ServiceAccount only.
+Rendered when deletePolicy.enabled (default true). The reaper's Role grants get, patch and delete on EVERY Secret of that namespace (RBAC cannot
+name them: they are derived from tenant data). Without this policy a reaper that is taken over could delete or rewrite any Secret there, among them
+every administrator's session. With it, for the reaper's ServiceAccount:
 
-  <cluster>-llm-client-key, <cluster>-llm-client-key-b       a tenant's gateway client key (these are the tenants', never an administrator's)
-  <user>-clientconfig, <user>-clientconfig-stepup            a session Secret, and ONLY one that proves it is a person's in a tenant group:
-                                                              the label {{ .Values.deletePolicy.personLabel | default "(none: not required)" }} (written by authn; with the empty value the label is not required)
-                                                              AND no group of the annotation authn.krateo.io/groups is a platform-admin group (adminGroups; "admins" and "/admins" count alike).
+  DELETE  <cluster>-llm-client-key, <cluster>-llm-client-key-b       a tenant's gateway client key (these are the tenants', never an administrator's)
+  DELETE  <user>-clientconfig-stepup                                  a person's step-up Secret
+  UPDATE  <user>-clientconfig                                         a person's session Secret, and ONLY its strip: the new object has no
+                                                                      client-certificate-data and no client-key-data, every other key of data,
+                                                                      the labels, the type and the owners are the old ones, and the annotations are
+                                                                      the old ones plus authn.krateo.io/credential-stripped-at and minus
+                                                                      kubectl.kubernetes.io/last-applied-configuration (it holds the whole old
+                                                                      object); the claim, the username and the groups stay, and the old Secret carries a claim.
+  A DELETE of <user>-clientconfig is NOT allowed: it holds the person's name claim (see README, "What the reaper may delete").
 
-oldObject carries the Secret at DELETE. Every other caller (an administrator, a controller, authn itself) is outside the policy: it matches only
-the reaper's username through a matchCondition. Anything else the reaper deletes in the namespace is denied with the message below, which names
-no Secret. failurePolicy Fail: a policy that cannot be evaluated denies the reaper's delete, never allows it.
+A session Secret counts as a person's only when oldObject proves it: the label {{ .Values.deletePolicy.personLabel | default "(none: not required)" }} (written by authn; with the empty value
+the label is not required) AND no group of the annotation authn.krateo.io/groups is a platform-admin group (adminGroups; "admins" and "/admins" count alike).
+
+oldObject carries the Secret at DELETE and UPDATE. Every other caller (an administrator, a controller, authn itself) is outside the policy: it matches only
+the reaper's username through a matchCondition. Anything else the reaper does in the namespace is denied with a message that names no Secret.
+failurePolicy Fail: a policy that cannot be evaluated denies the reaper's request, never allows it.
 */ -}}
 {{- if .Values.deletePolicy.enabled }}
 {{- $label := .Values.deletePolicy.personLabel | default "" }}
@@ -28,7 +36,7 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: ["v1"]
-        operations: ["DELETE"]
+        operations: ["DELETE", "UPDATE"]
         resources: ["secrets"]
   matchConditions:
     - name: the-reaper
@@ -46,11 +54,38 @@ spec:
       {{- else }}
       expression: "!variables.isAdmin"
       {{- end }}
+    - name: oldAnn
+      expression: "dyn(oldObject).?metadata.annotations.orValue({})"
+    - name: newAnn
+      expression: "request.operation == 'UPDATE' ? dyn(object).?metadata.annotations.orValue({}) : {}"
+    - name: oldLab
+      expression: "dyn(oldObject).?metadata.labels.orValue({})"
+    - name: newLab
+      expression: "request.operation == 'UPDATE' ? dyn(object).?metadata.labels.orValue({}) : {}"
+    - name: oldData
+      expression: "dyn(oldObject).?data.orValue({})"
+    - name: newData
+      expression: "request.operation == 'UPDATE' ? dyn(object).?data.orValue({}) : {}"
   validations:
     - expression: >-
+        request.operation != 'DELETE' ||
         variables.name.endsWith('-llm-client-key') || variables.name.endsWith('-llm-client-key-b') ||
-        (variables.isPerson && (variables.name.endsWith('-clientconfig') || variables.name.endsWith('-clientconfig-stepup')))
-      message: "the trial reaper may delete only a tenant's gateway client key or a person's session Secret (never an administrator's) here"
+        (variables.isPerson && variables.name.endsWith('-clientconfig-stepup'))
+      message: "the trial reaper may delete only a tenant's gateway client key or a person's step-up Secret (never an administrator's, and never a session Secret: it holds the name claim) here"
+    - expression: >-
+        request.operation != 'UPDATE' || (
+        variables.isPerson && variables.name.endsWith('-clientconfig') &&
+        variables.oldAnn[?'authn.krateo.io/claim'].orValue('') != '' &&
+        variables.newAnn[?'authn.krateo.io/credential-stripped-at'].orValue('') != '' &&
+        !('kubectl.kubernetes.io/last-applied-configuration' in variables.newAnn) &&
+        variables.newAnn.all(k, k == 'authn.krateo.io/credential-stripped-at' || (k in variables.oldAnn && variables.oldAnn[k] == variables.newAnn[k])) &&
+        variables.oldAnn.all(k, k == 'authn.krateo.io/credential-stripped-at' || k == 'kubectl.kubernetes.io/last-applied-configuration' || k in variables.newAnn) &&
+        variables.newLab == variables.oldLab &&
+        !('client-certificate-data' in variables.newData) && !('client-key-data' in variables.newData) &&
+        variables.newData.all(k, k in variables.oldData && variables.oldData[k] == variables.newData[k]) &&
+        dyn(object).?type.orValue('') == dyn(oldObject).?type.orValue('') &&
+        dyn(object).?metadata.ownerReferences.orValue([]) == dyn(oldObject).?metadata.ownerReferences.orValue([]))
+      message: "the trial reaper may change only a person's session Secret, and only to remove its certificate and key and mark the time (the claim, username, groups and labels stay)"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
