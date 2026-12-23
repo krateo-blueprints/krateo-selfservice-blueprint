@@ -84,17 +84,25 @@ case "$cmd" in
     all="$*"
     case "$all" in
       *"pg_amcheck"*)
-        [ -z "${AM_HANG:-}" ] || exit 124; [ -z "${NO_AMCHECK:-}" ] || exit 127
-        if [ -n "${AM_TOOLERR:-}" ]; then echo 'TOOL pg_amcheck: error: could not run'; exit 2; fi
-        if [ -n "${AM_FAIL:-}" ]; then echo 'heap table keycloak.public.user_entity'; echo 'SECRETROWTEXT-never-printed' >/dev/null; exit 2; fi
-        exit 0 ;;
+        # the real command prints its own exit code last; AM_LOST = the connection dropped (kubectl exec 1, nothing from the pod)
+        [ -z "${AM_HANG:-}" ] || exit 124; [ -z "${AM_LOST:-}" ] || exit 1
+        [ -z "${NO_AMCHECK:-}" ] || { echo rc=127; exit 0; }
+        if [ -n "${AM_TOOLERR:-}" ]; then echo 'TOOL pg_amcheck: error: could not run'; echo rc=2; exit 0; fi
+        if [ -n "${AM_EMPTY:-}" ]; then echo rc=1; exit 0; fi
+        if [ -n "${AM_FAIL:-}" ]; then echo 'heap table keycloak.public.user_entity'; echo 'SECRETROWTEXT-never-printed' >/dev/null; echo rc=2; exit 0; fi
+        echo rc=0; exit 0 ;;
       *'-t "$2"'*)
-        [ -z "${DUMP_TABLE_FAIL:-}" ] || [[ "$all" != *"${DUMP_TABLE_FAIL}"* ]] || { echo "COPY user_entity: SENTINELROWVALUE-3f9" ; echo "ERROR: invalid input SENTINELROWVALUE-3f9" >&2; exit 1; }
-        exit 0 ;;
+        [ -z "${TABLE_HANG:-}" ] || exit 124; [ -z "${TABLE_LOST:-}" ] || exit 1
+        [ -z "${DUMP_TABLE_FAIL:-}" ] || [[ "$all" != *"${DUMP_TABLE_FAIL}"* ]] || { echo DAMAGE; echo rc=1; exit 0; }
+        echo rc=0; exit 0 ;;
       *"pg_dump"*)
-        [ -z "${DUMP_HANG:-}" ] || exit 124; [ -z "${NO_DUMP:-}" ] || exit 127
-        [ -z "${DUMP_FAIL:-}" ] || { echo "COPY user_entity: SENTINELROWVALUE-3f9"; echo "ERROR: invalid page SENTINELROWVALUE-3f9" >&2; exit 1; }
-        exit 0 ;;
+        # DUMP_HANG = the budget ran out (timeout, exec 124); DUMP_LOST = the pod was deleted during pg_dump (kubectl exec 1, no rc line);
+        # DUMP_ERR = pg_dump exits 1 without a damage word; DUMP_FAIL = the server's damage error (DAMAGE, the fixed word, then rc=1)
+        [ -z "${DUMP_HANG:-}" ] || exit 124; [ -z "${DUMP_LOST:-}" ] || exit 1
+        [ -z "${NO_DUMP:-}" ] || { echo rc=127; exit 0; }
+        [ -z "${DUMP_ERR:-}" ] || { echo rc=1; exit 0; }
+        [ -z "${DUMP_FAIL:-}" ] || { echo DAMAGE; echo rc=1; exit 0; }
+        echo rc=0; exit 0 ;;
       *"show data_checksums"*) echo "${CHECKSUMS:-on}"; exit 0 ;;
       *"select datname from pg_database"*) printf '%s\n' "${DBS:-keycloak}"; exit 0 ;;
       *"from pg_tables"*) printf '%s\n' "${TABLES:-public.realm
@@ -337,6 +345,20 @@ contains "and names the relation, nothing else" "$(cat "$work/stderr")" "heap ta
 lacks "no row text in the output" "$(cat "$work/stderr")$(cat "$work/out")" "SECRETROWTEXT"
 run run REPLAY="$GOOD_REPLAY" AM_TOOLERR=1
 check "pg_amcheck that could not run (its own error, no relation) is verify_failed, not corruption" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" DUMP_LOST=1
+check "PLANTED: the pod deleted during pg_dump is verify_failed, never data_corrupt" "$(J '.result + "/" + .reason')" '"failed/verify_failed"'
+contains "and says the connection was lost" "$(cat "$work/stderr")" "the connection to the copy was lost"
+run run REPLAY="$GOOD_REPLAY" DUMP_ERR=1
+check "PLANTED: pg_dump exiting 1 without a damage word is verify_failed" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" DUMP_FAIL=1 TABLE_LOST=1
+check "PLANTED: the pod lost while locating the damaged table is verify_failed" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" DUMP_FAIL=1 TABLE_HANG=1
+check "PLANTED: a timeout while locating the table is check_timeout and names no table" "$(J .reason)" '"check_timeout"'
+lacks "...and no table is named as damaged" "$(cat "$work/stderr")" "fails at table"
+run run REPLAY="$GOOD_REPLAY" AM_LOST=1
+check "PLANTED: the connection lost during pg_amcheck is verify_failed" "$(J .reason)" '"verify_failed"'
+run run REPLAY="$GOOD_REPLAY" AM_EMPTY=1
+check "PLANTED: pg_amcheck exiting 1 with no relation named is verify_failed" "$(J .reason)" '"verify_failed"'
 run run REPLAY="$GOOD_REPLAY" DUMP_HANG=1
 check "a complete read that hits the budget is check_timeout" "$(J .reason)" '"check_timeout"'
 run run REPLAY="$GOOD_REPLAY" AM_HANG=1

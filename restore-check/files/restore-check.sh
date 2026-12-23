@@ -201,9 +201,25 @@ kc_read_source() { # <source cluster>
 #   3. pg_amcheck --all --heapallindexed: pg_dump does not read indexes, and with checksums off this is the only check of structure.
 # Any failure is data_corrupt, naming the database and the table (identifiers only). ONE time budget (integrityTimeoutSeconds) for all
 # of it; running out is check_timeout. A missing tool (exit 127) is verify_failed, not corruption.
-KC_AM_FILTER='sed -nE "s/^(heap table|btree index) \"([^\"]*)\"\.\"([^\"]*)\"\.\"([^\"]*)\".*/\1 \2.\3.\4/p"'
+KC_AM_FILTER='sed -nE "s/^(heap table|btree index) \"([^\"]*)\".*/\1 \2/p"' # pg_amcheck prints: heap table "db.schema.relation", block 0, offset 1:
+# Every command in the pod ends by printing its OWN exit code as the last line (rc=N). kubectl exec returns 1 for a dropped connection, an evicted
+# or killed pod and the like, which says nothing about the data: no rc line = the command did not finish there = verify_failed ("the
+# connection to the copy was lost"), never data_corrupt. data_corrupt needs EVIDENCE: a relation named by pg_amcheck, or the server's own words
+# for damage in pg_dump's error, read INSIDE the pod and passed out only as the fixed word DAMAGE (never as text).
+KC_DAMAGE_WORDS='page verification failed|invalid page|could not read block|missing chunk number|unexpected chunk number|could not open file|invalid memory alloc request size|XX[0-9]{3}'
+KC_DUMP_ALL='pg_dump -U postgres -d "$1" >/dev/null 2>/run/dump.err; rc=$?; if [ "$rc" -ne 0 ] && grep -qE "'$KC_DAMAGE_WORDS'" /run/dump.err 2>/dev/null; then echo DAMAGE; fi; rm -f /run/dump.err; echo rc=$rc'
+KC_DUMP_TABLE='pg_dump -U postgres -d "$1" -t "$2" >/dev/null 2>/run/dump.err; rc=$?; if [ "$rc" -ne 0 ] && grep -qE "'$KC_DAMAGE_WORDS'" /run/dump.err 2>/dev/null; then echo DAMAGE; fi; rm -f /run/dump.err; echo rc=$rc'
+kc_exec() { # <seconds> <script> [args]: KC_OUT = the output without the rc line, KC_RC = the pod shell's own exit code ("" = never finished), KC_S = kubectl's status
+  local left=$1 script=$2 raw last; shift 2
+  raw=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c "$script" _ "$@" 2>/dev/null); KC_S=$?
+  last=$(printf '%s\n' "$raw" | tail -n 1); KC_RC=""; KC_OUT=$raw
+  if [[ "$last" =~ ^rc=([0-9]+)$ ]]; then KC_RC=${BASH_REMATCH[1]}; KC_OUT=$(printf '%s\n' "$raw" | sed '$d'); fi
+  return 0
+}
+kc_lost() { fail_set "$1" verify_failed "the connection to the copy was lost while $2 (kubectl exec exit $KC_S, no result from inside the pod): the data was not judged"; }
+KC_AM_SCRIPT=': >/run/amcheck.out 2>/dev/null || { echo rc=125; exit 0; }; pg_amcheck -U postgres --all --heapallindexed --install-missing >/run/amcheck.out 2>/run/amcheck.err; rc=$?; '"$KC_AM_FILTER"' /run/amcheck.out | head -5; grep "^pg_amcheck:" /run/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -3 | cut -c1-200 | sed "s/^/TOOL /"; cat /run/amcheck.out /run/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -4 | cut -c1-200 | sed "s/^/RAW /"; rm -f /run/amcheck.out /run/amcheck.err; echo rc=$rc'
 kc_integrity() { # <set>: sets DATA_CHECKSUMS; 0 = intact, 1 = failed (fail_set already printed)
-  local set=$1 budget c0 left s dbs d t tabs bad names
+  local set=$1 budget c0 left dbs d t tabs bad s
   budget=$(jq -r '.sets.keycloak.integrityTimeoutSeconds // 1800' "$CONFIG"); c0=$(now)
   DATA_CHECKSUMS=$(kc_pg postgres "show data_checksums" 2>/dev/null) || DATA_CHECKSUMS=""
   case "$DATA_CHECKSUMS" in on|off) ;; *) DATA_CHECKSUMS=""; fail_set "$set" verify_failed "SHOW data_checksums of the copy is unreadable"; return 1 ;; esac
@@ -217,34 +233,49 @@ kc_integrity() { # <set>: sets DATA_CHECKSUMS; 0 = intact, 1 = failed (fail_set 
   while IFS= read -r d; do
     [[ "$d" =~ ^[A-Za-z0-9_.-]+$ ]] || { fail_set "$set" verify_failed "a database of the copy has a name this check does not read"; return 1; }
     left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "the integrity check took more than ${budget}s (at database $d)"; return 1; }
-    k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_dump -U postgres -d "$1" >/dev/null 2>&1' _ "$d" >/dev/null 2>&1; s=$?
-    if [ "$s" = 124 ]; then fail_set "$set" check_timeout "the complete read of database $d took more than ${budget}s"; return 1; fi
-    if [ "$s" = 127 ]; then fail_set "$set" verify_failed "pg_dump is not in the copy's image"; return 1; fi
-    if [ "$s" != 0 ]; then
-      # which table: the same read, one table at a time, for the failure only; names only
+    kc_exec "$left" "$KC_DUMP_ALL" "$d"
+    if [ -z "$KC_RC" ]; then
+      if [ "$KC_S" = 124 ]; then fail_set "$set" check_timeout "the complete read of database $d took more than ${budget}s"; else kc_lost "$set" "reading database $d"; fi
+      return 1
+    fi
+    [ "$KC_RC" = 127 ] && { fail_set "$set" verify_failed "pg_dump is not in the copy's image"; return 1; }
+    if [ "$KC_RC" != 0 ]; then
+      if ! grep -qx DAMAGE <<<"$KC_OUT"; then
+        fail_set "$set" verify_failed "pg_dump of database $d exited $KC_RC without saying the data is damaged (no server error of the damage kind): not judged as corruption"; return 1
+      fi
+      # the server said so. Which table: the same read one table at a time, for the failure only; names only
       bad=""
       tabs=$(kc_pg "$d" "select format('%I.%I', schemaname, tablename) from pg_tables where schemaname not in ('pg_catalog','information_schema') order by 1" 2>/dev/null) || tabs=""
       while IFS= read -r t; do
         [ -n "$t" ] || continue
         [[ "$t" =~ ^[A-Za-z0-9_.\"-]+$ ]] || continue
         left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || break
-        k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c 'pg_dump -U postgres -d "$1" -t "$2" >/dev/null 2>&1' _ "$d" "$t" >/dev/null 2>&1 || { bad=$t; break; }
+        kc_exec "$left" "$KC_DUMP_TABLE" "$d" "$t"
+        if [ -z "$KC_RC" ]; then
+          if [ "$KC_S" = 124 ]; then fail_set "$set" check_timeout "finding the damaged table of database $d took more than ${budget}s (no table is named)"; else kc_lost "$set" "locating the damage in database $d"; fi
+          return 1
+        fi
+        if [ "$KC_RC" != 0 ] && grep -qx DAMAGE <<<"$KC_OUT"; then bad=$t; break; fi
       done <<<"$tabs"
-      fail_set "$set" data_corrupt "the complete read (pg_dump) of database $d fails${bad:+ at table $bad}: the backup holds damaged data"; return 1
+      fail_set "$set" data_corrupt "the complete read (pg_dump) of database $d fails with the server's own damage error${bad:+ at table $bad}: the backup holds damaged data"; return 1
     fi
   done <<<"$dbs"
   left=$(( budget - ($(now) - c0) )); [ "$left" -ge 1 ] || { fail_set "$set" check_timeout "the integrity check took more than ${budget}s (before pg_amcheck)"; return 1; }
-  # Out of the pod come only: relation names (heap table / btree index, as db.schema.name) and the tool's own messages (lines that start
-  # with "pg_amcheck:", which say why it could not run); the rest of its output (it can quote values) stays in files that are removed.
-  names=$(k exec "$KC_POD" -c postgres -- timeout -k 5 "$left" sh -c ': >/run/amcheck.out 2>/dev/null || exit 125; pg_amcheck -U postgres --all --heapallindexed --install-missing >/run/amcheck.out 2>/run/amcheck.err; rc=$?; '"$KC_AM_FILTER"' /run/amcheck.out | head -5; grep "^pg_amcheck:" /run/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -3 | cut -c1-200 | sed "s/^/TOOL /"; cat /run/amcheck.out /run/amcheck.err | grep -v "DETAIL\|)=(\|Key (" | head -4 | cut -c1-200 | sed "s/^/RAW /"; rm -f /run/amcheck.out /run/amcheck.err; exit $rc' 2>/dev/null); s=$?
-  if [ "$s" = 124 ]; then fail_set "$set" check_timeout "pg_amcheck took more than the ${budget}s budget"; return 1; fi
+  # Out of the pod come only: relation names (heap table / btree index, as db.schema.name), the tool's own messages (lines that start with
+  # "pg_amcheck:", which say why it could not run) and the exit code; the rest of its output (it can quote values) stays in files that are removed.
+  kc_exec "$left" "$KC_AM_SCRIPT"
+  if [ -z "$KC_RC" ]; then
+    if [ "$KC_S" = 124 ]; then fail_set "$set" check_timeout "pg_amcheck took more than the ${budget}s budget"; else kc_lost "$set" "running pg_amcheck"; fi
+    return 1
+  fi
+  s=$KC_RC
   if [ "$s" = 127 ]; then fail_set "$set" verify_failed "pg_amcheck is not in the copy's image"; return 1; fi
   if [ "$s" = 125 ]; then fail_set "$set" verify_failed "the copy's pod has no writable /run for pg_amcheck's own output"; return 1; fi
   if [ "$s" != 0 ]; then
-    if grep -q '^TOOL ' <<<"$names" && ! grep -qE '^(heap table|btree index) ' <<<"$names"; then
-      fail_set "$set" verify_failed "pg_amcheck could not run to its end: $(grep '^TOOL ' <<<"$names" | head -2 | tr '\n' ';')"; return 1
+    if grep -qE '^(heap table|btree index) ' <<<"$KC_OUT"; then
+      fail_set "$set" data_corrupt "pg_amcheck (exit $s) finds damage in the restored copy: $(grep -E '^(heap table|btree index) ' <<<"$KC_OUT" | tr '\n' ';')"; return 1
     fi
-    fail_set "$set" data_corrupt "pg_amcheck (exit $s) finds damage in the restored copy${names:+: $(grep -v '^TOOL ' <<<"$names" | tr '\n' ';')}"; return 1
+    fail_set "$set" verify_failed "pg_amcheck exited $s and named no relation: not judged as corruption${KC_OUT:+ ($(grep -v '^RAW ' <<<"$KC_OUT" | head -2 | tr '\n' ';'))}"; return 1
   fi
   log "restore-check: $set integrity ok: complete read of $(grep -c . <<<"$dbs") database(s), pg_amcheck clean, data_checksums=$DATA_CHECKSUMS"
   return 0
@@ -609,7 +640,7 @@ ch_seal_chain() {
 
 run_set_clickhouse() { # <set>
   local set=$1 name suffix url bset t0 out meta path_ line mver bver chain bid table rows eng e n s ready rd rs target col
-  local img rimg rver def raw tdb tbl worst=exact f final o bend
+  local img rimg rver def raw tdb tbl worst=exact f final o bend z
   RTO=""; RPO=""; NEWEST=""; OLDEST=""; BACKUP_ID=""; CMP=""; MIXED=""; SEALS=""; NOTIME=""
   cfg=$(jq -c --arg s "$set" '.sets[$s]' "$CONFIG")
   url=$(jq -r .url <<<"$cfg"); bset=$(jq -r .backupSet <<<"$cfg")
