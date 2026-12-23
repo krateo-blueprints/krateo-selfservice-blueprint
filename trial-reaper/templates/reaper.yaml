@@ -116,6 +116,8 @@ spec:
             - { name: DRY_RUN, value: {{ and (eq (include "trial-reaper.dryTeardown" .) "true") (eq (include "trial-reaper.dryCredits" .) "true") | quote }} }
             - { name: DRY_TEARDOWN, value: {{ include "trial-reaper.dryTeardown" . | quote }} }
             - { name: DRY_CREDITS, value: {{ include "trial-reaper.dryCredits" . | quote }} }
+            {{- /* The 80 / 100 % notices: off only while blockOverLimit is left out and dryRun is true. Setting blockOverLimit false sends the notices and blocks nobody. */}}
+            - { name: DRY_NOTICES, value: {{ and .Values.dryRun (not (kindIs "bool" .Values.blockOverLimit)) | quote }} }
             - { name: TENANT_NS_PREFIX, value: {{ .Values.tenantNamespacePrefix | quote }} }
             - { name: TENANT_LABEL, value: {{ .Values.tenantLabel | quote }} }
             - { name: CREDIT_NS, value: {{ .Values.creditNamespace | quote }} }

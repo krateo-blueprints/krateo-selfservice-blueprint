@@ -472,7 +472,7 @@ class Notices(unittest.TestCase):
     def row(self, ns="tenant-example", owner="example", plan="trial"):
         return {"namespace": ns, "plan": plan, "created": "2026-03-12T09:32:00Z", "owner": owner}
 
-    def run_pass(self, rows, spend_by_owner, prior=None, dry=False, event_fails=False, now=None, allowance=None):
+    def run_pass(self, rows, spend_by_owner, prior=None, dry=False, event_fails=False, now=None, allowance=None, master_dry=None, preview=False, notices_dry=None):
         """One real reconcile(): returns (events [(reason, name, message)], the applied state data or None)."""
         events, applied = [], []
 
@@ -502,8 +502,12 @@ class Notices(unittest.TestCase):
         c.kubectl = fake
         os.environ["METRICS_FILE"] = os.path.join(tmp.name, "errs.json")
         try:
-            c.reconcile(tmp.name, {"ns": "krateo-system", "dry": dry, "now": now or self.NOW, "allowance": allowance or ALLOW},
-                        lambda owner, a, b: spend_by_owner[owner])
+            cfg = {"ns": "krateo-system", "dry": dry, "now": now or self.NOW, "allowance": allowance or ALLOW, "preview": preview}
+            if master_dry is not None:
+                cfg["master_dry"] = master_dry
+            if notices_dry is not None:
+                cfg["notices_dry"] = notices_dry
+            c.reconcile(tmp.name, cfg, lambda owner, a, b: spend_by_owner[owner])
         finally:
             c.kubectl = old
             os.environ.pop("METRICS_FILE", None)
@@ -590,6 +594,97 @@ class Notices(unittest.TestCase):
         ev, data = self.run_pass([self.row()], {"example": 9.0}, prior={}, dry=True)
         self.assertEqual(ev, [])
         self.assertIsNone(data)
+
+    # ---- blocking OFF: release, and notices that do not depend on blocking ----
+    def suspended_prior(self, reason="trial_exhausted", **extra):
+        e = {"plan": "trial", "planSince": None, "state": "suspended", "since": "2026-12-04T10:00:00Z",
+             "windowStart": "2026-03-12T09:32:00Z", "windowEnd": None, "spentUsd": 9.0, "allowanceUsd": 7.5, "allowanceSource": "plan",
+             "owner": "example", "checkedAt": "2026-12-05T09:55:00Z", "reason": reason}
+        e.update(extra)
+        return {"tenant-example": json.dumps(e)}
+
+    def test_blocking_off_releases_a_suspension_this_pass_set_in_one_pass(self):
+        ev, data = self.run_pass([self.row()], {"example": 9.0}, prior=self.suspended_prior(), dry=True, master_dry=True)
+        e = self.entry(data)
+        self.assertEqual(e["state"], "active")
+        self.assertNotIn("reason", e)
+        self.assertNotIn("suspendedUntil", e)
+        self.assertEqual([x[0] for x in ev], ["LLMCreditRestored"])
+
+    def test_a_suspension_for_another_reason_survives_blocking_off(self):
+        prior = self.suspended_prior(reason="something_else")
+        ev, data = self.run_pass([self.row()], {"example": 9.0}, prior=prior, dry=True, master_dry=True)
+        self.assertIsNone(data)   # nothing to release, nothing written
+        self.assertEqual(ev, [])
+
+    def test_the_state_that_cannot_be_read_changes_nothing_and_says_so(self):
+        ev, data = self.run_pass([self.row()], {"example": 9.0}, prior=None, dry=True, master_dry=True)
+        self.assertEqual(ev, [])
+        self.assertIsNone(data)
+
+    def test_a_release_needs_no_spend_figure(self):
+        def boom(owner, a, b):
+            raise c.Unavailable("showback unreachable", "network")
+        applied = []
+        def fake(*args, stdin=None):
+            class R: returncode, stdout, stderr = 0, "", ""
+            r = R()
+            if args[0] == "get":
+                r.stdout = json.dumps({"data": self.suspended_prior()})
+            elif args[0] == "apply":
+                o = json.loads(stdin)
+                if o["kind"] != "Event":
+                    applied.append(o["data"])
+            return r
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        with open(os.path.join(tmp.name, "credit-in.json"), "w") as f:
+            json.dump({"rows": [self.row()], "namespaces": ["tenant-example"], "allowances": {}}, f)
+        old = c.kubectl; c.kubectl = fake
+        os.environ["METRICS_FILE"] = os.path.join(tmp.name, "errs.json")
+        try:
+            c.reconcile(tmp.name, {"ns": "krateo-system", "dry": True, "master_dry": True, "now": self.NOW, "allowance": ALLOW}, boom)
+        finally:
+            c.kubectl = old; os.environ.pop("METRICS_FILE", None)
+        self.assertEqual(json.loads(applied[-1]["tenant-example"])["state"], "active")
+
+    def test_a_preview_changes_nothing_even_with_a_suspension_present(self):
+        ev, data = self.run_pass([self.row()], {"example": 9.0}, prior=self.suspended_prior(), dry=True, master_dry=True, preview=True)
+        self.assertEqual(ev, [])
+        self.assertIsNone(data)
+
+    def test_blocking_set_false_sends_the_notices_while_the_whole_reaper_is_in_practice_mode(self):
+        # the first step of a roll-out: blockOverLimit false (explicit), tearing down still simulated: both switches dry, notices on
+        ev, data = self.run_pass([self.row()], {"example": 6.5}, prior={}, dry=True, master_dry=True, notices_dry=False)
+        self.assertEqual([x[0] for x in ev], ["LLMCreditNotice80"])
+        self.assertEqual(self.entry(data)["state"], "active")
+        ev2, data2 = self.run_pass([self.row()], {"example": 9.0}, prior=data, dry=True, master_dry=True, notices_dry=False)
+        self.assertEqual([x[0] for x in ev2], ["LLMCreditNotice100"])
+        self.assertEqual(self.entry(data2)["state"], "active")   # nobody is blocked
+
+    def test_the_whole_reaper_in_practice_mode_sends_no_notice(self):
+        ev, data = self.run_pass([self.row()], {"example": 6.5}, prior={}, dry=True, master_dry=True)
+        self.assertEqual(ev, [])
+        self.assertIsNone(data)
+
+    def test_notices_are_sent_with_blocking_off_once_and_not_again_when_blocking_comes_on(self):
+        ev, data = self.run_pass([self.row()], {"example": 6.5}, prior={}, dry=True, master_dry=False)
+        self.assertEqual([x[0] for x in ev], ["LLMCreditNotice80"])
+        e = self.entry(data)
+        self.assertEqual(e["state"], "active")
+        self.assertTrue(e["notice80At"])
+        ev2, data2 = self.run_pass([self.row()], {"example": 6.5}, prior=data, dry=True, master_dry=False)
+        self.assertEqual(ev2, [])
+        ev3, data3 = self.run_pass([self.row()], {"example": 6.6}, prior=data2, dry=False)   # blocking switched ON
+        self.assertEqual([x for x in ev3 if x[0].startswith("LLMCreditNotice")], [])
+        self.assertEqual(self.entry(data3)["notice80At"], e["notice80At"])
+        ev4, data4 = self.run_pass([self.row()], {"example": 6.7}, prior=data3, dry=True, master_dry=False)   # and OFF again
+        self.assertEqual(ev4, [])
+
+    def test_a_100_notice_with_blocking_off_does_not_say_access_is_suspended(self):
+        ev, data = self.run_pass([self.row()], {"example": 9.0}, prior={}, dry=True, master_dry=False)
+        self.assertEqual([x[0] for x in ev], ["LLMCreditNotice100"])
+        self.assertNotIn("suspended", ev[0][2])
+        self.assertEqual(self.entry(data)["state"], "active")
 
     def test_an_allowance_of_zero_sends_no_notice(self):
         ev, data = self.run_pass([self.row()], {"example": 0.0}, prior={}, allowance={"trial": 0.0, "standard": 40.0})

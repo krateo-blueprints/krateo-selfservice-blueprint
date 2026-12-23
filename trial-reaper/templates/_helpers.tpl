@@ -34,7 +34,7 @@ spellings are the same group.
 The two switches behind dryRun. Each is the answer to ONE question, as the text "true" (practice mode: report only) or "false" (live):
   trial-reaper.dryTeardown   is tearing down an expired trial in practice mode?   tearDownExpired true -> false, false -> true; unset -> dryRun
   trial-reaper.dryCredits    is blocking over-limit customers in practice mode?   blockOverLimit true -> false, false -> true; unset -> dryRun
-Unset (null, the default) follows dryRun, so a values file written before the switches existed keeps its meaning on an upgrade: dryRun true = both in
+A key that is left out of the values follows dryRun, so a values file written before the switches existed keeps its meaning on an upgrade: dryRun true = both in
 practice mode, dryRun false = both live. Setting one never changes the other.
 */ -}}
 {{- define "trial-reaper.dryTeardown" -}}

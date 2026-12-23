@@ -420,6 +420,27 @@ mutant_td "s|elif grep -q \"ValidatingAdmissionPolicy 'trial-reaper-delete'\" \"
   check "mutation: a teardown that treats the policy refusal as any error stops (caught)" '[ $rc = 1 ] && ! logged "delete namespace tenant-john"'; }
 rm -rf "$WORK/mutd"
 
+echo "# 20b the CRs are deleted through the version they run (an unversioned write goes through the oldest served version)"
+state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+python3 - "$FAKE_STATE" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+st["ssk"] = [{"metadata": {"name": "john-cr", "namespace": "tenant-john", "labels": {"krateo.io/composition-version": "v0-3-74"}}}]
+json.dump(st, open(sys.argv[1], "w"))
+PY
+HOSTNS=tenant-john CHILDREN="john-cr:john-cluster" bash "$FILES/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
+check "the CR is deleted through the version of its label" '[ $rc = 0 ] && logged "delete ssk tenant-john/john-cr via selfservicekrateoes.v0-3-74.composition.krateo.io"'
+check "no delete names the CR without a version" '! grep -q "via selfservicekrateoes.composition.krateo.io" "$FAKE_LOG"'
+state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" "$(claim john-clientconfig uid-j john)" '{}'
+python3 - "$FAKE_STATE" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+st["ssk"] = [{"metadata": {"name": "john-cr", "namespace": "tenant-john", "labels": {}}}]
+json.dump(st, open(sys.argv[1], "w"))
+PY
+HOSTNS=tenant-john CHILDREN="john-cr:john-cluster" bash "$FILES/trial-teardown.sh" > "$WORK/out" 2>&1; rc=$?
+check "a CR without the version label is NOT deleted, the pass fails and the namespace stays" '[ $rc = 1 ] && ! grep -q "^delete ssk" "$FAKE_LOG" && ! logged "delete namespace tenant-john" && grep -q "no usable krateo.io/composition-version label" "$WORK/out"'
+
 echo "# 21 the end of a trial strips the session Secret and keeps the claim; it never deletes it"
 state "$(ns tenant-john '{"krateo.io/tenant-username":"john"}' "$(kyv john uid-j)")" \
   "$(claim john-clientconfig uid-j john),$(claim john-clientconfig-stepup uid-js john)" '{}'
@@ -520,7 +541,7 @@ check "blocking on, tearing down off: the expired trial is only reported, nothin
 check "blocking on, tearing down off: the expired trial is still metered (it stays a live customer)" 'grep -q "ns/tenant-a: plan trial, spend 9.0000 of 7.50" "$WORK/out"'
 sw DRY_RUN=false DRY_TEARDOWN=false DRY_CREDITS=true
 check "tearing down on, blocking off: the expired trial is torn down" 'grep -q "delete namespace tenant-a" "$FAKE_LOG"'
-check "tearing down on, blocking off: no state is written, nobody is blocked" '! grep -q "apply configmap" "$FAKE_LOG" && [ -z "$(entry tenant-b)" ] && grep -q "blocking is OFF" "$WORK/out"'
+check "tearing down on, blocking off: the figures are kept current but nobody is suspended" '[ "$(field tenant-a state)" = active ] && [ "$(field tenant-b state)" = active ] && grep -q "blocking is OFF" "$WORK/out"'
 sw DRY_RUN=true DRY_TEARDOWN=false DRY_CREDITS=false
 check "DRY_RUN true is the master: both off whatever the two say, nothing written or deleted" '! grep -Eq "^(apply|delete|patch|create)" "$FAKE_LOG" && grep -q "DRY_RUN (would tear down)" "$WORK/out"'
 sw DRY_RUN=false

@@ -111,13 +111,16 @@ data:
 * **Chart, fail open.** A missing ConfigMap, a missing entry, an unparsable entry or an unknown reason renders an
   active key. That is safe only because the reaper fails closed upstream.
 * **Practice mode.** While the credit pass is in practice mode (`dryRun: true` with `blockOverLimit` unset, or `blockOverLimit: false`) the pass logs
-  the decisions and writes nothing: no state, no suspension, no notice. Blocking and tearing down expired trials are two switches, see
-  [Two switches](#two-switches-blocking-and-tearing-down).
+  the decisions and blocks nobody. Switching blocking off RELEASES: the next pass takes back every suspension it set itself (state
+  `suspended` with reason `trial_exhausted` or `monthly_limit`), writes the entry as `active`, sends `LLMCreditRestored`, and the SUMMARY line says how many
+  were released and how many are still suspended for another reason (an entry with any other reason is left as it is). A release needs no spend
+  figure from showback. While the whole reaper is in practice mode (`DRY_RUN` true) the pass writes nothing else: no figures, no notice. Blocking and
+  tearing down expired trials are two switches, see [Two switches](#two-switches-blocking-and-tearing-down).
 
 ## Two switches: blocking and tearing down
 
 The reaper does two things that were once one switch (`dryRun`): it **blocks** a customer who spent the allowance (the credit pass above), and it
-**tears down** a trial that has expired. The values `blockOverLimit` and `tearDownExpired` decide each of them; both default to `null`, which means
+**tears down** a trial that has expired. The values `blockOverLimit` and `tearDownExpired` decide each of them; both are left out of the values by default, which means
 "follow `dryRun`", so a values file written before the switches existed keeps its meaning on an upgrade:
 
 | `dryRun` | `blockOverLimit` | `tearDownExpired` | blocking | tearing down |
@@ -131,8 +134,10 @@ The reaper does two things that were once one switch (`dryRun`): it **blocks** a
 The reaper's environment carries the answers: `DRY_CREDITS` and `DRY_TEARDOWN`, and `DRY_RUN`, which is `true` only when both are in practice mode.
 `DRY_RUN` true is the master: a `kubectl exec ... env DRY_RUN=1 ...` pass is safe on a reaper with live switches.
 
-* **Practice mode of blocking.** Nothing is written: `llm-credit-state` stays as it is, no key gets `suspended`, the gateway keeps answering, no notice is
-  sent. The pass still reads every customer's spend and ends with one log line that counts, without names, who is at or over the allowance now:
+* **Practice mode of blocking.** Nobody is blocked: no key gets `suspended` and the gateway keeps answering. While the whole reaper is in practice mode (`dryRun: true`, both switches left out) nothing is written
+  and no notice is sent, except the release of earlier suspensions (above). **Setting `blockOverLimit: false` explicitly** turns the notices on without blocking
+  anybody and without touching tearing down (the first step of a roll-out; the pod's `DRY_NOTICES` is then `false`); while tearing down is live (`tearDownExpired: true`) the entries are kept current
+  and the 80 % / 100 % notices are sent (the 100 % one says that access continues). Each notice is sent once per window and mark, also when blocking is switched on or off in between. The pass still reads every customer's spend and ends with one log line that counts, without names, who is at or over the allowance now:
   `SUMMARY: 12 metered tenant(s) read, 3 at or over their allowance (monthly_limit 1, trial_exhausted 2), 5 at or over 80 %; blocking is OFF ...`.
   The same numbers are gauges on `:9102/metrics`: `reaper_credit_metered_tenants`, `reaper_credit_over_allowance_tenants{reason}`,
   `reaper_credit_at_80_percent_tenants` and `reaper_credit_blocking`. **Read them before turning blocking on**: at the first live pass every customer

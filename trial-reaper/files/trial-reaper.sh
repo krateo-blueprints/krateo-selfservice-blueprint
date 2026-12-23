@@ -59,7 +59,8 @@ INTERVAL="${RECONCILE_INTERVAL:-300}"
 dry_flag(){ case "$1" in 1|true|True|TRUE|yes) echo 1 ;; *) echo 0 ;; esac; }
 if [ "$(dry_flag "${DRY_RUN:-1}")" = 1 ]; then DRY=1; DRY_CREDITS=1
 else DRY=$(dry_flag "${DRY_TEARDOWN:-0}"); DRY_CREDITS=$(dry_flag "${DRY_CREDITS:-0}"); fi
-export DRY DRY_CREDITS TENANT_NS_PREFIX="${TENANT_NS_PREFIX:-tenant-}" TENANT_LABEL="${TENANT_LABEL:-krateo.io/tenant=true}"
+MASTER_DRY=$(dry_flag "${DRY_RUN:-1}")   # the whole reaper in practice mode (DRY_RUN): the credit pass then only releases, it does not notify or write the figures
+export MASTER_DRY DRY DRY_CREDITS TENANT_NS_PREFIX="${TENANT_NS_PREFIX:-tenant-}" TENANT_LABEL="${TENANT_LABEL:-krateo.io/tenant=true}"
 export CREDIT_NS="${CREDIT_NS:-krateo-system}"
 export ADMIN_GROUPS="${ADMIN_GROUPS-admins}"
 export NON_PERSON_STRATEGIES="${NON_PERSON_STRATEGIES:-serviceaccount,self}"

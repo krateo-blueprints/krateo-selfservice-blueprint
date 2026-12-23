@@ -345,3 +345,109 @@ tests:
     asserts:
       - hasDocuments: {count: 1}
       - isKind: {of: ConfigMap}
+---
+suite: "switches - the keys are booleans, left out to follow dryRun"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/reaper.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "not set (the default): both follow dryRun true"
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+  - it: "true is live for its own switch only"
+    set: {"blockOverLimit": true, "tearDownExpired": true}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "false"}}
+  - it: "false is practice mode even with dryRun false"
+    set: {"dryRun": false, "blockOverLimit": false, "tearDownExpired": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+  - it: "the string \"false\" is refused (blockOverLimit)"
+    set: {"blockOverLimit": "false"}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - failedTemplate: {}
+  - it: "the string \"false\" is refused (tearDownExpired)"
+    set: {"tearDownExpired": "false"}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - failedTemplate: {}
+---
+suite: "switches - trial-reaper-state tells the other charts whether expired trials are torn down"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/state.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "the default (practice mode): tearDown false"
+    asserts:
+      - equal: {path: metadata.name, value: trial-reaper-state}
+      - equal: {path: data.tearDown, value: "false"}
+  - it: "tearDownExpired true: tearDown true"
+    set: {"tearDownExpired": true}
+    asserts:
+      - equal: {path: data.tearDown, value: "true"}
+  - it: "dryRun false with the switch left out (legacy): tearDown true"
+    set: {"dryRun": false}
+    asserts:
+      - equal: {path: data.tearDown, value: "true"}
+  - it: "dryRun false and tearDownExpired false: tearDown false"
+    set: {"dryRun": false, "tearDownExpired": false}
+    asserts:
+      - equal: {path: data.tearDown, value: "false"}
+---
+suite: "switches - DRY_NOTICES: off only while blockOverLimit is left out and dryRun is true"
+values:
+  - ../ci/render-values.yaml
+templates:
+  - templates/reaper.yaml
+release:
+  name: trial-reaper
+  namespace: krateo-system
+tests:
+  - it: "the default: no notices"
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_NOTICES, value: "true"}}
+  - it: "blockOverLimit false: the notices are sent, nobody is blocked, tearing down stays simulated"
+    set: {"blockOverLimit": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_NOTICES, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_RUN, value: "true"}}
+  - it: "blockOverLimit true with tearing down simulated: notices and blocking real"
+    set: {"blockOverLimit": true, "tearDownExpired": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_NOTICES, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_CREDITS, value: "false"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_TEARDOWN, value: "true"}}
+  - it: "dryRun false with the switch left out (legacy): notices on"
+    set: {"dryRun": false}
+    template: templates/reaper.yaml
+    documentIndex: 6
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: DRY_NOTICES, value: "false"}}

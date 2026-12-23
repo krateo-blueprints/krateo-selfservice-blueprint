@@ -449,9 +449,15 @@ def event(ns, name, reason, message, warning, now):
 
 def config():
     env = os.environ
+    dry_credits = (env.get("DRY_CREDITS") or env.get("DRY", "1")) == "1"
     return {
         "ns": env.get("CREDIT_NS", "krateo-system"),
-        "dry": (env.get("DRY_CREDITS") or env.get("DRY", "1")) == "1",
+        "dry": dry_credits,
+        "master_dry": (env.get("MASTER_DRY") if env.get("MASTER_DRY") not in (None, "") else ("1" if dry_credits else "0")) == "1",
+        "preview": env.get("MASTER_DRY") == "1" and env.get("ONESHOT") == "1",
+        # DRY_NOTICES (set by the chart): "1" = the 80 / 100 % notices are not sent. It is 1 only when blockOverLimit is left out AND dryRun is
+        # true; an operator who sets blockOverLimit (true or false) has opted in, so with false the notices go out and nobody is blocked.
+        "notices_dry": (env.get("DRY_NOTICES") if env.get("DRY_NOTICES") not in (None, "") else (env.get("MASTER_DRY") or ("1" if dry_credits else "0"))) in ("1", "true"),
         "now": parse_ts(env["CREDIT_NOW"]) if env.get("CREDIT_NOW") else dt.datetime.now(UTC),
         "allowance": {"trial": float(env.get("CREDIT_TRIAL_USD", "7.5")),
                       "standard": float(env.get("CREDIT_STANDARD_MONTHLY_USD", "40"))},
@@ -462,7 +468,7 @@ def strip(entry):
     return {k: v for k, v in entry.items() if not k.startswith("_")}
 
 
-def send_notices(ns, name, ent, now):
+def send_notices(ns, name, ent, now, blocking=True):
     """One Event per mark and window, then the instant in the entry. The entry is written after this by the
     caller: an Event that could not be written leaves no record, so the next pass tries again (the Event has a
     fixed name per window, so a repeat updates the same object)."""
@@ -470,8 +476,10 @@ def send_notices(ns, name, ent, now):
     for mark, announce in notices_due(ent):
         if announce:
             if mark == 100:
-                msg = "ns/%s spent %.4f of %.2f USD (%s plan): the allowance is used up, LLM access is suspended (%s)" % (
-                    name, ent["spentUsd"], ent["allowanceUsd"], ent["plan"], ent.get("reason", "limit"))
+                msg = ("ns/%s spent %.4f of %.2f USD (%s plan): the allowance is used up, LLM access is suspended (%s)" % (
+                    name, ent["spentUsd"], ent["allowanceUsd"], ent["plan"], ent.get("reason", "limit"))) if blocking else (
+                    "ns/%s spent %.4f of %.2f USD (%s plan): the allowance is used up (blocking is off, access continues)" % (
+                    name, ent["spentUsd"], ent["allowanceUsd"], ent["plan"]))
             else:
                 msg = "ns/%s spent %.4f of %.2f USD (%s plan): 80 %% of the allowance is used" % (
                     name, ent["spentUsd"], ent["allowanceUsd"], ent["plan"])
@@ -481,10 +489,38 @@ def send_notices(ns, name, ent, now):
         ent[NOTICE_FIELDS[mark]] = iso(now)
 
 
+BLOCK_REASONS = ("trial_exhausted", "monthly_limit")   # the only reasons this pass ever writes on a suspended entry
+
+
+def unblocked(ent, prior, now):
+    """The entry as written while blocking is OFF: the figures and the notice marks stay, nobody is suspended. `since` moves only
+    when the state really changed (a suspended prior)."""
+    e = dict(ent)
+    e["state"] = "active"
+    e.pop("reason", None)
+    e.pop("suspendedUntil", None)
+    e["since"] = (prior or {}).get("since") if (prior or {}).get("state") == "active" and (prior or {}).get("since") else iso(now)
+    return e
+
+
+def releasable(prior):
+    """A suspension this pass itself set: state suspended with one of the reasons it writes. Anything else stays."""
+    return isinstance(prior, dict) and prior.get("state") == "suspended" and prior.get("reason") in BLOCK_REASONS
+
+
 def reconcile(tmp, cfg=None, spend=None):
     cfg = cfg or config()
     spend = spend or showback_spend
     ns, now, dry = cfg["ns"], cfg["now"], cfg["dry"]
+    # dry = blocking OFF. master_dry = the whole reaper is in practice mode (DRY_RUN; unset follows blocking, as before the switches).
+    # preview = a pass run by hand on top of a reaper (ONESHOT, or DRY_RUN forced on while blocking is on): it changes nothing.
+    # With blocking off a pass still RELEASES the suspensions it set itself, and, unless the whole reaper is in practice mode, sends
+    # the notices and keeps the figures current. With blocking on it is what it always was.
+    master_dry = cfg.get("master_dry", dry)
+    preview = cfg.get("preview", False)
+    release = dry and not preview
+    notify = not preview and not cfg.get("notices_dry", master_dry)
+    write_all = not preview and (not dry or notify)
     try:
         inp = json.load(open(os.path.join(tmp, "credit-in.json")))
     except (OSError, ValueError):
@@ -492,13 +528,14 @@ def reconcile(tmp, cfg=None, spend=None):
         return
     data = read_state(ns)
     if data is None:
+        log("the credit state cannot be read: nothing was changed, nobody was released, blocked or notified")
         return  # cannot read the state: change nothing
     overrides, warns = parse_overrides(inp.get("allowances"))
     for w in warns:
         log("WARN " + w)
     new = dict(data)
     unavailable = []
-    counts = {"metered": 0, "over": {}, "at80": 0, "dry": dry}
+    counts = {"metered": 0, "over": {}, "at80": 0, "dry": dry, "released": 0, "other": 0}
     for row in inp["rows"]:
         name = row["namespace"]
         try:
@@ -512,12 +549,18 @@ def reconcile(tmp, cfg=None, spend=None):
             count_error(e.code)
             log("reaper_spend_read_errors_total{code=\"%s\"} +1" % e.code)
             log("ns/%s: spend unknown (%s) -- state kept: %s" % (name, e, (prior or {}).get("state", "none")))
+            if release and releasable(prior):   # switching blocking off needs no spend figure
+                new[name] = json.dumps(unblocked(prior, prior, now), sort_keys=True)
+                counts["released"] += 1
+                log("ns/%s: RELEASED (blocking is off)" % name)
+                event(ns, "llm-credit-%s-restored-%d" % (name, now.timestamp()), "LLMCreditRestored",
+                      "ns/%s: blocking is switched off, LLM access resumes" % name, False, now)
             continue
         if ent is None:
             if prior:
                 log("ns/%s: plan %s is not metered; dropping its credit state" % (name, row["plan"]))
                 new.pop(name, None)
-                if prior.get("state") == "suspended" and not dry:
+                if prior.get("state") == "suspended" and not preview and (not dry or release):
                     event(ns, "llm-credit-%s-restored-%d" % (name, now.timestamp()), "LLMCreditRestored",
                           "ns/%s moved to unmetered plan %s: LLM access resumes" % (name, row["plan"]), False, now)
             continue
@@ -532,8 +575,24 @@ def reconcile(tmp, cfg=None, spend=None):
             counts["at80"] += 1
         if not dry:
             send_notices(ns, name, ent, now)
-        new[name] = json.dumps(ent, sort_keys=True)
-        if dry:
+            new[name] = json.dumps(ent, sort_keys=True)
+        elif preview:
+            continue
+        else:
+            # blocking is OFF
+            if notify:
+                send_notices(ns, name, ent, now, blocking=False)
+            if releasable(prior):
+                counts["released"] += 1
+                log("ns/%s: RELEASED (blocking is off)" % name)
+                event(ns, "llm-credit-%s-restored-%d" % (name, now.timestamp()), "LLMCreditRestored",
+                      "ns/%s: blocking is switched off, LLM access resumes" % name, False, now)
+                new[name] = json.dumps(unblocked(ent, prior, now), sort_keys=True)
+            elif isinstance(prior, dict) and prior.get("state") == "suspended":
+                counts["other"] += 1   # suspended for a reason this pass did not write: left as it is
+                log("ns/%s: still suspended for another reason (%s): left as it is" % (name, prior.get("reason", "none")))
+            elif write_all:
+                new[name] = json.dumps(unblocked(ent, prior, now), sort_keys=True)
             continue
         if ent["state"] == "suspended" and was != "suspended":
             log("ns/%s: SUSPENDED (%s)" % (name, ent["reason"]))
@@ -551,7 +610,8 @@ def reconcile(tmp, cfg=None, spend=None):
         counts["metered"], over_total,
         ", ".join("%s %d" % kv for kv in sorted(counts["over"].items())) or "none",
         counts["at80"],
-        "blocking is OFF (practice mode): nobody is blocked, nothing is written" if dry
+        ("blocking is OFF: nobody is blocked; %d suspension(s) this pass had set were released, %d still suspended for another reason%s" % (
+            counts["released"], counts["other"], "" if write_all or release else "; nothing is written (preview)")) if dry
         else "blocking is ON: those at or over the allowance are refused with 402"))
     if os.environ.get("ONESHOT") != "1":   # a pass run by hand (kubectl exec) must not overwrite the running loop's gauges
         write_gauges(counts)
@@ -564,7 +624,7 @@ def reconcile(tmp, cfg=None, spend=None):
         if not dry:
             event(ns, "llm-credit-spend-unavailable", "LLMCreditSpendUnavailable",
                   "cannot read LLM spend from showback, state kept: " + "; ".join(unavailable), True, now)
-    if not dry and new != data:
+    if not preview and (not dry or write_all or counts["released"]) and new != data:
         write_state(ns, new)
 
 
