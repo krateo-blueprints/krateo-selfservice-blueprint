@@ -140,7 +140,7 @@ mk bob-clientconfig-stepup "$HUMAN" dev
 refused_patch bob-clientconfig-stepup '{"metadata":{"annotations":{"'$MARK'":"'$now'"}}}' "patches a step-up Secret"
 mkfull alice2 "$HUMAN" dev; refused alice2-clientconfig
 mkfull_noclaim dora2 "$HUMAN" dev; allowed dora2-clientconfig
-mkfull_noclaim dora3 "" dev; refused dora3-clientconfig
+mk dora3-clientconfig "" dev; refused dora3-clientconfig
 mkfull_noclaim rootnc "$HUMAN" admins; refused rootnc-clientconfig
 pass "a session Secret with a claim cannot be deleted by the reaper, one without a claim can (when it is a person's)"
 pass "eleven other changes to the person's session Secret, and the strip of seven Secrets that are not a person's session or hold no claim, are refused by the policy"
