@@ -22,7 +22,7 @@ KC="$SCRATCH/kubeconfig"; CTX="kind-$NAME"
 k() { kubectl --kubeconfig "$KC" --context "$CTX" "$@"; }
 h() { helm --kubeconfig "$KC" --kube-context "$CTX" "$@"; }
 A() { k --as=admin-a --as-group=admins "$@"; }      # approver, submits and validates
-B() { k --as=admin-b --as-group=admins "$@"; }      # second approver
+B() { k --as=admin-b --as-group=admins --as-group=krateo:loa:2 "$@"; }      # second approver, with the level a decision needs (blueprint-rollout rule 41)
 T() { k --as=alice --as-group=tenants "$@"; }       # not an approver, may create ConfigMaps in the sandbox namespace
 E() { k --as=eve --as-group=outsiders "$@"; }       # no grant
 N=0 FAILS=0
