@@ -46,9 +46,9 @@ yq '.componentValues.snowplow.env' "$work/installer-values.yaml" > "$work/sp-env
 
 step "2. the version of snowplow the pinned installer ships"
 ver="$(profile_value childKrateo.installer.version)"
-tok="$(curl -fsS "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
-dg="$(curl -fsS -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$ver" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
-mkdir "$work/inst"; curl -fsSL -H "Authorization: Bearer $tok" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$dg" | tar xz -C "$work/inst"
+tok="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://ghcr.io/token?scope=repository:krateo-platformops/charts/installer:pull" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["token"])')"
+dg="$(curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.manifest.v1+json" "https://ghcr.io/v2/krateo-platformops/charts/installer/manifests/$ver" | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["layers"][0]["digest"])')"
+mkdir "$work/inst"; curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 -H "Authorization: Bearer $tok" "https://ghcr.io/v2/krateo-platformops/charts/installer/blobs/$dg" -o "$work/inst.tgz" && tar xzf "$work/inst.tgz" -C "$work/inst" || { echo "could not download and unpack the installer chart" >&2; exit 1; }
 SPV="$(yq '.components[] | select(.name == "snowplow") | .version' "$work/inst/installer/files/component-pins.min.yaml")"
 echo "installer $ver pins snowplow $SPV"; [ -n "$SPV" ] && [ "$SPV" != null ] && pass "snowplow $SPV" || { fail "no snowplow pin"; exit 1; }
 
