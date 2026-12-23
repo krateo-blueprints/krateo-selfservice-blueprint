@@ -5,5 +5,5 @@ def redact:
   | (if $m == null then $t
      else (($t[:$m.offset] | sub("[\\s:,;-]+$"; "")) + " (rejected value not shown)") end)
   | sub("^ "; "")
-  | sub("(\\{|[A-Za-z0-9+/=]{41,}).*$"; " (rejected value not shown)");
+  | sub("\\{.*$"; " (rejected value not shown)") | gsub("[A-Za-z0-9+/=]{41,}"; "(rejected value not shown)");
 # redact: end
