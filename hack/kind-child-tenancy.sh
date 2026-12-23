@@ -86,6 +86,8 @@ json.dump({"admin": sso["adminGroups"], "allowed": sso["allowedGroups"],
            "offAdmin": off["child-parent-sso"]["adminGroups"], "offAllowed": off["child-parent-sso"]["allowedGroups"],
            "offHasTenantOnboarding": "tenant-onboarding" in (off["installer"].get("componentValues") or {}) or "tenantOnboarding" in off["installer"]["features"]},
           open(w + "/vals.json", "w"))
+yaml.safe_dump(on["child-parent-sso"], open(w + "/on-sso.yaml", "w"))
+yaml.safe_dump(off["child-parent-sso"], open(w + "/off-sso.yaml", "w"))
 PY
 echo "values: $(cat "$work/vals.json")"
 jqv() { python3 -I -c 'import sys,json
@@ -106,19 +108,19 @@ H upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno --v
 K create namespace krateo-system >/dev/null
 mkchart "$root/tenant-onboarding" "$work/onb"; rm -rf "$work/onb/hack"
 mkchart "$root/child-parent-sso" "$work/sso"
-admin_binding() { H template sso "$work/sso" -s templates/admin-binding.yaml --set-json "adminGroups=$1" --set issuer=https://issuer.example/realms/x --set-json "allowedGroups=$(jqv allowed)" 2>"$work/ab.err"; }
+admin_binding() { H template sso "$work/sso" -s templates/admin-binding.yaml -f "$work/$1-sso.yaml" 2>"$work/ab.err"; }  # the real child-parent-sso values of the ON / OFF render
 can() { # can <user> <group> <verb> <resource> [-n ns] / [--all-namespaces]  -> yes|no
   local u=$1 g=$2; shift 2; K auth can-i "$@" --as="$u" --as-group="$g" 2>/dev/null | head -1
 }
 OWNER=owner-one
 step "B1. before: the child as it is today (OFF): admin binding for the member group, no tenant onboarding"
-admin_binding "$(jqv offAdmin)" | K apply -f - >/dev/null || { cat "$work/ab.err"; fail "B1 admin binding"; }
+admin_binding off | K apply -f - >/dev/null || { cat "$work/ab.err"; fail "B1 admin binding"; }
 expect "$(can $OWNER $MEMBER '*' '*')" yes "B1: the owner (group member) may do anything"
 expect "$(can $OWNER $MEMBER get secrets -n kube-system)" yes "B1: the owner reads Secrets (administrator)"
 
 step "B2. switch ON while a probe asks every 0.5 s whether the owner may do anything"
 ( while true; do r=$(K auth can-i '*' '*' --as="$OWNER" --as-group="$MEMBER" 2>/dev/null | head -1); echo "$(date +%s.%N) ${r:-error}"; sleep 0.5; done > "$work/probe.log" ) & probepid=$!
-admin_binding "$(jqv admin)" | K apply -f - >/dev/null || { fail "B2 admin binding (ON)"; }
+admin_binding on | K apply -f - >/dev/null || { fail "B2 admin binding (ON)"; }
 ok=0; for _ in $(seq 1 12); do
   H upgrade --install tenant-onboarding "$work/onb" -n krateo-system --set-json "tenantGroups=$(jqv tenantGroups)" --wait --timeout 5m > "$work/onb.log" 2>&1 && { ok=1; break; }; sleep 10; done
 [ "$ok" = 1 ] && pass "B2: tenant-onboarding installed with tenantGroups $(jqv tenantGroups)" || { fail "tenant-onboarding install"; tail -20 "$work/onb.log"; }
@@ -162,6 +164,17 @@ kill "$probepid" >/dev/null 2>&1; probepid=0
 n=$(wc -l < "$work/probe.log" | tr -d ' '); bad=$(grep -vc ' yes$' "$work/probe.log" | tr -d ' ')
 [ "${n:-0}" -ge 20 ] && expect "$bad" 0 "B2/B3: $n probes during the switch, failures" || fail "the probe ran only $n times"
 
+K apply -f - >/dev/null <<'EOT'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: restactions.templates.krateo.io}
+spec:
+  group: templates.krateo.io
+  scope: Namespaced
+  names: {kind: RESTAction, plural: restactions, singular: restaction}
+  versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]
+EOT
+K wait --for=condition=Established crd/restactions.templates.krateo.io --timeout=60s >/dev/null 2>&1; sleep 3
 step "B4. a tenant (group tenant only) in its own namespace and nowhere else"
 A=alice; B=bob
 for u in $A $B; do
