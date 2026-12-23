@@ -77,4 +77,4 @@ tests:
       childKrateo.coreProvider.cdcPool.observability.requests.memory: 256Mi
       childKrateo.coreProvider.cdcPool.observability.limits.memory: 512Mi
     asserts:
-      - failedTemplate: {errorPattern: "cdcPool.observability.workers is required"}
+      - failedTemplate: {errorPattern: "cdcPool.<pool>.workers is required"}

@@ -124,7 +124,7 @@ tests:
     profile:
       childKrateo.ssoFederation.keystoneImage: "ghcr.io/krateo-blueprints/keystone-oidc:2025.1-ubuntu_jammy"
     asserts:
-      - failedTemplate: {errorPattern: 'childKrateo\.ssoFederation\.keystoneImage .* must carry a digest'}
+      - failedTemplate: {errorPattern: 'childKrateo\.ssoFederation\.keystoneImage must carry a digest'}
   - it: audit records are not passed by default (the release values stay as they were)
     documentSelector: {path: kind, value: Vcluster}
     asserts:
@@ -141,7 +141,7 @@ tests:
     profile:
       childKrateo.ssoFederation.openstack.auditNotifications: true
     asserts:
-      - failedTemplate: {errorPattern: 'ssoFederation\.openstack\.auditNotifications is set but childKrateo\.ssoFederation\.chart\.version 0\.3\.0 is below 0\.4\.0'}
+      - failedTemplate: {errorPattern: 'ssoFederation\.openstack\.auditNotifications is set but childKrateo\.ssoFederation\.chart\.version is below 0\.4\.0'}
   - it: the external mode refuses the portal feature being off, naming the key (init-helm would retry the release forever)
     template: templates/vcluster.yaml
     set:
