@@ -258,6 +258,11 @@ def main(argv):
     if argv[:1] == ["--self-test"]:
         return self_test()
     dirs = argv or CHARTS
+    if not argv:
+        # a chart this check does not read yet is named, so that nobody believes everything is covered
+        here = [d for d in sorted(os.listdir(".")) if os.path.isdir(os.path.join(d, "templates")) and d not in CHARTS]
+        if here:
+            print("not covered yet: " + ", ".join(here))
     problems = check_dirs(dirs)
     for p in problems:
         print(p)
