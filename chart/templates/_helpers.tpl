@@ -906,7 +906,7 @@ COLLECTION reads, for the reason given at selfservice-krateo.etcd.
 {{-   if $asked -}}{{- $reason = "the volume claim of the control store exists without its StatefulSet (deleted for a repair?); the class it was created with cannot be read from the claim, so none is applied" -}}{{- end -}}
 {{- else if $asked -}}
 {{-   if not (regexMatch "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$" $asked) -}}
-{{-     fail (printf "childKrateo.storageClass %q is not a valid StorageClass name (lower-case letters, digits, '-' and '.', at most 253 characters)" $asked) -}}
+{{-     fail "childKrateo.storageClass is not a valid StorageClass name (lower-case letters, digits, '-' and '.', at most 253 characters)" -}}
 {{-   end -}}
 {{-   if $answered -}}
 {{-     $found := false -}}
@@ -914,7 +914,7 @@ COLLECTION reads, for the reason given at selfservice-krateo.etcd.
 {{-       if eq .metadata.name $asked -}}{{- $found = true -}}{{- end -}}
 {{-     end -}}
 {{-     if not $found -}}
-{{-       fail (printf "childKrateo.storageClass is %q, but the cluster has no StorageClass of that name. A new platform's volumes would not be created (or would take another class unnoticed). Name an existing class, or remove the key to use the cluster's default." $asked) -}}
+{{-       fail "childKrateo.storageClass names a StorageClass that the cluster does not have. A new platform's volumes would not be created (or would take another class unnoticed). Name an existing class, or remove the key to use the cluster's default." -}}
 {{-     end -}}
 {{-   end -}}
 {{-   if $answered -}}
@@ -929,12 +929,12 @@ COLLECTION reads, for the reason given at selfservice-krateo.etcd.
 {{-       end -}}
 {{-     end -}}
 {{-     if $left -}}
-{{-       fail (printf "childKrateo.storageClass is %q, but volume claims of an earlier platform of this name are still in namespace %s on another class: %s. A new platform would take them over, old data included. Back them up or remove them first, then render again." $asked $.Release.Namespace (join ", " (sortAlpha $left))) -}}
+{{-       fail "childKrateo.storageClass is set, but volume claims of an earlier platform of this name are still in the release namespace on another class (list them with kubectl get pvc -n <namespace> -l vcluster.loft.sh/managed-by=<platform name>). A new platform would take them over, old data included. Back them up or remove them first, then render again." -}}
 {{-     end -}}
 {{-   end -}}
 {{-   $floor := "0.3.982-0" -}}
 {{-   if semverCompare (printf "<%s" $floor) $ck.installer.version -}}
-{{-     fail (printf "childKrateo.storageClass needs childKrateo.installer.version >= %s (the first child installer whose schema accepts the storage class of every volume it creates). It is %s. Raise the installer, or remove the key." $floor $ck.installer.version) -}}
+{{-     fail (printf "childKrateo.storageClass needs childKrateo.installer.version >= %s (the first child installer whose schema accepts the storage class of every volume it creates). Raise the installer, or remove the key." $floor) -}}
 {{-   end -}}
 {{-   $applied = $asked -}}
 {{/*   One volume is not covered: the agents' own database (the bundled PostgreSQL of the agent runtime) has no class key in the child installer's schema. With agents on it takes the cluster's default class, and the status says so (no silent gap). */}}

@@ -1,3 +1,11 @@
+---
+type: Decision
+title: The storage class of a child platform
+description: How the platform key childKrateo.storageClass names the StorageClass of a new customer platform's volumes, which volumes take it, why a platform that exists keeps its class, what refuses a render, and what the status annotation says.
+tags: [storage, storageclass, child, platform-key, vcluster]
+timestamp: 2026-12-23T00:00:00Z
+---
+
 # The storage class of a child platform
 
 Every volume of a customer platform takes the cluster's **default** StorageClass unless one is named. A cloud provider can
@@ -44,9 +52,9 @@ refused by the API and the upgrade would fail. So what the namespace holds decid
 
 ## Refusals (new platforms only)
 
-- A class the cluster does not have: a claim that names it stays Pending without a word (measured with vcluster 0.37.9: a claim made inside the child keeps the name it was given, and nothing binds it). The render names the class and says the cluster has none of that name.
+- A class the cluster does not have: a claim that names it stays Pending without a word (measured with vcluster 0.37.9: a claim made inside the child keeps the name it was given, and nothing binds it). The render says the cluster has no class of that name.
 - A `childKrateo.installer.version` older than the first that accepts the class keys of every volume it creates.
-- Volume claims of this platform's components (vcluster's managed-by label) that are still in the namespace on another class, from an earlier platform of the same name: a new platform would take them over, old data included. The sentence names them and says to back them up or remove them first. Claims on the asked class, and claims without the label, do not stop it.
+- Volume claims of this platform's components (vcluster's managed-by label) that are still in the namespace on another class, from an earlier platform of the same name: a new platform would take them over, old data included. The sentence says how to list them and to back them up or remove them first. Claims on the asked class, and claims without the label, do not stop it.
 - A name that is not a StorageClass name (a render with no cluster can check only this).
 
 ## The status
