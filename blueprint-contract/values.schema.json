@@ -38,6 +38,12 @@
           "default": "krateo.io/blueprint-descriptor",
           "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$",
           "maxLength": 253
+        },
+        "queueAnnotationRequired": {
+          "type": "boolean",
+          "title": "Queue annotation required",
+          "description": "When true, a descriptor that sets ticketing.routing.queue but has no krateo.io/ticketing-queue annotation is refused (the new contract version). When false, only an annotation that differs from the field, or is set without a field or outside the format, is refused.",
+          "default": false
         }
       }
     },

@@ -62,12 +62,13 @@ tests:
           path: spec.matchConditions[0].expression
           pattern: "'example.com/descriptor' in object.metadata.labels"
 
-  - it: has the same eight rules as the descriptor policy, each with its id
+  - it: has the same nine rules as the descriptor policy, each with its id
     asserts:
-      - lengthEqual: {path: spec.validations, count: 8}
+      - lengthEqual: {path: spec.validations, count: 9}
       - matchRegex: {path: "spec.validations[0].message", pattern: "^blueprint-contract\\[parse\\]: "}
       - matchRegex: {path: "spec.validations[5].message", pattern: "^blueprint-contract\\[ticketing-queue\\]: "}
       - matchRegex: {path: "spec.validations[7].message", pattern: "^blueprint-contract\\[health-https\\]: "}
+      - matchRegex: {path: "spec.validations[8].messageExpression", pattern: "blueprint-contract\\[ticketing-queue-annotation\\]: "}
 
   - it: reads nothing from the cluster and scans nothing in the background
     asserts:

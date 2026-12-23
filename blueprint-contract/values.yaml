@@ -9,6 +9,10 @@ descriptor:
     - Audit
   # The label that marks a ConfigMap as a blueprint descriptor. A ConfigMap without it is never evaluated.
   label: krateo.io/blueprint-descriptor
+  # The annotation krateo.io/ticketing-queue of a descriptor must equal ticketing.routing.queue, and is refused when set
+  # without a queue or outside a-z 0-9 _ - (1 to 63). With true, a descriptor that sets a queue but has no annotation is
+  # refused too (the new contract version). A platform setting: no blueprint sets it.
+  queueAnnotationRequired: false
 
 # The blueprint record the registration policy binds a blueprint to: ConfigMap <prefix><blueprint name> in <namespace>, with
 # chart.url and chart.version (the blueprint rollout chart's recordPrefix and recordNamespace; keep

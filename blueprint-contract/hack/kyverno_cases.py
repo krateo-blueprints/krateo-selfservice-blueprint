@@ -97,6 +97,8 @@ def descriptor_cm(dc, name, ns):
     out = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": ns}}
     if dc.get("label") is not False:
         out["metadata"]["labels"] = {DESC_LABEL: dc.get("label", "true")}
+    if dc.get("annotations") is not None:
+        out["metadata"]["annotations"] = dc["annotations"]
     if not dc.get("noKey"):
         out["data"] = {KEY: raw}
     return out

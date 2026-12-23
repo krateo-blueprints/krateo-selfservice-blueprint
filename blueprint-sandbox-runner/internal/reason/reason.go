@@ -39,7 +39,7 @@ const (
 
 // ContractRuleIDs are the ids the blueprint-contract chart gives its descriptor rules, in rule order.
 var ContractRuleIDs = []string{
-	"parse", "version-v2", "sections-missing", "rolemapping", "capabilities", "ticketing-queue", "usage-metrics", "health-https",
+	"parse", "version-v2", "sections-missing", "rolemapping", "capabilities", "ticketing-queue", "usage-metrics", "health-https", "ticketing-queue-annotation",
 }
 
 // The <why> of preflight:sandbox-values:<why>.

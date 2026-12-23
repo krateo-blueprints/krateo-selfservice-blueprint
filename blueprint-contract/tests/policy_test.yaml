@@ -48,7 +48,7 @@ tests:
 
   - it: has one validation per rule
     asserts:
-      - lengthEqual: {path: spec.validations, count: 8}
+      - lengthEqual: {path: spec.validations, count: 9}
 
   - it: is scoped at the webhook to labelled ConfigMaps, leaving the namespaces that carry the contract stamp to the sandbox policy
     asserts:
@@ -114,6 +114,7 @@ tests:
       - matchRegex: {path: "spec.validations[5].message", pattern: "^blueprint-contract\\[ticketing-queue\\]: "}
       - matchRegex: {path: "spec.validations[6].message", pattern: "^blueprint-contract\\[usage-metrics\\]: "}
       - matchRegex: {path: "spec.validations[7].message", pattern: "^blueprint-contract\\[health-https\\]: "}
+      - matchRegex: {path: "spec.validations[8].messageExpression", pattern: "blueprint-contract\\[ticketing-queue-annotation\\]: "}
 
   - it: a custom descriptor label is the webhook's object selector
     set:
@@ -124,3 +125,14 @@ tests:
           value:
             matchLabels:
               example.com/descriptor: "true"
+
+  - it: the queue annotation is not required by default
+    asserts:
+      - matchRegex: {path: "spec.validations[8].expression", pattern: "\\(true \\|\\| variables.queueValue"}
+
+  - it: descriptor.queueAnnotationRequired makes a missing annotation a refusal
+    set:
+      descriptor:
+        queueAnnotationRequired: true
+    asserts:
+      - matchRegex: {path: "spec.validations[8].expression", pattern: "\\(false \\|\\| variables.queueValue"}

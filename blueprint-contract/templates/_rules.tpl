@@ -7,7 +7,7 @@ none) before the variables.
 Every message names its rule by a stable id in square brackets, `blueprint-contract[<id>]: ...`. The sandbox runner
 reads the id out of a Kyverno denial and reports it as the reason install:contract:<id>, so an id is never reused or
 renamed; a new rule gets a new id. The ids, in order: parse, version-v2, sections-missing, rolemapping, capabilities,
-ticketing-queue, usage-metrics, health-https (docs/blueprint-contract.md, "Rule ids"). The runner's table of known ids is
+ticketing-queue, usage-metrics, health-https, ticketing-queue-annotation (docs/blueprint-contract.md, "Rule ids"). The runner's table of known ids is
 tested against this file.
 */}}
 {{- define "blueprint-contract.variables" }}
@@ -49,6 +49,16 @@ tested against this file.
     - name: ticketing
       expression: >-
         'ticketing' in variables.c && type(variables.c.ticketing) == map ? variables.c.ticketing : {}
+    - name: queueValue
+      expression: >-
+        variables.ticketing.?routing.orValue({}).?queue.orValue('') != '' && type(variables.ticketing.?routing.orValue({}).?queue.orValue('')) == string ?
+        string(variables.ticketing.routing.queue) : ''
+    - name: hasQueueAnnotation
+      expression: >-
+        has(object.metadata.annotations) && 'krateo.io/ticketing-queue' in object.metadata.annotations
+    - name: queueAnnotation
+      expression: >-
+        variables.hasQueueAnnotation ? object.metadata.annotations['krateo.io/ticketing-queue'] : ''
 {{- end }}
 {{- define "blueprint-contract.validations" }}
     - expression: variables.raw.trim() != '' && variables.isMap && variables.doc.size() > 0
@@ -83,4 +93,13 @@ tested against this file.
         !variables.one || !(variables.health.?source.orValue({}).?type.orValue('') == 'endpoint') ||
         variables.health.source.?endpoint.orValue('').startsWith('https://')
       message: "blueprint-contract[health-https]: a health source of type endpoint needs an https:// endpoint."
+    - expression: >-
+        !variables.one || (variables.hasQueueAnnotation ?
+        (variables.queueValue != '' && variables.queueAnnotation == variables.queueValue && variables.queueAnnotation.matches('^[a-z0-9_-]{1,63}$')) :
+        ({{ not .Values.descriptor.queueAnnotationRequired }} || variables.queueValue == ''))
+      messageExpression: >-
+        !variables.hasQueueAnnotation ? 'blueprint-contract[ticketing-queue-annotation]: ticketing.routing.queue is set but the annotation krateo.io/ticketing-queue is missing.' :
+        variables.queueValue == '' ? 'blueprint-contract[ticketing-queue-annotation]: the annotation krateo.io/ticketing-queue is set but ticketing.routing.queue is not.' :
+        variables.queueAnnotation != variables.queueValue ? 'blueprint-contract[ticketing-queue-annotation]: the annotation krateo.io/ticketing-queue must equal ticketing.routing.queue.' :
+        'blueprint-contract[ticketing-queue-annotation]: the annotation krateo.io/ticketing-queue must be 1 to 63 characters of a-z, 0-9, _ or -.'
 {{- end }}

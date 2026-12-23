@@ -1,0 +1,2 @@
+### Added
+- **Descriptor rule `ticketing-queue-annotation`.** The annotation `krateo.io/ticketing-queue` of a blueprint descriptor must equal `ticketing.routing.queue`; it is refused when it differs, when it is set without a queue, and outside `a-z`, `0-9`, `_`, `-` (1 to 63 characters). The new policy value `descriptor.queueAnnotationRequired` (default `false`) also refuses a descriptor that sets a queue and has no annotation. The rule is in both the descriptor and the sandbox policy, and its id is in the sandbox runner's list.

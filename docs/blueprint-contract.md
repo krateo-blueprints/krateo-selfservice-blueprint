@@ -111,6 +111,7 @@ missing there fails a test.
 | `ticketing-queue` | queue | `blueprint-contract[ticketing-queue]: ticketing.routing.queue is required, so that no ticket lands unrouted.` |
 | `usage-metrics` | usage | `blueprint-contract[usage-metrics]: usage.metrics needs at least one metric; each has a unique lowercase name (words joined by . or _), a unit, and a kind of gauge, counter or capacity.` |
 | `health-https` | health | `blueprint-contract[health-https]: a health source of type endpoint needs an https:// endpoint.` |
+| `ticketing-queue-annotation` | queue annotation | `blueprint-contract[ticketing-queue-annotation]: ...` One of four messages: the annotation `krateo.io/ticketing-queue` must equal `ticketing.routing.queue`; is set but the field is not; must be 1 to 63 characters of a-z, 0-9, _ or -; or (only with `descriptor.queueAnnotationRequired: true`) the field is set but the annotation is missing. |
 
 A descriptor that breaks several rules is refused with all their messages; the runner reports the first id in the
 message. Malformed YAML is an evaluation error with no id: in the sandbox it becomes `install:contract:unknown`: the contract was refused for a reason the platform could not classify. A platform operator can read the reason in the test run's log.

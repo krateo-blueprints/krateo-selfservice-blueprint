@@ -100,7 +100,11 @@
   "pod-identity-group-other": "blueprint-contract[pod-identity]: the pod template of web must carry krateo.io/composition-kind equal to Web and krateo.io/composition-group equal to composition.krateo.io, now kind Web and group other.example.io. Set them in the chart to the values of global.compositionKind and global.compositionGroup, defaulting to empty, never required.",
   "resource-requests-main": "blueprint-contract[resource-requests]: web has containers without resources.requests.cpu and resources.requests.memory: main. Set both on every container.",
   "resource-requests-two": "blueprint-contract[resource-requests]: web has containers without resources.requests.cpu and resources.requests.memory: main, sidecar. Set both on every container.",
-  "url-credentials": "blueprint-contract: the record's chart URL is not the chart this CompositionDefinition installs (hosts: ghcr.io and ghcr.io)."
+  "url-credentials": "blueprint-contract: the record's chart URL is not the chart this CompositionDefinition installs (hosts: ghcr.io and ghcr.io).",
+  "qa-missing": "blueprint-contract[ticketing-queue-annotation]: ticketing.routing.queue is set but the annotation krateo.io/ticketing-queue is missing.",
+  "qa-nofield": "blueprint-contract[ticketing-queue-annotation]: the annotation krateo.io/ticketing-queue is set but ticketing.routing.queue is not.",
+  "qa-differs": "blueprint-contract[ticketing-queue-annotation]: the annotation krateo.io/ticketing-queue must equal ticketing.routing.queue.",
+  "qa-format": "blueprint-contract[ticketing-queue-annotation]: the annotation krateo.io/ticketing-queue must be 1 to 63 characters of a-z, 0-9, _ or -."
  },
  "cases": [
   {
@@ -943,6 +947,55 @@
      "image": "nginx"
     }
    ]
+  },
+  {
+   "name": "annotation equal to the queue",
+   "result": "pass",
+   "annotations": {
+    "krateo.io/ticketing-queue": "demo-support"
+   }
+  },
+  {
+   "name": "queue without annotation (the new version is off)",
+   "result": "pass"
+  },
+  {
+   "name": "annotation different from the queue",
+   "result": "fail",
+   "msg": "qa-differs",
+   "annotations": {
+    "krateo.io/ticketing-queue": "other"
+   }
+  },
+  {
+   "name": "annotation with no queue (routing removed)",
+   "result": "fail",
+   "msg": "qa-nofield",
+   "annotations": {
+    "krateo.io/ticketing-queue": "demo-support"
+   },
+   "del": [
+    "ticketing.routing"
+   ]
+  },
+  {
+   "name": "annotation empty with a queue",
+   "result": "fail",
+   "msg": "qa-differs",
+   "annotations": {
+    "krateo.io/ticketing-queue": ""
+   }
+  },
+  {
+   "name": "annotation and queue outside the format (uppercase)",
+   "result": "fail",
+   "msg": "qa-format",
+   "annotations": {
+    "krateo.io/ticketing-queue": "Demo-Support"
+   },
+   "set": {
+    "ticketing.routing.queue": "Demo-Support"
+   }
   }
  ]
 }
