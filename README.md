@@ -147,3 +147,10 @@ workflow, which stamps the `CHART_VERSION` placeholders from the tag, pushes eve
 `oci://ghcr.io/krateo-blueprints/charts/<name>:X.Y.Z`, and publishes `selfservice-krateo`,
 `selfservice-status`, `child-parent-sso` and `child-platform-status` to the Marketplace index with the same bytes. Full
 procedure: [docs/release.md](docs/release.md).
+
+## Several tenants inside one customer platform (platform key `child-tenancy-tenants`)
+
+Off by default. For a platform listed in `child-tenancy-tenants` (`<owner>.<instance>`), the customer's own platform holds two Keycloak groups:
+`child:<owner>.<instance>:member` and `child:<owner>.<instance>:tenant`. **Every member of `member` is an administrator of the customer's whole
+platform (cluster-admin in the child); ordinary people belong in `tenant`.** Everyone in `tenant` signs in, gets a namespace `tenant-<username>`
+of their own with a role, a limit range and a quota, and has no right outside it. See `docs/configuration.md` and `hack/kind-child-tenancy.sh`.
