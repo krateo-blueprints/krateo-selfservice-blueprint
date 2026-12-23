@@ -80,12 +80,12 @@ tests:
       childKrateo.ssoFederation.chart.version: "0.1.26"
       childKrateo.ssoFederation.openstack.caBundleRef: {name: corp-ca, key: ca.crt}
     asserts:
-      - failedTemplate: {errorPattern: 'chart\.version 0\.1\.26 is below 0\.1\.27'}
+      - failedTemplate: {errorPattern: 'chart\.version is below 0\.1\.27'}
   - it: a federation chart below 0.2.0 is refused even when it is not set, because it would ignore osInterface
     profile:
       childKrateo.ssoFederation.chart.version: "0.1.26"
     asserts:
-      - failedTemplate: {errorPattern: 'chart\.version 0\.1\.26 is below 0\.2\.0.*ignore osInterface'}
+      - failedTemplate: {errorPattern: 'chart\.version is below 0\.2\.0.*ignore osInterface'}
   - it: with federation off, a set caBundleRef on an old chart does not fail
     set:
       childKrateo.ssoFederation.enabled: false

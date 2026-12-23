@@ -21,6 +21,9 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-   $_ := set $seen $j.name true -}}
 {{-   range $side := list "source" "destination" -}}
 {{-     $e := index $j $side -}}
+{{-     if include "backup-copy.hasUserinfo" ($e.endpoint | default "") -}}
+{{-       fail (printf "jobs[%s].%s.endpoint must not contain a user or password, use the Secret reference (credentialsSecretRef)" $j.name $side) -}}
+{{-     end -}}
 {{-     $d := include "backup-copy.externalSecret" $e -}}
 {{-     if $d -}}
 {{-       $def := fromJson $d -}}
@@ -50,7 +53,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-         fail (printf "jobs[%s].%s.egress: publicInternet is true and %s is also set: publicInternet is the one rule 0.0.0.0/0 minus the private ranges, so it takes no other peer. Remove %s, or set publicInternet to false" $j.name $side (join " and " $set) (join " and " $set)) -}}
 {{-       end -}}
 {{-       if not (hasPrefix "https://" $e.endpoint) -}}
-{{-         fail (printf "jobs[%s].%s.endpoint %q is not https: with egress.publicInternet the pod reaches the endpoint over the internet, and the credentials would cross it in clear. Use an https endpoint" $j.name $side $e.endpoint) -}}
+{{-         fail (printf "jobs[%s].%s.endpoint is not https: with egress.publicInternet the pod reaches the endpoint over the internet, and the credentials would cross it in clear. Use an https endpoint" $j.name $side) -}}
 {{-       end -}}
 {{-       range $i, $c := $eg.exceptExtra | default list -}}
 {{-         with include "backup-copy.cidrProblem" $c -}}{{- fail (printf "jobs[%s].%s.egress.exceptExtra[%d] %s" $j.name $side $i .) -}}{{- end -}}
@@ -60,7 +63,7 @@ Every refusal of the chart, in one place, so each reads the same: it names the v
 {{-       fail (printf "jobs[%s].%s.egress.exceptExtra is set without publicInternet: it adds exceptions to the publicInternet rule and has no meaning alone. Set publicInternet: true or remove exceptExtra" $j.name $side) -}}
 {{-     end -}}
 {{-     if not (include "backup-copy.peers" $e | fromYamlArray) -}}
-{{-       fail (printf "jobs[%s].%s.egress needs cidrs or to: the NetworkPolicy lets the pod reach the endpoint %s and nothing else, so it must be told where that is" $j.name $side $e.endpoint) -}}
+{{-       fail (printf "jobs[%s].%s.egress needs cidrs or to: the NetworkPolicy lets the pod reach the endpoint host %s and nothing else, so it must be told where that is" $j.name $side (include "backup-copy.hostOf" $e.endpoint)) -}}
 {{-     end -}}
 {{-   end -}}
 {{-   if $j.source.conditionalWrite -}}

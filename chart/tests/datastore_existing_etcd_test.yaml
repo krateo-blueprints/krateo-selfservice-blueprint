@@ -28,7 +28,7 @@ tests:
   - it: a CR that names sqlite for a child on etcd is refused
     set: {datastore: sqlite}
     asserts:
-      - failedTemplate: {errorPattern: 'datastore is "sqlite" but this child runs on etcd'}
+      - failedTemplate: {errorPattern: 'datastore must be etcd: this child runs on etcd'}
   - it: a CR that names etcd renders
     set: {datastore: etcd}
     documentSelector: {path: kind, value: Vcluster}

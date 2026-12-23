@@ -146,6 +146,11 @@ jobs:
       - name: The cause shown for a customer's platform names the field and the reason, not the rejected value (hack/check-cause-redact.sh)
         run: bash hack/check-cause-redact.sh
 
+      - name: Error messages are fixed text (hack/check-error-message-text.py)
+        run: |
+          python3 -I hack/check-error-message-text.py --self-test
+          python3 -I hack/check-error-message-text.py
+
   # A credential must never sit in a CR spec, a values file or a ConfigMap: every published chart is rendered and every object that is not a
   # Secret is scanned for credential-shaped values, including inside the YAML text a Vcluster CR carries (hack/check-rendered-credentials.sh).
   # The planted control proves the scanner finds a literal in a ConfigMap, a CR spec, an init manifest and an installer values string.

@@ -34,4 +34,4 @@ tests:
   - it: missing scopeName
     asserts:
       - failedTemplate:
-          errorPattern: "scopeName .* must match"
+          errorPattern: "scopeName must match"
