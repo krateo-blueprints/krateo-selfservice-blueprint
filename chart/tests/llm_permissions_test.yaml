@@ -24,6 +24,8 @@ kubernetesProvider:
     - {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: unrelated, namespace: elsewhere}}
     - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-acme, uid: uid-acme-0001, labels: {krateo.io/tenant-user: alice}}}
     - {apiVersion: v1, kind: Namespace, metadata: {name: tenant-other, uid: uid-other-0002}}
+    - {apiVersion: v1, kind: Secret, metadata: {name: acme-llm-client, namespace: tenant-acme}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
+    - {apiVersion: v1, kind: Secret, metadata: {name: ghost-llm-client, namespace: tenant-ghost}, data: {apiKey: c3RhYmxlLXRlc3Qta2V5}}
 tests:
   - it: listed for models and speech - the key's metadata
     kubernetesProvider:
@@ -202,11 +204,11 @@ tests:
         - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: acme-llm-client-key}
     asserts:
-      - matchRegex: {path: stringData.acme, pattern: '"keyHash":"sha256:69c92b8a1f26c7ac5e4763bd7d3026b148495713e85a12fd9187dcaae026e568"'}
+      - matchRegex: {path: stringData.acme, pattern: '"keyHash":"sha256:738f0bf860a5a8d889b750f98cf0ab59a64788a674e55ad25e5c8c5be7524dcf"'}
   - it: the customer's host Secret keeps the same raw key
     kubernetesProvider:
       objects:
         - {apiVersion: v1, kind: ConfigMap, metadata: {name: selfservice-platform, namespace: krateo-system}, data: {ingress-domain: cmp.example.test, os-interface: internal, underlay-mtu: "1460", cluster-issuer: issuer, llm-gateway-url: "https://llm.test/v1", llm-permissions-namespace: llm-permissions, llm-external-models-tenants: acme.acme}}
     documentSelector: {path: metadata.name, value: acme-llm-client}
     asserts:
-      - equal: {path: stringData.apiKey, value: not-a-key}
+      - equal: {path: stringData.apiKey, value: stable-test-key}
