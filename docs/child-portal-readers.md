@@ -15,7 +15,7 @@ readers are a second group with no write right.
 
 The platform decides, not the tenant: the platform key `parent-sso-readers` in `krateo-system/selfservice-platform`
 (see [configuration.md](configuration.md)), `<owner>.<instance>=<username>:<keycloak-user-id>`, comma-separated (the id is a UUID and required). There is no composition value, so a tenant
-cannot give itself a reader. Needs parent SSO (`parent-sso-enabled`) and a portal of 1.8.314 or later (to be confirmed): an older portal would say "not found here" where a reader's page cannot check something, instead of "can not be checked with your access".
+cannot give itself a reader. Needs parent SSO (`parent-sso-enabled`) and portal 1.8.314 or later with frontend 1.8.235 or later: an older portal would say "not found here" where a reader's page cannot check something, instead of "can not be checked with your access".
 
 ## What is rendered, for a tenant that has an entry
 
@@ -59,6 +59,7 @@ reader and as an admin, widget by widget, and the RESTActions behind them were c
 - **The same widgets, the same data as an admin:** marketplace, blueprints (the catalog), incidents, alerts and the detail pages of those. The only widgets the reader is refused
   are the write actions (delete, edit, pause, restart, scale, create, the layout save), which render disabled or absent.
 - **Less data than an admin, by design:** the blueprint detail page loses its controller replica count, and everything built from the compositions themselves is empty, as they are not readable: the dashboard tiles that summarise compositions and the "create from blueprint" lists (they need the right to create). Readers don't see events, because their text can contain values from a configuration; the notification bell stays empty. Kinds whose messages can contain configuration values are left out of the role, and so is everything no page of the list reads as the caller (namespaces, resourcequotas, customresourcedefinitions); the role is the seven ConfigMaps by name, compositiondefinitions, alerts and incidents. If somebody should audit a customer's platform, that becomes a kind of its own later (id `auditor`), with its own right to the audit records.
+- **Known limit:** in portal 1.8.314 the incident page still says "not applied yet" to a reader, where it should say "not visible".
 - **Refused (403 at the page):** settings, reviews, builders, agents, clusters, resources, search, blueprint onboarding, the
   service desk. They are not in the sidebar either.
 - **Access reviews** (SubjectAccessReview as the reader, 720 checks: ten writing verbs, `*`, `impersonate`, `bind`, `escalate`, `approve`
@@ -121,23 +122,23 @@ A tenant with readers listed keeps its child's agents off until the agent gatewa
 
 ## Rollout order (what goes first, what restarts)
 
-`<AUTHN_INSTALLER_TAG>` is the first installer tag that contains authn AND authn-crds 0.83.0 together and the core-provider version named with it (the number follows); the provider floor is keycloak-config-kog **0.29.0** (it serves `expectedUserId` on `KeycloakUserGroupMembership`; 0.28.0, the one on the platform today, does not) and `<IDENTITY_LIFECYCLE_VERSION>` is the first identity-lifecycle release with `GroupMembership.spec.expectedUserId` (on its main since 70133ee, no tag yet at the time of writing). The installer tag is filled into the chart's `selfservice-krateo.minInstallerAuthn` once it exists (the chart refuses a reader for a child installer below it); the
+`0.3.985` is the first installer tag that contains authn AND authn-crds 0.83.0 together and the core-provider version named with it (the number follows); the provider floor is keycloak-config-kog **0.29.0** (it serves `expectedUserId` on `KeycloakUserGroupMembership`; 0.28.0, the one on the platform today, does not) and `<IDENTITY_LIFECYCLE_VERSION>` is the first identity-lifecycle release with `GroupMembership.spec.expectedUserId` (on its main since 70133ee, no tag yet at the time of writing). The installer tag is filled into the chart's `selfservice-krateo.minInstallerAuthn` once it exists (the chart refuses a reader for a child installer below it); the
 provider versions are checked on the cluster, not by number: the render refuses when the installed GroupMembership CRD has no `spec.expectedUserId`.
 
 Platform side, once, in this order (each step is a roll of its own and is checked before the next):
 
-1. **The child installer.** Raise `childKrateo.installer.version` in the ChildPlatformProfile to `<AUTHN_INSTALLER_TAG>` (the platform's own installer needs nothing: the platform's
+1. **The child installer.** Raise `childKrateo.installer.version` in the ChildPlatformProfile to `0.3.985` (the platform's own installer needs nothing: the platform's
    portal never sets `onlyAllowedGroups`). This alone changes no tenant: the version is only read at the next render of a tenant.
 2. **The provider and identity-lifecycle**: keycloak-config-kog >= 0.29.0 FIRST, on the cluster before identity-lifecycle (an identity-lifecycle that sets the field against an older provider leaves its memberships waiting), then identity-lifecycle `<IDENTITY_LIFECYCLE_VERSION>` (their CRDs first: an older CRD drops `expectedUserId` without a word; read
    `kubectl get crd groupmemberships.identity.krateo.io -o json | jq '.spec.versions[].schema.openAPIV3Schema.properties.spec.properties | has("expectedUserId")'` back before going on).
 3. **selfservice 0.2.171** (this change). Rolling it makes every tenant with parent SSO re-render: its `parent-sso` release gets `onlyAllowedGroups: true`, and the tenant's
    control plane restarts once for about a minute (the same restart as any selfservice upgrade of a tenant). A tenant whose child installer is still older than
-   `<AUTHN_INSTALLER_TAG>` is NOT changed: its render is refused and the SelfserviceKrateo says why. Do one tenant first and watch it come back.
+   `0.3.985` is NOT changed: its render is refused and the SelfserviceKrateo says why. Do one tenant first and watch it come back.
 4. **A tenant's readers, one tenant at a time** (acme first): the account exists in the realm; its id is read as described above; the entry
    `<owner>.<instance>=<username>:<id>` is added to `parent-sso-readers` in `krateo-system/selfservice-platform`; the tenant's control plane restarts once more. The tenant must not have
    agents on (see above).
 5. **Check as the account**, in the tenant's own portal: it signs in; `whoami` names the reader group and not `admins`; the pages of the reader list load; a page that is not on
    the list answers 403.
 
-In the tenant (acme): nothing to do on its side. Its Installer values change in step 3 (the child's authn is the pin of `<AUTHN_INSTALLER_TAG>`: it restarts once, which signs
+In the tenant (acme): nothing to do on its side. Its Installer values change in step 3 (the child's authn is the pin of `0.3.985`: it restarts once, which signs
 everybody out) and in step 4 (the reader group is admitted).

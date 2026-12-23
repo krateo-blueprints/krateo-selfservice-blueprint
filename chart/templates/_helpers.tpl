@@ -1244,11 +1244,10 @@ The first child installer tag that contains authn and authn-crds 0.83.0 (or late
 version named with it. ONE constant for every check that needs it (the critical actions need the delegated mark, the portal's readers
 need the group path and the core-provider version): a check reads it with
   {{- $minAuthn := include "selfservice-krateo.minInstallerAuthn" $ -}}
-and refuses a child installer below it. EMPTY UNTIL THAT TAG EXISTS: an empty value refuses nothing, and the tests that name it
-(chart/tests/child_gated_actions_test.yaml, "refuses a child installer older than the authn floor") are red while it is empty.
+and refuses a child installer below it. The value is the first tag whose pins carry authn and authn-crds 0.83.0 together; an empty value would refuse nothing.
 */}}
 {{- define "selfservice-krateo.minInstallerAuthn" -}}
-{{- "" -}}
+{{- "0.3.985" -}}
 {{- end -}}
 
 

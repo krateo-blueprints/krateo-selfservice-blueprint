@@ -46,8 +46,8 @@ kubernetesProvider:
         parent-sso-hook-secret: identity-lifecycle-idp
         parent-sso-hook-secret-key: clientSecret
 tests:
-  - it: a reader listed for a tenant whose child installer is 0.3.900 - refused (RED while selfservice-krateo.minInstallerAuthn is empty)
+  - it: a reader listed for a tenant whose child installer is 0.3.900 - refused
     template: templates/vcluster.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'parent-sso-readers lists a reader for this tenant, which needs childKrateo\.installer\.version >= .*pins authn and authn-crds 0\.83\.0.*It is 0\.3\.900'
+          errorPattern: 'parent-sso-readers lists a reader for this tenant, which needs childKrateo\.installer\.version >= 0\.3\.985 .*It is 0\.3\.900'
