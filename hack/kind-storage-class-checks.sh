@@ -19,7 +19,7 @@ VC=0.37.9
 ocirepo=oci://ghcr.io/krateo-platformops/charts
 cluster="sclass-$$"; work="$(mktemp -d)"; kc="$work/kubeconfig"
 cns=krateo-system
-tools="mirror.gcr.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887"
+tools="docker.io/alpine/k8s:1.37.4"
 http_pid=""
 K() { kubectl --kubeconfig "$kc" --context "kind-$cluster" "$@"; }
 H() { helm --kubeconfig "$kc" --kube-context "kind-$cluster" "$@"; }
