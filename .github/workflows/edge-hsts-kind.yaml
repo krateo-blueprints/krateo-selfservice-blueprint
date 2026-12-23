@@ -31,6 +31,4 @@ jobs:
           version: v3.19.0
 
       - name: The edge sends Strict-Transport-Security (hack/kind-edge-hsts.sh)
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.sha || 'main' }}
         run: bash hack/kind-edge-hsts.sh

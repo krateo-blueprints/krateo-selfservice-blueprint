@@ -1,0 +1,66 @@
+# The child's OpenStack component is registered with the statusDataTemplate of its release (chart/files/openstack-status-data.yaml), so the portal gets
+# status.url and status.urlLabel (its "open" button). The file names the release it came from; a platform that registers another version gets the component without them.
+suite: child OpenStack component status data
+templates:
+  - templates/vcluster.yaml
+release:
+  name: dev
+  namespace: tenant-alpha
+chart:
+  version: 9.8.7
+set:
+  instanceName: dev
+profile:
+  childKrateo.platformStatus.enabled: false
+kubernetesProvider:
+  scheme:
+    "apps/v1/StatefulSet":
+      gvr: {group: apps, version: v1, resource: statefulsets}
+      namespaced: true
+    "v1/ConfigMap": {gvr: {version: "v1", resource: "configmaps"}, namespaced: true}
+    "v1/Namespace": {gvr: {version: "v1", resource: "namespaces"}, namespaced: false}
+  objects:
+    # The tenant owner, as tenant-onboarding annotates the composition's namespace.
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: tenant-alpha
+        annotations: {krateo.io/tenant-username: owner-one}
+    # The template lists StatefulSets; the fake lists only kinds it holds. Not this instance's.
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: unrelated, namespace: elsewhere}
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: selfservice-platform, namespace: krateo-system}
+      data:
+        ingress-domain: cmp.example.test
+        os-interface: internal
+        underlay-mtu: "1460"
+        cluster-issuer: issuer
+        parent-sso-enabled: "true"
+        parent-sso-issuer: https://keycloak.cmp.example.test/realms/krateo
+        parent-sso-realm: krateo
+        parent-sso-client-configuration: keycloak-admin
+        parent-sso-group-configuration: keycloak-admin-groups
+        parent-sso-hook-url: https://keycloak-admin.cmp.example.test
+        parent-sso-hook-realm: krateo-hook
+        parent-sso-hook-client-id: identity-lifecycle
+        parent-sso-hook-secret: identity-lifecycle-idp
+        parent-sso-hook-secret-key: clientSecret
+tests:
+  - it: the component is registered with the release's five entries, in order, url and urlLabel among them
+    documentSelector: {path: kind, value: Vcluster}
+    asserts:
+      - matchRegex:
+          path: 'spec.experimental.deploy.vcluster.helm[3].values'
+          pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.77"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n    statusDataTemplate:\n    - expression: (.*\n)*?      forPath: health\n(.*\n)*?      forPath: credentialDrift\n(.*\n)*?      forPath: credentialRotation\n(.*\n)*?      forPath: url\n(.*\n)*?      forPath: urlLabel\n(.*\n)*?  - name: krateo-auth-basic\n'
+      - matchRegex:
+          path: 'spec.experimental.deploy.vcluster.helm[3].values'
+          pattern: 'spec\.console\.url'
+  - it: a platform that registers another OpenStack version than the copy names gets the component as before, with no entries
+    documentSelector: {path: kind, value: Vcluster}
+    profile:
+      childKrateo.openstack.version: "0.3.80"
+    asserts:
+      - matchRegex: {path: 'spec.experimental.deploy.vcluster.helm[3].values', pattern: '  - name: openstack\n    kind: Openstack\n    version: "0.3.80"\n    tier: catalog\n    registerOnly: true\n    repo: oci://ghcr.io/krateo-blueprints/charts\n    chart: openstack\n  - name: krateo-auth-basic\n'}

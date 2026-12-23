@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The tag-properties gate constant and its tests must agree.
+"""The tag-properties floor constant ($minInstallerTagProps) and its tests must agree.
 
 usage: check-child-tag-properties-guard.py <chart/templates/vcluster.yaml> <chart/tests/child_tag_properties_test.yaml>
 
-$minInstallerTagProps empty (closed): the closed-gate suite must run (no `skip`). Non-empty (open): the open-path suite must run,
+$minInstallerTagProps empty (closed, nothing rendered for any child): the closed-gate suite must run (no `skip`). Non-empty (open): the open-path suite must run,
 so the change that sets the constant has to delete its `skip`; the closed-gate suite keeps running, with an installer below the constant.
 Exit 1 with the reason.
 """
