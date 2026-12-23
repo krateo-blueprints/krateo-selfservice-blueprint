@@ -1180,7 +1180,9 @@ customer's own object. Not listed, or the key absent: not allowed.
 {{-   fail "selfservice-platform key llm-permissions-namespace must be one namespace name: lower-case letters, digits and -" -}}
 {{- end -}}
 {{- $v -}}
+{{- end -}}
 
+{{/*
 assistantsNeedGateway: takes the finished child installer values (a YAML string) and stops the render when they do not parse as YAML, when features.coreAgents
 is on with features.agentGateway off, or when the kagent controller's auth mode is present and is not trusted-proxy. The auth mode is checked whatever the
 assistants' switch says: no other mode is right on a customer platform. Nothing is printed back from the values.
