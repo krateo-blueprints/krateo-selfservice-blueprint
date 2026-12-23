@@ -22,8 +22,8 @@ pass() { echo "PASS: $1"; }
 
 cp -R "$root/chart" "$work/chart"; sed -i.bak 's/CHART_VERSION/0.0.0-ci/' "$work/chart/Chart.yaml"
 base="$cl.ci.example.test"
-render() { # render <chartdir> <out> <template>
-  H template "$cl" "$1" --dry-run=server -n "$ns" -f "$1/ci/render-values.yaml" --set instanceName="$cl" --set childAdmin.password=ci-fixed-not-a-secret --set childKrateo.agents.clientKey=ci-fixed-placeholder -s "$3" > "$2" 2> "$work/render.err"
+render() { # render <chartdir> <out> <template> : --dry-run=server answers lookups (the AgentgatewayPolicy CRD is read from the cluster); fresh Helm and discovery caches each time
+  c="$work/cache-$RANDOM$RANDOM"; HELM_CACHE_HOME="$c" KUBECACHEDIR="$c" H template "$cl" "$1" --dry-run=server -n "$ns" -f "$1/ci/render-values.yaml" --set instanceName="$cl" --set childAdmin.password=ci-fixed-not-a-secret --set childKrateo.agents.clientKey=ci-fixed-placeholder -s "$3" > "$2" 2> "$work/render.err"
 }
 setkey() { # setkey <value|-> : the platform key edge-hsts-max-age (- removes it)
   if [ "$1" = "-" ]; then K -n "$bns" patch configmap selfservice-platform --type=json -p '[{"op":"remove","path":"/data/edge-hsts-max-age"}]' >/dev/null 2>&1 || true
@@ -66,16 +66,16 @@ pass "STEP 1: installed"
 
 echo "STEP 2: the chart's platform objects, the edge render, stub backends, a certificate Secret"
 for f in "$root"/chart/ci/crds/*.yaml; do [ "$(basename "$f")" = rendered-kinds.yaml ] || K apply -f "$f" >/dev/null; done
-K apply -f - >/dev/null <<'YAML'
-apiVersion: apiextensions.k8s.io/v1
-kind: CustomResourceDefinition
-metadata: {name: certificates.cert-manager.io}
-spec:
-  group: cert-manager.io
-  scope: Namespaced
-  names: {kind: Certificate, listKind: CertificateList, plural: certificates, singular: certificate}
-  versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]
-YAML
+# The stand-in kinds of chart/ci/crds/rendered-kinds.yaml that the cluster does not already serve for real (Gateway API and agentgateway are real
+# here), so the rendered edge (a Certificate among them) can be applied.
+python3 -I - "$root/chart/ci/crds/rendered-kinds.yaml" "$work/standins.yaml" "$(K get crd -o name | sed 's|.*/||' | tr '\n' ' ')" <<'PY'
+import sys, yaml
+have = set(sys.argv[3].split())
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["metadata"]["name"] not in have]
+yaml.safe_dump_all(docs, open(sys.argv[2], "w"))
+print(len(docs), "stand-in CRDs for kinds the cluster does not serve")
+PY
+K apply -f "$work/standins.yaml" >/dev/null
 K wait --for=condition=Established crd --all --timeout=120s >/dev/null
 K apply -f "$root/chart/ci/profile-objects.yaml" >/dev/null
 K create namespace "$ns" >/dev/null
@@ -178,7 +178,9 @@ K apply -f "$work/edge0.yaml" >/dev/null
 K -n "$ns" delete agentgatewaypolicy "$cl-prerouting" >/dev/null   # what Helm does with an object a render stopped producing
 for h in $base authn.$base; do want https "$h" 0 "" || die "https $h: a header at 0"; done
 [ "$(probe https "snowplow.$base" | cut -d' ' -f4)" = present ] || die "the existing request-header policy broke at 0"
-pass "STEP 5: at 0 no object, and no header on portal and authn; the existing policy still works"
+kc_out="$(probe https "keycloak.$base")"
+[ "$(echo "$kc_out" | cut -d' ' -f1)" = 1 ] && echo "$kc_out" | grep -q "max-age=31536000; includeSubDomains" || die "at 0 the backend's own header on the keycloak name did not arrive once as sent ($kc_out)"
+pass "STEP 5: at 0 no object, and no header of the edge on portal and authn; the existing policy still works; the keycloak backend's own header (max-age=31536000; includeSubDomains) arrives once, as sent"
 
 echo "STEP 6: refused values stop the render"
 for v in abc -1 1.5 31536001; do setkey "$v"; if render "$work/chart" "$work/bad.yaml" templates/ingress.yaml 2> /dev/null; then die "value $v rendered"; fi
@@ -206,4 +208,18 @@ if [ -n "${BASE_REF:-}" ]; then
 else
   pass "STEP 7: identical across the five key values ($(wc -c < "$work/vc--.yaml") bytes); no BASE_REF given, the base comparison was not run"
 fi
+echo "STEP 8: a cluster that does not serve AgentgatewayPolicy"
+K delete crd agentgatewaypolicies.agentgateway.dev >/dev/null
+for i in $(seq 1 30); do K api-resources --api-group=agentgateway.dev 2>/dev/null | grep -q agentgatewaypolicies || break; sleep 1; done
+for v in - "" 0; do
+  setkey "$v"; if [ "$v" = "" ]; then K -n "$bns" patch configmap selfservice-platform --type=merge -p '{"data":{"edge-hsts-max-age":""}}' >/dev/null; fi
+  render "$work/chart" "$work/unserved.yaml" templates/ingress.yaml || die "unserved render with key '${v:-empty}' failed: $(tr '\n' ' ' < "$work/render.err" | cut -c1-300)"
+  grep -q "AgentgatewayPolicy" "$work/unserved.yaml" && die "an object renders without the kind (key '${v:-empty}')"
+  grep -q "kind: HTTPRoute" "$work/unserved.yaml" || die "the routes are missing without the kind (key '${v:-empty}')"
+done
+setkey 3600
+if render "$work/chart" "$work/unserved.yaml" templates/ingress.yaml; then die "an explicit lifetime rendered without the kind"; fi
+grep -q "can't set the header from here; set it at the gateway itself, or set edge-hsts-max-age to 0" "$work/render.err" || die "the refusal is not the expected sentence: $(tr '\n' ' ' < "$work/render.err" | cut -c1-300)"
+pass "STEP 8: without the kind, key absent, empty or 0 renders the edge without the object; an explicit lifetime stops the render with the one sentence"
+
 echo "ALL EXPECTATIONS HELD"
