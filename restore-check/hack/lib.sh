@@ -38,7 +38,8 @@ check() { # description, actual, expected
   if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want '$3', got '$2')"; fi; }
 has() { # description, text, fixed needle
   if grep -qF -- "$3" <<<"$2"; then pass "$1"; else fail "$1 (no '$3' in: $(head -c 600 <<<"$2"))"; fi; }
-hasnt() {
+hasnt() { # description, text, fixed needle; the text must be there, or "absent" would be true of nothing at all
+  [ -n "$2" ] || { fail "$1 (nothing to look in: the text is empty, so this proves nothing)"; return; }
   if grep -qF -- "$3" <<<"$2"; then fail "$1 ('$3' is present)"; else pass "$1"; fi; }
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }

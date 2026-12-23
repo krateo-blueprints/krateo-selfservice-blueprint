@@ -72,6 +72,25 @@ key that file does not list. Empty when the ConfigMap has no such key.
 {{- end -}}
 
 {{/*
+The Strict-Transport-Security lifetime, in seconds, that the platform key edge-hsts-max-age of the ConfigMap selfservice-platform asks for
+(templates/ingress.yaml): empty when the key is absent or empty, else a whole number of seconds from 0 (off) to 31536000 (a year); anything
+else stops the render. The default (86400, one day) and what an empty answer means are decided where the value is used.
+*/}}
+{{- define "selfservice-krateo.edgeHstsMaxAge" -}}
+{{- $p := dict -}}
+{{- with (lookup "v1" "ConfigMap" (include "selfservice-krateo.brokerNamespace" .) "selfservice-platform") -}}
+{{-   $p = .data | default dict -}}
+{{- end -}}
+{{- $v := include "selfservice-krateo.platformKey" (list . $p "edge-hsts-max-age") | trim -}}
+{{- if not $v -}}
+{{- else if not (regexMatch "^[0-9]{1,8}$" $v) -}}
+{{-   fail (printf "selfservice-platform key edge-hsts-max-age is %q: a whole number of seconds from 0 (off) to 31536000 is required" $v) -}}
+{{- else if gt ($v | int) 31536000 -}}
+{{-   fail (printf "selfservice-platform key edge-hsts-max-age is %s: at most 31536000 seconds (one year)" $v) -}}
+{{- else -}}{{ $v | int }}{{- end -}}
+{{- end -}}
+
+{{/*
 Two infrastructure-dependent settings of child-sso-federation, platform-wide and required with no default. Neither can be guessed:
 whether the OpenStack operator auth bridges can reach the OpenStack internal endpoints, and the tunnel MTU of the nodes the OpenStack
 runs on, depend on the platform's infrastructure. Tenants must not set them, so they are keys of the platform's ConfigMap
